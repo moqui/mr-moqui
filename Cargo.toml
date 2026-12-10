@@ -64,6 +64,9 @@ members = [
     "crates/moqui-tui",
     # The client of a remote server for the desktop app's client mode (plans/archive/Mobile-Desktop.md, MD3); no Tauri.
     "crates/moqui-client",
+    # Release tools, run by ./moq release-audit, release-test, release-version and release-tag (docs/Build-Test.md,
+    # Releasing); not linked into moqui.
+    "crates/moqui-release",
     # The framework's dev components, linked by crates/moqui under devtools; see crates/moqui/src/main.rs.
     "runtime/components/dev/dev-aide",
     "runtime/components/dev/example",
@@ -206,6 +209,9 @@ datamatrix = { version = "0.3.3", default-features = false }
 # Dates, times and zones everywhere. 1.0: gix, russh-sftp, revue and huskarl are on it too, so the graph has one jiff.
 jiff = "1"
 regex = "1"
+# The release tools (crates/moqui-release): JUnit reports and component.xml, and version numbers. Already in the graph.
+quick-xml = "0.42"
+semver = "1"
 # serde is already in the crate's default set. Named so it stays if defaults change.
 rust_decimal = { version = "1", features = ["serde"] }
 indexmap = "2"

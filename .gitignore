@@ -28,6 +28,9 @@ node_modules/
 # the Dev AIDE's worktrees for agents' sessions (plans/archive/design-dev-aide.md 21.8)
 /runtime/worktrees
 /myaddons.xml
+# the reports of ./moq release-audit and release-test, when run at the root (they go where they are run)
+/release-audit-*.md
+/release-test-*.md
 /runtime/install
 /runtime/MoquiConf.xml
 # ./moq autodoc run at the root

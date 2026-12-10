@@ -1,12 +1,18 @@
 ---
 name: pre-production
-description: The validation of mr-moqui before a release or a production deploy: the lints of the whole tree, the whole regression suite, every acceptance test, the client apps, optional load tests, the release build and archive, and the upgrade's conf check. Use only when preparing a release or a deploy, or when the user asks.
+description: The validation of mr-moqui before a release or a production deploy: the release audit and release test reports (./moq release-audit, release-test), the lints of the whole tree, the whole regression suite, every acceptance test, the client apps, optional load tests, the release build and archive, and the upgrade's conf check. Use only when preparing a release or a deploy, or when the user asks.
 ---
 
 # Before a release or a production deploy
 
 The list and its detail are in [Build-Test, Before a release](../../../docs/Build-Test.md#before-a-release). Each step
 runs on the result of the one before; a failure stops the release until it is fixed.
+
+Two commands do most of it and write the reports the release is judged on, in the current directory:
+`./moq release-audit` (`release-audit-<version>.md`: advisories, AUTHORS signatures, versions, licenses, release
+notes) and `./moq release-test` (`release-test-<version>.md`: steps 2 to 5 and 7 to 8 below, with the security proofs
+first). release-test runs the acceptance suite: ask the user before each run. Steps 1, 6 and 9, and the soak tests of
+step 5, stay by hand.
 
 1. **The tree.** Clean working trees, every repository at the release's commits: `./moq git-status`, and
    `./moq component-get` for the components `addons.xml` names.

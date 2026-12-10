@@ -8448,6 +8448,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "moqui-release"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "quick-xml",
+ "regex",
+ "semver",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "moqui-report"
 version = "0.1.0"
 dependencies = [

@@ -33,6 +33,8 @@ Make that commit from the GitHub account that submits your pull requests. A pull
 best, or it can be the first commit of your first pull request. Each mr-* repository has its own AUTHORS.md: sign it
 in each repository you contribute to. The statements cover "any and all copyright interest in this software", so a
 signature added later covers your earlier commits too.
+The [Git History Authors](#git-history-authors) section at the bottom joins the addresses of your commits to your
+username for the release audit; a maintainer adds yours there when git does not show it.
 
 We do not merge code from an account that has not signed. We may still take the ideas from such a pull request, but
 not its code: the change is written again, with AI assistance as most of MR Moqui is, and the pull request is closed
@@ -95,3 +97,26 @@ Signed by git commit adding my legal name and git username:
 - Written in 2026 by Michael Jones - acetousk
 - Written in 2026 by Ayman Abi Abdallah - aabiabdallah
 - Written in 2026 by Ean Rouse Schuessler - schue
+
+## Git History Authors
+
+How the names and addresses in git history map to the GitHub usernames of the signatures above, read by the release
+audit (`./moq release-audit`, [Contributions](docs/dev/Contributions.md#at-a-release)). These lines are not signatures.
+Each line is an address or a quoted "Name", then a username, `ai` for an AI tool (its commits are its operator's), or
+`bot <username>` for a bot that person runs. A GitHub noreply address needs no line. This block also serves the other
+mr-* repositories, whose own blocks list only their own authors.
+
+```text
+# address or "Name"                                             username, ai, or bot <operator>
+dej@dejc.com                                                      jonesde
+acetousk@gmail.com                                                acetousk
+newmannhu@qq.com                                                  newmann
+ean@brainfood.com                                                 schue
+aabiabdallah@gmail.com                                            aabiabdallah
+aabiabdallah@netvariant.com                                       aabiabdallah
+t3code@users.noreply.github.com                                   bot acetousk
+346563902+acetousk-t3-code-bots[bot]@users.noreply.github.com     bot acetousk
+noreply@anthropic.com                                             ai
+cursoragent@cursor.com                                            ai
+noreply@x.ai                                                      ai
+```
