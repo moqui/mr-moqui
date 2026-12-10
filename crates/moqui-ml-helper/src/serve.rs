@@ -66,6 +66,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Options {
     /// The version its hello says.
     pub version: String,
+    /// The source revision its hello says ([`crate::REVISION`] for the binary).
+    pub revision: String,
     /// Holds itself to the configure's directories (Landlock) and makes no new socket (seccomp) before its first
     /// session: the binary does; a test, which runs the loop in its own process, does not.
     pub confine: bool,
@@ -82,6 +84,7 @@ impl Options {
     pub fn helper() -> Options {
         Options {
             version: crate::VERSION.to_string(),
+            revision: crate::REVISION.to_string(),
             confine: true,
             hooks: None,
             devices: None,
@@ -95,7 +98,8 @@ impl Options {
 pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Options) -> i32 {
     let mut input = input;
     let mut output = output;
-    let hello = crate::hello::hello(&options.version, options.devices.clone());
+    let mut hello = crate::hello::hello(&options.version, options.devices.clone());
+    hello.revision = Some(options.revision.clone());
     let devices = hello.devices.clone();
     // the hello and the handshake on this thread, before the writer: Landlock, applied below, holds only the threads
     // started after it

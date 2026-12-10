@@ -20,7 +20,11 @@ use std::io::{Read, Write};
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("moqui-ml-helper {}", moqui_ml_helper::VERSION);
+        println!(
+            "moqui-ml-helper {} (revision {})",
+            moqui_ml_helper::VERSION,
+            moqui_ml_helper::REVISION
+        );
         return;
     }
     moqui_ml_helper::log::init();
