@@ -818,14 +818,18 @@ fn models(id: &str) -> PathBuf {
     }
 }
 
+/// The real model the opt-in tests run: `MOQUI_ML_TTS_MODEL` (a directory of runtime/models, such as
+/// qwen3-tts-1.7b-customvoice), else qwen3-tts-0.6b-customvoice.
+fn real_model() -> String {
+    std::env::var("MOQUI_ML_TTS_MODEL")
+        .ok()
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "qwen3-tts-0.6b-customvoice".to_string())
+}
+
 fn real(dir: &Path, settings: Value) -> ModelSpec {
-    spec(
-        "qwen3-tts-0.6b-customvoice",
-        probe(dir),
-        &models("qwen3-tts-0.6b-customvoice"),
-        settings,
-        2048,
-    )
+    let model = real_model();
+    spec(&model, probe(dir), &models(&model), settings, 2048)
 }
 
 /// The real devices of the build but f16: Qwen3-TTS's code predictor gives NaN or infinite logits at f16 (on candle's
@@ -838,9 +842,16 @@ fn tts_devices() -> Vec<common::RealDevice> {
         .collect()
 }
 
+/// The real model's reference (testdata/gen/qwen3_tts.py): tts.json for the 0.6B, tts-<model>.json else.
 fn reference() -> Value {
-    let path = crate_dir().join("testdata/qwen3_audio/tts.json");
-    serde_json::from_str(&std::fs::read_to_string(path).expect("tts.json")).expect("JSON")
+    let model = real_model();
+    let name = if model == "qwen3-tts-0.6b-customvoice" {
+        "tts.json".to_string()
+    } else {
+        format!("tts-{model}.json")
+    };
+    let path = crate_dir().join("testdata/qwen3_audio").join(&name);
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{name}: {e}"))).expect("JSON")
 }
 
 fn ints(v: &Value) -> Vec<i64> {

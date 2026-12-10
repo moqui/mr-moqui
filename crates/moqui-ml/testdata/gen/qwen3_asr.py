@@ -6,6 +6,7 @@
 # token ids, the raw decoded text, and the parsed language and text.
 #
 # Needs runtime/models/qwen3-asr-0.6b. Run: target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/qwen3_asr.py
+# MOQUI_ML_ASR_MODEL names another model of runtime/models (qwen3-asr-1.7b), written to reference-<model>.json.
 # CC0 1.0 Universal (see LICENSE.md).
 import json
 import os
@@ -32,6 +33,8 @@ def find_up(rel):
 
 
 AUDIO_PAD = 151676
+MODEL = os.environ.get("MOQUI_ML_ASR_MODEL") or "qwen3-asr-0.6b"
+REFERENCE = "reference.json" if MODEL == "qwen3-asr-0.6b" else f"reference-{MODEL}.json"
 
 
 def runs(ids):
@@ -48,7 +51,7 @@ def main():
     from qwen_asr.inference.utils import normalize_audio_input, parse_asr_output
 
     model = Qwen3ASRModel.from_pretrained(
-        find_up("runtime/models/qwen3-asr-0.6b"), dtype=torch.float32, device_map="cpu", max_new_tokens=512
+        find_up(f"runtime/models/{MODEL}"), dtype=torch.float32, device_map="cpu", max_new_tokens=512
     )
     window_audio_encoder(model.model.thinker.audio_tower)
     out = {}
@@ -79,7 +82,7 @@ def main():
             }
             print(f"{name} {label}: {lang!r} {text!r}", file=sys.stderr)
         out[name] = entry
-    path = os.path.join(TESTDATA, "qwen3_asr", "reference.json")
+    path = os.path.join(TESTDATA, "qwen3_asr", REFERENCE)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         json.dump(out, f, indent=1, ensure_ascii=False)

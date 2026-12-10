@@ -426,7 +426,9 @@
         const c = conf || {}
         const json = ml.read_json(file(weights, "config.json"))
         const thinker = json.thinker_config || json
-        const sd = ml.load(file(weights, "model.safetensors"), load_options(c))
+        // one file (0.6B), or an index and its shards beside it (1.7B)
+        const index = weights.files["model.safetensors.index.json"]
+        const sd = ml.load(index || file(weights, "model.safetensors"), load_options(c))
         const encoder = AE.load(sd, json)
         const text_sd = sd.has("thinker.model.embed_tokens.weight") ? sd.prefix("thinker.") : sd
         const tf = T.load(text_sd, T.config(thinker.text_config || thinker, c.transformer))

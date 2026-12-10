@@ -846,9 +846,25 @@ const FOGG_OPUS: &str = "testdata/audio/fogg16k.opus";
 const FOGG_SPOKEN: &str = "Mr. Phileas Fogg lived, in eighteen seventy two, at number seven, Saville Row, Burlington \
                            Gardens, the house in which Sheridan died in eighteen fourteen.";
 
+/// The real model the opt-in tests run: `MOQUI_ML_ASR_MODEL` (a directory of runtime/models, such as qwen3-asr-1.7b),
+/// else qwen3-asr-0.6b.
+fn real_model() -> String {
+    std::env::var("MOQUI_ML_ASR_MODEL")
+        .ok()
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "qwen3-asr-0.6b".to_string())
+}
+
+/// The real model's reference (testdata/gen/qwen3_asr.py): reference.json for the 0.6B, reference-<model>.json else.
 fn reference() -> Value {
-    let path = crate_dir().join("testdata/qwen3_asr/reference.json");
-    serde_json::from_str(&std::fs::read_to_string(&path).expect("reference.json")).expect("JSON")
+    let model = real_model();
+    let name = if model == "qwen3-asr-0.6b" {
+        "reference.json".to_string()
+    } else {
+        format!("reference-{model}.json")
+    };
+    let path = crate_dir().join("testdata/qwen3_asr").join(&name);
+    serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"))).expect("JSON")
 }
 
 /// A WAV or Ogg Opus file as 16 kHz floats, as `ec.ml.audio.decode` gives it (moqui-audio's decoder).
@@ -888,10 +904,19 @@ fn wer(got: &str, want: &str) -> f64 {
 }
 
 fn real_spec(mode: Mode, script: PathBuf, settings: Value) -> ModelSpec {
-    let dir = find_up("runtime/models/qwen3-asr-0.6b").expect("needs runtime/models/qwen3-asr-0.6b");
-    let mut s = spec("qwen3-asr-0.6b", mode, script, &dir, settings, 2048);
+    let model = real_model();
+    let dir = find_up(&format!("runtime/models/{model}")).unwrap_or_else(|| panic!("needs runtime/models/{model}"));
+    let mut s = spec(&model, mode, script, &dir, settings, 2048);
     s.files
         .extend(["preprocessor_config.json", "chat_template.json"].map(String::from));
+    // a sharded checkpoint (1.7B): its index, the shards read from beside it
+    if dir.join("model.safetensors.index.json").is_file() {
+        for f in &mut s.files {
+            if f == "model.safetensors" {
+                *f = "model.safetensors.index.json".to_string();
+            }
+        }
+    }
     s
 }
 
@@ -952,7 +977,7 @@ fn the_real_qwen3_asr_transcribes_as_the_reference_does() {
         let model = real_spec(Mode::Stt, ml_dir().join("qwen3_asr.js"), settings.clone());
         let started = Instant::now();
         let session = engine.open(&model, "test", json!({})).expect("opens");
-        println!("qwen3-asr-0.6b on {name}: load {:?}", started.elapsed());
+        println!("{} on {name}: load {:?}", real_model(), started.elapsed());
 
         // the prompt and the tokens, exactly, on f32
         if strict {

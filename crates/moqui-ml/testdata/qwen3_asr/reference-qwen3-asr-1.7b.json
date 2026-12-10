@@ -1,0 +1,242 @@
+{
+ "fogg16k.wav": {
+  "samples": 155200,
+  "auto": {
+   "prompt": {
+    "before": [
+     151644,
+     8948,
+     198,
+     151645,
+     198,
+     151644,
+     872,
+     198,
+     151669
+    ],
+    "pads": 126,
+    "after": [
+     151670,
+     151645,
+     198,
+     151644,
+     77091,
+     198
+    ]
+   },
+   "generated": [
+    11528,
+    6364,
+    151704,
+    12275,
+    13,
+    2350,
+    457,
+    300,
+    434,
+    16108,
+    12163,
+    304,
+    62034,
+    69949,
+    37402,
+    518,
+    1372,
+    8094,
+    20079,
+    457,
+    10801,
+    11,
+    72505,
+    42043,
+    11,
+    279,
+    3753,
+    304,
+    892,
+    94123,
+    8469,
+    304,
+    62034,
+    62260,
+    13,
+    151645
+   ],
+   "raw": "language English<asr_text>Mr. Phileas Fogg lived in eighteen seventy-two at number seven Savile Row, Burlington Gardens, the house in which Sheridan died in eighteen fourteen.",
+   "language": "English",
+   "text": "Mr. Phileas Fogg lived in eighteen seventy-two at number seven Savile Row, Burlington Gardens, the house in which Sheridan died in eighteen fourteen."
+  },
+  "english": {
+   "prompt": {
+    "before": [
+     151644,
+     8948,
+     198,
+     151645,
+     198,
+     151644,
+     872,
+     198,
+     151669
+    ],
+    "pads": 126,
+    "after": [
+     151670,
+     151645,
+     198,
+     151644,
+     77091,
+     198,
+     11528,
+     6364,
+     151704
+    ]
+   },
+   "generated": [
+    12275,
+    13,
+    2350,
+    457,
+    300,
+    434,
+    16108,
+    12163,
+    304,
+    62034,
+    69949,
+    37402,
+    518,
+    1372,
+    8094,
+    20079,
+    457,
+    10801,
+    11,
+    72505,
+    42043,
+    11,
+    279,
+    3753,
+    304,
+    892,
+    94123,
+    8469,
+    304,
+    62034,
+    62260,
+    13,
+    151645
+   ],
+   "raw": "Mr. Phileas Fogg lived in eighteen seventy-two at number seven Savile Row, Burlington Gardens, the house in which Sheridan died in eighteen fourteen.",
+   "language": "English",
+   "text": "Mr. Phileas Fogg lived in eighteen seventy-two at number seven Savile Row, Burlington Gardens, the house in which Sheridan died in eighteen fourteen."
+  }
+ },
+ "tts_ryan.wav": {
+  "samples": 104960,
+  "auto": {
+   "prompt": {
+    "before": [
+     151644,
+     8948,
+     198,
+     151645,
+     198,
+     151644,
+     872,
+     198,
+     151669
+    ],
+    "pads": 85,
+    "after": [
+     151670,
+     151645,
+     198,
+     151644,
+     77091,
+     198
+    ]
+   },
+   "generated": [
+    11528,
+    6364,
+    151704,
+    9707,
+    13,
+    1096,
+    374,
+    279,
+    5798,
+    3419,
+    7743,
+    315,
+    279,
+    3538,
+    13,
+    4615,
+    6438,
+    8471,
+    304,
+    4236,
+    4420,
+    13,
+    151645
+   ],
+   "raw": "language English<asr_text>Hello. This is the built-in voice of the server. Your meeting starts in five minutes.",
+   "language": "English",
+   "text": "Hello. This is the built-in voice of the server. Your meeting starts in five minutes."
+  },
+  "english": {
+   "prompt": {
+    "before": [
+     151644,
+     8948,
+     198,
+     151645,
+     198,
+     151644,
+     872,
+     198,
+     151669
+    ],
+    "pads": 85,
+    "after": [
+     151670,
+     151645,
+     198,
+     151644,
+     77091,
+     198,
+     11528,
+     6364,
+     151704
+    ]
+   },
+   "generated": [
+    9707,
+    13,
+    1096,
+    374,
+    279,
+    5798,
+    3419,
+    7743,
+    315,
+    279,
+    3538,
+    13,
+    4615,
+    6438,
+    8471,
+    304,
+    4236,
+    4420,
+    13,
+    151645
+   ],
+   "raw": "Hello. This is the built-in voice of the server. Your meeting starts in five minutes.",
+   "language": "English",
+   "text": "Hello. This is the built-in voice of the server. Your meeting starts in five minutes."
+  }
+ }
+}
