@@ -208,16 +208,21 @@ test("the shell mounts: links, dark mode, and the latest page address", async ()
         await Promise.resolve();
         assert.deepEqual(errors, [currentError], "the current request retains ordinary failure feedback");
 
-        // a form's submit answered with its screen at other parameters (url="." gives the screen's own) is the screen again:
-        // the submitted form takes the cursor, no other; a screen gone to after it lets every form focus
+        // a form's submit the server answered with its screen again (screenAgain, url=".") at other parameters than the address's
+        // is that screen again: the submitted form takes the cursor, no other; the next navigation is another screen
         const pack = { $el: { id: "PackItem" } }, other = { $el: { id: "AddLine" } };
-        moqui.formFocus.submit(pack);
+        moqui.formFocus.submit(pack, true);
         vm.setUrl("/qapps/system/JobList?jobName=Demo&productId=P1", null, null, false);
         assert.equal(moqui.formFocus.drawn(other), false, "another form does not take the cursor on the same screen");
         assert.equal(moqui.formFocus.drawn(pack), true, "the submitted form does");
-        moqui.formFocus.submit(pack);
-        vm.setUrl("/qapps/system/JobRuns?jobName=Demo", null, null, false);
-        assert.equal(moqui.formFocus.drawn(other), true, "another screen: its forms focus");
+        moqui.formFocus.submit(pack, true);
+        vm.setUrl("/qapps/system/JobList?jobName=Demo&productId=P2", null, null, false);
+        vm.setUrl("/qapps/system/JobList?jobName=Other", null, null, false);
+        assert.equal(moqui.formFocus.drawn(other), true, "a later navigation (a record walk) is another screen");
+        // an answer that is not the screen again (a copy landing on its new record at the same path) is another screen
+        moqui.formFocus.submit(pack, false);
+        vm.setUrl("/qapps/system/JobList?jobName=B", null, null, false);
+        assert.equal(moqui.formFocus.drawn(other), true, "a same-path answer to another record lets every form focus");
         assert.equal(moqui.formFocus.again(pack), false);
 
         // A wizard ancestor stays mounted when browser Back supersedes its successful POST's step navigation.

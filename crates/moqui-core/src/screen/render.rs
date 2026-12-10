@@ -2643,6 +2643,9 @@ fn respond(
         save_error_parameters();
     }
     let mut url = script::expand(&response.url)?;
+    // `url="."`: the screen of the transition again, which the browser takes as a reload of the screen shown (its forms do
+    // not all take the cursor), whatever the parameters of the answer (`screenAgain`)
+    let again = url == "." || url.starts_with(".?");
     let mut url_type = response.url_type.clone();
     let mut carried = BTreeMap::new();
     if matches!(
@@ -2721,7 +2724,7 @@ fn respond(
                 // A missing `//` path is `#`, as Java's getUrlWithBase when the target does not exist.
                 let location = "#".to_string();
                 if json {
-                    send_json_redirect(None, &http_redirect_location(factory, &location), &parameters);
+                    send_json_redirect(None, &http_redirect_location(factory, &location), &parameters, false);
                 } else {
                     let location = with_query(location, &parameters);
                     web::send_redirect(&http_redirect_location(factory, &location));
@@ -2752,7 +2755,12 @@ fn respond(
     if json {
         // The client follows the URL in the JSON, so it is held to the same rule as the Location of a
         // redirect: a target that is not a path of this site goes to the root.
-        send_json_redirect(screen_path, &http_redirect_location(factory, &location), &parameters);
+        send_json_redirect(
+            screen_path,
+            &http_redirect_location(factory, &location),
+            &parameters,
+            again,
+        );
     } else {
         let location = with_query(location, &parameters);
         web::send_redirect(&http_redirect_location(factory, &location));
@@ -2770,8 +2778,14 @@ fn same_origin(url: &str) -> bool {
 
 /// Java's `sendJsonRedirect`: `screenUrl` (the path with its parameters), `screenPathList` and `screenParameters` for a screen, else
 /// `redirectUrl`, with the messages and the current parameters. The errors give it their status, as for any JSON answer
-/// (`web::error_status`: 400 for a refusal, 500 for a fault).
-fn send_json_redirect(screen_path: Option<Vec<String>>, location: &str, parameters: &BTreeMap<String, String>) {
+/// (`web::error_status`: 400 for a refusal, 500 for a fault). `again` (a response `url="."`) adds `screenAgain: true`, so the
+/// browser takes the answer as the screen shown again (not in Java).
+fn send_json_redirect(
+    screen_path: Option<Vec<String>>,
+    location: &str,
+    parameters: &BTreeMap<String, String>,
+    again: bool,
+) {
     use moqui_lib::object::Value as V;
     let mut map = indexmap::IndexMap::default();
     match screen_path {
@@ -2804,6 +2818,9 @@ fn send_json_redirect(screen_path: Option<Vec<String>>, location: &str, paramete
                     parameters,
                 )),
             );
+            if again {
+                map.insert("screenAgain".to_string(), V::Bool(true));
+            }
         }
         None => {
             map.insert(

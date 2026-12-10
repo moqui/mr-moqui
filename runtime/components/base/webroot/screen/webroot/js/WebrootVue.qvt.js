@@ -2679,14 +2679,17 @@
             const el = vm && vm.$refs && vm.$refs.qForm ? vm.$refs.qForm.$el : vm && vm.$el;
             return (el && el.id) || "";
         },
-        submit(vm, now) { formFocus.submitted = { form: formFocus.key(vm), at: now === undefined ? Date.now() : now }; },
+        // again: the answer is the form's screen again (screenAgain: a transition's url="."), whatever its parameters
+        submit(vm, again, now) { formFocus.submitted = { form: formFocus.key(vm), at: now === undefined ? Date.now() : now, again: !!again }; },
         reload(now) { formFocus.reloaded = now === undefined ? Date.now() : now; },
-        // another screen: forms focus their field as they are drawn. The same screen with other parameters (samePath), while a
-        // form's submit waits for its answer, is that answer (a transition's url="." gives the screen's parameters, which need
-        // not be the address's): the screen again, where only the submitted form takes the cursor.
-        navigate(samePath, now) {
+        // another screen: forms focus their field as they are drawn. The first navigation after a submit the server answered with
+        // the form's screen again (screenAgain; its parameters need not be the address's, so setUrl cannot tell it by the URL) is
+        // that screen again, where only the submitted form takes the cursor; any later one, or one after another answer (a copy
+        // landing on its new record, a record walk), is another screen.
+        navigate(now) {
             const at = now === undefined ? Date.now() : now;
-            if (samePath && formFocus.submitted && at - formFocus.submitted.at <= formFocus.MS) { formFocus.reloaded = at; return; }
+            const done = formFocus.submitted;
+            if (done && done.again && !done.navigated && at - done.at <= formFocus.MS) { done.navigated = true; formFocus.reloaded = at; return; }
             formFocus.submitted = null;
             formFocus.reloaded = 0;
         },
@@ -2730,25 +2733,36 @@
         },
         placed(el) { return !!el && el === formFocus.placedEl && !String(el.value || "").length; },
         // A field the form focused itself, left without input, shows no error as the cursor leaves it: Quasar validates a field
-        // on its first blur, so a required one the user never typed in said Required (a screen key, a click elsewhere); its
-        // rules run again on submit. vm is the m-form, whose q-form knows the field's component.
+        // as it loses the focus, so a required one the user never typed in said Required (a screen key, a click elsewhere).
+        // Quasar's order: its focus-out timeout (set at the DOM focusout, after this blur listener) sets the field unfocused,
+        // whose watcher (the next tick) asks a debounced validation (a timeout of 0, set then). The timeout set in a timeout
+        // this listener sets comes after the first and before the second, so resetValidation there cancels the validation
+        // before it runs: nothing is shown and undone. A submit (Enter in the field, a tap on Submit) or an error already
+        // shown ends this, so a submit's errors stay. vm is the m-form, whose q-form knows the field's component.
         quiet(vm, el) {
             if (!el || !el.addEventListener) return;
-            let typed = false;
-            const input = () => { typed = true; };
-            const blur = () => {
-                el.removeEventListener("input", input);
+            const formEl = vm && vm.$refs && vm.$refs.qForm ? vm.$refs.qForm.$el : null;
+            const done = () => {
+                el.removeEventListener("input", done);
                 el.removeEventListener("blur", blur);
-                if (typed) return;
-                // after Quasar's own (debounced) validation of the blur
-                setTimeout(() => {
-                    const qForm = vm && vm.$refs ? vm.$refs.qForm : null;
+                if (formEl) formEl.removeEventListener("submit", submit, true);
+            };
+            let submitted = false;
+            const blur = () => {
+                done();
+                const reset = () => {
+                    const fieldEl = el.closest ? el.closest(".q-field") : null;
+                    if (submitted || !fieldEl || fieldEl.classList.contains("q-field--error")) return;
+                    const qForm = vm.$refs.qForm;
                     const fields = qForm && qForm.getValidationComponents ? qForm.getValidationComponents() : [];
                     fields.forEach((field) => { if (field && field.$el && field.$el.contains && field.$el.contains(el) && field.resetValidation) field.resetValidation(); });
-                }, 20);
+                };
+                setTimeout(() => setTimeout(reset));
             };
-            el.addEventListener("input", input);
+            const submit = () => { submitted = true; done(); };
+            el.addEventListener("input", done);
             el.addEventListener("blur", blur);
+            if (formEl) formEl.addEventListener("submit", submit, true);
         },
         // The element to focus for a field name in a form element: a control of that name that is shown (a drop-down's name is
         // on a hidden select, so its search input or its own focus target), by the exact name before one that starts with it
@@ -2943,7 +2957,7 @@
                 if (resp && moqui.isPlainObject(resp)) {
                     rest = moqui.placeFieldErrors(this, resp);
                     // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
-                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this);
+                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, resp.screenAgain === true);
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) this.$root.setUrl(resp.screenUrl);
                     else if (!wizard && !keep && resp.redirectUrl && resp.redirectUrl.length > 0) root.location.href = resp.redirectUrl;
                 // an empty answer is a transition's type="none" response; other text that is not JSON is worth a warning
@@ -11662,7 +11676,7 @@
                     if (onComplete) this.callOnComplete(onComplete, this.currentPath);
                     return;
                 }
-                formFocus.navigate(moqui.parseHref(url).path === this.currentLinkPath);
+                formFocus.navigate();
                 const redirectedFrom = this.currentPath;
                 const urlInfo = moqui.parseHref(url);
                 // the extra path comes from the menu data when the screen has one

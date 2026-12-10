@@ -128,6 +128,8 @@ feature("focus-field reaches a drop-down and comes back to the submitted form on
                 <m-drop-down id="EntryRow_productId" name="productId" label="Product" required v-model="form.fields.productId"
                     :options="[{value:'W1',label:'Widget'}]"></m-drop-down></m-form>
             </div>
+            <m-form v-if="solo" id="Solo" action="/solo" focus-field="code" :fields-initial="{code:''}" v-slot="form">
+              <m-text-line id="Solo_code" name="code" label="Code" required v-model="form.fields.code"></m-text-line></m-form>
             <m-container-dialog id="AddLineDialog" button-text="Add line" keep-open keep-values="partyId" :open-dialog="true">
               <m-form id="AddLine" action="/line" :fields-initial="{partyId:'',productId:''}" v-slot="form">
                 <m-text-line id="AddLine_partyId" name="partyId" label="Party" v-model="form.fields.partyId"></m-text-line>
@@ -138,7 +140,7 @@ feature("focus-field reaches a drop-down and comes back to the submitted form on
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             Quasar.QDialog.props.transitionDuration.default=0;
             window.fetch=async()=>new Response(JSON.stringify({messageInfos:['Added']}),{status:200});
-            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,shown:false,round:0,currentLinkUrl:'/qapps/app/Order',currentParameters:{}};},
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,shown:false,solo:false,round:0,currentLinkUrl:'/qapps/app/Order',currentParameters:{}};},
                 methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){},hideContainer(){},reloadContainer(){}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
             ['m-form','m-dialog','m-container-dialog','m-text-line','m-drop-down'].forEach(name=>app.component(name,moqui.qvt.components[name]));
@@ -177,6 +179,13 @@ feature("focus-field reaches a drop-down and comes back to the submitted form on
         page.evaluate(() => { document.activeElement.blur(); moqui.formFocus.reload(); vm.round++; return true })
         page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 200)))
         assert.equal(page.evaluate(() => document.activeElement === document.body), true)
+        // Enter in a field the form focused submits it, whose Required stays when the cursor then leaves
+        page.evaluate(() => { moqui.formFocus.navigate(); vm.solo = true; return true })
+        page.waitFor(() => document.activeElement && document.activeElement.id === 'Solo_code')
+        page.keyboard.press("Enter")
+        page.waitFor(() => !!document.querySelector('#Solo .q-field--error'))
+        page.evaluate(() => { document.activeElement.blur(); return new Promise((resolve) => setTimeout(() => resolve(true), 150)) })
+        assert.equal(page.evaluate(() => document.querySelectorAll('#Solo .q-field--error').length), 1, "the submit's Required stays")
     },
 })
 
