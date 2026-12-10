@@ -12,7 +12,7 @@ terminal cannot tell Caps Lock with a letter from Shift with it (a terminal send
 a small letter's screen key does not act; a button menu's item key acts only while the menu is open (Quasar draws no
 closed menu); an overlay menu over the agent's folded rows losing rows was never reproduced. The webroot client
 suite's feature time (72.6 s on release, Dec 10, of a 53 s budget; master before round 2's browser fixes measured 69.0 s)
-is the user's to settle. The Marble side, [MR-Upgrade](../../runtime/components/addon/mr-marble/plan/MR-Upgrade.md),
+was raised to 73 s with the user's agreement. The Marble side, [MR-Upgrade](../../runtime/components/addon/mr-marble/plan/MR-Upgrade.md),
 stays open for its tier C ports.
 
 The framework needs of [Marble's upgrade](../../runtime/components/addon/mr-marble/plan/MR-Upgrade.md#57-framework-needs)
