@@ -704,6 +704,9 @@ impl Session {
     pub fn focus_key(&mut self, key: &str) -> bool {
         match self.focus.iter().position(|item| item.key == key) {
             Some(at) => {
+                if at != self.focus_at {
+                    self.placed = None;
+                }
                 self.focus_at = at;
                 true
             }
@@ -1345,6 +1348,12 @@ impl Session {
 
     // ---- keys ----
 
+    /// The field a focus-field placed no longer takes the screen's keys: a click, a paste, typed text or a move of the
+    /// focus, as the browser's mousedown, input and blur.
+    pub fn forget_placed(&mut self) {
+        self.placed = None;
+    }
+
     /// One key. Returns true when the session should end.
     pub fn on_key(&mut self, press: &KeyPress) -> bool {
         if self.message_expired() {
@@ -1356,12 +1365,8 @@ impl Session {
                 self.focus_key(&id);
             }
         }
-        // Caps Lock (round 2): a terminal sends the capital for Caps Lock with a letter as it does for Shift with it, and says
-        // nothing of which, so a capital letter typed alone that nothing takes (no layer, no key of the scheme, no screen key)
-        // acts as its letter for the layers and the scheme's keys (a list's j, a g chord), as the browser's Caps Lock does;
-        // never as a screen action's key, since it may be Shift (Shift+d is no `d` Delete). A capital that something takes (a
-        // screen's `B`, the scheme's `N`) keeps it, and a text field types the capital.
-        // a screen key in the untouched, empty field a focus-field put the cursor in (round 2 terminal fixes)
+        // A screen key in the untouched, empty field a focus-field put the cursor in (round 2 terminal fixes); any key
+        // takes the mark.
         let placed = self.placed.take().filter(|key| {
             key == self.focus_id()
                 && self.buffer(key).is_empty()
@@ -1370,6 +1375,11 @@ impl Session {
         if placed.is_some() && self.overlays.is_empty() && self.placed_shortcut(press) {
             return self.quit;
         }
+        // Caps Lock (round 2): a terminal sends the capital for Caps Lock with a letter as it does for Shift with it, and says
+        // nothing of which, so a capital letter typed alone that nothing takes (no layer, no key of the scheme, no screen key)
+        // acts as its letter for the layers and the scheme's keys (a list's j, a g chord), as the browser's Caps Lock does;
+        // never as a screen action's key, since it may be Shift (Shift+d is no `d` Delete). A capital that something takes (a
+        // screen's `B`, the scheme's `N`) keeps it, and a text field types the capital.
         if !self.dispatch_key(press, true) {
             if let Some(letter) = press.capital_alone() {
                 self.dispatch_key(&letter, false);
@@ -1410,6 +1420,7 @@ impl Session {
     /// Pasted text, as one event: into the focused text field through its limits. A newline in a one-line field is a
     /// space, so a paste never submits a form.
     pub fn paste(&mut self, text: &str) {
+        self.forget_placed();
         if self.component_paste(text) {
             return;
         }
@@ -2283,11 +2294,7 @@ impl Session {
             self.placed = self
                 .focus()
                 .filter(|item| item.kind == FocusKind::Text && !model_focus.is_empty() && item.key == model_focus)
-                .filter(|item| {
-                    self.index.form_of(&item.node).is_some_and(|form| {
-                        !matches!(form.name.rsplit_once('_'), Some((_, "first" | "second" | "last")))
-                    })
-                })
+                .filter(|item| self.index.form_of(&item.node).is_some_and(|form| !form.list_row))
                 .map(|item| item.key.clone());
         }
         // the entry row: the submitted form's focus-field, when its answer was this screen

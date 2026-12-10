@@ -460,6 +460,7 @@ pub enum Node {
         name: String,
         #[serde(default, rename = "excludeEmptyFields")]
         exclude_empty_fields: bool,
+        /// `single`, or `row` for a list's first, second or last row with its own transition (an add row).
         #[serde(default)]
         kind: String,
         /// The form holds a file field, so it posts as multipart.

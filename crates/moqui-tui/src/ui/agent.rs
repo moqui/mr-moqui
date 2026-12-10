@@ -387,6 +387,8 @@ impl<L: ScreenLink> Agent<L> {
     }
 
     fn type_text(&mut self, text: &str) {
+        // characters as typed: never a screen key, even in a field a focus-field placed
+        self.view.session_mut().forget_placed();
         for ch in text.chars() {
             let key = match ch {
                 '\r' | '\n' => Key::Enter,

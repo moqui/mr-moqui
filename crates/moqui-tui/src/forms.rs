@@ -109,6 +109,9 @@ pub struct FormInfo {
     /// The field id of its `focus-field`, empty for none: where the cursor goes when its submit answers with this
     /// screen.
     pub focus_field: String,
+    /// A list's row: a data row's form, or a first, second or last row with its own transition (the form node's `kind`
+    /// `row`, an entry list's add row), where a word typed would press a screen key's letter.
+    pub list_row: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -333,6 +336,7 @@ impl Index {
                     exclude_empty_fields,
                     id,
                     name,
+                    kind,
                     multipart,
                     transition_url,
                     method,
@@ -386,6 +390,7 @@ impl Index {
                             dom_id: dom_id.clone(),
                             writes: *writes,
                             focus_field: focus,
+                            list_row: kind == "row",
                         },
                     );
                     let inner = At {
@@ -1114,6 +1119,7 @@ fn list_form(list: &FormList, id: &str, fields: Vec<String>, hidden: Vec<(String
         dom_id: list.dom_id.clone(),
         writes: list.writes,
         focus_field: String::new(),
+        list_row: true,
     }
 }
 

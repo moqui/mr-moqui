@@ -1014,3 +1014,35 @@ fn set_on_the_row_editors_drop_down_closes_its_list() {
     assert!(!none.ok && none.text.contains("overlay row editor"), "{}", none.text);
     assert_eq!(agent.session().buffer("Items.tags.R1"), "FY,Q");
 }
+
+const PLACED_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/apps/app/Product", "title": "Product" },
+  "focus": "P.price",
+  "c": [
+    { "t": "link", "id": "hold", "text": "Hold", "url": "/apps/app/Hold", "shortcut": "h" },
+    { "t": "form", "id": "P", "name": "NewSalesPrice", "transitionUrl": "/apps/app/Product/storePrice", "c": [
+      { "t": "field", "id": "P.price", "name": "price", "title": "New price", "w": { "kind": "textLine", "value": "" } }
+    ] }
+  ]
+}"#;
+
+/// Round 2 terminal fixes, after review: `type` is characters as typed, so in the field a focus-field placed it types
+/// a screen key's letter; `key` there presses the screen key.
+#[test]
+fn type_in_a_placed_field_types_and_key_presses_the_screen_key() {
+    let held = |link: &FakeLink| {
+        link.calls()
+            .iter()
+            .any(|call| matches!(call, LinkCall::Level { path, .. } if path == "/apps/app/Hold"))
+    };
+    let link = FakeLink::from_json(&[PLACED_JSON]).unwrap();
+    let mut agent = Agent::open(link.clone(), "/apps/app/Product", 100, 30);
+    assert!(agent.run("type h").ok);
+    assert_eq!(agent.session().buffer("P.price"), "h");
+    assert!(!held(&link));
+    let link = FakeLink::from_json(&[PLACED_JSON]).unwrap();
+    let mut agent = Agent::open(link.clone(), "/apps/app/Product", 100, 30);
+    assert!(agent.run("key h").ok);
+    assert!(held(&link));
+}

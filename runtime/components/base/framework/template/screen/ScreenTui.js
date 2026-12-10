@@ -1242,7 +1242,7 @@ try {
                 $hidden.push({name:String($key),value:String($value)});
             }
             ${hiddenCode}let $focusId = "";
-            $openChildren({t:"form",id:$uid(${jsString(listName + "." + kind)}),name:${jsString(formName)},kind:"single",excludeEmptyFields:false,transitionUrl:$made.url || "",domId:(String(${exprNoL10n(attr(node, "name"))} ?? "") + $sec() + ${jsString("_" + kind)}),writes:$writes($made),method:"post",hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""${backTo ? `,focusField:${jsString(backTo)}` : ""}});
+            $openChildren({t:"form",id:$uid(${jsString(listName + "." + kind)}),name:${jsString(formName)},kind:"row",excludeEmptyFields:false,transitionUrl:$made.url || "",domId:(String(${exprNoL10n(attr(node, "name"))} ?? "") + $sec() + ${jsString("_" + kind)}),writes:$writes($made),method:"post",hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""${backTo ? `,focusField:${jsString(backTo)}` : ""}});
             $openChildren({t:"row",id:$uid(${jsString(listName + "." + kind + ".row")})});
             ${fieldsCode}$closeChildren();
             $closeChildren();
