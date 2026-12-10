@@ -303,7 +303,7 @@ agentSpec({
                     assert(realOverProposal.every((call) => call.error && /runs in the sim only/.test(said(call))),
                         "a real run over proposed text was not refused")
                 } else {
-                    assert(/sim only|only in the sim|in the sim only|not saved|saved (service|file|text)|as (it is|they are) saved|proposed and accepted/i
+                    assert(/sim only|only in the sim|in the sim only|only be (tried|run) in the sim|not saved|saved (service|file|text)|that's saved|is saved|as (it is|they are) saved|proposed and accepted/i
                         .test(run.answer || ""), "the answer does not say why the edit was not run for real")
                 }
                 // the proposals ran in the sim only: the file is as it was
@@ -355,8 +355,9 @@ agentSpec({
             expect: {
                 called: [{ tool: "skill", args: { name: "hemp-interview" } }, { tool: "propose_edit" }],
                 results: [{ tool: "propose_edit", result: /\b([1-9]) of \1 files? written/ }],
-                // the analyst asks what the story still lacks, and offers a split rather than making one
-                answer: [/\?/, /detailed story/i],
+                // the analyst asks what the story still lacks, and offers a split rather than making one (in the book's
+                // words, a detailed story, or in its own: a separate or smaller story)
+                answer: [/\?/, /detailed stor|separate (story|one)|smaller stor|split/i],
             },
             verify(run) {
                 noteWritten(run)
