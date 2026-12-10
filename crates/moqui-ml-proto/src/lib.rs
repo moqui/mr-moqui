@@ -41,8 +41,14 @@ pub use message::{read_message, write_message, Body, Envelope, Hello};
 /// The exit code of a helper whose protocol versions do not meet the server's (every helper protocol's).
 pub use moqui_helper::proto::EXIT_VERSION;
 
-/// The protocol versions this side speaks, `(lowest, highest)`.
-pub const PROTOCOL: (u32, u32) = (1, 1);
+/// The protocol versions this side speaks, `(lowest, highest)`. Version 2 (plans/ML-Helper.md H7) runs each session
+/// on its device's engine when the configure says `per_device` ([`PER_DEVICE`]); a helper of version 1 runs every
+/// session on the configure's engine, as the server then takes it to.
+pub const PROTOCOL: (u32, u32) = (1, 2);
+
+/// The first protocol version whose helper runs each session on its device's engine (`ml@engine` `auto`,
+/// [`message::runs_per_device`]).
+pub const PER_DEVICE: u32 = 2;
 
 /// Why a frame or a message could not be read or written. After any but [`ProtoError::Message`] and
 /// [`ProtoError::File`] the stream is no longer in step and the link is ended.

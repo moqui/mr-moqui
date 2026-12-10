@@ -106,8 +106,12 @@ pub struct EngineConfig {
     pub max_memory_mb: u64,
     /// 0 unloads a session as soon as its caller lets it go.
     pub idle_unload_minutes: u64,
-    /// `ml@engine`: the tensor engine every session's device is of (plans/ML-Burn-Engine.md §2).
+    /// `ml@engine`: the tensor engine every session's device is of (plans/ML-Burn-Engine.md §2); with `per_device`,
+    /// the one a GPU both engines run here is taken on.
     pub engine: crate::tensor::Engine,
+    /// `ml@engine` `auto` (plans/ML-Helper.md H7): each session on the engine its device needs, the CPU on candle's
+    /// whatever the build ([`device::session_device`]).
+    pub per_device: bool,
     pub device: DeviceKind,
     pub isolation: Isolation,
     /// Waiting places in each mode's queue.
@@ -141,6 +145,7 @@ impl Default for EngineConfig {
             max_memory_mb: 0,
             idle_unload_minutes: 15,
             engine: crate::tensor::Engine::Candle,
+            per_device: false,
             device: DeviceKind::Auto,
             isolation: Isolation::InProcess,
             queue_depth: 32,
@@ -213,6 +218,8 @@ pub struct ModelSpec {
     pub dtype: Option<String>,
     /// `None` is the engine's `device`.
     pub device: Option<DeviceKind>,
+    /// The engine its row asks for (`burn-cpu`: Burn's Flex); `None` is its device's ([`device::session_device`]).
+    pub engine: Option<crate::tensor::Engine>,
     /// Directories `ec.ml.require(name)` loads shared libraries from: the components' `ml/` (plans §2.1.3).
     pub lib_roots: Vec<PathBuf>,
 }
@@ -228,14 +235,15 @@ impl ModelSpec {
         moqui_ml_proto::types::ModelSpec::from_catalog(entry, store, script, on).map(ModelSpec::from)
     }
 
-    /// Sessions are reused only for the same model, script, settings and device.
+    /// Sessions are reused only for the same model, script, settings, device and engine.
     fn key(&self) -> String {
         format!(
-            "{}\u{1}{}\u{1}{}\u{1}{:?}\u{1}{:?}",
+            "{}\u{1}{}\u{1}{}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
             self.id,
             self.script.display(),
             self.settings,
             self.device,
+            self.engine,
             self.dtype
         )
     }
@@ -629,8 +637,8 @@ impl Engine {
         }
         let compute_threads = super::pool::init_compute_pool(config.threads);
         // Burn's GPU kernels compiled once per machine, under the models (a resolved location: a relative one, the
-        // default a test leaves, keeps CubeCL's own)
-        if config.engine == crate::tensor::Engine::Burn && config.models_location.is_absolute() {
+        // default a test leaves, keeps CubeCL's own); a session on Burn may run with any ml@engine (`auto`'s Vulkan)
+        if config.models_location.is_absolute() {
             crate::device::set_kernel_cache(&config.models_location.join(".kernels"));
         }
         let inner = Arc::new(Inner {
@@ -700,7 +708,7 @@ impl Engine {
         // the device first (an explicit one that does not open is a configuration error, `auto` falls back to the
         // CPU), so the need is measured at the dtype the weights load at there
         let kind = inner.device_kind(spec);
-        let device = device::device(inner.config.engine, kind).map_err(|e| {
+        let device = inner.session_device(spec).map_err(|e| {
             let set_by = if spec.device.is_some() {
                 "its own device setting"
             } else {
@@ -879,7 +887,7 @@ impl Engine {
                 note: None,
             }
         };
-        let Ok(device) = device::device(inner.config.engine, inner.device_kind(spec)) else {
+        let Ok(device) = inner.session_device(spec) else {
             return host(spec.need);
         };
         let place = inner.placement(spec, &device);
@@ -889,7 +897,7 @@ impl Engine {
         let memory = (inner.hooks.device_memory)(&device);
         // Burn's GPUs say nothing of their free memory: the figure is the system's at the helper's start, less this
         // helper's own use since
-        let note = (inner.config.engine == crate::tensor::Engine::Burn)
+        let note = (device.engine() == crate::tensor::Engine::Burn)
             .then(|| moqui_ml_proto::types::burn_gpu_note(memory.is_some_and(|m| m.available_bytes.is_some())));
         let memory = memory.unwrap_or_default();
         let weights_key = inner.weights_key(spec);
@@ -922,9 +930,11 @@ impl Engine {
         }
     }
 
-    /// The memory of the device `kind` of this engine now, when it is a GPU that opens (the helper's status).
+    /// The memory of the device `kind` now, as a session there opens it, when it is a GPU that opens (the helper's
+    /// status).
     pub fn device_memory(&self, kind: DeviceKind) -> Option<Memory> {
-        let device = device::device(self.inner.config.engine, kind).ok()?;
+        let config = &self.inner.config;
+        let device = device::session_device(config.engine, config.per_device, None, kind).ok()?;
         if device.is_cpu() {
             return None;
         }
@@ -1038,7 +1048,7 @@ impl Drop for Engine {
 /// other callers, at least the default 4; 4 on a CPU.
 fn auto_concurrent(config: &EngineConfig, hooks: &EngineHooks) -> usize {
     const DEFAULT: usize = 4;
-    let total = device::device(config.engine, config.device)
+    let total = device::session_device(config.engine, config.per_device, None, config.device)
         .ok()
         .filter(|device| !device.is_cpu())
         .and_then(|device| (hooks.device_memory)(&device))
@@ -1173,7 +1183,19 @@ impl Inner {
     }
 
     fn weights_key(&self, spec: &ModelSpec) -> String {
-        format!("{}\u{1}{:?}\u{1}{:?}", spec.id, spec.dtype, self.device_kind(spec))
+        format!(
+            "{}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
+            spec.id,
+            spec.dtype,
+            self.device_kind(spec),
+            spec.engine
+        )
+    }
+
+    /// The device a session of `spec` opens ([`device::session_device`]).
+    fn session_device(&self, spec: &ModelSpec) -> crate::error::Result<Device> {
+        let config = &self.config;
+        device::session_device(config.engine, config.per_device, spec.engine, self.device_kind(spec))
     }
 
     /// Where `spec` is held on `device` and what it needs there: on a GPU measured from its files at the dtype each
@@ -1194,7 +1216,7 @@ impl Inner {
                 need: *need,
             };
         }
-        let engine = match self.config.engine {
+        let engine = match device.engine() {
             crate::tensor::Engine::Candle => "candle",
             _ => "burn",
         };
@@ -1240,7 +1262,14 @@ impl Inner {
         if files.is_empty() || !files.iter().all(|(f, _)| f.is_file()) {
             return None;
         }
-        let on = gpu.unwrap_or_else(|| held_on(self.config.engine, self.device_kind(spec)).into());
+        // where the session's device holds them; that engine's CPU when it does not open (as a session then fails)
+        let on = gpu.unwrap_or_else(|| {
+            match self.session_device(spec) {
+                Ok(device) => held_on_device(&device),
+                Err(_) => held_on(spec.engine.unwrap_or(self.config.engine), self.device_kind(spec)),
+            }
+            .into()
+        });
         let quantize = spec.settings.get("quantize").is_some_and(|q| q.is_string());
         need_of_files_on(&files, spec.dtype.as_deref(), on, quantize, spec.need.working_bytes).ok()
     }

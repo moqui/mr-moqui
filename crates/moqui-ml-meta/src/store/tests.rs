@@ -264,8 +264,8 @@ fn a_quantized_need_counts_what_the_scripts_hold() {
 }
 
 /// On a GPU a file counts at the dtype its script loads it at there (plans/ML-Helper.md H-6): the file's own, its
-/// rules' (an f16 asked loaded at f32, f32 on Burn's CUDA with none asked, a codec always at f32), and f32 for bf16 on a
-/// GPU without it.
+/// rules' (an f16 asked loaded at f32, f32 on Burn's CUDA with none asked, a codec always at f32), and f32 for bf16 on
+/// a GPU without it.
 #[test]
 fn a_gpu_need_counts_the_dtype_the_script_loads_at() {
     let scratch = Scratch::new("need-gpu");
@@ -585,6 +585,41 @@ fn the_hf_layout_verifies_against_a_catalog_entry() {
         "{} for a file of {file}",
         need.weights_bytes
     );
+}
+
+/// The framework's catalog against the models downloaded here (`hf download` into the main checkout's
+/// `runtime/models`): `MOQUI_ML_VERIFY_MODELS` (comma separated ids; the 1.7B speech models when unset) each present
+/// and checked by size and SHA-256 as `moqui models verify` does, changing nothing (`Store::verify` would remove a file
+/// that does not match).
+#[test]
+#[ignore = "needs the models in runtime/models; reads every byte of them"]
+fn the_framework_catalog_verifies_against_the_downloaded_models() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/ml/catalog.json");
+    let catalog = Catalog::parse(&std::fs::read_to_string(path).expect("the catalog"), "framework").expect("parses");
+    assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
+    let ids = std::env::var("MOQUI_ML_VERIFY_MODELS")
+        .unwrap_or_else(|_| "qwen3-asr-1.7b,qwen3-tts-1.7b-customvoice".to_string());
+    for id in ids.split(',').map(str::trim).filter(|id| !id.is_empty()) {
+        let model = catalog.get(id).unwrap_or_else(|| panic!("{id} is in the catalog"));
+        let dir = find_up(&format!("runtime/models/{id}")).unwrap_or_else(|| panic!("runtime/models/{id}"));
+        let store = Store::new(dir.parent().expect("models").to_path_buf(), Vec::new());
+        assert_eq!(store.status(model), Status::Present, "{id}");
+        for file in &model.files {
+            let path = store.file_path(id, &file.path).expect("inside the store");
+            assert_eq!(
+                std::fs::metadata(&path).expect("there").len(),
+                file.size,
+                "{id} {}",
+                file.path
+            );
+            assert_eq!(sha256_file(&path).expect("read"), file.sha256, "{id} {}", file.path);
+        }
+        println!(
+            "{id}: {} files, {} bytes, verified",
+            model.files.len(),
+            model.download_bytes()
+        );
+    }
 }
 
 /// A fetch that tries to fetch the same model again from inside its own body.

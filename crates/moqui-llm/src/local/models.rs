@@ -80,8 +80,11 @@ pub struct MlSettings {
     pub max_concurrent: usize,
     pub max_memory_mb: u64,
     pub idle_unload_minutes: u64,
-    /// `ml@engine`: candle (the default) or burn (plans/ML-Burn-Engine.md §2).
+    /// `ml@engine`: `auto` (the default: each session on the engine its device needs, plans/ML-Helper.md H7) is
+    /// candle with `per_device`; `candle` or `burn` (plans/ML-Burn-Engine.md §2) every session on it.
     pub engine: Engine,
+    /// `ml@engine` `auto`.
+    pub per_device: bool,
     pub device: DeviceKind,
     pub isolation: Isolation,
     /// `ml@helper`: `auto` (a GPU helper whose GPU works, else the CPU helper), or a program's name or path
@@ -133,13 +136,16 @@ impl MlSettings {
         };
         let engine_text = text("engine");
         // whether the helper was built with it is the helper's to say: a session there fails naming it
-        let engine = if engine_text.is_empty() {
-            Engine::Candle
+        let (engine, per_device) = if engine_text.is_empty() || engine_text.eq_ignore_ascii_case("auto") {
+            (Engine::Candle, true)
         } else {
-            Engine::parse(&engine_text).unwrap_or_else(|error| {
-                tracing::error!("ml@engine: {error}; candle is used");
-                Engine::Candle
-            })
+            Engine::parse(&engine_text).map_or_else(
+                |error| {
+                    tracing::error!("ml@engine: {error} (or auto); auto is used");
+                    (Engine::Candle, true)
+                },
+                |engine| (engine, false),
+            )
         };
         let device_text = text("device");
         let device = if device_text.is_empty() {
@@ -201,6 +207,7 @@ impl MlSettings {
             max_memory_mb: number("max-memory-mb", 0),
             idle_unload_minutes: number("idle-unload-minutes", DEFAULT_IDLE_UNLOAD_MINUTES),
             engine,
+            per_device,
             device,
             isolation,
             helper: match text("helper") {
@@ -236,9 +243,27 @@ impl MlSettings {
             max_memory_mb: self.max_memory_mb,
             idle_unload_minutes: self.idle_unload_minutes,
             engine: self.engine,
+            per_device: self.per_device,
             device: self.device,
             isolation: self.isolation,
             ..EngineConfig::default()
+        }
+    }
+
+    /// `ml@engine` as the conf writes it: `auto`, `candle` or `burn`.
+    pub fn engine_name(&self) -> &'static str {
+        if self.per_device {
+            "auto"
+        } else {
+            self.engine.name()
+        }
+    }
+
+    /// `ml@engine` as the helper's choice reads it (`ml@helper` `auto`).
+    pub fn engine_choice(&self) -> super::remote::EngineChoice {
+        super::remote::EngineChoice {
+            engine: self.engine,
+            per_device: self.per_device,
         }
     }
 

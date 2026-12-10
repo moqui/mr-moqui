@@ -378,6 +378,7 @@ fn a_gpu_fit_is_measured_against_its_memory() {
         need: need(GIB, GIB),
         dtype: None,
         device: None,
+        engine: None,
         lib_roots: Vec::new(),
     });
     assert_eq!(report.device, None);
@@ -444,6 +445,7 @@ fn cuda_refuses_a_load_past_the_free_memory() {
         need: need(GIB, 256 << 20),
         dtype: None,
         device: None,
+        engine: None,
         lib_roots: Vec::new(),
     };
     let report = engine.fit_spec(&spec);

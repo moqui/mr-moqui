@@ -219,10 +219,11 @@ fn valid_hand_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
 }
 
-/// A device name as a row or `ml@device` gives it, read as the engine reads both (`DeviceKind::parse`): `cpu`,
-/// `metal`, `metal:1`, `cuda`, `cuda:1`, `vulkan`, `vulkan:1` or `auto`.
+/// A device name as a row gives it, read as the engine reads it (`DeviceKind::parse_with_engine`): `cpu`,
+/// `metal`, `metal:1`, `cuda`, `cuda:1`, `vulkan`, `vulkan:1`, `auto`, and Burn's named with its engine (`burn-cpu`,
+/// Flex; `burn-cuda`, `burn-metal`; plans/ML-Helper.md H7).
 fn valid_device(text: &str) -> bool {
-    !text.trim().is_empty() && moqui_ml_meta::device::DeviceKind::parse(text).is_ok()
+    !text.trim().is_empty() && moqui_ml_meta::device::DeviceKind::parse_with_engine(text).is_ok()
 }
 
 fn disable_authz() -> Option<moqui_core::context::AuthzGuard> {
@@ -825,7 +826,9 @@ pub(crate) fn store_local_model_settings(parameters: &Parameters, facade: &Entit
     let idle = whole("idleUnloadMinutes", 7 * 24 * 60, &mut problems);
     let device = text(parameters, "device").map(|device| device.to_ascii_lowercase());
     if let Some(device) = device.as_deref().filter(|device| !valid_device(device)) {
-        problems.push(format!("device {device} is not cpu, metal, cuda, vulkan or auto"));
+        problems.push(format!(
+            "device {device} is not cpu, metal, cuda, vulkan, auto or burn-cpu"
+        ));
     }
     let dtype = text(parameters, "dtype").map(|dtype| dtype.to_ascii_lowercase());
     if let Some(dtype) = dtype

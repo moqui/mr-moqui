@@ -35,6 +35,7 @@
 
 use std::path::{Path, PathBuf};
 
+use moqui_ml_meta::device::BuiltWith;
 use moqui_ml_proto::message::Configure;
 
 /// The system's libraries, read (dlopen'd when a model first needs them: cuBLAS, a Vulkan driver), never executed.
@@ -113,6 +114,11 @@ pub fn no_core_dumps() -> Result<(), String> {
 /// What `configure` lets the helper reach, for the executable `exe` (its own file, never its directory), each path
 /// that exists (the kernel cache and the spill directory made first).
 pub fn reach(configure: &Configure, exe: Option<&Path>) -> Reach {
+    reach_built(configure, exe, &moqui_ml::device::built_with())
+}
+
+/// [`reach`] for a helper built with `built`.
+fn reach_built(configure: &Configure, exe: Option<&Path>, built: &BuiltWith) -> Reach {
     let engine = &configure.engine;
     let mut data: Vec<PathBuf> = vec![engine.models_location.clone()];
     data.extend(engine.model_roots.iter().cloned());
@@ -121,8 +127,11 @@ pub fn reach(configure: &Configure, exe: Option<&Path>) -> Reach {
     data.extend(exe.map(Path::to_path_buf));
     let system: Vec<PathBuf> = LIBRARIES.iter().chain(SYSTEM).map(PathBuf::from).collect();
     let mut write = Vec::new();
-    // the kernel cache is Burn's GPU kernels': made and written only when sessions run on Burn
-    let burn = configure.engine.engine == moqui_ml_proto::types::TensorEngine::Burn;
+    // the kernel cache is Burn's GPU kernels': made and written only when sessions may run on Burn's GPU, with
+    // ml@engine burn, or with auto (each session on its device's engine, plans/ML-Helper.md H7) in a helper built with
+    // one of Burn's GPU backends (the Vulkan helper's GPU sessions)
+    let burn = configure.engine.engine == moqui_ml_proto::types::TensorEngine::Burn
+        || (configure.engine.per_device && (built.burn_cuda || built.burn_vulkan || built.burn_metal));
     let kernel_cache = configure.kernel_cache.as_ref().filter(|_| burn);
     for dir in [kernel_cache, configure.spill.as_ref()].into_iter().flatten() {
         if let Err(error) = std::fs::create_dir_all(dir) {

@@ -84,6 +84,7 @@ impl Spawn for InProcess {
                     total_bytes: None,
                     free_bytes: None,
                     bf16: None,
+                    integrated: None,
                 })
                 .chain(self.gpus.iter().cloned())
                 .collect(),

@@ -75,7 +75,7 @@ use moqui_helper::process::Spawn;
 use moqui_ml_meta::catalog::FileLoad;
 use moqui_ml_meta::catalog::{Catalog, CatalogEntry, Mode};
 use moqui_ml_meta::device::DeviceKind;
-use moqui_ml_meta::store::need::{need_of_files_with, HeldOn, Need};
+use moqui_ml_meta::store::need::{device_class, need_of_files_with, HeldOn, Need};
 use moqui_ml_meta::store::{mib, Fetch, Progress, Status, Store, StoreError};
 use moqui_ml_proto::types::{
     self as ml, Chunk, DownloadPolicy, ErrorKind, ModelSpec, Pcm, Request, Response, SessionError,
@@ -434,8 +434,16 @@ pub struct Resolved {
 
 /// A family's variants in the order a session tries them, each with the device it opens on: with a GPU, the variants
 /// meant for a GPU, those for a GPU alone first, on it; then the variants meant for a CPU on the CPU (every variant when
-/// none is, so a family always has one there).
-pub fn family_order<'a>(members: &[&'a CatalogEntry], gpu: Option<DeviceKind>) -> Vec<(&'a CatalogEntry, DeviceKind)> {
+/// none is, so a family always has one there). A variant whose `keeps_up_on` leaves out a device's class (its engine
+/// there, `engine_of`, and its kind) is passed over on it (plans/ML-Helper.md H3, H7: Qwen3-TTS does not keep up on
+/// Burn's Vulkan). When that leaves the family nothing (`ml@engine` `burn` on the Vulkan helper, whose CPU is Flex),
+/// the variants for a GPU alone are passed over and the rest kept in their order (the smaller on the GPU, then on the
+/// CPU, as before `keeps_up_on`), said once in the log.
+pub fn family_order<'a>(
+    members: &[&'a CatalogEntry],
+    gpu: Option<DeviceKind>,
+    engine_of: &dyn Fn(DeviceKind) -> ml::TensorEngine,
+) -> Vec<(&'a CatalogEntry, DeviceKind)> {
     let mut order = Vec::new();
     if let Some(gpu) = gpu {
         let alone = members.iter().filter(|m| m.gpu_only());
@@ -449,7 +457,42 @@ pub fn family_order<'a>(members: &[&'a CatalogEntry], gpu: Option<DeviceKind>) -
         cpu
     };
     order.extend(cpu.into_iter().map(|m| (*m, DeviceKind::Cpu)));
-    order
+    let class = |device: DeviceKind| device_class(engine_of(device).name(), device);
+    let kept: Vec<(&CatalogEntry, DeviceKind)> = order
+        .iter()
+        .filter(|(entry, device)| entry.keeps_up_on(class(*device)))
+        .copied()
+        .collect();
+    if !kept.is_empty() || order.is_empty() {
+        return kept;
+    }
+    // nothing keeps up live here: not the biggest and slowest first, but the smaller variants (plans/ML-Helper.md H3)
+    let mut classes: Vec<&str> = order.iter().filter_map(|(_, device)| class(*device)).collect();
+    classes.dedup();
+    let family = order[0].0.family.as_deref().unwrap_or(&order[0].0.id);
+    said_once(&format!("keeps-up {family} {}", classes.join(",")), || {
+        tracing::warn!(
+            "no variant of the model family {family} keeps up live on {} here; its variants for a GPU alone are passed \
+             over, and the rest tried (ml@engine auto runs a CPU session on candle's CPU at q8_0, which keeps up; said \
+             once)",
+            classes.join(" or ")
+        );
+    });
+    let smaller: Vec<(&CatalogEntry, DeviceKind)> =
+        order.iter().filter(|(entry, _)| !entry.gpu_only()).copied().collect();
+    if smaller.is_empty() {
+        order
+    } else {
+        smaller
+    }
+}
+
+/// Runs `log` the first time `key` is seen in this process.
+fn said_once(key: &str, log: impl FnOnce()) {
+    static SAID: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    if lock(&SAID).get_or_insert_with(HashSet::new).insert(key.to_string()) {
+        log();
+    }
 }
 
 /// What family `members` would resolve to with nothing loaded, on a helper whose GPU is `gpu` (its hello's; none on a
@@ -458,20 +501,22 @@ pub fn family_order<'a>(members: &[&'a CatalogEntry], gpu: Option<DeviceKind>) -
 pub fn family_choice<'a>(
     members: &[&'a CatalogEntry],
     store: &Store,
-    engine: ml::TensorEngine,
+    engine_of: &dyn Fn(DeviceKind) -> ml::TensorEngine,
     gpu: Option<&moqui_ml_proto::message::DeviceInfo>,
 ) -> Option<(&'a CatalogEntry, DeviceKind)> {
     let kind = gpu.and_then(|gpu| gpu.kind.known());
-    family_order(members, kind).into_iter().find(|(entry, device)| {
-        store.status(entry) == Status::Present
-            && match gpu.filter(|_| *device != DeviceKind::Cpu) {
-                Some(gpu) => {
-                    let need = super::remote::gpu_need_of(store, entry, engine, gpu);
-                    !gpu.total_bytes.is_some_and(|total| need.total() > total)
+    family_order(members, kind, engine_of)
+        .into_iter()
+        .find(|(entry, device)| {
+            store.status(entry) == Status::Present
+                && match gpu.filter(|_| *device != DeviceKind::Cpu) {
+                    Some(gpu) => {
+                        let need = super::remote::gpu_need_of(store, entry, engine_of(*device), gpu);
+                        !gpu.total_bytes.is_some_and(|total| need.total() > total)
+                    }
+                    None => true,
                 }
-                None => true,
-            }
-    })
+        })
 }
 
 impl std::fmt::Debug for BuiltIn {
@@ -560,7 +605,7 @@ impl BuiltIn {
             return 1;
         };
         let by_compute = moqui_ml_meta::hardware::legs_per_gpu(total);
-        let engine = self.engine.config().engine;
+        let engine_of = |kind: DeviceKind| self.engine.engine_on(None, kind);
         let (mut weights, mut working) = (0u64, 0u64);
         for mode in [Mode::Stt, Mode::Tts] {
             let family = self
@@ -571,10 +616,16 @@ impl BuiltIn {
                 .find_map(|m| m.family.as_deref());
             let Some(family) = family else { continue };
             let members = self.catalog.family(family);
-            if let Some((entry, _)) = family_order(&members, gpu.kind.known()).first() {
-                let need = super::remote::gpu_need_of(&self.store, entry, engine, gpu);
-                weights = weights.saturating_add(need.weights_bytes);
-                working = working.saturating_add(need.working_bytes);
+            // the family's first choice here; one that keeps to the CPU (Qwen3-TTS on Burn's Vulkan, plans/ML-Helper.md
+            // H7) serves one leg in real time, as a CPU helper does
+            match family_order(&members, gpu.kind.known(), &engine_of).into_iter().next() {
+                Some((_, DeviceKind::Cpu)) => return 1,
+                Some((entry, device)) => {
+                    let need = super::remote::gpu_need_of(&self.store, entry, engine_of(device), gpu);
+                    weights = weights.saturating_add(need.weights_bytes);
+                    working = working.saturating_add(need.working_bytes);
+                }
+                None => {}
             }
         }
         // the agent's chat model, when it loads on this GPU: its weights once, a conversation's cache per leg
@@ -584,6 +635,9 @@ impl BuiltIn {
                 .is_some_and(|on| on.kind.known() == gpu.kind.known())
         });
         if let Some(spec) = chat {
+            let engine = self
+                .engine
+                .engine_on(spec.engine, gpu.kind.known().unwrap_or(DeviceKind::Auto));
             let need = super::remote::gpu_need(engine, &spec, gpu);
             weights = weights.saturating_add(need.weights_bytes);
             working = working.saturating_add(need.working_bytes);
@@ -699,9 +753,13 @@ impl BuiltIn {
     /// What model `name` needs in memory here: a catalog model's files as they are in the store (their catalog sizes
     /// for those not fetched), a model added by hand's files, each at the dtype and on the device its row names.
     pub fn need_of(&self, name: &str) -> Option<Need> {
-        need_for(&self.store, &self.catalog, name, self.row(name).as_ref(), &|device| {
-            self.engine.held_on(device)
-        })
+        need_for(
+            &self.store,
+            &self.catalog,
+            name,
+            self.row(name).as_ref(),
+            &|device, asked| self.engine.held_on(device, asked),
+        )
     }
 
     /// The fit mark of model `name` on this machine now (§2.1.4's admission check), when its need is known.
@@ -812,9 +870,10 @@ impl BuiltIn {
         ))
     }
 
-    /// Where the weights are held on `device` (`None`: the engine's own), as the helper's devices are.
-    fn held_on_for(&self, device: Option<DeviceKind>) -> HeldOn {
-        self.engine.held_on(device)
+    /// Where the weights are held on `device` (`None`: the engine's own), its row asking for the engine `asked`, as the
+    /// helper's devices are.
+    fn held_on_for(&self, device: Option<DeviceKind>, asked: Option<ml::TensorEngine>) -> HeldOn {
+        self.engine.held_on(device, asked)
     }
 
     /// What a session of `model` in `mode` runs: its catalog entry checked for the mode and its files, with its row's
@@ -853,12 +912,12 @@ impl BuiltIn {
     /// need then estimated from their catalog sizes).
     fn catalog_spec(&self, entry: &CatalogEntry, row: Option<&LocalModelRow>) -> Result<ModelSpec, String> {
         let script = self.sources.script(&entry.script)?;
-        let mut spec = ModelSpec::from_catalog(entry, &self.store, script, self.held_on_for(None))
+        let mut spec = ModelSpec::from_catalog(entry, &self.store, script, self.held_on_for(None, None))
             .map_err(|error| error.to_string())?;
         spec.lib_roots.clone_from(&self.lib_roots);
         if let Some(row) = row {
             spec.settings = merged_settings(&spec.settings, row);
-            spec.device = device_of(row)?;
+            (spec.device, spec.engine) = row_device(row)?;
             if row.dtype.is_some() {
                 spec.dtype.clone_from(&row.dtype);
             }
@@ -869,7 +928,7 @@ impl BuiltIn {
                 spec.need = need_of_files_with(
                     &weights,
                     spec.dtype.as_deref(),
-                    self.held_on_for(spec.device),
+                    self.held_on_for(spec.device, spec.engine),
                     quantizes(&spec.settings),
                     spec.need.working_bytes,
                 )
@@ -919,12 +978,12 @@ impl BuiltIn {
             .inspect_hand_model(Path::new(location))
             .map_err(|error| LocalError::NotDownloaded(format!("{what}: {error}")))?;
         let (script, script_sha256) = self.hand_script(&what, row, &found.dir)?;
-        let device = device_of(row).map_err(|why| LocalError::Failed(format!("{what}: {why}")))?;
+        let (device, engine) = row_device(row).map_err(|why| LocalError::Failed(format!("{what}: {why}")))?;
         let settings = merged_settings(&Json::Object(serde_json::Map::new()), row);
         let need = need_of_files_with(
             &dense_loads(&found.weights),
             row.dtype.as_deref(),
-            self.held_on_for(device),
+            self.held_on_for(device, engine),
             quantizes(&settings),
             working_bytes(row, &found.weights),
         )
@@ -943,6 +1002,7 @@ impl BuiltIn {
             need,
             dtype: row.dtype.clone(),
             device,
+            engine,
             lib_roots: self.lib_roots.clone(),
         })
     }
@@ -1164,7 +1224,8 @@ impl BuiltIn {
             )
             .and_then(|_| self.engine.gpu(None));
         let gpu = gpu_info.as_ref().and_then(|info| info.kind.known());
-        let plan = family_plan(&family_order(&members, gpu), |entry| {
+        let engine_of = |kind: DeviceKind| self.engine.engine_on(None, kind);
+        let plan = family_plan(&family_order(&members, gpu, &engine_of), |entry| {
             self.row(&entry.id).and_then(|row| device_of(&row).ok().flatten())
         });
         let stopping = || self.stopping.load(Ordering::SeqCst);
@@ -1790,14 +1851,18 @@ pub fn need_for(
     catalog: &Catalog,
     name: &str,
     row: Option<&LocalModelRow>,
-    held_on: &dyn Fn(Option<DeviceKind>) -> HeldOn,
+    held_on: &dyn Fn(Option<DeviceKind>, Option<ml::TensorEngine>) -> HeldOn,
 ) -> Option<Need> {
+    let held_on_row = |row: &LocalModelRow| {
+        let (device, engine) = row_device(row).unwrap_or_default();
+        held_on(device, engine)
+    };
     if let Some(entry) = catalog.get(name) {
-        let mut need = store.need(entry, held_on(None));
+        let mut need = store.need(entry, held_on(None, None));
         if let Some(row) = row.filter(|row| !row.is_hand() && (row.dtype.is_some() || row.device.is_some())) {
             let present = weight_files(store, entry, true);
             let dtype = row.dtype.as_deref().or(entry.dtype.as_deref());
-            let on = held_on(device_of(row).ok().flatten());
+            let on = held_on_row(row);
             let quantize = quantizes(&merged_settings(&entry.settings, row));
             if need.exact && !present.is_empty() {
                 if let Ok(measured) = need_of_files_with(&present, dtype, on, quantize, need.working_bytes) {
@@ -1809,7 +1874,7 @@ pub fn need_for(
     }
     let row = row.filter(|row| row.is_hand())?;
     let found = store.inspect_hand_model(Path::new(row.location.as_deref()?)).ok()?;
-    let on = held_on(device_of(row).ok().flatten());
+    let on = held_on_row(row);
     let settings = merged_settings(&Json::Object(serde_json::Map::new()), row);
     need_of_files_with(
         &dense_loads(&found.weights),
@@ -1880,10 +1945,18 @@ fn hand_key(row: &LocalModelRow) -> String {
 
 /// The device a row names, `None` for the engine's.
 pub(crate) fn device_of(row: &LocalModelRow) -> Result<Option<DeviceKind>, String> {
-    row.device
-        .as_deref()
-        .map(|text| DeviceKind::parse(text).map_err(|error| format!("its device {text:?}: {error}")))
-        .transpose()
+    row_device(row).map(|(device, _)| device)
+}
+
+/// A row's device and the engine it asks for (`burn-cpu`: Burn's Flex; plans/ML-Helper.md H7), as
+/// `moqui_ml_proto::types::parse_device` reads them.
+pub(crate) fn row_device(row: &LocalModelRow) -> Result<(Option<DeviceKind>, Option<ml::TensorEngine>), String> {
+    let Some(text) = row.device.as_deref() else {
+        return Ok((None, None));
+    };
+    ml::parse_device(text)
+        .map(|(device, engine)| (Some(device), engine))
+        .map_err(|error| format!("its device {text:?}: {error}"))
 }
 
 /// The working memory of a model added by hand: its settings' `working_memory_mb`; else for a chat model's GGUF its

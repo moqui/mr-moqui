@@ -83,6 +83,7 @@ impl Scratch {
             need: Need::default(),
             dtype: None,
             device: None,
+            engine: None,
             lib_roots: Vec::new(),
         }
     }
@@ -225,6 +226,7 @@ impl Spawn for OtherVersion {
                 total_bytes: None,
                 free_bytes: None,
                 bf16: None,
+                integrated: None,
             }];
             hello.memory = Memory::default();
             let _ = write_message(&mut out_write, &Envelope::new(Body::Hello(hello)), None);
@@ -371,24 +373,104 @@ fn a_slow_choice_of_the_helper_holds_up_only_the_opens_that_wait_for_it() {
 
 #[test]
 fn a_helpers_devices_say_where_weights_are_held() {
-    let cuda = [DeviceKind::Cpu, DeviceKind::Cuda(0)];
-    let vulkan = [DeviceKind::Cpu, DeviceKind::Vulkan(0)];
+    let hello = |engine: TensorEngine, built: &[&str], kind: DeviceKind| {
+        let mut hello = Hello::new("1", engine);
+        hello.built_with = built.iter().map(|name| (*name).to_string()).collect();
+        for kind in [DeviceKind::Cpu, kind] {
+            hello.devices.push(DeviceInfo {
+                kind: kind.into(),
+                name: kind.name(),
+                total_bytes: None,
+                free_bytes: None,
+                bf16: None,
+                integrated: None,
+            });
+        }
+        hello
+    };
+    let cuda = hello(TensorEngine::Candle, &["cpu", "cuda"], DeviceKind::Cuda(0));
+    let vulkan = hello(
+        TensorEngine::Burn,
+        &["cpu", "burn", "burn-vulkan"],
+        DeviceKind::Vulkan(0),
+    );
+    let config = |engine, per_device| EngineConfig {
+        engine,
+        per_device,
+        ..EngineConfig::default()
+    };
+    let (candle, burn) = (config(TensorEngine::Candle, false), config(TensorEngine::Burn, false));
+    let auto = config(TensorEngine::Candle, true);
     // no GPU, or none said yet: the engine's CPU (candle's quantizes)
-    assert_eq!(held_on(TensorEngine::Candle, DeviceKind::Auto, &[]), HeldOn::CandleCpu);
-    assert_eq!(held_on(TensorEngine::Burn, DeviceKind::Auto, &[]), HeldOn::Cpu);
-    assert_eq!(held_on(TensorEngine::Candle, DeviceKind::Auto, &cuda), HeldOn::Gpu);
-    assert_eq!(held_on(TensorEngine::Candle, DeviceKind::Cpu, &cuda), HeldOn::CandleCpu);
-    assert_eq!(held_on(TensorEngine::Candle, DeviceKind::Cuda(0), &cuda), HeldOn::Gpu);
+    assert_eq!(held_on(&candle, None, DeviceKind::Auto, None), HeldOn::CandleCpu);
+    assert_eq!(held_on(&burn, None, DeviceKind::Auto, None), HeldOn::Cpu);
+    assert_eq!(held_on(&candle, None, DeviceKind::Auto, Some(&cuda)), HeldOn::Gpu);
+    assert_eq!(held_on(&candle, None, DeviceKind::Cpu, Some(&cuda)), HeldOn::CandleCpu);
+    assert_eq!(held_on(&candle, None, DeviceKind::Cuda(0), Some(&cuda)), HeldOn::Gpu);
     assert_eq!(
-        held_on(TensorEngine::Candle, DeviceKind::Cuda(1), &cuda),
+        held_on(&candle, None, DeviceKind::Cuda(1), Some(&cuda)),
         HeldOn::CandleCpu
     );
-    // Vulkan is Burn's: candle on a Vulkan helper runs on its CPU
+    // Vulkan is Burn's: ml@engine candle on a Vulkan helper runs on its CPU; burn on its GPU, its CPU being Flex
     assert_eq!(
-        held_on(TensorEngine::Candle, DeviceKind::Auto, &vulkan),
+        held_on(&candle, None, DeviceKind::Auto, Some(&vulkan)),
         HeldOn::CandleCpu
     );
-    assert_eq!(held_on(TensorEngine::Burn, DeviceKind::Auto, &vulkan), HeldOn::Gpu);
+    assert_eq!(held_on(&burn, None, DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
+    assert_eq!(held_on(&burn, None, DeviceKind::Cpu, Some(&vulkan)), HeldOn::Cpu);
+    // ml@engine auto (plans/ML-Helper.md H7): the Vulkan GPU on Burn, the CPU on candle's, which quantizes; a row's
+    // burn-cpu on Flex
+    assert_eq!(held_on(&auto, None, DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
+    assert_eq!(held_on(&auto, None, DeviceKind::Vulkan(0), Some(&vulkan)), HeldOn::Gpu);
+    assert_eq!(held_on(&auto, None, DeviceKind::Cpu, Some(&vulkan)), HeldOn::CandleCpu);
+    assert_eq!(
+        held_on(&auto, Some(TensorEngine::Burn), DeviceKind::Cpu, Some(&vulkan)),
+        HeldOn::Cpu
+    );
+    assert_eq!(
+        engine_on(&auto, None, DeviceKind::Vulkan(0), Some(&vulkan)),
+        TensorEngine::Burn
+    );
+    assert_eq!(
+        engine_on(&auto, None, DeviceKind::Cuda(0), Some(&cuda)),
+        TensorEngine::Candle
+    );
+    assert_eq!(
+        gpu_of(&vulkan, &auto, None, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
+        Some("vulkan:0".to_string())
+    );
+    assert!(gpu_of(&vulkan, &candle, None, DeviceKind::Auto).is_none());
+    // a helper from before H7 (protocol version 1) runs every session on the configure's engine (candle for auto): its
+    // Vulkan GPU is not one a session opens, and its sessions' weights are candle's CPU's
+    let older = Hello {
+        protocol: (1, 1),
+        ..vulkan.clone()
+    };
+    assert!(per_device(&auto, Some(&vulkan)) && !per_device(&auto, Some(&older)));
+    assert!(per_device(&auto, None), "before a hello, as the conf says");
+    assert_eq!(
+        engine_on(&auto, None, DeviceKind::Vulkan(0), Some(&older)),
+        TensorEngine::Candle
+    );
+    assert!(gpu_of(&older, &auto, None, DeviceKind::Auto).is_none());
+    assert_eq!(held_on(&auto, None, DeviceKind::Auto, Some(&older)), HeldOn::CandleCpu);
+    // device auto passes over an integrated GPU, as the helper's own auto does; named, it is taken
+    let mut integrated = vulkan.clone();
+    for device in &mut integrated.devices {
+        if device.kind.known() == Some(DeviceKind::Vulkan(0)) {
+            device.integrated = Some(true);
+        }
+    }
+    assert!(gpu_of(&integrated, &auto, None, DeviceKind::Auto).is_none());
+    assert!(gpu_of(&integrated, &burn, None, DeviceKind::Auto).is_none());
+    assert_eq!(
+        held_on(&auto, None, DeviceKind::Auto, Some(&integrated)),
+        HeldOn::CandleCpu
+    );
+    assert_eq!(
+        gpu_of(&integrated, &auto, None, DeviceKind::Vulkan(0)).map(|gpu| gpu.kind.name()),
+        Some("vulkan:0".to_string())
+    );
     // a fit with nothing loaded: past the memory, most of what is free, or within it
     let config = EngineConfig::default();
     let memory = Memory {

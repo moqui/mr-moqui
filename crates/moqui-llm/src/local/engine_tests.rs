@@ -864,12 +864,12 @@ fn a_rows_device_or_dtype_keeps_the_models_quantize_in_its_need() {
         let engine = scratch
             .engine_with("ask", "3", "cpu", |_| Arc::new(MemoryFetch::default()))
             .with_rows(Arc::new(move |name| (name == "tiny-q").then(|| given.clone())));
-        assert_eq!(engine.held_on_for(None), HeldOn::CandleCpu);
+        assert_eq!(engine.held_on_for(None, None), HeldOn::CandleCpu);
         let spec = engine.spec(&model("q", "tiny-q"), Mode::Embed).expect("a spec");
         assert_eq!(spec.need.weights_bytes, q8, "{device:?} {dtype:?}");
         assert_eq!(spec.need.working_bytes, 1 << 20);
-        let need = need_for(&engine.store, &engine.catalog, "tiny-q", Some(&row), &|kind| {
-            engine.held_on_for(kind)
+        let need = need_for(&engine.store, &engine.catalog, "tiny-q", Some(&row), &|kind, asked| {
+            engine.held_on_for(kind, asked)
         })
         .expect("a need");
         assert_eq!(need.weights_bytes, q8, "{device:?} {dtype:?}");
@@ -879,9 +879,13 @@ fn a_rows_device_or_dtype_keeps_the_models_quantize_in_its_need() {
             settings: Some(serde_json::json!({"quantize": false})),
             ..row
         };
-        let need = need_for(&engine.store, &engine.catalog, "tiny-q", Some(&dense), &|kind| {
-            engine.held_on_for(kind)
-        })
+        let need = need_for(
+            &engine.store,
+            &engine.catalog,
+            "tiny-q",
+            Some(&dense),
+            &|kind, asked| engine.held_on_for(kind, asked),
+        )
         .expect("a need");
         assert_eq!(need.weights_bytes, dense_bytes, "{device:?} {dtype:?}");
         engine.shutdown();
@@ -936,6 +940,7 @@ fn claimed_gpu(total: u64) -> moqui_ml_proto::message::DeviceInfo {
         total_bytes: Some(total),
         free_bytes: Some(total),
         bf16: Some(true),
+        integrated: None,
     }
 }
 
@@ -1014,15 +1019,126 @@ fn a_familys_variants_are_tried_gpu_first_then_cpu() {
     };
     let f = catalog.family("f");
     assert_eq!(
-        names(family_order(&f, Some(DeviceKind::Cuda(0)))),
+        names(family_order(&f, Some(DeviceKind::Cuda(0)), &on_candle)),
         ["large cuda:0", "small cuda:0", "small cpu", "cpu-only cpu"]
     );
-    assert_eq!(names(family_order(&f, None)), ["small cpu", "cpu-only cpu"]);
+    assert_eq!(names(family_order(&f, None, &on_candle)), ["small cpu", "cpu-only cpu"]);
     let g = catalog.family("g");
     assert_eq!(
-        names(family_order(&g, None)),
+        names(family_order(&g, None, &on_candle)),
         ["gpu-alone cpu"],
         "a family always has a CPU try"
+    );
+}
+
+/// Every device on candle (a CUDA helper, or `ml@engine candle`).
+fn on_candle(_: DeviceKind) -> ml::TensorEngine {
+    ml::TensorEngine::Candle
+}
+
+/// `ml@engine auto` in a Vulkan helper (plans/ML-Helper.md H7): the GPU is Burn's, the CPU candle's.
+fn on_vulkan_helper(kind: DeviceKind) -> ml::TensorEngine {
+    match kind {
+        DeviceKind::Vulkan(_) => ml::TensorEngine::Burn,
+        _ => ml::TensorEngine::Candle,
+    }
+}
+
+/// The framework's speech families (plans/ML-Helper.md H3, H7): on candle's CUDA the 1.7B variants first; on Burn's
+/// Vulkan, where Qwen3-TTS does not keep up (its variants keep up on candle's classes alone), text to speech goes to
+/// the 0.6B on candle's CPU while speech to text keeps the 1.7B on the GPU; with no GPU, the 0.6B on the CPU.
+#[test]
+fn a_family_passes_over_a_variant_on_an_engine_it_does_not_keep_up_on() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/ml/catalog.json");
+    let catalog = Catalog::parse(
+        &std::fs::read_to_string(&path).expect("the framework's catalog"),
+        "framework",
+    )
+    .expect("parses");
+    assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
+    let names = |order: Vec<(&CatalogEntry, DeviceKind)>| -> Vec<String> {
+        order
+            .into_iter()
+            .map(|(entry, device)| format!("{} {}", entry.id, device.name()))
+            .collect()
+    };
+    let (asr, tts) = (catalog.family("qwen3-asr"), catalog.family("qwen3-tts"));
+    let cuda = Some(DeviceKind::Cuda(0));
+    let vulkan = Some(DeviceKind::Vulkan(0));
+    assert_eq!(
+        names(family_order(&asr, cuda, &on_candle)),
+        ["qwen3-asr-1.7b cuda:0", "qwen3-asr-0.6b cuda:0", "qwen3-asr-0.6b cpu"]
+    );
+    assert_eq!(
+        names(family_order(&tts, cuda, &on_candle)),
+        [
+            "qwen3-tts-1.7b-customvoice cuda:0",
+            "qwen3-tts-0.6b-customvoice cuda:0",
+            "qwen3-tts-0.6b-customvoice cpu"
+        ]
+    );
+    assert_eq!(
+        names(family_order(&asr, vulkan, &on_vulkan_helper)),
+        [
+            "qwen3-asr-1.7b vulkan:0",
+            "qwen3-asr-0.6b vulkan:0",
+            "qwen3-asr-0.6b cpu"
+        ]
+    );
+    assert_eq!(
+        names(family_order(&tts, vulkan, &on_vulkan_helper)),
+        ["qwen3-tts-0.6b-customvoice cpu"]
+    );
+    assert_eq!(
+        names(family_order(&tts, None, &on_candle)),
+        ["qwen3-tts-0.6b-customvoice cpu"]
+    );
+}
+
+/// plans/ML-Helper.md H3: where no variant keeps up live (`ml@engine` `burn`, every device Burn's, Flex included: an
+/// existing Vulkan deployment's, or a Burn CUDA helper's), the family does not take its biggest and slowest first but
+/// its smaller variants as before `keeps_up_on`: the 0.6B on the GPU, then on the CPU.
+#[test]
+fn a_family_that_keeps_up_nowhere_passes_over_its_variants_for_a_gpu_alone() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/ml/catalog.json");
+    let catalog = Catalog::parse(
+        &std::fs::read_to_string(&path).expect("the framework's catalog"),
+        "framework",
+    )
+    .expect("parses");
+    let names = |order: Vec<(&CatalogEntry, DeviceKind)>| -> Vec<String> {
+        order
+            .into_iter()
+            .map(|(entry, device)| format!("{} {}", entry.id, device.name()))
+            .collect()
+    };
+    let (asr, tts) = (catalog.family("qwen3-asr"), catalog.family("qwen3-tts"));
+    let on_burn = |_: DeviceKind| ml::TensorEngine::Burn;
+    for gpu in [DeviceKind::Vulkan(0), DeviceKind::Cuda(0)] {
+        assert_eq!(
+            names(family_order(&tts, Some(gpu), &on_burn)),
+            [
+                format!("qwen3-tts-0.6b-customvoice {}", gpu.name()),
+                "qwen3-tts-0.6b-customvoice cpu".to_string()
+            ],
+            "on Burn's {}",
+            gpu.name()
+        );
+    }
+    assert_eq!(
+        names(family_order(&tts, None, &on_burn)),
+        ["qwen3-tts-0.6b-customvoice cpu"]
+    );
+    // a family with no keeps_up_on keeps its whole order, the 1.7B on the GPU first
+    assert_eq!(
+        names(family_order(&asr, Some(DeviceKind::Vulkan(0)), &on_burn)),
+        [
+            "qwen3-asr-1.7b vulkan:0",
+            "qwen3-asr-0.6b vulkan:0",
+            "qwen3-asr-0.6b cpu"
+        ]
     );
 }
 
@@ -1095,7 +1211,7 @@ fn a_familys_choice_follows_the_gpus_memory() {
     let engine = engine_claiming(&scratch, "", Vec::new());
     let members = engine.catalog().family("tiny-voice");
     let choice = |gpu: Option<&moqui_ml_proto::message::DeviceInfo>| {
-        family_choice(&members, engine.store(), ml::TensorEngine::Candle, gpu)
+        family_choice(&members, engine.store(), &on_candle, gpu)
             .map(|(entry, device)| format!("{} {}", entry.id, device.name()))
     };
     assert_eq!(
@@ -1183,7 +1299,7 @@ fn a_familys_plan_takes_each_variants_own_device() {
     family_catalog(&scratch);
     let engine = engine_claiming(&scratch, "", Vec::new());
     let members = engine.catalog().family("tiny-voice");
-    let order = family_order(&members, Some(DeviceKind::Cuda(0)));
+    let order = family_order(&members, Some(DeviceKind::Cuda(0)), &on_candle);
     let plan = |own: &dyn Fn(&str) -> Option<DeviceKind>| -> Vec<String> {
         family_plan(&order, |entry| own(&entry.id))
             .into_iter()

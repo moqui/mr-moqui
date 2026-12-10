@@ -24,9 +24,9 @@
 //! Numbers cross finite ([`finite`]): serde_json writes a NaN or an infinity as `null`, which does not read back as an
 //! `f64`, so a NaN timing, score or rate crosses as 0 and an infinity as the largest finite number of its sign.
 //!
-//! What a helper reports of itself (its engine and its devices, in its hello and status) is open
-//! ([`EngineName`], [`DeviceName`]): a name this side does not know, a newer helper's backend, is kept as it came, so the
-//! hello still reads and the server passes over what it does not know.
+//! What a helper reports of itself (its engine and its devices, in its hello and status) is open ([`EngineName`],
+//! [`DeviceName`]): a name this side does not know, a newer helper's backend, is kept as it came, so the hello still
+//! reads and the server passes over what it does not know.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -367,6 +367,60 @@ impl std::fmt::Display for TensorEngine {
     }
 }
 
+/// Which tensor engine a session runs on (`ml@engine`, plans/ML-Helper.md H7): with `per_device` (`auto`, the conf's
+/// default) each session on the engine its device needs: the CPU on candle's (where q8_0's quantizing loads are) in any
+/// build, Vulkan on Burn's, CUDA and Metal on the engine this build runs them on (candle's, or Burn's in a build with
+/// Burn's alone; `engine` where it has both); else (`candle`, `burn`) every session on `engine`, Burn's CPU being Flex.
+/// A model's own engine (`asked`: its row's `burn-cpu`) comes first. `auto` is resolved to a device first; here it
+/// answers `engine`.
+pub fn session_engine(
+    engine: TensorEngine,
+    per_device: bool,
+    asked: Option<TensorEngine>,
+    kind: DeviceKind,
+    built: &moqui_ml_meta::device::BuiltWith,
+) -> TensorEngine {
+    if let Some(asked) = asked {
+        return asked;
+    }
+    if !per_device {
+        return engine;
+    }
+    let either = |candle: bool, burn: bool| match (candle, burn) {
+        (true, false) => TensorEngine::Candle,
+        (false, true) => TensorEngine::Burn,
+        _ => engine,
+    };
+    match kind {
+        DeviceKind::Cpu => TensorEngine::Candle,
+        DeviceKind::Vulkan(_) => TensorEngine::Burn,
+        DeviceKind::Cuda(_) => either(built.cuda, built.burn_cuda),
+        DeviceKind::Metal(_) => either(built.metal, built.burn_metal),
+        DeviceKind::Auto => engine,
+    }
+}
+
+/// Whether `engine` runs the GPU `kind` at all (candle has no Vulkan); never for the CPU or `auto`.
+pub fn runs_gpu(engine: TensorEngine, kind: DeviceKind) -> bool {
+    !matches!(
+        (engine, kind),
+        (_, DeviceKind::Cpu | DeviceKind::Auto) | (TensorEngine::Candle, DeviceKind::Vulkan(_))
+    )
+}
+
+/// A model's device as its `LlmLocalModel` row names it: a device name ([`DeviceKind::parse`]), or one of Burn's named
+/// with its engine as the catalog's device classes are (`burn-cpu`, also `flex`: Burn's CPU; `burn-cuda`, `burn-metal`,
+/// with an ordinal as `cuda:1`), which asks for that engine whatever `ml@engine` says (plans/ML-Helper.md H7).
+///
+/// # Errors
+///
+/// A name that does not read.
+pub fn parse_device(text: &str) -> Result<(DeviceKind, Option<TensorEngine>), String> {
+    let (kind, engine) = DeviceKind::parse_with_engine(text).map_err(|error| error.to_string())?;
+    let engine = engine.map(TensorEngine::parse).transpose()?;
+    Ok((kind, engine))
+}
+
 /// The engine's settings (`moqui_ml::session::EngineConfig`); its defaults are the engine's (a moqui-ml wire test
 /// holds them the same).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -380,6 +434,10 @@ pub struct EngineConfig {
     pub max_memory_mb: u64,
     pub idle_unload_minutes: u64,
     pub engine: TensorEngine,
+    /// `ml@engine` `auto`: each session on its device's engine ([`session_engine`]); absent (a server from before it)
+    /// is every session on `engine`.
+    #[serde(default)]
+    pub per_device: bool,
     pub device: DeviceKind,
     pub isolation: Isolation,
     pub queue_depth: usize,
@@ -404,6 +462,7 @@ impl Default for EngineConfig {
             max_memory_mb: 0,
             idle_unload_minutes: 15,
             engine: TensorEngine::Candle,
+            per_device: false,
             device: DeviceKind::Auto,
             isolation: Isolation::InProcess,
             queue_depth: 32,
@@ -433,6 +492,10 @@ pub struct ModelSpec {
     pub need: Need,
     pub dtype: Option<String>,
     pub device: Option<DeviceKind>,
+    /// The engine its row asks for ([`parse_device`]'s `burn-cpu`); absent is its device's ([`session_engine`]), and
+    /// from a server before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<TensorEngine>,
     pub lib_roots: Vec<PathBuf>,
 }
 
@@ -462,6 +525,7 @@ impl ModelSpec {
             need: store.need(entry, on),
             dtype: entry.dtype.clone(),
             device: None,
+            engine: None,
             lib_roots: Vec::new(),
         })
     }

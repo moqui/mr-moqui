@@ -1356,19 +1356,20 @@
         session threads (auto: on a GPU helper two for each live leg it serves, two per 16 GB, and two more, at least
         4), max-memory-mb what loaded models may hold in all (0: no cap beyond the free memory),
         idle-unload-minutes how long a model with no caller stays loaded (0: unloaded at once). engine is the tensor
-        engine, candle or burn (plans/ML-Burn-Engine.md; burn needs a build with the burn feature, and burn-cuda or
-        burn-vulkan for its GPUs). device is cpu, metal, cuda, vulkan or auto: auto by default, the best the build has
-        (CUDA in a cuda build, else Metal, which every macOS build has, else the CPU, as in the Linux packages; on Burn
-        CUDA, then Vulkan's discrete GPU, then Flex); cpu keeps the models off a GPU. metal is candle's, vulkan Burn's,
-        and on Burn cpu is its Flex backend. isolation is
-        in-process (within the helper's process; worker, a child process of the helper, is later). helper is the helper
-        program: auto takes moqui-ml-helper-cuda, then moqui-ml-helper-vulkan, when one is installed (beside the
-        server's binary, else on the PATH) and reports a working GPU of its kind, else moqui-ml-helper (the CPU, Metal on
-        a Mac); any other value is a program's name on the PATH or a path. helper-idle-exit-minutes is how long the
-        helper runs with no session open and no call before it is stopped, giving its memory back (0: never); it starts
-        again at the next use. -->
+        engine: auto by default, each session on the engine its device needs (plans/ML-Helper.md H7: the CPU on
+        candle's, with its q8_0 loads, in any helper; Vulkan on Burn's; CUDA and Metal on the engine the helper runs
+        them on), or candle or burn for every session (plans/ML-Burn-Engine.md; burn needs a helper built with the burn
+        feature, and burn-cuda or burn-vulkan for its GPUs; its CPU is Flex). device is cpu, metal, cuda, vulkan or
+        auto: auto by default, the best GPU the helper has (CUDA, then Metal, then Vulkan's discrete GPU), else the CPU;
+        cpu keeps the models off a GPU; cuda:1 names nvidia-smi's second GPU. metal is either engine's, vulkan Burn's.
+        isolation is in-process (within the helper's process; worker, a child process of the helper, is later). helper
+        is the helper program: auto takes moqui-ml-helper-cuda, then moqui-ml-helper-vulkan (for a discrete GPU), when
+        one is installed (beside the server's binary, else on the PATH) and reports a working GPU of its kind (of
+        engine's engine when it is candle or burn), else moqui-ml-helper (the CPU, Metal on a Mac); any other value is
+        a program's name on the PATH or a path. helper-idle-exit-minutes is how long the helper runs with no session
+        open and no call before it is stopped, giving its memory back (0: never); it starts again at the next use. -->
     <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-            max-memory-mb="0" idle-unload-minutes="30" engine="candle" device="auto" isolation="in-process"
+            max-memory-mb="0" idle-unload-minutes="30" engine="auto" device="auto" isolation="in-process"
             helper="auto" helper-idle-exit-minutes="30"/>
 
     <!-- Media processing (plans/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md): video and audio probed,

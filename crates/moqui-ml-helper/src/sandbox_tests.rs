@@ -20,7 +20,9 @@ use std::path::{Path, PathBuf};
 use moqui_ml_proto::message::Configure;
 use moqui_ml_proto::types::{EngineConfig, TensorEngine};
 
-use super::reach;
+use moqui_ml_meta::device::BuiltWith;
+
+use super::{reach, reach_built};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("moqui-ml-sandbox-{name}-{}", std::process::id()));
@@ -99,5 +101,29 @@ fn a_burn_helper_also_writes_its_kernel_cache_and_the_system_reach_is_narrow() {
         assert!(path.starts_with("/dev/"), "{}", path.display());
         assert_ne!(path, Path::new("/dev/shm"));
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// With `ml@engine` `auto` (plans/ML-Helper.md H7) the configure says candle with `per_device`, and a Vulkan helper's
+/// GPU sessions still run on Burn: it writes its kernel cache; a helper with no Burn GPU backend does not.
+#[test]
+fn an_auto_helper_with_a_burn_gpu_writes_its_kernel_cache() {
+    let dir = scratch("auto");
+    let mut auto = configure(&dir, TensorEngine::Candle);
+    auto.engine.per_device = true;
+    let vulkan = BuiltWith::from_names(&["cpu", "burn", "burn-vulkan"]);
+    let candle_cuda = BuiltWith::from_names(&["cpu", "cuda"]);
+    assert_eq!(
+        reach_built(&auto, None, &vulkan).write,
+        [dir.join("models/.kernels"), dir.join("tmp/ml-helper")]
+    );
+    assert_eq!(
+        reach_built(&auto, None, &candle_cuda).write,
+        [dir.join("tmp/ml-helper")]
+    );
+    // ml@engine candle on the Vulkan helper: every session on candle, no Burn kernel compiled
+    let candle = configure(&dir, TensorEngine::Candle);
+    let _ = std::fs::remove_dir_all(dir.join("models/.kernels"));
+    assert_eq!(reach_built(&candle, None, &vulkan).write, [dir.join("tmp/ml-helper")]);
     let _ = std::fs::remove_dir_all(&dir);
 }

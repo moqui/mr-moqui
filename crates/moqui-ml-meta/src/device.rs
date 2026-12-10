@@ -70,6 +70,26 @@ impl DeviceKind {
         }
     }
 
+    /// A model's device as its row names it (plans/ML-Helper.md H7): a name [`DeviceKind::parse`] reads, or one of
+    /// Burn's named with its engine as the catalog's device classes are (`burn-cpu`, also `flex`: Burn's CPU;
+    /// `burn-cuda`, `burn-metal`, with an ordinal as `cuda:1`), which asks for the `burn` engine (the second value).
+    pub fn parse_with_engine(text: &str) -> Result<(Self, Option<&'static str>), DeviceError> {
+        let trimmed = text.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower == "flex" {
+            return Ok((DeviceKind::Cpu, Some("burn")));
+        }
+        if let Some(rest) = lower.strip_prefix("burn-") {
+            return match DeviceKind::parse(rest)? {
+                DeviceKind::Auto => Err(DeviceError(format!(
+                    "unknown device '{trimmed}': burn-cpu, burn-cuda, burn-metal or vulkan"
+                ))),
+                kind => Ok((kind, Some("burn"))),
+            };
+        }
+        DeviceKind::parse(trimmed).map(|kind| (kind, None))
+    }
+
     /// The name [`DeviceKind::parse`] reads back: `cpu`, `metal:0`, `cuda:1`, `vulkan:0`, `auto`.
     pub fn name(self) -> String {
         match self {

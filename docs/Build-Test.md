@@ -214,6 +214,25 @@ engine.
   NVIDIA's from its driver (`libnvidia-gl-<version>`). Without a loader or an ICD it starts and reports no GPU, and
   `auto` passes it over.
 
+**The tests' environment.** These variables are read by the engine's tests alone:
+
+- `MOQUI_ML_HELPER`: the helper program moqui-llm's `ml_helper` test and the speech acceptance tests run, else the
+  workspace's `target/<profile>/moqui-ml-helper`. `MOQUI_ML_HELPER_DEVICE=cuda` or `vulkan` runs `ml_helper`'s GPU
+  test on that helper's GPU (a `cuda` or `burn-vulkan` build; with `ml@engine` `auto`, the default), which is passed
+  over without it: `MOQUI_ML_HELPER=<the helper> MOQUI_ML_HELPER_DEVICE=vulkan cargo test -p moqui-llm --features ml
+  --test ml_helper`.
+- `MOQUI_ML_ASR_MODEL`, `MOQUI_ML_TTS_MODEL`: the speech models moqui-ml's real-model tests run (`--test qwen3_asr`,
+  `qwen3_tts` and `m0b`, `-- --ignored`): a directory of `runtime/models` (`qwen3-asr-1.7b`,
+  `qwen3-tts-1.7b-customvoice`), else the 0.6B models.
+- `MOQUI_ML_VERIFY_MODELS`: the catalog ids (comma separated) moqui-ml-meta's ignored
+  `the_framework_catalog_verifies_against_the_downloaded_models` checks against the files downloaded into
+  `runtime/models`, by size and SHA-256, changing nothing; the 1.7B speech models when unset.
+- `MOQUI_ACCEPT_ASR_MODEL`, `MOQUI_ACCEPT_TTS_MODEL`: the speech bindings of moqui-host's voice agent acceptance
+  tests (`rtc::agent::tests::acceptance_*`): a model's id or a family's (`qwen3-asr`, `qwen3-tts`, which resolve to the
+  1.7B variants on a GPU), else the 0.6B models. `MOQUI_ACCEPT_REQUIRE_MODELS=1` fails those tests, and the
+  framework's `CallTranscriptSaved` acceptance spec, when their models are not there, where they otherwise say so and
+  pass.
+
 
 ### Browser libraries of a component
 
@@ -454,7 +473,7 @@ engine's GPU builds are the helper's, `moqui-ml-helper` (its `cuda`, [A CUDA bui
 | `embed-opensearch` | host (`moqui-embedded/opensearch`) | The OpenSearch archive (Linux), unpacked into `install/opensearch/<version>` |
 | `embed-chromium` | host (`moqui-embedded/chromium`) | The Chromium snapshot archive, unpacked into `install/chromium/<revision>` |
 | `cuda` | `moqui-ml-helper` (`moqui-ml`'s `cuda`) | The built-in engine on NVIDIA GPUs: candle's CUDA backend, the helper packaged as `moqui-ml-helper-cuda` ([Built-in models](ai/Built-In-Models.md#the-helper-process), `ml@helper`, `ml@device`) |
-| `burn-vulkan` | `moqui-ml-helper` (`moqui-ml`'s; includes `burn`) | The Burn engine (`ml@engine` `burn`) on a GPU through Vulkan, the helper packaged as `moqui-ml-helper-vulkan`: the one recommended for AMD and Intel GPUs, which candle has no backend for |
+| `burn-vulkan` | `moqui-ml-helper` (`moqui-ml`'s; includes `burn`) | The Burn engine on a GPU through Vulkan, the helper packaged as `moqui-ml-helper-vulkan`: the one recommended for AMD and Intel GPUs, which candle has no backend for (its CPU sessions run on candle's CPU, `ml@engine` `auto`) |
 | `burn`, `burn-cuda`, `burn-metal` | `moqui-ml-helper` (`moqui-ml`'s) | The Burn engine on the CPU (Flex), on CubeCL's CUDA, and on Metal through wgpu: built and tested, not recommended (candle is faster on those, [ML-Burn-Engine](../plans/ML-Burn-Engine.md) §3) |
 
 #### A CUDA build
@@ -483,12 +502,14 @@ machine has (`CUDA_COMPUTE_CAP`, such as `120`, for another), as PTX that the dr
 
 #### A Burn build
 
-candle is the engine (`ml@engine` `candle`) of every package: the CPU, Metal on macOS, CUDA in the CUDA helper. The
-Burn engine is a build option of the helper for a GPU candle cannot use, AMD's and Intel's: `./moq build --ml-helper
-vulkan` (`--features burn-vulkan` in `target/ml-helper-vulkan`), linked beside the server's binary as
-`moqui-ml-helper-vulkan` ([The ML helpers](#the-ml-helpers)), and `ml@engine` `burn`
-(`moqui_conf__ml__engine=burn`). It compiles its kernels at run time through the Vulkan driver, so
-the build needs no SDK on Linux. `ml@device` `auto` takes a discrete GPU, else the CPU (Burn's Flex); an integrated GPU
+candle is the engine of every package: the CPU, Metal on macOS, CUDA in the CUDA helper. The Burn engine is a build
+option of the helper for a GPU candle cannot use, AMD's and Intel's: `./moq build --ml-helper vulkan` (`--features
+burn-vulkan` in `target/ml-helper-vulkan`), linked beside the server's binary as `moqui-ml-helper-vulkan` ([The ML
+helpers](#the-ml-helpers)), which `ml@helper` `auto` takes for a discrete GPU; with `ml@engine` `auto` (the default)
+its GPU sessions run on Burn and its CPU sessions on candle's CPU ([Built-in models, Sessions on their device's
+engine](ai/Built-In-Models.md#sessions-on-their-devices-engine)); `ml@engine` `burn` puts every session on Burn, the CPU
+on Flex. It compiles its kernels at run time through the Vulkan driver, so
+the build needs no SDK on Linux. `ml@device` `auto` takes a discrete GPU, else the CPU; an integrated GPU
 (most of Intel's, AMD's APUs) is taken only by name, `vulkan`, as it can be slower than the CPU and short of memory:
 measure first. On NVIDIA prefer candle's CUDA, 5 to 8 times Burn's on decode loops. `burn-vulkan` adds about 91 MiB to
 the helper (`burn-cuda` 142). NVIDIA's Vulkan has no bfloat16, so a model loads at float32 there unless asked for
