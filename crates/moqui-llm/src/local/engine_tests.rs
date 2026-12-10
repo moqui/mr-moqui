@@ -1045,9 +1045,8 @@ fn on_vulkan_helper(kind: DeviceKind) -> ml::TensorEngine {
 }
 
 /// The framework's speech families (plans/ML-Helper.md H3, H7): on candle's CUDA the 1.7B variants first; on Burn's
-/// Vulkan, where Qwen3-TTS does not keep up (its variants keep up on candle's classes alone), text to speech goes to the
-/// 0.6B on candle's CPU while speech to text keeps the 1.7B on the GPU; with no GPU, the 0.6B on the CPU. A family
-/// whose every variant is left out keeps them all (ml@engine burn: Flex).
+/// Vulkan, where Qwen3-TTS does not keep up (its variants keep up on candle's classes alone), text to speech goes to
+/// the 0.6B on candle's CPU while speech to text keeps the 1.7B on the GPU; with no GPU, the 0.6B on the CPU.
 #[test]
 fn a_family_passes_over_a_variant_on_an_engine_it_does_not_keep_up_on() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1095,14 +1094,50 @@ fn a_family_passes_over_a_variant_on_an_engine_it_does_not_keep_up_on() {
         names(family_order(&tts, None, &on_candle)),
         ["qwen3-tts-0.6b-customvoice cpu"]
     );
-    // ml@engine burn: every device is Burn's, Flex included; nothing keeps up, so every variant is tried
+}
+
+/// plans/ML-Helper.md H3: where no variant keeps up live (`ml@engine` `burn`, every device Burn's, Flex included: an
+/// existing Vulkan deployment's, or a Burn CUDA helper's), the family does not take its biggest and slowest first but
+/// its smaller variants as before `keeps_up_on`: the 0.6B on the GPU, then on the CPU.
+#[test]
+fn a_family_that_keeps_up_nowhere_passes_over_its_variants_for_a_gpu_alone() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/ml/catalog.json");
+    let catalog = Catalog::parse(
+        &std::fs::read_to_string(&path).expect("the framework's catalog"),
+        "framework",
+    )
+    .expect("parses");
+    let names = |order: Vec<(&CatalogEntry, DeviceKind)>| -> Vec<String> {
+        order
+            .into_iter()
+            .map(|(entry, device)| format!("{} {}", entry.id, device.name()))
+            .collect()
+    };
+    let (asr, tts) = (catalog.family("qwen3-asr"), catalog.family("qwen3-tts"));
     let on_burn = |_: DeviceKind| ml::TensorEngine::Burn;
+    for gpu in [DeviceKind::Vulkan(0), DeviceKind::Cuda(0)] {
+        assert_eq!(
+            names(family_order(&tts, Some(gpu), &on_burn)),
+            [
+                format!("qwen3-tts-0.6b-customvoice {}", gpu.name()),
+                "qwen3-tts-0.6b-customvoice cpu".to_string()
+            ],
+            "on Burn's {}",
+            gpu.name()
+        );
+    }
     assert_eq!(
-        names(family_order(&tts, vulkan, &on_burn)),
+        names(family_order(&tts, None, &on_burn)),
+        ["qwen3-tts-0.6b-customvoice cpu"]
+    );
+    // a family with no keeps_up_on keeps its whole order, the 1.7B on the GPU first
+    assert_eq!(
+        names(family_order(&asr, Some(DeviceKind::Vulkan(0)), &on_burn)),
         [
-            "qwen3-tts-1.7b-customvoice vulkan:0",
-            "qwen3-tts-0.6b-customvoice vulkan:0",
-            "qwen3-tts-0.6b-customvoice cpu"
+            "qwen3-asr-1.7b vulkan:0",
+            "qwen3-asr-0.6b vulkan:0",
+            "qwen3-asr-0.6b cpu"
         ]
     );
 }

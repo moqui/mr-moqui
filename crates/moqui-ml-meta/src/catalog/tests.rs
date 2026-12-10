@@ -312,7 +312,7 @@ fn a_variant_names_the_device_classes_it_keeps_up_on() {
     let text = catalog(vec![
         entry(
             "tts-large",
-            serde_json::json!({"family": "tts", "keeps_up_on": ["cpu", "cuda", "metal", "metal"]}),
+            serde_json::json!({"family": "tts", "keeps_up_on": ["metal", "cpu", "cuda", "metal"]}),
         ),
         entry("tts-odd", serde_json::json!({"family": "tts", "keeps_up_on": ["rocm"]})),
     ]);

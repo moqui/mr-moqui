@@ -628,6 +628,7 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
     if let Some(class) = keeps_up_on.iter().find(|c| !DEVICE_CLASSES.contains(&c.as_str())) {
         return Err(format!("keeps_up_on '{class}': one of {}", DEVICE_CLASSES.join(", ")));
     }
+    keeps_up_on.sort();
     keeps_up_on.dedup();
     Ok(CatalogEntry {
         name: raw.name.unwrap_or_else(|| raw.id.clone()),

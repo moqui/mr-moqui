@@ -436,7 +436,9 @@ pub struct Resolved {
 /// meant for a GPU, those for a GPU alone first, on it; then the variants meant for a CPU on the CPU (every variant when
 /// none is, so a family always has one there). A variant whose `keeps_up_on` leaves out a device's class (its engine
 /// there, `engine_of`, and its kind) is passed over on it (plans/ML-Helper.md H3, H7: Qwen3-TTS does not keep up on
-/// Burn's Vulkan), unless that leaves the family nothing at all.
+/// Burn's Vulkan). When that leaves the family nothing (`ml@engine` `burn` on the Vulkan helper, whose CPU is Flex),
+/// the variants for a GPU alone are passed over and the rest kept in their order (the smaller on the GPU, then on the
+/// CPU, as before `keeps_up_on`), said once in the log.
 pub fn family_order<'a>(
     members: &[&'a CatalogEntry],
     gpu: Option<DeviceKind>,
@@ -455,15 +457,41 @@ pub fn family_order<'a>(
         cpu
     };
     order.extend(cpu.into_iter().map(|m| (*m, DeviceKind::Cpu)));
+    let class = |device: DeviceKind| device_class(engine_of(device).name(), device);
     let kept: Vec<(&CatalogEntry, DeviceKind)> = order
         .iter()
-        .filter(|(entry, device)| entry.keeps_up_on(device_class(engine_of(*device).name(), *device)))
+        .filter(|(entry, device)| entry.keeps_up_on(class(*device)))
         .copied()
         .collect();
-    if kept.is_empty() {
+    if !kept.is_empty() || order.is_empty() {
+        return kept;
+    }
+    // nothing keeps up live here: not the biggest and slowest first, but the smaller variants (plans/ML-Helper.md H3)
+    let mut classes: Vec<&str> = order.iter().filter_map(|(_, device)| class(*device)).collect();
+    classes.dedup();
+    let family = order[0].0.family.as_deref().unwrap_or(&order[0].0.id);
+    said_once(&format!("keeps-up {family} {}", classes.join(",")), || {
+        tracing::warn!(
+            "no variant of the model family {family} keeps up live on {} here; its variants for a GPU alone are passed \
+             over, and the rest tried (ml@engine auto runs a CPU session on candle's CPU at q8_0, which keeps up; said \
+             once)",
+            classes.join(" or ")
+        );
+    });
+    let smaller: Vec<(&CatalogEntry, DeviceKind)> =
+        order.iter().filter(|(entry, _)| !entry.gpu_only()).copied().collect();
+    if smaller.is_empty() {
         order
     } else {
-        kept
+        smaller
+    }
+}
+
+/// Runs `log` the first time `key` is seen in this process.
+fn said_once(key: &str, log: impl FnOnce()) {
+    static SAID: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    if lock(&SAID).get_or_insert_with(HashSet::new).insert(key.to_string()) {
+        log();
     }
 }
 
