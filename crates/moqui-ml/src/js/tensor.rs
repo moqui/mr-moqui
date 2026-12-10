@@ -157,6 +157,10 @@ pub(crate) fn storage_of(t: &Tensor) -> (usize, usize) {
             };
             n * t.dtype().size_in_bytes()
         }
+        // a Metal buffer's whole length: what the tensor keeps alive there, which candle rounds up to a power of two
+        // (and may hand out a larger pooled buffer), so a tensor on Metal declares at least its own bytes
+        #[cfg(all(feature = "metal", target_vendor = "apple"))]
+        candle_core::Storage::Metal(metal) => metal.buffer().length(),
         _ => bytes_of(t),
     };
     (address, bytes)

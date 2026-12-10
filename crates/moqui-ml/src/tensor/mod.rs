@@ -39,8 +39,8 @@ macro_rules! unary {
             #[inline]
             pub fn $name(&self) -> Result<Tensor> {
                 match self {
-                    #[cfg(feature = "cuda")]
-                    Tensor::Candle(t) if $crate::tensor::cuda_lacks(&[t]) => {
+                    #[cfg(any(feature = "cuda", feature = "metal"))]
+                    Tensor::Candle(t) if $crate::tensor::gpu_lacks(&[t]) => {
                         $crate::tensor::on_candle_host(&[self], |h| h[0].$name())
                     }
                     Tensor::Candle(t) => Ok(Tensor::Candle(t.$name()?)),
@@ -62,8 +62,8 @@ macro_rules! binary {
             #[inline]
             pub fn $name(&self, rhs: &Tensor) -> Result<Tensor> {
                 match (self, rhs) {
-                    #[cfg(feature = "cuda")]
-                    (Tensor::Candle(a), Tensor::Candle(b)) if $crate::tensor::cuda_lacks(&[a, b]) => {
+                    #[cfg(any(feature = "cuda", feature = "metal"))]
+                    (Tensor::Candle(a), Tensor::Candle(b)) if $crate::tensor::gpu_lacks(&[a, b]) => {
                         $crate::tensor::on_candle_host(&[self, rhs], |h| h[0].$name(&h[1]))
                     }
                     (Tensor::Candle(a), Tensor::Candle(b)) => Ok(Tensor::Candle(a.$name(b)?)),
@@ -89,8 +89,8 @@ macro_rules! along_dim {
             #[inline]
             pub fn $name<I: Dim>(&self, dim: I) -> Result<Tensor> {
                 match self {
-                    #[cfg(feature = "cuda")]
-                    Tensor::Candle(t) if $crate::tensor::cuda_lacks(&[t]) => {
+                    #[cfg(any(feature = "cuda", feature = "metal"))]
+                    Tensor::Candle(t) if $crate::tensor::gpu_lacks(&[t]) => {
                         $crate::tensor::on_candle_host(&[self], |h| h[0].$name(dim))
                     }
                     Tensor::Candle(t) => Ok(Tensor::Candle(t.$name(dim)?)),
@@ -675,7 +675,9 @@ impl Device {
     #[cfg_attr(not(feature = "burn"), allow(unused_variables))]
     pub fn supports_dtype(&self, dtype: DType) -> bool {
         match self {
-            Device::Cpu | Device::Candle(_) => true,
+            Device::Cpu => true,
+            // Apple's GPUs have no f64
+            Device::Candle(d) => !(d.0.is_metal() && dtype == DType::F64),
             #[cfg(feature = "burn")]
             Device::Burn(d) => d.supports(dtype),
         }
@@ -806,40 +808,49 @@ impl FromHost for Vec<Tensor> {
     }
 }
 
-/// What candle's CUDA kernels lack (plans/archive/ML-Helper.md H-0): candle builds them for u8, u32, i64 and the floats, not for
-/// i32 or i16 (a reduction, a fill, a cast or an index over one is "named symbol not found"), and it refuses a launch
-/// over no elements ("invalid argument"). An operation with such an operand, all of its operands on one CUDA device,
-/// runs on candle's CPU over host copies ([`on_candle_host`]) and its result is moved back: an i32 or i16 tensor on
-/// the GPU is rare and small (the scripts' ids are widened to i64 as they are made, [`layout::candle_ids`]; an index's
-/// i32 ids alone are widened, its table staying on the GPU), and an empty one costs nothing to copy (an index by no ids
-/// is made empty where its table is, which is not copied). So an operation over no elements never reaches a CUDA kernel, and an i32 view
-/// there (a `narrow`, a `reshape`) is a copy, not a view. Operands on two devices are left to candle, which names
-/// them.
-#[cfg(feature = "cuda")]
+/// What candle's GPU kernels lack (plans/archive/ML-Helper.md H-0, H-6): candle builds its CUDA kernels for u8, u32,
+/// i64 and the floats, not for i32 or i16 (a reduction, a fill, a cast or an index over one is "named symbol not
+/// found"), and it refuses a launch over no elements ("invalid argument"); its Metal kernels have the same gaps (no
+/// i32 to i64 cast; a launch over no elements divides by zero inside candle-metal-kernels and poisons the device's
+/// command lock for every later call). An operation with such an operand, all of its operands on one CUDA or Metal
+/// device, runs on candle's CPU over host copies ([`on_candle_host`]) and its result is moved back: an i32 or i16
+/// tensor on the GPU is rare and small (the scripts' ids are widened to i64 as they are made, [`layout::candle_ids`];
+/// an index's i32 ids alone are widened, its table staying on the GPU), and an empty one costs nothing to copy (an
+/// index by no ids is made empty where its table is, which is not copied). So an operation over no elements never
+/// reaches a GPU kernel, and an i32 view there (a `narrow`, a `reshape`) is a copy, not a view. Operands on two devices
+/// are left to candle, which names them.
+#[cfg(any(feature = "cuda", feature = "metal"))]
 #[inline]
-pub(crate) fn cuda_lacks(ts: &[&candle_core::Tensor]) -> bool {
+pub(crate) fn gpu_lacks(ts: &[&candle_core::Tensor]) -> bool {
     let Some(first) = ts.first() else {
         return false;
     };
     let device = first.device();
-    device.is_cuda()
+    lacks_kernels(device)
         && ts.iter().all(|t| t.device().same_device(device))
         && ts
             .iter()
             .any(|t| t.elem_count() == 0 || matches!(t.dtype(), candle_core::DType::I32 | candle_core::DType::I16))
 }
 
-/// Whether a tensor of `dtype` and `elements` made on `device` is made on candle's CPU and moved there
-/// ([`cuda_lacks`]): candle's CUDA has no i32 or i16 fill, and no launch over no elements.
-#[cfg(feature = "cuda")]
+/// Whether `device` is a candle GPU whose kernels [`gpu_lacks`] some: CUDA or Metal.
+#[cfg(any(feature = "cuda", feature = "metal"))]
 #[inline]
-pub(crate) fn cuda_cannot_make(device: &candle_core::Device, dtype: DType, elements: usize) -> bool {
-    device.is_cuda() && (elements == 0 || matches!(dtype, DType::I32 | DType::I16))
+pub(crate) fn lacks_kernels(device: &candle_core::Device) -> bool {
+    device.is_cuda() || device.is_metal()
 }
 
-/// An operation [`cuda_lacks`] the kernels of, run on candle's CPU over host copies of its operands (`f` gets them in
-/// the order given), its result moved back to the operands' CUDA device.
-#[cfg(feature = "cuda")]
+/// Whether a tensor of `dtype` and `elements` made on `device` is made on candle's CPU and moved there
+/// ([`gpu_lacks`]): candle's GPUs have no i32 or i16 fill, and no launch over no elements.
+#[cfg(any(feature = "cuda", feature = "metal"))]
+#[inline]
+pub(crate) fn gpu_cannot_make(device: &candle_core::Device, dtype: DType, elements: usize) -> bool {
+    lacks_kernels(device) && (elements == 0 || matches!(dtype, DType::I32 | DType::I16))
+}
+
+/// An operation [`gpu_lacks`] the kernels of, run on candle's CPU over host copies of its operands (`f` gets them in
+/// the order given), its result moved back to the operands' GPU.
+#[cfg(any(feature = "cuda", feature = "metal"))]
 pub(crate) fn on_candle_host<R: OntoCandle>(ts: &[&Tensor], f: impl FnOnce(&[Tensor]) -> Result<R>) -> Result<R> {
     let device = ts
         .iter()
@@ -856,28 +867,46 @@ pub(crate) fn on_candle_host<R: OntoCandle>(ts: &[&Tensor], f: impl FnOnce(&[Ten
     f(&host)?.onto_candle(&device)
 }
 
-/// What [`on_candle_host`] gives back: a host result moved to the CUDA device.
-#[cfg(feature = "cuda")]
+/// What [`on_candle_host`] gives back: a host result moved to the GPU.
+#[cfg(any(feature = "cuda", feature = "metal"))]
 pub(crate) trait OntoCandle: Sized {
     fn onto_candle(self, device: &candle_core::Device) -> Result<Self>;
 }
 
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "metal"))]
 impl OntoCandle for Tensor {
     fn onto_candle(self, device: &candle_core::Device) -> Result<Self> {
         match self {
-            Tensor::Candle(c) => Ok(Tensor::Candle(c.to_device(device)?)),
+            Tensor::Candle(c) => Ok(Tensor::Candle(candle_onto(&c, device)?)),
             #[allow(unreachable_patterns)]
             other => Ok(other),
         }
     }
 }
 
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "metal"))]
 impl OntoCandle for Vec<Tensor> {
     fn onto_candle(self, device: &candle_core::Device) -> Result<Self> {
         self.into_iter().map(|t| t.onto_candle(device)).collect()
     }
+}
+
+/// candle's tensor `t` on `device` (no copy when it is there already). Metal makes no buffer of no bytes
+/// (`newBufferWithLength:0` is nil, which candle answers "Failed to create metal resource"), so an empty tensor goes
+/// there as a contiguous view of no elements over a buffer of one (narrowed to none, then given the tensor's shape):
+/// its shape and dtype are the tensor's, and no kernel ever runs over it ([`gpu_lacks`] sends what it takes to the
+/// host).
+pub(crate) fn candle_onto(
+    t: &candle_core::Tensor,
+    device: &candle_core::Device,
+) -> candle_core::Result<candle_core::Tensor> {
+    if t.elem_count() == 0 && device.is_metal() && !t.device().same_device(device) {
+        return candle_core::Tensor::zeros(1, t.dtype(), &candle_core::Device::Cpu)?
+            .to_device(device)?
+            .narrow(0, 0, 0)?
+            .reshape(t.dims());
+    }
+    t.to_device(device)
 }
 
 /// candle's CPU device, borrowed by [`Device::as_candle`].

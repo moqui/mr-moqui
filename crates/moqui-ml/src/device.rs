@@ -342,7 +342,6 @@ fn candle_gpu_memory(device: &candle_core::Device) -> Option<crate::hardware::Me
     }
     #[cfg(all(feature = "metal", target_vendor = "apple"))]
     if let candle_core::Device::Metal(metal) = device {
-        use objc2_metal::MTLDevice;
         let raw = metal.metal_device();
         let total = raw.recommended_max_working_set_size() as u64;
         let allocated = raw.current_allocated_size() as u64;

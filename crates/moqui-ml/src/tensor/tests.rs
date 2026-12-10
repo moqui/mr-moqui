@@ -157,8 +157,8 @@ fn an_index_by_no_ids_or_i32_ids_keeps_the_table_where_it_is() {
     assert_eq!(picked.dims(), &[0, 2]);
     assert!(picked.device().same_device(&device));
     assert_eq!(table.embedding(&none).unwrap().dims(), &[0, 2]);
-    // candle's CPU takes no i32 ids (the scripts make theirs i64); its CUDA's are widened there
-    if device.is_cuda() {
+    // candle's CPU takes no i32 ids (the scripts make theirs i64); its CUDA's and Metal's are widened there
+    if device.is_cuda() || device.is_metal() {
         let ids = Tensor::from_slice(&[2i32, 0], &[2], &device).unwrap();
         let picked = table.index_select(&ids, 0).unwrap();
         assert!(picked.device().same_device(&device));

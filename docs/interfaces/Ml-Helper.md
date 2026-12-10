@@ -192,5 +192,6 @@ model's fit, what is loaded and waiting, unload, shut down).
   ml_helper.rs` (the built binary: every mode, a cancel, a kill and the start again, a model outside its reach refused
   by its sandbox; `cargo build -p moqui-ml-helper` first, which `cargo test --workspace` does; without one built it
   passes over, and a helper of another version is refused). `MOQUI_ML_HELPER` names a helper built elsewhere, and
-  `MOQUI_ML_HELPER_DEVICE` (`cuda` or `vulkan`) runs tiny weights on that GPU through a helper of that build, under its
-  sandbox.
+  `MOQUI_ML_HELPER_DEVICE` (`cuda`, `vulkan` or `metal`) runs tiny weights on that GPU through a helper of that build,
+  under its sandbox (none on macOS), and checks that its hello reports the GPU's free memory as admission reads it
+  (candle's CUDA and Metal).

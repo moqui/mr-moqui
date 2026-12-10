@@ -27,13 +27,13 @@ macro_rules! with_operand {
             #[inline]
             pub fn $name<'a>(&self, rhs: impl Into<TensorOrScalar<'a>>) -> Result<Tensor> {
                 match (self, rhs.into()) {
-                    #[cfg(feature = "cuda")]
-                    (Tensor::Candle(t), TensorOrScalar::Scalar(v)) if $crate::tensor::cuda_lacks(&[t]) => {
+                    #[cfg(any(feature = "cuda", feature = "metal"))]
+                    (Tensor::Candle(t), TensorOrScalar::Scalar(v)) if $crate::tensor::gpu_lacks(&[t]) => {
                         $crate::tensor::on_candle_host(&[self], |h| h[0].$name(v))
                     }
-                    #[cfg(feature = "cuda")]
+                    #[cfg(any(feature = "cuda", feature = "metal"))]
                     (Tensor::Candle(t), TensorOrScalar::Tensor(o @ Tensor::Candle(b)))
-                        if $crate::tensor::cuda_lacks(&[t, b]) =>
+                        if $crate::tensor::gpu_lacks(&[t, b]) =>
                     {
                         $crate::tensor::on_candle_host(&[self, o], |h| h[0].$name(&h[1]))
                     }
@@ -121,8 +121,8 @@ impl Tensor {
     #[inline]
     pub fn affine(&self, mul: f64, add: f64) -> Result<Tensor> {
         match self {
-            #[cfg(feature = "cuda")]
-            Tensor::Candle(t) if super::cuda_lacks(&[t]) => super::on_candle_host(&[self], |h| h[0].affine(mul, add)),
+            #[cfg(any(feature = "cuda", feature = "metal"))]
+            Tensor::Candle(t) if super::gpu_lacks(&[t]) => super::on_candle_host(&[self], |h| h[0].affine(mul, add)),
             Tensor::Candle(t) => Ok(Tensor::Candle(t.affine(mul, add)?)),
             #[cfg(feature = "burn")]
             Tensor::Burn(t) if t.is_empty() => super::on_host(&[self], |h| h[0].affine(mul, add)),
@@ -134,8 +134,8 @@ impl Tensor {
     #[inline]
     pub fn powf(&self, e: f64) -> Result<Tensor> {
         match self {
-            #[cfg(feature = "cuda")]
-            Tensor::Candle(t) if super::cuda_lacks(&[t]) => super::on_candle_host(&[self], |h| h[0].powf(e)),
+            #[cfg(any(feature = "cuda", feature = "metal"))]
+            Tensor::Candle(t) if super::gpu_lacks(&[t]) => super::on_candle_host(&[self], |h| h[0].powf(e)),
             Tensor::Candle(t) => Ok(Tensor::Candle(t.powf(e)?)),
             #[cfg(feature = "burn")]
             Tensor::Burn(t) if t.is_empty() => super::on_host(&[self], |h| h[0].powf(e)),
@@ -147,8 +147,8 @@ impl Tensor {
     #[inline]
     pub fn elu(&self, alpha: f64) -> Result<Tensor> {
         match self {
-            #[cfg(feature = "cuda")]
-            Tensor::Candle(t) if super::cuda_lacks(&[t]) => super::on_candle_host(&[self], |h| h[0].elu(alpha)),
+            #[cfg(any(feature = "cuda", feature = "metal"))]
+            Tensor::Candle(t) if super::gpu_lacks(&[t]) => super::on_candle_host(&[self], |h| h[0].elu(alpha)),
             Tensor::Candle(t) => Ok(Tensor::Candle(t.elu(alpha)?)),
             #[cfg(feature = "burn")]
             Tensor::Burn(t) if t.is_empty() => super::on_host(&[self], |h| h[0].elu(alpha)),
@@ -172,8 +172,8 @@ impl Tensor {
     #[inline]
     pub fn where_cond(&self, on_true: &Tensor, on_false: &Tensor) -> Result<Tensor> {
         match (self, on_true, on_false) {
-            #[cfg(feature = "cuda")]
-            (Tensor::Candle(c), Tensor::Candle(a), Tensor::Candle(b)) if super::cuda_lacks(&[c, a, b]) => {
+            #[cfg(any(feature = "cuda", feature = "metal"))]
+            (Tensor::Candle(c), Tensor::Candle(a), Tensor::Candle(b)) if super::gpu_lacks(&[c, a, b]) => {
                 super::on_candle_host(&[self, on_true, on_false], |h| h[0].where_cond(&h[1], &h[2]))
             }
             (Tensor::Candle(c), Tensor::Candle(a), Tensor::Candle(b)) => Ok(Tensor::Candle(c.where_cond(a, b)?)),
@@ -234,8 +234,8 @@ macro_rules! operator {
             #[inline]
             fn $fn(self, rhs: f64) -> Result<Tensor> {
                 match self {
-                    #[cfg(feature = "cuda")]
-                    Tensor::Candle(a) if $crate::tensor::cuda_lacks(&[a]) => {
+                    #[cfg(any(feature = "cuda", feature = "metal"))]
+                    Tensor::Candle(a) if $crate::tensor::gpu_lacks(&[a]) => {
                         $crate::tensor::on_candle_host(&[self], |h| std::ops::$trait::$fn(&h[0], rhs))
                     }
                     Tensor::Candle(a) => Ok(Tensor::Candle(std::ops::$trait::$fn(a, rhs)?)),

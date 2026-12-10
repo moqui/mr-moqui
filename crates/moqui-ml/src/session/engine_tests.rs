@@ -465,3 +465,80 @@ fn cuda_refuses_a_load_past_the_free_memory() {
     assert!(error.to_string().contains("does not fit on cuda:0"), "{error}");
     drop(filler);
 }
+
+/// On candle's Metal, admission reads the working set left (`recommendedMaxWorkingSetSize` less what the device has
+/// allocated, plans/archive/ML-Helper.md H-6): a GiB taken shows in it, and a model whose header claims more than is left
+/// is refused with the GPU's numbers rather than failing in the load. Opt-in, as the CUDA one (another test's
+/// allocations on the device would move the reading): `MOQUI_ML_TEST_DEVICE=metal cargo test -p moqui-ml --features
+/// metal --lib -- --ignored --exact session::engine::tests::metal_refuses_a_load_past_its_working_set`.
+#[test]
+#[ignore = "reads the Metal device's allocations, which other tests move; run alone with MOQUI_ML_TEST_DEVICE=metal"]
+fn metal_refuses_a_load_past_its_working_set() {
+    let device = crate::testdata::test_device();
+    if !device.is_metal() {
+        eprintln!("not a Metal device: passed over");
+        return;
+    }
+    let memory = |device: &Device| device::gpu_memory(device).expect("Metal's working set is read");
+    let before = memory(&device);
+    let total = before.total_bytes.expect("its working set");
+    let free_before = before.available_bytes.expect("what is left of it");
+    assert!(free_before <= total, "{before:?}");
+    let filler = crate::tensor::Tensor::zeros(
+        usize::try_from(GIB / 4).expect("fits usize"),
+        crate::tensor::DType::F32,
+        &device,
+    )
+    .expect("allocates");
+    let free = memory(&device).available_bytes.expect("what is left of it");
+    assert!(
+        free_before.saturating_sub(free) >= GIB * 9 / 10,
+        "a GiB taken shows: {free_before} free before, {free} after"
+    );
+    // a weight file whose header claims a GiB more than is left at f32 (its data is not there: admission reads the
+    // header)
+    let rows = (free + GIB) / (4 << 20) + 1;
+    let scratch = crate::store::scratch::Scratch::new("metal-refusal");
+    let header =
+        serde_json::json!({"w.weight": {"dtype": "F32", "shape": [rows, 1024 * 1024], "data_offsets": [0, 0]}})
+            .to_string();
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend_from_slice(header.as_bytes());
+    scratch.write("big/model.safetensors", &bytes);
+    let script = scratch.write("big.js", b"({load() { return {} }, embed(m, t) { return [] }})");
+    let engine = Engine::new(
+        EngineConfig {
+            device: DeviceKind::Metal(0),
+            threads: 2,
+            ..EngineConfig::default()
+        },
+        EngineHooks::default(),
+    );
+    let spec = ModelSpec {
+        id: "big".to_string(),
+        mode: Mode::Embed,
+        script,
+        script_sha256: None,
+        settings: serde_json::json!({}),
+        dir: scratch.path().join("big"),
+        files: vec!["model.safetensors".to_string()],
+        file_sha256: Vec::new(),
+        file_loads: Vec::new(),
+        need: need(GIB, 256 << 20),
+        dtype: None,
+        device: None,
+        engine: None,
+        lib_roots: Vec::new(),
+    };
+    let report = engine.fit_spec(&spec);
+    eprintln!("fit on metal:0 with {free} of {total} bytes free: {report:?}");
+    assert_eq!(report.device.as_deref(), Some("metal:0"));
+    let error = engine.open(&spec, "a", serde_json::json!({})).expect_err("refused");
+    eprintln!("{error}");
+    let ErrorKind::Admission(refusal) = &error.kind else {
+        panic!("not an admission refusal: {error}");
+    };
+    assert_eq!(refusal.gpu.as_ref().map(|gpu| gpu.device.as_str()), Some("metal:0"));
+    assert!(error.to_string().contains("does not fit on metal:0"), "{error}");
+    drop(filler);
+}

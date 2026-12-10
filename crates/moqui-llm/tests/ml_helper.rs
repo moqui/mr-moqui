@@ -20,8 +20,9 @@
 //! (`cargo build -p moqui-ml-helper`; `cargo test --workspace` builds it), or `MOQUI_ML_HELPER`'s: with none built the
 //! tests say so and pass over, and one of another version than this test's is refused (rebuild it).
 //!
-//! On a GPU: `MOQUI_ML_HELPER_DEVICE=cuda` (a `cuda` build of the helper) or `vulkan` (a `burn-vulkan` build) runs the
-//! tiny weights on that device through the helper under its sandbox; without it that test passes over.
+//! On a GPU: `MOQUI_ML_HELPER_DEVICE=cuda` (a `cuda` build of the helper), `vulkan` (a `burn-vulkan` build) or `metal`
+//! (the helper as built on macOS) runs the tiny weights on that device through the helper under its sandbox (none on
+//! macOS), and its hello reports the device's free memory as admission reads it; without it that test passes over.
 
 #![cfg(unix)]
 
@@ -396,12 +397,13 @@ fn the_built_helper_computes_on_its_gpu_under_its_sandbox_when_one_is_named() {
     let named = std::env::var("MOQUI_ML_HELPER_DEVICE").unwrap_or_default();
     let device = match named.as_str() {
         "" => {
-            eprintln!("passed over: MOQUI_ML_HELPER_DEVICE names no GPU (cuda or vulkan)");
+            eprintln!("passed over: MOQUI_ML_HELPER_DEVICE names no GPU (cuda, vulkan or metal)");
             return;
         }
         "cuda" => DeviceKind::Cuda(0),
         "vulkan" => DeviceKind::Vulkan(0),
-        other => panic!("MOQUI_ML_HELPER_DEVICE is cuda or vulkan, not {other}"),
+        "metal" => DeviceKind::Metal(0),
+        other => panic!("MOQUI_ML_HELPER_DEVICE is cuda, vulkan or metal, not {other}"),
     };
     // ml@engine auto, the conf's default: each session on its device's engine (Vulkan's on Burn)
     let Some(bed) = Bed::on(device, None, &format!("gpu-{named}")) else {
@@ -415,11 +417,20 @@ fn the_built_helper_computes_on_its_gpu_under_its_sandbox_when_one_is_named() {
         .open_bounded(&spec, "user-1", json!({}), OpenBounds::default())
         .unwrap_or_else(|error| panic!("a session on {named}: {error}"));
     let hello = bed.engine.hello().expect("its hello");
-    assert!(
-        hello.devices.iter().any(|said| said.kind.known() == Some(device)),
-        "its hello reports {named}: {:?}",
-        hello.devices
-    );
+    let said = hello
+        .devices
+        .iter()
+        .find(|said| said.kind.known() == Some(device))
+        .unwrap_or_else(|| panic!("its hello reports {named}: {:?}", hello.devices));
+    if !matches!(device, DeviceKind::Vulkan(_)) {
+        // candle's CUDA and Metal read their own free memory, as admission does (plans/archive/ML-Helper.md H-6);
+        // Burn's Vulkan has it only where the system reported it before the sandbox
+        let (total, free) = (said.total_bytes.unwrap_or(0), said.free_bytes.unwrap_or(0));
+        assert!(
+            free > 0 && free <= total,
+            "its hello reports {named}'s free memory: {said:?}"
+        );
+    }
     let vectors = session
         .call(Request::Embed {
             texts: vec!["abc".to_string()],

@@ -47,4 +47,5 @@ cargo test -p moqui-ml-helper                                       # its loop o
 cargo build -p moqui-ml-helper && cargo test -p moqui-llm --features ml --test ml_helper   # the binary, killed and restarted
 # a GPU build under its sandbox: tiny weights on its device
 MOQUI_ML_HELPER=<target>/debug/moqui-ml-helper MOQUI_ML_HELPER_DEVICE=cuda cargo test -p moqui-llm --features ml --test ml_helper
+MOQUI_ML_HELPER_DEVICE=metal cargo test -p moqui-llm --features ml --test ml_helper   # on a Mac, the plain build's Metal
 ```
