@@ -43,9 +43,10 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   kind: the CUDA build (`moqui-ml-helper-cuda`, candle's), then the Vulkan build (`moqui-ml-helper-vulkan`, Burn's) for
   a GPU its hello says is not integrated, else `moqui-ml-helper`. With `ml@engine` `auto` (the default) the helper
   runs each session on the engine its device needs, so the Vulkan build's CPU sessions are candle's (plans/ML-Helper.md
-  H7); with `ml@engine` `candle` or `burn` only a build whose GPU runs on that engine is taken (a Burn CUDA build
-  packaged under the CUDA name serves `burn`; the Vulkan build is never tried for candle, whose sessions would leave its
-  GPU unused). Each is looked for beside the server's executable, then on the `PATH` (`moqui_helper::lookup`). A name is looked for in the same places; a path is used as
+  H7; a Vulkan build of protocol version 1, from before, is not taken); with `ml@engine` `candle` or `burn` only a
+  build whose GPU runs on that engine is taken (a Burn CUDA build packaged under the CUDA name serves `burn`; the Vulkan
+  build is never tried for candle, whose sessions would leave its GPU unused). Each is looked for beside the server's
+  executable, then on the `PATH` (`moqui_helper::lookup`). A name is looked for in the same places; a path is used as
   it is. The choice is made once for the engine, on a thread of its own, and said in the log.
 
 ## Framing
@@ -69,11 +70,15 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   2. Otherwise the server answers `welcome` with the version agreed (the highest both speak), which the helper checks is
   one of its own, then `configure`. A helper whose version or revision is not the server's (one left from another
   build) is used all the same; the server logs a warning naming both builds and how to rebuild it, once a process.
-- **The version is 1.** A new device or engine name reads (kept as it came, passed over by a server that does not know
-  it); a changed message is a new version. Fields and messages added since (H-6: `ask_place`/`placed` and its `note`, a
-  device's `bf16`, an admission refusal's `gpu`; H-7: the configure's `per_device`, a spec's `engine`, a device's
-  `integrated`) are optional on both sides, so a helper and a server of version 1 from before them still speak: a
-  helper before H-7 runs every session on `ml@engine`'s engine, and a configure without `per_device` means that.
+- **The versions are 1 and 2** (each side speaks both). A new device or engine name reads (kept as it came, passed
+  over by a server that does not know it); a changed message or a changed meaning is a new version. Fields and messages
+  added within version 1 (H-6: `ask_place`/`placed` and its `note`, a device's `bf16`, an admission refusal's `gpu`)
+  are optional on both sides. **Version 2** (H-7, plans/ML-Helper.md H7) is a helper that runs each session on its
+  device's engine when the configure's `per_device` says so (`ml@engine` `auto`), with a spec's `engine` and a
+  device's `integrated`, all optional. At version 1 (a helper from before) the server takes `per_device` as off: every
+  session on the configure's engine, a device's engine, GPU and a family's order as before H7, and `ml@helper` `auto`
+  does not take a Vulkan helper of version 1 for `ml@engine` `auto` (it would run every session on candle). A helper
+  of version 2 with a server of version 1 gets a configure without `per_device`, which means off.
 
 ## Calls
 
@@ -91,9 +96,9 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 - **`ask_fit`** (a model, its need) answers `fit`; **`ask_place`** (a model's spec) answers `placed`: the fit on the
   device the spec would load on, its need there at the dtype it loads at, and that memory's free and total, with a
   `note` of what those figures do not see on one of Burn's GPUs (an estimate blind to other programs since the helper
-  started, or no free figure at all) (a helper before it answers `error`, and the server asks `ask_fit`); **`unload`** (a model) answers `unloaded` with how many
-  sessions went; **`ask_status`** answers `status` (the models loaded, the callers waiting by mode, the memory, the
-  devices, each GPU's free memory measured again).
+  started, or no free figure at all) (a helper before it answers `error`, and the server asks `ask_fit`);
+  **`unload`** (a model) answers `unloaded` with how many sessions went; **`ask_status`** answers `status` (the models
+  loaded, the callers waiting by mode, the memory, the devices, each GPU's free memory measured again).
 - **A stream is bounded end to end in the helper**: a script's frames and tokens wait for its session's thread at most
   64 at a time (the script's `onFrame`/`onToken` waits for room, a stop, a close or its deadline still ending the wait;
   none is dropped), and that thread waits for room in the writer's data queue, so a server that reads slowly slows the
@@ -109,9 +114,9 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 | --- | --- | --- |
 | `hello` | helper | versions, version, revision, engine, built with, devices, memory |
 | `welcome` / `refused` | server | the version agreed / why |
-| `configure` | server, once | the engine's settings (`ml@*` and the engine's own bounds; `per_device` for `ml@engine` `auto`), the lib and script directories, the kernel cache, the spill directory |
+| `configure` | server, once | engine settings (`ml@*`, `per_device`), script dirs, kernel cache, spill dir |
 | `open` → `opened` | server → helper | spec, caller, options, bounds → the session's id |
-| `call` → `chunk`…, `done` / `failed` | server → helper | request, deadline → frames, tokens; the response or the error |
+| `call` → `chunk`…, `done` / `failed` | server → helper | request, deadline → frames, tokens; the response or error |
 | `cancel` (`ask`) | server | the call it stops |
 | `close` | server | the session |
 | `ask_fit` → `fit` | server → helper | model, need → `fits`, `tight`, `too-large` |

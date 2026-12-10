@@ -2053,23 +2053,26 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="idle-unload-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
                 long a model with no caller stays loaded; 0 unloads it at once.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="engine" type="xs:string" default="auto"><xs:annotation><xs:documentation>The tensor
-                engine model scripts run on: auto, each session on the engine its device needs (plans/ML-Helper.md H7:
-                the CPU on candle's in any helper, Vulkan on Burn's, CUDA and Metal on the engine the helper runs them
-                on, candle's first); or candle or burn for every session (plans/ML-Burn-Engine.md: burn in a helper built
-                with the burn feature, its GPUs with burn-cuda, burn-vulkan and burn-metal, its CPU Flex). A model's own
-                device burn-cpu runs it on Flex whatever this says.</xs:documentation></xs:annotation></xs:attribute>
+                engine model scripts run on: auto, each session on the engine its device needs (plans/ML-Helper.md
+                H7: the CPU on candle's in any helper, Vulkan on Burn's, CUDA and Metal on the engine the helper runs
+                them on, candle's first); or candle or burn for every session (plans/ML-Burn-Engine.md: burn in a helper
+                built with the burn feature, its GPUs with burn-cuda, burn-vulkan and burn-metal, its CPU Flex). A
+                model's own device burn-cpu runs it on Flex whatever this
+                says.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="device" type="xs:string" default="auto"><xs:annotation><xs:documentation>cpu, metal, cuda,
                 vulkan (metal:1, cuda:1, vulkan:1 for another) or auto (the best GPU the helper has: CUDA, then Metal,
                 which every macOS build has, then Vulkan's discrete GPU; else the CPU, as in the Linux packages). vulkan
-                is Burn's alone, metal both engines' (Burn's in a burn-metal build); with engine burn cpu is
-                Flex.</xs:documentation></xs:annotation></xs:attribute>
+                is Burn's alone, metal both engines' (Burn's in a burn-metal build); with engine burn cpu is Flex.
+                cuda:N is nvidia-smi's GPU N (the helper numbers CUDA's GPUs in the PCI bus's order): this is how a GPU
+                is picked, the helper getting no CUDA_VISIBLE_DEVICES.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="isolation" type="xs:string" default="in-process"><xs:annotation><xs:documentation>in-process
                 (within the helper's process); worker (a child process of the helper) is later.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="helper" type="xs:string" default="auto"><xs:annotation><xs:documentation>The helper
-                program the engine runs in: auto takes moqui-ml-helper-cuda, then moqui-ml-helper-vulkan (for a discrete
-                GPU), when one is installed (beside the server's binary, else on the PATH) and its hello reports a working
-                GPU of its kind (of engine's engine when it is candle or burn), else moqui-ml-helper (the CPU; Metal on a Mac). Any other value is a program's name on the PATH or a path
-                (a program alone, no arguments).</xs:documentation></xs:annotation></xs:attribute>
+                program the engine runs in: auto takes moqui-ml-helper-cuda, then moqui-ml-helper-vulkan (for a
+                discrete GPU), when one is installed (beside the server's binary, else on the PATH) and its hello
+                reports a working GPU of its kind (of engine's engine when it is candle or burn), else moqui-ml-helper
+                (the CPU; Metal on a Mac). Any other value is a program's name on the PATH or a path (a program alone,
+                no arguments).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="helper-idle-exit-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
                 long the helper runs with no session open and no call before it is stopped, giving its memory back; it is
                 started again at the next use. 0 never stops it.</xs:documentation></xs:annotation></xs:attribute>

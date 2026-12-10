@@ -1284,9 +1284,9 @@ function embed(model, texts) { return texts.map(() => new Float32Array(3)); }
 ;({load, embed})
 ";
 
-/// plans/ML-Helper.md H7: with `ml@engine` `auto` (`per_device`) a CPU session runs on candle's CPU, quantizing at q8_0,
-/// whatever `engine` says; a model asking for Burn's CPU (its row's `burn-cpu`) runs on Flex, which does not quantize,
-/// and the two never share a session or a load.
+/// plans/ML-Helper.md H7: with `ml@engine` `auto` (`per_device`) a CPU session runs on candle's CPU, quantizing at
+/// q8_0, whatever `engine` says; a model asking for Burn's CPU (its row's `burn-cpu`) runs on Flex, which does not
+/// quantize, and the two never share a session or a load.
 #[test]
 fn a_cpu_session_runs_on_candle_whatever_the_engine_unless_its_model_asks_for_flex() {
     use crate::tensor::{Device as TensorDevice, Tensor};

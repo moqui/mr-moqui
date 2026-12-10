@@ -214,6 +214,25 @@ engine.
   NVIDIA's from its driver (`libnvidia-gl-<version>`). Without a loader or an ICD it starts and reports no GPU, and
   `auto` passes it over.
 
+**The tests' environment.** These variables are read by the engine's tests alone:
+
+- `MOQUI_ML_HELPER`: the helper program moqui-llm's `ml_helper` test and the speech acceptance tests run, else the
+  workspace's `target/<profile>/moqui-ml-helper`. `MOQUI_ML_HELPER_DEVICE=cuda` or `vulkan` runs `ml_helper`'s GPU
+  test on that helper's GPU (a `cuda` or `burn-vulkan` build; with `ml@engine` `auto`, the default), which is passed
+  over without it: `MOQUI_ML_HELPER=<the helper> MOQUI_ML_HELPER_DEVICE=vulkan cargo test -p moqui-llm --features ml
+  --test ml_helper`.
+- `MOQUI_ML_ASR_MODEL`, `MOQUI_ML_TTS_MODEL`: the speech models moqui-ml's real-model tests run (`--test qwen3_asr`,
+  `qwen3_tts` and `m0b`, `-- --ignored`): a directory of `runtime/models` (`qwen3-asr-1.7b`,
+  `qwen3-tts-1.7b-customvoice`), else the 0.6B models.
+- `MOQUI_ML_VERIFY_MODELS`: the catalog ids (comma separated) moqui-ml-meta's ignored
+  `the_framework_catalog_verifies_against_the_downloaded_models` checks against the files downloaded into
+  `runtime/models`, by size and SHA-256, changing nothing; the 1.7B speech models when unset.
+- `MOQUI_ACCEPT_ASR_MODEL`, `MOQUI_ACCEPT_TTS_MODEL`: the speech bindings of moqui-host's voice agent acceptance
+  tests (`rtc::agent::tests::acceptance_*`): a model's id or a family's (`qwen3-asr`, `qwen3-tts`, which resolve to the
+  1.7B variants on a GPU), else the 0.6B models. `MOQUI_ACCEPT_REQUIRE_MODELS=1` fails those tests, and the
+  framework's `CallTranscriptSaved` acceptance spec, when their models are not there, where they otherwise say so and
+  pass.
+
 
 ### Browser libraries of a component
 

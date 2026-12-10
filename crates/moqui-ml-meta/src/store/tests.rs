@@ -264,8 +264,8 @@ fn a_quantized_need_counts_what_the_scripts_hold() {
 }
 
 /// On a GPU a file counts at the dtype its script loads it at there (plans/ML-Helper.md H-6): the file's own, its
-/// rules' (an f16 asked loaded at f32, f32 on Burn's CUDA with none asked, a codec always at f32), and f32 for bf16 on a
-/// GPU without it.
+/// rules' (an f16 asked loaded at f32, f32 on Burn's CUDA with none asked, a codec always at f32), and f32 for bf16 on
+/// a GPU without it.
 #[test]
 fn a_gpu_need_counts_the_dtype_the_script_loads_at() {
     let scratch = Scratch::new("need-gpu");
@@ -588,9 +588,9 @@ fn the_hf_layout_verifies_against_a_catalog_entry() {
 }
 
 /// The framework's catalog against the models downloaded here (`hf download` into the main checkout's
-/// `runtime/models`): `MOQUI_ML_VERIFY_MODELS` (comma separated ids; the 1.7B speech models when unset) each present and
-/// checked by size and SHA-256 as `moqui models verify` does, changing nothing (`Store::verify` would remove a file that
-/// does not match).
+/// `runtime/models`): `MOQUI_ML_VERIFY_MODELS` (comma separated ids; the 1.7B speech models when unset) each present
+/// and checked by size and SHA-256 as `moqui models verify` does, changing nothing (`Store::verify` would remove a file
+/// that does not match).
 #[test]
 #[ignore = "needs the models in runtime/models; reads every byte of them"]
 fn the_framework_catalog_verifies_against_the_downloaded_models() {
@@ -606,10 +606,19 @@ fn the_framework_catalog_verifies_against_the_downloaded_models() {
         assert_eq!(store.status(model), Status::Present, "{id}");
         for file in &model.files {
             let path = store.file_path(id, &file.path).expect("inside the store");
-            assert_eq!(std::fs::metadata(&path).expect("there").len(), file.size, "{id} {}", file.path);
+            assert_eq!(
+                std::fs::metadata(&path).expect("there").len(),
+                file.size,
+                "{id} {}",
+                file.path
+            );
             assert_eq!(sha256_file(&path).expect("read"), file.sha256, "{id} {}", file.path);
         }
-        println!("{id}: {} files, {} bytes, verified", model.files.len(), model.download_bytes());
+        println!(
+            "{id}: {} files, {} bytes, verified",
+            model.files.len(),
+            model.download_bytes()
+        );
     }
 }
 
