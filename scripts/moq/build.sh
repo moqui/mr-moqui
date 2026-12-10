@@ -934,6 +934,21 @@ gpl_helper_restore_lock() {
         warn "could not put back $(rel "$1")/Cargo.lock (git -C $(rel "$1") checkout -- Cargo.lock)"
 }
 
+# The cargo arguments that patch the helper's mr-moqui crates in its clone $1 to the crates in the directory $2 (this
+# checkout's crates/, or a source release's), one a line: moqui-mesh always, and each of GPL_HELPER_PATCHED_CRATES its
+# Cargo.toml names. The paths may have no " or \, which a TOML string of cargo's --config cannot take as they are.
+gpl_helper_patches() {
+    local dir=$1 crates=$2 crate
+    printf '%s\n' --config "patch.\"$GPL_HELPER_MESH_SOURCE\".moqui-mesh.path=\"$(toml_path "$crates/moqui-mesh")\""
+    for crate in $GPL_HELPER_PATCHED_CRATES; do
+        # named anywhere: `moqui-media = ...`, `[dependencies.moqui-media]`, `moqui-media.git = ...`,
+        # `package = "moqui-media"` (a name with a letter, digit, - or _ beside it is another crate)
+        if grep -Eq "(^|[^A-Za-z0-9_-])$crate([^A-Za-z0-9_-]|$)" "$dir/Cargo.toml" 2>/dev/null; then
+            printf '%s\n' --config "patch.\"$GPL_HELPER_MESH_SOURCE\".$crate.path=\"$(toml_path "$crates/$crate")\""
+        fi
+    done
+}
+
 # Make sure of the GPL helper's clone, helpers/mr-gpl-helper: there already (in a source release, its tree as exported),
 # else cloned from mr-gpl-helper's repository (https, no credentials prompt; in a git worktree from the main checkout's
 # clone when it has one). $1 is explicit when the helper was asked for: a failure then stops. Otherwise a failure, or an
@@ -1017,17 +1032,10 @@ build_gpl_helper() {
             warn "$(rel "$dir")/Cargo.lock has changes of its own: the build's moqui-mesh patch rewrites it and it is not put back"
         fi
     fi
-    local -a patches
-    patches=(--config "patch.\"$GPL_HELPER_MESH_SOURCE\".moqui-mesh.path=\"$mesh\"")
-    # the checkout's path has no " or \ (checked above), so its other crates' paths have none either
-    local crate
-    for crate in $GPL_HELPER_PATCHED_CRATES; do
-        # named anywhere: `moqui-media = ...`, `[dependencies.moqui-media]`, `moqui-media.git = ...`,
-        # `package = "moqui-media"` (a name with a letter, digit, - or _ beside it is another crate)
-        if grep -Eq "(^|[^A-Za-z0-9_-])$crate([^A-Za-z0-9_-]|$)" "$dir/Cargo.toml" 2>/dev/null; then
-            patches+=(--config "patch.\"$GPL_HELPER_MESH_SOURCE\".$crate.path=\"$(toml_path "$ROOT/crates/$crate")\"")
-        fi
-    done
+    # the checkout's path has no " or \ (checked above), so its crates' paths have none either
+    local -a patches=()
+    local arg
+    while IFS= read -r arg; do patches+=("$arg"); done < <(gpl_helper_patches "$dir" "$ROOT/crates")
     # The media subcommand, where the package has media and the helper the feature: its FFmpeg first. ffmpeg-sys-next
     # copies the static libraries into its own output and does not notice a prefix built again, so it is cleaned when
     # the prefix's stamp is not the one the last helper build of this profile used.

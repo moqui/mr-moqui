@@ -644,6 +644,21 @@ Run `./moq source-archive [file.tar.gz]` in a clean checkout: at a release tag f
 tag, or else the commit, labels the archive in its `SOURCE-RELEASE.txt`. It includes the framework, each checked-out component
 at its recorded revision, all locked npm tarballs and vendored Cargo sources. The Postgres payloads cover Linux and
 macOS on arm64 and x86-64, and Windows on x86-64. The archive includes the stripped payloads and checksums.
+
+It is also the release of everything the packages carry beside `moqui`, for auditing and for offline builds:
+
+- **The GPL helper**, of which it is the Corresponding Source ([The GPL helper](#the-gpl-helper)): its clone at
+  `helpers/mr-gpl-helper` exported at its revision (cloned first when it is not there), its crates vendored into
+  `vendor/cargo` with its mr-moqui crates patched to the tree's (so none comes from git), and every tarball its FFmpeg
+  is built from, x264's too, in `vendor/gpl-helper/ffmpeg-downloads` (the helper's `scripts/build-ffmpeg.sh --fetch`,
+  each checked by its SHA-256; the ones already downloaded in `target/gpl-helper/ffmpeg-downloads` are not fetched
+  again). An offline build takes the tarballs from there.
+- **The ML helper**, `crates/moqui-ml-helper`, a workspace member: its crates are in the workspace's vendored set, the
+  optional ones of its GPU builds (`--ml-helper cuda`, `vulkan`) included, which still need their toolkits installed.
+
+`vendor/revisions.txt` records each tree's revision, the helper's among them. With no `.git`, an offline build takes
+`MOQUI_BUILD_REVISION` from it, so the server, the ML helper's hello and the GPL helper's build record name the
+released commit.
 Install the pinned Rust toolchain with the wasm32-unknown-unknown target, Node 22.13 or later with npm, and the platform build
 prerequisites before disconnecting. On Debian the embedded Postgres standby also needs `libpq5` for WAL replay, and the
 specs' legacy time zone names (`US/Central`) need `tzdata-legacy`.
