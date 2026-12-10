@@ -503,7 +503,11 @@ header's box is remembered on each of the record's subscreens) and the box's id,
 
 A screen with a record (its `context`) is posted once for each record and screen to `/apps/recentRecord`, as the browser's
 shell posts it, so an app home's `recent-records` lists what the user opened in either client; `saved-find-pins` and
-`recent-records` draw as a section of links ([Qvt-Client](Qvt-Client.md), Home pins and recent records).
+`recent-records` draw as a section of links ([Qvt-Client](Qvt-Client.md), Home pins and recent records). The palette's
+Recent is the same list (`/apps/recentRecords`, the records the user may still see, newest first; at most 8 rows, each the
+record's title under its app's title, to its screen), asked as the palette opens once the answer is a minute old, in the
+background: the palette shows what it has and never waits. A record shown goes first at once. With no answer yet, or an empty
+one, Recent is the screens the session went to.
 
 A form-list's first, second and last rows with a transition of their own (`transition-last-row`: an entry list's add row)
 are forms after the list, their fields on one line under the columns' titles, posting to that transition with the row's

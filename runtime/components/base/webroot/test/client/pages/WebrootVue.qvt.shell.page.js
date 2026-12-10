@@ -98,6 +98,32 @@ test("the groups: Recent before typing; Screens, Saved finds, Actions, then the 
     assert.deepEqual(palette.groups(palette.parse("zzz", sources), Object.assign({}, input, { remote: [] })), []);
 });
 
+test("the palette's Recent: the server's records under their apps' titles to their screens, else the tab's history; a record noted goes first", () => {
+    const history = [{ title: "Tasks", url: "/qapps/Hub/Tasks" }];
+    const records = [{ app: "Hub", recordEntity: "mantle.party.Party", recordId: "P1", title: "Acme", path: "Contacts/ContactDetail",
+        parameters: { partyId: "P1", note: "a b" } }, { app: "Other", recordEntity: "E", recordId: "2", title: "Two", path: "", parameters: {} },
+        { app: "Hub", title: "" }];
+    const rows = palette.recentRows(records, apps, "/qapps", history);
+    assert.deepEqual(rows.map((row) => [row.title, row.subtitle, row.url]), [["Acme", "Hub", "/qapps/Hub/Contacts/ContactDetail?partyId=P1&note=a%20b"],
+        ["Two", "Other", "/qapps/Other"]]);
+    assert.deepEqual([rows[0].recordEntity, rows[0].recordId, rows[0].image], ["mantle.party.Party", "P1", "sym_o_hub"]);
+    // the record of the screen shown is not one to go to
+    assert.deepEqual(palette.recentRows(records, apps, "/qapps", history, { entity: "mantle.party.Party", id: "P1" }).map((row) => row.title), ["Two"]);
+    // none answered yet, or none listed: the tab's history
+    assert.equal(palette.recentRows(null, apps, "/qapps", history), history);
+    assert.equal(palette.recentRows([], apps, "/qapps", history), history);
+    // the group shows them before any text
+    assert.deepEqual(palette.groups(palette.parse("", sources), { recent: rows }).map((group) => group.rows.length), [2]);
+    // asked again once a minute old
+    assert.equal(palette.recentDue(0, 1000), true);
+    assert.equal(palette.recentDue(1000, 60999), false);
+    assert.equal(palette.recentDue(1000, 61000), true);
+    // a record the tab shows goes first, once; none answered yet stays none
+    const noted = palette.recentNoted(records, { app: "Hub", recordEntity: "E", recordId: "2", title: "Two", path: "X", parameters: {} });
+    assert.deepEqual(noted.map((record) => [record.title, record.path]), [["Two", "X"], ["Acme", "Contacts/ContactDetail"], ["", undefined]]);
+    assert.equal(palette.recentNoted(null, noted[0]), null);
+});
+
 test("the current app's switcher groups (its sources with a prefix) lead with no prefix; another app's and a prefix keep their place", () => {
     // the lead groups: the current app's prefixed sources only (Comms' Chat rooms; the gallery's ~)
     assert.deepEqual(palette.leadGroups(apps, "Hub"), ["People"]);

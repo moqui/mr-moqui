@@ -328,6 +328,9 @@ pub struct Session {
     walk: Option<RecordWalk>,
     /// The record last posted as one the user opened (entity, id and screen path), so each is posted once.
     recent_key: String,
+    /// The palette's Recent from the server (`/apps/recentRecords`), and when it was last asked: None until answered.
+    recent_records: Option<Vec<shell::RecentRecord>>,
+    recent_at: Option<Instant>,
     /// A `[` or `]` past the walk's page, while the list's next page is asked for.
     walk_turn: Option<walk::WalkTurn>,
     /// The link pushes notifications, so the counters are read on a push rather than each minute.
@@ -457,6 +460,8 @@ impl Session {
             walk: None,
             walk_turn: None,
             recent_key: String::new(),
+            recent_records: None,
+            recent_at: None,
             pushed: false,
             frames: false,
             joined: BTreeMap::new(),
@@ -597,6 +602,7 @@ impl Session {
             (Purpose::Palette, Reply::Json(result)) => self.palette_reply(result),
             (Purpose::Counts, Reply::Json(result)) => self.counts_reply(result),
             (Purpose::Indicators, Reply::Json(result)) => self.indicators_reply(result),
+            (Purpose::RecentRecords, Reply::Json(result)) => self.recent_records_reply(result),
             (Purpose::WalkPage, Reply::Level(result)) => self.walk_page_reply(result),
             (Purpose::Tree(key), Reply::Json(result)) => self.tree_reply(&key, result),
             (Purpose::Component(id), Reply::Json(result)) => self.component_reply(&id, result),
@@ -2394,6 +2400,9 @@ impl Session {
         }
         self.shell = shell;
         self.read_indicators();
+        // the shell data comes for each sign-in: the palette's Recent is asked anew for this user
+        self.recent_records = None;
+        self.recent_at = None;
     }
 
     // ---- focus ----

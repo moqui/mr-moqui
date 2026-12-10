@@ -74,4 +74,19 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="records" type="List"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/HomeServices.js').execute('recent', context))</script></actions>
     </service>
+
+    <service verb="get" noun="ShellRecentRecords" allow-remote="false">
+        <description>The palette's Recent (the shell's /apps/recentRecords, which the browser and the terminal ask): the records
+            the current user last opened in any app under appsRoot (the apps root's location), newest first, at most limit (15),
+            each checked as get#RecentRecords checks it, with its app's root (the apps root's subscreen of the record's app, kept 10
+            minutes in moqui.home.pin.paths) as the screen root, so the palette and an app home's recent-records share the kept
+            answers. A record of an app not under appsRoot is left out. Each {app, recordEntity, recordId, title, path (under the
+            app's root), parameters, lastViewedDate}. Adds no error.</description>
+        <in-parameters>
+            <parameter name="appsRoot" required="true"/>
+            <parameter name="limit" type="Integer" default="15"/>
+        </in-parameters>
+        <out-parameters><parameter name="records" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/HomeServices.js').execute('shellRecent', context))</script></actions>
+    </service>
 </services>

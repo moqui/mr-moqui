@@ -60,6 +60,18 @@ function pathsUnder(screenRoot) {
     return paths
 }
 
+// The root location of the app mounted at name under appsRoot (the apps root's subscreen of that name), null for none: read
+// from the definitions on that path only, kept 10 minutes
+function appRoot(appsRoot, name) {
+    const cache = ec.cache.getCache(PATH_CACHE)
+    const key = "app|" + appsRoot + "|" + name
+    const kept = cache.get(key)
+    if (kept && Date.now() - kept.at < PATH_SECONDS * 1000) return kept.root
+    const root = /^[A-Za-z0-9_.\-]+$/.test(name) ? ec.screen.pathLocation(appsRoot, name) : null
+    cache.put(key, {at: Date.now(), root})
+    return root
+}
+
 // A render of path under screenRoot as the user, fenced (the read fence, every writing transition held: nothing it runs may
 // write, call a service asynchronously, send or reach outside) and in a transaction of its own that is always rolled back: a
 // refusal (an always-actions error, an authorization failure and the failure row it writes) marks only that transaction.
@@ -253,5 +265,25 @@ function recent(p) {
     return {records: out}
 }
 
-function execute(op, p) { return ({pins, note, recent})[op](p) }
+// The records the user last opened in any app under appsRoot that they may still read (the shell's palette), newest first, at
+// most limit, each checked as recent checks it with its app's root as the screen root (so the two share the kept answers):
+// {app, recordEntity, recordId, title, path, parameters, lastViewedDate}. A record of an app not under appsRoot is left out.
+function shellRecent(p) {
+    if (!ec.user.userId || !p.appsRoot) return {records: []}
+    const limit = Math.max(1, Math.min(Number(p.limit) || 15, 50))
+    const out = []
+    const until = Date.now() + VISIBLE_BUDGET_MS
+    for (const row of ec.entity.find(RECENT).condition("userId", ec.user.userId).orderBy("-lastViewedDate").disableAuthz().list()) {
+        if (out.length >= limit || Date.now() >= until) break
+        const screenRoot = appRoot(String(p.appsRoot), String(row.appName))
+        if (!screenRoot || !visible(screenRoot, row, until)) continue
+        let parameters = {}
+        try { parameters = JSON.parse(row.screenParameters || "{}") } catch (err) { parameters = {} }
+        out.push({app: row.appName, recordEntity: row.recordEntity, recordId: row.recordId, title: row.title || row.recordId,
+            path: row.screenPath || "", parameters, lastViewedDate: row.lastViewedDate})
+    }
+    return {records: out}
+}
+
+function execute(op, p) { return ({pins, note, recent, shellRecent})[op](p) }
 ;({execute})

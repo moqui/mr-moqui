@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use moqui_tui::{
-    FakeLink, Key, KeyPress, KeyScheme, LinkCall, MenuItem, Overlay, RawBody, Session, ShellAction, ShellInfo,
+    FakeLink, Key, KeyPress, KeyScheme, LinkCall, MenuAct, MenuItem, Overlay, RawBody, Session, ShellAction, ShellInfo,
     ShellKey, Timer,
 };
 
@@ -1340,4 +1340,106 @@ fn a_record_shown_is_posted_once_as_a_recent_record() {
     session.navigate("/apps/app/Record?orderId=SO1", true);
     session.run_now(&link);
     assert_eq!(posted(&link).len(), 1);
+}
+
+/// Round 3: the palette's Recent is the server's recent records (`/apps/recentRecords`, as an app home's recent-records
+/// lists them), each to its screen under the apps root with its app's title, asked as the palette opens and not again
+/// while the answer is a minute old; a record shown goes first at once; an empty answer leaves the screens gone to.
+#[test]
+fn the_palettes_recent_is_the_servers_records_else_the_screens_gone_to() {
+    let link = FakeLink::from_json(&[MAIN_JSON, RECORD_JSON]).unwrap();
+    link.answer_shell(shell());
+    link.answer_json(
+        "/apps/recentRecord",
+        BTreeMap::new(),
+        serde_json::json!({ "written": true }),
+    );
+    link.answer_json(
+        "/apps/recentRecords",
+        BTreeMap::new(),
+        serde_json::json!({ "records": [
+            { "app": "sales", "recordEntity": "mantle.order.OrderHeader", "recordId": "SO-9", "title": "Order SO-9",
+              "path": "Order", "parameters": { "orderId": "SO-9" } },
+            { "app": "gone", "recordEntity": "mantle.party.Party", "recordId": "P1", "title": "Acme", "path": "", "parameters": {} }
+        ] }),
+    );
+    let asked = |link: &FakeLink| {
+        calls(link)
+            .iter()
+            .filter(|call| matches!(call, LinkCall::Json { url, .. } if url == "/apps/recentRecords"))
+            .count()
+    };
+    let recent = |session: &Session| -> Vec<(String, String, String)> {
+        session
+            .palette_rows()
+            .into_iter()
+            .filter(|row| row.group == "Recent")
+            .map(|row| {
+                let url = match row.act {
+                    MenuAct::Url(url) => url,
+                    other => format!("{other:?}"),
+                };
+                (row.title, row.subtitle, url)
+            })
+            .collect()
+    };
+    let mut session = Session::start("/apps/app/Main");
+    session.run_now(&link);
+    assert_eq!(asked(&link), 0, "asked only as the palette opens");
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    assert_eq!(
+        recent(&session),
+        [
+            (
+                "Order SO-9".to_string(),
+                "Sales".to_string(),
+                "/apps/sales/Order?orderId=SO-9".to_string()
+            ),
+            ("Acme".to_string(), "gone".to_string(), "/apps/gone".to_string()),
+        ]
+    );
+    press(&mut session, &link, Key::Escape);
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    press(&mut session, &link, Key::Escape);
+    assert_eq!(asked(&link), 1, "not asked again while the answer is fresh");
+    // a record shown is first at once, before the server lists it, but not on its own screen
+    session.navigate("/apps/app/Record?orderId=SO1", true);
+    session.run_now(&link);
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    assert_eq!(recent(&session).len(), 2);
+    press(&mut session, &link, Key::Escape);
+    session.press(&KeyPress::with_alt(Key::Left), &link);
+    assert_eq!(session.path(), "/apps/app/Main");
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    assert_eq!(
+        recent(&session)[0],
+        (
+            "Order SO 1".to_string(),
+            "app".to_string(),
+            "/apps/app/Record?orderId=SO1".to_string()
+        )
+    );
+    assert_eq!(recent(&session).len(), 3);
+    press(&mut session, &link, Key::Down);
+    press(&mut session, &link, Key::Escape);
+
+    // none listed (a new sign-in, nothing opened that the user may still see): the screens this session went to
+    link.answer_json(
+        "/apps/recentRecords",
+        BTreeMap::new(),
+        serde_json::json!({ "records": [] }),
+    );
+    let mut session = Session::start("/apps/app/Main");
+    session.run_now(&link);
+    session.navigate("/apps/app/Record?orderId=SO1", true);
+    session.run_now(&link);
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    assert_eq!(
+        recent(&session),
+        [(
+            "/apps/app/Main".to_string(),
+            "/apps/app/Main".to_string(),
+            "/apps/app/Main".to_string()
+        )]
+    );
 }

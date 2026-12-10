@@ -10116,6 +10116,37 @@
         },
         LIMIT: 5,
         RECENT_LIMIT: 25,
+        // The palette's Recent (round 3): the records the user last opened that they may still see, as the server lists them
+        // (/apps/recentRecords: HomeServices.get#ShellRecentRecords, the check of an app home's recent-records), so the palette
+        // and the home agree across tabs and sessions. Each row is the record's title under its app's title, to its screen under
+        // linkBase with its parameters, and keeps its entity and id (Assist's @); the record of the screen shown (current:
+        // {entity, id}) is left out, as history leaves out the screen shown. With no record (none answered yet, an empty
+        // answer, the shell outside an apps root) the rows are history, the tab's own screens.
+        recentRows(records, apps, linkBase, history, current) {
+            const rows = [];
+            (Array.isArray(records) ? records : []).forEach((record) => {
+                if (!record || !record.app || !record.title) return;
+                if (current && current.entity === record.recordEntity && String(current.id) === String(record.recordId)) return;
+                const app = (apps || []).find((one) => one && one.name === record.app);
+                const query = moqui.objToSearch(moqui.isPlainObject(record.parameters) ? record.parameters : {});
+                const url = (linkBase || "") + "/" + record.app + (record.path ? "/" + record.path : "") + (query ? "?" + query : "");
+                rows.push(Object.assign({ title: String(record.title), subtitle: app ? app.title : String(record.app), url,
+                    image: app ? app.image : null, imageType: app ? app.imageType : null },
+                    record.recordEntity && record.recordId ? { recordEntity: String(record.recordEntity), recordId: String(record.recordId) } : {}));
+            });
+            return rows.length ? rows : (history || []);
+        },
+        // The server's list is asked again only once it is a minute old (RECENT_FRESH_MS), as the palette opens: the server
+        // keeps each record's check a minute too, so opening the palette renders no screen while the answer is fresh.
+        RECENT_FRESH_MS: 60000,
+        recentDue(at, now) { return !at || now - at >= palette.RECENT_FRESH_MS; },
+        // The records with the one the tab just showed first (once: the same entity and id leave their place), so it is there
+        // before the next ask; none answered yet stays none.
+        recentNoted(records, record) {
+            if (!Array.isArray(records) || !record || !record.app) return records;
+            const same = (one) => one && one.recordEntity === record.recordEntity && String(one.recordId) === String(record.recordId);
+            return [record].concat(records.filter((one) => !same(one))).slice(0, 50);
+        },
         // > is actions only, : screens only, and the prefix of a palette source (@, #, the gallery's ~) the provider groups of
         // the sources with it (the longest prefix that starts the text); otherwise everything is searched. The text after the
         // prefix is trimmed.
@@ -11648,6 +11679,8 @@
                 // the suite shell: shellData (fetched once per page load and after a re-login) and the latest counts; the palette;
                 // the tray's open state, tab, the tabs loaded once and their scroll positions; the quick-create dialog; the ? overlay
                 shellData: null, shellCounts: {}, paletteOpen: false,
+                // the palette's Recent from the server (loadRecentRecords): null until answered, and when it was last asked
+                recentRecords: null, recentRecordsAt: 0,
                 trayOpen: false, trayTab: "", trayMounted: false, trayLoaded: {}, trayScroll: {},
                 quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, keysHelpShow: false, appearanceShow: false,
                 // the list a record was opened from, for [ and ] (moqui.recordWalk), kept for the tab
@@ -11831,7 +11864,26 @@
                     this.registerProviderKeys();
                     this.restoreTray();
                     this.loadShellIndicators();
+                    // the palette's Recent, asked anew for this session's user once the page has settled
+                    this.recentRecords = null;
+                    this.recentRecordsAt = 0;
+                    clearTimeout(this.recentTimer);
+                    this.recentTimer = setTimeout(() => this.loadRecentRecords(), 3000);
                 }, moqui.handleAjaxError);
+            },
+            // The palette's Recent (palette.recentRows): /apps/recentRecords, asked a moment after the shell data and again as the
+            // palette opens once the answer is a minute old (palette.recentDue), in the background: the palette shows the answer
+            // it has (else the tab's history) and never waits, and an open renders no screen on the server while the answer is
+            // fresh. Only the answer to the last ask is taken; a failure keeps what was there until the next minute.
+            loadRecentRecords() {
+                const now = Date.now();
+                if (!this.userId || !palette.recentDue(this.recentRecordsAt, now)) return null;
+                this.recentRecordsAt = now;
+                const ask = this.recentAsk = (this.recentAsk || 0) + 1;
+                return moqui.request(this.appRootPath + "/apps/recentRecords").then((result) => {
+                    if (ask !== this.recentAsk) return;
+                    if (result.json && Array.isArray(result.json.records)) this.recentRecords = result.json.records;
+                }, (err) => { console.info("recent records not read", err && err.status); });
             },
             // The indicators of the server (/shellIndicators: the shell-indicator providers), set as the shell's own: asked
             // when the shell data is, when the notification socket opens again, after the soonest refreshInSeconds they name
@@ -12085,6 +12137,10 @@
                 this.recentRecordKey = key;
                 const parameters = Object.assign({}, this.currentParameters || {});
                 recordWalk.CLIENT_STATE.forEach((name) => { delete parameters[name]; });
+                // first in the palette's Recent at once (the server lists it from its next ask)
+                const names = under.split("/");
+                this.recentRecords = palette.recentNoted(this.recentRecords, { app: names[0], path: names.slice(1).join("/"), parameters,
+                    recordEntity: record.entity, recordId: record.id, title: record.title || record.id });
                 return moqui.request(this.appRootPath + "/apps/recentRecord", { method: "POST", params: { moquiSessionToken: this.moquiSessionToken,
                     recordEntity: record.entity, recordId: record.id, recordTitle: record.title || "", screenPath: under,
                     screenParameters: JSON.stringify(parameters) } }).then(null, (err) => { console.info("recent record not kept", err && err.status); });
@@ -12416,6 +12472,8 @@
         watch: {
             // a screen with a record (its context) is kept as one the user last opened, for an app home's recent-records
             screenRecord(record) { this.noteRecentRecord(record); },
+            // the palette's Recent asked again as it opens, once a minute old
+            paletteOpen(open) { if (open) this.loadRecentRecords(); },
             // a screen neither in the walk of [ and ] nor its list as it was drops the walk (moqui.recordWalk)
             currentLinkUrl() {
                 if (!recordWalk.stale(this.recordWalk, this.currentLinkPath, this.currentParameters)) return;
@@ -12699,9 +12757,11 @@
                 }));
                 return out;
             },
-            // the screens of this page before the current one, newest first (the palette's Recent)
+            // the palette's Recent: the server's recent records (palette.recentRows), else the screens of this page before the
+            // current one, newest first
             paletteRecent() {
-                return this.navHistoryList.slice(1).map((item) => ({ title: item.title, url: item.pathWithParams, image: item.image, imageType: item.imageType }));
+                const history = this.navHistoryList.slice(1).map((item) => ({ title: item.title, url: item.pathWithParams, image: item.image, imageType: item.imageType }));
+                return palette.recentRows(this.recentRecords, this.shellApps, this.linkBasePath, history, this.screenRecord);
             },
             // the help: the documents of each level of the path, as a screen's show on its subscreens (a detail screen's on
             // each tab), each sent by its own screen's screenDoc; a title once, where a screen and its tab name one document
@@ -12838,6 +12898,7 @@
             root.removeEventListener("moqui-assist-context", this.onAssistContext);
             clearInterval(this.shellPollTimer);
             clearTimeout(this.indicatorTimer);
+            clearTimeout(this.recentTimer);
             clearTimeout(this.indicatorDebounce);
             clearTimeout(this.leftResizeTimer);
         }
