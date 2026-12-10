@@ -209,10 +209,12 @@ function note(p) {
 // as the user in the terminal's mode (the screen's own authorization, its actions read under its entity filters, its always-
 // actions), in a transaction rolled back, the level of it that holds a context (the screen's own, else the nearest level above
 // it, each rendered on its own) has a context node of that entity and id; a level refused shows nothing. No entity the client
-// named is read. Kept VISIBLE_SECONDS per user and record.
+// named is read. Kept VISIBLE_SECONDS per user, active organization and record; a check the listing's time cut short after a
+// level rendered is kept as not shown for as long (a slow screen is not rendered again on every listing), one cut short before
+// any level rendered is not kept.
 function visible(screenRoot, row, until) {
     const cache = ec.cache.getCache(VISIBLE_CACHE)
-    const key = [ec.user.userId || "", screenRoot, row.recordEntity, row.recordId, row.screenPath || "", row.screenParameters || ""].join("|")
+    const key = [ec.user.userId || "", ec.user.getPreference("ACTIVE_ORGANIZATION") || "", screenRoot, row.recordEntity, row.recordId, row.screenPath || "", row.screenParameters || ""].join("|")
     const kept = cache.get(key)
     if (kept && Date.now() - kept.at < VISIBLE_SECONDS * 1000) return kept.shown
     let parameters = {}
@@ -232,17 +234,19 @@ function visible(screenRoot, row, until) {
     // a path that reaches a transition is never rendered (screensOnly refuses one too): only screens show a record
     if (!names.length || ec.screen.pathTarget(screenRoot, names.join("/")) !== "screen") levels.length = 0
     let late = false
+    let rendered = 0
     for (const path of levels) {
-        // past the listing's time: not shown now, and not kept as an answer
+        // past the listing's time: not shown now
         if (Date.now() >= until) { late = true; break }
         if (!path) continue
+        rendered++
         const out = renderReadOnly(screenRoot, path, parameters, "tui", true)
         // a level refused (its authorization, its always-actions) shows nothing: the record is not shown
         if (!out) break
         try { shown = find(JSON.parse(out.text || "null")) } catch (err) { shown = false }
         if (shown) break
     }
-    if (!late) cache.put(key, {at: Date.now(), shown})
+    if (!late || rendered > 0) cache.put(key, {at: Date.now(), shown})
     return shown
 }
 

@@ -251,3 +251,31 @@ feature("the home's widgets draw as the user's pins and recent records in the te
         out.output.split('"text":"None yet"').length === 2
     }
 })
+
+// The palette's Recent through its transition (apps.xml recentRecords): 401 without a user; with one, the records under the
+// apps root the transition is on (its screen's location), here the gallery's Detail of an enumeration.
+feature("/apps/recentRecords answers 401 without a user, and the user's records of the apps under the root it is on", {
+    when() {
+        const render = () => ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("apps/recentRecords", {}, "get")
+        const clearMine = () => asAdmin(() => ec.entity.find(RECENT).condition("userId", ec.user.userId).deleteAll())
+        clearMine()
+        try {
+            call("note#RecentRecord", {recordEntity: "moqui.basic.Enumeration", recordId: "STT_INTERNAL", recordTitle: "Internal",
+                screenPath: "gallery/Detail", screenParameters: {enumId: "STT_INTERNAL"}})
+            const listed = render()
+            ec.user.logoutUser()
+            let refused = null
+            try { refused = render() } finally { ec.user.internalLoginUser("john.doe") }
+            return {records: Array.from(listed.jsonObject?.records ?? []), errors: listed.errorMessages.length, status: refused.status}
+        } finally {
+            ec.message.clearErrors()
+            clearMine()
+        }
+    },
+    then({records, errors, status}) {
+        errors === 0
+        records.length === 1 && records[0].app === "gallery" && records[0].recordId === "STT_INTERNAL" && records[0].path === "Detail"
+        records[0].parameters.enumId === "STT_INTERNAL"
+        status === 401
+    }
+})
