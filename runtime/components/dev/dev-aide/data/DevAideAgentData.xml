@@ -27,6 +27,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.agent.AgentToolPolicy agentId="dev" sequenceNum="40" toolPattern="propose_edit" classificationEnumId="AgclWrite" approvalModeEnumId="AgamAsk"/>
     <!-- try_service is an add-on tool of the lazy catalog; the dev agent pins it, its recipes run it; vcs and hosting stay in the catalog -->
     <moqui.agent.AgentToolPolicy agentId="dev" sequenceNum="50" toolPattern="try_service" classificationEnumId="AgclWrite" approvalModeEnumId="AgamAsk"/>
+    <!-- run_specs: a component's regression specs in a scratch database of their own (moqui test), the files as saved; a lazy
+        tool the dev agent pins, so a change set it proposed is tested without the user running ./moq test for it -->
+    <moqui.agent.AgentToolPolicy agentId="dev" sequenceNum="55" toolPattern="run_specs" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
     <!-- terminal: the user's command lines and shells (plans/archive/Terminal-Fancy2.md §4.3, D4); a run's first read or keystroke in a
         session asks, and ending one is destructive and asks each time -->
     <moqui.agent.AgentToolPolicy agentId="dev" sequenceNum="60" toolPattern="terminal" classificationEnumId="AgclDestructive" allowDestructive="Y" approvalModeEnumId="AgamAsk"/>
