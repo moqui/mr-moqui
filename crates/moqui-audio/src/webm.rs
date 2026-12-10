@@ -13,7 +13,7 @@
  */
 
 //! Opus read out of a WebM (Matroska's EBML) and written as Ogg Opus, never re-encoded: a voice note a browser's
-//! MediaRecorder made (plans/Media.md §2.5 "Chat"), kept as Ogg Opus, which every browser plays and the server decodes
+//! MediaRecorder made (plans/archive/Media.md §2.5 "Chat"), kept as Ogg Opus, which every browser plays and the server decodes
 //! itself (`transcribe#VoiceNote`, the peaks). Only what a recorder writes is read: the EBML header, a Segment and its
 //! Clusters of known or unknown size (MediaRecorder writes them live, with no size), the Tracks with the first `A_OPUS`
 //! track and its `CodecPrivate` (the `OpusHead`), and that track's frames in SimpleBlocks and BlockGroups, with any

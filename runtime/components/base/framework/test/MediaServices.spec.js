@@ -1,4 +1,4 @@
-// org.moqui.media.MediaServices (plans/Media.md §2.3, M2; docs/interfaces/Media-Helper.md "The server's side"): each
+// org.moqui.media.MediaServices (plans/archive/Media.md §2.3, M2; docs/interfaces/Media-Helper.md "The server's side"): each
 // service checks the caller's view access to the source first, as FileServices get#Preview does, so a file the caller
 // cannot view is "File not found" whatever else holds; a location is taken only from a caller with authorization
 // disabled; and with no media helper (none at media@helper-command, or media@enabled false, or a build without the
@@ -138,7 +138,7 @@ feature("with no media helper a job answers notAvailable, with no error; a prese
     when() {
         const file = {driveId, path: "clip.webm"}
         return {
-            missing: withConf("media@helper-command", "/nonexistent/spec-media/mr-gpl-helper", () =>
+            missing: withConf("media@helper-command", "/nonexistent/spec-media/moqui-gpl-helper", () =>
                 as(ownerId, () => each(file))
             ),
             off: withConf("media@enabled", "false", () => as(ownerId, () => each(file))),
@@ -149,7 +149,7 @@ feature("with no media helper a job answers notAvailable, with no error; a prese
     then({missing, off, preset, status}) {
         missing.every(out => out.reasonCode == "notAvailable" && out.error == "" && out.message.includes("not available"))
         // a fixed message: nothing of the server's paths or the helper's words
-        missing.every(out => !out.message.includes("/") && !out.message.includes("mr-gpl-helper"))
+        missing.every(out => !out.message.includes("/") && !out.message.includes("moqui-gpl-helper"))
         off.every(out => out.reasonCode == "notAvailable" && out.error == "")
         preset.reasonCode == "unknownPreset" || preset.reasonCode == "notAvailable"
         status.found == false && ["off", "notBuilt"].includes(status.state)

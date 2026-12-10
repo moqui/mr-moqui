@@ -106,8 +106,8 @@ fi
 copy_tree() {
     local src=$1 dest=$2
     mkdir -p "$dest"
-    tar -C "$src" --exclude=.git --exclude=target --exclude=node_modules --exclude=mr-gpl-helper \
-        --exclude=mr-gpl-helper.exe -cf - . | tar -C "$dest" -xf -
+    tar -C "$src" --exclude=.git --exclude=target --exclude=node_modules --exclude=moqui-gpl-helper \
+        --exclude=moqui-gpl-helper.exe -cf - . | tar -C "$dest" -xf -
 }
 
 stage=$(mktemp -d)

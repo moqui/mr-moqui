@@ -14,7 +14,7 @@
 
 //! The helper's limits on itself (plans/archive/ML-Helper.md §2.1, "The helper is confined";
 //! docs/interfaces/Ml-Helper.md, The boundary), each through a safe API and each logged, never fatal, when the system
-//! does not have it (as mr-gpl-helper's media helper does).
+//! does not have it (as moqui-gpl-helper's media helper does).
 //!
 //! - **No core dump** ([`no_core_dumps`], every Unix): a crash does not write the weights or a caller's text to disk.
 //! - **Landlock** ([`confine`], Linux): once, after the configure and before the first session, every thread of the

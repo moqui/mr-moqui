@@ -28,7 +28,7 @@ use super::spawn::{HelperChild, HelperProcess, Spawn};
 use crate::proto::{read_line, write_line, ReadLine, EXIT_VERSION};
 
 /// What a helper's row says when its program is not installed.
-pub const NOT_INSTALLED: &str = "needs mr-gpl-helper installed";
+pub const NOT_INSTALLED: &str = "needs moqui-gpl-helper installed";
 /// How long a helper has to end after its standard input closes, before it is killed.
 pub const STOP_GRACE: Duration = Duration::from_secs(3);
 /// The helper's log lines kept.
@@ -130,7 +130,8 @@ pub trait Layer: Send + Sync {
     fn framing(&self) -> Framing {
         Framing::Lines
     }
-    /// What the log says of a program that is not installed: where it comes from.
+    /// What the log says of a program that is not installed: where it comes from (the packages carry it beside moqui;
+    /// a server without it installs it so).
     fn install_hint(&self) -> String {
         "cargo install --git https://github.com/moqui/mr-gpl-helper".to_string()
     }

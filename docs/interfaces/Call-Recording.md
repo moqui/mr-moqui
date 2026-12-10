@@ -109,7 +109,7 @@ gained since the last segment was stored, at most a segment of each track (`call
 
 ## Export and playback
 
-With the media helper ([Media-Helper](Media-Helper.md), plans/Media.md §2.4) a recording can be exported and played in
+With the media helper ([Media-Helper](Media-Helper.md), plans/archive/Media.md §2.4) a recording can be exported and played in
 any browser. Without it (Lite, no helper installed, `media@enabled` false) both are refused `notAvailable` and the
 Recordings screen offers the files to download.
 

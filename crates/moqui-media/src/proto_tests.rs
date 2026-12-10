@@ -222,7 +222,7 @@ fn every_helper_line_round_trips() {
     reply_round_trip(FromHelper::Hello(HelperHello {
         job: 1,
         protocol: PROTOCOL_VERSION,
-        helper: "mr-gpl-helper media".to_string(),
+        helper: "moqui-gpl-helper media".to_string(),
         helper_version: "0.2.0".to_string(),
         ffmpeg: "8.0.1".to_string(),
         decoders: vec!["h264".to_string(), "hevc".to_string(), "opus".to_string()],

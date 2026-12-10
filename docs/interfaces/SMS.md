@@ -217,7 +217,7 @@ post to the room as it.
    (`media`) are fetched by the adapter, each on its own, within `maxInboundMediaBytes`, and kept as `ChatAttachment`
    rows of the room with no uploader (`store#BridgeMedia`): a type outside images, audio, video, vCard, plain text and
    PDF is kept as `application/octet-stream`, so nothing from a network is served as a page. A sound or video gets its
-   media once the message is kept (`make#AttachmentMedia`, plans/Media.md §2.5): AMR audio and 3GP video, which browsers
+   media once the message is kept (`make#AttachmentMedia`, plans/archive/Media.md §2.5): AMR audio and 3GP video, which browsers
    do not play, get a copy made by the media helper (`web-audio`, MP3; `web-video`, WebM), kept beside the file as
    `<name>.play.<extension>` (`ChatAttachment.variantLocation`), which the room's player gets (Chat's `attachment`
    transition with `inline`; one not made yet is asked of the job then, and the room offers the download meanwhile)

@@ -12,8 +12,8 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Media processing (plans/Media.md §2.3; docs/interfaces/Media-Helper.md, "The server's side"): video and audio probed,
-    thumbnailed and transcoded by the media helper, mr-gpl-helper media (a separate GPL-3.0 program that links FFmpeg,
+<!-- Media processing (plans/archive/Media.md §2.3; docs/interfaces/Media-Helper.md, "The server's side"): video and audio probed,
+    thumbnailed and transcoded by the media helper, moqui-gpl-helper media (a separate GPL-3.0 program that links FFmpeg,
     never linked into moqui), from a pool of helpers (the media conf element). Implemented in moqui-host
     (src/media/services.rs) under its media feature; without it (Lite), without a helper, or with media@enabled false,
     every job answers reasonCode notAvailable and everything else works as it does without media.
@@ -218,7 +218,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="compose" noun="Recording" type="rust" location="moqui_host::media::services::compose_recording" transaction="ignore">
-        <description>A call recording composed by the media helper (plans/Media.md §2.4; Media-Helper.md, compose) and
+        <description>A call recording composed by the media helper (plans/archive/Media.md §2.4; Media-Helper.md, compose) and
             stored at outputLocation; only for a caller with authorization disabled, which checked the recording's access
             and where the file goes (CallRecordingServices run#RecordingExport). manifest is JSON: periods in order, each
             with segments (location, kind camera, screen, audio or mix, name, participant, startOffsetMs, durationMs), and

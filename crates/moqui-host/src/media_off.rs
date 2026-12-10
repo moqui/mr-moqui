@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Media jobs when this build has no `media` feature (Lite; plans/Media.md §2.3 "Without the helper", D23): no helper
+//! Media jobs when this build has no `media` feature (Lite; plans/archive/Media.md §2.3 "Without the helper", D23): no helper
 //! is started, and `org.moqui.media.MediaServices` (the same `media/services.rs`) checks the caller's access to the
 //! source as it does with the feature, then answers `notAvailable`; the status says not built and the readiness check
 //! is ready. Everything else works as it does without media processing.

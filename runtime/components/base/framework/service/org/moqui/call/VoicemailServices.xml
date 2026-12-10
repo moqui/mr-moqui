@@ -163,7 +163,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="AudioUploadRule">
         <description>Which files a phone audio upload takes (a greeting, an IVR prompt, a queue's hold music or position
-            prompt; plans/Media.md §2.5 "Phone audio"), for the upload screens' help: anyAudio is true when a media helper
+            prompt; plans/archive/Media.md §2.5 "Phone audio"), for the upload screens' help: anyAudio is true when a media helper
             answers (MediaServices get#MediaStatus), which converts any audio file to Ogg Opus with its loudness made even;
             false leaves the rule of WAV (16-bit PCM) or Ogg Opus. Changes nothing.</description>
         <out-parameters><parameter name="anyAudio" type="Boolean"/></out-parameters>

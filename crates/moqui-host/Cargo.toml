@@ -18,7 +18,7 @@ default = ["maximal", "devtools"]
 # with the dev tools) is the default now; likely to be removed.
 # dev = ["lite", "git", "ssh", "devtools"]
 # Lite package (`./moq build --lite`): the web server on embedded Postgres, PDF, outbound mail, images with HEIC (D23
-# of plans/Media.md), the terminal client, and gRPC (the cluster's transport, and the OTLP receiver when it is turned
+# of plans/archive/Media.md), the terminal client, and gRPC (the cluster's transport, and the OTLP receiver when it is turned
 # on).
 lite = ["axum", "embedded-postgres", "pdf", "smtp", "image", "heic", "tui", "llm", "code", "test-client", "telemetry", "web-push", "backup-s3", "grpc", "vault", "manage", "sqlite", "lan"]
 # Enterprise package (`./moq build --enterprise`): everything, with the databases external.
@@ -82,7 +82,7 @@ imap = ["smtp", "moqui-mail/imap"]
 git = ["dep:moqui-git", "moqui-devkit/git"]
 # Framework features, forwarded to moqui-core.
 image = ["moqui-core/image"]
-# HEIC and HEIF photos read by the image module (plans/Media.md §2.1), in every package.
+# HEIC and HEIF photos read by the image module (plans/archive/Media.md §2.1), in every package.
 heic = ["image", "moqui-core/heic"]
 # Web Push to subscribed browsers (the PWA), in every package.
 web-push = ["moqui-core/web-push"]
@@ -111,8 +111,8 @@ presenter = ["rtc", "llm", "pdf", "dep:url"]
 # (plans/archive/ML-Helper.md H1, H-4), which moqui-llm supervises; this binary links no candle or Burn. In Maximal,
 # Enterprise and Debug; not Lite.
 ml = ["llm", "moqui-llm/ml"]
-# Media jobs (plans/Media.md §2.3, docs/interfaces/Media-Helper.md): src/media/, a pool of media helpers
-# (`mr-gpl-helper media`, which links FFmpeg: a separate GPL-3.0 program, never linked here) over moqui-helper's
+# Media jobs (plans/archive/Media.md §2.3, docs/interfaces/Media-Helper.md): src/media/, a pool of media helpers
+# (`moqui-gpl-helper media`, which links FFmpeg: a separate GPL-3.0 program, never linked here) over moqui-helper's
 # supervisor speaking moqui-media's protocol, the job directories, the variants and org.moqui.media.MediaServices;
 # sysinfo reads a helper's resident memory where the system does not hold it to its limit (macOS). Without it the
 # services answer that media processing is not available (src/media_off.rs). In Maximal and Enterprise; not Lite (D23).

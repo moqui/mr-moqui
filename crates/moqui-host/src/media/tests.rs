@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The media jobs on moqui-media's fake helper (`cargo test -p moqui-host --lib media`, plans/Media.md §4): the queue,
+//! The media jobs on moqui-media's fake helper (`cargo test -p moqui-host --lib media`, plans/archive/Media.md §4): the queue,
 //! the time, progress and memory limits, a crash and the restart, a helper not installed or not speaking the
 //! protocol, an output outside the work directory, the job directories removed, and the variants made once; and, opt in,
 //! a real probe and thumbnail with the built helper.
@@ -480,7 +480,7 @@ fn a_crash_fails_its_job_and_the_helper_starts_again() {
     assert_eq!(error.reason_code(), "badInput");
 }
 
-/// A helper process that ends at once, saying nothing: an mr-gpl-helper with no `media` subcommand.
+/// A helper process that ends at once, saying nothing: a moqui-gpl-helper with no `media` subcommand.
 struct Silent;
 
 struct Ended;
@@ -537,7 +537,7 @@ fn a_helper_not_installed_or_not_speaking_the_protocol_is_not_available() {
         let (state, reason, message) = readiness_of(&MediaStatus {
             built: true,
             enabled: true,
-            program: "mr-gpl-helper".to_string(),
+            program: "moqui-gpl-helper".to_string(),
             pool: Some(PoolStatusView {
                 state: status.state.clone(),
                 reason: status.reason.clone(),
@@ -1008,8 +1008,9 @@ fn a_variants_name_is_keyed_and_a_callers_message_carries_no_detail() {
         digest.iter().take(20).map(|byte| format!("{byte:02x}")).collect()
     };
     assert_ne!(key, unkeyed, "not a plain hash anyone can work out");
-    let detailed =
-        JobError::NotAvailable("needs mr-gpl-helper installed: /opt/secret/mr-gpl-helper was not found".to_string());
+    let detailed = JobError::NotAvailable(
+        "needs moqui-gpl-helper installed: /opt/secret/moqui-gpl-helper was not found".to_string(),
+    );
     assert!(!detailed.caller_message().contains('/'));
     let helper = JobError::Helper {
         code: "bad_input".to_string(),
@@ -1059,14 +1060,14 @@ fn the_settings_take_their_defaults_and_bounds() {
     );
 }
 
-/// The built helper, opt in (plans/Media.md §4): `MOQUI_GPL_HELPER=<mr-gpl-helper built with --features media> cargo
+/// The built helper, opt in (plans/archive/Media.md §4): `MOQUI_GPL_HELPER=<moqui-gpl-helper built with --features media> cargo
 /// test -p moqui-host --lib media::tests::a_real_helper -- --ignored`. A second of tone as WAV is probed, and a
 /// thumbnail made of `MOQUI_MEDIA_FIXTURE` (a small video, such as the helper repository's
 /// `tests/fixtures/media/clip.webm`), else of a one-frame PNG this test writes.
 #[test]
-#[ignore = "needs the built mr-gpl-helper with media (MOQUI_GPL_HELPER=<path>)"]
+#[ignore = "needs the built moqui-gpl-helper with media (MOQUI_GPL_HELPER=<path>)"]
 fn a_real_helper_probes_and_thumbnails() {
-    let program = std::env::var("MOQUI_GPL_HELPER").expect("MOQUI_GPL_HELPER names the built mr-gpl-helper");
+    let program = std::env::var("MOQUI_GPL_HELPER").expect("MOQUI_GPL_HELPER names the built moqui-gpl-helper");
     let scratch = Scratch::new("real");
     let mut config = config();
     config.job_timeout = Duration::from_secs(60);
@@ -1329,7 +1330,7 @@ fn a_job_waiting_for_a_helper_leaves_the_queue_when_cancelled_and_a_callers_time
 
 /// What a source's makers keep (a probe, a poster, a variant in its web format, peaks, a failure mark) is all named by
 /// `kept_locations` and taken away by `forget`'s removal, a link removed and never followed, and another source's kept
-/// files stay (plans/Media.md §2.5 "Chat": a chat file's derived files leave nothing in the media cache).
+/// files stay (plans/archive/Media.md §2.5 "Chat": a chat file's derived files leave nothing in the media cache).
 #[test]
 fn forgetting_a_source_takes_away_what_was_kept_of_it_and_nothing_else() {
     use super::{

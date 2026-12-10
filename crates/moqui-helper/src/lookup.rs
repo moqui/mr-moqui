@@ -12,15 +12,15 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Where a helper's program is found (docs/interfaces/Mesh-Helper.md "The boundary", plans/Media.md §2.3): a conf
+//! Where a helper's program is found (docs/interfaces/Mesh-Helper.md "The boundary", plans/archive/Media.md §2.3): a conf
 //! setting names it (`chat/mesh@helper-command`, `media@helper-command`), by default the helper's own name. The default
 //! is looked for beside the server's own executable first, where `./moq build` puts it, then on the `PATH`. The caller
 //! reads the setting, so this module needs no framework.
 
 use std::path::Path;
 
-/// The program of mr-moqui's GPL helpers (mr-gpl-helper), every setting's default.
-pub const GPL_HELPER: &str = "mr-gpl-helper";
+/// The program of mr-moqui's GPL helpers (moqui-gpl-helper), every setting's default.
+pub const GPL_HELPER: &str = "moqui-gpl-helper";
 
 /// The helper's program for the configured value `configured` (the setting as read) and the default name `default`:
 /// with the setting empty or the default, `default` beside the server's own executable when it is there, else the name,

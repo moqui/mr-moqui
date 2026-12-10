@@ -34,8 +34,8 @@ fn the_helper_is_looked_for_beside_the_server_then_on_the_path_and_a_configured_
     assert_eq!(helper_program("  ", GPL_HELPER, Some(&exe)), found);
     // a configured program is used as it is, whether one is beside the server or not
     assert_eq!(
-        helper_program("/opt/helper/mr-gpl-helper", GPL_HELPER, Some(&exe)),
-        "/opt/helper/mr-gpl-helper"
+        helper_program("/opt/helper/moqui-gpl-helper", GPL_HELPER, Some(&exe)),
+        "/opt/helper/moqui-gpl-helper"
     );
     assert_eq!(helper_program(" other-helper ", GPL_HELPER, Some(&exe)), "other-helper");
     // another default name is looked for by its own name

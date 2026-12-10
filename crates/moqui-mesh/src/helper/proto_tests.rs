@@ -138,7 +138,7 @@ fn every_helper_line_round_trips() {
         FromHelper::Hello(HelperHello {
             id: 1,
             protocol: 1,
-            helper: "mr-gpl-helper meshtastic".into(),
+            helper: "moqui-gpl-helper meshtastic".into(),
             helper_version: "0.1.0".into(),
             network: "meshtastic".into(),
             identity: Some(identity.clone()),

@@ -14,10 +14,10 @@
 
 //! The driver of a radio running Meshtastic (plans/archive/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Chat-Mesh.md#a-radio-running-meshtastic):
 //! bridges of type `CbtMeshtastic` (data only: the plan's naming rule), registered addresses of network `MnMeshtastic`,
-//! the radio reached through the helper the operator installed (`mr-gpl-helper meshtastic`, GPL-3.0, a process of its
+//! the radio reached through the helper the operator installed (`moqui-gpl-helper meshtastic`, GPL-3.0, a process of its
 //! own; nothing of it is linked) by moqui-mesh's [`HelperNetwork`]. Not yet checked against a radio.
 //!
-//! - **The helper**: the program `chat/mesh@helper-command` names (by default `mr-gpl-helper` beside the server's own
+//! - **The helper**: the program `chat/mesh@helper-command` names (by default `moqui-gpl-helper` beside the server's own
 //!   executable, where `./moq build` puts it, else on the `PATH`: [`helper_command`]), started with
 //!   `meshtastic --serial <path>` or `meshtastic --tcp <address:port>` (port 4403 when the row has none; the TCP host
 //!   checked local as a MeshCore radio's is, and the helper given the address checked, never the name). Not installed,
@@ -109,7 +109,7 @@ impl MeshtasticDriver {
     }
 }
 
-/// The helper's program. With `chat/mesh@helper-command` empty or its default ([`HELPER_COMMAND`]): `mr-gpl-helper`
+/// The helper's program. With `chat/mesh@helper-command` empty or its default ([`HELPER_COMMAND`]): `moqui-gpl-helper`
 /// beside the server's own executable when it is there (`./moq build` puts it beside `moqui`), else the name, which the
 /// spawn looks up on the `PATH`. Any other value is used as it is. It is a program (a name on the `PATH` or a path),
 /// never a command line: nothing in it is read as an argument (moqui-helper's lookup, which the media helper shares).

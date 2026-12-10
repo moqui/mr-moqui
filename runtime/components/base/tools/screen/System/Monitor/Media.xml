@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
-<!-- Monitor › Media (plans/Media.md §2.3, docs/tools/Monitoring.md "Media"): the media helpers' state from
+<!-- Monitor › Media (plans/archive/Media.md §2.3, docs/tools/Monitoring.md "Media"): the media helpers' state from
     org.moqui.media.MediaServices.get#MediaStatus: whether a helper answers, its versions, codecs and hardware, the jobs
     running and waiting, and the last failures. Read only; the settings are the conf's media element. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Media" default-menu-index="19" default-menu-group="Health" menu-image="sym_o_movie" menu-image-type="icon">
@@ -39,7 +39,7 @@
         <label text="Media helpers" type="h4"/>
         <label text="${stateText}" type="p"/>
         <section name="Reason" condition="reasonText"><widgets><label text="${reasonText}" type="p"/></widgets></section>
-        <label text="Video and audio are probed, thumbnailed and transcoded by mr-gpl-helper media, a separate program that links FFmpeg. Without it, previews and variants of media are left out and everything else works." type="p"/>
+        <label text="Video and audio are probed, thumbnailed and transcoded by moqui-gpl-helper media, a separate program that links FFmpeg. Without it, previews and variants of media are left out and everything else works." type="p"/>
         <form-list name="MediaSummary" list="summaryList" skip-form="true">
             <field name="name"><default-field title=""><display/></default-field></field>
             <field name="value"><default-field title=""><display/></default-field></field>

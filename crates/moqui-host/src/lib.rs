@@ -135,14 +135,14 @@ pub mod logging;
 #[cfg(all(feature = "devtools", feature = "tui"))]
 #[doc(hidden)]
 pub mod lsp;
-// Media jobs (plans/Media.md §2.3): the media helpers and org.moqui.media.MediaServices; without the media feature the
+// Media jobs (plans/archive/Media.md §2.3): the media helpers and org.moqui.media.MediaServices; without the media feature the
 // services answer not available.
 #[cfg(feature = "media")]
 pub mod media;
 #[cfg(not(feature = "media"))]
 #[path = "media_off.rs"]
 pub mod media;
-// The media of chat files (plans/Media.md §2.5 "Chat"): ChatServices make#AttachmentMedia, in every build; what it does
+// The media of chat files (plans/archive/Media.md §2.5 "Chat"): ChatServices make#AttachmentMedia, in every build; what it does
 // in process needs the rtc feature's moqui-audio, the rest the media helper.
 mod chat_media;
 mod monitor;

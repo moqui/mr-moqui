@@ -14,7 +14,7 @@
 
 //! When a helper is taken as hung: each protocol's own rule, which its [`super::Layer::hung`] answers from. The mesh
 //! counts commands in a row with no answer ([`NoAnswerCount`], plans/archive/Chat-Mesh.md §4.9); the media helper,
-//! whose jobs run for minutes, watches for its progress events ([`ProgressWatch`], plans/Media.md §2.2 "Processes").
+//! whose jobs run for minutes, watches for its progress events ([`ProgressWatch`], plans/archive/Media.md §2.2 "Processes").
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};

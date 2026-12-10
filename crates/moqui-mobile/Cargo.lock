@@ -3630,6 +3630,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "moqui-helper"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "moqui-lib"
 version = "0.1.0"
 dependencies = [
@@ -3683,6 +3691,8 @@ dependencies = [
  "minijinja",
  "minijinja-contrib",
  "moqui-audio",
+ "moqui-ml-meta",
+ "moqui-ml-proto",
  "objc2-metal",
  "quickjs-oxide",
  "rayon",
@@ -3693,6 +3703,27 @@ dependencies = [
  "sha2 0.11.3",
  "tokenizers",
  "tracing",
+]
+
+[[package]]
+name = "moqui-ml-meta"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tracing",
+]
+
+[[package]]
+name = "moqui-ml-proto"
+version = "0.1.0"
+dependencies = [
+ "moqui-helper",
+ "moqui-ml-meta",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -6146,8 +6177,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 [[package]]
 name = "stun-proto"
 version = "2.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25cbfd0e9a3033f7cb5d9c4eb1155f18b2531f34bd75dae9032f0b77823c4190"
+source = "git+https://github.com/moqui/stun-proto?rev=051ca03ff92d04998cfec70a735d23369117b9c9#051ca03ff92d04998cfec70a735d23369117b9c9"
 dependencies = [
  "base64 0.22.1",
  "byteorder",
@@ -6164,8 +6194,7 @@ dependencies = [
 [[package]]
 name = "stun-types"
 version = "2.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd1108cee751e52425400125c21f66d0a78db0e053caefba1c41ced8a0717005"
+source = "git+https://github.com/moqui/stun-proto?rev=051ca03ff92d04998cfec70a735d23369117b9c9#051ca03ff92d04998cfec70a735d23369117b9c9"
 dependencies = [
  "byteorder",
  "crc",

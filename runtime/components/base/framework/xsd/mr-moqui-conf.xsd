@@ -2080,16 +2080,16 @@ along with this software (see the LICENSE.md file). If not, see
     </xs:element>
 
     <xs:element name="media">
-        <xs:annotation><xs:documentation>Media processing (plans/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md):
-            video and audio probed, thumbnailed and transcoded by the media helper (mr-gpl-helper media, a separate
+        <xs:annotation><xs:documentation>Media processing (plans/archive/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md):
+            video and audio probed, thumbnailed and transcoded by the media helper (moqui-gpl-helper media, a separate
             GPL-3.0 program that links FFmpeg) through org.moqui.media.MediaServices. Read on each job. Without the media
             build feature (Lite), without a helper, or with enabled false, the services answer notAvailable.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:sequence><xs:element minOccurs="0" maxOccurs="unbounded" ref="preset"/></xs:sequence>
             <xs:attribute name="enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Whether
                 the helpers start; on with no helper found, a readiness check under Needs attention says so.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="helper-command" type="xs:string" default="mr-gpl-helper"><xs:annotation><xs:documentation>The
-                helper's program: by default mr-gpl-helper beside the server's own executable, else on the PATH; any other
+            <xs:attribute name="helper-command" type="xs:string" default="moqui-gpl-helper"><xs:annotation><xs:documentation>The
+                helper's program: by default moqui-gpl-helper beside the server's own executable, else on the PATH; any other
                 value is used as it is (a program alone, no arguments).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="workers" type="non-neg-int-expandable" default="2"><xs:annotation><xs:documentation>The
                 helpers, each a long-running process running one job at a time.</xs:documentation></xs:annotation></xs:attribute>
@@ -2120,7 +2120,7 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:complexType>
     </xs:element>
     <xs:element name="preset">
-        <xs:annotation><xs:documentation>An admin's own media preset (plans/Media.md §2.2): FFmpeg's options, set in the
+        <xs:annotation><xs:documentation>An admin's own media preset (plans/archive/Media.md §2.2): FFmpeg's options, set in the
             conf only, never from a request; it names no input or output, and is held to the codecs the helper was built
             with and to the job's directories.</xs:documentation></xs:annotation>
         <xs:complexType>
@@ -2616,10 +2616,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="confirm-seconds" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>
                         How long a changing command over a mesh waits for the same address to send its confirmation
                         number.</xs:documentation></xs:annotation></xs:attribute>
-                    <xs:attribute name="helper-command" type="xs:string" default="mr-gpl-helper"><xs:annotation><xs:documentation>
-                        The program that drives a radio running Meshtastic (plans/archive/Chat-Mesh.md §4.9): mr-gpl-helper,
+                    <xs:attribute name="helper-command" type="xs:string" default="moqui-gpl-helper"><xs:annotation><xs:documentation>
+                        The program that drives a radio running Meshtastic (plans/archive/Chat-Mesh.md §4.9): moqui-gpl-helper,
                         GPL-3.0, not bundled, started as a process of its own and never linked. The default (or empty)
-                        looks for mr-gpl-helper beside the moqui executable first, where ./moq build puts it, then on
+                        looks for moqui-gpl-helper beside the moqui executable first, where ./moq build puts it, then on
                         the PATH; any other value is used as it is, a name on the PATH or a path, a program alone (no
                         arguments are read from it). Not installed, the radio's row says it needs it.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A media job's directories (plans/Media.md §2.2 "Files in and out", docs/interfaces/Media-Helper.md "Jobs"): under
+//! A media job's directories (plans/archive/Media.md §2.2 "Files in and out", docs/interfaces/Media-Helper.md "Jobs"): under
 //! the helpers' root, `runtime://tmp/media/<job>`, `in` (the job's copy of its source) and `work` (the helper's
 //! outputs). The helper is started with that root alone (`--root`) and on Linux holds itself to it with Landlock, so
 //! every source is copied in, a local file too: the copy costs a big file's bytes once more on disk, and its time, which

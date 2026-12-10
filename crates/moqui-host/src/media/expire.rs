@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The daily sweep of media files (`expire#MediaVariants`, plans/Media.md §2.3): variants and thumbnails past
+//! The daily sweep of media files (`expire#MediaVariants`, plans/archive/Media.md §2.3): variants and thumbnails past
 //! `media@variant-days`, temporary names a crash left in the variants' folders, and job directories a stopped server
 //! left under the helpers' roots. The helpers may write under their roots, so a link one plants there must never take
 //! the sweep elsewhere: every entry is read with `symlink_metadata`, a link is passed over and never followed, and only

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A media job from its source to its stored output (plans/Media.md §2.2 "Files in and out"): a helper held first (a
+//! A media job from its source to its stored output (plans/archive/Media.md §2.2 "Files in and out"): a helper held first (a
 //! caller refused `busy` or waiting in the queue copies nothing, so the disk the jobs take is bounded by the workers),
 //! then the job's directories made under that helper's root with the free disk space checked, the source copied in, the
 //! command run, the output the helper names checked and handed to the caller's store under the kind its bytes say it

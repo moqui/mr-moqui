@@ -295,7 +295,7 @@ fn a_helper_silent_at_its_hello_or_refusing_it_or_not_installed_is_said_so() {
         link,
         Arc::clone(&layer) as Arc<dyn Layer>,
         Arc::new(CommandSpawn {
-            program: "mr-gpl-helper-not-installed-for-this-test".to_string(),
+            program: "moqui-gpl-helper-not-installed-for-this-test".to_string(),
         }),
         Backoff::new(Duration::from_millis(20), Duration::from_millis(100)),
         "moqui-test-helper",

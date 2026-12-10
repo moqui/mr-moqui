@@ -1,4 +1,4 @@
-HEIC and HEIF fixtures of the image module's tests (images_heic_tests.rs, plans/Media.md section 4), copied unchanged
+HEIC and HEIF fixtures of the image module's tests (images_heic_tests.rs, plans/archive/Media.md section 4), copied unchanged
 from other projects' test files (picked in the M0a spike). Each keeps its own licence:
 
 checker-1024.heic   https://github.com/tbraun96/heic-rs/blob/main/tests/fixtures/checker-1024.heic

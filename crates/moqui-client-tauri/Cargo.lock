@@ -2736,6 +2736,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "moqui-helper"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "moqui-lib"
 version = "0.1.0"
 dependencies = [
@@ -2780,6 +2788,8 @@ dependencies = [
  "minijinja",
  "minijinja-contrib",
  "moqui-audio",
+ "moqui-ml-meta",
+ "moqui-ml-proto",
  "objc2-metal",
  "quickjs-oxide",
  "rayon",
@@ -2790,6 +2800,27 @@ dependencies = [
  "sha2 0.11.3",
  "tokenizers",
  "tracing",
+]
+
+[[package]]
+name = "moqui-ml-meta"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tracing",
+]
+
+[[package]]
+name = "moqui-ml-proto"
+version = "0.1.0"
+dependencies = [
+ "moqui-helper",
+ "moqui-ml-meta",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

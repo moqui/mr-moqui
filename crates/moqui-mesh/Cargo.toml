@@ -23,16 +23,16 @@ tcp = []
 # other crates' (the adapter, the apps).
 fake = ["tcp", "helper"]
 # The mesh helper protocol alone (src/helper/proto.rs, plans/archive/Chat-Mesh.md §4.9): JSON lines to a helper process
-# that drives a radio, on moqui-helper's framing. Light enough for the helper (mr-gpl-helper) to link with default
+# that drives a radio, on moqui-helper's framing. Light enough for the helper (moqui-gpl-helper) to link with default
 # features off.
 helper-proto = ["dep:serde", "dep:serde_json", "dep:moqui-helper", "moqui-helper/proto"]
 # A radio driven by a helper process (src/helper/network.rs, CM11b): the MeshNetwork over the helper protocol, a layer
-# over moqui-helper's supervisor that starts the helper the operator installed (mr-gpl-helper) as a process of its own
+# over moqui-helper's supervisor that starts the helper the operator installed (moqui-gpl-helper) as a process of its own
 # and watches it. Nothing of the helper is linked.
 helper = ["helper-proto", "moqui-helper/process"]
 
 [dependencies]
-# The helper protocol's framing and the helper's supervisor (plans/Media.md §2.3), shared with the media helper.
+# The helper protocol's framing and the helper's supervisor (plans/archive/Media.md §2.3), shared with the media helper.
 moqui-helper = { workspace = true, optional = true }
 serialport = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

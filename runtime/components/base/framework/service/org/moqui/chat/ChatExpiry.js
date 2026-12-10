@@ -279,7 +279,7 @@ function viewOnceFile(p) {
   if (!ec.service.sync().name(CHAT + '.get#RoomAccess').parameter('chatRoomId', file.chatRoomId).call()?.isMember) return missing()
   open.set('downloadCount', Number(open.downloadCount || 0) + 1)
   open.update()
-  // a HEIC is shown as its JPEG rendition (plans/Media.md §2.1): a view-once file is only ever shown
+  // a HEIC is shown as its JPEG rendition (plans/archive/Media.md §2.1): a view-once file is only ever shown
   if (file.renditionLocation) return { location: file.renditionLocation, fileName: file.fileName + '.jpg', contentType: 'image/jpeg' }
   return { location: file.location, fileName: file.fileName, contentType: file.contentType }
 }

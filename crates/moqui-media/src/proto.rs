@@ -12,14 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The media helper protocol (plans/Media.md §2.2, docs/interfaces/Media-Helper.md): JSON lines between mr-moqui and
-//! the media helper, `mr-gpl-helper media`, which links FFmpeg. mr-moqui writes [`Request`]s, each a [`Command`] with
+//! The media helper protocol (plans/archive/Media.md §2.2, docs/interfaces/Media-Helper.md): JSON lines between mr-moqui and
+//! the media helper, `moqui-gpl-helper media`, which links FFmpeg. mr-moqui writes [`Request`]s, each a [`Command`] with
 //! the job id its answers carry; the helper writes [`FromHelper`] lines: the hello, a job's progress, its result or its
 //! typed error.
 //!
 //! - **Jobs and their directories.** Every request carries a job id. A job's files are absolute paths inside the
 //!   directories the request declares ([`JobDirs`]: the inputs read, the work directory written), which the helper
-//!   holds itself to (Landlock on Linux, plans/Media.md D27). A line naming a path outside them, a relative path or one
+//!   holds itself to (Landlock on Linux, plans/archive/Media.md D27). A line naming a path outside them, a relative path or one
 //!   with `..` is refused as it is read; the helper checks the files themselves again (links) before it opens them.
 //! - **Presets, not FFmpeg options** (D5): a transcode names a built-in [`Preset`] with a few typed parameters
 //!   ([`TranscodeParams`]), or an admin's preset, defined in the conf and sent in the hello ([`AdminPreset`]). No
@@ -135,7 +135,7 @@ moqui_helper::open_enum! {
     }
 }
 
-/// A preset: what a transcode makes. The built-ins are mr-moqui's (plans/Media.md §2.2); an admin's is defined in the
+/// A preset: what a transcode makes. The built-ins are mr-moqui's (plans/archive/Media.md §2.2); an admin's is defined in the
 /// conf and sent in the hello ([`AdminPreset`]). On the line a string: `web-video`, ..., or `admin:<name>`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Preset {
@@ -241,7 +241,7 @@ pub enum FrameAt {
     BestOfMs(u64),
 }
 
-/// How a period's tiles are laid out in a composed recording (plans/Media.md §2.4).
+/// How a period's tiles are laid out in a composed recording (plans/archive/Media.md §2.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Layout {
@@ -299,7 +299,7 @@ impl JobDirs {
 
 // ---- mr-moqui to the helper ----
 
-/// An admin's own preset (`<media><preset .../></media>` in the conf, plans/Media.md §2.2): FFmpeg's own options,
+/// An admin's own preset (`<media><preset .../></media>` in the conf, plans/archive/Media.md §2.2): FFmpeg's own options,
 /// applied by the helper through FFmpeg's typed option calls, never a command line. It names no input or output.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminPreset {
@@ -422,7 +422,7 @@ pub struct Transcode {
     pub output: String,
 }
 
-/// One track of a recording placed in its period (plans/Media.md §2.4, from `find#Recordings`).
+/// One track of a recording placed in its period (plans/archive/Media.md §2.4, from `find#Recordings`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Segment {
     pub input: String,
@@ -659,7 +659,7 @@ pub struct HelperHello {
     pub job: u64,
     /// The version agreed on ([`negotiate`]).
     pub protocol: u32,
-    /// The helper program and its version (`mr-gpl-helper media`, `0.2.0`).
+    /// The helper program and its version (`moqui-gpl-helper media`, `0.2.0`).
     #[serde(default)]
     pub helper: String,
     #[serde(default)]

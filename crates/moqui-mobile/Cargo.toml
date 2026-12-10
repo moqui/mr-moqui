@@ -104,3 +104,7 @@ exclude = ["patches"]
 # wry with its Android IPC and initialization scripts for the main frame of the app's own origins (patches/README.md).
 [patch.crates-io]
 wry = { path = "patches/wry" }
+# stun-proto and stun-types at moqui's fork, as the repository's workspace has them (docs/Build-Test.md Forks), so the
+# source release (./moq source-archive) vendors one copy of each.
+stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
+stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }

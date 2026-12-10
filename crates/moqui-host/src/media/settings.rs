@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `media` conf element (plans/Media.md §2.3 "Conf"; its defaults and notes are in MoquiDefaultConf.xml): read on
+//! The `media` conf element (plans/archive/Media.md §2.3 "Conf"; its defaults and notes are in MoquiDefaultConf.xml): read on
 //! each use, so a change takes effect at the next job (the pool is started again when what it runs with changed). An
 //! admin's own presets are its `preset` children, read from the conf only, never from a request (§2.2).
 

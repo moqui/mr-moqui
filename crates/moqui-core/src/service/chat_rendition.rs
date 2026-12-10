@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The JPEG rendition of a chat file most browsers cannot show: a HEIC or HEIF photo (plans/Media.md §2.1). It is made
+//! The JPEG rendition of a chat file most browsers cannot show: a HEIC or HEIF photo (plans/archive/Media.md §2.1). It is made
 //! when the file is stored (`upload#Attachment`, `store#BridgeMedia`, a forward's copy), kept beside the original as
 //! `<file name>.jpg` and named by `ChatAttachment.renditionLocation`; the room shows it and the original downloads as it
 //! came. It is upright, in sRGB, at most [`RENDITION_MAX_SIDE`](super::images::RENDITION_MAX_SIDE) a side, with no EXIF.
@@ -65,7 +65,7 @@ pub(crate) fn wants_rendition(file_name: &str, content_type: &str) -> bool {
 }
 
 /// Whether a chat file named `file_name`, of `content_type`, is a sound or a video, by its type or its name: one that
-/// moqui-host's chat media (`make#AttachmentMedia`, plans/Media.md §2.5) gives a length, a waveform or a poster, and a
+/// moqui-host's chat media (`make#AttachmentMedia`, plans/archive/Media.md §2.5) gives a length, a waveform or a poster, and a
 /// variant a browser plays when it is AMR or 3GP.
 pub fn wants_media(file_name: &str, content_type: &str) -> bool {
     let content_type = content_type.trim().to_ascii_lowercase();

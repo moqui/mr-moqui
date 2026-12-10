@@ -522,7 +522,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="CallRecordingExport" package="moqui.call" use="transactional" cache="never">
-        <description>A recording exported to its requester's Files (plans/Media.md §2.4, export#Recording): exportKind
+        <description>A recording exported to its requester's Files (plans/archive/Media.md §2.4, export#Recording): exportKind
             video (composed by the media helper: the cameras in a grid or a screen share large, the names under them, a
             person's card in a gap, the mixed sound) or audio (the mixed sound as MP3, or M4A); layout (grid or
             screenLarge), format (webm or mp4), segmentPeriod (one period, or empty for all). Run by the exports' drain:

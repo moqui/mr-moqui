@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Phone audio uploads (plans/Media.md §2.5 "Phone audio"): which files are converted here and which go to the media
+//! Phone audio uploads (plans/archive/Media.md §2.5 "Phone audio"): which files are converted here and which go to the media
 //! helper, and what an upload is answered when the helper did not make the file.
 
 use super::{helper_refused, in_process, refusal_of, route, Refusal, Route};
@@ -37,7 +37,7 @@ fn a_wav_or_ogg_opus_is_read_here_and_any_other_audio_goes_to_the_helper() {
 
 #[test]
 fn a_job_that_did_not_make_the_file_is_answered_by_its_reason_with_no_detail() {
-    let none = refusal_of(&JobError::NotAvailable("no mr-gpl-helper at /opt/x".to_string()));
+    let none = refusal_of(&JobError::NotAvailable("no moqui-gpl-helper at /opt/x".to_string()));
     assert_eq!(none.reason, "notAvailable");
     assert!(!none.text.contains('/'), "{}", none.text);
     let bad = refusal_of(&JobError::Helper {

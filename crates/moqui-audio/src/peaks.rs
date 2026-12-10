@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A sound's waveform for a player to draw (plans/Media.md §2.5 "Chat": a voice note's or a sound's), as the media
+//! A sound's waveform for a player to draw (plans/archive/Media.md §2.5 "Chat": a voice note's or a sound's), as the media
 //! helper's `waveform` gives it for the formats the server does not decode: `count` peaks, each the largest magnitude
 //! in its share of the sound, 0 to 255 of full scale, and the sound's length. A WAV or an Ogg Opus file is read here;
 //! an Ogg Opus file is decoded a packet at a time at 8 kHz, which is enough to draw, so a long one never sits in memory

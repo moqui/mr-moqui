@@ -851,7 +851,7 @@ fn store_bridge_media(
     attachment.set("fileSize", Value::I64(size));
     attachment.set("uploadedDate", stamp(now_millis()));
     attachment.create(facade)?;
-    // a HEIC photo gets a JPEG rendition for the room to show (plans/Media.md §2.1), once its row is kept; a bridged
+    // a HEIC photo gets a JPEG rendition for the room to show (plans/archive/Media.md §2.1), once its row is kept; a bridged
     // room is never an encrypted one, whose files only the browsers read. Its bytes count against the bridge's day
     // (channels@inbound-media-bytes-per-day) when that is set, and against nothing else: a bridge's file is no user's
     // upload. One that is not made leaves the file as it came.
@@ -872,7 +872,7 @@ fn store_bridge_media(
             }
         }
     }
-    // a sound's or a video's length, waveform and poster, and for AMR or 3GP a variant a browser plays (plans/Media.md
+    // a sound's or a video's length, waveform and poster, and for AMR or 3GP a variant a browser plays (plans/archive/Media.md
     // §2.5, docs/interfaces/SMS.md), made by moqui-host's chat media once the message is kept, so its transaction never
     // waits on the media helper; counted against the bridge's day as the rendition is
     if crate::service::chat_rendition::wants_media(&file_name, &content_type) {

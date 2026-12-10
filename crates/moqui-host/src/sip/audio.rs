@@ -16,7 +16,7 @@
 //! are read and written by moqui-audio (plans/archive/Machine-Learning.md §2.1.1: `moqui_audio::decode`,
 //! `moqui_audio::ogg`). A message is recorded as Ogg Opus (`voicemail.rs`); a greeting, an IVR prompt or a queue's
 //! audio is uploaded as WAV or Ogg Opus and kept as Ogg Opus, which the browser plays and the engine decodes for a
-//! caller. With the media helper (plans/Media.md §2.5 "Phone audio") any other audio file is converted by it to Ogg
+//! caller. With the media helper (plans/archive/Media.md §2.5 "Phone audio") any other audio file is converted by it to Ogg
 //! Opus (`voice-ogg`, its loudness made even); without it such a file is answered `notAvailable` and the upload
 //! refused, as before. `org.moqui.call.VoicemailServices.convert#GreetingAudio` is the conversion, a Rust service this
 //! module registers as a framework extension (the `sip` feature).
@@ -221,7 +221,7 @@ fn convert_greeting_audio(
         Ok(out)
     };
     // a WAV or Ogg Opus is converted here; one this reader refuses (mu-law, 24-bit, float, over 48 kHz) and any other
-    // audio go to the media helper, its loudness made even (plans/Media.md §2.5 "Phone audio")
+    // audio go to the media helper, its loudness made even (plans/archive/Media.md §2.5 "Phone audio")
     let decoded = in_process(&bytes).then(|| decode_48k(&bytes, MAX_GREETING_SECONDS));
     let pcm = match route(decoded) {
         Route::Encode(pcm) => pcm,

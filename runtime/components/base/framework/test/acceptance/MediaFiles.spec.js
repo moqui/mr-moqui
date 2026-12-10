@@ -1,9 +1,9 @@
-// MediaFiles (plans/Media.md §2.5 "Files", §4 Acceptance, M3): business media in Files with the real media helper. A small
+// MediaFiles (plans/archive/Media.md §2.5 "Files", §4 Acceptance, M3): business media in Files with the real media helper. A small
 // WebM (VP8 and Opus) and an MP3 are uploaded to a drive with media@variants-at-upload on, with a Matroska copy of the
 // WebM that a browser may not play; get#Preview answers the video's poster (a JPEG), duration and size and the audio's
 // duration and waveform peaks; get#PlaybackVariant answers notReady until a start makes the web-video (WebM) and
 // web-audio (MP3) variants on a service worker, then ready, each checked by its first bytes; the Matroska file's variant was made at upload (kept, not made again); and list#Folder shows the
-// durations from the probes kept. Needs mr-gpl-helper with its media subcommand at media@helper-command (beside moqui, on
+// durations from the probes kept. Needs moqui-gpl-helper with its media subcommand at media@helper-command (beside moqui, on
 // the PATH, or moqui_conf__media__helper_command=<path>); fixtures in test/fixtures/media (NOTICE there).
 // Run when asked: ./moq accept framework --spec MediaFiles
 const P = "ACC_MEDIAFILES_"

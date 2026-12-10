@@ -217,9 +217,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.message.hasError()) { ec.web.sendJsonResponse({}); return }
             // a disappearing message's file is kept in no cache (plans/archive/Comms-Messaging.md §18.3 phase 16)
             if (out.expiring) ec.web.response.setHeader('Cache-Control', 'no-store')
-            // a HEIC photo shows as its JPEG rendition (plans/Media.md §2.1); the file itself downloads as it came
+            // a HEIC photo shows as its JPEG rendition (plans/archive/Media.md §2.1); the file itself downloads as it came
             if (String(inline) === 'true' && out.renditionLocation) { ec.web.sendResourceResponse(out.renditionLocation, true); return }
-            // a video's poster (poster=true), and AMR or 3GP plays as its copy (plans/Media.md §2.5), both made by the job
+            // a video's poster (poster=true), and AMR or 3GP plays as its copy (plans/archive/Media.md §2.5), both made by the job
             // after the upload (ChatServices make#AttachmentMedia)
             if (String(poster) === 'true') {
                 if (out.posterLocation) ec.web.sendResourceResponse(out.posterLocation, true)

@@ -1,5 +1,5 @@
-# Media for the framework (plans/Media.md §2.2, M2): the protocol between mr-moqui and the media helper, the `media`
-# subcommand of mr-gpl-helper that links FFmpeg (feature `helper-proto`, CC0, which the helper links too, so the types
+# Media for the framework (plans/archive/Media.md §2.2, M2): the protocol between mr-moqui and the media helper, the `media`
+# subcommand of moqui-gpl-helper that links FFmpeg (feature `helper-proto`, CC0, which the helper links too, so the types
 # have one source; docs/interfaces/Media-Helper.md), and a fake media helper for tests (feature `fake`). The server's
 # side of the helper is a layer over moqui-helper's supervisor. No framework dependency.
 
@@ -14,7 +14,7 @@ publish.workspace = true
 [features]
 default = []
 # The media helper protocol (src/proto.rs): JSON lines to the helper that probes, thumbnails, transcodes and composes.
-# Light enough for the helper (mr-gpl-helper) to link with default features off: serde, serde_json and moqui-helper's
+# Light enough for the helper (moqui-gpl-helper) to link with default features off: serde, serde_json and moqui-helper's
 # framing.
 helper-proto = ["dep:serde", "dep:serde_json", "dep:moqui-helper", "moqui-helper/proto"]
 # A fake media helper over in-memory pipes (src/fake), started in place of the helper's process through

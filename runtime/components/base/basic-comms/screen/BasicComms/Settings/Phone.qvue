@@ -45,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <input ref="file" type="file" :accept="anyAudio ? 'audio/*,.wav,.ogg,.opus,.mp3,.m4a,.aac,.flac,.amr' : '.wav,.ogg,.opus,audio/wav,audio/ogg'" style="display:none" @change="fileChosen">
                 <q-btn v-if="box.hasGreeting" flat no-caps icon="sym_o_delete" :label="t('Use the default greeting')" :disable="busy" @click="deleteGreeting"></q-btn>
             </div>
-            <!-- with a media helper any audio file is taken (plans/Media.md §2.5 "Phone audio") -->
+            <!-- with a media helper any audio file is taken (plans/archive/Media.md §2.5 "Phone audio") -->
             <div class="text-caption m-muted q-mt-xs">{{anyAudio ? t('Any audio file of up to 10 MB; the first minute is kept, its loudness evened.') : t('A WAV or Ogg Opus file of up to a minute.')}}</div>
             <q-input v-if="!box.hasGreeting" v-model="form.greetingText" class="q-mt-sm" dense outlined autogrow type="textarea" maxlength="900"
                 :label="t('Or your greeting as text, spoken by the server')" style="max-width:600px"></q-input>

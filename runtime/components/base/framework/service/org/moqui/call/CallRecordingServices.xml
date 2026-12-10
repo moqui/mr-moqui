@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
     record links an app shows (BOSS) go through these services and never widen this. Each leg of the call, a guest's by
     its credential, acknowledges or withdraws its own consent only.
 
-    Exports and playback (plans/Media.md §2.4): a recording is exported to the requester's Files as a composed video or
+    Exports and playback (plans/archive/Media.md §2.4): a recording is exported to the requester's Files as a composed video or
     its mixed sound by the media helper (export#Recording, read access), asynchronously, counted against their personal
     drive's quota; a browser that cannot play Ogg Opus or VP8 plays a segment's web-audio or web-video variant
     (get#RecordingVariant).
@@ -239,7 +239,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('remove', context))</script></actions>
     </service>
 
-    <!-- ========== Exports and playback variants (plans/Media.md §2.4) ========== -->
+    <!-- ========== Exports and playback variants (plans/archive/Media.md §2.4) ========== -->
 
     <service verb="export" noun="Recording">
         <description>Export a recording the current user may read (its owner or a host of its call, as for playing), once

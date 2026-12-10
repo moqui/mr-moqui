@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A chat sound worked on in process (plans/Media.md §2.5 "Chat"), by moqui-audio: a voice note's WebM remuxed to Ogg
+//! A chat sound worked on in process (plans/archive/Media.md §2.5 "Chat"), by moqui-audio: a voice note's WebM remuxed to Ogg
 //! Opus, never re-encoded, and a WAV's or Ogg Opus file's waveform.
 
 /// The WebM `bytes`' Opus as an Ogg Opus file, and its length in milliseconds; its first second decoded back before

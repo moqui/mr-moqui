@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A waveform (plans/Media.md §2.5): loud and quiet halves of a WAV and of an Ogg Opus file show as high and low peaks,
+//! A waveform (plans/archive/Media.md §2.5): loud and quiet halves of a WAV and of an Ogg Opus file show as high and low peaks,
 //! with the sound's length; a limit on the seconds read, and what is not a sound.
 
 use super::{of_file, of_pcm};

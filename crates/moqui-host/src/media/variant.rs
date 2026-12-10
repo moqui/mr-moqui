@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Media variants (plans/Media.md §2.3 `get#MediaVariant`): a file derived from a source resource by a preset (a
+//! Media variants (plans/archive/Media.md §2.3 `get#MediaVariant`): a file derived from a source resource by a preset (a
 //! `web-video` of a `.mov`, a poster, a thumbnail), made once and kept under `media@variant-location` for
 //! `media@variant-days`.
 //!

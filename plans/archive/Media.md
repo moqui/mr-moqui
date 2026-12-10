@@ -1,27 +1,28 @@
 # Media
 
-Status 2026-12-09: built through M4; M10 and the later items are in [Future-Plans](Future-Plans.md#media). M0a, M0c, M1,
-M2, M3 and M4 are done (§2.1 to §2.5; M0c measured on macOS arm64 only, open point 3): HEIC in the image module; the
-media helper with its job runner (`moqui-helper`, `moqui-media`, `crates/moqui-host/src/media/`, mr-gpl-helper's
-`media`, [Media-Helper](../docs/interfaces/Media-Helper.md)); media in Files, chat and phone audio; recording exports.
-The helper ships in packages only with `--with-gpl-helper` until open point 1 is settled. Left before this plan is
-archived: the checks on Linux and Windows (open point 3).
+Status 2026-12-10: done and archived. M0a, M0c, M1, M2, M3 and M4 are built (§2.1 to §2.5): HEIC in the image module;
+the media helper with its job runner (`moqui-helper`, `moqui-media`, `crates/moqui-host/src/media/`, the GPL helper's
+`media`, [Media-Helper](../../docs/interfaces/Media-Helper.md)); media in Files, chat and phone audio; recording exports.
+Measured on macOS arm64 (2026-12-08) and Linux x86-64 (2026-12-10, §2.2, §2.4). The GPL helper's executable is
+`moqui-gpl-helper` (its repository and crate are still `mr-gpl-helper`), and the packages carry it by default with
+its source offer, the source release its source (D30). M10, the codec-patent read, aarch64, Windows and the rest of §7
+are in [Future-Plans](../Future-Plans.md#media).
 
 This is the media half of the first pass of 2026-12-05; the other half is
-[Machine-Learning](archive/Machine-Learning.md). It was split and corrected the same day after a review against the
+[Machine-Learning](Machine-Learning.md). It was split and corrected the same day after a review against the
 code. The direction and the decisions of §5 are the user's of 2026-12-05:
 
 - HEIC and HEIF read by a pure-Rust decoder in the main binary.
-- FFmpeg in `mr-gpl-helper`, used at once for call recordings and general business media, and later for streaming in
+- FFmpeg in `moqui-gpl-helper`, used at once for call recordings and general business media, and later for streaming in
   mr-home.
 - The helper ships in the packages, and what it makes is royalty-free by default (D21, D22).
-- The Signal adapter stays in [Future-Plans](Future-Plans.md#comms) (D4).
+- The Signal adapter stays in [Future-Plans](../Future-Plans.md#comms) (D4).
 
 The goal: a file, a photo or a recording is something the framework can show, play and convert, with no service the
 operator installs.
 
 Sections: [1 what is there](#1-what-is-there) · [2 design](#2-design)
-([2.1 HEIC](#21-heic-and-heif-in-the-image-module), [2.2 media helper](#22-the-media-helper-ffmpeg-in-mr-gpl-helper),
+([2.1 HEIC](#21-heic-and-heif-in-the-image-module), [2.2 media helper](#22-the-media-helper-ffmpeg-in-moqui-gpl-helper),
 [2.3 media jobs](#23-media-jobs-on-the-server), [2.4 recordings](#24-call-recordings),
 [2.5 business media](#25-general-business-media), [2.6 streaming](#26-groundwork-for-streaming-in-mr-home)) ·
 [3 phases](#3-phases) · [4 tests](#4-tests) · [5 decisions](#5-decisions) · [6 open points](#6-open-points) ·
@@ -33,13 +34,13 @@ Read from the code on 2026-12-05.
 
 | Area | Now | Where |
 | --- | --- | --- |
-| Images | The image module reads and writes jpg, png, gif, tiff, webp and bmp through `image` 0.25, behind moqui-core's `image` feature (Enterprise, Maximal and Debug; not Lite). Decoder limits: no side over 30,000 px, at most 64 MP read from the header before any decode, a concurrency slot (SEC-SCR-85). HEIC is not read: a chat attachment goes as it is and most browsers cannot show it; Files has no thumbnail. (As of 2026-12-05; M1 changed the HEIC part and put `image` in Lite, §2.1 and §3.) iMessage photos come as JPEG because BlueBubbles converts them. `moxcms` is already linked through `image`. Of EXIF only the orientation is read; rich-text uploads strip EXIF and XMP on purpose (SEC-CLI-96). | `crates/moqui-core/src/service/images.rs`; `chat_bridge_web.rs:80`; [Comms](../docs/tools/Comms.md) (HEIC "as they are"); [iMessage](../docs/interfaces/iMessage.md) |
+| Images | The image module reads and writes jpg, png, gif, tiff, webp and bmp through `image` 0.25, behind moqui-core's `image` feature (Enterprise, Maximal and Debug; not Lite). Decoder limits: no side over 30,000 px, at most 64 MP read from the header before any decode, a concurrency slot (SEC-SCR-85). HEIC is not read: a chat attachment goes as it is and most browsers cannot show it; Files has no thumbnail. (As of 2026-12-05; M1 changed the HEIC part and put `image` in Lite, §2.1 and §3.) iMessage photos come as JPEG because BlueBubbles converts them. `moxcms` is already linked through `image`. Of EXIF only the orientation is read; rich-text uploads strip EXIF and XMP on purpose (SEC-CLI-96). | `crates/moqui-core/src/service/images.rs`; `chat_bridge_web.rs:80`; [Comms](../../docs/tools/Comms.md) (HEIC "as they are"); [iMessage](../../docs/interfaces/iMessage.md) |
 | File previews | `get#Preview`: an image thumbnail, a PDF's first page drawn by the PDF engine's Chromium, a spreadsheet's first rows, a text excerpt. Nothing for audio or video. It checks the caller's view access to the drive first. | `FileServices.xml` `get#Preview` |
-| Call recording | Each track as sent, with no transcoding (Opus in Ogg, VP8 in WebM), and the mixed audio as Ogg Opus. Media time starts at each segment's first frame; `CallRecordingSegment.startOffsetMs` places a segment in its period. `find#Recordings` answers the segments by period with their source, name, offset and duration. Playback plays the tracks together in the browser. No composited video export: Comms-Framework §6.4 left it to "ffmpeg or a browser recorder process … with its own license review". | `crates/moqui-rtc/src/record/` (its Ogg writer in `crates/moqui-audio/src/ogg.rs`); `CallRecordingServices.xml`; [Call-Recording](../docs/interfaces/Call-Recording.md); [Future-Plans](Future-Plans.md#comms) |
-| Phone audio | Voicemail is Ogg Opus (`convert#GreetingAudio`, moqui-audio's Ogg writer and reader and the Opus codec, `opus-rs`). Greetings and IVR prompts are uploaded as WAV or Ogg Opus; the files of `voicemail@prompt-location` must be 16-bit PCM WAV; hold music is WAV or Ogg Opus. | `crates/moqui-host/src/sip/audio.rs`, `crates/moqui-audio/`; [Voicemail](../docs/interfaces/Voicemail.md#prompts); [SIP](../docs/interfaces/SIP.md) |
+| Call recording | Each track as sent, with no transcoding (Opus in Ogg, VP8 in WebM), and the mixed audio as Ogg Opus. Media time starts at each segment's first frame; `CallRecordingSegment.startOffsetMs` places a segment in its period. `find#Recordings` answers the segments by period with their source, name, offset and duration. Playback plays the tracks together in the browser. No composited video export: Comms-Framework §6.4 left it to "ffmpeg or a browser recorder process … with its own license review". | `crates/moqui-rtc/src/record/` (its Ogg writer in `crates/moqui-audio/src/ogg.rs`); `CallRecordingServices.xml`; [Call-Recording](../../docs/interfaces/Call-Recording.md); [Future-Plans](../Future-Plans.md#comms) |
+| Phone audio | Voicemail is Ogg Opus (`convert#GreetingAudio`, moqui-audio's Ogg writer and reader and the Opus codec, `opus-rs`). Greetings and IVR prompts are uploaded as WAV or Ogg Opus; the files of `voicemail@prompt-location` must be 16-bit PCM WAV; hold music is WAV or Ogg Opus. | `crates/moqui-host/src/sip/audio.rs`, `crates/moqui-audio/`; [Voicemail](../../docs/interfaces/Voicemail.md#prompts); [SIP](../../docs/interfaces/SIP.md) |
 | FFmpeg | Only the test client's video runs an installed `ffmpeg` (frames to VP8 WebM). | `crates/moqui-host/src/test_client/video.rs` |
-| The GPL helper | `mr-gpl-helper`, GPL-3.0, one binary with a subcommand per helper; `meshtastic` only. JSON lines over stdin and stdout, with types from a CC0 module of mr-moqui (`moqui-mesh` `helper-proto`). The supervisor is moqui-mesh's `helper` feature (`helper/network.rs`: the hello and version check, restart with backoff, a hung helper killed, the process group, a scrubbed environment); the lookup beside the binary and then on the `PATH` is in moqui-channels. `./moq build` builds the helper for the packages with the mesh. mr-moqui's tests use a fake helper. Its health shows per radio on System › Chat Bridges. | `helpers/mr-gpl-helper`; `crates/moqui-mesh/src/helper/`; [Build-Test, The GPL helper](../docs/Build-Test.md#the-gpl-helper); [Mesh-Helper](../docs/interfaces/Mesh-Helper.md) |
-| Files and quotas | Files is the drives (`FileServices.xml` `upload#Resource`, `save#Text`). A quota is a drive's (`ResourceDrive.quotaBytes`); a personal drive has none unless an admin sets one. | [Revision-Management](../docs/data/Revision-Management.md) |
+| The GPL helper | `moqui-gpl-helper`, GPL-3.0, one binary with a subcommand per helper; `meshtastic` only. JSON lines over stdin and stdout, with types from a CC0 module of mr-moqui (`moqui-mesh` `helper-proto`). The supervisor is moqui-mesh's `helper` feature (`helper/network.rs`: the hello and version check, restart with backoff, a hung helper killed, the process group, a scrubbed environment); the lookup beside the binary and then on the `PATH` is in moqui-channels. `./moq build` builds the helper for the packages with the mesh. mr-moqui's tests use a fake helper. Its health shows per radio on System › Chat Bridges. | `helpers/mr-gpl-helper`; `crates/moqui-mesh/src/helper/`; [Build-Test, The GPL helper](../../docs/Build-Test.md#the-gpl-helper); [Mesh-Helper](../../docs/interfaces/Mesh-Helper.md) |
+| Files and quotas | Files is the drives (`FileServices.xml` `upload#Resource`, `save#Text`). A quota is a drive's (`ResourceDrive.quotaBytes`); a personal drive has none unless an admin sets one. | [Revision-Management](../../docs/data/Revision-Management.md) |
 | mr-home Media | Design only: direct playback first; "compatibility conversion, adaptive streaming and hardware-assisted transcoding can follow"; derived content keyed to the source revision, through ResourceFacade. | mr-home `plan/initial-design.md` §3.2 |
 
 ## 2. Design
@@ -90,7 +91,7 @@ D1. A pure-Rust decoder, MIT or Apache-2.0, in the main binary's static graph. N
   - Orientation from `irot` and `imir`.
   - Display P3 converted to sRGB through `moxcms`, already linked. The gain map is ignored: the SDR base image is shown.
 - **EXIF fields are not part of this.** Nothing reads a photo's date taken or position today, for any format. That is
-  mr-home's Photos to design ([Future-Plans](Future-Plans.md#media)). The JPEG rendition made for chat carries no EXIF,
+  mr-home's Photos to design ([Future-Plans](../Future-Plans.md#media)). The JPEG rendition made for chat carries no EXIF,
   as rich-text uploads carry none.
 - **Where it shows:**
   - `get#Preview` thumbnails.
@@ -102,14 +103,14 @@ D1. A pure-Rust decoder, MIT or Apache-2.0, in the main binary's static graph. N
   fuzzed input's first stop, so it decodes in the image slot with the same limits and a `catch_unwind` around the
   call.
 
-### 2.2 The media helper: FFmpeg in mr-gpl-helper
+### 2.2 The media helper: FFmpeg in moqui-gpl-helper
 
-D2. A `media` subcommand of `mr-gpl-helper` (cargo feature `media`) links FFmpeg's libraries (`libavformat`,
+D2. A `media` subcommand of `moqui-gpl-helper` (cargo feature `media`) links FFmpeg's libraries (`libavformat`,
 `libavcodec`, `libavfilter`, `libswscale`, `libswresample`) through `ffmpeg-next` and `ffmpeg-sys-next`.
 
 - **Why the helper.**
   - FFmpeg is LGPL at best and GPL with x264. Neither goes in moqui's static graph
-    ([License-Review](archive/License-Review.md)).
+    ([License-Review](License-Review.md)).
   - FFmpeg is a large C codebase that parses untrusted files. In a process of its own, a crash or a hang ends a job,
     not the server, and the process has its own limits.
 - **Why not the `ffmpeg` command.** A pinned build with known codecs, a typed protocol with progress and cancel, no
@@ -157,10 +158,29 @@ D2. A `media` subcommand of `mr-gpl-helper` (cargo feature `media`) links FFmpeg
     into its own build, so a rebuilt prefix needs `cargo clean -p ffmpeg-sys-next`.
   - On macOS the server reads the helper's resident memory with `sysinfo` (18 µs a read).
 
+  **Measured on Linux** (2026-12-10, x86-64, 24 cores, GCC 15, kernel 7.0): the shipped build takes 169 s at `-j4`
+  (with `--programs`), 36.3 MB of static libraries (x86-64's assembly included), and reports "LGPL version 3 or later";
+  the release helper is 30.1 MB (26.9 MB stripped).
+  - The first Linux build linked no SVT-AV1 symbol: SVT-AV1's CMake turns LTO on, so with GCC its archive held
+    objects of GCC's LTO bytecode, which rust-lld cannot read. `scripts/build-ffmpeg.sh` builds it with
+    `-DSVT_AV1_LTO=OFF`; no other library had LTO objects.
+  - Landlock and `setrlimit` ran for the first time: the helper's log says Landlock holds it to its root ("fully
+    enforced"), `/proc/<pid>/limits` shows the hello's limit as its address-space limit, and a web-video transcode
+    that succeeds under 4 GiB ends in an error answer under 256 MiB, while the hello fits in 64 MiB (the helper's
+    `on_linux_the_program_is_held_to_its_root_and_its_memory_limit`). The limit is of address space, which thread
+    stacks and glibc's per-thread arenas count against, so it reads higher than resident memory and grows with the
+    cores FFmpeg's threads follow (`media@threads`): a 10 s 1080p HEVC and AAC clip to `web-video` took 12.3 s, a
+    peak of 1155 MiB of address space and 368 MiB resident with 55 threads, and succeeded under the default
+    `media@memory-limit-mb` of 4096; under 1024 it ended in an error answer.
+  - The helper's own tests (119, with media), the opt-in real-helper tests of moqui-host and moqui-mesh, and the
+    acceptance walks `MediaFiles` and `RecordingExportWalk` pass.
+  - An offline build of the source release in a container with no network built FFmpeg from its vendored tarballs
+    and the helper from its vendored crates.
+
   `./moq build` builds FFmpeg once into `target/gpl-helper/ffmpeg-<version>` (it needs pkg-config, meson, cmake, a C
   toolchain, and nasm on x86-64), and
   rebuilds it only when the pin moves. A packager may build the helper against the system's FFmpeg libraries instead
-  (`system-ffmpeg` feature, for [Debian-Packaging](Debian-Packaging.md)); the helper then also sets its protocol,
+  (`system-ffmpeg` feature, for [Debian-Packaging](../Debian-Packaging.md)); the helper then also sets its protocol,
   demuxer and decoder lists at run time, since that FFmpeg has everything.
 - **Text in a composed video.** `compose` puts names under the tiles (§2.4), which needs text drawing the build above
   does not have. **M0c's choice: labels and avatar cards the server makes as PNG images**, passed as inputs and laid
@@ -205,7 +225,7 @@ D2. A `media` subcommand of `mr-gpl-helper` (cargo feature `media`) links FFmpeg
   - The memory limit is per system: `setrlimit` in the helper on Linux; a job object on Windows; on macOS, which does
     not enforce an address-space limit, the supervisor watches the helper's resident memory and kills it.
   - On Linux the helper holds itself with Landlock, from M2 (D27), to the root it is started with
-    (`mr-gpl-helper media --root <dir>`). Landlock cannot widen per job, so each helper of the pool has a root of its
+    (`moqui-gpl-helper media --root <dir>`). Landlock cannot widen per job, so each helper of the pool has a root of its
     own, `runtime/tmp/media/w<N>`, with its jobs' directories under it: no helper reaches another's jobs. A seccomp
     filter waits (§7): hardware video makes one hard to get right.
 - **Platforms** (D28). The helper ships on Linux and macOS first. M0c tries the static build on Windows under MSVC
@@ -224,7 +244,7 @@ D2. A `media` subcommand of `mr-gpl-helper` (cargo feature `media`) links FFmpeg
 
 - **One supervisor.** The process supervisor the mesh helper has (moqui-mesh's `helper/network.rs`) and the lookup of
   the helper's command (moqui-channels) move to a small crate both helpers use; M2 places it by
-  [Crate-Split](archive/Crate-Split.md)'s rules. The media helper does not get a second supervisor, and it does not
+  [Crate-Split](Crate-Split.md)'s rules. The media helper does not get a second supervisor, and it does not
   depend on `channels`, which Lite lacks.
 - **A module `media` in moqui-host** queues jobs (`media@queue`, bounded; past it a job is refused `busy`), gives each
   to a helper of the pool, and answers each job's progress to whoever asked. Each helper has its own Landlock root
@@ -238,7 +258,7 @@ D2. A `media` subcommand of `mr-gpl-helper` (cargo feature `media`) links FFmpeg
   - Each checks the caller's access to the source resource first, as `get#Preview` does.
 - **Conf** (`MoquiDefaultConf.xml`, its XSD and the conf schema, as the rules ask):
   `<media enabled helper-command workers threads queue job-timeout-seconds max-input-mb hwaccel web-format variant-location variant-days variants-at-upload stream-sessions/>`.
-  It has `preset` children for an admin's own presets (§2.2). `helper-command` defaults to `mr-gpl-helper`, found
+  It has `preset` children for an admin's own presets (§2.2). `helper-command` defaults to `moqui-gpl-helper`, found
   beside the binary and then on the `PATH`, as `chat/mesh@helper-command` is.
 - **Without the helper** (Lite, Windows at first, or a build of one's own that leaves it out) everything still works
   as it does today. A preview or variant that needs it answers that media processing is not available.
@@ -262,7 +282,8 @@ The first use of the helper.
     tone at 1.9996 s and 7.4996 s, so 0.4 ms apart, well inside a frame (33 ms), with no drift from the first period to
     the second; the video 10.008 s and its sound 9.9995 s for a 10 s recording. The helper's own test, decoding with
     FFmpeg, finds the tone 14 ms after the flash in both periods (Opus's own onset: the same in each period, so not the
-    placement). This measures the composing: tracks whose own clocks drifted while recorded (RTP time of different
+    placement). On Linux x86-64 (2026-12-10) the walk read the same: the flash at 2.000 s and 7.500 s, the tone at
+    1.9996 s and 7.4996 s, the video 10.008 s. This measures the composing: tracks whose own clocks drifted while recorded (RTP time of different
     senders) are composed as their timestamps say, and that drift is not corrected;
   - a gap shown as the person's avatar card, never filled with made-up frames;
   - the mixed audio as the sound.
@@ -274,7 +295,7 @@ The first use of the helper.
   `web-audio` variant (MP3 plays everywhere) or a `web-video` one, made on demand. A Safari too old for VP9 plays the
   video only from a helper with H.264; otherwise the page says so and offers the download.
 - **Transcripts of a recording** are in
-  [Machine-Learning §2.9](archive/Machine-Learning.md#29-transcripts-of-calls-in-knowledge-or-files). They need no
+  [Machine-Learning §2.9](Machine-Learning.md#29-transcripts-of-calls-in-knowledge-or-files). They need no
   helper: the tracks are Ogg Opus, which the server decodes itself.
 - **Deleting** a recording deletes its variants and exports still held by the job. A file already saved to someone's
   Files stays theirs; the delete dialog says so.
@@ -291,7 +312,7 @@ The first use of the helper.
     where `media@variants-at-upload` says so (after the upload commits, by the file's type and probed codecs). The
     original stays the download. A file the helper cannot read is answered so for a few hours with no job.
   - "Transcribe" on an audio or video file is in
-    [Machine-Learning §2.9](archive/Machine-Learning.md#29-transcripts-of-calls-in-knowledge-or-files) (M8). It uses
+    [Machine-Learning §2.9](Machine-Learning.md#29-transcripts-of-calls-in-knowledge-or-files) (M8). It uses
     this helper's `phone-wav` at 16 kHz (`SpeechServices.prepare#SpeechAudio`) for any format but WAV and Ogg Opus,
     which are read in process; without a helper only those two are taken (`notAvailable`).
 - **Phone audio.** Voicemail greetings, voicemail and IVR prompts, queue messages and hold music accept any audio file
@@ -305,7 +326,7 @@ The first use of the helper.
   - A video attachment gets a poster and duration; an audio one a duration and waveform.
   - Voice notes (Comms phase 7) come from the browser as WebM or MP4: Safari records AAC. They are kept as Ogg Opus
     with their peaks.
-  - MMS media browsers cannot play (AMR audio, 3GP video) gets a variant ([SMS](../docs/interfaces/SMS.md)).
+  - MMS media browsers cannot play (AMR audio, 3GP video) gets a variant ([SMS](../../docs/interfaces/SMS.md)).
   - As built (M3b): `ChatServices.make#AttachmentMedia` (moqui-host `chat_media`), after the upload's commit; a voice
     note's in-process work (a WebM remuxed by moqui-audio's `webm`, a WAV's or Ogg Opus file's waveform by its
     `peaks`) at once, which its message then carries, and anything needing the helper (Safari's MP4) after the commit;
@@ -322,24 +343,24 @@ The first use of the helper.
 
 ### 2.6 Groundwork for streaming in mr-home
 
-Moved to [Future-Plans, Media](Future-Plans.md#media) on 2026-12-09 with M10, for when mr-home's Media starts: HLS
+Moved to [Future-Plans, Media](../Future-Plans.md#media) on 2026-12-09 with M10, for when mr-home's Media starts: HLS
 segments made on demand, their cache, and music for a phone. The `media@stream-sessions` setting is there already.
 
 ## 3. Phases
 
 M0a before M1; M0c before M2; M2 before M3 and M4 (and M10, now in Future-Plans). M1 stands alone. The ids are those of
-the first pass; M0b and M5 to M9 are in [Machine-Learning](archive/Machine-Learning.md#3-phases). Each phase's commit
+the first pass; M0b and M5 to M9 are in [Machine-Learning](Machine-Learning.md#3-phases). Each phase's commit
 has its own regression tests (§4), and `./moq test-framework` runs once at the end of a batch.
 
 | Phase | What | Done when |
 | --- | --- | --- |
 | M0a | **Done 2026-12-08**: heifer 1.2.0, with the numbers in §2.1. Spike, measured and written here: the HEIC decoders on the corpus (§2.1). | A pick, with numbers, in §2.1 |
-| M0c | **Done 2026-12-08 on macOS arm64**: the script, the enable list and the numbers in §2.2, PNG labels for `compose`, `sysinfo` for the memory on macOS; Linux and Windows are open point 3. Spike, measured and written here: the static FFmpeg and x264 build in `mr-gpl-helper` from `--disable-everything` and the enable list, on Linux x86-64 and aarch64, macOS and Windows, as shipped and with the `h264` feature: time, size, codecs; the text choice for `compose` (§2.2); the memory limit on each system. | The build's numbers, the enable list and the text choice in §2.2 and §6 |
+| M0c | **Done 2026-12-08 on macOS arm64**: the script, the enable list and the numbers in §2.2, PNG labels for `compose`, `sysinfo` for the memory on macOS; Linux and Windows are open point 3. Spike, measured and written here: the static FFmpeg and x264 build in `moqui-gpl-helper` from `--disable-everything` and the enable list, on Linux x86-64 and aarch64, macOS and Windows, as shipped and with the `h264` feature: time, size, codecs; the text choice for `compose` (§2.2); the memory limit on each system. | The build's numbers, the enable list and the text choice in §2.2 and §6 |
 | M1 | **Done 2026-12-08**: heifer 1.2.0 behind moqui-core's `heic` (`images_heic.rs`, an off stub without it), found by its `ftyp` brand; the size checked against the input limits before the decode, which runs in the image slot inside `catch_unwind`; the ICC profile to sRGB with moxcms; EXIF orientation for every format (a HEIC's only without `irot`/`imir`); heic and heif in the reader lists only, a HEIC never written (jpg, or png with alpha); `image/heic` and `image/heif` in the MIME tables (with tiff and bmp), so `get#Preview` thumbnails them; a chat JPEG rendition (`make#AttachmentRendition`, `ChatAttachment.renditionLocation` and `renditionSize`) for uploads, bridged files, forwards, XMPP uploads and view-once photos, counted against the daily chat bytes, which the room shows and the original downloads; `image` and `heic` in Lite, `heic` in Enterprise; licence rows. Tests: four fixtures in `crates/moqui-core/src/service/testdata/heic`, `ChatRendition.spec.js`, the HEIC preview in moqui-git's `files_tests.rs`. | HEIC fixtures decode, previews show, hostile files are refused within limits |
-| M2 | **Done 2026-12-08** (macOS; Landlock and `setrlimit` compiled, first run on Linux, open point 3): `moqui-helper` (the supervisor both helpers share, the hang policy the layer's) and `moqui-media` (the protocol, a fake helper); mr-gpl-helper's `media` (FFmpeg 8.0.4 static, inputs opened by the helper itself, admin presets held to lists, hostile files refused); `crates/moqui-host/src/media/` (a pool of helpers each held to its own root, a bounded queue, time, progress and memory limits, variants written then renamed and named by a keyed hash, a sweep that follows no link), `org.moqui.media.MediaServices`, the `<media>` conf with admin presets, System › Monitor › Media and the `media.helper` readiness check, `./moq build` with the FFmpeg step, packaging only with `--with-gpl-helper` (open point 1), the licence paragraph and the `deny.toml` exceptions; the opt-in real-helper test passed. The media helper (§2.2, §2.3): the shared supervisor, `moqui-media` `helper-proto`, the `media` subcommand on Linux and macOS, held by Landlock on Linux (`hello`, `probe`, `thumbnail`, `transcode` with the first presets, `pcm`, `waveform`), the build in `./moq build`, the helper in `./moq archive` and the desktop bundle with its source offer, the job runner, conf with an admin's presets, System › Monitor and the readiness check, the licence review paragraph and the `deny.toml` exception | The fake helper's protocol tests and the helper's own tests pass; the mesh helper's tests still pass on the shared supervisor; a real probe and thumbnail pass in an opt-in test with the built helper |
+| M2 | **Done 2026-12-08** (macOS; Landlock and `setrlimit` compiled, first run on Linux, open point 3): `moqui-helper` (the supervisor both helpers share, the hang policy the layer's) and `moqui-media` (the protocol, a fake helper); moqui-gpl-helper's `media` (FFmpeg 8.0.4 static, inputs opened by the helper itself, admin presets held to lists, hostile files refused); `crates/moqui-host/src/media/` (a pool of helpers each held to its own root, a bounded queue, time, progress and memory limits, variants written then renamed and named by a keyed hash, a sweep that follows no link), `org.moqui.media.MediaServices`, the `<media>` conf with admin presets, System › Monitor › Media and the `media.helper` readiness check, `./moq build` with the FFmpeg step, packaging only with `--with-gpl-helper` (open point 1), the licence paragraph and the `deny.toml` exceptions; the opt-in real-helper test passed. The media helper (§2.2, §2.3): the shared supervisor, `moqui-media` `helper-proto`, the `media` subcommand on Linux and macOS, held by Landlock on Linux (`hello`, `probe`, `thumbnail`, `transcode` with the first presets, `pcm`, `waveform`), the build in `./moq build`, the helper in `./moq archive` and the desktop bundle with its source offer, the job runner, conf with an admin's presets, System › Monitor and the readiness check, the licence review paragraph and the `deny.toml` exception | The fake helper's protocol tests and the helper's own tests pass; the mesh helper's tests still pass on the shared supervisor; a real probe and thumbnail pass in an opt-in test with the built helper |
 | M3 | **Done 2026-12-08**: Files (`get#Preview` video and audio kinds, durations in `list#Folder` from a probe cache, variants at upload after commit, `get#PlaybackVariant` started on request and polled, never transcoded in a request; mr-boss Files plays the original first, the variant on failure), `get#MediaPeaks`, failure marks and single-flight probes; phone audio from any file through `voice-ogg` with loudness, converted in the upload's own transaction; chat posters, durations and waveforms (`chat_media`), voice notes kept as Ogg Opus (WebM remuxed in process by moqui-audio, others after commit), MMS AMR/3GP copies, derived files removed with the attachment and from the media cache (`media::forget`); the `MediaFiles` acceptance walk passed with the real helper. Business media (§2.5): video and audio previews, playback variants, phone audio from any file, chat posters, voice notes kept as Ogg Opus, MMS variants | Each use through the fake helper in the regression suite; one acceptance walk with the real helper |
-| M4 | **Done 2026-12-08**: the protocol's `compose` with a segment's `participant` (a tile per person, a screen share its own), a `mix` kind, `frame_rate` and `MAX_TILES` 16 (moqui-media, still version 1); mr-gpl-helper's `compose` (`src/media/compose.rs`: each segment placed at its offset plus its own pts, a grid or a screen share large with the cameras in a strip, the server's label PNGs at the foot of each picture and the person's card PNG in every gap, never made-up frames; the mix made continuous by `aresample`'s compensation; WebM VP9 and Opus, MP4 H.264 and AAC only from the `h264` build, or the sound alone with `web-audio`; cancel before every frame, an unreadable segment logged and shown as the card, every timestamp saturating); moqui-host's labels and cards drawn with ab_glyph and Atkinson Hyperlegible Next (`media/cards.rs`, the font's TTF and OFL licence in `media/fonts`), the request built from the manifest (`media/compose.rs`), `compose#Recording` (its job on a thread while it reports to the caller's progress service, which may cancel it: the pool's `run_cancellable`) and `remove#MediaVariants`; `CallRecordingServices` `export#Recording` (video or audio, the recording's read access, refused up front for no room in the requester's personal drive, no helper, no H.264), `run#RecordingExport` (async after the commit, saved to the requester's Files under Call recordings by `upload#Resource`, counted against the quota), `get#RecordingExports`, `get#ExportFile`, `get#RecordingVariant`, and `delete#Recording` removing the variants and exports (a saved file stays); the `CallRecordingExport` entity; Recordings' Export video and Export audio with progress and the saved file's download, playback through `web-audio` and `web-video` variants where the browser cannot play Ogg Opus or VP8, and a notice with the downloads where that fails; licence rows. Tests: the helper's (tiles, cards in a gap, the share large, the sound alone, cancel, a refused path, the flash within a frame of its tone), `media::compose`, `media::cards` and the cancel on the fake helper, `RecordingExport.spec.js` (access, quota, no helper, delete), and the acceptance walk `RecordingExportWalk` (basic-comms, the real helper and Chromium; drift in §2.4). After the review: the exports run from a drain of their own (`media/drain.rs`, at most `media@workers`, never a service worker, one per user), a failure or a stale export marked failed (`expire#Recordings`), tiles only for people with a camera or a screen share (`tooManyPeople` past 16; microphones not sent), the periods in a file of the job (`periods_file`, `MAX_SEGMENTS` 1,024), a time limit scaled to the recording (`tooLong` past 7 h 58 min), the export streamed into the drive, avatars at most 256 KB, names without control characters, cancel in the queue and between the files copied in. Recordings (§2.4): audio export, `compose` from the manifest and the video export, playback variants | A WebM export of a three-person recording with a screen share plays in Chromium, with the drift between sound and picture measured |
-| M10 | **Moved to [Future-Plans](Future-Plans.md#media) 2026-12-09.** Streaming groundwork (§2.6), when mr-home's Media starts | A 4K HEVC file plays in Chromium over HLS, transcoded to a royalty-free profile, with VAAPI where present |
+| M4 | **Done 2026-12-08**: the protocol's `compose` with a segment's `participant` (a tile per person, a screen share its own), a `mix` kind, `frame_rate` and `MAX_TILES` 16 (moqui-media, still version 1); moqui-gpl-helper's `compose` (`src/media/compose.rs`: each segment placed at its offset plus its own pts, a grid or a screen share large with the cameras in a strip, the server's label PNGs at the foot of each picture and the person's card PNG in every gap, never made-up frames; the mix made continuous by `aresample`'s compensation; WebM VP9 and Opus, MP4 H.264 and AAC only from the `h264` build, or the sound alone with `web-audio`; cancel before every frame, an unreadable segment logged and shown as the card, every timestamp saturating); moqui-host's labels and cards drawn with ab_glyph and Atkinson Hyperlegible Next (`media/cards.rs`, the font's TTF and OFL licence in `media/fonts`), the request built from the manifest (`media/compose.rs`), `compose#Recording` (its job on a thread while it reports to the caller's progress service, which may cancel it: the pool's `run_cancellable`) and `remove#MediaVariants`; `CallRecordingServices` `export#Recording` (video or audio, the recording's read access, refused up front for no room in the requester's personal drive, no helper, no H.264), `run#RecordingExport` (async after the commit, saved to the requester's Files under Call recordings by `upload#Resource`, counted against the quota), `get#RecordingExports`, `get#ExportFile`, `get#RecordingVariant`, and `delete#Recording` removing the variants and exports (a saved file stays); the `CallRecordingExport` entity; Recordings' Export video and Export audio with progress and the saved file's download, playback through `web-audio` and `web-video` variants where the browser cannot play Ogg Opus or VP8, and a notice with the downloads where that fails; licence rows. Tests: the helper's (tiles, cards in a gap, the share large, the sound alone, cancel, a refused path, the flash within a frame of its tone), `media::compose`, `media::cards` and the cancel on the fake helper, `RecordingExport.spec.js` (access, quota, no helper, delete), and the acceptance walk `RecordingExportWalk` (basic-comms, the real helper and Chromium; drift in §2.4). After the review: the exports run from a drain of their own (`media/drain.rs`, at most `media@workers`, never a service worker, one per user), a failure or a stale export marked failed (`expire#Recordings`), tiles only for people with a camera or a screen share (`tooManyPeople` past 16; microphones not sent), the periods in a file of the job (`periods_file`, `MAX_SEGMENTS` 1,024), a time limit scaled to the recording (`tooLong` past 7 h 58 min), the export streamed into the drive, avatars at most 256 KB, names without control characters, cancel in the queue and between the files copied in. Recordings (§2.4): audio export, `compose` from the manifest and the video export, playback variants | A WebM export of a three-person recording with a screen share plays in Chromium, with the drift between sound and picture measured |
+| M10 | **Moved to [Future-Plans](../Future-Plans.md#media) 2026-12-09.** Streaming groundwork (§2.6), when mr-home's Media starts | A 4K HEVC file plays in Chromium over HLS, transcoded to a royalty-free profile, with VAAPI where present |
 
 ## 4. Tests
 
@@ -362,35 +383,41 @@ has its own regression tests (§4), and `./moq test-framework` runs once at the 
 ## 5. Decisions
 
 The numbers are those of the first pass, with D21 to D23, D27 and D28 added; D3, D6 to D20, D24 to D26 and D29 are in
-[Machine-Learning](archive/Machine-Learning.md#5-decisions).
+[Machine-Learning](Machine-Learning.md#5-decisions).
 
 | # | Decision | Whose |
 | --- | --- | --- |
 | D1 | HEIC and HEIF by a pure-Rust, MIT or Apache decoder in the main binary; no libheif | The user's, 2026-12-05 |
-| D2 | FFmpeg in `mr-gpl-helper`'s `media` subcommand, for recordings and business media now and mr-home's streaming later | The user's, 2026-12-05 |
+| D2 | FFmpeg in `moqui-gpl-helper`'s `media` subcommand, for recordings and business media now and mr-home's streaming later | The user's, 2026-12-05 |
 | D4 | The Signal adapter waits, in Future-Plans, for community interest | The user's, 2026-12-05 |
 | D5 | FFmpeg built from pinned tarballs, starting from `--disable-everything` with an enable list; apps name presets, never FFmpeg options; an admin may define a preset from FFmpeg options in the conf | The user's, 2026-12-05 |
-| D21 | `mr-gpl-helper` ships in the server archives and the desktop app, as an aggregate with its source offer | The user's, 2026-12-05 |
+| D21 | `moqui-gpl-helper` ships in the server archives and the desktop app, as an aggregate with its source offer | The user's, 2026-12-05 |
 | D22 | What the shipped helper encodes is royalty-free by default (VP9, AV1, Opus, MP3); H.264 and AAC encoding is a build the operator makes and turns on | The user's, 2026-12-05 |
 | D23 | Lite gains the `image` feature and HEIC; the media helper and its jobs stay out of Lite | The user's, 2026-12-05 |
 | D27 | The helper holds itself with Landlock on Linux from M2, to a root per worker (`runtime/tmp/media/w<N>`); a seccomp filter comes later | The user's, 2026-12-05; the root per worker of the M2 review, 2026-12-08 |
 | D28 | The helper ships on Linux and macOS first; Windows follows when its static build is sound | The user's, 2026-12-05 |
+| D30 | The packages carry the GPL helper by default (`./moq archive`, `--binary`, the desktop app), built with its media subcommand, as `moqui-gpl-helper` beside `moqui` with its source offer; `--no-gpl-helper` leaves it out. `./moq source-archive` carries its source, its crates and every FFmpeg tarball, as its Corresponding Source. This settles open point 1 for the packages; the legal read stays before a public release | The user's, 2026-12-10 |
 
 ## 6. Open points
 
+All closed on 2026-12-10:
+
 1. **Codec patents.** With encoding royalty-free by default (D22), what is left is decoding: H.264, AAC and HEVC in
-   the helper, and HEVC in the main binary for HEIC, in binaries we distribute. This needs a legal read, not a
-   technical one, before the helper ships in a package.
+   the helper, and HEVC in the main binary for HEIC, in binaries we distribute. The user decided the packages carry
+   the helper (D30); the legal read, not a technical one, is in [Future-Plans](../Future-Plans.md#media) before a
+   public release.
 2. **Mirrors for the source offer.** libvpx, SVT-AV1 and x264 come from archives their hosts generate on request,
-   whose bytes may change; the source offer keeps copies of every tarball the shipped helper is built from.
-3. **The build on Linux x86-64 and aarch64 and on Windows** (D28) is not measured: M0c ran on macOS only. The
-   memory limit by `setrlimit` and Landlock are compiled but first run on Linux.
+   whose bytes may change. Done by the source release instead of mirrors: `./moq source-archive` carries every
+   tarball the helper's FFmpeg is built from (`scripts/build-ffmpeg.sh --fetch`, each checked by its SHA-256), and
+   the source offer names it.
+3. **The build on Linux and Windows** (D28). Linux x86-64 is measured (§2.2), Landlock and `setrlimit` with it;
+   aarch64 and Windows are in [Future-Plans](../Future-Plans.md#media).
 
 ## 7. Later and not in scope
 
-- Moved to [Future-Plans](Future-Plans.md) on 2026-12-09: M10 and a photo's date taken and position from EXIF
-  ([Media](Future-Plans.md#media)); the Signal adapter was there already ([Comms](Future-Plans.md#comms), D4).
-- The test client's video on the helper.
-- A seccomp filter for the helper on Linux (D27), and the helper on Windows (D28).
+- Moved to [Future-Plans, Media](../Future-Plans.md#media): on 2026-12-09, M10 and a photo's date taken and position
+  from EXIF; on 2026-12-10, the codec-patent read, the helper on Linux aarch64 and on Windows (D28), VAAPI and NVENC in
+  its build, a seccomp filter (D27), the test client's video on the helper, and the helper in the container images.
+  The Signal adapter was there already ([Comms](../Future-Plans.md#comms), D4).
 - Not pursued from the 2026-12-05 research: MuPDF for previews (Chromium and pdf.js stay), and libclamav in the
   helper (GPL-2.0 does not combine with GPL-3.0; a scanner would talk to `clamd` over its socket).

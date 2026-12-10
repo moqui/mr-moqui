@@ -1,4 +1,4 @@
-// The JPEG rendition of a HEIC chat file (org.moqui.chat.ChatServices make#AttachmentRendition, plans/Media.md §2.1):
+// The JPEG rendition of a HEIC chat file (org.moqui.chat.ChatServices make#AttachmentRendition, plans/archive/Media.md §2.1):
 // kept beside the file as (file name).jpg, upright, and given by get#Attachment for the room to show; none in an
 // encrypted room, none for a file that is not a HEIC, none for one that does not decode (logged, no error), and it goes
 // with the file (remove#AttachmentFile); upload#Attachment makes it, and the room's attachment transition shows it as a

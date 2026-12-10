@@ -13,7 +13,7 @@
  */
 
 //! A file's audio as speech to text reads a whole recording (plans/archive/Machine-Learning.md §2.9, "Made from a
-//! file"; plans/Media.md §2.5), `org.moqui.call.SpeechServices.prepare#SpeechAudio`: a WAV or an Ogg Opus file is read
+//! file"; plans/archive/Media.md §2.5), `org.moqui.call.SpeechServices.prepare#SpeechAudio`: a WAV or an Ogg Opus file is read
 //! in process as it is; any other audio or video goes through the media helper, which makes a 16 kHz mono WAV of its
 //! sound (`phone-wav` at 16 kHz, its loudness made even) at a temporary location the caller removes; with no helper
 //! (none installed, `media@enabled` false, a build without the `media` feature) it is refused `notAvailable`, as

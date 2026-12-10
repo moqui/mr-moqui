@@ -82,14 +82,14 @@ need_cef_build_tools() {
 }
 
 task_desktop() {
-    local command=dev release= with_gpl_helper=
+    local command=dev release= no_gpl_helper=
     local -a cargo_args
     cargo_args=()
     while [ $# -gt 0 ]; do
         case $1 in
             dev | build) command=$1 ;;
             --release) release=1 ;;
-            --with-gpl-helper) with_gpl_helper=1 ;;
+            --no-gpl-helper) no_gpl_helper=0 ;;
             --)
                 shift
                 cargo_args+=("$@")
@@ -125,18 +125,19 @@ task_desktop() {
         stage_client_shell "$ROOT/target/desktop-shell"
         stage_desktop_sidecar "$ROOT/target/desktop-bin"
         stage_desktop_notices "$app/Cargo.lock" "$ROOT/target/desktop-notices"
-        # the GPL helper beside the sidecar, where the server looks for it, only when asked (--with-gpl-helper,
-        # MOQ_PACKAGE_GPL_HELPER=1; off until plans/Media.md open point 1 is settled), its source offer in the notices
+        # the GPL helper beside the sidecar, where the server looks for it, built as a package's (its media subcommand
+        # too), with its source offer in the notices; unless --no-gpl-helper or MOQ_PACKAGE_GPL_HELPER=0
+        # (plans/archive/Media.md D30)
         local external='"../../target/desktop-bin/moqui"'
         # the built-in engine's CPU helper (Metal on a Mac) beside the app's executable and the sidecar, where the node
         # in either looks for it (plans/archive/ML-Helper.md H-5)
         stage_desktop_ml_helper "$ROOT/target/desktop-bin"
         external="$external,\"../../target/desktop-bin/moqui-ml-helper\""
-        if gpl_helper_packaged "$with_gpl_helper"; then
+        if gpl_helper_packaged release "$no_gpl_helper"; then
             stage_desktop_gpl_helper "$ROOT/target/desktop-bin" "$ROOT/target/desktop-notices"
-            external="$external,\"../../target/desktop-bin/mr-gpl-helper\""
+            external="$external,\"../../target/desktop-bin/moqui-gpl-helper\""
         else
-            run_cmd rm -f "$ROOT/target/desktop-bin"/mr-gpl-helper-* "$ROOT/target/desktop-notices/mr-gpl-helper-SOURCE-OFFER.txt"
+            run_cmd rm -f "$ROOT/target/desktop-bin"/moqui-gpl-helper-* "$ROOT/target/desktop-notices/moqui-gpl-helper-SOURCE-OFFER.txt"
         fi
         tauri_args+=(--config '{"bundle":{"resources":{"../../target/desktop-runtime/":"runtime/","../../target/desktop-shell/":"shell-assets/","../../target/desktop-notices/":"notices/"},"externalBin":['"$external"']}}')
         local updater
@@ -764,8 +765,8 @@ desktop_ml_helper_name() {
     esac
 }
 
-# The GPL helper (the Maximal package's, ./moq build --gpl-helper) in $1 as mr-gpl-helper-<host triple>, the name
-# bundle.externalBin looks for, so the bundle puts it beside the sidecar moqui, which looks for it there; its source
+# The GPL helper (the Maximal package's, built by gpl_helper_for_package) in $1 as moqui-gpl-helper-<host triple>,
+# the name bundle.externalBin looks for, so the bundle puts it beside the sidecar moqui, which looks for it there; its source
 # offer (GPL-3.0 §6) in the notices $2.
 stage_desktop_gpl_helper() {
     local stage=$1 notices=$2 helper triple suffix=''
@@ -774,8 +775,8 @@ stage_desktop_gpl_helper() {
     [ -n "$triple" ] || die "could not get the host target triple from rustc -vV"
     ! moq_on_windows || suffix=.exe
     run_cmd mkdir -p "$stage" "$notices" || die "could not create $(rel "$stage")"
-    run_cmd cp "$helper" "$stage/mr-gpl-helper-$triple$suffix" || die "could not stage $(rel "$helper") for the bundle"
-    dry_run || gpl_helper_source_offer "$notices/mr-gpl-helper-SOURCE-OFFER.txt" "$helper" ||
+    run_cmd cp "$helper" "$stage/moqui-gpl-helper-$triple$suffix" || die "could not stage $(rel "$helper") for the bundle"
+    dry_run || gpl_helper_source_offer "$notices/moqui-gpl-helper-SOURCE-OFFER.txt" "$helper" ||
         die "could not write the GPL helper's source offer"
 }
 
@@ -845,8 +846,8 @@ stage_desktop_runtime() {
             --exclude '/*/*/plan/' --exclude '/*/*/plans/')
         if [ -d "$RUNTIME_DIR/$name" ]; then
             # never the GPL helper (docs/Build-Test.md, The GPL helper), should a copy be put in the runtime
-            run_cmd rsync -a --delete --exclude .git --exclude target --exclude '.DS_Store' --exclude mr-gpl-helper \
-                --exclude mr-gpl-helper.exe ${no_tests[@]+"${no_tests[@]}"} \
+            run_cmd rsync -a --delete --exclude .git --exclude target --exclude '.DS_Store' --exclude moqui-gpl-helper \
+                --exclude moqui-gpl-helper.exe ${no_tests[@]+"${no_tests[@]}"} \
                 "$RUNTIME_DIR/$name/" "$stage/$name/" || die "could not stage runtime/$name"
         else
             run_cmd rm -rf -- "${stage:?}/$name"
@@ -983,7 +984,7 @@ configurations 1 and 2). With MOQUI_DESKTOP_NODE=client, or the tray's client it
 the app is a client of a remote server, with its bundled shell in crates/moqui-desktop/shell
 (configuration 3), whose files build stages in the bundle too. dev's sidecar is target/release/moqui, else target/debug/moqui (./moq build);
 build puts the Maximal binary in the bundle, with the built-in engine's CPU helper, moqui-ml-helper
-(Metal on a Mac), beside it and the app; dev builds that helper beside the dev app in target/debug
+(Metal on a Mac), beside it and the app, and the GPL helper, moqui-gpl-helper, beside it; dev builds that helper beside the dev app in target/debug
 (target/release with --release), unless MOQ_ML_HELPER=0. It first writes target/moqui-app, the crate that links
 the framework and the component crates, which the app depends on. It needs the Tauri CLI of the same
 version, from cargo:
@@ -1011,9 +1012,9 @@ and the app has no updates:
 
 Options:
       --release        Optimized (build always is)
-      --with-gpl-helper  build: put the GPL helper (target/release/mr-gpl-helper) beside the sidecar,
-                       with its source offer in the notices; also MOQ_PACKAGE_GPL_HELPER=1. Off by
-                       default until plans/Media.md open point 1 (codec patents) is settled
+      --no-gpl-helper  build: leave out the GPL helper, which the bundle otherwise carries beside the
+                       sidecar (target/release/moqui-gpl-helper, built with its media subcommand) with
+                       its source offer in the notices; also MOQ_PACKAGE_GPL_HELPER=0
 EOF
 }
 

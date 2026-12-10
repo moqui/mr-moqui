@@ -1,4 +1,4 @@
-// Phone audio uploads without a media helper (plans/Media.md §2.5 "Phone audio"; Voicemail.js storeGreeting and anyAudio,
+// Phone audio uploads without a media helper (plans/archive/Media.md §2.5 "Phone audio"; Voicemail.js storeGreeting and anyAudio,
 // Ivr.js storePromptFile, which a queue's hold music and position prompt go through too, and convert#GreetingAudio):
 // the rule stays WAV or Ogg Opus and get#AudioUploadRule says so for the screens' help; an MP3 greeting or prompt and a
 // mu-law WAV are refused, a WAV one kept as Ogg Opus (converted in the upload's transaction, which holds the file);
@@ -6,7 +6,7 @@
 // any audio file is converted through it (voice-ogg, its loudness made even): crates/moqui-host/src/sip/audio_tests.rs.
 // Run: ./moq test framework --spec PhoneAudioUploads
 const A = "PHONE_AUDIO_SPEC_A"
-const NO_HELPER = "/nonexistent/phone-audio-spec/mr-gpl-helper"
+const NO_HELPER = "/nonexistent/phone-audio-spec/moqui-gpl-helper"
 const IVR = "component://framework/service/org/moqui/call/Ivr.js"
 const MP3 = "ID3\u0004\u0000\u0000\u0000\u0000\u0000\u0000ÿû\u0090D not really an mp3"
 

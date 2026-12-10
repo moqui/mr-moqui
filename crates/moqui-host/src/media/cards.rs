@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The pictures a composed call recording lays over its tiles (plans/Media.md §2.2 "Text in a composed video", §2.4):
+//! The pictures a composed call recording lays over its tiles (plans/archive/Media.md §2.2 "Text in a composed video", §2.4):
 //! the server draws them, since the helper's FFmpeg has no `drawtext`, and passes them as PNG inputs.
 //!
 //! - **A label** ([`label_png`]): the name in white on a translucent dark bar, [`LABEL_HEIGHT`] high, as wide as the
