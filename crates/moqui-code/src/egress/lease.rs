@@ -96,6 +96,10 @@ pub enum LeaseRefusal {
     StaleRevision,
     /// The broker's revocation sequence is behind the route. Take the snapshot and updates first.
     Gap,
+    /// The latest restore gate is closed (plan 23 §7.4 rule 12).
+    RestoreClosed,
+    /// An active kill switch blocks outbound dispatch (plan 16 §1.3).
+    KillSwitch(crate::ops::Denied),
 }
 
 fn lease_of(row: &EntityValue) -> Lease {
@@ -257,6 +261,32 @@ pub fn approve(
     })
 }
 
+fn run_project(facade: &EntityFacade, run_id: Option<&str>) -> Result<String, Error> {
+    let Some(run_id) = run_id.filter(|id| !id.is_empty()) else {
+        return Ok(String::new());
+    };
+    let Some(run) = facade
+        .find(crate::run::RUN)?
+        .eq("runId", Value::string(run_id))
+        .disable_authz()
+        .one()?
+    else {
+        return Ok(String::new());
+    };
+    let Some(conv_id) = text_of(&run, "conversationId") else {
+        return Ok(String::new());
+    };
+    let Some(conv) = facade
+        .find(crate::shell::CONVERSATION)?
+        .eq("conversationId", Value::string(&conv_id))
+        .disable_authz()
+        .one()?
+    else {
+        return Ok(String::new());
+    };
+    Ok(text_of(&conv, "projectId").unwrap_or_default())
+}
+
 fn live(
     facade: &EntityFacade,
     row: &EntityValue,
@@ -264,6 +294,9 @@ fn live(
     operation: &str,
     now: i64,
 ) -> Result<Result<i64, LeaseRefusal>, Error> {
+    if !crate::backup::effects_open(facade)? {
+        return Ok(Err(LeaseRefusal::RestoreClosed));
+    }
     let l = lease_of(row);
     if text_of(row, "brokerInstanceId").as_deref() != Some(broker) {
         return Ok(Err(LeaseRefusal::WrongBroker));
@@ -287,6 +320,15 @@ fn live(
     }
     if int_of(&r, "revision").unwrap_or(0) != l.revision {
         return Ok(Err(LeaseRefusal::StaleRevision));
+    }
+    let project = run_project(facade, text_of(row, "runId").as_deref())?;
+    let target = crate::ops::Target {
+        cell: text_of(&r, "cellId").unwrap_or_default(),
+        project,
+        ..Default::default()
+    };
+    if let Err(denied) = crate::ops::admit(facade, crate::ops::Effect::Outbound, &target, &l.lease_id, now)? {
+        return Ok(Err(LeaseRefusal::KillSwitch(denied)));
     }
     Ok(Ok(int_of(&r, "revocationSeq").unwrap_or(0)))
 }

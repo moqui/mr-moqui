@@ -431,3 +431,33 @@ fn landing_proposal_v1_is_small_closed_and_hashed() {
     );
     assert_eq!(proposal::parse(&big), Err(Refusal::TooLarge));
 }
+
+#[test]
+fn landing_publish_refuses_when_restore_closed_or_kill_switch_active() {
+    let f = facade();
+    let (a, _) = ready(&f, "base0", "c1");
+    let writer = Fixed(WriteOutcome::Landed, Cell::new(0), String::new());
+    // Closed restore gate blocks publication before the writer runs.
+    let mut gate = f.make_value(crate::backup::GATE).unwrap();
+    gate.set("restoreId", moqui_lib::object::Value::string("rst-1"));
+    gate.set("checkedDate", crate::support::stamp(T0));
+    gate.set("statusId", moqui_lib::object::Value::string("closed"));
+    gate.create(&f).unwrap();
+    assert_eq!(
+        publish(&f, &a, &writer, T0).unwrap(),
+        Err(PublishRefusal::RestoreClosed)
+    );
+    assert_eq!(writer.1.get(), 0);
+    // Open the restore gate, then trigger an S0 secret freeze on the project.
+    let mut open = f.make_value(crate::backup::GATE).unwrap();
+    open.set("restoreId", moqui_lib::object::Value::string("rst-2"));
+    open.set("checkedDate", crate::support::stamp(T0 + 1));
+    open.set("statusId", moqui_lib::object::Value::string("open"));
+    open.create(&f).unwrap();
+    crate::ops::on_secret_match(&f, "p1", "tok-secret-123", "run-1", T0 + 2).unwrap();
+    assert!(matches!(
+        publish(&f, &a, &writer, T0 + 3).unwrap(),
+        Err(PublishRefusal::KillSwitch(_))
+    ));
+    assert_eq!(writer.1.get(), 0);
+}

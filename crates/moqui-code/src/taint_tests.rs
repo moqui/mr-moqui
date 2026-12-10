@@ -269,3 +269,62 @@ fn broker_lease_revoke_and_gap() {
     fresh.expected_revision = 2;
     assert_eq!(ask(&f, &fresh, T0).unwrap().unwrap().revision, 2);
 }
+
+#[test]
+fn broker_lease_refuses_when_restore_closed_or_kill_switch_active() {
+    let f = facade();
+    // Tie r1 -> c1 -> project p1 so a project S0 egress lockdown matches.
+    let mut conv = f
+        .find(CONVERSATION)
+        .unwrap()
+        .eq("conversationId", Value::string("c1"))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    conv.set("projectId", Value::string("p1"));
+    conv.update(&f).unwrap();
+    let mut run = f
+        .find(RUN)
+        .unwrap()
+        .eq("runId", Value::string("r1"))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    run.set("conversationId", Value::string("c1"));
+    run.update(&f).unwrap();
+
+    route(&f, "user");
+    let l = ask(&f, &asking("q1", "k1"), T0).unwrap().unwrap();
+    approve(&f, &l.lease_id, "ana", &l.digest, T0).unwrap().unwrap();
+
+    // Closed restore blocks use_lease.
+    let mut gate = f.make_value(crate::backup::GATE).unwrap();
+    gate.set("restoreId", Value::string("rst-1"));
+    gate.set("checkedDate", crate::support::stamp(T0));
+    gate.set("statusId", Value::string("closed"));
+    gate.create(&f).unwrap();
+    assert_eq!(
+        use_lease(&f, &l.lease_id, "b1", "pr.create", T0).unwrap(),
+        Err(LeaseRefusal::RestoreClosed)
+    );
+    let mut open = f.make_value(crate::backup::GATE).unwrap();
+    open.set("restoreId", Value::string("rst-2"));
+    open.set("checkedDate", crate::support::stamp(T0 + 1));
+    open.set("statusId", Value::string("open"));
+    open.create(&f).unwrap();
+
+    let seq = use_lease(&f, &l.lease_id, "b1", "pr.create", T0 + 2).unwrap().unwrap();
+    assert_eq!(
+        check_dispatch(&f, &l.lease_id, "b1", "pr.create", seq, T0 + 3).unwrap(),
+        Ok(())
+    );
+
+    // S0 secret freeze on project p1 blocks check_dispatch immediately.
+    crate::ops::on_secret_match(&f, "p1", "tok-secret-456", "r1", T0 + 4).unwrap();
+    assert!(matches!(
+        check_dispatch(&f, &l.lease_id, "b1", "pr.create", seq, T0 + 5).unwrap(),
+        Err(LeaseRefusal::KillSwitch(_))
+    ));
+}

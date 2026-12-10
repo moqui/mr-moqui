@@ -245,10 +245,10 @@ fn edge_072_restore_applies_deletions_holds_charges_and_needs_fresh_activation()
         report.closed
     );
     assert!(!effects_open(&f).unwrap());
-    // The restored hold cannot dispatch: its outcome is unknown until evidence arrives.
+    // While the restore gate is closed, no effect may dispatch.
     assert_eq!(
         budget::dispatch(&f, &key, 1).unwrap(),
-        Err(DispatchRefusal::NotReserved(State::Unknown))
+        Err(DispatchRefusal::RestoreClosed)
     );
     assert_eq!(
         budget::totals(&f, &b).unwrap().held,
@@ -274,6 +274,11 @@ fn edge_072_restore_applies_deletions_holds_charges_and_needs_fresh_activation()
     assert!(report.closed.is_empty(), "{:?}", report.closed);
     assert!(report.deleted.is_empty());
     assert!(effects_open(&f).unwrap());
+    // Even after the gate opens, the restored hold stays unknown and cannot dispatch.
+    assert_eq!(
+        budget::dispatch(&f, &key, 1).unwrap(),
+        Err(DispatchRefusal::NotReserved(State::Unknown))
+    );
 }
 
 /// Drill 4: post-target deletion records removed from the ledger copy block cutover, and nothing is applied.

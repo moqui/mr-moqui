@@ -260,3 +260,27 @@ fn co_adapter_provider_cap_stays_within_the_hold() {
     assert_eq!(worst_case(Some(&open), 10, 10), None);
     assert_eq!(worst_case(None, 10, 10), None);
 }
+
+#[test]
+fn dispatch_refuses_when_restore_gate_is_closed() {
+    let f = facade();
+    let b = budget(&f, "p1", "5");
+    reserve(&f, &key("e1", 1), &[&b], Some(usd("1")), "run-1", 1, T0)
+        .unwrap()
+        .unwrap();
+    let mut gate = f.make_value(crate::backup::GATE).unwrap();
+    gate.set("restoreId", moqui_lib::object::Value::string("rst-1"));
+    gate.set("checkedDate", crate::support::stamp(T0));
+    gate.set("statusId", moqui_lib::object::Value::string("closed"));
+    gate.create(&f).unwrap();
+    assert_eq!(
+        dispatch(&f, &key("e1", 1), 1).unwrap(),
+        Err(DispatchRefusal::RestoreClosed)
+    );
+    let mut open = f.make_value(crate::backup::GATE).unwrap();
+    open.set("restoreId", moqui_lib::object::Value::string("rst-2"));
+    open.set("checkedDate", crate::support::stamp(T0 + 1));
+    open.set("statusId", moqui_lib::object::Value::string("open"));
+    open.create(&f).unwrap();
+    assert!(dispatch(&f, &key("e1", 1), 1).unwrap().is_ok());
+}

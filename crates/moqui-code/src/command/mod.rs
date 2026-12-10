@@ -322,8 +322,18 @@ pub fn dispatch(
         .get("threadId")
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
-    // the socket and the service checked AgentCodeUse, and each handler checks that the user owns the thread or is a
-    // member of the project; artifact authz has no rules for these rows and refused every write of a plain user
+    if let Some(active_user) = crate::support::current_user() {
+        if !internal && (active_user != user_id || !crate::support::has_permission(crate::USE_PERMISSION)) {
+            return Err(CommandError {
+                code: "not_authorized",
+                message: format!("this needs the {} permission", crate::USE_PERMISSION),
+                required_permission: Some(crate::USE_PERMISSION),
+            });
+        }
+    }
+    // AT_ENTITY stays closed to AGENT_CODE_USERS so generic entity endpoints cannot read across users; the caller
+    // permission (AgentCodeUse) is verified above and by the socket/service entry points, and each handler verifies
+    // thread ownership or project membership before writing.
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let mut refused = None;
     let ran = in_tx(facade, COMMAND, || {

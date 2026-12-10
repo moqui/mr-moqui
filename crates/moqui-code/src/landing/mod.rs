@@ -707,6 +707,10 @@ pub enum PublishRefusal {
     NoReceipt,
     /// No approval, or an approval of another tuple.
     NotApproved,
+    /// The latest restore gate is closed (plan 23 §7.4 rule 12).
+    RestoreClosed,
+    /// An active kill switch blocks publication (plan 16 §1.3).
+    KillSwitch(crate::ops::Denied),
 }
 
 /// The result of a publish.
@@ -732,7 +736,23 @@ pub fn publish(
     now: i64,
 ) -> Result<Result<Published, PublishRefusal>, Error> {
     let intent = in_tx(facade, REQUEST, || {
+        if !crate::backup::effects_open(facade)? {
+            return Ok(Err(PublishRefusal::RestoreClosed));
+        }
         let mut row = load_for_update(facade, landing_id)?;
+        let project = text_of(&row, "projectId").unwrap_or_default();
+        if let Err(denied) = crate::ops::admit(
+            facade,
+            crate::ops::Effect::Publish,
+            &crate::ops::Target {
+                project,
+                ..Default::default()
+            },
+            landing_id,
+            now,
+        )? {
+            return Ok(Err(PublishRefusal::KillSwitch(denied)));
+        }
         let repository = text_of(&row, "repositoryId").unwrap_or_default();
         let target = text_of(&row, "targetRef").unwrap_or_default();
         let mut queue = queue_row(facade, &repository, &target, now)?;

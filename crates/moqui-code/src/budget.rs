@@ -345,6 +345,8 @@ pub enum DispatchRefusal {
     StaleFence,
     /// The reservation is not `reserved`: it was sent, lost or settled.
     NotReserved(State),
+    /// The latest restore gate is closed (plan 23 §7.4 rule 12).
+    RestoreClosed,
 }
 
 /// Commit `dispatched` before send. The caller sends only on `Ok`.
@@ -354,6 +356,9 @@ pub enum DispatchRefusal {
 /// A database error.
 pub fn dispatch(facade: &EntityFacade, key: &Key, fence: i64) -> Result<Result<Hold, DispatchRefusal>, Error> {
     in_tx(facade, RESERVATION, || {
+        if !crate::backup::effects_open(facade)? {
+            return Ok(Err(DispatchRefusal::RestoreClosed));
+        }
         let Some(mut row) = key.find(facade, true)? else {
             return Ok(Err(DispatchRefusal::NoReservation));
         };
