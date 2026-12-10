@@ -1050,6 +1050,7 @@ Screen renders from a script: a report as text or bytes, an email body, a test o
 |---|---|
 | `render(options)` | Renders `{screenPath, renderMode, rootScreen, baseLinkUrl, lastStandalone, parameters, fenced, screensOnly}` in this execution context: `{status, contentType, text, bytes}`. `fenced`: under the read fence with every writing transition held, as an agent's render (nothing it runs writes or reaches outside); `screensOnly`: a path whose target is a transition answers 404 and runs nothing |
 | `pathTarget(rootScreen, path)` | What a path of screen names reaches under the root screen (the webroot's when empty): `"screen"`, `"transition"`, `"file"`, or null when it does not resolve; reads definitions only |
+| `pathLocation(rootScreen, path)` | The location of the screen a path of screen names names under the root screen (the webroot's when empty; its last name's, not a default subscreen under it), or null when it does not resolve or ends in a transition or a file (an apps root's subscreen by name: the app's root); reads the definitions on the path only |
 | `makeRender()` | A builder over `render` (below) |
 | `makeTest()` | Java's `ScreenTest` (below) |
 | `isRenderModeValid(mode)` | Whether the render mode is configured |

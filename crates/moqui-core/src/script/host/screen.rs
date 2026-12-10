@@ -28,6 +28,7 @@ pub(super) static SCREEN: HostClass = HostClass {
         method!("ec.screen", "isRenderModeValid", [Text], is_render_mode_valid),
         method!("ec.screen", "render", [Value], None, render),
         method!("ec.screen", "pathTarget", [Text, Text], path_target),
+        method!("ec.screen", "pathLocation", [Text, Text], path_location),
         method!("ec.screen", "testRender", [Value], None, test_render),
         method!(
             "ec.screen",
@@ -261,6 +262,38 @@ fn path_target(call: &mut Call<'_>) -> Result<Ret, HostError> {
             Ok(info) if info.file_resource.is_some() => Ret::Value(Value::string("file")),
             Ok(_) => Ret::Value(Value::string("screen")),
             Err(_) => Ret::Value(Value::Null),
+        },
+    )
+}
+
+/// `ec.screen.pathLocation(rootScreen, path)`: the location of the screen `path` (screen names joined by `/`) names
+/// under the root screen (its last name's, not a default subscreen under it) (the webroot's when empty), or null when it does not resolve or reaches a transition or a file.
+/// Reads the definitions on the path only (an apps root's subscreen by its name: an app's root); no authorization is
+/// checked and nothing runs.
+fn path_location(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let root = call.text(0).unwrap_or_default();
+    let path = call.text(1).unwrap_or_default();
+    let root = if root.is_empty() {
+        crate::screen::ROOT_SCREEN.to_string()
+    } else {
+        root.to_string()
+    };
+    let names: Vec<String> = path
+        .split('/')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    let factory = with_ec(|ec| Arc::clone(ec.factory()))?;
+    Ok(
+        match crate::screen::ScreenUrlInfo::resolve(&factory, &root, &names, 0) {
+            // the screen of the path's last name (path_defs starts with the root), not a default subscreen under it; a last
+            // name that is a transition leaves the defs one short
+            Ok(info)
+                if info.file_resource.is_none() && info.extra_path.is_empty() && info.path_defs.len() > names.len() =>
+            {
+                Ret::Value(Value::string(&info.path_defs[names.len()].location))
+            }
+            _ => Ret::Value(Value::Null),
         },
     )
 }
