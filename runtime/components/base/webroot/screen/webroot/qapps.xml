@@ -611,6 +611,8 @@ along with this software (see the LICENSE.md file). If not, see
         // plans/archive/Terminal-Fancy.md §10), before the client, which registers its components, and before Assist,
         // which floats
         footer_scripts.add('/js/WebrootFloats.js')
+        // speech in the page (moqui.speech): Assist's dictation is sent to the server as a 16 kHz WAV made here
+        footer_scripts.add('/js/WebrootSpeech.js')
         // Assist: the drawer, its store, transport and follow (moqui.assist), before the client, which registers its components
         footer_scripts.add('/js/WebrootAssist.js')
         // the Constitution's reading view, reference dialog and the drawer's Rules pane (moqui.constitution)

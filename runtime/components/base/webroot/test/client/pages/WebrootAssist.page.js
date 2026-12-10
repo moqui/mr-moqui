@@ -819,6 +819,36 @@ test("dictation: the drawer asks the device again for its model, at most every f
     }
 });
 
+test("a dictation for the server is sent as the WAV moqui.speech makes of it, and a silent one is not sent", async () => {
+    const saved = { state: assist.state, speech: moqui.speech, send: assist.sendDictation, limits: assist.limits };
+    const sent = [];
+    try {
+        assist.state = Object.assign({}, saved.state, { dictation: { busy: false }, error: null });
+        assist.limits = () => ({ maxAudioBytes: 1000 });
+        assist.sendDictation = (blob, type) => { sent.push([blob, type]); return Promise.resolve(); };
+        const wav = new Blob(["RIFF"], { type: "audio/wav" });
+        let given = null;
+        moqui.speech = { prepare: (blob, max) => { given = [blob, max]; return Promise.resolve(wav); } };
+        const recorded = new Blob(["webm"], { type: "audio/webm" });
+        await assist.transcribe(recorded, "audio/webm");
+        assert.deepEqual(given, [recorded, 1000], "the recording and the upload's limit");
+        assert.deepEqual(sent, [[wav, "audio/wav"]]);
+        moqui.speech = { prepare: () => Promise.reject(Object.assign(new Error("Nothing was heard"), { silent: "quiet" })) };
+        await assist.transcribe(recorded, "audio/webm");
+        assert.equal(sent.length, 1, "a silent recording is not sent");
+        assert.equal(assist.state.error, "The dictation did not work: Nothing was heard");
+        assert.equal(assist.state.dictation.busy, false);
+        moqui.speech = undefined;
+        await assist.transcribe(recorded, "audio/webm");
+        assert.deepEqual(sent[1], [recorded, "audio/webm"], "without moqui.speech the recording goes as it is");
+    } finally {
+        assist.state = saved.state;
+        moqui.speech = saved.speech;
+        assist.sendDictation = saved.send;
+        assist.limits = saved.limits;
+    }
+});
+
 test("reading an answer aloud: its markdown as sentences, without code, images, links' targets or marks", () => {
     assert.equal(assist.speakableText("## Orders\n\nYou have **3 open** orders, see [the list](/apps/x).\n\n```js\nconst a = 1;\n```\n" +
         "- First _one_\n- snake_case_name\n\n---\n![chart](/x.png)\n1. Done"), "Orders. You have 3 open orders, see the list. First one. snake_case_name. Done.");

@@ -187,6 +187,16 @@
         quiet: "Nothing was heard: speak closer to the microphone, or check its input level"
     };
 
+    // A recording for a server's speech to text: a 16 kHz mono WAV, which every engine reads (the built-in one reads WAV or
+    // Ogg Opus, and no browser's recorder makes Ogg: Chrome's WebM, Safari's MP4), cut to fit maxBytes when given; a
+    // silent one rejected as transcribe rejects it. A recording the browser cannot decode is sent as it is.
+    const prepare = (blob, maxBytes) => toPcm16k(blob).then((samples) => {
+        const silent = silence(samples);
+        if (silent) throw Object.assign(new Error(SILENCE_SAID[silent]), { silent });
+        const fits = maxBytes > 44 ? Math.floor((maxBytes - 44) / 2) : samples.length;
+        return new root.Blob([wav16(samples.length > fits ? samples.subarray(0, fits) : samples, 16000)], { type: "audio/wav" });
+    }, () => blob);
+
     // ---- dictation ----
     // A recording's text: {text, via}. The browser's API takes no recording (listen is its way); with neither a model
     // nor the server it rejects.
@@ -298,7 +308,7 @@
     };
 
     moqui.speech = Object.freeze({
-        choose, how, configure, transcribe, listen, speak, stop, pieces, wav16, pcm16, base64Of, toPcm16k, silence,
+        choose, how, configure, transcribe, listen, speak, stop, pieces, wav16, pcm16, base64Of, toPcm16k, silence, prepare,
         // the longest recording transcribe takes: a page's dictation stops there
         maxDictationMs: MAX_DICTATION_MS,
         // the device's models and their changes (the shell's Speech dialog): a download is the person's choice
