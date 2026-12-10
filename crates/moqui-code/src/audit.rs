@@ -28,6 +28,7 @@
 use std::sync::{Mutex, MutexGuard};
 
 use moqui_core::entity::EntityFacade;
+use moqui_core::transaction::TransactionAttribute;
 use moqui_lib::error::Error;
 use moqui_lib::json::{canonical_sha256, FIRST_EVENT_HASH};
 use moqui_lib::object::Value;
@@ -71,6 +72,52 @@ pub fn event_hash(
     }))
 }
 
+/// Ensure the head row for `stream` exists (at `lastSeq = 0`) in a separate transaction so a subsequent
+/// `SELECT ... FOR UPDATE` in the caller's transaction always locks a real row on PostgreSQL instead of racing into
+/// a primary-key conflict on first append.
+pub(crate) fn ensure_head(facade: &EntityFacade, stream: &str) -> Result<(), Error> {
+    if facade
+        .find(STREAM)?
+        .eq("streamId", Value::string(stream))
+        .disable_authz()
+        .one()?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let tx = facade.transactions_for(STREAM)?;
+    let _ = tx.run(TransactionAttribute::ForceNew, None, || {
+        let mut head = facade.make_value(STREAM)?;
+        head.set("streamId", Value::string(stream));
+        head.set("lastSeq", Value::I64(0));
+        head.set("lastHash", Value::string(FIRST_EVENT_HASH));
+        head.create(facade)
+    });
+    Ok(())
+}
+
+/// Lock the head row for `stream` in the caller's open transaction, creating it in a `ForceNew` transaction first if
+/// missing. Callers that serialize mutations alongside an audit append lock this row first so lock order stays fixed.
+pub(crate) fn lock_stream(facade: &EntityFacade, stream: &str) -> Result<moqui_core::entity::EntityValue, Error> {
+    if let Some(row) = facade
+        .find(STREAM)?
+        .eq("streamId", Value::string(stream))
+        .for_update(true)
+        .disable_authz()
+        .one()?
+    {
+        return Ok(row);
+    }
+    ensure_head(facade, stream)?;
+    facade
+        .find(STREAM)?
+        .eq("streamId", Value::string(stream))
+        .for_update(true)
+        .disable_authz()
+        .one()?
+        .ok_or_else(|| Error::new(format!("audit stream head {stream} was not created")))
+}
+
 /// Append one event to `stream` in the caller's transaction. Returns its sequence.
 ///
 /// # Errors
@@ -83,19 +130,9 @@ pub fn append(
     payload: &serde_json::Value,
     now: i64,
 ) -> Result<i64, Error> {
-    let head = facade
-        .find(STREAM)?
-        .eq("streamId", Value::string(stream))
-        .for_update(true)
-        .disable_authz()
-        .one()?;
-    let (seq, prev) = match &head {
-        Some(row) => (
-            int_of(row, "lastSeq").unwrap_or(0) + 1,
-            text_of(row, "lastHash").unwrap_or_else(|| FIRST_EVENT_HASH.to_owned()),
-        ),
-        None => (1, FIRST_EVENT_HASH.to_owned()),
-    };
+    let mut head = lock_stream(facade, stream)?;
+    let seq = int_of(&head, "lastSeq").unwrap_or(0) + 1;
+    let prev = text_of(&head, "lastHash").unwrap_or_else(|| FIRST_EVENT_HASH.to_owned());
     let text = json_text(payload);
     // hash what a reader gets back from the stored text
     let stored: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|_| payload.clone());
@@ -109,17 +146,9 @@ pub fn append(
     row.set("prevHash", Value::string(prev));
     row.set("eventHash", Value::string(&hash));
     row.create(facade)?;
-    if let Some(mut head) = head {
-        head.set("lastSeq", Value::I64(seq));
-        head.set("lastHash", Value::string(hash));
-        head.update(facade)?;
-    } else {
-        let mut head = facade.make_value(STREAM)?;
-        head.set("streamId", Value::string(stream));
-        head.set("lastSeq", Value::I64(seq));
-        head.set("lastHash", Value::string(hash));
-        head.create(facade)?;
-    }
+    head.set("lastSeq", Value::I64(seq));
+    head.set("lastHash", Value::string(hash));
+    head.update(facade)?;
     Ok(seq)
 }
 

@@ -1234,7 +1234,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="intent" type="text-short"><description>inform, wake, reply, handoff.</description></field>
         <field name="recipientGen" type="number-integer"/>
         <field name="state" type="text-short"><description>pending, claimed, acknowledged, delivered, disposed, restricted.</description></field>
-        <field name="reason" type="text-short"/>
+        <field name="reason" type="text-medium"/>
         <field name="boundTurnId" type="text-medium"/>
         <field name="providerOpKey" type="text-medium"/>
         <field name="updatedDate" type="date-time"/>
@@ -1248,7 +1248,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="targetRunId" type="id"/>
         <field name="deadlineDate" type="date-time"/>
         <field name="state" type="text-short"><description>open, replied, timeout, closed.</description></field>
-        <field name="reason" type="text-short"/>
+        <field name="reason" type="text-medium"/>
         <field name="replyMessageId" type="id"/>
         <field name="consumed" type="text-indicator"/>
         <index name="AGT_CHASK_ASKER"><index-field name="askerRunId"/><index-field name="state"/></index>
@@ -1362,7 +1362,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="scope" type="text-medium"/>
         <field name="candidateDigest" type="text-medium"/>
         <field name="baseDigest" type="text-medium"/>
-        <field name="reason" type="text-short"/>
+        <field name="reason" type="text-medium"/>
         <field name="statusId" type="text-short"><description>proposed, approved or activated.</description></field>
         <field name="approvedBy" type="text-medium"/>
         <field name="approvedDigest" type="text-medium"/>

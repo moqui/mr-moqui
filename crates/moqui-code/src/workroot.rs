@@ -24,6 +24,7 @@
 
 use std::path::{Path, PathBuf};
 
+use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::terminal::{ThreadOpening, ThreadPlan, ThreadTerminalPolicy};
 use moqui_lib::error::Error;
@@ -180,6 +181,15 @@ pub fn scratch_name(now: i64, title: &str, salt: &str) -> String {
 ///
 /// A storage or file system failure.
 pub fn ensure_scratch(facade: &EntityFacade, user_id: &str, thread_id: &str, home: &Path, now: i64) -> Answer<Json> {
+    if let Some(active_user) = crate::support::current_user() {
+        if active_user != user_id || !crate::support::has_permission(crate::USE_PERMISSION) {
+            return Ok(Err(Refusal::Invalid(format!(
+                "this needs the {} permission",
+                crate::USE_PERMISSION
+            ))));
+        }
+    }
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     in_tx(facade, CONVERSATION, || {
         let Some(mut conversation) = facade
             .find(CONVERSATION)?
@@ -301,6 +311,15 @@ pub fn set_files_viewed(
     if owned_thread(facade, user_id, thread_id)?.is_none() {
         return Ok(Err(not_found(thread_id)));
     }
+    if let Some(active_user) = crate::support::current_user() {
+        if active_user != user_id || !crate::support::has_permission(crate::USE_PERMISSION) {
+            return Ok(Err(Refusal::Invalid(format!(
+                "this needs the {} permission",
+                crate::USE_PERMISSION
+            ))));
+        }
+    }
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     in_tx(facade, REVIEW_FILE, || {
         for path in paths {
             let found = facade

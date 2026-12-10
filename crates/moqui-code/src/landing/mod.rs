@@ -31,6 +31,7 @@ pub mod proposal;
 use std::path::{Path, PathBuf};
 
 use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::transaction::TransactionAttribute;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use sha2::{Digest, Sha256};
@@ -183,6 +184,30 @@ pub enum Enqueued {
     Existing(String),
 }
 
+fn ensure_queue(facade: &EntityFacade, repository: &str, target: &str, now: i64) -> Result<(), Error> {
+    if facade
+        .find(QUEUE)?
+        .eq("repositoryId", Value::string(repository))
+        .eq("targetRef", Value::string(target))
+        .disable_authz()
+        .one()?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let tx = facade.transactions_for(QUEUE)?;
+    let _ = tx.run(TransactionAttribute::ForceNew, None, || {
+        let mut row = facade.make_value(QUEUE)?;
+        row.set("repositoryId", Value::string(repository));
+        row.set("targetRef", Value::string(target));
+        row.set("nextSeq", Value::I64(1));
+        row.set("publishFence", Value::I64(0));
+        row.set("lastUpdated", stamp(now));
+        row.create(facade)
+    });
+    Ok(())
+}
+
 fn queue_row(facade: &EntityFacade, repository: &str, target: &str, now: i64) -> Result<EntityValue, Error> {
     if let Some(row) = facade
         .find(QUEUE)?
@@ -194,13 +219,7 @@ fn queue_row(facade: &EntityFacade, repository: &str, target: &str, now: i64) ->
     {
         return Ok(row);
     }
-    let mut row = facade.make_value(QUEUE)?;
-    row.set("repositoryId", Value::string(repository));
-    row.set("targetRef", Value::string(target));
-    row.set("nextSeq", Value::I64(1));
-    row.set("publishFence", Value::I64(0));
-    row.set("lastUpdated", stamp(now));
-    row.create(facade)?;
+    ensure_queue(facade, repository, target, now)?;
     facade
         .find(QUEUE)?
         .eq("repositoryId", Value::string(repository))
@@ -244,6 +263,7 @@ pub fn enqueue(
     spec: &EnqueueSpec<'_>,
     now: i64,
 ) -> Result<Result<Enqueued, EnqueueRefusal>, Error> {
+    ensure_queue(facade, spec.repository_id, spec.target_ref, now)?;
     in_tx(facade, REQUEST, || {
         let mut queue = queue_row(facade, spec.repository_id, spec.target_ref, now)?;
         let rows = target_rows(facade, spec.repository_id, spec.target_ref)?;
@@ -454,6 +474,7 @@ pub fn begin_attempt(
     target: &str,
     now: i64,
 ) -> Result<Option<Attempt>, Error> {
+    ensure_queue(facade, repository, target, now)?;
     in_tx(facade, REQUEST, || {
         let _queue = queue_row(facade, repository, target, now)?;
         let mut rows = target_rows(facade, repository, target)?;

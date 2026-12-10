@@ -227,11 +227,12 @@ fn recover_harness_sessions(_parameters: &Parameters, facade: &EntityFacade) -> 
         .as_bool()
         .unwrap_or(true);
     let report = crate::run::recovery::recover(facade, &node, continue_after)?;
+    let expired = crate::run::recovery::recover_expired(facade, &node, continue_after, now_millis())?;
     let count = |n: usize| Value::I64(i64::try_from(n).unwrap_or_default());
     Ok(out([
-        ("sessions", count(report.sessions)),
-        ("restarted", count(report.restarted)),
-        ("interrupted", count(report.interrupted)),
-        ("notResumable", count(report.not_resumable)),
+        ("sessions", count(report.sessions + expired.sessions)),
+        ("restarted", count(report.restarted + expired.restarted)),
+        ("interrupted", count(report.interrupted + expired.interrupted)),
+        ("notResumable", count(report.not_resumable + expired.not_resumable)),
     ]))
 }

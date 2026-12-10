@@ -425,6 +425,9 @@ fn put_switch(
     incident: Option<&str>,
     now: i64,
 ) -> Result<i64, Error> {
+    // Serialize all switch mutations on the single `ops` audit stream row first so concurrent changes on an empty
+    // AgentKillSwitch table still receive strictly monotonic global generations on PostgreSQL.
+    crate::audit::lock_stream(facade, crate::audit::OPS)?;
     let next = lock_all(facade)?;
     let (mut row, fresh) = match lock_switch(facade, scope, id)? {
         Some(row) => (row, false),
@@ -482,6 +485,7 @@ pub fn set_switch(
         return Ok(Err(OpsRefusal::NotAuthorized));
     };
     let _audit = crate::audit::stream_lock();
+    crate::audit::ensure_head(facade, crate::audit::OPS)?;
     in_tx(facade, SWITCH, || {
         put_switch(facade, &by, scope, id, reason, None, now).map(Ok)
     })
@@ -504,7 +508,9 @@ pub fn clear_switch(
         return Ok(Err(OpsRefusal::NotAuthorized));
     };
     let _audit = crate::audit::stream_lock();
+    crate::audit::ensure_head(facade, crate::audit::OPS)?;
     in_tx(facade, SWITCH, || {
+        crate::audit::lock_stream(facade, crate::audit::OPS)?;
         let next = lock_all(facade)?;
         let Some(mut row) = lock_switch(facade, scope, id)? else {
             return Ok(Err(OpsRefusal::Missing));
@@ -660,6 +666,7 @@ pub fn on_secret_match(
     let hmac = secret_hmac(value);
     let resources = format!("project:{project} run:{run}");
     let _audit = crate::audit::stream_lock();
+    crate::audit::ensure_head(facade, crate::audit::OPS)?;
     in_tx(facade, SWITCH, || {
         let incident_id = open_incident(
             facade,
