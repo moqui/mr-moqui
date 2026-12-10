@@ -208,6 +208,18 @@ test("the shell mounts: links, dark mode, and the latest page address", async ()
         await Promise.resolve();
         assert.deepEqual(errors, [currentError], "the current request retains ordinary failure feedback");
 
+        // a form's submit answered with its screen at other parameters (url="." gives the screen's own) is the screen again:
+        // the submitted form takes the cursor, no other; a screen gone to after it lets every form focus
+        const pack = { $el: { id: "PackItem" } }, other = { $el: { id: "AddLine" } };
+        moqui.formFocus.submit(pack);
+        vm.setUrl("/qapps/system/JobList?jobName=Demo&productId=P1", null, null, false);
+        assert.equal(moqui.formFocus.drawn(other), false, "another form does not take the cursor on the same screen");
+        assert.equal(moqui.formFocus.drawn(pack), true, "the submitted form does");
+        moqui.formFocus.submit(pack);
+        vm.setUrl("/qapps/system/JobRuns?jobName=Demo", null, null, false);
+        assert.equal(moqui.formFocus.drawn(other), true, "another screen: its forms focus");
+        assert.equal(moqui.formFocus.again(pack), false);
+
         // A wizard ancestor stays mounted when browser Back supersedes its successful POST's step navigation.
         const wizard = qvt.components["m-subscreens-wizard"];
         const wizardVm = Object.assign(wizard.data(), wizard.methods, { $root: vm, activeIndex: 0,

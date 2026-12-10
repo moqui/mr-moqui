@@ -252,7 +252,13 @@ same URL again, a keep-open dialog's save, the phone width) draws its forms anew
 the form whose submit the screen answered (the entry row:
 a `form-single` posting to a transition that answers `url="."`), whose field takes the cursor again, so the next line is
 typed at once. The element is the shown control of that name (a drop-down's name is on a hidden select, so its search
-input). A form-single's text field a `focus-field` put the cursor in as a screen was drawn (not after its own submit, not in a
+input). As a screen is drawn the cursor goes there without scrolling the page (`preventScroll`): a record's entry row far
+down leaves the header, its status and actions, in view, and the screen's keys act from the field wherever it is; in a
+dialog, or after the form's own submit, the field is scrolled to as usual. A submit answered with its screen at other
+parameters (a transition's `url="."` gives the screen's own, which need not be the address's) is the screen again too
+(`formFocus.navigate(samePath)`), so no other form takes the cursor. A field a form focused itself and the cursor leaves
+untouched shows no error (`formFocus.quiet`: Quasar validates a field on its first blur, which said Required on a field the
+user never typed in); its rules run on submit. A form-single's text field a `focus-field` put the cursor in as a screen was drawn (not after its own submit, not in a
 dialog, not a list's row or add row, where the first letter is the entry's) lets
 the screen's keys act while it is empty and untouched (`formFocus.placed`; see Keys).
 

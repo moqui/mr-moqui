@@ -2664,8 +2664,15 @@
         },
         submit(vm, now) { formFocus.submitted = { form: formFocus.key(vm), at: now === undefined ? Date.now() : now }; },
         reload(now) { formFocus.reloaded = now === undefined ? Date.now() : now; },
-        // another screen: forms focus their field as they are drawn
-        navigate() { formFocus.submitted = null; formFocus.reloaded = 0; },
+        // another screen: forms focus their field as they are drawn. The same screen with other parameters (samePath), while a
+        // form's submit waits for its answer, is that answer (a transition's url="." gives the screen's parameters, which need
+        // not be the address's): the screen again, where only the submitted form takes the cursor.
+        navigate(samePath, now) {
+            const at = now === undefined ? Date.now() : now;
+            if (samePath && formFocus.submitted && at - formFocus.submitted.at <= formFocus.MS) { formFocus.reloaded = at; return; }
+            formFocus.submitted = null;
+            formFocus.reloaded = 0;
+        },
         // Whether vm is the form just submitted, whose answer was this screen again; once (take) or only asked.
         again(vm, now, take) {
             const at = now === undefined ? Date.now() : now;
@@ -2705,6 +2712,27 @@
             ["input", "mousedown", "blur"].forEach((name) => el.addEventListener(name, leave));
         },
         placed(el) { return !!el && el === formFocus.placedEl && !String(el.value || "").length; },
+        // A field the form focused itself, left without input, shows no error as the cursor leaves it: Quasar validates a field
+        // on its first blur, so a required one the user never typed in said Required (a screen key, a click elsewhere); its
+        // rules run again on submit. vm is the m-form, whose q-form knows the field's component.
+        quiet(vm, el) {
+            if (!el || !el.addEventListener) return;
+            let typed = false;
+            const input = () => { typed = true; };
+            const blur = () => {
+                el.removeEventListener("input", input);
+                el.removeEventListener("blur", blur);
+                if (typed) return;
+                // after Quasar's own (debounced) validation of the blur
+                setTimeout(() => {
+                    const qForm = vm && vm.$refs ? vm.$refs.qForm : null;
+                    const fields = qForm && qForm.getValidationComponents ? qForm.getValidationComponents() : [];
+                    fields.forEach((field) => { if (field && field.$el && field.$el.contains && field.$el.contains(el) && field.resetValidation) field.resetValidation(); });
+                }, 20);
+            };
+            el.addEventListener("input", input);
+            el.addEventListener("blur", blur);
+        },
         // The element to focus for a field name in a form element: a control of that name that is shown (a drop-down's name is
         // on a hidden select, so its search input or its own focus target), by the exact name before one that starts with it
         // (a date range's _from).
@@ -2932,14 +2960,19 @@
                 target.classList.add("default-focus");
                 const after = formFocus.again(this);
                 if (formFocus.drawn(this) && target.focus) {
-                    target.focus();
+                    // as the page is drawn the cursor goes there without scrolling the page: a record screen's entry row far
+                    // down would take the header (the status, the actions) off the screen, and the screen's keys act from the
+                    // placed field (below) wherever it is; in a dialog, or after its own submit, it is scrolled to as usual
+                    const inPage = !after && !(this.mScreen && this.mScreen.containerId) && !(el.closest && el.closest(".q-dialog"));
+                    target.focus(inPage ? { preventScroll: true } : undefined);
+                    formFocus.quiet(this, target);
                     // put there as the page was drawn: the screen's keys act in it while it is empty and untouched
                     // a form-single's field only: not a list's row or add row (an entry list's add row types its first letter)
-                    if (!after && !(this.mScreen && this.mScreen.containerId) && !(el.closest && el.closest(".q-dialog, .table, .tbody")) && keymap.isText(target)) formFocus.place(target);
+                    if (inPage && !(el.closest && el.closest(".table, .tbody")) && keymap.isText(target)) formFocus.place(target);
                 }
             } else if (this.refocusField && formFocus.again(this, undefined, true)) {
                 const again = formFocus.target(el, this.refocusField) || formFocus.firstControl(el);
-                if (again && again.focus) again.focus();
+                if (again && again.focus) { again.focus(); formFocus.quiet(this, again); }
             }
             el.addEventListener("click", (event) => {
                 const button = event.target.closest && event.target.closest('button[type="submit"], input[type="submit"], input[type="image"]');
@@ -3024,7 +3057,8 @@
         mounted() {
             if (this.focusField && this.focusField.length > 0) {
                 const target = this.$refs.qForm.$el.querySelector('[name="' + this.focusField + '"]');
-                if (target) { target.classList.add("default-focus"); target.focus(); }
+                // without scrolling the page to it, as m-form's (a find form low on a screen leaves its top where it is)
+                if (target) { target.classList.add("default-focus"); target.focus(target.closest(".q-dialog") ? undefined : { preventScroll: true }); }
             }
             this.$refs.qForm.$el.addEventListener("click", (event) => {
                 const button = event.target.closest && event.target.closest('button[type="submit"], input[type="submit"], input[type="image"]');
@@ -11611,7 +11645,7 @@
                     if (onComplete) this.callOnComplete(onComplete, this.currentPath);
                     return;
                 }
-                formFocus.navigate();
+                formFocus.navigate(moqui.parseHref(url).path === this.currentLinkPath);
                 const redirectedFrom = this.currentPath;
                 const urlInfo = moqui.parseHref(url);
                 // the extra path comes from the menu data when the screen has one
