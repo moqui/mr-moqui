@@ -49,11 +49,12 @@ mod built_in {
 
     use moqui_lib::error::Error;
     use moqui_llm::local::models::moqui_ml_meta::catalog::{Catalog, CatalogEntry};
+    use moqui_llm::local::models::moqui_ml_meta::device::DeviceKind;
     use moqui_llm::local::models::moqui_ml_meta::hardware::Hardware;
     use moqui_llm::local::models::moqui_ml_meta::store::{mib, sha256_file, Progress, Status, Store};
     use moqui_llm::local::models::moqui_ml_proto::types::DownloadPolicy;
     use moqui_llm::local::models::{HttpFetch, MlSettings, Sources, SCRIPTS_SCRATCH};
-    use moqui_llm::local::remote;
+    use moqui_llm::local::{engine, remote};
 
     /// The runtime's settings, catalog and store.
     struct Models {
@@ -185,6 +186,7 @@ mod built_in {
                 ));
             }
         }
+        out.push_str(&families(models));
         let others: Vec<String> = models
             .store
             .list()
@@ -197,6 +199,69 @@ mod built_in {
         }
         print!("{out}");
         Ok(())
+    }
+
+    /// The catalog's families (plans/ML-Helper.md §2.2, H-6), each variant with its devices, and what a binding of the
+    /// family would open here with nothing loaded: on the GPU the helper `ml@helper` chooses reports (a GPU helper
+    /// probed), else on the CPU.
+    fn families(models: &Models) -> String {
+        let mut names: Vec<&str> = models
+            .catalog
+            .models
+            .iter()
+            .filter_map(|m| m.family.as_deref())
+            .collect();
+        names.dedup();
+        if names.is_empty() {
+            return String::new();
+        }
+        let chosen = remote::choose(&models.settings.helper, models.settings.engine);
+        let gpu = chosen.hello.as_ref().and_then(|hello| {
+            let kind = match models.settings.device {
+                DeviceKind::Cpu => return None,
+                kind => kind,
+            };
+            hello.devices.iter().find(|d| {
+                d.kind
+                    .known()
+                    .is_some_and(|k| k != DeviceKind::Cpu && (kind == DeviceKind::Auto || k == kind))
+            })
+        });
+        let mut out =
+            String::from("Families (a binding may name one; each session opens the variant it resolves to):\n");
+        let mut seen = Vec::new();
+        for name in names {
+            if seen.contains(&name) {
+                continue;
+            }
+            seen.push(name);
+            let members = models.catalog.family(name);
+            let variants: Vec<String> = members
+                .iter()
+                .map(|m| {
+                    let devices: Vec<&str> = m
+                        .devices
+                        .iter()
+                        .map(|d| match d {
+                            moqui_llm::local::models::moqui_ml_meta::catalog::DeviceHint::Gpu => "gpu",
+                            moqui_llm::local::models::moqui_ml_meta::catalog::DeviceHint::Cpu => "cpu",
+                        })
+                        .collect();
+                    let devices = if devices.is_empty() {
+                        "cpu, gpu".to_string()
+                    } else {
+                        devices.join(", ")
+                    };
+                    format!("{} ({devices})", m.id)
+                })
+                .collect();
+            let here = match engine::family_choice(&members, &models.store, models.settings.engine, gpu) {
+                Some((entry, device)) => format!("{} on {}", entry.id, device.name()),
+                None => "none (no variant is downloaded)".to_string(),
+            };
+            out.push_str(&format!("  {name}: {}; here: {here}\n", variants.join(", ")));
+        }
+        out
     }
 
     fn fetch(models: &Models, id: &str) -> Result<(), Error> {

@@ -168,6 +168,28 @@ fn loads_under_way_and_idle_sessions_on_the_gpu_count() {
     assert_eq!(charged, (GIB, GIB));
 }
 
+/// `auto` of the legs and the session threads: two legs per 16 GB of a GPU, their sessions and two more.
+#[test]
+fn the_auto_defaults_follow_the_gpus_memory() {
+    use crate::hardware::legs_per_gpu;
+    assert_eq!(legs_per_gpu(16_303 << 20), 2, "an RTX 5070 Ti's 16 GB");
+    assert_eq!(legs_per_gpu(8 << 30), 1);
+    assert_eq!(legs_per_gpu(24 << 30), 3);
+    assert_eq!(legs_per_gpu(2 << 30), 1, "at least one");
+    let cpu = EngineConfig {
+        max_concurrent: 0,
+        device: DeviceKind::Cpu,
+        threads: 2,
+        ..EngineConfig::default()
+    };
+    assert_eq!(auto_concurrent(&cpu, &EngineHooks::default()), 4);
+    assert_eq!(engine_with_config(cpu).config().max_concurrent, 4, "0 is auto");
+}
+
+fn engine_with_config(config: EngineConfig) -> Engine {
+    Engine::new(config, EngineHooks::default())
+}
+
 /// The fit mark on a GPU: past the GPU's whole memory too large, past 80% of what is free tight.
 #[test]
 fn a_gpu_fit_is_measured_against_its_memory() {

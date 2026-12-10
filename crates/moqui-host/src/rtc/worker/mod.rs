@@ -238,16 +238,29 @@ impl Limits {
     /// The node's: `calls/agent@local-legs` (1 when it does not read), shared by every `local:` leg of the process.
     pub(crate) fn of_node(property: &dyn Fn(&str) -> String) -> Limits {
         static RUNNING: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
-        let legs = property("calls/agent@local-legs")
-            .trim()
-            .parse()
-            .unwrap_or(DEFAULT_LEGS);
+        let legs = match property("calls/agent@local-legs").trim() {
+            "auto" => auto_legs(),
+            text => text.parse().unwrap_or(DEFAULT_LEGS),
+        };
         Limits {
             legs,
             running: Arc::clone(RUNNING.get_or_init(|| Arc::new(AtomicUsize::new(0)))),
             ahead: MAX_AHEAD,
         }
     }
+}
+
+/// `calls/agent@local-legs` `auto`: what the built-in engine's helper's GPU serves (plans/ML-Helper.md H-6), 1 on a
+/// CPU.
+#[cfg(feature = "ml")]
+fn auto_legs() -> usize {
+    moqui_llm::local::engine::auto_legs()
+}
+
+/// `calls/agent@local-legs` `auto` in a build without the built-in engine: the default.
+#[cfg(not(feature = "ml"))]
+fn auto_legs() -> usize {
+    DEFAULT_LEGS
 }
 
 /// One of a node's sessions, given back when dropped.

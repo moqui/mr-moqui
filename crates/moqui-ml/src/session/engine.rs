@@ -98,7 +98,8 @@ pub struct EngineConfig {
     /// [`super::pool::default_threads`]. candle's element-wise operations run on candle's own threads instead, sized by
     /// `CANDLE_NUM_THREADS` (else `RAYON_NUM_THREADS`, else the physical cores), which only the environment sets.
     pub threads: usize,
-    /// Session threads, busy or idle.
+    /// Session threads, busy or idle; 0 is `auto` ([`auto_concurrent`]: on a GPU two live legs' sessions per 16 GB of
+    /// it and two more, at least 4; 4 on a CPU).
     pub max_concurrent: usize,
     /// 0 is no limit beyond the free memory.
     pub max_memory_mb: u64,
@@ -605,8 +606,17 @@ impl fmt::Debug for Engine {
 }
 
 impl Engine {
-    /// An engine with `config`; sizes the compute pool (once per process) and starts the idle unloader.
+    /// An engine with `config`; sizes the compute pool (once per process) and starts the idle unloader. A
+    /// `max_concurrent` of 0 is computed from the device ([`auto_concurrent`]).
     pub fn new(config: EngineConfig, hooks: EngineHooks) -> Engine {
+        let mut config = config;
+        if config.max_concurrent == 0 {
+            config.max_concurrent = auto_concurrent(&config, &hooks);
+            tracing::info!(
+                "ml@max-concurrent auto: {} session threads on this device",
+                config.max_concurrent
+            );
+        }
         let compute_threads = super::pool::init_compute_pool(config.threads);
         // Burn's GPU kernels compiled once per machine, under the models (a resolved location: a relative one, the
         // default a test leaves, keeps CubeCL's own)
@@ -679,8 +689,19 @@ impl Engine {
         }
         // the device first (an explicit one that does not open is a configuration error, `auto` falls back to the
         // CPU), so the need is measured at the dtype the weights load at there
-        let device = device::device(self.inner.config.engine, inner.device_kind(spec))
-            .map_err(|e| fail(ErrorKind::Config(e.to_string())))?;
+        let kind = inner.device_kind(spec);
+        let device = device::device(inner.config.engine, kind).map_err(|e| {
+            let set_by = if spec.device.is_some() {
+                "its own device setting"
+            } else {
+                "ml@device"
+            };
+            fail(ErrorKind::Config(format!(
+                "it is set to run on {} ({set_by}), which does not open here, and a model set to a device does not \
+                 move to another: {e}",
+                kind.name()
+            )))
+        })?;
         let place = inner.placement(spec, &device);
         let need = place.need;
         let weights_key = inner.weights_key(spec);
@@ -996,6 +1017,20 @@ impl Drop for Engine {
             self.shutdown();
         }
     }
+}
+
+/// `ml@max-concurrent` `auto`: on a GPU the sessions of its live legs ([`legs_per_gpu`], two each) and two more for
+/// other callers, at least the default 4; 4 on a CPU.
+fn auto_concurrent(config: &EngineConfig, hooks: &EngineHooks) -> usize {
+    const DEFAULT: usize = 4;
+    let total = device::device(config.engine, config.device)
+        .ok()
+        .filter(|device| !device.is_cpu())
+        .and_then(|device| (hooks.device_memory)(&device))
+        .and_then(|memory| memory.total_bytes);
+    total.map_or(DEFAULT, |total| {
+        (hardware::legs_per_gpu(total).saturating_mul(2) + 2).max(DEFAULT)
+    })
 }
 
 /// How a need of `total` bytes (`need_now` with its weights already there) fits a GPU with `free` of `total_bytes`:

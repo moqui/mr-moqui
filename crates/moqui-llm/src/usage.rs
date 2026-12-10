@@ -271,7 +271,14 @@ fn write_call(
     row.set("featureId", text(&call.feature));
     row.set("modelId", Value::string(&call.model_id));
     row.set("endpointId", Value::string(&call.endpoint_id));
-    row.set("providerModel", Value::string(&call.provider_model));
+    // a family on the built-in engine is named by the variant it resolved to (plans/ML-Helper.md H-6)
+    let resolved = (call.protocol == "local")
+        .then(|| crate::local::resolved_name(&call.provider_model))
+        .flatten();
+    row.set(
+        "providerModel",
+        Value::string(resolved.as_deref().unwrap_or(&call.provider_model)),
+    );
     row.set("protocol", Value::string(&call.protocol));
     row.set("source", Value::string(call.source.as_str()));
     row.set("clientId", text(&call.client_id));

@@ -455,6 +455,12 @@ pub trait LocalEngine: Send + Sync {
     fn known_context(&self, _model: &ModelConf) -> Option<u64> {
         None
     }
+
+    /// The model `name` resolved to when a session of it last opened: a family's variant (plans/ML-Helper.md §2.2,
+    /// H-6); `None` for a model's own id or a name no session has opened.
+    fn resolved(&self, _name: &str) -> Option<String> {
+        None
+    }
 }
 
 static ENGINE: OnceLock<Box<dyn LocalEngine>> = OnceLock::new();
@@ -471,6 +477,12 @@ pub fn set_engine(engine: Box<dyn LocalEngine>) -> Result<(), Box<dyn LocalEngin
 /// The registered engine, if any.
 pub fn engine() -> Option<&'static dyn LocalEngine> {
     ENGINE.get().map(|engine| &**engine)
+}
+
+/// The real model a local model's name resolved to ([`LocalEngine::resolved`]): an `LlmCall` row names it in place of a
+/// family's name.
+pub fn resolved_name(name: &str) -> Option<String> {
+    engine()?.resolved(name)
 }
 
 /// The revision of `model`'s files on its engine ([`LocalEngine::revision`]); empty when there is no engine or it cannot

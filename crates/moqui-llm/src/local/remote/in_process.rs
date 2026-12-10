@@ -33,12 +33,24 @@ pub(crate) fn in_process_of(hooks: EngineHooks, revision: &str) -> Arc<dyn Spawn
     Arc::new(InProcess {
         hooks,
         revision: revision.to_string(),
+        gpus: Vec::new(),
+    })
+}
+
+/// Starts the helper's loop in this process with `hooks`, its hello naming `gpus` after the CPU (a test's claim: a
+/// session set to one opens it as this build can, a CPU build failing to).
+pub(crate) fn in_process_with(hooks: EngineHooks, gpus: Vec<moqui_ml_proto::message::DeviceInfo>) -> Arc<dyn Spawn> {
+    Arc::new(InProcess {
+        hooks,
+        revision: moqui_ml_helper::REVISION.to_string(),
+        gpus,
     })
 }
 
 struct InProcess {
     hooks: EngineHooks,
     revision: String,
+    gpus: Vec<moqui_ml_proto::message::DeviceInfo>,
 }
 
 struct Child {
@@ -65,13 +77,17 @@ impl Spawn for InProcess {
             revision: self.revision.clone(),
             confine: false,
             hooks: Some(self.hooks.clone()),
-            devices: Some(vec![moqui_ml_proto::message::DeviceInfo {
-                kind: moqui_ml_proto::types::DeviceKind::Cpu.into(),
-                name: "cpu".to_string(),
-                total_bytes: None,
-                free_bytes: None,
-                bf16: None,
-            }]),
+            devices: Some(
+                std::iter::once(moqui_ml_proto::message::DeviceInfo {
+                    kind: moqui_ml_proto::types::DeviceKind::Cpu.into(),
+                    name: "cpu".to_string(),
+                    total_bytes: None,
+                    free_bytes: None,
+                    bf16: None,
+                })
+                .chain(self.gpus.iter().cloned())
+                .collect(),
+            ),
         };
         std::thread::Builder::new()
             .name("ml-helper-in-process".to_string())
