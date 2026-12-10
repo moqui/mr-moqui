@@ -31,6 +31,7 @@ use crate::local::fake::FRAME_SAMPLES;
 const NONE: Call<'static> = Call {
     deadline: None,
     cancel: None,
+    opened: None,
 };
 
 fn target(protocol: ProtocolId, url: &str, name: &str, config: Option<Json>) -> Target {

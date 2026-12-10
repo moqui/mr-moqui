@@ -26,6 +26,7 @@ use crate::conf::{EndpointConf, LlmConf, ModelConf, ReasoningLevel};
 const NONE: Call<'static> = Call {
     deadline: None,
     cancel: None,
+    opened: None,
 };
 use crate::registry::Registry;
 
@@ -336,11 +337,16 @@ fn speech_on_a_local_target_decodes_the_audio_for_the_engine() {
     let text = crate::speech::transcribe_with(&target, &request(audio, "audio/wav")).unwrap();
     assert_eq!(text, "Fake transcript of 2.0 seconds of audio.");
     // audio that is not WAV or Ogg is refused as invalid
-    let error = crate::speech::transcribe_local(&target, &request(b"not audio", "audio/webm")).unwrap_err();
+    let error = crate::speech::transcribe_local(&target, &request(b"not audio", "audio/webm"), &Default::default())
+        .unwrap_err();
     assert_eq!(error.code(), "invalid");
     // a model that is not the fake has no engine here
-    let error = crate::speech::transcribe_local(&local_target("qwen3-asr-0.6b", None), &request(audio, "audio/wav"))
-        .unwrap_err();
+    let error = crate::speech::transcribe_local(
+        &local_target("qwen3-asr-0.6b", None),
+        &request(audio, "audio/wav"),
+        &Default::default(),
+    )
+    .unwrap_err();
     assert_eq!(error.code(), "notBuiltIn");
     assert_eq!(pcm16k(audio, 60).unwrap().len(), 32_000);
     // the caller's limit holds: two seconds of audio heard as one

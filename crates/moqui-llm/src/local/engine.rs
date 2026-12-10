@@ -48,11 +48,12 @@
 //! - **A family** (plans/ML-Helper.md §2.2, H-6): a model on the local endpoint may name a catalog family
 //!   (`qwen3-asr`) in place of a model's id. Each session resolves it from the helper's GPUs ([`family_order`]): with
 //!   a GPU, the variants meant for one (those for a GPU alone first) on it, each passed over when it does not fit the
-//!   GPU's memory and, when it does not open there (not fitting, the device failing, busy past the call's bound),
-//!   given up for the next; then the variants for a CPU on the CPU. A fallback is logged once per model. What it
-//!   resolved to last is kept ([`BuiltIn::resolution`]) for the Built-in page, `moqui models list` and the `LlmCall`
-//!   rows, which name the real model. A family's other uses (its status, mode, voices, chat) take that variant, or
-//!   before any the first for a CPU.
+//!   GPU's memory and, when it does not open there ([`fallback_of`]: not fitting, the device failing, its load out of
+//!   the GPU's memory), given up for the next; then the variants for a CPU on the CPU; a variant's row that names a
+//!   device decides its own ([`family_plan`]). A fallback is logged once per model; the last failure answers when none
+//!   opens. What it resolved to last is kept ([`BuiltIn::resolution`]) for the Built-in page and `moqui models list`;
+//!   each call tells its caller the variant it opened ([`super::Opened`]), which its `LlmCall` row names. A family's
+//!   other uses (its status, mode, voices, chat) take that variant, or before any the first for a CPU.
 //! - **System's Built-in page** ([`super::admin`]) asks the engine for a model's fit mark ([`BuiltIn::fit_of`]), starts
 //!   a download with progress ([`BuiltIn::start_download`], [`BuiltIn::fetch_state`]), loads and unloads a model
 //!   ([`BuiltIn::warm`], [`BuiltIn::unload`]) and forgets a cached spec when a row changes ([`BuiltIn::forget`]).
@@ -110,9 +111,10 @@ const HAND_WORKING_BYTES: u64 = 256 * 1024 * 1024;
 /// How long `calls/agent@local-legs` `auto` waits for the helper to say what GPU it has.
 const AUTO_WAIT: Duration = Duration::from_secs(10);
 
-/// `calls/agent@local-legs` `auto` on the running engine ([`BuiltIn::auto_legs`]); 1 with none.
-pub fn auto_legs() -> usize {
-    active().map_or(1, |engine| engine.auto_legs())
+/// `calls/agent@local-legs` `auto` on the running engine ([`BuiltIn::auto_legs`]), with the call agent's chat model
+/// when it is on the built-in engine (its local name); 1 with none.
+pub fn auto_legs(chat: Option<&str>) -> usize {
+    active().map_or(1, |engine| engine.auto_legs(chat))
 }
 
 /// How the engine reads the `LlmLocalModel` row of a model's name ([`super::rows`]); `None` when there is none.
@@ -410,9 +412,14 @@ pub struct BuiltIn {
     stopping: Arc<AtomicBool>,
     /// What each family resolved to when a session of it last opened.
     resolved: Mutex<HashMap<String, Resolved>>,
+    /// `auto` legs as last worked out, for the GPU (its name and memory) and the chat model they were for.
+    auto: Mutex<Option<(AutoKey, usize)>>,
     /// The variants whose fallback has been logged (once per model).
     fell_back: Mutex<HashSet<String>>,
 }
+
+/// What `auto` legs were worked out for: the GPU's name and memory, and the agent's chat model.
+type AutoKey = (String, Option<u64>, Option<String>);
 
 /// What a family resolved to when a session of it last opened (plans/ML-Helper.md §2.2, H-6).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -517,15 +524,18 @@ impl BuiltIn {
             fetches: Arc::new(Mutex::new(HashMap::new())),
             stopping,
             resolved: Mutex::new(HashMap::new()),
+            auto: Mutex::new(None),
             fell_back: Mutex::new(HashSet::new()),
         }
     }
 
     /// `calls/agent@local-legs` `auto` (plans/ML-Helper.md §2.2, H-6): on the helper's GPU, two legs per 16 GB of it
-    /// (`legs_per_gpu`), and no more than the GPU holds at the speech families' GPU variants (their weights once and each
-    /// leg's working memory, within 90% of it); 1 on a CPU helper, or when no helper says what it has within
-    /// [`AUTO_WAIT`] (it is started for it when none runs).
-    pub fn auto_legs(&self) -> usize {
+    /// (`legs_per_gpu`), and no more than the GPU holds at the speech families' GPU variants and the call agent's
+    /// `chat` model when it is on that GPU (their weights once and each leg's working memory, within 90% of it); 1 on a
+    /// CPU helper, or when no helper has said what it has within [`AUTO_WAIT`] (it is started for it when none has).
+    /// Kept for the GPU and the chat model it was worked out for: a leg's start after the first does not wait for the
+    /// helper or read the files again.
+    pub fn auto_legs(&self, chat: Option<&str>) -> usize {
         let Some(gpu) = self
             .engine
             .hello_within(AUTO_WAIT, None)
@@ -533,10 +543,24 @@ impl BuiltIn {
         else {
             return 1;
         };
+        let key = (gpu.kind.name(), gpu.total_bytes, chat.map(str::to_string));
+        if let Some((kept, legs)) = &*lock(&self.auto) {
+            if *kept == key {
+                return *legs;
+            }
+        }
+        let legs = self.legs_on(&gpu, chat);
+        *lock(&self.auto) = Some((key, legs));
+        legs
+    }
+
+    /// [`BuiltIn::auto_legs`] on the GPU `gpu`, worked out.
+    fn legs_on(&self, gpu: &moqui_ml_proto::message::DeviceInfo, chat: Option<&str>) -> usize {
         let Some(total) = gpu.total_bytes else {
             return 1;
         };
         let by_compute = moqui_ml_meta::hardware::legs_per_gpu(total);
+        let engine = self.engine.config().engine;
         let (mut weights, mut working) = (0u64, 0u64);
         for mode in [Mode::Stt, Mode::Tts] {
             let family = self
@@ -548,10 +572,21 @@ impl BuiltIn {
             let Some(family) = family else { continue };
             let members = self.catalog.family(family);
             if let Some((entry, _)) = family_order(&members, gpu.kind.known()).first() {
-                let need = super::remote::gpu_need_of(&self.store, entry, self.engine.config().engine, &gpu);
+                let need = super::remote::gpu_need_of(&self.store, entry, engine, gpu);
                 weights = weights.saturating_add(need.weights_bytes);
                 working = working.saturating_add(need.working_bytes);
             }
+        }
+        // the agent's chat model, when it loads on this GPU: its weights once, a conversation's cache per leg
+        let chat = chat.and_then(|name| self.spec_named(name)).filter(|spec| {
+            self.engine
+                .gpu(spec.device)
+                .is_some_and(|on| on.kind.known() == gpu.kind.known())
+        });
+        if let Some(spec) = chat {
+            let need = super::remote::gpu_need(engine, &spec, gpu);
+            weights = weights.saturating_add(need.weights_bytes);
+            working = working.saturating_add(need.working_bytes);
         }
         let by_memory = match working {
             0 => by_compute,
@@ -677,20 +712,26 @@ impl BuiltIn {
     /// The fit of model `name` now and where (plans/ML-Helper.md H-6): on the device it would load on, its need there
     /// and that memory's free and total bytes. A family's is its variant's ([`BuiltIn::variant_of`]).
     pub fn fit_report(&self, name: &str) -> Option<ml::FitReport> {
-        let spec = match self.named(name)? {
+        let spec = self.spec_named(name)?;
+        Some(self.engine.fit_report(&spec))
+    }
+
+    /// What a session of model `name` would run (a family's on the device it last resolved to), whether or not its
+    /// files are here.
+    fn spec_named(&self, name: &str) -> Option<ModelSpec> {
+        match self.named(name)? {
             Named::Catalog(entry, row) => {
                 let mut spec = self.catalog_spec(entry, row.as_ref()).ok()?;
                 if let Some(resolved) = self.resolution(name).filter(|resolved| resolved.model == entry.id) {
                     spec.device = Some(resolved.device);
                 }
-                spec
+                Some(spec)
             }
             Named::Hand(row) => {
                 let model = ModelConf::new(&row.id, "", &row.id);
-                self.hand_spec(&model, &row, None).ok()?
+                self.hand_spec(&model, &row, None).ok()
             }
-        };
-        Some(self.engine.fit_report(&spec))
+        }
     }
 
     /// Opens a session of model `name` and lets it go, so it is loaded for the next caller (System's Load).
@@ -1095,9 +1136,10 @@ impl BuiltIn {
     }
 
     /// A session of family `model.name` (plans/ML-Helper.md §2.2, H-6): its variants tried in [`family_order`] on the
-    /// GPU the helper says it has, each GPU variant passed over when it would not fit the GPU's memory or does not open
-    /// there (it does not fit, the device fails to open, busy past the call's bound), logged once per model; what it
-    /// resolved to is kept ([`BuiltIn::resolution`]). The last error answers when none opens.
+    /// GPU the helper says it has, each on its row's own device when it names one ([`family_plan`]), each GPU variant
+    /// passed over when it would not fit the GPU's memory or does not open there ([`fallback_of`]: it does not fit,
+    /// the device fails to open, its load runs out of the GPU's memory), logged once per model; what it resolved to is
+    /// kept ([`BuiltIn::resolution`]). The last failure answers when none opens.
     fn family_session(
         &self,
         model: &ModelConf,
@@ -1122,25 +1164,29 @@ impl BuiltIn {
             )
             .and_then(|_| self.engine.gpu(None));
         let gpu = gpu_info.as_ref().and_then(|info| info.kind.known());
-        let order = family_order(&members, gpu);
+        let plan = family_plan(&family_order(&members, gpu), |entry| {
+            self.row(&entry.id).and_then(|row| device_of(&row).ok().flatten())
+        });
+        let stopping = || self.stopping.load(Ordering::SeqCst);
         let mut fallback: Option<String> = None;
-        let mut gpu_failed = false;
+        // the GPUs that did not open, or were lost: the family's other variants are not tried there
+        let mut failed: Vec<DeviceKind> = Vec::new();
         let mut last: Option<LocalError> = None;
-        for (index, (entry, device)) in order.iter().enumerate() {
+        for (index, (entry, device)) in plan.iter().enumerate() {
             let on_gpu = *device != DeviceKind::Cpu;
-            if on_gpu && gpu_failed {
+            if failed.contains(device) {
                 continue;
             }
             let variant = ModelConf {
                 name: entry.id.clone(),
                 ..model.clone()
             };
-            let more = index + 1 < order.len();
+            let more = index + 1 < plan.len();
             let mut spec = match self.spec(&variant, mode) {
                 Ok(spec) => spec,
                 Err(error) => {
                     // not downloaded (a fetch started with ml@download auto) or not readable: the next variant
-                    last.get_or_insert(error);
+                    last = Some(error);
                     continue;
                 }
             };
@@ -1174,13 +1220,25 @@ impl BuiltIn {
                     deadline_on(&mut session, call);
                     return Ok(session);
                 }
-                Err(error) if on_gpu && more && falls_back(&error.kind) => {
-                    gpu_failed |= matches!(error.kind, ErrorKind::Config(_));
-                    let why = format!("{} on {}: {error}", entry.id, device.name());
-                    self.said_fallback(family, &entry.id, &why);
-                    fallback.get_or_insert(why);
+                Err(error) => {
+                    let next = if on_gpu && more {
+                        fallback_of(&error.kind)
+                    } else {
+                        Fallback::Answer
+                    };
+                    match next {
+                        Fallback::Answer => return Err(local_error(&error, call, stopping())),
+                        Fallback::Next | Fallback::DeviceOut => {
+                            if next == Fallback::DeviceOut {
+                                failed.push(*device);
+                            }
+                            let why = format!("{} on {}: {error}", entry.id, device.name());
+                            self.said_fallback(family, &entry.id, &why);
+                            fallback.get_or_insert(why);
+                            last = Some(local_error(&error, call, stopping()));
+                        }
+                    }
                 }
-                Err(error) => return Err(local_error(&error, call, self.stopping.load(Ordering::SeqCst))),
             }
         }
         Err(last.unwrap_or_else(|| {
@@ -1227,7 +1285,9 @@ impl BuiltIn {
             affinity,
         };
         let who = caller_key.map_or_else(caller, str::to_string);
-        self.engine.open_bounded(spec, &who, Json::Object(options), bounds)
+        let session = self.engine.open_bounded(spec, &who, Json::Object(options), bounds)?;
+        call.note_opened(&spec.id);
+        Ok(session)
     }
 
     /// The model's voices from its catalog entry (a family's variant's), when its script gives none.
@@ -1942,16 +2002,68 @@ pub fn own_script_path(store: &Store, dir: &Path, location: &str) -> Result<Path
     Ok(real)
 }
 
-/// The key of the engine's fair share: the user making the call, else `system`.
-/// Whether a GPU variant that did not open gives way to a family's next variant: it does not fit, its device does not
-/// open, or it waited past its bound.
-fn falls_back(kind: &ErrorKind) -> bool {
-    matches!(
-        kind,
-        ErrorKind::Admission(_) | ErrorKind::Config(_) | ErrorKind::Busy(_)
-    )
+/// What a family's session does when a GPU variant does not open ([`fallback_of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fallback {
+    /// Answers the call with the error.
+    Answer,
+    /// Tries the next variant.
+    Next,
+    /// Tries the next variant, none of the family's others on that GPU (it does not open, or was lost).
+    DeviceOut,
 }
 
+/// Whether a GPU variant that did not open gives way to a family's next variant: it does not fit (admission), its
+/// device does not open (and is not tried for the others), or its load ran out of the GPU's memory (the driver's
+/// out-of-memory: CUDA's `CUDA_ERROR_OUT_OF_MEMORY`, wgpu's `OutOfMemory`) or lost the device (wgpu's device lost, which
+/// rules the GPU out too). A busy engine answers busy: its session threads are the engine's whatever the device, so a
+/// CPU variant would wait in the same queue, and with the call's bound spent; a live call's leg is better told busy at
+/// once than made to wait twice past its turn.
+pub(crate) fn fallback_of(kind: &ErrorKind) -> Fallback {
+    let gpu_failure = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        let lost = ["device lost", "devicelost", "device_lost", "lost the device"];
+        let oom = ["out of memory", "out_of_memory", "outofmemory"];
+        if lost.iter().any(|said| text.contains(said)) {
+            Fallback::DeviceOut
+        } else if oom.iter().any(|said| text.contains(said)) {
+            Fallback::Next
+        } else {
+            Fallback::Answer
+        }
+    };
+    match kind {
+        ErrorKind::Admission(_) => Fallback::Next,
+        ErrorKind::Config(_) => Fallback::DeviceOut,
+        ErrorKind::Load(text) | ErrorKind::Panic(text) => gpu_failure(text),
+        _ => Fallback::Answer,
+    }
+}
+
+/// A family's tries ([`family_order`]) with each variant's own device (`row_device`, its `LlmLocalModel` row's when it
+/// names one other than `auto`): on the GPU, a variant whose row says `cpu` is not tried there and one set to a GPU is
+/// tried on that GPU; on the CPU, one set to a GPU is tried on it (a model set to a device does not move). Each variant
+/// is tried once on a device.
+pub fn family_plan<'a>(
+    order: &[(&'a CatalogEntry, DeviceKind)],
+    row_device: impl Fn(&CatalogEntry) -> Option<DeviceKind>,
+) -> Vec<(&'a CatalogEntry, DeviceKind)> {
+    let mut plan: Vec<(&CatalogEntry, DeviceKind)> = Vec::new();
+    for (entry, device) in order {
+        let own = row_device(entry).filter(|own| *own != DeviceKind::Auto);
+        let device = match (own, *device) {
+            (Some(DeviceKind::Cpu), DeviceKind::Cpu) | (None, _) => *device,
+            (Some(DeviceKind::Cpu), _) => continue,
+            (Some(own), _) => own,
+        };
+        if !plan.iter().any(|(e, d)| e.id == entry.id && *d == device) {
+            plan.push((entry, device));
+        }
+    }
+    plan
+}
+
+/// The key of the engine's fair share: the user making the call, else `system`.
 fn caller() -> String {
     moqui_core::user::current_user_id()
         .ok()

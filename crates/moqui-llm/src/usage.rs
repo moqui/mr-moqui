@@ -189,6 +189,8 @@ pub struct CallRecord {
     pub feature: Option<String>,
     pub model_id: String,
     pub endpoint_id: String,
+    /// The model's name at its provider; on the built-in engine, the model the call opened (a family's variant,
+    /// plans/ML-Helper.md H-6: [`CallRecord::opened`]).
     pub provider_model: String,
     pub protocol: String,
     pub source: CallSource,
@@ -227,6 +229,13 @@ impl CallRecord {
             start_millis: jiff::Timestamp::now().as_millisecond(),
             attempt: 1,
             ..Self::default()
+        }
+    }
+
+    /// The call opened `opened` (a family's variant on the built-in engine, [`crate::local::Opened`]): the row names it.
+    pub fn opened(&mut self, opened: &crate::local::Opened) {
+        if let Some(model) = opened.model() {
+            self.provider_model = model;
         }
     }
 }
@@ -271,14 +280,7 @@ fn write_call(
     row.set("featureId", text(&call.feature));
     row.set("modelId", Value::string(&call.model_id));
     row.set("endpointId", Value::string(&call.endpoint_id));
-    // a family on the built-in engine is named by the variant it resolved to (plans/ML-Helper.md H-6)
-    let resolved = (call.protocol == "local")
-        .then(|| crate::local::resolved_name(&call.provider_model))
-        .flatten();
-    row.set(
-        "providerModel",
-        Value::string(resolved.as_deref().unwrap_or(&call.provider_model)),
-    );
+    row.set("providerModel", Value::string(&call.provider_model));
     row.set("protocol", Value::string(&call.protocol));
     row.set("source", Value::string(call.source.as_str()));
     row.set("clientId", text(&call.client_id));

@@ -891,7 +891,36 @@ pub(super) fn download(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     }
 }
 
-/// The ids of the `LlmModel` rows on `endpoint` that name `id`.
+/// What a catalog model's removal leaves using it, said after "Removed the files of {id}": the bindings and aliases of
+/// the local models named `id` (which answer that it is not downloaded until it is fetched again), and of those named
+/// its `family` (which open another of its variants meanwhile, plans/ML-Helper.md H-6). Empty when nothing does.
+fn still_using(facade: &EntityFacade, id: &str, family: Option<&str>) -> Result<String, moqui_lib::error::Error> {
+    let Some(endpoint) = registry(facade).and_then(|registry| local_endpoint(&registry)) else {
+        return Ok(String::new());
+    };
+    let mut said = String::new();
+    let direct = references(facade, &model_rows_naming(facade, &endpoint, id)?)?;
+    if !direct.is_empty() {
+        said.push_str(&format!(
+            "; {} still {} it, answering that it is not downloaded until it is fetched again",
+            direct.join(", "),
+            if direct.len() == 1 { "uses" } else { "use" }
+        ));
+    }
+    if let Some(family) = family {
+        let through = references(facade, &model_rows_naming(facade, &endpoint, family)?)?;
+        if !through.is_empty() {
+            said.push_str(&format!(
+                "; {} {} its family {family}, which opens another of its variants meanwhile",
+                through.join(", "),
+                if through.len() == 1 { "uses" } else { "use" }
+            ));
+        }
+    }
+    Ok(said)
+}
+
+/// The ids of the `LlmModel` rows on `endpoint` that name `id` (a model's id, or a family's).
 fn model_rows_naming(facade: &EntityFacade, endpoint: &str, id: &str) -> Result<Vec<String>, moqui_lib::error::Error> {
     Ok(facade
         .find("moqui.llm.LlmModel")?
@@ -1001,6 +1030,8 @@ pub(super) fn remove(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 return Ok(BTreeMap::new());
             }
         }
+        let family = here.catalog.get(&id).and_then(|entry| entry.family.clone());
+        let still = still_using(facade, &id, family.as_deref())?;
         unload();
         if let Err(error) = here.store.remove(&id) {
             add_error(format!("The files of {id} were not removed: {error}"));
@@ -1009,7 +1040,7 @@ pub(super) fn remove(parameters: &Parameters, facade: &EntityFacade) -> Out {
         speeds(facade)?;
         return Ok(out([(
             "removedText",
-            Value::string(format!("Removed the files of {id}")),
+            Value::string(format!("Removed the files of {id}{still}")),
         )]));
     }
     let Some(row) = all.iter().find(|row| row.id == id && row.is_hand()).cloned() else {

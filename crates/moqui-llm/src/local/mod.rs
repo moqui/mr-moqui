@@ -78,17 +78,52 @@ pub const MAX_AUDIO_SECONDS: u32 = 30 * 60;
 /// The longest recording decoded when the caller names no limit: `voicemail@max-seconds`' own upper bound.
 pub const DEFAULT_AUDIO_SECONDS: u32 = 600;
 
-/// The bounds of one engine call: when it must end, and a token the caller cancels it by.
+/// The bounds of one engine call: when it must end, and a token the caller cancels it by; and where the engine says
+/// what model it opened ([`Opened`]), for the call's `LlmCall` row.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Call<'a> {
     pub deadline: Option<Instant>,
     pub cancel: Option<&'a CancelToken>,
+    pub opened: Option<&'a Opened>,
+}
+
+/// The model an engine call opened its session of: a family's variant (plans/ML-Helper.md H-6), told back so that the
+/// call's `LlmCall` row names the model that answered it, not the family.
+#[derive(Debug, Default)]
+pub struct Opened(Mutex<Option<String>>);
+
+impl Opened {
+    /// The model the call opened, the last when it opened more than one; `None` before one opened.
+    pub fn model(&self) -> Option<String> {
+        lock(&self.0).clone()
+    }
 }
 
 impl<'a> Call<'a> {
     /// A call that ends by `deadline` (when there is one) or when `cancel` is set.
     pub fn new(deadline: Option<Instant>, cancel: Option<&'a CancelToken>) -> Self {
-        Self { deadline, cancel }
+        Self {
+            deadline,
+            cancel,
+            opened: None,
+        }
+    }
+
+    /// The same call, the model it opens told to `opened`.
+    #[must_use]
+    pub fn noting(self, opened: &'a Opened) -> Self {
+        Self {
+            opened: Some(opened),
+            ..self
+        }
+    }
+
+    /// Tells the caller the call opened a session of `model` (the built-in engine's).
+    #[cfg(feature = "ml")]
+    pub(crate) fn note_opened(&self, model: &str) {
+        if let Some(opened) = self.opened {
+            *lock(&opened.0) = Some(model.to_string());
+        }
     }
 
     /// A call that ends `timeout` from now.
@@ -477,12 +512,6 @@ pub fn set_engine(engine: Box<dyn LocalEngine>) -> Result<(), Box<dyn LocalEngin
 /// The registered engine, if any.
 pub fn engine() -> Option<&'static dyn LocalEngine> {
     ENGINE.get().map(|engine| &**engine)
-}
-
-/// The real model a local model's name resolved to ([`LocalEngine::resolved`]): an `LlmCall` row names it in place of a
-/// family's name.
-pub fn resolved_name(name: &str) -> Option<String> {
-    engine()?.resolved(name)
 }
 
 /// The revision of `model`'s files on its engine ([`LocalEngine::revision`]); empty when there is no engine or it cannot

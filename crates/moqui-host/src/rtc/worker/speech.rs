@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::llm_hooks::{SpeechError, SpeechRequest};
 use moqui_lib::error::Error;
-use moqui_llm::local::{Call, LocalError, Permit, Segment, TranscribeOptions, TranscribeStream, Transcript};
+use moqui_llm::local::{Call, LocalError, Opened, Permit, Segment, TranscribeOptions, TranscribeStream, Transcript};
 use moqui_llm::registry::Target;
 use moqui_llm::speak::Speech;
 use moqui_llm::speech::SpeechUse;
@@ -209,6 +209,7 @@ impl Voices for Bound {
             return Err(SpeechError::new("notConfigured", "this session does not hear"));
         };
         let opened = Instant::now();
+        let model = Opened::default();
         let stream: Result<(Box<dyn TranscribeStream>, Option<Permit>), SpeechError> =
             if moqui_llm::local::is_local(target) {
                 (|| {
@@ -218,7 +219,8 @@ impl Voices for Bound {
                         language: language.map(str::to_string),
                         timestamps: false,
                     };
-                    Ok((engine.open_transcribe(&target.model, &options, call)?, Some(permit)))
+                    let call = call.noting(&model);
+                    Ok((engine.open_transcribe(&target.model, &options, &call)?, Some(permit)))
                 })()
                 .map_err(|error: LocalError| speech_error(&error))
             } else {
@@ -236,13 +238,13 @@ impl Voices for Bound {
                 stream,
                 permit,
                 meter: self.meter.clone(),
-                target: target.clone(),
+                target: as_opened(target, &model),
                 samples: 0,
                 opened,
             })),
             Err(error) => {
                 self.record(
-                    target,
+                    &as_opened(target, &model),
                     SpeechUse::Heard { audio_ms: 0, chars: 0 },
                     opened.elapsed(),
                     Err(&error),
@@ -259,13 +261,19 @@ impl Voices for Bound {
         call: &Call<'_>,
     ) -> Result<u64, SpeechError> {
         let started = Instant::now();
-        let spoken = moqui_llm::speak::speak_with(&self.speak, speech, on_frame, call);
+        let model = Opened::default();
+        let spoken = moqui_llm::speak::speak_with(&self.speak, speech, on_frame, &call.noting(&model));
         let samples = spoken.as_ref().map_or(0, |samples| *samples);
         let used = SpeechUse::Spoken {
             chars: speech.text.chars().count(),
             audio_ms: samples * 1000 / u64::from(OUT_RATE),
         };
-        self.record(&self.speak, used, started.elapsed(), spoken.as_ref().map(|_| ()));
+        self.record(
+            &as_opened(&self.speak, &model),
+            used,
+            started.elapsed(),
+            spoken.as_ref().map(|_| ()),
+        );
         spoken
     }
 
@@ -277,6 +285,16 @@ impl Voices for Bound {
     fn check_quota(&self) -> Result<(), SpeechError> {
         self.meter.as_ref().map_or(Ok(()), |meter| meter.check())
     }
+}
+
+/// `target` as a call's `LlmCall` row names it: with the model the call opened on the built-in engine (a family's
+/// variant, plans/ML-Helper.md H-6), else as bound.
+fn as_opened(target: &Target, opened: &Opened) -> Target {
+    let mut target = target.clone();
+    if let Some(model) = opened.model() {
+        target.model.name = model;
+    }
+    target
 }
 
 /// A turn's stream, counted: its audio, kept as an `LlmCall` at its end (or at a push that fails), with the engine's

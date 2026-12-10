@@ -557,17 +557,22 @@ started for it when none runs, within the call's bound) and admission:
 
 1. With a GPU the engine runs on (`ml@device` `auto`, or the GPU it names; none with `cpu`), the variants meant for a
    GPU, those for a GPU alone (`devices: ["gpu"]`) first, each on that GPU: one whose need there passes the GPU's
-   memory is passed over, and one that does not open there (admission refuses it, the device does not open, or it
-   waited past the call's bound) gives way to the next. A device that does not open skips the family's other GPU
-   variants.
+   memory is passed over, and one that does not open there gives way to the next: admission refuses it, the device
+   does not open, or its load runs out of the GPU's memory (the driver's out-of-memory, CUDA's or wgpu's) or loses the
+   device. A device that does not open, or is lost, skips the family's other variants there. A busy engine answers
+   busy rather than falling back: its session threads are the engine's whatever the device, so the CPU variant would
+   wait in the same queue with the call's bound already spent, and a live call's leg is better told at once.
 2. Then the variants meant for a CPU, on the CPU (every variant, when none is).
 
-A variant not downloaded is passed over (with `ml@download` `auto` its fetch starts); a family none of whose variants
-opens answers the last error. A fallback is logged once per model. What the family resolved to when a session last
-opened (the variant, its device, and why it fell back) is kept: the Built-in page shows it beside the variant, the
-`LlmCall` rows name the variant as `providerModel`, and a family's status, mode, voices and chat take that variant
-(before any session, the first for a CPU). `moqui models list` says what a family would open here with nothing loaded.
-A family's settings are its variants' own rows.
+A variant's own row decides its device when it names one (other than `auto`): set to `cpu`, it is not tried on the
+GPU; set to a GPU, it is tried on that GPU and not moved to the CPU. A variant not downloaded is passed over (with
+`ml@download` `auto` its fetch starts); a family none of whose variants opens answers the last failure. A fallback is
+logged once per model. What the family resolved to when a session last opened (the variant, its device, and why it fell
+back) is kept: the Built-in page shows it beside the variant, and a family's status, mode, voices and chat take that
+variant (before any session, the first for a CPU). Each call's `LlmCall` row names the variant that call opened as
+`providerModel` (transcriptions, speech, embeddings, classifications, the gateway's and a call agent's; a chat names
+its binding's model). `moqui models list` says what a family would open here with nothing loaded. A family's settings
+are its variants' own rows. Removing a variant's files says which bindings still use it or its family.
 
 The framework's families: `qwen3-asr` (`qwen3-asr-0.6b`) and `qwen3-tts` (`qwen3-tts-0.6b-customvoice`), each `cpu`
 and `gpu` until H-7 adds the 1.7B variants for a GPU (`devices: ["gpu"]`), which a GPU will then prefer.
@@ -614,8 +619,10 @@ sentence by sentence; an endpoint model works too (a turn is sent whole at its e
 hearing thread and a speaking thread; no model call runs on a media thread or the service pool, and the session's end
 cancels them at their next step. A turn's stream holds one of the engine's places (`moqui_llm::local::permit`) for the
 turn, as one long call; a node runs at most `calls/agent@local-legs` legs (1 by default; `auto`: on the helper's GPU
-two per 16 GB of it, and no more than its memory holds at the speech families' GPU variants, their weights once and
-each leg's working memory within 90% of it; 1 on a CPU helper or before a helper says what it has within 10 s). Each sentence and turn is
+two per 16 GB of it, and no more than its memory holds at the speech families' GPU variants and Assist's chat model
+when it is a built-in model on that GPU, their weights once and each leg's working memory within 90% of it; 1 on a CPU
+helper or before a helper says what it has within 10 s; worked out once for a GPU and chat model, so a later leg's start
+does not wait). Each sentence and turn is
 an `LlmCall` counted against the leg's principal (the agent user, else the call's host), whose quota is checked at the
 start and before each say and turn. A say waits between sentences while more than 10 s of its audio has not played.
 The worker's turns use the level gate of captions (`rtc/voice.rs`), and its mouth shapes come from the audio's energy.
