@@ -1746,8 +1746,10 @@ fn collect_form(
 /// A field row of short parts (a `field-row-big`'s title, label widgets, untitled inputs: Marble's phone row, `Phone: +
 /// [1] - [702] - [234-5678] x [ ]`) on one line where they fit, each field with a label as wide as its own title, and
 /// wrapped under the first part after the label column where they do not; a text or label widget stays with the part
-/// after it. The row's title (a leading text ending in `:`) goes in the form's label column, as a field's label does.
-/// None for a row of titled inputs only (laid out as cells), one with a button or a part taller than a line, or with
+/// after it. The row's title (a leading text ending in `:`) goes in the form's label column, as a field's label does; so
+/// does the title of a row that is one field's widgets (an input and a label widget beside it, Gallery's Task: `Pick . . :
+/// [4] of 4 · scan or type`), its parts then untitled, rather than each widget labelled with it. None for a row of
+/// titled inputs only (laid out as cells), one with a button or a part taller than a line, or with
 /// labels above.
 fn flow_row(nodes: &[Node], ctx: &Ctx<'_>, width: u16, label_width: usize) -> Option<Vec<FormLine>> {
     if ctx.mode != LabelMode::Beside {
@@ -1781,6 +1783,18 @@ fn flow_row(nodes: &[Node], ctx: &Ctx<'_>, width: u16, label_width: usize) -> Op
             rest = tail;
         }
     }
+    // one field's widgets: its title once, in the label column (not for a required field, whose label marks it)
+    let one_field = match shown.as_slice() {
+        [Node::Field { name, title, .. }, ..] if label.is_none() && label_width > 0 && !title.is_empty() => shown
+            .iter()
+            .all(|node| matches!(node, Node::Field { name: n, title: t, required: false, .. } if n == name && t == title))
+            .then(|| title.clone()),
+        _ => None,
+    };
+    let untitled = one_field.is_some();
+    if untitled {
+        label = one_field;
+    }
     // (columns, part, whether it goes with the part after it)
     let mut parts: Vec<(usize, Part, bool)> = Vec::new();
     for node in rest {
@@ -1791,6 +1805,8 @@ fn flow_row(nodes: &[Node], ctx: &Ctx<'_>, width: u16, label_width: usize) -> Op
             Node::Field {
                 id, title, w, required, ..
             } if !matches!(w, Widget::Submit { .. } | Widget::Reset { .. }) => {
+                // a part of one field's widgets is untitled: the field's title is the row's label
+                let title: &str = if untitled { "" } else { title };
                 let own = if title.is_empty() {
                     0
                 } else {
