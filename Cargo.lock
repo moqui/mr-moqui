@@ -7812,6 +7812,7 @@ dependencies = [
  "moqui-client",
  "moqui-core",
  "moqui-db",
+ "moqui-kube",
  "moqui-lib",
  "rusqlite",
  "rust_decimal",
@@ -8013,6 +8014,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "ed25519-dalek",
  "flate2",
  "getrandom 0.4.3",
  "gix",
@@ -8025,6 +8027,7 @@ dependencies = [
  "moqui-core",
  "moqui-dav",
  "moqui-db",
+ "moqui-kube",
  "moqui-lib",
  "moqui-report",
  "moqui-vault-server",
@@ -8155,6 +8158,18 @@ dependencies = [
  "subtle",
  "tracing",
  "zeroize",
+]
+
+[[package]]
+name = "moqui-kube"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "jiff",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
