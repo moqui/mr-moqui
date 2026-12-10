@@ -50,6 +50,10 @@ archive once. It makes the release binary (`target/release/moqui`, the Maximal
 [package](docs/Build-Test.md#packages): every feature, embedded Postgres and the dev tools), which `./moq` then uses
 to load data and run. To deploy to a server, a container or a cluster, see [Run and Deploy](docs/Run-Deploy.md).
 
+Run `./moq load` and `./moq run` as a regular user, not root: the embedded Postgres will not start as root. Video and
+audio previews need FFmpeg's build tools ([The GPL helper](docs/Build-Test.md#the-gpl-helper)); without them the
+build warns and leaves media out.
+
 Use `./moq clean` to prune obsolete build artifacts or `./moq clean-dev` to reset a stopped development instance (it prunes them too).
 `./moq clean-all --dry-run` previews the combined instance and build cleanup. `./moq clean-desktop` and
 `./moq clean-mobile` remove one app's build output and keep the server's build.
