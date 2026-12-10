@@ -340,6 +340,11 @@ items) and say how apps plug into the framework in §1.5. The framework items th
   split out; an `entity-create` of an existing primary key inside a tx-commit rule did not fail on the in-memory test
   driver (noticed while testing HL-025): the driver (`moqui-entity` `testing.rs`) knows no primary keys, so a
   duplicate insert is kept; giving it the entities' keys needs a whole run of the unit tests to fix what it exposes.
+- **ffmpeg-sys-next 9.1.2 in mr-gpl-helper:** its 9.1.1 links QTKit in every static macOS build, and the SDK's QTKit
+  has no arm64 slice, so building the helper's media subcommand on Apple silicon warns
+  "ld: ignoring file ... QTKit.tbd: missing required architecture arm64" (harmless: nothing uses QTKit). Fixed upstream
+  on 2026-12-10 (zmwangx/rust-ffmpeg-sys PR #141, QTKit on x86_64 only), not yet released: take 9.1.2 when it is
+  (`cargo update -p ffmpeg-sys-next` in `helpers/mr-gpl-helper`) and see the warning gone.
 - **Process-wide global state:** the notify bus and its origin id, the transaction deadline slots and lock tracking, the QZ signer, and `LAST_BOOTED`. One factory runs per process outside tests; `LAST_BOOTED` and the single deadline timer are process-level by design, and the notify bus and lock tracking have no factory handle at their call sites. From the [Code-Quality-Review](archive/Code-Quality-Review.md#not-done-or-left-as-noted).
 
 ## Java functionality review
