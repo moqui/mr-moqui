@@ -1265,6 +1265,27 @@ check "accept-all runs the opt-in host tests" 0 'cargo test -p moqui-host --test
 check "accept-all runs gate3_browser" 0 'cargo test -p moqui-host --test gate3_browser$' -- dry "$M" accept-all
 check "accept-all writes a dated junit directory" 0 '--junit .*/junit/[0-9]{8}-[0-9]{6}$' -- dry "$M" accept-all --junit junit
 check "accept-all takes no component" 1 'unknown argument' -- "$M" accept-all app-x
+# the release tasks (scripts/moq/release.sh): crates/moqui-release does the work, release-test runs the suites with their
+# output kept for its report
+check "help release-audit names its report" 0 'release-audit-<version>.md' -- "$M" help release-audit
+check "release-audit needs a version without a workspace" 1 'give --version' -- dry "$M" release-audit
+check "release-audit runs the audit with the apps, writing here" 0 \
+    'cargo run -q -p moqui-release -- audit --root .* --version 9.9.9 --moq .*/moq --out .*/release-audit-9.9.9.md --app crates/moqui-client-tauri=x86_64-unknown-linux-gnu --app crates/moqui-mobile=aarch64-linux-android .*--app crates/moqui-desktop=x86_64-unknown-linux-gnu$' -- \
+    dry "$M" release-audit --version 9.9.9
+check "release-test refuses an unknown step" 1 'no step docs to skip' -- dry "$M" release-test --version 9.9.9 --skip docs
+check "release-test writes its report from the results directory" 0 \
+    'moqui-release -- test-report --root .* --dir .*/target/release-test/9.9.9-[0-9]{8}-[0-9]{6} --version 9.9.9 --out .*/release-test-9.9.9.md$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+check "release-test archives into its results directory" 0 'moq archive .*/target/release-test/9.9.9-[0-9-]+/mr-moqui-9.9.9.zip$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+check "release-test lists a skipped step" 0 'skipped acceptance suite \(--skip acceptance\)' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+check "release-test keeps each suite's JUnit" 0 'demo --junit .*/target/release-test/9.9.9-[0-9-]+/junit/moqui-test-demo$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,acceptance,clients,android,build,source
+check "release-version needs a version" 1 'needs the version' -- dry "$M" release-version
+check "release-version passes its arguments" 0 'moqui-release -- version --root .* 1.0.0 mr-x --check$' -- \
+    dry "$M" release-version 1.0.0 mr-x --check
+check "release-tag pushes only when asked" 0 'moqui-release -- tag --root .* --push$' -- dry "$M" release-tag --push
 rm -rf "$R/runtime/components/addon/app-x" "$R/runtime/components/addon/app-y" "$R/runtime/components/base/fw-x"
 check "test still resolves to test" 0 'moqui test$' -- dry "$M" test
 check "chromium-download unknown option" 1 'unknown option --full' -- "$M" chromium-download --full

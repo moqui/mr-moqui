@@ -128,21 +128,25 @@ mod built_in {
     /// The hardware with the hello of the helper `ml@helper` chooses (started and asked); the detection alone, said
     /// on standard error, when none answers.
     fn hardware(settings: &MlSettings) -> Hardware {
-        let chosen = remote::choose(&settings.helper, settings.engine_choice());
-        let hello = match chosen.hello {
-            Some(hello) => Some(hello),
-            None => match remote::probe(&chosen.program) {
-                Ok(hello) => Some(hello),
-                Err(why) => {
-                    eprintln!(
-                        "the engine's helper {} did not answer ({why}): this machine's hardware alone is shown",
-                        chosen.program
-                    );
-                    None
-                }
-            },
-        };
-        remote::hardware_of(hello.as_ref())
+        let chosen = chosen_with_hello(settings, "this machine's hardware alone is shown");
+        remote::hardware_of(chosen.hello.as_ref())
+    }
+
+    /// The helper `ml@helper` chooses with its hello: `choose` probes only a GPU helper, so the CPU helper it falls back
+    /// to (Metal's on a Mac) is started and asked here; `None` when it does not answer, said on standard error with
+    /// `instead`.
+    fn chosen_with_hello(settings: &MlSettings, instead: &str) -> remote::Chosen {
+        let mut chosen = remote::choose(&settings.helper, settings.engine_choice());
+        if chosen.hello.is_none() {
+            match remote::probe(&chosen.program) {
+                Ok(hello) => chosen.hello = Some(hello),
+                Err(why) => eprintln!(
+                    "the engine's helper {} did not answer ({why}): {instead}",
+                    chosen.program
+                ),
+            }
+        }
+        chosen
     }
 
     fn entry<'a>(models: &'a Models, id: &str) -> Result<&'a CatalogEntry, Error> {
@@ -202,8 +206,8 @@ mod built_in {
     }
 
     /// The catalog's families (plans/archive/ML-Helper.md §2.2, H-6), each variant with its devices, and what a binding
-    /// of the family would open here with nothing loaded: on the GPU the helper `ml@helper` chooses reports (a GPU
-    /// helper probed), else on the CPU.
+    /// of the family would open here with nothing loaded: on the GPU the helper `ml@helper` chooses reports (started
+    /// and asked, the CPU helper too: on a Mac it computes on Metal), else on the CPU.
     fn families(models: &Models) -> String {
         let mut names: Vec<&str> = models
             .catalog
@@ -215,7 +219,7 @@ mod built_in {
         if names.is_empty() {
             return String::new();
         }
-        let chosen = remote::choose(&models.settings.helper, models.settings.engine_choice());
+        let chosen = chosen_with_hello(&models.settings, "each family is shown on the CPU");
         let gpu = chosen.hello.as_ref().and_then(|hello| {
             let kind = match models.settings.device {
                 DeviceKind::Cpu => return None,

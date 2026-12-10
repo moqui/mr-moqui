@@ -371,3 +371,23 @@ fn a_field_row_of_labels_and_untitled_inputs_is_one_line() {
     );
     assert!(narrow.contains("parts field:F.nl@11 field:F.cn@13\n"), "{narrow}");
 }
+
+/// A row that is one field's widgets (an input and a label widget beside it, Gallery's Task: `Pick . . : [4] of 4 · scan
+/// or type`) takes the field's title once, in the form's label column, its parts untitled, rather than each widget
+/// labelled with the title on its own.
+#[test]
+fn one_fields_widgets_are_one_line_under_its_title() {
+    let pick = screen(
+        r#"{"t":"form","id":"F","name":"F","c":[
+            {"t":"field","id":"F.loc","name":"locationId","title":"Location","w":{"kind":"display","text":"A-03-12"}},
+            {"t":"row","id":"F.l0","c":[
+            {"t":"field","id":"F.scan","name":"scanInput","title":"Pick","w":{"kind":"textLine","value":"4","size":10}},
+            {"t":"field","id":"F.scanl","name":"scanInput","title":"Pick","w":{"kind":"label","text":"of 4 · scan or type"}}]}]}"#,
+    );
+    let laid = outline(&pick, 120);
+    assert!(laid.contains("parts label:Pick@0 field:F.scan@"), "{laid}");
+    assert!(
+        !laid.contains("beside label=4"),
+        "neither widget labelled with the title on its own: {laid}"
+    );
+}

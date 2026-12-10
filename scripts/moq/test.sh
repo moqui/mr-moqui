@@ -128,18 +128,65 @@ task_autodoc() {
 # The suites of test-framework, test-apps and test-all: each runs whatever the last did, then a summary lists them
 # and the task exits 1 when any failed. SUITE_RESULTS and SUITE_FAILED are the run's. Those tasks and accept build the
 # vault's browser module first (ensure_vault_wasm), once for the moq runs they start.
+# With SUITE_LOG_DIR set (release-test), each step's output is also written to logs/NN-<step>.log there, and a line
+# per step to suites.tsv: name, passed/FAILED/skipped, exit, seconds, and the log (a skipped step's reason), which
+# crates/moqui-release/src/test_report.rs reads.
 suite() {
-    local name=$1 status
+    local name=$1 status start log=''
     shift
     heading "== $name"
-    run_cmd "$@"
-    status=$?
+    start=$SECONDS
+    if [ -n "${SUITE_LOG_DIR:-}" ] && ! dry_run; then
+        SUITE_STEP=$((${SUITE_STEP:-0} + 1))
+        log="$SUITE_LOG_DIR/logs/$(printf '%02d' "$SUITE_STEP")-$(suite_slug "$name").log"
+        mkdir -p "$SUITE_LOG_DIR/logs"
+        run_cmd "$@" 2>&1 | tee "$log"
+        status=${PIPESTATUS[0]}
+    else
+        run_cmd "$@"
+        status=$?
+    fi
     if [ $status -eq 0 ]; then
         SUITE_RESULTS+=("passed  $name")
+        suite_record "$name" passed 0 $((SECONDS - start)) "$log"
     else
         SUITE_RESULTS+=("FAILED  $name (exit $status)")
         SUITE_FAILED=1
+        suite_record "$name" FAILED "$status" $((SECONDS - start)) "$log"
     fi
+}
+
+# suite_skip <name> <reason>: a step not run (a tool it needs is missing, or it was skipped), in the summary and
+# suites.tsv; it does not fail the run.
+suite_skip() {
+    heading "== $1"
+    info "not run: $2"
+    SUITE_RESULTS+=("skipped $1 ($2)")
+    suite_record "$1" skipped - 0 "$2"
+}
+
+# suite_record <name> <status> <exit> <seconds> <log or reason>: a line of SUITE_LOG_DIR/suites.tsv, when it is set.
+suite_record() {
+    [ -n "${SUITE_LOG_DIR:-}" ] && ! dry_run || return 0
+    mkdir -p "$SUITE_LOG_DIR"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5//$'\t'/ }" >>"$SUITE_LOG_DIR/suites.tsv"
+}
+
+# suite_slug <name>: a step's directory name: lowercase, each run of other characters one dash (slug in
+# crates/moqui-release/src/test_report.rs makes the same).
+suite_slug() {
+    printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '-' | sed 's/^-//; s/-$//'
+}
+
+# suite_report_args <step name> [client]: with SUITE_LOG_DIR set, the step's --junit directory, and for test-client its
+# --out too (where the security proofs write proofs.json), into SUITE_REPORT_ARGS; empty otherwise.
+suite_report_args() {
+    SUITE_REPORT_ARGS=()
+    [ -n "${SUITE_LOG_DIR:-}" ] || return 0
+    local slug
+    slug=$(suite_slug "$1")
+    SUITE_REPORT_ARGS=(--junit "$SUITE_LOG_DIR/junit/$slug")
+    [ "${2:-}" != client ] || SUITE_REPORT_ARGS+=(--out "$SUITE_LOG_DIR/out/$slug")
 }
 
 # suite_summary <title>: the list of the suites run, and the exit status.
@@ -200,7 +247,7 @@ parse_suite_opts() {
 # components/base and components/dev.
 framework_suites() {
     export MOQUI_SHARED_RUNTIME=off
-    local name
+    local name step
     local -a server client proofs
     server=()
     client=()
@@ -218,28 +265,43 @@ framework_suites() {
     suite "cargo test --workspace" cargo test --workspace
     suite "scripts/moq-test.sh" bash scripts/moq-test.sh
     if [ ${#server[@]} -gt 0 ]; then
-        suite "moqui test (framework)" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" -- "${server[@]}" --workers "$TEST_WORKERS"
+        step="moqui test (framework)"
+        suite_report_args "$step"
+        suite "$step" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" -- "${server[@]}" --workers "$TEST_WORKERS" \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     fi
     # SSH off as on a demo server: the demo component turns it off, and the dev conf sets only its host
-    suite "moqui test demo" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" --nobuild -D demo_disabled=false demo
+    step="moqui test demo"
+    suite_report_args "$step"
+    suite "$step" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" --nobuild -D demo_disabled=false demo \
+        ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     # the binary is built by now. Offline specs open no server; --serve runs the suites that declare one.
-    suite "moqui test-client webroot --offline" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- webroot --offline
-    suite "moqui test-client runtime/$DEV_SET/dev-aide --offline" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" \
-        --nobuild -- "runtime/$DEV_SET/dev-aide" --offline
+    step="moqui test-client webroot --offline"
+    suite_report_args "$step" client
+    suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- webroot --offline \
+        ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
+    step="moqui test-client runtime/$DEV_SET/dev-aide --offline"
+    suite_report_args "$step" client
+    suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- "runtime/$DEV_SET/dev-aide" --offline \
+        ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     if [ ${#client[@]} -gt 0 ]; then
-        suite "moqui test-client --serve (framework)" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve \
-            "${client[@]}"
+        step="moqui test-client --serve (framework)"
+        suite_report_args "$step" client
+        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve "${client[@]}" \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     fi
     if [ ${#proofs[@]} -gt 0 ]; then
-        suite "moqui test-client --serve --proofs (framework)" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- \
-            --serve --proofs "${proofs[@]}"
+        step="moqui test-client --serve --proofs (framework)"
+        suite_report_args "$step" client
+        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve --proofs "${proofs[@]}" \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     fi
 }
 
 # The applications' suites: the specs, client specs and security proofs of the components under
 # runtime/components/addon. No cargo; the binary is built only when it is missing.
 apps_suites() {
-    local name
+    local name step
     local -a server client proofs
     server=()
     client=()
@@ -258,15 +320,22 @@ apps_suites() {
         return 0
     fi
     if [ ${#server[@]} -gt 0 ]; then
-        suite "moqui test (apps)" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" --nobuild -- "${server[@]}" --workers "$TEST_WORKERS"
+        step="moqui test (apps)"
+        suite_report_args "$step"
+        suite "$step" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" --nobuild -- "${server[@]}" --workers "$TEST_WORKERS" \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     fi
     if [ ${#client[@]} -gt 0 ]; then
-        suite "moqui test-client --serve (apps)" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve \
-            "${client[@]}"
+        step="moqui test-client --serve (apps)"
+        suite_report_args "$step" client
+        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve "${client[@]}" \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     fi
     if [ ${#proofs[@]} -gt 0 ]; then
-        suite "moqui test-client --serve --proofs (apps)" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- \
-            --serve --proofs "${proofs[@]}"
+        step="moqui test-client --serve --proofs (apps)"
+        suite_report_args "$step" client
+        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve --proofs "${proofs[@]}" \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     fi
 }
 
@@ -384,7 +453,7 @@ refuse_stale_acceptance() {
 
 # The acceptance suites of the components of ACCEPT_NAMES (all when empty).
 accept_suites() {
-    local name
+    local name step
     local -a server client offline spec junit demo
     refuse_stale_acceptance
     server=()
@@ -416,16 +485,26 @@ accept_suites() {
         info "No acceptance specs${ACCEPT_SPECS:+ named $ACCEPT_SPECS} in ${ACCEPT_NAMES[*]:-any component}."
         return 0
     fi
+    # with SUITE_LOG_DIR and no --junit, each step's own directories (suite_report_args)
     if [ ${#server[@]} -gt 0 ]; then
-        suite "moqui test --acceptance" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" "${demo[@]}" -- "${server[@]}" --acceptance \
+        step="moqui test --acceptance"
+        suite_report_args "$step"
+        [ -n "$ACCEPT_JUNIT" ] || junit=(${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"})
+        suite "$step" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" "${demo[@]}" -- "${server[@]}" --acceptance \
             "${spec[@]}" "${junit[@]}"
     fi
     if [ ${#client[@]} -gt 0 ]; then
-        suite "moqui test-client --serve --acceptance" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve \
+        step="moqui test-client --serve --acceptance"
+        suite_report_args "$step" client
+        [ -n "$ACCEPT_JUNIT" ] || junit=(${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"})
+        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve \
             --acceptance "${client[@]}" "${spec[@]}" "${junit[@]}"
     fi
     if [ ${#offline[@]} -gt 0 ]; then
-        suite "moqui test-client --offline --acceptance" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --offline \
+        step="moqui test-client --offline --acceptance"
+        suite_report_args "$step" client
+        [ -n "$ACCEPT_JUNIT" ] || junit=(${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"})
+        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --offline \
             --acceptance "${offline[@]}" "${spec[@]}" "${junit[@]}"
     fi
 }
@@ -445,6 +524,12 @@ task_accept_all() {
     ensure_js
     ensure_vault_wasm
     accept_suites
+    accept_cargo_suites
+    suite_summary accept-all
+}
+
+# The Rust acceptance tests of accept-all (and release-test): the opt-in and ignored tests.
+accept_cargo_suites() {
     need_cargo
     suite "opt-in host tests" cargo test -p moqui-host --test gate3 --test client_browser --test tui_screens
     suite "gate3_browser" cargo test -p moqui-host --test gate3_browser
@@ -464,7 +549,6 @@ task_accept_all() {
     if [ -n "${MOQUI_TEST_MYSQL:-}" ]; then
         suite "mysql driver network bounds" cargo test -p moqui-drivers --features mysql --lib -- --ignored mysql::
     fi
-    suite_summary accept-all
 }
 
 # macOS allows 32 SysV shared memory segments (kern.sysv.shmmni). Each Postgres takes one 56-byte interlock segment
@@ -596,6 +680,11 @@ repository's Cargo.lock changes, then commit the app locks. The desktop app's lo
 EOF
 }
 
+# The app crates outside the workspace and the targets each builds for: directory|target, one a word. deny-apps and
+# release-audit check each.
+DENY_APP_TARGETS='crates/moqui-client-tauri|x86_64-unknown-linux-gnu crates/moqui-mobile|aarch64-linux-android
+crates/moqui-desktop|aarch64-apple-darwin crates/moqui-desktop|x86_64-unknown-linux-gnu'
+
 # The apps' dependencies checked against the RustSec advisory database (cargo deny), for the targets they build for:
 # their crates are outside the workspace, whose deny.toml covers it for one Linux target (SEC-CLI-104).
 task_deny_apps() {
@@ -603,8 +692,7 @@ task_deny_apps() {
     need_cargo
     command -v cargo-deny >/dev/null 2>&1 || dry_run || die "no cargo-deny: cargo install --locked cargo-deny"
     local line dir target failed=
-    for line in "crates/moqui-client-tauri|x86_64-unknown-linux-gnu" "crates/moqui-mobile|aarch64-linux-android" \
-        "crates/moqui-desktop|aarch64-apple-darwin" "crates/moqui-desktop|x86_64-unknown-linux-gnu"; do
+    for line in $DENY_APP_TARGETS; do
         dir=${line%%|*}
         target=${line#*|}
         seed_app_lock "$dir"
@@ -631,7 +719,7 @@ EOF
 # The tests of the client crates, the clients' MASVS proofs among them (docs/security/proofs/clients/README.md).
 task_test_clients() {
     ensure_js
-    local arg line name dir known
+    local arg line known
     local -a cargo_args
     CLIENT_NAMES=()
     cargo_args=()
@@ -658,7 +746,16 @@ task_test_clients() {
         esac
         shift
     done
-    local -a crates
+    client_suites ${cargo_args[@]+"${cargo_args[@]}"}
+    suite_summary test-clients
+}
+
+# The suites of test-clients for the crates of CLIENT_NAMES (all when empty), with cargo test's arguments; release-test
+# runs them too.
+client_suites() {
+    local line name dir
+    local -a crates cargo_args
+    cargo_args=("$@")
     crates=()
     while IFS= read -r line; do
         client_crate_named "${line%%|*}" "${line#*|}" && crates+=("$line")
@@ -698,7 +795,6 @@ task_test_clients() {
                 --features speech ${cargo_args[@]+"${cargo_args[@]}"}
         fi
     done
-    suite_summary test-clients
 }
 
 

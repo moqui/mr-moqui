@@ -1088,8 +1088,26 @@ crate: the tree is not rustfmt-clean, and the change gets lost among unrelated r
 
 ### Before a release
 
-On a clean tree, every repository at the release's commits (`./moq git-status`; `./moq component-get` for the
-components `addons.xml` names), in this order:
+Two commands make the record a release is judged on, each a Markdown report written to the current directory to send
+with the release proposal ([Releasing](#releasing)); a customized build runs them the same way, with `--version` for
+its own version:
+
+- `./moq release-audit` writes `release-audit-<version>.md`, in seconds: the dependency advisories (cargo deny for the
+  workspace and the apps' targets, `./moq audit-js`); each repository's state; each commit author of each repository
+  against both lists of its `AUTHORS.md` ([Contributions, At a release](dev/Contributions.md#at-a-release)); the
+  versions (the framework, the app crates, each `component.xml` and its `depends-on`, `addons.xml`); the licenses
+  (each repository's, cargo deny's licenses, bans and sources, and every crate of the locks and library of the
+  components' `MANIFEST.json` by the Contribution Policy: permissive or weak copyleft, never GPL or AGPL); and each
+  repository's `ReleaseNotes.md` section for its version. Needs cargo-deny.
+- `./moq release-test` runs steps 1 to 4 and 6 below, with the source archive and its offline check, and writes
+  `release-test-<version>.md`: the security proofs first (the ASVS proofs of `test/proofs`, the clients' MASVS tests),
+  then each step's result, time and counts, each failure with its message and log, the budget lines, the steps not run
+  and why, and the archives' SHA-256. Each step's log, JUnit and test-client output stay under
+  `target/release-test/<version>-<time>/`. It runs the acceptance suite, so it takes hours; `--skip` leaves steps out.
+
+Each fails (exit 1) on a failed check and writes its report either way. The steps, on a clean tree, every repository
+at the release's commits (`./moq git-status`; `./moq component-get` for the components `addons.xml` names), in this
+order:
 
 1. The lints of the whole tree: `cargo lint`, `cargo lint-min`, `scripts/check-packages.sh`.
 2. The whole regression suite: `./moq test-all` (`./moq test-framework`, then `./moq test-apps`).
@@ -1106,6 +1124,25 @@ components `addons.xml` names), in this order:
 7. For an upgrade, the target runtime's conf: boot it once (a conf with a retired `default-property` or a `${}` in an
    attribute refuses to start, naming each), and check its names with `moqui conf env`
    ([Run-Deploy, Settings and the environment](Run-Deploy.md#settings-and-the-environment)).
+
+### Releasing
+
+The Governance proposal's [Release Process](https://moqui.org/docs/moqui/Proposal+for+Moqui+Governance) (its
+Addendum 2), with the commands for each step:
+
+1. **The proposal.** A Board member proposes the release to the Board with `release-audit-<version>.md` and
+   `release-test-<version>.md`: the audit shows the Contribution Policy was followed (every commit author signed, no
+   strong copyleft) and the version numbers, and each repository's Moderators write its `ReleaseNotes.md` section
+   (`## Release <version>`), every incompatible change with its migration notes first.
+2. **The versions**, once it is approved: `./moq release-version <version>` (`--check` first) sets the framework's, the
+   app crates', each component's, their `depends-on` and `addons.xml`'s; `./moq release-version <version> <component>`
+   a component released on its own. Commit them in each repository just before tagging.
+3. **The tags**: `./moq git fetch`, then `./moq release-tag --push` tags `v<version>` in each repository at that version,
+   with its release notes section as the message, and for a major or minor release makes `release<major>.<minor>`
+   there. It refuses unless the version checks pass and each of those repositories is clean, on its default branch
+   and even with its upstream.
+4. **The builds**: a `v*` tag starts CI's `release` pipeline (`ci.xml`): the source archive, the release build and
+   archive, and the offline source check. The announcements follow.
 
 ## Rust tests and lints
 

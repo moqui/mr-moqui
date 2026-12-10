@@ -64,6 +64,9 @@ members = [
     "crates/moqui-tui",
     # The client of a remote server for the desktop app's client mode (plans/archive/Mobile-Desktop.md, MD3); no Tauri.
     "crates/moqui-client",
+    # Release tools, run by ./moq release-audit, release-test, release-version and release-tag (docs/Build-Test.md,
+    # Releasing); not linked into moqui.
+    "crates/moqui-release",
     # The framework's dev components, linked by crates/moqui under devtools; see crates/moqui/src/main.rs.
     "runtime/components/dev/dev-aide",
     "runtime/components/dev/example",
@@ -98,6 +101,9 @@ unexpected_cfgs = { level = "deny", priority = -1 }
 # (target/moqui-app, its own workspace) builds the same way as this one.
 
 [workspace.dependencies]
+# The apps' client, for moqui-host's tests and its own (its dev-dependency on itself turns on mesh and speech); the apps
+# outside the workspace name it by path.
+moqui-client = { path = "crates/moqui-client" }
 moqui-lib = { path = "crates/moqui-lib" }
 moqui-db = { path = "crates/moqui-db" }
 # The entity facade, the transaction manager and DbDriver, below moqui-core (plans/archive/Crate-Split.md).
@@ -206,6 +212,9 @@ datamatrix = { version = "0.3.3", default-features = false }
 # Dates, times and zones everywhere. 1.0: gix, russh-sftp, revue and huskarl are on it too, so the graph has one jiff.
 jiff = "1"
 regex = "1"
+# The release tools (crates/moqui-release): JUnit reports and component.xml, and version numbers. Already in the graph.
+quick-xml = "0.42"
+semver = "1"
 # serde is already in the crate's default set. Named so it stays if defaults change.
 rust_decimal = { version = "1", features = ["serde"] }
 indexmap = "2"
@@ -333,8 +342,9 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # hyper-rustls client with the OS trust store, as reqwest verifies with; ring stays off. Its rcgen feature stays off: the
 # certificate's key and request are made with the rcgen above.
 instant-acme = { version = "0.8", default-features = false, features = ["aws-lc-rs", "hyper-rustls"] }
-# No std feature on 0.6. Defaults are alloc, getrandom, and password-hash.
-argon2 = { version = "0.6", features = ["password-hash"] }
+# No std feature on 0.6. Defaults are alloc, getrandom, and password-hash. None here: each member names its features,
+# since a member cannot turn off one the workspace entry turns on (moqui-vault's wasm build leaves out getrandom).
+argon2 = { version = "0.6", default-features = false }
 csv = "1"
 # html only. The default set also links getopts for the crate's CLI.
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
@@ -427,8 +437,9 @@ gix-pack = { version = "0.78", default-features = false, features = ["generate",
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 
 # --- moqui-host ---
-# rt-multi-thread is for axum. The database clients are blocking and use no runtime (crates/moqui-host/src/db).
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util"] }
+# rt-multi-thread is for axum. The database clients are blocking and use no runtime (crates/moqui-host/src/db). No
+# features here: each member names its own (moqui-lib's abortable HTTP open takes only rt, net and time).
+tokio = { version = "1" }
 # Defaults are tls-native-tls and theseus. No feature downloads or bundles the archive: crates/moqui-host/build.rs
 # stages it and db/embedded.rs unpacks it, so the crate's build script links no TLS stack.
 postgresql_embedded = { version = "0.22", default-features = false, features = ["blocking"] }
@@ -482,8 +493,9 @@ russh-sftp = "4"
 http = "1"
 bytes = "1"
 form_urlencoded = "1"
-# Apple's client secret JWT (ES256). The same p256 huskarl-crypto-native and russh link.
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "pem", "std"] }
+# Apple's client secret JWT (ES256). The same p256 huskarl-crypto-native and russh link. No features here: each member
+# names its own (moqui-vault's wasm build leaves out std and pem).
+p256 = { version = "0.14", default-features = false }
 # OIDC and OAuth 2 client. Default feature is the native JWS verifier.
 # Loopback, metrics, and the experimental key-binding feature stay off. Upstream main ahead of its next release, for
 # jiff 1 (huskarl-rs/huskarl#398); back to crates.io at that release (docs/Build-Test.md, Forks).

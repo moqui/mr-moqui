@@ -70,21 +70,43 @@ Use `./moq clean` to prune obsolete build artifacts or `./moq clean-dev` to rese
   [Component-Deploy](docs/tools/Component-Deploy.md)).
 - **Communication.** Mail (SMTP, IMAP, POP), chat, and voice and video calls in the Comms app, with SIP trunks,
   voicemail, SMS and XMPP ([Comms](docs/tools/Comms.md), [docs/interfaces](docs/README.md#interfaces-system-interfaces)).
+  Chat has end-to-end encrypted devices ([Chat-Keys](docs/interfaces/Chat-Keys.md)), call recording, and bridges to
+  RCS, GroupMe, iMessage, a phone's SIM texts and mesh radios, several not yet tried against the live service
+  ([Chat-Bridges](docs/interfaces/Chat-Bridges.md)).
+- **Documents and drawing.** Wiki pages and whiteboards (Excalidraw) that people edit together live, CalcGrid
+  spreadsheets whose data sheets read from the database, and forms kept in the database with dated fields
+  ([Whiteboards](docs/tools/Comms.md#whiteboards), [Db-Forms](docs/ui/Db-Forms.md),
+  [CalcGrid](plans/archive/IronCalc-DB.md)).
+- **Maps.** A Maps app with saved views and map providers, a local map beside any address, and optional Overture data
+  for places, buildings and address matching ([Maps](docs/tools/Maps.md)).
 - **Files and sync.** CalDAV, CardDAV, WebDAV and SFTP for phones and desktop apps ([Sync](docs/interfaces/Sync.md)).
 - **Git hosting and CI.** Repositories over HTTPS and SSH with merge requests, and pipelines on Docker or Podman
   runners ([Git-Hosting](docs/interfaces/Git-Hosting.md), [Pipelines](docs/interfaces/Pipelines.md)).
 - **Agents and models.** The Assist drawer, whose writes wait for the user's approval, an MCP server and client, an
   A2A server and client, and an OpenAI-compatible gateway ([Assist](docs/ai/Assist.md), [MCP](docs/ai/MCP.md),
-  [A2A](docs/ai/A2A.md), [Gateway](docs/ai/Gateway.md)).
+  [A2A](docs/ai/A2A.md), [Gateway](docs/ai/Gateway.md)); coding agents on conversations
+  ([Agent-Code](docs/ai/Agent-Code.md)); and a built-in engine that runs local models on the CPU or a GPU for speech to
+  text, text to speech, embeddings and reranking, behind Ctrl+F by meaning and the `ec.ml` script API
+  ([Built-In-Models](docs/ai/Built-In-Models.md), [Semantic-Find](docs/ui/Semantic-Find.md),
+  [JS-ML](docs/dev/JS-ML.md)).
 - **Clients.** A desktop app and an Android app that work with a server, offline too
   ([Desktop-Client](docs/ui/Desktop-Client.md), [Mobile-Client](docs/ui/Mobile-Client.md)).
 - **Deployment.** One server, a container, a cluster that coordinates through the shared database, and an edge node
-  in front of a server with no public port ([Run and Deploy](docs/Run-Deploy.md#choose-a-topology)).
+  in front of a server with no public port ([Run and Deploy](docs/Run-Deploy.md#choose-a-topology)); certificates by
+  ACME; and managed instances, a server that provisions and runs MR Moqui, Postgres, MySQL and OpenSearch on Docker and
+  Podman hosts, with deploys and monitoring ([Managed instances](docs/Run-Deploy.md#managed-instances)).
+- **Security.** The framework against OWASP ASVS 5.0 at levels 1 and 2, requirement by requirement, with proofs a
+  certifier runs against a deployment, and the apps against MASVS ([proofs](docs/security/proofs/README.md)); a map
+  of the attack surface ([Attack-Surface](docs/security/Attack-Surface.md)); secrets sealed at rest, and vaults for
+  secrets under keys the server does not hold ([Vaults](docs/security/Vaults.md)).
 - **Developer tools.** Dev AIDE, an IDE in the browser at `/qapps/dev`
-  ([README](runtime/components/dev/dev-aide/README.md)); type declarations, `check`, `lint` and a language server
+  ([README](runtime/components/dev/dev-aide/README.md)), with HEMP for analysis and design
+  ([the HEMP book](runtime/components/dev/dev-aide/book/README.md)) and a terminal in the browser
+  ([Terminal](docs/ui/Terminal.md)); type declarations, `check`, `lint` and a language server
   ([JS-Types-Tooling](docs/dev/JS-Types-Tooling.md)); server and browser specs and load scripts in JavaScript
   ([JS-Testkit](docs/dev/JS-Testkit.md), [JS-Test-Client](docs/dev/JS-Test-Client.md),
-  [Load-Runner](docs/tools/Load-Runner.md)).
+  [Load-Runner](docs/tools/Load-Runner.md)); Markdown docs of the artifacts ([Autodoc](docs/dev/Autodoc.md)); and the
+  release audit and release test ([Before a release](docs/Build-Test.md#before-a-release)).
 - **Native components.** A component can add Rust beside its XML: services, tools, resource schemes and template
   renderers in a `Cargo.toml` and `src/` next to its `component.xml`, which `./moq build` links into the binary
   ([Native-Components](docs/dev/Native-Components.md); `runtime/components/dev/example` has one of each, and the

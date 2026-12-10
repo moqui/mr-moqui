@@ -87,6 +87,31 @@ pub fn grant_next_desktop_capture(within: std::time::Duration) {
   }
 }
 
+// MR Moqui patch: the origin of the request the application's handler is deciding, on the thread deciding it.
+std::thread_local! {
+  static DECIDING_ORIGIN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// MR Moqui patch: the origin CEF gave for the permission request the application's handler is deciding now, called
+/// from that handler (`None` outside one, or when CEF gave none).
+///
+/// The handler runs on the UI thread, from CEF's message pump outside any winit callback; there a blocking getter of
+/// the webview (`Webview::url`) queues its message for the loop that the same thread would have to run, and the app
+/// freezes. This is the request's own origin, so the handler needs no getter.
+pub fn requesting_origin() -> Option<String> {
+  DECIDING_ORIGIN.with(|origin| origin.borrow().clone())
+}
+
+/// MR Moqui patch: `decide` with `origin` (as [`origin_text`] gives it; empty is none) held for [`requesting_origin`]
+/// while the application's handler runs.
+fn deciding<R>(origin: String, decide: impl FnOnce() -> R) -> R {
+  let origin = Some(origin).filter(|origin| !origin.is_empty());
+  let held = DECIDING_ORIGIN.with(|slot| slot.replace(origin));
+  let answer = decide();
+  DECIDING_ORIGIN.with(|slot| slot.replace(held));
+  answer
+}
+
 /// MR Moqui patch: whether a grant of [`grant_next_desktop_capture`] waits, taken.
 fn take_desktop_grant() -> bool {
   let Ok(mut until) = DESKTOP_GRANT_UNTIL.lock() else {
@@ -242,7 +267,10 @@ wrap_permission_handler! {
         return 1;
       }
 
-      match self.decide(requested_permissions, media_permission_kind) {
+      // MR Moqui patch: the request's origin held for the application's handler (requesting_origin)
+      match deciding(origin_text(requesting_origin), || {
+        self.decide(requested_permissions, media_permission_kind)
+      }) {
         // Answer for the application, whatever the runtime style: neither Chrome's
         // prompt nor Alloy's blanket grant may override an explicit answer.
         AppDecision::Denied => {
@@ -340,7 +368,10 @@ wrap_permission_handler! {
         return 1;
       }
 
-      match self.decide(requested_permissions, permission_kind) {
+      // MR Moqui patch: the request's origin held for the application's handler (requesting_origin)
+      match deciding(origin_text(_requesting_origin), || {
+        self.decide(requested_permissions, permission_kind)
+      }) {
         // Answer for the application, whatever the runtime style, and without
         // showing Chrome's prompt: the application already decided.
         AppDecision::Denied => {
@@ -568,5 +599,23 @@ fn allow_content_settings(
       *setting,
       ContentSettingValues::ALLOW,
     );
+  }
+}
+
+// MR Moqui patch: the origin held for the application's handler
+#[cfg(test)]
+mod requesting_origin_tests {
+  use super::{deciding, requesting_origin};
+
+  #[test]
+  fn the_origin_is_held_while_the_handler_decides_and_only_then() {
+    assert_eq!(requesting_origin(), None);
+    let seen = deciding("https://localhost:8443".to_string(), || {
+      // a request decided inside another (a nested pump) restores the outer one's origin after it
+      let inner = deciding(String::new(), requesting_origin);
+      (inner, requesting_origin())
+    });
+    assert_eq!(seen, (None, Some("https://localhost:8443".to_string())));
+    assert_eq!(requesting_origin(), None, "cleared once the handler answered");
   }
 }
