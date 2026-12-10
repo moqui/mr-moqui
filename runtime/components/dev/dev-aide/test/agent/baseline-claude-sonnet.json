@@ -1,0 +1,51 @@
+{
+  "cacheHit": 0.915,
+  "invented": 0,
+  "passAt1": 0.727,
+  "profile": "claude-sonnet",
+  "runs": 3,
+  "tasks": {
+    "dev/a-reader-may-not-try-proposed-text": {
+      "passAt1": 1.0,
+      "tokens": 51812
+    },
+    "dev/add-a-data-statement-s-field-to-the-model-with-its-link-and-tag": {
+      "passAt1": 0.667,
+      "tokens": 249432
+    },
+    "dev/add-a-field-through-the-site-and-show-it": {
+      "passAt1": 1.0,
+      "tokens": 210700
+    },
+    "dev/add-a-list-column": {
+      "passAt1": 1.0,
+      "tokens": 90440
+    },
+    "dev/analyse-a-story-against-the-existing-system": {
+      "passAt1": 0.333,
+      "tokens": 318801
+    },
+    "dev/draft-a-screen-outline-from-gap-activities": {
+      "passAt1": 1.0,
+      "tokens": 112646
+    },
+    "dev/find-where-a-service-is-used": {
+      "passAt1": 1.0,
+      "tokens": 24067
+    },
+    "dev/fix-a-reported-bug-in-a-service": {
+      "passAt1": 0.0,
+      "tokens": 80121
+    },
+    "dev/try-a-service-as-a-proposal-defines-it": {
+      "passAt1": 1.0,
+      "tokens": 50049
+    },
+    "dev/write-a-spec-from-a-try": {
+      "passAt1": 1.0,
+      "tokens": 56563
+    }
+  },
+  "tokens": 135864,
+  "wrongCalls": 0.116
+}

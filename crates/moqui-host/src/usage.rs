@@ -549,6 +549,11 @@ Agent evaluation (docs/Build-Test.md, Agent evaluation):
   --min-pass F                    The pass@1 a live run needs, 0.75 by default; a replay needs
                                   every task to pass.
   --write-baseline                Write test/agent/baseline-<profile>.json from this run.
+  --reasoning level               Every agent at this reasoning level (none, low, medium, high, max)
+                                  over its own; the profile is <model>-<level> in reports.
+  --compare dir                   Compare the summaries of agent evaluation runs (each a
+                                  runtime/log/agent-eval/<run> directory; give it once for each):
+                                  each task's pass@1, tokens and cost by profile, by role. Runs nothing.
 
 Skill retrieval (plans/archive/LLM-A2A-Assist.md 7.5):
   moqui test tools --skills

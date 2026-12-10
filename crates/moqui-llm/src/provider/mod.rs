@@ -1193,7 +1193,7 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
                 length_retried = true;
                 let more = request
                     .max_output(target)
-                    .unwrap_or(4096)
+                    .unwrap_or(crate::tokens::DEFAULT_MAX_OUTPUT)
                     .saturating_mul(2)
                     .min(131_072);
                 request.to_mut().max_output = Some(more);
@@ -1638,7 +1638,7 @@ fn admit_attempt(
     };
     let chars = crate::tokens::RequestChars::sent(request, target).total();
     let input = crate::tokens::Estimator::for_model(&target.model).tokens_of_chars(chars);
-    let output = u64::from(request.max_output(target).unwrap_or(4096));
+    let output = u64::from(request.max_output(target).unwrap_or(crate::tokens::DEFAULT_MAX_OUTPUT));
     let most = Usage {
         input,
         output,

@@ -206,7 +206,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "maxFormValues": super::state::MAX_FORM_VALUES,
             "maxValueChars": super::state::MAX_VALUE_CHARS,
             "approvalTtlMinutes": conf.limits.approval_ttl_minutes,
-            "maxSteps": conf.limits.max_steps,
+            // the user's Turns allowed, else the conf's (an agent may set its own)
+            "maxSteps": crate::turns::user_turns(&caller.user_id, &conf.limits).unwrap_or(conf.limits.max_steps),
             "maxRunSeconds": conf.limits.max_run_seconds,
             "maxAttachmentBytes": conf.assist.max_attachment_bytes,
             "maxAttachments": conf.assist.max_attachments,
@@ -873,7 +874,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "queued": queued,
         },
         "canvas": super::canvas::conversation_canvas(caller, &conversation_id),
-        "context": context_meter(caller, &run_ids),
+        "context": context_meter(caller, &run_ids, text_of(&row, "agentId").as_deref()),
         "memory": memory_gate(caller, &conversation_id),
         "follow": {
             "clientId": follow_client,
@@ -884,9 +885,11 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
 }
 
 /// The context meter (plan 4.11): the tokens of the conversation's last model call (its prompt and its reply) against
-/// the window of its model: `{usedTokens, windowTokens, budgetTokens, percent, compactAt, modelId, estimated}`, or null
-/// before any call. A read that fails is logged and gives null.
-fn context_meter(caller: &Caller, run_ids: &[Value]) -> Json {
+/// the window of its model: `{usedTokens, windowTokens, budgetTokens, percent, compactAt, modelId, estimated,
+/// agentWindowTokens, short}`, or null before any call. `agentWindowTokens` is the window the conversation's agent needs
+/// (its `minContextWindow`), assumed when the model gives none; `short` is true when the model's own window is less. A
+/// read that fails is logged and gives null.
+fn context_meter(caller: &Caller, run_ids: &[Value], agent_id: Option<&str>) -> Json {
     if run_ids.is_empty() {
         return Json::Null;
     }
@@ -926,7 +929,14 @@ fn context_meter(caller: &Caller, run_ids: &[Value]) -> Json {
         .and_then(|id| registry.models.get(id))
         .map(|model| model.conf.clone());
     let model = model.unwrap_or_else(|| crate::conf::ModelConf::new("", "", ""));
-    let window = crate::tokens::Window::for_model(&model, None, false);
+    let agent_window = agent_id
+        .and_then(|id| {
+            quietly(|| crate::run::AgentDef::load(&caller.facade, id))
+                .ok()
+                .flatten()
+        })
+        .and_then(|agent| agent.min_context_window);
+    let window = crate::tokens::Window::for_agent(&model, None, false, agent_window);
     let percent = (used * 100).checked_div(window.budget).unwrap_or(0).min(999);
     json!({
         "usedTokens": used,
@@ -936,6 +946,8 @@ fn context_meter(caller: &Caller, run_ids: &[Value]) -> Json {
         "compactAt": window.high,
         "modelId": model_id,
         "estimated": text_of(call, "usageEstimated").as_deref() == Some("Y"),
+        "agentWindowTokens": agent_window,
+        "short": agent_window.is_some_and(|needed| window.context < needed),
     })
 }
 

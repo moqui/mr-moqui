@@ -2667,7 +2667,7 @@
               ]))
             }
         } },
-        "m-assist-settings": { hash: "fa7360ca", make: function (Vue) {
+        "m-assist-settings": { hash: "63b6b2d8", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -2679,6 +2679,7 @@
               const _component_q_tabs = _resolveComponent("q-tabs")
               const _component_q_spinner_dots = _resolveComponent("q-spinner-dots")
               const _component_q_input = _resolveComponent("q-input")
+              const _component_q_select = _resolveComponent("q-select")
               const _component_q_toggle = _resolveComponent("q-toggle")
               const _component_q_icon = _resolveComponent("q-icon")
               const _component_q_item_section = _resolveComponent("q-item-section")
@@ -2824,8 +2825,31 @@
                                         _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.labels.settingsNameNote), 1)
                                       ]))
                                     : _createCommentVNode("", true),
+                                  (_ctx.turnsInfo)
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 1,
+                                        class: "q-mb-md",
+                                        style: {"max-width":"360px"}
+                                      }, [
+                                        _createVNode(_component_q_select, {
+                                          dense: "",
+                                          outlined: "",
+                                          "emit-value": "",
+                                          "map-options": "",
+                                          "model-value": _ctx.turnsInfo.value || 0,
+                                          options: _ctx.turnsOptions,
+                                          disable: _ctx.busy,
+                                          label: _ctx.labels.settingsTurns,
+                                          id: "m-assist-settings-turns",
+                                          "onUpdate:modelValue": _ctx.setTurns,
+                                          error: !!_ctx.st.turnsError,
+                                          "error-message": _ctx.st.turnsError
+                                        }, null, 8, ["model-value", "options", "disable", "label", "onUpdate:modelValue", "error", "error-message"]),
+                                        _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.labels.settingsTurnsNote), 1)
+                                      ]))
+                                    : _createCommentVNode("", true),
                                   (_ctx.memoryOn)
-                                    ? (_openBlock(), _createElementBlock("div", { key: 1 }, [
+                                    ? (_openBlock(), _createElementBlock("div", { key: 2 }, [
                                         _createVNode(_component_q_toggle, {
                                           "model-value": _ctx.memory.preference,
                                           label: _ctx.labels.remember,
@@ -2836,7 +2860,7 @@
                                     : _createCommentVNode("", true),
                                   _createElementVNode("div", { class: "text-caption m-muted q-ml-xl q-mb-sm" }, _toDisplayString(_ctx.labels.memoryNote), 1),
                                   (_ctx.canvasOn)
-                                    ? (_openBlock(), _createElementBlock("div", { key: 2 }, [
+                                    ? (_openBlock(), _createElementBlock("div", { key: 3 }, [
                                         _createVNode(_component_q_toggle, {
                                           "model-value": _ctx.canvasExternal,
                                           label: _ctx.labels.settingsCanvasExternal,
@@ -2847,7 +2871,7 @@
                                     : _createCommentVNode("", true),
                                   (_ctx.surfaces)
                                     ? (_openBlock(), _createElementBlock("div", {
-                                        key: 3,
+                                        key: 4,
                                         class: "text-caption q-mt-md",
                                         id: "m-assist-settings-surfaces"
                                       }, _toDisplayString(_ctx.labels.settingsAppliesTo) + ": " + _toDisplayString(_ctx.surfaces), 1))

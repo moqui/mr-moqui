@@ -59,6 +59,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="maxTokens" type="number-integer"/>
         <field name="maxCost" type="currency-amount"/>
         <field name="maxRunSeconds" type="number-integer"/>
+        <field name="minContextWindow" type="number-integer"><description>The context window, in tokens, its work needs:
+            assumed for a model that gives none, and a model with less is flagged</description></field>
         <field name="localOnly" type="text-indicator"><description>Use only endpoints marked local</description></field>
         <field name="requireSkill" type="text-medium"/>
         <field name="canvasDialects" type="text-medium"/>

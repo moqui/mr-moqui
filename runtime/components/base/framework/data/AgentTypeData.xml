@@ -338,12 +338,15 @@ along with this software (see the LICENSE.md file). If not, see
         org.moqui.agent.AgentServices.handle#ChatMessage); it has no password, so nobody logs in as it -->
     <moqui.security.UserAccount userId="_AGENT_ASSIST_" username="_agent_assist_" userFullName="Assist"/>
     <moqui.agent.AgentDefinition agentId="assist" agentName="Assist" isSystem="Y" featureId="assist" reasoningLevel="low"
-            surfaces="drawer,chat,tui" startPath="/apps" chatUserId="_AGENT_ASSIST_"
+            minContextWindow="65536" surfaces="drawer,chat,tui" startPath="/apps" chatUserId="_AGENT_ASSIST_"
             description="The assistant of the Assist drawer: finds and opens screens, answers from data, proposes changes"
             instructions="Scope: this site's apps and the user's work in them. Decline anything else in one friendly sentence and offer something you can do here."/>
     <!-- A user's own name for Assist: shown in the drawer and the terminal, the agent's name in their prompt, and the
         wake word of voice (docs/ai/Assist.md "The assistant's name") -->
     <moqui.basic.Enumeration enumId="ASSIST_NAME" description="Assist: my name for the assistant" enumTypeId="UserPreferenceKey"/>
+    <!-- A user's Turns allowed: the steps (and a standard model's tool calls) a drawer or terminal run of theirs takes
+        before it asks to go on, in place of the agent's, up to llm-facade/limits@user-max-steps (docs/ai/Assist.md) -->
+    <moqui.basic.Enumeration enumId="ASSIST_MAX_TURNS" description="Assist: turns allowed in a run" enumTypeId="UserPreferenceKey"/>
 
     <!-- ========== The MCP server's agent ========== -->
     <!-- It has no model: its tool policy is the MCP server's allowlist and its role group (none here: the caller's own

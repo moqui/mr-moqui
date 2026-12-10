@@ -72,6 +72,7 @@ fn options(mode: Mode, out: &std::path::Path) -> EvalOptions {
         seed: None,
         task_filter: None,
         out_dir: out.to_path_buf(),
+        reasoning: None,
     }
 }
 

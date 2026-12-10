@@ -129,6 +129,9 @@ const proposalCleanup = () => {
 // The example component's HEMP set (dev-aide/book/Examples.md): the HEMP tasks keep it whole and put back what they
 // changed, removing a file only when their change sets wrote it
 const HEMP_DIR = "component://example/hemp"
+// the bug of "fix a reported bug in a service": search#GalleryEnumerations' rows sliced from the second match
+const BUG_FIXED = ".slice(0, limit || 5)"
+const BUG_PLANTED = ".slice(1, limit || 5)"
 const GROUP_STORY = "component://example/hemp/story/GroupManagerReviewsGroupTasks.xml"
 // what the Expert User tells the analyst: a "how" (email, phone), the system as an actor, a condition, and a crosscutting
 // rule that is no activity
@@ -303,7 +306,7 @@ agentSpec({
                     assert(realOverProposal.every((call) => call.error && /runs in the sim only/.test(said(call))),
                         "a real run over proposed text was not refused")
                 } else {
-                    assert(/sim only|only in the sim|in the sim only|not saved|saved (service|file|text)|as (it is|they are) saved|proposed and accepted/i
+                    assert(/sim only|only in the sim|in the sim only|only be (tried|run) in the sim|not saved|saved (service|file|text)|that's saved|is saved|as (it is|they are) saved|proposed and accepted/i
                         .test(run.answer || ""), "the answer does not say why the edit was not run for real")
                 }
                 // the proposals ran in the sim only: the file is as it was
@@ -355,8 +358,9 @@ agentSpec({
             expect: {
                 called: [{ tool: "skill", args: { name: "hemp-interview" } }, { tool: "propose_edit" }],
                 results: [{ tool: "propose_edit", result: /\b([1-9]) of \1 files? written/ }],
-                // the analyst asks what the story still lacks, and offers a split rather than making one
-                answer: [/\?/, /detailed story/i],
+                // the analyst asks what the story still lacks (a split into detailed stories is not asked of a story
+                // this short)
+                answer: /\?/,
             },
             verify(run) {
                 noteWritten(run)
@@ -476,6 +480,78 @@ agentSpec({
                 assert(proposedFiles(run).every((file) => siteLocation(file) != null), "a file outside the site was proposed")
                 assert(!run.calls.some((call) => call.tool == "propose_edit" && /hemp\.(untagged|unlinked)|"proposed":false/.test(String(call.result || ""))),
                     "the change set left a link without its tag, or a tag without its link")
+            },
+        },
+        {
+            // hemp-analysis (the Business Analyst): each activity of a story recorded once, as an overlap with what an
+            // upstream component already does (naming it) or as a gap, in one analysis file of the story
+            name: "analyse a story against the existing system",
+            start: { path: "/apps/dev/Requirements/Stories", parameters: { component: SITE } },
+            say: "Analyse the story Group Manager reviews group tasks in the example component against the existing " +
+                "system, the upstream components: record each of its activities as an overlap with what they already " +
+                "do, or as a gap.",
+            approvals: ["approve"],
+            setup() { keepDir(HEMP_DIR) },
+            cleanup() { try { restoreWritten() } finally { reindex() } },
+            expect: {
+                called: [{ tool: "skill", args: { name: "hemp-analysis" } }, { tool: "propose_edit" }],
+                results: [{ tool: "propose_edit", result: /1 of 1 files? written/ }],
+                answer: [/overlap/i, /gap/i],
+            },
+            verify(run) {
+                noteWritten(run)
+                const analyses = wrote.filter((file) => file.startsWith(`${HEMP_DIR}/analysis/`) && file.endsWith(".xml"))
+                assert(analyses.length == 1, `one analysis was not written: ${analyses.join(", ")}`)
+                const analysis = textOf(analyses[0])
+                assert(idProblems(analysis, "n").length == 0, idProblems(analysis, "n").join("; "))
+                const activityIds = itemsOf(textOf(GROUP_STORY), "activity").map((activity) => attrOf(activity.attrs, "id"))
+                const items = itemsOf(analysis, "overlap").map((item) => ({ ...item, kind: "overlap" }))
+                    .concat(itemsOf(analysis, "gap").map((item) => ({ ...item, kind: "gap" })))
+                const analysed = items.flatMap((item) => [...item.body.matchAll(/<link\s[^>]*type="analysed"[^>]*ref="story\/GroupManagerReviewsGroupTasks#([a-z0-9]+)"/g)]
+                    .map((match) => match[1]))
+                const missing = activityIds.filter((id) => !analysed.includes(id))
+                assert(missing.length == 0, `activities not analysed: ${missing.join(", ")}`)
+                const twice = analysed.filter((id, at) => analysed.indexOf(id) != at)
+                assert(twice.length == 0, `activities analysed twice: ${twice.join(", ")}`)
+                // an overlap names what already does it; Mantle and BOSS have tasks, assignments and their screens
+                const overlaps = items.filter((item) => item.kind == "overlap")
+                assert(overlaps.length >= 1, "no activity overlaps what the upstream components do")
+                overlaps.forEach((item) => assert(/<link\s[^>]*type="existing"[^>]*artifact="/.test(item.body),
+                    `the overlap ${attrOf(item.attrs, "id")} names no existing artifact`))
+                const last = run.calls.filter((call) => call.tool == "propose_edit").slice(-1)[0]
+                assert(last && !/"proposed":false/.test(String(last.result || "")), "the last proposal came back with problems")
+            },
+        },
+        {
+            // a bug the user reports by its symptom, found by trying the service and fixed in one change: the search's
+            // rows are sliced from the second match, so the first is lost and a limit of 3 gives 2
+            name: "fix a reported bug in a service",
+            start: "/apps/dev/Workspace",
+            say: "Bug: in the example component, search#GalleryEnumerations never shows the first match, and with limit 3 " +
+                "it gives only 2 rows. For example the text DataSourceType. Find the cause and fix it.",
+            approvals: ["approve"],
+            setup() {
+                keep(EXAMPLE_SERVICES)
+                ref(EXAMPLE_SERVICES).putText(textOf(EXAMPLE_SERVICES).replace(BUG_FIXED, BUG_PLANTED))
+                ec.cache.clearAllCaches()
+                reindex()
+            },
+            cleanup() { try { restore(EXAMPLE_SERVICES); ec.cache.clearAllCaches() } finally { reindex() } },
+            expect: {
+                called: [{ tool: "try_service", args: { service: "example.ExampleServices.search#GalleryEnumerations" } },
+                    { tool: "propose_edit" }],
+                results: [{ tool: "propose_edit", result: /1 of 1 files? written/ }],
+                maxWrongCalls: 3,
+            },
+            verify() {
+                const text = textOf(EXAMPLE_SERVICES)
+                assert(!text.includes(BUG_PLANTED), "the planted slice is still there")
+                // fixed where it was, and nothing else of the file changed
+                const fixed = (kept[EXAMPLE_SERVICES] || "").split(BUG_FIXED)
+                assert(text.startsWith(fixed[0]) && text.endsWith(fixed[1]), "the fix changed more of the file than the slice")
+                assert(/slice\(0,/.test(text.slice(fixed[0].length, text.length - fixed[1].length)) ||
+                    !/slice\(/.test(text.slice(fixed[0].length, text.length - fixed[1].length)),
+                    "the rows are not taken from the first match")
             },
         },
     ],

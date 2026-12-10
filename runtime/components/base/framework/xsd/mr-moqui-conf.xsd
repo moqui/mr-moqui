@@ -1765,9 +1765,15 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element name="limits" minOccurs="0"><xs:complexType>
                 <xs:attribute name="max-concurrent-runs" type="xs:string" default="8"/>
                 <xs:attribute name="run-queue" type="xs:string" default="64"/>
-                <xs:attribute name="max-steps" type="xs:string" default="40"/>
-                <xs:attribute name="max-run-seconds" type="xs:string" default="900"/>
-                <xs:attribute name="user-daily-tokens" type="xs:string" default="2000000"/>
+                <xs:attribute name="max-steps" type="xs:string" default="100">
+                    <xs:annotation><xs:documentation>A run's steps (model calls) when its agent sets none; a standard model's
+                        tool calls in a run follow it. An interactive run that reaches it asks the user whether to
+                        continue.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="user-max-steps" type="xs:string" default="400">
+                    <xs:annotation><xs:documentation>The most steps a user's Turns allowed setting (Assist settings) may
+                        give a drawer or terminal run, above or below its agent's; 0 is no ceiling.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="max-run-seconds" type="xs:string" default="1800"/>
+                <xs:attribute name="user-daily-tokens" type="xs:string" default="10000000"/>
                 <xs:attribute name="user-daily-cost" type="xs:string" default="20"/>
                 <xs:attribute name="approval-ttl-minutes" type="xs:string" default="30"/>
                 <xs:attribute name="lease-seconds" type="xs:string" default="60"/>

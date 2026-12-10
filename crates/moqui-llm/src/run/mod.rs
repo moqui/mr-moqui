@@ -653,7 +653,12 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
             });
         let caps = caps.dialects_only(|dialect| agent.allows_dialect(dialect) && !(vue_sfc_refused && dialect == "vue-sfc"));
         let caps = caps.with(request.extra_caps.iter().map(String::as_str));
-        let limits = RunLimits::of(&agent, &llm.conf().limits, &request.limits);
+        // the user's Turns allowed on their own surfaces, the drawer and the terminal
+        let user_steps = caps
+            .interactive()
+            .then(|| crate::turns::user_turns(&request.user_id, &llm.conf().limits))
+            .flatten();
+        let limits = RunLimits::of(&agent, &llm.conf().limits, &request.limits, user_steps);
         let quota = crate::usage::check_quota(&facade, &llm.conf().limits, &request.user_id, "agent", now_millis())?;
         // an @name of a skill loads it after the message (plan 7.5)
         let mentions = request.text.contains('@').then(|| {
@@ -1389,7 +1394,14 @@ fn resume(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run_id:
             );
         }
         let agent = AgentDef::load(facade, &run.agent_id)?.unwrap_or_default();
-        let base = RunLimits::of(&agent, &crate::facade(factory).conf().limits, &RunLimits::default());
+        let llm = crate::facade(factory);
+        let conf = &llm.conf().limits;
+        let user_steps = run
+            .caps
+            .interactive()
+            .then(|| crate::turns::user_turns(&run.user_id, conf))
+            .flatten();
+        let base = RunLimits::of(&agent, conf, &RunLimits::default(), user_steps);
         in_tx(facade, || raise_caps(facade, &run, &base))?;
     }
     let Some(generation) = lease::claim_generation(facade, run_id, engine.node(), lease::lease_millis(factory))? else {
@@ -1430,7 +1442,8 @@ fn raise_caps(facade: &EntityFacade, run: &RunRow, base: &RunLimits) -> Result<(
     };
     let caps = &run.limits;
     if let (Some(max), Some(add)) = (caps.max_steps, base.max_steps) {
-        if run.step_count >= max {
+        // a standard model's tool calls follow the step cap when the run has none of its own (`Budget::turn_tool_calls`)
+        if run.step_count >= max || (caps.max_tool_calls.is_none() && run.tool_call_count >= max) {
             row.set("maxSteps", Value::I64(i64::from(max + add)));
         }
     }

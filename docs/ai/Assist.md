@@ -181,6 +181,48 @@ enumeration, so the UserAccount screens offer it). The demo user `john.doe` call
   name ("Pipeline", "Pip's") and the name later in a sentence do not wake. Once a user has a name only it wakes their
   assistant ("Assist, …" does not); with none, "Assist" does (`name::wake_name`).
 
+## Turns and the window
+
+How much one request may do, and how much of a conversation a model keeps in view. A request in a large system takes
+turns of discovery before the work itself, and a document or an email being edited fills the window, so the defaults
+leave room for both.
+
+- **Turns.** A run's steps (model calls) are capped by its agent's `maxSteps`, else `llm-facade/limits@max-steps`
+  (100). Dev Assist's agent row sets 200. A standard model's tool calls follow the same cap, so one number bounds both;
+  a model's own `max-tool-calls`, or the small variant's 12, is a cap the model is told to answer within instead.
+- **Turns allowed.** A user's preference `ASSIST_MAX_TURNS` (Settings › General, [the call](#get-settings-post-settings))
+  replaces the agent's cap on their own surfaces, the drawer and the terminal, up to `limits@user-max-steps` (400; 0 no
+  ceiling). The bootstrap's `limits.maxSteps` is the value in effect. `crates/moqui-llm/src/turns.rs`.
+- **Continue.** A drawer or terminal run that reaches its turns (or its tool calls, tokens, cost or time) asks "This run
+  reached its limit of N turns. Continue?"; Continue adds the run's turns again (the user's, else the agent's) and goes
+  on, Stop ends it. A job, A2A, MCP or presenter run fails with `budget_exhausted` instead. A run's time is
+  `limits@max-run-seconds` (1800; Dev Assist's row sets 3600), and a user's tokens a day `limits@user-daily-tokens`
+  (10,000,000).
+- **The window.** A model's `context-window`, else the window its agent needs (`AgentDefinition.minContextWindow`:
+  65,536 for Assist, 131,072 for Dev Assist), else 65,536. A model that sets no `max-output` keeps 16,000 tokens of it
+  free for the reply (at most a quarter of a small window). When a model's own window is less than its agent needs, the
+  context meter is amber and its tooltip says so (`short` in the conversation's `context`). The compaction that keeps
+  a conversation in its window is in [On the server](#on-the-server).
+- **A message** in the drawer or the terminal, and one a manager sends a worker or a delegate, is at most 64,000
+  characters, room for a pasted document.
+
+## Choosing a model
+
+The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each
+model and reports them by role, so a model can be chosen for the work an agent does. On the Claude models:
+
+- **Navigation and app use** (the `assist` agent, at low reasoning): a fast-tier model does it, and costs a fraction of
+  the others; a larger one is not more right on screens, forms and approvals.
+- **Business and data analysis** (Insights' datasets, a currency kept apart, a comparison, a cost refused): a
+  balanced-tier model answers as well as a thorough one, at about half its cost; a fast one now and then misses the
+  cause of a change or the chart.
+- **Development** (Dev Assist, at medium reasoning): a thorough-tier model. A balanced one makes more first-pass
+  mistakes (a change set proposed again, a rule of the story missed), and higher reasoning gains it little. A whole
+  requirement in one conversation, from the interview to tested code, passes 128k of context, so a model with a large
+  window and its prompt cache matter more than the price a token.
+
+`tier` and `<bind feature>` in the conf, or an agent's own `tier`, give each agent its model.
+
 ## The calls
 
 ### `GET bootstrap`
@@ -198,8 +240,8 @@ What the drawer needs before anything else.
   "features": {"enabled": true, "screenFollow": true, "preview": true, "canvas": true, "canvasExternal": false,
                "attachments": true, "transcribe": false, "browserDictation": false, "textActions": true,
                "saveSkill": true, "memory": true, "admin": true, "audit": false},
-  "limits": {"maxMessageChars": 16000, "maxForms": 20, "maxFormValues": 100, "maxValueChars": 4000,
-             "approvalTtlMinutes": 30, "maxSteps": 40, "maxRunSeconds": 900, "maxAttachmentBytes": 10485760,
+  "limits": {"maxMessageChars": 64000, "maxForms": 20, "maxFormValues": 100, "maxValueChars": 4000,
+             "approvalTtlMinutes": 30, "maxSteps": 100, "maxRunSeconds": 1800, "maxAttachmentBytes": 10485760,
              "maxAttachments": 5, "attachmentTypes": ["text/*", "application/json", "application/xml", "application/pdf",
              "image/png", "image/jpeg", "image/gif", "image/webp"], "maxAudioBytes": 10485760, "maxTextActionChars": 8000},
   "memory": {"preference": true},
@@ -303,7 +345,8 @@ messages before that sequence, for an earlier page).
   canPreview}`.
 - **The question card**: `{questionId, runId, toolCallId, text, options: [{label, recommended}], multi, fields: [{name,
   label, type, required?, options?, search?}], freeText, kind (ask|budget), status, createdDate, expiresAt}`. A budget
-  question ("This run reached its limit of steps. Continue?") has the options `continue` and `stop`.
+  question ("This run reached its limit of 100 turns. Continue?") has the options `continue` and `stop`; Continue adds
+  the run's turns again ([Turns](#turns-and-the-window)).
 - `follow` is the follow owner (`clientId`), the page version the server has (`contextVersion`), and whether the
   asking tab is the owner.
 - `canvas` is the conversation's canvas (null when it has none): the merged program, its version, its statement and
@@ -545,6 +588,7 @@ user may not use on that surface is 404.
 ```json
 {"agentId": "assist", "surface": "drawer", "surfaces": ["drawer", "tui"],
  "general": {"memory": {"preference": true}, "canvasExternal": false, "name": {"value": "Pip", "default": "Assist"},
+             "turns": {"value": 200, "default": 100, "choices": [25, 50, 100, 200, 400], "ceiling": 400},
              "surfaces": ["drawer", "tui"]},
  "off": {"tools": 1, "permissions": 0, "authorizations": 2},
  "tools": [{"name": "run_tool", "kind": "builtin|service|remote|other", "classification": "READ", "description": "…",
@@ -564,6 +608,10 @@ or a deny-only group is 400; turning on deletes the caller's own row. The Genera
 use the `memory` call and the `ASSIST_CANVAS_EXTERNAL` preference. `general.name` is the user's name for Assist (`value`,
 null when none) and the name without one (`default`); `POST` with `kind` `name` and `value` sets it (400 `invalid`
 with the reason when it is not a name, [The assistant's name](#the-assistants-name)), and an empty `value` clears it.
+`general.turns` is the user's Turns allowed (`value`, null when none; the preference `ASSIST_MAX_TURNS`), the chosen
+agent's own (`default`), the choices and `limits@user-max-steps` (`ceiling`, 0 none); `POST` with `kind` `turns` and
+`value` sets it (400 `invalid` when it is not a whole number above 0 or is over the ceiling), and an empty `value` goes
+back to the agent's ([Turns](#turns-and-the-window)).
 
 ### `GET mentions`
 
@@ -1023,10 +1071,11 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   kept for …". A completed run's done line has Save as skill
   (`features.saveSkill`), which opens the skill editor on the draft.
 - **Settings** (`m-assist-settings`, "Settings…" in the header menu): a large dialog, full screen on a phone, with the
-  tabs General (the assistant's name, Follow, Remember, Other sites), Tools, Permissions and Authorizations. Each list has a filter, its counts
+  tabs General (the assistant's name, Turns allowed, Follow, Remember, Other sites), Tools, Permissions and Authorizations. Each list has a filter, its counts
   and Turn all on / Turn all off for the rows shown; a row's toggle saves at once (an error puts it back), a locked row
   shows why, a deny row is read only, and an authorization opens to its artifacts. The note above the tabs says where
-  the settings apply. The terminal's F10 menu has the same lists (Settings: filter, Space to toggle, Enter on the Name row).
+  the settings apply. The terminal's F10 menu has the same lists (Settings: filter, Space to toggle, Enter on the Name and
+  Turns rows).
 - **Panes**: Memory (the memories with add, edit and forget, "Assist may remember what I ask" with "only for this
   conversation", and the user's lessons with their status and Delete for a proposed one) and My skills (open and edit,
   retire, share for review), from the header menu, which also toggles the permanent memory gate.
@@ -1046,7 +1095,8 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
 - Hooks for the smokes: `#m-assist-attach`, `#m-assist-file`, `#m-assist-attachments`
   (`[data-assist-attachment=uploading|ready|failed]`), `#m-assist-dictate` (`data-assist-dictation=transcribe|browser`,
   `data-recording`), `#m-assist-prompts`, `#m-assist-prompts-empty` (`[data-assist-prompt][data-send]`),
-  `#m-assist-context` (`data-assist-context-level=normal|warning`, `data-percent`), `#m-assist-remember-toggle`,
+  `#m-assist-context` (`data-assist-context-level=normal|warning`, `data-percent`; warning too when the model's window
+  is less than the agent's `minContextWindow`, the context answer's `short`), `#m-assist-remember-toggle`,
   `#m-assist-memory`, `#m-assist-skills`; in the thread `[data-assist-file=<id>]`, `[data-assist-response-action=<key>]`,
   queued rows' `[data-input-id]` and `[data-assist-queued-text]`, actions `queued-edit|queued-cancel|queued-save|save-skill`;
   `#m-assist-memory-pane` (`#m-assist-memory-create`, `#m-assist-memory-scope`, actions
@@ -1056,7 +1106,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   on a rich-text field `[data-assist-text-actions]`, `[data-assist-text-action=rewrite|shorten|translate|grammar]`,
   `[data-assist-text-proposal][data-state]`, `[data-assist-text-apply=replace|insert|discard]`; Settings
   `#m-assist-settings-item`, `#m-assist-settings` (`-close`, `-note`, `-error`, `-tabs`,
-  `-tab-general|tools|permissions|authorizations`, `-general`, `-name`, `-memory`, `-canvas-external`, `-surfaces`, `-filter`,
+  `-tab-general|tools|permissions|authorizations`, `-general`, `-name`, `-turns`, `-memory`, `-canvas-external`, `-surfaces`, `-filter`,
   `-count`, `-all-on`, `-all-off`, `-list`), rows `[data-assist-setting=<id>][data-on][data-locked][data-deny]`, action
   `settings-members` and `[data-assist-setting-members]`. These run in
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
@@ -1465,8 +1515,9 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
   object (`llm::json_mode`); its protocol text is not streamed, the answer is sent once read. A native model's reply that is
   only calls written as text (`<tool_call>` blocks, or one bare call object) is taken as calls, the streamed text voided
   with `step.restart`; a call quoted in prose, a fence or quotes never runs. `intent-prefilter="hint"`
-  adds `likely: <intent>` to the stored tail of a new message. A model's `max-tool-calls` (12 for the small variant, 30
-  otherwise) caps a run's calls, the same failing call twice answers `repeated`, and arguments the deterministic repair
+  adds `likely: <intent>` to the stored tail of a new message. A model's `max-tool-calls` (12 for the small variant)
+  caps a run's calls and tells the model to answer with what it has; a standard model's calls follow the run's turns
+  ([Turns](#turns-and-the-window)), the same failing call twice answers `repeated`, and arguments the deterministic repair
   cannot fit get one schema-constrained call when the model's `json-schema` verdict is yes.
 - **Sim steps.** `org.moqui.dev.SimServices.run#Steps` (`moqui_llm::approval::steps`) previews several service calls
   as one sim run, as the approval preview does: logged in as the calling user, each call under the sim fence and its

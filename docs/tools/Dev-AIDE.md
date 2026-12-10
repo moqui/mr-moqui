@@ -652,6 +652,11 @@ section, a button that calls a service, a list and detail, a spec from a Try). A
 or entity asks for its trace first, and one that starts from a design (a data statement and an outline element for a
 field, a Screen Outline for a list and detail) writes the design's link with its tag in the same change set.
 
+Development work takes more turns and context than app use: the agent's row sets 200 turns, an hour a run and a
+window of 128k tokens (`maxSteps`, `maxRunSeconds`, `minContextWindow`), and a model with a smaller window is flagged
+in the context meter ([Assist, Turns and the window](../ai/Assist.md#turns-and-the-window)). A large change may need
+far more than 128k.
+
 **The role skills** (`skill/hemp-*.md`, [plans/Dev-HEMP.md §10](../../plans/Dev-HEMP.md#10-agents)) do or draft the
 HEMP steps, each citing the sections of the [book](../../runtime/components/dev/dev-aide/book/README.md) it works from,
 which the agent reads with `source`, and each writing only through `propose_edit` change sets:

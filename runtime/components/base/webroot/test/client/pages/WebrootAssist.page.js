@@ -635,6 +635,32 @@ test("the agent's name: the user's own name for Assist from the bootstrap fills 
     }
 });
 
+test("Turns allowed: the General choice is posted as kind turns, Default as empty, and the bootstrap's maxSteps follows the answer", async () => {
+    const state = assist.state;
+    const before = { bootstrap: state.bootstrap, settings: state.settings, call: assist.call };
+    const posted = [];
+    try {
+        state.bootstrap = { limits: { maxSteps: 100 } };
+        state.settings = Object.assign({}, state.settings, { data: { agentId: "assist" }, turnsError: "" });
+        assist.call = (op, params, method) => {
+            posted.push([op, method, params.kind, params.value]);
+            const value = params.value ? Number(params.value) : null;
+            return Promise.resolve({ agentId: "assist", general: { turns: { value, default: 100, choices: [25, 50, 100, 200, 400], ceiling: 400 } } });
+        };
+        assert.equal(await assist.setTurns(200), true);
+        assert.equal(state.bootstrap.limits.maxSteps, 200);
+        assert.equal(await assist.setTurns(0), true);
+        assert.equal(state.bootstrap.limits.maxSteps, 100, "Default goes back to the agent's");
+        assert.deepEqual(posted, [["settings", "POST", "turns", "200"], ["settings", "POST", "turns", ""]]);
+        assist.call = () => Promise.reject({ errors: "Turns allowed is at most 400." });
+        assert.equal(await assist.setTurns(1000), false);
+        assert.equal(state.settings.turnsError, "Turns allowed is at most 400.");
+    } finally {
+        assist.call = before.call;
+        Object.assign(state, { bootstrap: before.bootstrap, settings: before.settings });
+    }
+});
+
 test("the shell's hooks: the palette's Ask row and record rows, the form answers, late registration, the components", () => {
     const sources = [{ group: "Records", label: "Records", prefix: null }];
     const input = { labels: { askAssist: "Ask Assist" }, ask: true, screens: [], actions: [], savedFinds: [],
@@ -837,6 +863,10 @@ test("the context meter: the percent of the budget, amber from 80%, the tooltip 
     const over = assist.contextMeter({ usedTokens: 1100, budgetTokens: 1000, estimated: true });
     assert.deepEqual([over.percent, over.value, over.level], [110, 100, "warning"], "the percent from the tokens when the server gives none");
     assert.match(over.tooltip, /estimated$/);
+    // a model whose window is less than the agent needs is amber however little is used, and the tooltip says so
+    const short = assist.contextMeter({ usedTokens: 100, budgetTokens: 23800, percent: 1, windowTokens: 32768, agentWindowTokens: 131072, short: true });
+    assert.deepEqual([short.level, short.short], ["warning", true]);
+    assert.match(short.tooltip, /less than the 131,?072 tokens this assistant needs$/);
     // the conversation's context and memory gates come with GET conversation
     const state = assist.emptyState();
     assist.snapshot(state, { conversation: { conversationId: "C1", context: { usedTokens: 1, budgetTokens: 10, percent: 10 }, memoryCreate: false },

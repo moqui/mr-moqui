@@ -130,6 +130,10 @@ pub struct TestArgs {
     pub min_pass: Option<f64>,
     /// `--write-baseline`: write the component's agent baseline from this run.
     pub write_baseline: bool,
+    /// `--reasoning level`: every agent of the run at this reasoning level, over its own.
+    pub reasoning: Option<String>,
+    /// `--compare dir` (each one given): compare the summaries of these agent evaluation runs, and run nothing.
+    pub compare: Vec<PathBuf>,
     /// `--skills`: run the skill retrieval sets of `test/skill-retrieval.json` instead of the specs.
     pub skills: bool,
     /// `--serve [address]`: after the specs pass, serve the run's database (the scratch one, or the runtime's own with
@@ -161,6 +165,8 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
         seed: None,
         min_pass: None,
         write_baseline: false,
+        reasoning: None,
+        compare: Vec::new(),
         skills: false,
         serve: None,
         ready_file: None,
@@ -205,6 +211,14 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
             "--skills" => parsed.skills = true,
             "--llm-profile" => parsed.llm_profile = Some(value("--llm-profile")?),
             "--replay" => parsed.replay = Some(PathBuf::from(value("--replay")?)),
+            "--reasoning" => {
+                let level = value("--reasoning")?;
+                if !["none", "low", "medium", "high", "max"].contains(&level.as_str()) {
+                    return Err(Error::new("--reasoning is none, low, medium, high or max"));
+                }
+                parsed.reasoning = Some(level);
+            }
+            "--compare" => parsed.compare.push(PathBuf::from(value("--compare")?)),
             "--runs" => {
                 parsed.runs = value("--runs")?
                     .parse()
@@ -706,7 +720,14 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
     };
     crate::logging::install_with_console(Some(console));
     let (runtime, framework) = crate::runtime_framework_dirs();
+    if !args.compare.is_empty() {
+        #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
+        return agents::compare(&args.compare, &runtime);
+        #[cfg(not(all(feature = "llm", feature = "embedded-postgres")))]
+        return Err(agents_unavailable());
+    }
     let agent_only = args.llm_profile.is_some()
+        || args.reasoning.is_some()
         || args.replay.is_some()
         || args.seed.is_some()
         || args.min_pass.is_some()
@@ -730,7 +751,7 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
         return Err(agents_unavailable());
     } else if agent_only {
         return Err(Error::new(
-            "--llm-profile, --replay, --runs, --seed, --min-pass and --write-baseline go with --agents\nRun 'moqui help test' for details.",
+            "--llm-profile, --reasoning, --replay, --runs, --seed, --min-pass and --write-baseline go with --agents\nRun 'moqui help test' for details.",
         ));
     }
     if args.serve.is_some() && !cfg!(feature = "embedded-postgres") {

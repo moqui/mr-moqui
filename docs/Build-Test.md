@@ -1398,12 +1398,15 @@ moqui test tools --agents --llm-profile local-qwen --feature "approval" --db sna
 | `--seed S` | Run n sends `seed` S + n - 1 to a Chat Completions model (in the model row's `apiConfigJson`; other protocols take none) |
 | `--min-pass F` | The pass@1 a live run needs, 0.75 by default (6 of 8). A replay needs every task to pass |
 | `--write-baseline` | Write `test/agent/baseline-<profile>.json` (`baseline-replay.json`, `baseline-replay-small.json` for the replay sets) from this run |
+| `--reasoning level` | A live run's agents at this reasoning level (`none`, `low`, `medium`, `high`, `max`) over their own `reasoningLevel`, put back after; the profile is `<model>-<level>` in reports, the run directory and the baseline's name |
+| `--compare dir` | Runs nothing: the summaries of earlier runs (each a `runtime/log/agent-eval/<run>` directory; the option once for each) side by side, a table for each component with each task's pass@1, mean tokens and mean cost by profile, its rows by role, and each role's and the suite's line at its foot; printed and written to `runtime/log/agent-eval/compare-<stamp>.md` |
 
 `--spec` picks agent spec files by name (without `.agent.js`), `--feature` tasks by name, and `--db` works as for the
 specs. A live profile is a model of the conf, such as the commented `local-qwen` example of `MoquiDefaultConf.xml` (Qwen
 in LM Studio at `http://127.0.0.1:1234`): copy it into the runtime's conf, or set the default endpoint's
-`llm-facade/endpoint[default]@url` and `llm-facade/model[default]@name` and use `--llm-profile default`. The dev conf has `claude-haiku` (Claude Haiku
-5.5 on the Claude API), live once `llm-facade/endpoint[anthropic]@api-key` is set in `runtime/.env`: `--llm-profile claude-haiku`. The
+`llm-facade/endpoint[default]@url` and `llm-facade/model[default]@name` and use `--llm-profile default`. The dev conf has `claude-haiku`, `claude-sonnet`,
+`claude-opus` and `claude-fable` (Claude Haiku 5.5, Sonnet 5.5, Opus 5.5 and Fable 5.2 on the Claude API), live once
+`llm-facade/endpoint[anthropic]@api-key` is set in `runtime/.env`: `--llm-profile claude-sonnet`. The
 tests boot on a scratch runtime with no `.env`; a live run takes the `moqui_conf__llm_facade__*` entries of the real one (an endpoint's key, the
 default model) and nothing else of it.
 
@@ -1420,7 +1423,9 @@ the user's messages, each model reply (text, tool calls, usage) with its calls a
 the questions, the answer and the screen, and the result with its measures. The console has a line per task run, and a
 summary per component, also written as `summary-<component>.json`: pass@1, pass^k, model and tool calls, wrong calls,
 argument repairs, invented references, held writes against the expectation, the wrong calls' share of the tool calls, prompt, completion and cached tokens, the
-cache-hit ratio, the prompt prefix size, compactions and wall time.
+cache-hit ratio, the prompt prefix size, compactions and wall time; the cost of the model calls at the model's prices
+(`LlmCall.cost`, in its currency); and the same pass rates, tokens and cost for each role of the tasks (`nav`, `dev`,
+`analysis`, [Agent specs](dev/JS-Testkit.md#agent-specs)), so models can be compared by the work they would do.
 
 A transcript is also a recording: `--replay` takes its `model` lines (a line's `raw`, the text a model wrote in JSON tool
 mode or a call it wrote as text, is played as that text) and compares its `tool` lines with what the tools
