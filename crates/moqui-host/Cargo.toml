@@ -270,7 +270,7 @@ vt100 = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 # Log line and log entry timestamps (crates/moqui-host/src/logging.rs). Already in the graph under moqui-lib.
 jiff = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util"] }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 rcgen = { workspace = true }
@@ -312,7 +312,7 @@ huskarl = { workspace = true, optional = true }
 http = { workspace = true }
 bytes = { workspace = true }
 form_urlencoded = { workspace = true, optional = true }
-p256 = { workspace = true, optional = true }
+p256 = { workspace = true, optional = true, features = ["ecdsa", "pkcs8", "pem", "std"] }
 reqwest = { workspace = true }
 # A page problem that allowProblems ignores, in moqui test-client, and a wait#TerminalSession pattern under devtools:
 # already in the graph through moqui-tui.
@@ -370,7 +370,7 @@ image = { workspace = true }
 tungstenite = { workspace = true }
 # The apps' client (crates/moqui-client): its LAN path to a server whose public name cannot be reached, in
 # tests/it/lan_reach.rs; its mesh radio's outbox, on fake radios, in tests/it/mesh_outbox.rs.
-moqui-client = { path = "../moqui-client", features = ["mesh"] }
+moqui-client = { workspace = true, features = ["mesh"] }
 moqui-mesh = { workspace = true, features = ["fake"] }
 # The fake media helper of the media module's tests (src/media/tests.rs).
 moqui-media = { workspace = true, features = ["fake"] }
