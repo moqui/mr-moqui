@@ -137,7 +137,7 @@ fn literal(element: &MNode, attr: &str) -> String {
 }
 
 /// The section a home widget is: its actions set `list` from `call`, its widgets are a container of `id` with the
-/// title and a section-iterate of `entry` whose widgets `link` makes.
+/// title (and under it "None yet" while the list is empty) and a section-iterate of `entry` whose widgets `link` makes.
 fn section(element: &MNode, id: &str, style: &str, list: &str, call: &str, entry: &str, link: MNode) -> MNode {
     let section = MNode::new("section");
     section.set_attribute("name", id);
@@ -154,6 +154,12 @@ fn section(element: &MNode, id: &str, style: &str, list: &str, call: &str, entry
         let label = container.append("label");
         label.set_attribute("text", title.trim());
         label.set_attribute("type", "strong");
+        // under its title an empty list says so, rather than a heading with nothing under it (a new user's home)
+        let none = container.append("label");
+        none.set_attribute("text", "None yet");
+        none.set_attribute("type", "span");
+        none.set_attribute("style", "m-muted");
+        none.set_attribute("condition", format!("!{list}?.length"));
     }
     let iterate = container.append("section-iterate");
     iterate.set_attribute("name", format!("{id}Items"));

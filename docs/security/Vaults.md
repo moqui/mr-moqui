@@ -490,9 +490,10 @@ leaves the vault screens. Both settings are read at each response; an empty `scr
 A response that sets its own policy keeps it: only the screen builder's preview of proposed screen text and dev-aide's
 preview overlay do (`frame-ancestors 'self'`, so the dev tools can frame it), and only on a dev instance.
 
-The files carry their integrity hash as `?v=`. A file asked for with a `v` that is a SHA-256 digest gets the year-long
-cache only when it is that file's (`static_files::version_holds`), so a request made with a new hash before the new file
-reached this server does not keep the old bytes under the new name; any other `v` (a start stamp) is cached as before.
+The files carry their integrity hash as `?v=`. A file asked for with a `v` that is a SHA-256 digest (or its content
+version, the first 16 hex digits) gets the year-long cache only when it is that file's (`static_files::asked_version`);
+any other `v` is answered `no-cache` with its `ETag`, so a request made with a new hash before the new file reached this
+server does not keep the old bytes under the new name, and the browser asks again (a 304 while the bytes are the same).
 
 ## The desktop and mobile apps
 

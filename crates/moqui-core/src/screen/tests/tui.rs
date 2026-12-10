@@ -2454,6 +2454,44 @@ fn a_transition_asked_for_in_tui_answers_its_redirect_as_json() {
         "{body}"
     );
     assert!(body.contains("Ran it"), "{body}");
+    // url="." is the screen again, which the browser tells from another screen or record by this, not by the address
+    assert_eq!(doc["screenAgain"], json!(true), "{body}");
+}
+
+/// Only a `url="."` answer says `screenAgain`: one to another screen path (a copy landing on its new record) does not.
+#[test]
+fn only_a_dot_url_answer_is_the_screen_again() {
+    let dir = std::env::temp_dir().join(format!("moqui-tui-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root")).unwrap();
+    std::fs::write(
+        dir.join("Root.xml"),
+        r#"<screen require-authentication="false"><subscreens default-item="Detail"/>
+            <widgets><subscreens-active/></widgets></screen>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root/Detail.xml"),
+        r#"<screen require-authentication="false">
+            <transition name="copyIt"><default-response url="../Detail"><parameter name="orderId" value="B"/></default-response></transition>
+            <widgets><label text="Detail"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let context = ExecutionContextFactory::test_context();
+    let output = make_render(context.factory())
+        .root_screen(dir.join("Root.xml").to_string_lossy().into_owned())
+        .screen_path("Detail/copyIt")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let body = output.body_text();
+    let doc: Json = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    assert!(
+        doc["screenUrl"].as_str().is_some_and(|url| url.contains("orderId=B")),
+        "{body}"
+    );
+    assert!(doc.get("screenAgain").is_none(), "{body}");
 }
 
 #[test]

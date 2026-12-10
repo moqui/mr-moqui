@@ -1839,6 +1839,8 @@ interface MoquiScreenRenderer {
     getScreenUrlInstance(): MoquiScreenUrl;
     getCurrentScreenUrl(): MoquiScreenUrl;
     isAnchorLink(element: MoquiElement, url: MoquiScreenUrl): boolean;
+    /** The `?v=` of a static file of this site at a path (`/js/WebrootVue.qvt.js`): the first 16 hex digits of its SHA-256, kept per file while its size and time hold; empty for a path that is not one. */
+    assetVersion(path: string): string;
     getCurrentThemeId(): string;
     getThemeIconClass(text: string): string | null;
     getThemeValues(resourceTypeEnumId: string): string[];

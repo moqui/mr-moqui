@@ -13,7 +13,9 @@ The client of the `qvt` render mode and of the `/qapps` shell: Vue 3.5 (the buil
 
 | File | What |
 |---|---|
-| `MoquiLib.js` | the `moqui` object: type checks, `deepCopy`, field comparison, `objToSearch` / `searchToObj` / `parseHref` / `makeHref`, `request` (fetch with the session token; it hands a response's `X-CSRF-Token` to `moqui.onSessionToken` and its `X-Moqui-Preferences` to `moqui.onPreferences`), `loadScript` / `loadStylesheet`, `parseVue` and `evalComponentJs` (the `qvue` and `qjs` text), `NotificationClient` (with `send`, below, Notification listeners), `LruMap`. Its page spec is `test/client/MoquiLib.spec.js`. `loadScript(src, callback, validate)` loads a script once (`moqui.scriptLoads`, one promise per src): a call while it loads waits for it; when it fails every waiter is rejected (and the callback gets the error) and the element is removed, so a later call loads it again; a `validate` that never sees its library rejects after its retries (about 20 s). |
+| `MoquiLib.js` | the `moqui` object: type checks, `deepCopy`, field comparison, `objToSearch` / `searchToObj` / `parseHref` / `makeHref`, `request` (fetch with the session token; it hands a response's `X-CSRF-Token` to `moqui.onSessionToken` and its `X-Moqui-Preferences` to `moqui.onPreferences`), `loadScript` / `loadStylesheet` (a path of this server with the page's `?v=`, `assetVersion`, the client's: the header's and
+footer's scripts and style sheets carry their content's version, `sri.assetVersion`, so a changed file is fetched at once and
+an unchanged one kept; a file loaded later ships with the client and changes its URL with it), `parseVue` and `evalComponentJs` (the `qvue` and `qjs` text), `NotificationClient` (with `send`, below, Notification listeners), `LruMap`. Its page spec is `test/client/MoquiLib.spec.js`. `loadScript(src, callback, validate)` loads a script once (`moqui.scriptLoads`, one promise per src): a call while it loads waits for it; when it fails every waiter is rejected (and the callback gets the error) and the element is removed, so a later call loads it again; a `validate` that never sees its library rejects after its retries (about 20 s). |
 | `MoquiL10n.js` | `moqui.l10n`: `format`, `formatCurrency`, `formatCurrencyNoSymbol` and `localize`. A copy of `crates/moqui-lib` `format.rs` and `datefmt.rs`: Java `DecimalFormat` and date pattern subset, HALF_EVEN on decimal text. `test/client/pages/MoquiL10n.page.js` runs `crates/moqui-lib/testdata/format-vectors.json`. |
 | `WebrootVue.qvt.js` | the `m-*` components and the application. `moqui.qvt.components` holds the definitions. |
 | `WebrootPublic.qvt.js` | the public shell of the anonymous token routes (`/s/<token>`; `docs/data/Revision-Management.md`, Token routes): on the page `webroot/PublicShell.xml` makes, with its own settings block `moqui-public-config` (`route {name, basePath, title, renderModes}`, `context`, the locale and the theme's Quasar configuration), it mounts the route's screen (loaded as `basePath.qvt`, `.qvue` or `.qjs`) with the `m-*` components of `WebrootVue.qvt.js`, which loads before it and starts nothing there. Its page and island roots are render functions, so it mounts on the runtime build of Vue too, where a `.qvue` loads as its bundle (Bundled qvue, below). The root offers the parts of `m-qapps-root` the components call; a link under the route stays on the page, any other leaves it. |
@@ -250,7 +252,14 @@ same URL again, a keep-open dialog's save, the phone width) draws its forms anew
 the form whose submit the screen answered (the entry row:
 a `form-single` posting to a transition that answers `url="."`), whose field takes the cursor again, so the next line is
 typed at once. The element is the shown control of that name (a drop-down's name is on a hidden select, so its search
-input). A form-single's text field a `focus-field` put the cursor in as a screen was drawn (not after its own submit, not in a
+input). As a screen is drawn the cursor goes there without scrolling the page (`preventScroll`): a record's entry row far
+down leaves the header, its status and actions, in view, and the screen's keys act from the field wherever it is; in a
+dialog, or after the form's own submit, the field is scrolled to as usual. A submit the server answered with its screen again
+(`screenAgain`, a transition's `url="."`, whose parameters need not be the address's) is the screen again too for the first
+navigation after it (`formFocus.navigate`), so no other form takes the cursor; a copy that lands on another record at the same
+path is another screen. A field a form focused itself and the cursor leaves untouched shows no error (`formFocus.quiet`: its
+validation is reset as the blur comes, before Quasar's first-blur check runs); a submit, or an error already shown, ends that,
+so the submit's Required stays. A form-single's text field a `focus-field` put the cursor in as a screen was drawn (not after its own submit, not in a
 dialog, not a list's row or add row, where the first letter is the entry's) lets
 the screen's keys act while it is empty and untouched (`formFocus.placed`; see Keys).
 
@@ -747,6 +756,15 @@ label, muted, and one `dd`, the value (an id field's own value, `m-id`, in the m
 tabular figures). A run of them in a form or a field group flows into columns of at least 22rem, three at 1440 px; a
 field with an input keeps its box and a row of its own. Comfortable draws the read-only box as before. Plain html draws
 every display as its label and text already.
+
+**Fields and list rows under compact.** A field with an input is 34 px with its label and 32 px without (a list's row editor):
+the label small at the top of the box and the value (a text, a date, a drop-down's chosen option) on its own line under it,
+both inside the box (a single drop-down's long option cut on its line beside its search input); a labeled field of a form (not
+a list header's filter) is at least 6rem wide, so a short label over a narrow input is not cut. A form-list's row is one line:
+a cell of one text keeps it on its line, clipped with an ellipsis when the columns do not all fit, whole on hover
+(`moqui.clippedCell` sets its title) and, on a touch screen, on a tap of the text (`moqui.clippedTap`, `m-clip-open`; a link's
+tap opens its record). A cell of several blocks is left as it was; a number and a cell of buttons or inputs keep their width;
+give a field's widget the style `m-wrap` (or `m-wrap-anywhere`) to keep its text on several lines, a long description for one.
 
 **A screen's density wins over the preference.** `density="handheld"` on a screen (an app root or any screen; the screens below it
 inherit it) is in that screen's entry of the menu data (`density`), and the root's `screenDensity` is that of the deepest screen of
