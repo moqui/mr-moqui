@@ -12,6 +12,65 @@ Part of [Agent Code](README.md). This document is the concrete, step-by-step con
 
 ---
 
+## 0. Direct Plan to the 4 Success Criteria
+
+Every step below maps directly to one of your four success criteria, in execution order:
+
+```text
+  [SC-1: Chunked GitHub <-> Smithy] ──┐
+  [SC-2a: reddesktop GPU CUDA Proof] ─┼─► [SC-2b: 3-Command Homelab Installer]
+                                      │
+  [Shared T3 Workbench UI Parity] ────┼─► [SC-3: Desktop App (zenbook)]
+                                      └─► [SC-4: Mobile App (Android APK)]
+                                                   │
+                                                   ▼
+                                    [Side-by-Side 12/12 T3 Parity Proof]
+```
+
+### SC-1 — Chunked Migration Between Smithy and GitHub (Per-Repo, Reversible)
+1. Add `AgentCodeRepoForge` entity (`repoKey`, `stage`: `github | dual_github_primary | dual_smithy_primary | smithy`, `mirrorUrl`, `updatedDate`) in `runtime/components/base/agent-code/entity/AgentCodeEntities.xml`.
+2. Re-enable typed `gh.*` routes (`gh.pr.{view,list,checks,create,comment}`, `gh.issue.{view,list,comment}`) in `crates/moqui-code/src/egress/{mod,routes,server}.rs`, gated per-repo by `AgentCodeRepoForge.stage` (a `smithy`-stage repo still hard-refuses `gh.*` with 403; a `github` or `dual_*` repo allows it via Vault-leased GitHub App token).
+3. Wire dual-host PR/MR linking & watching in `crates/moqui-code/src/pr.rs` and `migrate#RepoForge` in `KernelServices.xml` + `services.rs`.
+4. Add `deploy/scripts/migrate-repo.sh` (`status`, `promote <owner/repo>`, `rollback <owner/repo>`, `batch <manifest>`) with preflight checks (mirror lag == 0, CI green on target forge).
+5. **Done Proof:** Live test in `kind-moqui-lab` where Repo A (`github`) runs `gh.pr.view` (200) while Repo B (`smithy`) refuses `gh.pr.view` (403) and runs `smithy.mr.view` (200); `migrate-repo.sh` promotes Repo A `github → dual_github_primary → dual_smithy_primary → smithy` and rolls it back to `github` cleanly.
+
+### SC-2 — GPU Proof on Your Actual Setup + Minimal-Steps Install Script (`reddesktop`, `spongebob`, `gary`)
+1. **Fix & verify both GPUs on `reddesktop`:** Inspect kernel `dmesg` / NVRM logs for GPU 1 (`0b:00.0` GTX 1060 6GB), clear the error (or confirm hardware/PCIe status), and confirm `nvidia-smi -L` reports healthy Pascal GPUs on driver `580.196.07`.
+2. **Enable CDI & prove container CUDA:** Install `nvidia-container-toolkit` on `reddesktop`, generate `/etc/cdi/nvidia.yaml`, and run a real CUDA compute container via `podman --device nvidia.com/gpu=all`.
+3. **Prove K8s `D100` GPU scheduling:** Write `deploy/lab/gpu-proof.sh` to schedule a real non-privileged, no-`hostPath` Pod requesting `nvidia.com/gpu: 1` (passing all 70 `ValidatingAdmissionPolicy` checks), execute CUDA compute inside the Pod, and verify `/v1/cluster/status` reports live allocatable GPUs.
+4. **Update Talos optional path for Pascal:** Pin `nonfree-kmod-nvidia-lts` + `nvidia-container-toolkit-lts` (never `nvidia-open`) in `deploy/tofu/modules/talos-cell/`.
+5. **Build the 3-command chunked installer (`deploy/install/homelab-install.sh` + `homelab.env.example`):**
+   - Command 1: Copy/edit `homelab.env` (host names, Tailscale/LAN IPs, S3 bucket, initial `github` repo list).
+   - Command 2: `./deploy/install/homelab-install.sh preflight` (read-only audit of OS, RAM, disk, GPUs, ports, and Chisel on `gary`).
+   - Command 3: Per-host idempotent install with rollback (`--uninstall`):
+     - `--host spongebob` (k3s server + Helm `moqui` + PostgreSQL 18 + `moqui-egress` + `moqui-capacity` + Smithy + admission policies)
+     - `--host reddesktop` (k3s worker + CDI + NVIDIA device plugin + `moqui.org/heavy=true` + runs `gpu-proof.sh`)
+     - `--host gary` (Chisel-safe side-by-side edge ingress on non-conflicting ports; skipped unless explicitly passed)
+     - `--host zenbook` (installs `moqui-desktop` beside T3 Code)
+6. **Done Proof:** `gpu-proof.sh` executes real CUDA compute inside a `D100`-admitted K8s Pod on `reddesktop`; `homelab-install.sh preflight` passes cleanly; `homelab-install.sh` dry-run + live `kind` verification pass; `gary` Chisel untouched.
+
+### SC-3 — Desktop App (`moqui-desktop`) Acting Like T3 Code (for `zenbook`)
+1. **Close the shared Workbench UI gap (`runtime/components/base/agent-code/screen/AgentCode/`):**
+   - Split and build T3-parity components on top of existing `/agentws` + `agent-code-sync` reducer + `Terminal.qvue`:
+     - **Sidebar:** Pinned / Active / Working / Snoozed / Settled sections, unread dots, waiting-for-approval badges, search/filter, multi-environment selector.
+     - **Composer:** `/` slash commands, `$` skills, `@` file mentions, paste/drop attachments, model/effort/runtime-mode pickers, queue vs. steer follow-up bar.
+     - **Timeline & Drawers:** Streaming markdown/code blocks, collapsible reasoning, live tool-output cards, inline approval/question/secret prompts, turn diff viewer + files-viewed, embedded `Terminal.qvue` drawer, browser/device preview & `html_render` drawer, Forge (GitHub/Smithy) PR/MR + migration panel.
+     - **Power-user ergonomics:** `Cmd/Ctrl+K` command palette, T3 keybindings, subagent/delegated thread inspector, searchable Settings pages.
+2. **Build desktop native host bridge (`crates/moqui-desktop/src/code/`):**
+   - `environments.rs` (simultaneous `/agentws` to local node + `spongebob` + `reddesktop`), `editors.rs` (open `path:line` in VS Code/Cursor/Zed + SSH remote), `pickers.rs` (native folder/file dialogs), `ssh.rs` (`~/.ssh/config` host discovery), `window.rs` + tray (**Agent Code**, **Waiting for you (N)** badge, click-to-open-thread native notifications, `moqui://code/...` deep links).
+3. **Import T3 Code snapshot non-destructively:** Add `deploy/scripts/import-t3-snapshot.sh` wrapping `crates/moqui-code/src/t3import/` so your real T3 threads load into Agent Code without touching T3 Code's DB.
+4. **Done Proof:** `./moq desktop build` succeeds with 0 warnings; `scripts/check-reducer.js` 0 faults; headless E2E + live launch of `moqui-desktop` connected to the control plane passes all Desktop rows of the §2.1 12-item T3 Parity Scorecard side-by-side with T3 Code.
+
+### SC-4 — Mobile App (`moqui-mobile`) Acting Like T3 Code (Android APK)
+1. **Multi-route client supervisor (`crates/moqui-client/src/code/{routes,supervisor}.rs`):**
+   - Ordered routes per environment (`LAN → Tailscale/VPN → gary` edge) with TLS key pinning, 500 ms foreground/network-change probe, jittered backoff, and offline outbox (`agent-message`, `agent-command`).
+2. **Mobile native bridge & responsive phone UX (`crates/moqui-mobile/src/code.rs` + `Workbench`):**
+   - Compact (<600 px) / Medium / Expanded breakpoints with Quasar bottom sheets for approvals, diffs, terminal (with existing phone key bar), git/MRs, and cluster GPUs.
+   - QR pairing scan (`moqui pair`) to add `spongebob`/`reddesktop` in one tap; Android push notifications with tap-to-thread & inline approval action; predictive back handling.
+3. **Done Proof:** `scripts/check-android.sh` passes for both `aarch64-linux-android` and `x86_64-linux-android`; `./moq android build` produces an installable signed/debug APK; live Android emulator walk (`device_open` + `device_screenshot`) proves QR/account pairing, live `/agentws` thread stream, approving a waiting tool call, offline message flush, and Kernel/GPU view.
+
+---
+
 ## 1. Honest Readiness Audit (What Exists Today vs. Real Gaps)
 
 Skepticism about replacing a tool you use all day is justified. Here is the unvarnished state of the codebase on branch `agent-code/ip-0` today:
