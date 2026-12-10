@@ -229,11 +229,12 @@ return function render(_ctx, _cache) {
       disable: _ctx.$scope['mqDisable_433fe014be392965']!==false,
       "disable-key": "mqDisable_433fe014be392965",
       "list-name": "itemList",
-      "row-initial": (_ctx) => ({'itemId':_ctx.$mq.dflt(_ctx.$scope['mqPlain_9dd8cc5b0a94e118'],_ctx.$mq.str(_ctx.$scope['itemId'])),'itemId_display':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'price':_ctx.$mq.dflt(_ctx.$scope['mqPlain_744e44b6e3fd4ea6'],_ctx.$mq.str(_ctx.$scope['price'])),'price_display':_ctx.$mq.fmt(_ctx.$scope['price'],'#,##0.00')}),
+      "row-initial": (_ctx) => ({'itemId':_ctx.$mq.dflt(_ctx.$scope['mqPlain_9dd8cc5b0a94e118'],_ctx.$mq.str(_ctx.$scope['itemId'])),'itemId_display':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'price':_ctx.$mq.dflt(_ctx.$scope['mqPlain_d95a21a3401a0302'],_ctx.$mq.str(_ctx.$scope['price'])),'price_display':_ctx.$mq.fmt(_ctx.$scope['price'],'#,##0.00')}),
       "default-columns": [['itemId'],['name'],['price'],['go']],
       "column-fields": [{id:'itemId',label:_ctx.ec.l10n.localize('Item ID')},{id:'name',label:_ctx.ec.l10n.localize('Name')},{id:'price',label:_ctx.ec.l10n.localize('Price')},{id:'go',label:_ctx.ec.l10n.localize('Save')}],
       "columns-action": "/Items/formSelectColumns",
-      "form-location": "ItemList"
+      "form-location": "ItemList",
+      "column-priorities": {'name':4,'price':2}
     }, {
       nav: _withCtx((nv) => [
         (_ctx.$scope['hideNav']!=='true')

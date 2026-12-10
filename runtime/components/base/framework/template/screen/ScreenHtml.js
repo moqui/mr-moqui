@@ -704,7 +704,8 @@
             const value = sri.getFieldEntityValue(n) || "";
             const alsoHidden = (!at(n, "also-hidden") || at(n, "also-hidden") === "true") && !st.skipForm;
             const body = value ? (rawText(n) ? value : e(value).replace(/\n/g, "<br>")) : "";
-            w("<span" + A({ class: cls("display", xn(at(n, "style"))) }) + ">" + body + "</span>" +
+            // a status word (m-status), which a list cell keeps on its line
+            w("<span" + A({ class: cls("display", at(n, "entity-name") === "moqui.basic.StatusItem" ? "m-status" : null, xn(at(n, "style"))) }) + ">" + body + "</span>" +
                 (alsoHidden ? "<input" + A({ type: "hidden", id: fid(n), name: fnm(n), value: sri.getFieldValuePlainString(fieldOf(n), ""), form: owner() }) + ">" : ""));
         };
 

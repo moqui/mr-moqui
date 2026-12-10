@@ -319,6 +319,9 @@ test("the column picker lays out the user's columns from the package, and its di
     const { container } = await mountStatic("");
     const list = captured.lists.ItemList;
     assert.deepEqual(list.shownColumns(), [["name", "itemId"], ["price"]]);
+    // the priorities of the columns chosen by width are those of the user's columns, each the smallest its fields declare, so width
+    // leaves out only of what the user chose (name 4, price 2; itemId and go declare none)
+    assert.deepEqual(list.columnPriorityList(), [4, 2]);
     const tree = list.columnsTree();
     assert.deepEqual(tree.map((column) => column.id), ["hidden", "column_0", "column_1"]);
     assert.deepEqual(tree[0].children.map((field) => field.id), ["go"]);

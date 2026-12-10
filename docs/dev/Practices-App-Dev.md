@@ -490,10 +490,15 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   fields by hand to fake one page: Accounting P2 had sixty such lines.
 - **A row action's dialog id carries the row's key** (`EditLine_${acctgTransEntrySeqId}`); a fixed id repeats on
   every row.
-- **One line a row under compact density.** The qvt client keeps a cell's one text on its line, cut with an ellipsis and
-  whole on hover or a tap ([Qvt-Client, Fields and list rows under compact](../ui/Qvt-Client.md)); numbers, buttons and
-  inputs keep their width. A field whose text is meant to take several lines (a long description, a note) says so with
-  `style="m-wrap"` on its widget (`display`, `label`), or `m-wrap-anywhere` for text without spaces (a URL).
+- **Columns by width.** The browser leaves out a list's lowest-priority columns as the window narrows and puts them back as
+  it widens, within the columns the user chose ([Qvt-Client, Lists by width](../ui/Qvt-Client.md#lists-by-width)). Order the
+  columns by importance and let the default decide: the first column stays, buttons, numbers and statuses next, then short
+  columns (ids, dates, codes), long text first out. Where that is wrong for a list, give its field a `priority` (1 kept
+  longest; the party of a find that the default would drop with the other names is a `priority="2"`).
+- **Text wraps; tokens do not.** A long name in a cell wraps to a second line; an id, a date, an amount and a status word keep
+  their line. Give a field's widget the style `m-clip` only for a free text whose whole value belongs to the record (a long
+  description, a note in a dense list): it keeps to one line, whole on hover or a tap. `m-wrap` lets a field that would keep its
+  line wrap.
 
 ### Inputs
 

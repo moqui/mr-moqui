@@ -100,16 +100,18 @@ feature("compact density draws a field that only shows a value as label and valu
 // Round 2 browser check (plans/MR-Upgrade-Framework.md): under compact a form-single's field drew its value outside its box (a
 // drop-down's chosen option under it) or over its label (a text, a date), and a narrow field cut its label. Each value is inside its
 // box and under its label, the label whole; a list row editor's field without a label is 32 px with its value inside (a narrow
-// drop-down's long option cut on its line, not pushing its search input to a second). A list's row
-// is one line: a long text is clipped with an ellipsis and shows whole on hover (on a touch screen, on a tap), a number and a
-// cell of buttons keep their width, a cell of stacked blocks keeps them stacked, and a field styled m-wrap wraps.
-feature("compact fields keep their value inside the box under the label, and a list row is one line", {
+// drop-down's long option cut on its line, not pushing its search input to a second).
+// Round 3 (docs/ui/Qvt-Client.md, Lists by width): a list's long text wraps rather than being cut, while an id, a date, an amount, a
+// status and a button keep their line whole (m-wrap lets one wrap); m-clip keeps a text to one line, whole on hover or a tap. The
+// list's columns fit its width: the largest priority number goes first (a declared one, else by the column's kind and width), the
+// +n control in its header shows them, and they come back as it widens.
+feature("compact fields keep their value inside the box; a list's text wraps and its columns fit its width", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1440, height: 900 } })
+        const page = browser.newPage({ viewport: { width: 1700, height: 900 } })
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head>
-            <body><div id="app" style="width:1100px">
+            <body><div id="app" style="width:2450px">
             <m-form id="EditInvoice" action="/update" :fields-initial="{description:'Office chairs',dueDate:'2026-12-31',settlementTermId:'Net30',quantity:'12'}" v-slot="form">
-              <div class="row">
+              <div class="row" style="width:1100px">
                 <div class="col-4 q-px-xs"><m-text-line id="EditInvoice_description" name="description" label="Description" v-model="form.fields.description"></m-text-line></div>
                 <div class="col-4 q-px-xs"><m-date-time id="EditInvoice_dueDate" name="dueDate" type="date" label="Due Date" format="YYYY-MM-DD" v-model="form.fields.dueDate"></m-date-time></div>
                 <div class="col-4 q-px-xs"><m-drop-down id="EditInvoice_settlementTermId" name="settlementTermId" label="Settlement Term" v-model="form.fields.settlementTermId"
@@ -122,21 +124,33 @@ feature("compact fields keep their value inside the box under the label, and a l
                 <div class="row no-wrap"><m-text-line id="Row_0_amount" name="amount" v-model="form.fields.amount"></m-text-line>
                 <m-drop-down id="Row_0_productId" name="productId" v-model="form.fields.productId" style="width:240px"
                     :options="[{value:'P1',label:'BOSS_MNT_PRD_REWIND: Motor rewind (outside service)'}]"></m-drop-down></div></m-form></div></div>
-              </div></div></div></div>
-            <div class="q-table__container q-table--dense q-table--flat" style="width:600px"><div class="table q-table"><div class="tbody">
-              <div class="tr">
-                <div class="td"><div class="form-group"><div id="stackA">Placed by</div><div id="stackB">Joe</div></div></div>
-                <div class="td"><div class="form-group"><span id="facility">Ziziwork Main Warehouse and Distribution Center of the Northern Region</span></div></div>
-                <div class="td"><div class="form-group"><a id="owner" href="/owner" class="m-link-text">Ziziwork Industries Incorporated Holding Company</a>&nbsp;</div></div>
-                <div class="td"><div class="form-group text-right"><span id="total" class="BigDecimal currency text-right">$1,234,567.89</span></div></div>
-                <div class="td"><div class="form-group"><span id="note" class="m-wrap">A long description that is meant to take several lines in its column of the list</span></div></div>
-                <div class="td"><div class="form-group"><q-btn id="receive" dense no-caps label="Receive All Items"></q-btn></div></div>
-              </div></div></div></div>
+              </div>
+              <div class="tr"><div class="td"><div class="form-group" style="width:80px"><span id="span" class="Timestamp m-wrap">2026-12-05 03:08 to 2026-12-09 17:45</span></div></div></div>
+            </div></div></div>
+            <div id="list" class="q-table__container q-table--dense q-table--flat" style="width:1600px"><div role="grid" class="table q-table" v-m-columns="[0,0,2]">
+              <div role="rowgroup" class="thead"><div role="row" class="tr">
+                <div role="columnheader" class="th"><div class="form-title">Order</div></div><div role="columnheader" class="th"><div class="form-title">Status</div></div>
+                <div role="columnheader" class="th"><div class="form-title">Customer</div></div><div role="columnheader" class="th"><div class="form-title">Total</div></div>
+                <div role="columnheader" class="th"><div class="form-title">Placed</div></div><div role="columnheader" class="th"><div class="form-title">Facility</div></div>
+                <div role="columnheader" class="th"><div class="form-title">Note</div></div><div role="columnheader" class="th"><div class="form-title"></div></div>
+              </div></div>
+              <div role="rowgroup" class="tbody"><div role="row" class="tr" tabindex="0">
+                <div role="gridcell" class="td"><div class="form-group"><a id="order" href="/order" class="m-link-text">CS_SO_PICK</a></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span id="status" class="m-status">In Progress</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><a id="owner" href="/owner" class="m-link-text">Ziziwork Industries Incorporated Holding Company</a>&nbsp;</div></div>
+                <div role="gridcell" class="td"><div class="form-group text-right"><span id="total" class="BigDecimal currency text-right">$1,234,567.89</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span id="placed" class="Timestamp">2026-12-05 03:08</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span id="facility">Ziziwork Main Warehouse and Distribution Center of the Northern Region</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span id="note" class="m-clip">A long description kept to one line in its column of the list, whole on hover</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><q-btn id="receive" dense no-caps label="Receive All Items"></q-btn></div></div>
+              </div></div>
+            </div></div>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},methods:{getCsrfToken(){},addNotify(){}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
             ['m-form','m-text-line','m-date-time','m-drop-down'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            app.directive('m-columns', moqui.qvt.columnsDirective);
             moqui.applyDensity('compact');
             window.vm=moqui.webrootVue=app.mount('#app');
             </script></body></html>`)
@@ -175,46 +189,67 @@ feature("compact fields keep their value inside the box under the label, and a l
                 assert.equal(field.labelCut, false, 'the label whole: ' + text)
             } else assert.equal(field.box.height, 32, text)
         }
-        // the list row: one line; the long texts clipped with an ellipsis and whole on hover; the buttons and m-wrap are not
-        const row = page.evaluate(() => {
-            const over = (el) => el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-            const facility = document.getElementById('facility'), owner = document.getElementById('owner'), receive = document.getElementById('receive')
-            over(facility); over(owner)
-            const line = parseFloat(getComputedStyle(facility).lineHeight) || 20
-            return { facilityHigh: facility.getBoundingClientRect().height, line, clipped: facility.scrollWidth > facility.clientWidth,
-                ellipsis: getComputedStyle(facility).textOverflow, title: facility.title, ownerTitle: owner.title,
-                ownerHigh: owner.getBoundingClientRect().height, buttonWhole: receive.scrollWidth <= receive.clientWidth + 1,
-                buttonHigh: receive.getBoundingClientRect().height,
-                stacked: document.getElementById('stackB').getBoundingClientRect().top > document.getElementById('stackA').getBoundingClientRect().top,
-                totalWhole: document.getElementById('total').scrollWidth <= document.getElementById('total').getBoundingClientRect().width + 1 &&
-                    document.getElementById('total').getBoundingClientRect().height <= line + 1,
-                noteLines: document.getElementById('note').getBoundingClientRect().height / line,
-                tableWidth: facility.closest('.q-table').getBoundingClientRect().width }
-        })
-        assert.ok(row.clipped && row.facilityHigh <= row.line + 1 && row.ownerHigh <= row.line + 1, JSON.stringify(row))
-        assert.equal(row.ellipsis, 'ellipsis')
-        assert.equal(row.title, 'Ziziwork Main Warehouse and Distribution Center of the Northern Region')
-        assert.equal(row.ownerTitle, 'Ziziwork Industries Incorporated Holding Company')
-        assert.ok(row.totalWhole, 'a number is never cut: ' + JSON.stringify(row))
-        assert.ok(row.stacked, 'a cell of two blocks keeps them stacked: ' + JSON.stringify(row))
-        // on a touch screen a tap opens a clipped text whole, and a tap again closes it
-        const tapped = page.evaluate(() => {
-            const facility = document.getElementById('facility')
-            const tap = () => facility.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', bubbles: true }))
+        // the list at a width: the columns left out (by title), the +n control's text and title, and each cell's lines
+        const at = (width) => {
+            page.evaluate((w) => { document.getElementById('list').style.width = w + 'px' }, width)
+            // fitted to that room (the box's width, its ResizeObserver, then the next frame)
+            page.waitFor((w) => document.querySelector('#list .table')._mColsRoom === w, { arg: width })
+            return page.evaluate(() => {
+                const line = 18
+                const lines = (id) => Math.round(document.getElementById(id).getBoundingClientRect().height / line)
+                const more = document.querySelector('#list .m-cols-more-btn')
+                return { off: Array.from(document.querySelectorAll('#list .th.m-col-off')).map((th) => th.textContent.trim()),
+                    cellsOff: document.querySelectorAll('#list .td.m-col-off').length, more: more ? more.textContent : null, moreTitle: more ? more.title : null,
+                    owner: lines('owner'), facility: lines('facility'), total: lines('total'), placed: lines('placed'), status: lines('status'),
+                    scrolls: document.getElementById('list').scrollWidth > document.getElementById('list').clientWidth + 1 }
+            })
+        }
+        const wide = at(1600)
+        assert.deepEqual(wide.off, [], 'all columns fit: ' + JSON.stringify(wide))
+        assert.equal(wide.more, null)
+        assert.ok(wide.facility === 2 && wide.placed === 1 && wide.total === 1, 'a long name wraps before a column goes: ' + JSON.stringify(wide))
+        // an m-clip text: one line, cut with an ellipsis, whole on hover; on a touch screen a tap opens it and a tap again closes it
+        const clip = page.evaluate(() => {
+            const note = document.getElementById('note')
+            note.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+            const tap = () => note.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', bubbles: true }))
+            const one = note.getBoundingClientRect().height
             tap()
-            const open = facility.getBoundingClientRect().height
+            const open = note.getBoundingClientRect().height
             tap()
-            return { open, closed: facility.getBoundingClientRect().height }
+            return { cut: note.scrollWidth > note.clientWidth, ellipsis: getComputedStyle(note).textOverflow, title: note.title, one, open, closed: note.getBoundingClientRect().height }
         })
-        assert.ok(tapped.open > row.line * 1.5 && tapped.closed <= row.line + 1, JSON.stringify(tapped))
-        assert.ok(row.buttonWhole && row.buttonHigh < 40, 'a cell of buttons keeps its width, its label on one line: ' + JSON.stringify(row))
-        assert.ok(row.noteLines >= 2, 'an m-wrap field wraps: ' + JSON.stringify(row))
-        assert.ok(row.tableWidth <= 601, 'the row fits its list: ' + JSON.stringify(row))
-        // given room, the text is whole and its title goes
-        assert.equal(page.evaluate(() => {
-            document.getElementById('facility').closest('.q-table__container').style.width = '2400px'
-            document.getElementById('facility').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-            return document.getElementById('facility').hasAttribute('title')
-        }), false)
+        assert.ok(clip.cut && clip.one <= 19 && clip.ellipsis === 'ellipsis', JSON.stringify(clip))
+        assert.equal(clip.title, 'A long description kept to one line in its column of the list, whole on hover')
+        assert.ok(clip.open > 30 && clip.closed <= 19, JSON.stringify(clip))
+        // narrower: the m-clip note goes first (5, the rightmost of the longest texts), the facility's name takes two lines, the id,
+        // the amount, the date and the status keep theirs; the +n control names what is left out
+        const middle = at(1100)
+        assert.deepEqual(middle.off, ['Note'], JSON.stringify(middle))
+        assert.equal(middle.cellsOff, 1)
+        assert.equal(middle.more, '+1')
+        assert.match(middle.moreTitle, /: Note$/)
+        assert.ok(middle.facility === 2 && middle.total === 1 && middle.placed === 1 && middle.status === 1, JSON.stringify(middle))
+        assert.ok(!middle.scrolls, 'the list fits: ' + JSON.stringify(middle))
+        // narrower still: the facility and the date go too; the customer (declared 2), the status, the total and the button stay
+        const narrow = at(640)
+        assert.deepEqual(narrow.off, ['Placed', 'Facility', 'Note'], JSON.stringify(narrow))
+        assert.equal(narrow.more, '+3')
+        assert.ok(narrow.owner >= 2 && narrow.total === 1 && narrow.status === 1, JSON.stringify(narrow))
+        // the +n control shows every column (the list scrolls sideways), and again fits them
+        page.evaluate(() => { document.querySelector('#list .m-cols-more-btn').click(); return true })
+        page.waitFor(() => document.querySelectorAll('#list .m-col-off').length === 0)
+        assert.equal(page.evaluate(() => document.querySelector('#list .m-cols-more-btn').getAttribute('aria-expanded')), 'true')
+        page.evaluate(() => { document.querySelector('#list .m-cols-more-btn').click(); return true })
+        page.waitFor(() => document.querySelectorAll('#list .th.m-col-off').length === 3)
+        // wider than before: every column back, no control, and given the room a name is one line
+        const back = at(2400)
+        assert.deepEqual(back.off, [], JSON.stringify(back))
+        assert.equal(back.more, null)
+        assert.ok(back.owner === 1 && back.facility === 1, JSON.stringify(back))
+        // m-wrap lets a date wrap where its cell is narrow; a button keeps its label on one line
+        const other = page.evaluate(() => ({ span: document.getElementById('span').getBoundingClientRect().height,
+            button: document.getElementById('receive').getBoundingClientRect().height }))
+        assert.ok(other.span > 30 && other.button < 40, JSON.stringify(other))
     },
 })

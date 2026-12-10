@@ -207,6 +207,7 @@
         if (root.Quasar.IconSet && root.Quasar.IconSet.materialSymbolsOutlined) quasarOptions.iconSet = root.Quasar.IconSet.materialSymbolsOutlined;
         app.use(root.Quasar, quasarOptions);
         if (qvt) Object.keys(qvt.components).forEach((name) => { if (name !== "m-qapps-root") app.component(name, qvt.components[name]); });
+        if (qvt && qvt.columnsDirective) app.directive("m-columns", qvt.columnsDirective);
         app.config.globalProperties.moqui = moqui;
         app.config.globalProperties.window = root;
         if (qvt && qvt.makeRouter) app.config.globalProperties.$router = qvt.makeRouter();
