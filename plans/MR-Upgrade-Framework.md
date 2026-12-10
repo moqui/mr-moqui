@@ -68,11 +68,9 @@ element, last of all the keys, and only in the open dialog while one is open" (`
 
 **Left.**
 
-- Marble's letters (MR-Upgrade §5.4): the assignment is Marble's, one letter an action across records, avoiding
-  `RESERVED`. `[` and `]` are reserved for F5.
 - A shortcut on an item of a button menu acts in the browser only while the menu is open, since Quasar renders a closed
   menu's items nowhere; the terminal matches that (the item's key acts in the menu and in F10).
-- (Round 2 closed: the lint across files, the agent's keys.)
+- (Round 2 closed: the lint across files, the agent's keys. Round 3: Marble's letters are assigned, MR-Upgrade §5.4.)
 
 **Notes for F1 and F5.**
 
@@ -164,10 +162,10 @@ User Accounts: `1 of 195`, `]` to `2 of 195`, `[` back), not kept as a spec.
 
 **Left.**
 
-- Marble's order header still needs its fields as `display` in a `form-single` (or `field-row`s) to get the columns.
 - The terminal's walk starts from a row open only: it has no peek pane, and its palette's provider rows start none (the
   browser's do).
-- (Round 2 closed: across pages, peek's Open full and the palette in the browser, the agent's `[`/`]`.)
+- (Round 2 closed: across pages, peek's Open full and the palette in the browser, the agent's `[`/`]`. Round 3: Marble's
+  order header shows its fields as display text, r2adopt.)
 
 ## F3 and F7
 
@@ -266,9 +264,8 @@ fields, and the screen behind loads again" and the walk test's peek, tree-level 
 
 **Left.**
 
-- `m-form-list` (a `.qvue`'s list, its cells the `.qvue`'s slots) has no grid roles; the macros' lists and
-  `m-static-form-list` do.
-- (Round 2 closed: grid roles and `aria-selected`, "nothing to open", the list's `focus-field` and add row, no flicker.)
+- (Round 2 closed: grid roles and `aria-selected`, "nothing to open", the list's `focus-field` and add row, no flicker.
+  Round 3: `m-form-list`'s grid roles.)
 
 ## Fixes from the record passes
 
@@ -486,13 +483,10 @@ The levels checked stop at 6 and at the listing's deadline (a check cut short is
 
 **Left.**
 
-- The palette's Recent is still the tab's history; it could read `get#RecentRecords` too.
-- Marble's adoption (a later batch, no component change here): the home's `SavedFindsSection` to the widgets above; ids on
-  the record screens' side boxes (the memory needs an id); an entry list's `focus-field` with a `transition-last-row`
-  where an entry row is a form-list; the order header's band and action rows already have their CSS.
 - In the terminal, under Caps Lock the screen's small-letter keys do not act and a letter whose capital is bound acts as
   the capital (above). Its palette rows start no walk, and it has no peek.
-- `m-form-list` has no grid roles.
+- (Round 3 closed: the palette's Recent from `get#ShellRecentRecords`, `m-form-list`'s grid roles; Marble's adoption was
+  Marble's r2adopt.)
 
 ## Round 2 terminal fixes
 
@@ -571,7 +565,7 @@ title. Run: `cargo lint`, `cargo lint-min` clean; `moqui-tui` 396 passed; `moqui
   a box's button menu and the drawer over folded rows, at 132x43, drew whole. The menu and drop-down boxes are placed by
   the anchor's spot in screen rows and flip above it when they do not fit below; the agent folds only rows that are blank
   after the overlays are drawn. A repro (screen, size, keys) is needed.
-- A row of links in a narrow box was read as the box's toolbar (now wrapped and clipped); a body's links already wrap.
+- (Round 3: a row of links in a narrow box is its `box-toolbar`, as declared, and wraps and clips inside the box.)
 
 ## Always-actions errors
 
@@ -745,3 +739,54 @@ and touch tap. Typegen golden rewritten (`sri.assetVersion`).
 `Other`, and an `Other` (also a file `loadScript` loads with the client's version, and a `.qvue` source) is answered
 `no-cache` with its `ETag`, so the browser asks again each time and gets a 304 while the bytes are the same. Tests:
 `screen::tests::files` (a mismatched `v`, also on a `.min.` file, is `no-cache` with an `ETag`), gate3's static test.
+
+## Round 3 finishing
+
+Batch `r3fin`, Dec 10, 2026: the palette's Recent from the server, `m-form-list`'s grid roles, and the Left lists checked.
+
+- **The palette's Recent** reads the server's recent records, so the palette, the home's `recent-records` and the terminal
+  agree across tabs and sessions. `/apps/recentRecords` (apps.xml, beside `recentRecord`) answers
+  `HomeServices.get#ShellRecentRecords`: the user's records in every app under the apps root (the transition's own screen),
+  newest first (15), each checked by `visible` as `get#RecentRecords` checks it, with its app's root as the screen root, so
+  the two share `moqui.home.recent.visible`. The app's root is the apps root's subscreen of that name, read with the new
+  `ec.screen.pathLocation(root, path)` (the definitions on the path only; kept 10 minutes in `moqui.home.pin.paths`):
+  `getScreenInfoList(apps, 1)` walks every screen of every app and took 11 s cold on the debug build. Fast opening: the
+  browser asks 3 s after its shell data and again as the palette opens once the answer is a minute old
+  (`shellPalette.recentDue`), in the background, showing what it has; the terminal asks as its palette opens, the same
+  way. While the answer is fresh an open asks nothing, and the server's checks are kept a minute, so no screen is rendered
+  on each open. A record the tab or session shows goes first at once (`recentNoted`; the terminal's `note_recent_record`),
+  and the record of the screen shown is left out, as the history leaves out the screen shown. With no answer yet or an
+  empty one, Recent is the history (the browser's page history, the terminal's screens gone to). Rows: the record's title
+  under its app's title, to its screen with its parameters (the browser's keep the record's entity and id for Assist's @).
+- **`m-form-list` grid roles.** `role="grid"`, `rowgroup`, `row` on its own parts (head, rows, sub rows, the empty row),
+  `columnheader`/`gridcell` on its selection cells, `aria-selected` on the data rows (kept by `listKeys.mark` as for the
+  macros' lists); the `.qvue`'s slot cells get theirs after each draw (`listKeys.cellRoles`: a child of a row with no role,
+  a `th` or a cell of the head's row `columnheader`, else `gridcell`). A header find form (the `headerForm` slot) sits in the
+  head outside its row and has no role; a slot's bare text cannot have one.
+- **Left lists.** Removed as done: Marble's letters (33 Marble screens carry `shortcut`s on the confirmed scheme), Marble's
+  order header as display text and Marble's adoption (r2adopt), the narrow box's toolbar row (it is the screen's
+  `box-toolbar`, which wraps and clips), and this batch's two. Kept: the button menu's item keys, the terminal's walk from
+  peek and palette rows, Caps Lock in the terminal, the overlay fold, and the two cache items (a file served without a
+  version; a later `loadScript` file revalidated with a 304, which is how it works now, not done).
+
+**Files.** `HomeServices.{xml,js}`, `webroot/screen/webroot/apps.xml`; `crates/moqui-core/src/script/host/screen.rs`
+(`pathLocation`), `moqui-host.d.ts` and its golden, `docs/dev/JS-Core-API.md`; `WebrootVue.qvt.js` (`shellPalette.recentRows`,
+`recentDue`, `recentNoted`, `loadRecentRecords`, `paletteRecent`, `noteRecentRecord`, `m-form-list`, `listKeys.cellRoles`)
+and `WebrootVue.qvt.render.js`; `crates/moqui-tui/src/{state.rs,session/mod.rs,session/shell.rs}`. Docs
+`docs/ui/Qvt-Client.md` (The palette's Recent, A list's row keys), `docs/ui/TUI.md`.
+
+**Tests.** Framework spec `HomeWidgets` (the recent feature lists the same records under a fixture apps root,
+`test/screen/HomeApps.xml`, an app not under it none, and `pathLocation`'s app root, unknown name, transition and named
+screen). `moqui-tui` `tests/shell.rs` `the_palettes_recent_is_the_servers_records_else_the_screens_gone_to`. Webroot page
+tests: `WebrootVue.qvt.shell.page.js` "the palette's Recent ..." (rows, the current record left out, the fallback, the
+minute, noted first), `WebrootVue.qvt.page.js` (the m-screen-context test: one ask a minute, the answer taken, a record
+shown first), `WebrootVue.qvt.entry.spec.js` first feature (an `m-form-list` in real Vue and Quasar: the roles of its parts
+and its slot cells, `aria-selected` moving with ArrowDown).
+
+**Run.** `cargo lint` and `cargo lint-min` clean; `cargo test -p moqui-tui` all passed (`tests/shell.rs` 28);
+`cargo test -p moqui-devkit --lib` 328 passed (typegen golden rewritten); `cargo test -p moqui-core --lib script::host` 20
+passed and `client_components_are_precompiled` (rewritten for `m-form-list`); framework spec `HomeWidgets` 5 passed (debug
+build); `moqui test-client webroot --offline` 702 passed, webroot 71.5 s of feature time, as before this batch (over its
+53 s budget; the features added here are pure page tests and checks on an existing page). Measured on the debug build with
+the whole runtime: `pathLocation` of an app 17 ms; `getScreenInfoList(apps, 1)` 11.4 s cold. Prettier was not run (not
+installed in this checkout).
