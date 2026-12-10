@@ -3286,27 +3286,31 @@
                         '<q-btn v-if="csvButton" dense flat no-caps icon="download" type="a" download :href="csvUrl" label="CSV"></q-btn>' +
                         '<slot name="nav"></slot>' +
                     '</div>' +
-                    '<div class="table q-table" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize">' +
-                        '<div v-if="!skipHeader" class="thead">' +
-                            '<m-form-link v-if="headerForm && !headerDialog" :name="idVal+\'_header\'" :id="idVal+\'_header\'" :action="$root.currentLinkPath" :fields-initial="searchObj" v-slot:default="formProps">' +
-                                '<slot name="headerForm" :search="formProps.fields"></slot>' +
-                            '</m-form-link>' +
-                            '<div class="tr">' +
-                                '<div v-if="selection" class="th m-sel"><q-checkbox dense size="sm" :model-value="allSelected" @update:model-value="selectAll"></q-checkbox></div>' +
+                    // a grid as the macros' lists (round 3): the .qvue's own cells take their roles after each draw (listKeys.cellRoles)
+                    // the header find form before the grid: no row of a rowgroup
+                    '<m-form-link v-if="!skipHeader && headerForm && !headerDialog" :name="idVal+\'_header\'" :id="idVal+\'_header\'" :action="$root.currentLinkPath" :fields-initial="searchObj" v-slot:default="formProps">' +
+                        '<slot name="headerForm" :search="formProps.fields"></slot>' +
+                    '</m-form-link>' +
+                    // with selection the checked rows are aria-selected and the keys' row aria-current (listKeys.mark)
+                    '<div role="grid" class="table q-table" :aria-multiselectable="selection ? \'true\' : null" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize">' +
+                        '<div v-if="!skipHeader" role="rowgroup" class="thead">' +
+                            '<div role="row" class="tr">' +
+                                '<div v-if="selection" role="columnheader" class="th m-sel"><q-checkbox dense size="sm" :model-value="allSelected" @update:model-value="selectAll"></q-checkbox></div>' +
                                 '<slot name="header" :search="searchObj" :sort-by="sortBy" :order-by="orderBy"></slot>' +
                             '</div>' +
                         '</div>' +
-                        '<div class="tbody">' +
+                        '<div role="rowgroup" class="tbody">' +
                             '<template v-for="(fields, rowIndex) in rowList" :key="rowIndex">' +
-                                '<div class="tr" :class="{selected:selected[rowIndex]}" :tabindex="rowIndex === 0 ? 0 : -1">' +
-                                    '<div v-if="selection" class="td m-sel"><q-checkbox dense size="sm" :model-value="!!selected[rowIndex]" @update:model-value="selected[rowIndex] = $event"></q-checkbox></div>' +
+                                '<div role="row" class="tr" :class="{selected:selected[rowIndex]}" :tabindex="rowIndex === 0 ? 0 : -1"' +
+                                        ' :aria-selected="(selection ? !!selected[rowIndex] : rowIndex === 0) ? \'true\' : \'false\'" :aria-current="selection && rowIndex === 0 ? \'true\' : null">' +
+                                    '<div v-if="selection" role="gridcell" class="td m-sel"><q-checkbox dense size="sm" :model-value="!!selected[rowIndex]" @update:model-value="selected[rowIndex] = $event"></q-checkbox></div>' +
                                     '<slot name="row" :fields="fields" :row-index="rowIndex" :selected="!!selected[rowIndex]"></slot>' +
                                 '</div>' +
                                 '<template v-if="fields.aggregateSubList && fields.aggregateSubList.length">' +
-                                    '<div v-for="(subRow, subIndex) in fields.aggregateSubList" :key="rowIndex+\'_\'+subIndex" class="tr form-list-sub-row"><slot name="subRow" :row="fields" :sub-row="subRow" :sub-index="subIndex"></slot></div>' +
+                                    '<div v-for="(subRow, subIndex) in fields.aggregateSubList" :key="rowIndex+\'_\'+subIndex" role="row" class="tr form-list-sub-row"><slot name="subRow" :row="fields" :sub-row="subRow" :sub-index="subIndex"></slot></div>' +
                                 '</template>' +
                             '</template>' +
-                            '<div v-if="!rowList.length && !loading" class="tr"><div class="td">No results found</div></div>' +
+                            '<div v-if="!rowList.length && !loading" role="row" class="tr"><div role="gridcell" class="td">No results found</div></div>' +
                         '</div>' +
                     '</div>' +
                     // the page buttons again under a list of more than one page: after the table, not a row squeezed into its first column
@@ -3392,10 +3396,11 @@
             this.searchObj = Object.assign({}, this.search || this.$root.currentParameters);
             this.fetchRows();
             moqui.registerScreenForm(this);
+            listKeys.cellRoles(this.$el);
             listKeys.settle(this.$el);
         },
-        // one row the one Tab lands on, whatever rows a sort, a page or a fetch left (moqui.listKeys)
-        updated() { listKeys.settle(this.$el); },
+        // one row the one Tab lands on, whatever rows a sort, a page or a fetch left (moqui.listKeys); the slots' cells as cells
+        updated() { listKeys.cellRoles(this.$el); listKeys.settle(this.$el); },
         beforeUnmount() { moqui.unregisterScreenForm(this); }
     });
 
@@ -10114,6 +10119,45 @@
         },
         LIMIT: 5,
         RECENT_LIMIT: 25,
+        // The palette's Recent (round 3): the records the user last opened that they may still see, as the server lists them
+        // (/apps/recentRecords: HomeServices.get#ShellRecentRecords, the check of an app home's recent-records), so the palette
+        // and the home agree across tabs and sessions. Each row is the record's title under its app's title, to its screen under
+        // linkBase with its parameters, and keeps its entity and id (Assist's @); the record of the screen shown (current:
+        // {entity, id}) is left out, as history leaves out the screen shown. With no record (none answered yet, an empty
+        // answer, the shell outside an apps root) the rows are history, the tab's own screens.
+        recentRows(records, apps, linkBase, history, current) {
+            const rows = [];
+            (Array.isArray(records) ? records : []).forEach((record) => {
+                if (!record || !record.app || !record.title) return;
+                if (current && current.entity === record.recordEntity && String(current.id) === String(record.recordId)) return;
+                const app = (apps || []).find((one) => one && one.name === record.app);
+                const query = moqui.objToSearch(moqui.isPlainObject(record.parameters) ? record.parameters : {});
+                const url = (linkBase || "") + "/" + record.app + (record.path ? "/" + record.path : "") + (query ? "?" + query : "");
+                rows.push(Object.assign({ title: String(record.title), subtitle: app ? app.title : String(record.app), url,
+                    image: app ? app.image : null, imageType: app ? app.imageType : null },
+                    record.recordEntity && record.recordId ? { recordEntity: String(record.recordEntity), recordId: String(record.recordId) } : {}));
+            });
+            return rows.length ? rows : (history || []);
+        },
+        // The server's list is asked again only once it is a minute old (RECENT_FRESH_MS), as the palette opens: the server
+        // keeps each record's check a minute too, so opening the palette renders no screen while the answer is fresh.
+        RECENT_FRESH_MS: 60000,
+        recentDue(at, now) { return !at || now - at >= palette.RECENT_FRESH_MS; },
+        // Whether the palette was opened in this browser session (sessionStorage), so a page asks for its Recent before the
+        // palette opens; set with true. No storage: never.
+        recentUsed(set) {
+            try {
+                if (set) root.sessionStorage.setItem("moqui.palette.used", "1");
+                return root.sessionStorage.getItem("moqui.palette.used") === "1";
+            } catch (err) { return false; }
+        },
+        // The records with the one the tab just showed first (once: the same entity and id leave their place), so it is there
+        // before the next ask; none answered yet stays none.
+        recentNoted(records, record) {
+            if (!Array.isArray(records) || !record || !record.app) return records;
+            const same = (one) => one && one.recordEntity === record.recordEntity && String(one.recordId) === String(record.recordId);
+            return [record].concat(records.filter((one) => !same(one))).slice(0, 50);
+        },
         // > is actions only, : screens only, and the prefix of a palette source (@, #, the gallery's ~) the provider groups of
         // the sources with it (the longest prefix that starts the text); otherwise everything is searched. The text after the
         // prefix is trimmed.
@@ -10712,14 +10756,28 @@
             return table ? recordWalk.rowsOf(table).filter((other) => other.hasAttribute("tabindex") && !other.matches(listKeys.SKIP)) : [];
         },
         // The row the list's Tab goes to: tabindex 0 on it, -1 on the list's other rows, and in a grid (role="grid", the macros')
-        // aria-selected true on it alone, the row the keys act on; and its keys described to a screen reader (aria-describedby,
-        // the hidden hint).
+        // aria-selected true on it alone, the row the keys act on; in a grid whose rows are selected by their check boxes
+        // (aria-multiselectable, an m-form-list with selection) aria-selected is the check and the keys' row is aria-current.
+        // Its keys are described to a screen reader (aria-describedby, the hidden hint).
         mark(rows, current) {
             rows.forEach((other) => {
                 other.setAttribute("tabindex", other === current ? "0" : "-1");
                 const grid = other.closest && other.closest('[role="grid"]');
-                if (grid) other.setAttribute("aria-selected", other === current ? "true" : "false");
+                if (!grid) return;
+                if (grid.getAttribute("aria-multiselectable") !== "true") other.setAttribute("aria-selected", other === current ? "true" : "false");
+                else if (other === current) other.setAttribute("aria-current", "true");
+                else other.removeAttribute("aria-current");
             });
+        },
+        // The cells of a grid's rows under el that have no role of their own (an m-form-list's, which are a .qvue's slots): a
+        // th, or any cell of the head's row, a columnheader, else a gridcell. Only an element child of a row: a slot's text
+        // stays as it is.
+        cellRoles(el) {
+            if (!el || !el.querySelectorAll) return;
+            Array.from(el.querySelectorAll('[role="grid"] [role="row"]')).forEach((row) => Array.from(row.children).forEach((cell) => {
+                if (cell.hasAttribute("role")) return;
+                cell.setAttribute("role", cell.classList.contains("th") || !!cell.closest(".thead") ? "columnheader" : "gridcell");
+            }));
         },
         rove(row) {
             if (!listKeys.rowOf(row)) return;
@@ -10823,6 +10881,8 @@
             const box = listKeys.own(row, ".q-checkbox").find((el) => listKeys.shown(el) && el.getAttribute("aria-disabled") !== "true");
             if (!box) return false;
             box.click();
+            // the click focuses the check box, where the Space's keyup would toggle it back (Quasar's own key): the row keeps the focus
+            if (row.focus) row.focus({ preventScroll: true });
             return true;
         },
         // f: the first find field in the list's head, else the button of its Find Options dialog (the m-container-dialog <list>_hdialog)
@@ -11636,6 +11696,8 @@
                 // the suite shell: shellData (fetched once per page load and after a re-login) and the latest counts; the palette;
                 // the tray's open state, tab, the tabs loaded once and their scroll positions; the quick-create dialog; the ? overlay
                 shellData: null, shellCounts: {}, paletteOpen: false,
+                // the palette's Recent from the server (loadRecentRecords): null until answered, and when it was last asked
+                recentRecords: null, recentRecordsAt: 0, recentPending: null,
                 trayOpen: false, trayTab: "", trayMounted: false, trayLoaded: {}, trayScroll: {},
                 quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, keysHelpShow: false, appearanceShow: false,
                 // the list a record was opened from, for [ and ] (moqui.recordWalk), kept for the tab
@@ -11819,7 +11881,32 @@
                     this.registerProviderKeys();
                     this.restoreTray();
                     this.loadShellIndicators();
+                    // the palette's Recent, asked anew for this session's user: once the page has settled, only when the palette
+                    // was opened before in this browser session (palette.recentUsed); else as it opens
+                    this.recentRecords = null;
+                    this.recentPending = null;
+                    this.recentRecordsAt = 0;
+                    clearTimeout(this.recentTimer);
+                    if (palette.recentUsed()) this.recentTimer = setTimeout(() => this.loadRecentRecords(), 3000);
                 }, moqui.handleAjaxError);
+            },
+            // The palette's Recent (palette.recentRows): /apps/recentRecords, asked as the palette opens once the answer is a minute
+            // old (palette.recentDue), and a moment after the shell data once the palette has been opened in the session, in the
+            // background: the palette shows the answer it has (else the tab's history) and never waits, and an open renders no
+            // screen on the server while the answer is fresh. An answer that comes while the palette is open waits for its next
+            // opening (recentPending), so no row moves under the user. Only the answer to the last ask is taken; a failure keeps
+            // what was there until the next minute.
+            loadRecentRecords() {
+                const now = Date.now();
+                if (!this.userId || !palette.recentDue(this.recentRecordsAt, now)) return null;
+                this.recentRecordsAt = now;
+                const ask = this.recentAsk = (this.recentAsk || 0) + 1;
+                return moqui.request(this.appRootPath + "/apps/recentRecords").then((result) => {
+                    if (ask !== this.recentAsk) return;
+                    if (!result.json || !Array.isArray(result.json.records)) return;
+                    if (this.paletteOpen) this.recentPending = result.json.records;
+                    else this.recentRecords = result.json.records;
+                }, (err) => { console.info("recent records not read", err && err.status); });
             },
             // The indicators of the server (/shellIndicators: the shell-indicator providers), set as the shell's own: asked
             // when the shell data is, when the notification socket opens again, after the soonest refreshInSeconds they name
@@ -12073,6 +12160,10 @@
                 this.recentRecordKey = key;
                 const parameters = Object.assign({}, this.currentParameters || {});
                 recordWalk.CLIENT_STATE.forEach((name) => { delete parameters[name]; });
+                // first in the palette's Recent at once (the server lists it from its next ask)
+                const names = under.split("/");
+                this.recentRecords = palette.recentNoted(this.recentRecords, { app: names[0], path: names.slice(1).join("/"), parameters,
+                    recordEntity: record.entity, recordId: record.id, title: record.title || record.id });
                 return moqui.request(this.appRootPath + "/apps/recentRecord", { method: "POST", params: { moquiSessionToken: this.moquiSessionToken,
                     recordEntity: record.entity, recordId: record.id, recordTitle: record.title || "", screenPath: under,
                     screenParameters: JSON.stringify(parameters) } }).then(null, (err) => { console.info("recent record not kept", err && err.status); });
@@ -12404,6 +12495,14 @@
         watch: {
             // a screen with a record (its context) is kept as one the user last opened, for an app home's recent-records
             screenRecord(record) { this.noteRecentRecord(record); },
+            // the palette's Recent asked again as it opens, once a minute old
+            // the palette's Recent: an answer that came while it was open is shown from this opening; asked again once a minute old
+            paletteOpen(open) {
+                if (!open) return;
+                palette.recentUsed(true);
+                if (this.recentPending) { this.recentRecords = this.recentPending; this.recentPending = null; }
+                this.loadRecentRecords();
+            },
             // a screen neither in the walk of [ and ] nor its list as it was drops the walk (moqui.recordWalk)
             currentLinkUrl() {
                 if (!recordWalk.stale(this.recordWalk, this.currentLinkPath, this.currentParameters)) return;
@@ -12687,9 +12786,11 @@
                 }));
                 return out;
             },
-            // the screens of this page before the current one, newest first (the palette's Recent)
+            // the palette's Recent: the server's recent records (palette.recentRows), else the screens of this page before the
+            // current one, newest first
             paletteRecent() {
-                return this.navHistoryList.slice(1).map((item) => ({ title: item.title, url: item.pathWithParams, image: item.image, imageType: item.imageType }));
+                const history = this.navHistoryList.slice(1).map((item) => ({ title: item.title, url: item.pathWithParams, image: item.image, imageType: item.imageType }));
+                return palette.recentRows(this.recentRecords, this.shellApps, this.linkBasePath, history, this.screenRecord);
             },
             // the help: the documents of each level of the path, as a screen's show on its subscreens (a detail screen's on
             // each tab), each sent by its own screen's screenDoc; a title once, where a screen and its tab name one document
@@ -12826,6 +12927,7 @@
             root.removeEventListener("moqui-assist-context", this.onAssistContext);
             clearInterval(this.shellPollTimer);
             clearTimeout(this.indicatorTimer);
+            clearTimeout(this.recentTimer);
             clearTimeout(this.indicatorDebounce);
             clearTimeout(this.leftResizeTimer);
         }

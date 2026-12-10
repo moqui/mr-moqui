@@ -531,7 +531,7 @@ latest counts). The header, left to right (IronStone style-guide §2.2, design �
   (`m-counter-tray`, the Notifications icon) whose badge is their sum and that opens the tray on its last tab (its tabs switch), and the app
   title gives way to the launcher, so a phone header holds menu, launcher, Search, `+`, the tray, Mail, the theme plugins and the account. Badges are `shellCounts.today`, `chat`,
   `email`, `messages` and `notifications` (a number, or a map's `total`); `updates` has no badge. Without a Notifications tab the
-  notify-history menu stays. The screen history is the palette's Recent.
+  notify-history menu stays. The screen history is the palette's Recent while the server lists no recent record.
 - **Account menu**: the user's avatar with their presence dot as its button; in the menu, the status (`m-user-status-menu`, below) after the user's
   name, then the `accountMenuItems` of every app, Dark/Light, **Theme** (see Themes) and **Appearance…**. The Chat button has the user's own dot
   too. The right `q-drawer` slot stays free for Assist (R1).
@@ -557,7 +557,7 @@ topics, `reloadTrayTab`); Esc still closes the tray and never a float; its links
 is kept with the float places and comes back at a load; the tray's open state stays in `sessionStorage`.
 
 **Palette** (`m-shell-palette`, id `m-palette`): a `q-dialog` at the top, Ctrl+K or Cmd+K anywhere but in a rich-text editor (which keeps
-Ctrl+K). Groups (`moqui.shellPalette.groups`): Recent (the screens of this page before the current one) before any text; then Screens (the
+Ctrl+K). Groups (`moqui.shellPalette.groups`): Recent before any text; then Screens (the
 apps' menus by title), Saved finds (the current menu data's), Actions (the apps' `paletteActions`), and the `shellSearch` groups, asked
 250 ms after the text stops changing, each up to five rows with a "more" row to its `moreUrl`. `>` shows the actions alone, `:` the screens
 alone, and a source's prefix (`@`, `#`, `~`) only its sources' groups (`groups` of the request). The current app's switchers, its
@@ -566,6 +566,18 @@ prefix, before Screens, so a few letters and Enter open one (Comms-Messaging §3
 Enter opens the selected row (the first by default), Ctrl+Enter or Cmd+Enter opens it in a new tab; Enter typed with the text, while a
 lead group may still answer, asks the search at once and opens its first row when the answer comes. Each opening starts empty. The
 desktop and mobile shell has the same palette ([Desktop-Client](Desktop-Client.md#bundled-screens-and-app-windows)).
+
+**The palette's Recent** (round 3; `moqui.shellPalette.recentRows`) is the records the user last opened that they may still see, as an
+app home's `recent-records` lists them (Home pins and recent records, above), so the palette and the home agree across tabs, sessions
+and the terminal: `/apps/recentRecords` answers `HomeServices.get#ShellRecentRecords`, the user's records in every app under the apps
+root, newest first (15), each checked with its app's root (the apps root's subscreen of that name) as the screen root, so the two
+share the kept checks. A row is the record's title under its app's title, to its screen with its parameters. The palette never waits
+for it: the shell asks as the palette opens once the answer is a minute old (`recentDue`), in the background, and shows the answer it
+has; a page asks a moment after its shell data only once the palette has been opened in the browser session (`recentUsed`,
+`sessionStorage`). An answer that comes while the palette is open is shown from its next opening, so no row moves under the user.
+While the answer is fresh an open asks nothing, and the server's checks are kept a minute too, so no screen is rendered on each
+open. A record the tab shows goes first at once (`recentNoted`), before the next ask lists it, and the record of the screen shown is
+left out. With no answer yet, or an empty one, Recent is the screens of this page before the current one.
 
 **Keys** (`moqui.keymap`, design §1.7): `registerScope(scope, bindings)` returns the function that takes them back; a binding is
 `{keys, label, run(event), action, when(), notInEditor}`, keys like `Mod+K` (Ctrl or Cmd), `Ctrl+Shift+A`, `Esc`, `?` or the chord `g c`
@@ -628,7 +640,10 @@ the first row and `-1` on the others, a row focused by a click or Tab becomes th
 `listKeys.rove`), and a key moves the focus. After a list component draws its rows again (a sort, a page, a fetch) it keeps
 exactly one row at `0` (`listKeys.settle`: the focused row, else the first). The div tables are grids (round 2):
 `role="grid"` on the table, `rowgroup` on its head and body, `row` on each row, `columnheader` and `gridcell` on the cells, in
-the macros and `m-static-form-list` (`m-form-list`, whose cells are a `.qvue`'s, has none); the row the keys act on, the one at
+the macros, `m-static-form-list` and `m-form-list` (round 3: its cells are a `.qvue`'s slots, so after each draw
+`listKeys.cellRoles` gives a child of a row with no role its own, a `th` or a cell of the head's row `columnheader`, else
+`gridcell`; its header find form is before the grid; with `selection` the grid is `aria-multiselectable`, the checked rows are
+`aria-selected` and the row the keys act on is `aria-current`); the row the keys act on, the one at
 tabindex 0, is `aria-selected="true"` and the others `false` (`listKeys.mark`), while the selection check box says what is
 selected. A focused row is described by a hidden hint of its keys (`aria-describedby`, `labels.listKeysHint`). The focus ring
 is a transparent outline too, so forced colors draw it. Roving tabindex rather than `aria-activedescendant`: the focus is on

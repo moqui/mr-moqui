@@ -3,9 +3,11 @@
 // recent record is kept once a minute without its credential-like parameters, the latest 50, and listed only while its screen
 // still shows it to the user (a user whose entity access comes from a screen grant, under an entity filter: not another
 // organization's record, nor one deleted, nor one behind a denied screen, whose refusal keeps no failure row) and only for them;
-// the home's widgets draw as links in the terminal's render, an empty one as None yet under its title.
+// the home's widgets draw as links in the terminal's render, an empty one as None yet under its title; the palette's Recent lists
+// the same records under an apps root.
 // Run: ./moq test framework --spec HomeWidgets
 const ROOT = "component://framework/test/screen/HomeRoot.xml"
+const APPS = "component://framework/test/screen/HomeApps.xml"
 const ITEMS = "component://framework/test/screen/HomeItems.xml.form_list$ItemList"
 const GUARDED = "component://framework/test/screen/HomeGuarded.xml.form_list$GuardedList"
 const HOME = "org.moqui.ui.HomeServices"
@@ -169,6 +171,16 @@ feature("a recent record is listed while its screen shows it to the user: not an
             const failuresBefore = failures()
             const before = listed()
             const failuresAfter = failures()
+            // the palette's Recent: the same records under the apps root, by the same kept checks; an app not under it is none
+            asAdmin(() => make(RECENT, {userId: SPEC_USER, recordEntity: "spec.home.FilteredRecord", recordId: "HW1X", appName: "otherSpec",
+                screenPath: "Item/Detail", screenParameters: JSON.stringify({recordId: "HW1"}), title: "Elsewhere",
+                lastViewedDate: ec.user.nowTimestamp, viewCount: 1}))
+            const shell = Array.from(ec.service.sync().name(HOME + ".get#ShellRecentRecords").parameters({appsRoot: APPS}).call()?.records || [])
+                .map(record => record.app + ":" + record.recordId + ":" + record.path).sort().join(",")
+            // an app's root by its name under the apps root: the screen named, not its default subscreen, through a no-sub-path
+            // wrapper; none for a transition
+            const locations = [ec.screen.pathLocation(APPS, "homeSpec"), ec.screen.pathLocation(APPS, "nope"),
+                ec.screen.pathLocation(ROOT, "Item/markSeen"), ec.screen.pathLocation(ROOT, "Item"), ec.screen.pathLocation(APPS, "wrapped")]
             asAdmin(() => ec.entity.find("spec.home.FilteredRecord").condition("recordId", "HW2").deleteAll())
             ec.cache.getCache("moqui.home.recent.visible").clear()
             const after = listed()
@@ -180,19 +192,22 @@ feature("a recent record is listed while its screen shows it to the user: not an
             const marked = asAdmin(() => Number(ec.entity.find("moqui.test.TestEntity").condition("testId", "like", "HWT_%").count()))
             const errors = ec.message.getErrorsString()
             return {first, again, undefinedEntity, badPath, transitionNoted, marked, direct, before, after, failuresBefore, failuresAfter,
-                parameters: kept?.screenParameters, viewCount: Number(kept?.viewCount), errors}
+                parameters: kept?.screenParameters, viewCount: Number(kept?.viewCount), errors, shell, locations}
         } finally {
             ec.message.clearErrors()
             ec.user.internalLoginUser("john.doe")
         }
     },
-    then({first, again, undefinedEntity, badPath, transitionNoted, marked, direct, before, after, failuresBefore, failuresAfter, parameters, viewCount, errors}) {
+    then({first, again, undefinedEntity, badPath, transitionNoted, marked, direct, before, after, failuresBefore, failuresAfter, parameters, viewCount, errors, shell, locations}) {
         first === true && again === false
         undefinedEntity === false && badPath === false
         transitionNoted === false
         marked === 0
         direct === 404
         before === "HW1,HW2"
+        shell === "homeSpec:HW1:Item/Detail,homeSpec:HW2:Item/Detail"
+        locations[0] === ROOT && locations[1] === null && locations[2] === null
+        locations[3] === "component://framework/test/screen/HomeItem.xml" && locations[4] === locations[3]
         after === "HW1"
         failuresAfter === failuresBefore
         parameters === JSON.stringify({recordId: "HW1"})
@@ -234,5 +249,33 @@ feature("the home's widgets draw as the user's pins and recent records in the te
         // an empty widget says so under its title; the others, with their links, do not
         out.output.includes('"text":"Nothing pinned"')
         out.output.split('"text":"None yet"').length === 2
+    }
+})
+
+// The palette's Recent through its transition (apps.xml recentRecords): 401 without a user; with one, the records under the
+// apps root the transition is on (its screen's location), here the gallery's Detail of an enumeration.
+feature("/apps/recentRecords answers 401 without a user, and the user's records of the apps under the root it is on", {
+    when() {
+        const render = () => ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("apps/recentRecords", {}, "get")
+        const clearMine = () => asAdmin(() => ec.entity.find(RECENT).condition("userId", ec.user.userId).deleteAll())
+        clearMine()
+        try {
+            call("note#RecentRecord", {recordEntity: "moqui.basic.Enumeration", recordId: "STT_INTERNAL", recordTitle: "Internal",
+                screenPath: "gallery/Detail", screenParameters: {enumId: "STT_INTERNAL"}})
+            const listed = render()
+            ec.user.logoutUser()
+            let refused = null
+            try { refused = render() } finally { ec.user.internalLoginUser("john.doe") }
+            return {records: Array.from(listed.jsonObject?.records ?? []), errors: listed.errorMessages.length, status: refused.status}
+        } finally {
+            ec.message.clearErrors()
+            clearMine()
+        }
+    },
+    then({records, errors, status}) {
+        errors === 0
+        records.length === 1 && records[0].app === "gallery" && records[0].recordId === "STT_INTERNAL" && records[0].path === "Detail"
+        records[0].parameters.enumId === "STT_INTERNAL"
+        status === 401
     }
 })

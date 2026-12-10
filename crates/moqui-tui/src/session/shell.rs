@@ -121,6 +121,25 @@ pub struct PaletteRow {
     pub act: MenuAct,
 }
 
+/// A record of the palette's Recent (`/apps/recentRecords`, the records the user last opened that they may still see, as an
+/// app home's `recent-records` checks them): the record, its title, and its screen under the apps root with its parameters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RecentRecord {
+    pub entity: String,
+    pub id: String,
+    pub title: String,
+    /// The app's name under the apps root.
+    pub app: String,
+    /// The url to open: `/apps/<app>/<path>?<parameters>`.
+    pub url: String,
+}
+
+/// How long the server's Recent is shown before the palette asks for it again (the server keeps each record's check as
+/// long).
+const RECENT_FRESH: Duration = Duration::from_secs(60);
+/// The most rows of the palette's Recent.
+const RECENT_ROWS: usize = 8;
+
 /// A click-to-edit value being edited: the text, and for a select the option chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Editor {
@@ -258,6 +277,30 @@ impl Session {
             .filter(|(name, _)| !["peekId", "treeLevel", "_openDialog", "pageIndex"].contains(&name.as_str()))
             .map(|(name, value)| (name.clone(), serde_json::Value::String(value.clone())))
             .collect();
+        // first in the palette's Recent at once (the server lists it from its next ask); none answered yet stays none
+        if let Some(records) = self.recent_records.as_mut() {
+            let (app, _) = under.split_once('/').unwrap_or((under.as_str(), ""));
+            let query: Vec<String> = parameters
+                .iter()
+                .map(|(name, value)| format!("{}={}", encode(name), encode(value.as_str().unwrap_or_default())))
+                .collect();
+            let url = if query.is_empty() {
+                format!("/apps/{under}")
+            } else {
+                format!("/apps/{under}?{}", query.join("&"))
+            };
+            records.retain(|one| !(one.entity == entity && one.id == id));
+            records.insert(
+                0,
+                RecentRecord {
+                    entity: entity.clone(),
+                    id: id.clone(),
+                    title: if title.is_empty() { id.clone() } else { title.clone() },
+                    app: app.to_string(),
+                    url,
+                },
+            );
+        }
         self.lanes.push(
             Purpose::RecentRecord,
             LinkCall::Json {
@@ -391,11 +434,34 @@ impl Session {
                 rows.push(row("Apps", &app.title, &url, MenuAct::Url(url.clone())));
             }
         }
-        let mut seen = BTreeSet::new();
-        for location in self.nav.history().rev() {
-            let url = location_text(location);
-            if hit(&url) && seen.insert(url.clone()) && seen.len() <= 8 {
-                rows.push(row("Recent", &location.path, &url, MenuAct::Url(url.clone())));
+        // Recent: the records the server lists (as an app home's recent-records) but the screen's own, else the screens this
+        // session went to
+        match self.recent_records.as_deref() {
+            Some(records) if !records.is_empty() => {
+                let shown = self.screen_record();
+                let others = records.iter().filter(|record| {
+                    shown
+                        .as_ref()
+                        .is_none_or(|(entity, id, _)| !(*entity == record.entity && *id == record.id))
+                });
+                for record in others {
+                    let app = self.app_title(&record.app);
+                    if hit(&record.title) || hit(&app) {
+                        rows.push(row("Recent", &record.title, &app, MenuAct::Url(record.url.clone())));
+                    }
+                    if rows.iter().filter(|row| row.group == "Recent").count() >= RECENT_ROWS {
+                        break;
+                    }
+                }
+            }
+            _ => {
+                let mut seen = BTreeSet::new();
+                for location in self.nav.history().rev() {
+                    let url = location_text(location);
+                    if hit(&url) && seen.insert(url.clone()) && seen.len() <= RECENT_ROWS {
+                        rows.push(row("Recent", &location.path, &url, MenuAct::Url(url.clone())));
+                    }
+                }
             }
         }
         let creates = self.quick_create_items();
@@ -454,6 +520,97 @@ impl Session {
             text: if go { "/".to_string() } else { String::new() },
             at: 0,
         }));
+        if !go {
+            // an answer that came while the palette was open is shown from this opening
+            if let Some(records) = self.recent_pending.take() {
+                self.recent_records = Some(records);
+            }
+            self.ask_recent_records();
+        }
+    }
+
+    /// The palette's Recent is asked as the palette opens, once the answer is a minute old (or none came): in the
+    /// background, so the palette shows what it has (else the screens gone to) and never waits, and an open renders no
+    /// screen on the server while the answer is fresh. An answer that comes while the palette is open waits for its next
+    /// opening, so no row moves under the user. A failure keeps what was there until the next minute.
+    fn ask_recent_records(&mut self) {
+        let now = Instant::now();
+        if self.recent_at.is_some_and(|at| now.duration_since(at) < RECENT_FRESH) {
+            return;
+        }
+        self.recent_at = Some(now);
+        self.lanes.push(
+            Purpose::RecentRecords,
+            LinkCall::Json {
+                url: "/apps/recentRecords".to_string(),
+                method: "get".to_string(),
+                parameters: BTreeMap::new(),
+            },
+        );
+    }
+
+    /// The records come: each a row to its screen under the apps root, with its parameters.
+    pub(super) fn recent_records_reply(&mut self, result: Result<serde_json::Value, LinkError>) {
+        let Ok(value) = result else {
+            return;
+        };
+        let Some(list) = value.get("records").and_then(serde_json::Value::as_array) else {
+            return;
+        };
+        let records = list
+            .iter()
+            .filter_map(|record| {
+                let app = json_text(record, "app");
+                let title = json_text(record, "title");
+                if app.is_empty() || title.is_empty() {
+                    return None;
+                }
+                let path = json_text(record, "path");
+                let query: Vec<String> = record
+                    .get("parameters")
+                    .and_then(serde_json::Value::as_object)
+                    .into_iter()
+                    .flatten()
+                    .map(|(name, value)| {
+                        let value = value.as_str().map_or_else(|| value.to_string(), str::to_string);
+                        format!("{}={}", encode(name), encode(&value))
+                    })
+                    .collect();
+                let mut url = format!("/apps/{app}");
+                if !path.is_empty() {
+                    url = format!("{url}/{path}");
+                }
+                if !query.is_empty() {
+                    url = format!("{url}?{}", query.join("&"));
+                }
+                Some(RecentRecord {
+                    entity: json_text(record, "recordEntity"),
+                    id: json_text(record, "recordId"),
+                    title,
+                    app,
+                    url,
+                })
+            })
+            .collect();
+        if self
+            .overlays
+            .iter()
+            .any(|overlay| matches!(overlay, Overlay::Palette(_)))
+        {
+            self.recent_pending = Some(records);
+        } else {
+            self.recent_records = Some(records);
+        }
+    }
+
+    /// The title of the app of that name under the apps root, else the name.
+    fn app_title(&self, name: &str) -> String {
+        let url = format!("/apps/{name}");
+        self.shell
+            .apps
+            .iter()
+            .find(|app| terminal_url(&app.url).split(['?', '#']).next() == Some(url.as_str()))
+            .map_or_else(|| name.to_string(), |app| app.title.clone())
     }
 
     pub(super) fn palette_key(&mut self, mut palette: Palette, press: &KeyPress) {
