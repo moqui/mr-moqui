@@ -775,11 +775,11 @@ every display as its label and text already.
 **Fields and list rows under compact.** A field with an input is 34 px with its label and 32 px without (a list's row editor):
 the label small at the top of the box and the value (a text, a date, a drop-down's chosen option) on its own line under it,
 both inside the box (a single drop-down's long option cut on its line beside its search input); a labeled field of a form (not
-a list header's filter) is at least 6rem wide, so a short label over a narrow input is not cut. A form-list's row is one line:
-a cell of one text keeps it on its line, clipped with an ellipsis when the columns do not all fit, whole on hover
-(`moqui.clippedCell` sets its title) and, on a touch screen, on a tap of the text (`moqui.clippedTap`, `m-clip-open`; a link's
-tap opens its record). A cell of several blocks is left as it was; a number and a cell of buttons or inputs keep their width;
-give a field's widget the style `m-wrap` (or `m-wrap-anywhere`) to keep its text on several lines, a long description for one.
+a list header's filter) is at least 6rem wide, so a short label over a narrow input is not cut. A form-list's row is 24 px and
+reads as lines of text: its cells start on the row's first line (`vertical-align: baseline`), every line 18 px, so a row whose
+long name wraps grows a line at a time; a row's dense buttons (20 px, on the text's line) and its selection checkbox fit
+the 24 px. How a list's text wraps, and which columns a narrow list leaves out, is in
+[Lists by width](#lists-by-width).
 
 **A screen's density wins over the preference.** `density="handheld"` on a screen (an app root or any screen; the screens below it
 inherit it) is in that screen's entry of the menu data (`density`), and the root's `screenDensity` is that of the deepest screen of
@@ -1077,6 +1077,68 @@ collapse-quotes="true" dark="auto"/>` (with `id`, `condition` and `style`). The 
 template text, so nothing in a message is compiled; a server-static screen binds them over its data. The html mode cleans the
 HTML on the server (`StringUtilities.cleanHtml`, the safe set without styles) into a frame sandboxed without scripts that loads
 no image but `data:`; the text and print modes write the text (or the HTML's text).
+
+## Lists by width
+
+A form-list in the browser shows the columns that fit its width, and wraps its text rather than cutting it
+(plans/MR-Upgrade-Framework.md, Round 3).
+
+**Text wraps.** A list cell's text wraps: a long name takes a second line, nothing is hidden behind an ellipsis. What reads as
+one token keeps its line whole, neither wrapped nor cut: an id (`m-id`, which the macros give a display of a field named
+`...Id`), a date or a time (`m-date`, a display whose `format` is a date's in a server-static screen; the value classes
+`Timestamp`, `Date`, `Time` in a merged one), a number or an amount (right aligned, `currency`, a number's value class), a
+status word (`m-status`, which the macros give a `display-entity` of `moqui.basic.StatusItem`; a chip) and a button. In the
+field's `style`: `m-wrap` lets such a field wrap after all; `m-clip` keeps a long text to one line of at most
+`--m-clip-width` (24rem), cut with an ellipsis, for a free text in a dense list where a line a row matters more than the text.
+A cut `m-clip` text shows whole on hover (`moqui.clippedCell` sets its title) and, on a touch screen, on a tap of it that is
+not a link (`moqui.clippedTap`, `m-clip-open`); a tap again closes it. Plain html (`moqui-html.css`) keeps the same tokens on
+their line and wraps the rest, `m-clip` too (it has no script to show a cut text).
+
+**Columns by width** (`moqui.listColumns`, the `v-m-columns` directive). ScreenQvt.js writes `v-m-columns` on a list's grid
+(its value `{fields, priorities}`: the field names of each column and the priorities they declare) and `m-static-form-list`
+adds it to its own (from `columnPriorities` and `columnNames`, or the columns it lays out); the shell registers the directive
+(`qvt.columnsDirective`). As the list narrows, the column of the largest priority number goes first, of one priority the
+rightmost first, until the rest fit; as it widens they come back, a column only with 24 px more room than it needs (so a page
+scroll bar that comes and goes with the rows' height does not flip it). A column the list is filtered by (a find parameter of
+one of its fields, its `_from`, `_thru`, `_period` or `_pdate`, in the page's address or the list's in-place query) is never
+left out. A column's priority:
+
+| Priority | Column |
+|---|---|
+| declared | `priority` on a form-list `field` (mr-xml-form.xsd): 1 is kept longest; a column of several fields takes the smallest of theirs; the first column too |
+| 1 | the first column (the record link), never left out |
+| 2 | a column whose data rows hold a link, a button, an input, a number or an amount, a status or a chip; and the first column of text that wraps (a name) |
+| 3 | a column no wider than 10rem on one line: an id, a code, a date, a short name |
+| 4 | a text up to 20rem on one line |
+| 5 | a longer text |
+
+What a column holds is read from its data rows, not the first, second or last (add) rows nor the total row. A column needs its
+width on one line; one whose text wraps needs half that, at least 10rem and at least its narrowest (its longest word, its
+title), so a long name takes a second line before a column goes. The widths are measured once for the rows drawn (each column on
+one line, then each at its narrowest: the classes `m-cols-natural` and `m-cols-least` on the grid for the measure, read as
+layout widths, `offsetWidth`, so a dialog's opening scale does not change them), and again when the rows or their text change
+or the density does; a resize only plans again, and a fit that leaves the room, the rows and the columns left out as they were
+writes nothing. Every list waiting is measured together in the next frame, with each layout written for all of them before it
+is read, and the scroll places around the lists are put back after it. The columns left out are `m-col-off` in every row of as
+many cells as the head (not a sub-row); the selection column's width is kept out of the room.
+
+The room is read while the grid is as wide as it could be (`m-cols-probe`): its `q-table__container`'s inner width, which a
+box with a max-width (a dialog's card) then gives, and no more than the inner width of the box that keeps its width as columns
+are left out: the container, or the box above the highest one whose width follows its content (an inline or table box, a
+float, a `col-auto`), as for a list in a panel's table cell. Both are observed (a ResizeObserver).
+
+The columns are those the list draws: the user's choice (`select-columns`, a saved find's columns) is applied by the server
+before, so width leaves out only of what the user chose, and a column the user did not choose never comes back by width. While
+any column is left out the header row ends in a `+n` control (`m-cols-more`, kept the last cell of the head): its title names
+the columns left out, and a click shows them all, the list then scrolling sideways in its box, until a click on it (now `−n`)
+fits them again; when it goes while it has the focus, the focus goes to the head row. The values of every row are then side by
+side, which a row's tooltip or expansion would not give, and the control works by keyboard and on a touch screen; the record
+itself (its row's link, or peek beside the list) shows every value too. A list without a header row is not fitted.
+`m-form-list` (a `.qvue`'s list) is not fitted yet.
+
+The terminal does not read `priority`: it lays out a list's columns in order and scrolls a wide one sideways with its first
+column kept (Shift+Right, [TUI](TUI.md)), so every column stays in reach in the order of the titles; leaving some out by
+priority would make Shift+Right's order differ from the screen's. Plain html shows every column, its table scrolling.
 
 ## List views: board, calendar and tree
 

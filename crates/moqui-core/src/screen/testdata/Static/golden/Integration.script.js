@@ -95,7 +95,8 @@ return function render(_ctx, _cache) {
       action: "/Integration/go",
       disable: _ctx.$scope['mqDisable_534ed201d6b5c9ca']!==false,
       "disable-key": "mqDisable_534ed201d6b5c9ca",
-      "list-name": "rows"
+      "list-name": "rows",
+      "column-names": [['id'],['day']]
     }, {
       header: _withCtx((hs) => [
         _createElementVNode("div", {

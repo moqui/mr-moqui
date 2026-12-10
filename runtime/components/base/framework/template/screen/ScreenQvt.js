@@ -1014,7 +1014,9 @@
             const attrs = {
                 name, id: id + "_display", label: formKind === "form-single" ? label(n) : null, "label-wrapper": formKind === "form-single" || null,
                 "compact-text": (formKind === "form-single" && st.textBox) || null, tooltip: tip(n),
-                class: cls(align === "center" ? "text-center" : align === "right" ? "text-right" : null, xn(at(n, "style")) || null)
+                // a status word (m-status), which a list cell keeps on its line
+                class: cls(/(^|\.)StatusItem$/.test(at(n, "entity-name")) ? "m-status" : null, align === "center" ? "text-center" : align === "right" ? "text-right" : null,
+                    xn(at(n, "style")) || null)
             };
             if (st.inForm) {
                 Object.assign(attrs, { "v-model": fieldRef(name), ":display": fieldRef(fnmWith(n, "_display")) });
@@ -1913,12 +1915,17 @@
                     return Number.isFinite(value) && value >= 0 ? String(value) : null;
                 };
                 // a grid (role="grid", rows and cells by their roles): a focused row is aria-selected, the one the row keys act on
+                // v-m-columns: the columns that fit the list's width (moqui.listColumns): the field names of each column, by which a find
+                // parameter keeps it, and the priority each column's fields declare (the smallest; 0 for none) when any does
+                const priorities = visible.map((col) => col.reduce((least, f) => (f.priority && (!least || f.priority < least) ? f.priority : least), 0));
+                const columnsInfo = "{fields:[" + visible.map((col) => "[" + col.map((f) => sq(f.name)).join(",") + "]").join(",") + "]" +
+                    (priorities.some((p) => p > 0) ? ",priorities:[" + priorities.join(",") + "]" : "") + "}";
                 w(' <div role="grid" class="' + cls("table q-table", xn(at(n, "style")) || null) + '" id="' + e(formId) + '_table"' +
-                    A({ "data-count": pageOf("Count"), "data-page-index": pageOf("PageIndex"), "data-page-size": pageOf("PageSize") }) + ">");
+                    A({ "data-count": pageOf("Count"), "data-page-index": pageOf("PageIndex"), "data-page-size": pageOf("PageSize"), "v-m-columns": columnsInfo }) + ">");
                 if (!skipHeader) {
                     w('<div role="rowgroup" class="thead"><div role="row" class="tr">');
                     if (rowSel) {
-                        w('<div role="columnheader" class="th"><span class="q-my-auto"><q-checkbox dense size="sm" v-model="formProps.checkboxAllState" @update:model-value="formProps.setCheckboxAllState"><q-tooltip>{{formProps.checkboxAllState ? ' + sq(L("Unselect All")) + " : " + sq(L("Select All")) +
+                        w('<div role="columnheader" class="th m-sel"><span class="q-my-auto"><q-checkbox dense size="sm" v-model="formProps.checkboxAllState" @update:model-value="formProps.setCheckboxAllState"><q-tooltip>{{formProps.checkboxAllState ? ' + sq(L("Unselect All")) + " : " + sq(L("Select All")) +
                             '}}</q-tooltip></q-checkbox><q-btn flat round dense size="sm" icon="more_vert" :color="formProps.checkboxStates && formProps.checkboxStates.includes(true) ? \'primary\' : \'grey-7\'" aria-label="' + e(L("Row Actions")) + '"><q-tooltip>' + t(L("Row Actions")) + '</q-tooltip><q-menu anchor="top left" self="bottom left">');
                         selectedRowCard(cfg);
                         w("</q-menu></q-btn></span></div>");
@@ -2849,6 +2856,7 @@
                 "headerStyle": ${noL10n(headerField ? attr(headerField, "container-style") : "")},
                 "orderBy": ${lit(orderBy)},
                 "sub": ${attr(field, "aggregate") === "sub-list"},
+                ${Number(attr(field, "priority")) > 0 ? `"priority": ${Number(attr(field, "priority"))},` : ""}
                 "input": ${S.takesInput(field)},
                 "inputRows": ${JSON.stringify(["first", "second", "last"].filter((kind) => S.takesInput(field, kind + "-row-field")))},
                 "submit": ${!!(header && child(header, "submit"))},

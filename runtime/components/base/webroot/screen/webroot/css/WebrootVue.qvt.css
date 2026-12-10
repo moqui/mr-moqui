@@ -345,7 +345,7 @@ body.m-float-over-modal .q-menu, body.m-float-over-modal .q-dialog.m-assist-popu
 /* a caption: grey-7 in light, grey-5 in dark */
 .m-muted { color:var(--m-text-muted); }
 .m-wrap-anywhere { overflow-wrap:anywhere; }
-/* a field whose text may take several lines where a list keeps its rows to one (compact) */
+/* a field whose text may take several lines where it would keep its line (a list cell of a number, a date or an id) */
 .m-wrap { overflow-wrap:break-word; }
 /* the tonal tint of .m-btn-tonal on a q-chip or q-badge, a status chip: the tint follows the text color, so the variants are the
    text-<color> classes (class="m-tonal text-positive"; not color=, whose bg-* class would cover the tint); primary without one */
@@ -462,6 +462,32 @@ td, .td { min-height:21px; }
 .q-table .tbody .td { font-size: calc(13px * var(--m-fs-small-scale)); }
 
 .q-table--no-wrap .th, .q-table--no-wrap .td { white-space: nowrap; }
+/* A list cell's text wraps (docs/ui/Qvt-Client.md, Lists by width): a long name takes a second line rather than being cut. What
+   reads as one token keeps its line whole, neither wrapped nor cut: an id (m-id), a date or a time (m-date, the value classes), a
+   number or an amount (right aligned, a number's value class), a status word (m-status, a chip) and a button. m-wrap lets such
+   a field wrap after all. m-clip, which a field asks for in its style, keeps a long text to one line of at most --m-clip-width,
+   cut with an ellipsis and whole on hover (moqui.clippedCell sets its title) or, on a touch screen, a tap (m-clip-open). */
+.q-table .tbody .td { overflow-wrap: break-word; }
+.q-table .tbody .td :is(.m-id, .m-date, .Timestamp, .Date, .Time, .currency, .BigDecimal, .Long, .Integer, .Double, .m-status, .q-chip, .q-btn),
+    .q-table .tbody .td > .form-group.text-right { white-space: nowrap; }
+.q-table .tbody .td .m-wrap { white-space: normal; }
+.q-table .tbody .td .m-clip { display: inline-block; max-width: var(--m-clip-width, 24rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    vertical-align: bottom; }
+.q-table .tbody .td .m-clip.m-clip-open { white-space: normal; overflow-wrap: anywhere; }
+/* Columns chosen by width (moqui.listColumns): a column the list's width leaves out (m-col-off), the two layouts it measures the
+   columns in (each column on one line; each at its narrowest), the probe of its room, and the header's control that shows the
+   columns left out */
+.q-table .m-col-off { display: none !important; }
+.table.m-cols-natural, .table.m-cols-least { table-layout: auto; }
+.table.m-cols-natural { width: max-content !important; }
+.table.m-cols-natural :is(.th, .td), .table.m-cols-natural :is(.th, .td) * { white-space: nowrap !important; }
+.table.m-cols-least { width: min-content !important; }
+/* the room probe: the grid as wide as it could be, so a box with a max-width, or one that follows its content, gives its room */
+.table.m-cols-probe { min-width: 200vw !important; }
+.q-table .th.m-cols-more { width: 1%; padding-left: 0; padding-right: 4px; text-align: right; vertical-align: middle; }
+.m-cols-more-btn { font: inherit; font-size: calc(12px * var(--m-fs-small-scale)); line-height: 18px; padding: 0 6px; border: 0; border-radius: 9px;
+    color: var(--m-link); background: color-mix(in srgb, currentColor 12%, transparent); cursor: pointer; white-space: nowrap; }
+.m-cols-more-btn:focus-visible { outline: 2px solid var(--q-primary); outline-offset: 1px; }
 .q-table--grid .q-table__middle .thead, .q-table--grid .q-table__middle .thead .th { border: 0 !important; }
 
 .q-table--horizontal-separator .thead .th, .q-table--cell-separator .thead .th, .q-table--horizontal-separator .tbody .tr:not(:last-child) .td,
@@ -1193,23 +1219,14 @@ body.m-density-compact .m-container-box .q-card__section--vert { padding:4px 8px
 body.m-density-compact .q-table--dense .q-table .th, body.m-density-compact .q-table--dense .q-table .td { padding:2px 6px; }
 body.m-density-compact .q-table--dense .q-table .thead .tr, body.m-density-compact .q-table--dense .q-table .tbody .tr,
     body.m-density-compact .q-table--dense .q-table .tbody .td { height:24px; }
-/* compact: a list's row is one line (MR-Upgrade §5.3). A cell's text stays on its line and, when the columns do not all fit, is
-   clipped with an ellipsis, and shows whole on hover (moqui.clippedCell sets its title): the cell is a grid of minmax(0,
-   max-content) columns side by side (its one widget and the &nbsp; a conditional field writes beside a link), so it has no
-   min-content width and its column may shrink. Only a cell of one widget: one of several (stacked blocks, a field row) is left
-   as it was. A number (right aligned, or a number field's display) is never cut, nor a cell of buttons or inputs: each keeps
-   its width on one line. A field whose style is m-wrap (or m-wrap-anywhere), or a pre, wraps as it did. On a touch screen,
-   where there is no hover, a tap on a clipped text that is not a link shows it whole (m-clip-open). */
-body.m-density-compact .q-table .tbody .td > .form-group:has(> :only-child):not(.text-right):not(:has(.q-btn, .q-field, input, textarea, select, .q-checkbox,
-        .q-toggle, .q-radio, .text-right, .currency, .BigDecimal, .Long, .Integer, .Double, .m-wrap, .m-wrap-anywhere, pre)) {
-    display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0, max-content); justify-content:start; }
-body.m-density-compact .q-table .tbody .td > .form-group:has(> :only-child):not(.text-right):not(:has(.q-btn, .q-field, input, textarea, select, .q-checkbox,
-        .q-toggle, .q-radio, .text-right, .currency, .BigDecimal, .Long, .Integer, .Double, .m-wrap, .m-wrap-anywhere, pre)) > * {
-    min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-body.m-density-compact .q-table .tbody .td > .form-group > .m-clip-open { white-space:normal !important; overflow-wrap:anywhere; }
-body.m-density-compact .q-table .tbody .td > .form-group.text-center, body.m-density-compact .q-table .tbody .td.text-center > .form-group { justify-content:center; }
-body.m-density-compact .q-table .tbody .td > .form-group:is(.text-right, :has(.text-right, .currency, .BigDecimal, .Long, .Integer, .Double)):not(:has(.m-wrap, .m-wrap-anywhere)),
-    body.m-density-compact .q-table .tbody .td .q-btn { white-space:nowrap; }
+/* compact: a row of text cells reads as lines of text. Each cell starts on the row's first line (baseline: a wrapped name's first
+   line, an amount, a status chip and a button's label on one line), every line 18 px, so a row is 24 px and grows a line at a
+   time; the text-wrap rules of a list's cells are above (the div table) and the same in both densities */
+body.m-density-compact .q-table .tbody .td { line-height:18px; vertical-align:baseline; }
+/* a row's dense buttons and its selection checkbox fit the 24 px row: a button 20 px high on the text's line */
+body.m-density-compact .q-table .tbody .td .q-btn--dense { min-height:20px; margin-top:0; margin-bottom:0; padding:0 6px; font-size:13px; line-height:18px; vertical-align:top; }
+body.m-density-compact .q-table .tbody .td .q-btn--dense .q-btn__content { line-height:18px; }
+body.m-density-compact .q-table .tbody .td .q-btn--dense .q-icon { font-size:18px; }
 /* compact fields: 34 px with a label, 32 without (a list's row editor). The label sits small at the top of the box (always floated:
    the fields are stack-label) and the value on its own line under it, both inside the box, whether the value is an input's text, a
    date or a drop-down's chosen option (q-select is auto-height: its control-container takes the label's room, not the native's

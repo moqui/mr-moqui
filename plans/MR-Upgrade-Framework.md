@@ -824,3 +824,112 @@ the precompiled components; `HomeWidgets` 6 passed; `moqui test-client webroot -
 
 - The macros' lists with `row-selection` (`ScreenQvt.js`, `ScreenQvtStatic.js`, `m-static-form-list`) keep `aria-selected` on
   the row the keys act on rather than on the checked rows.
+
+## Round 3: lists by width
+
+Batch `r3cols`, Dec 10, 2026: the browser client's lists choose their columns by width and wrap their text, the user's two
+asks after the round 2 browser check (Marble MR-Upgrade §5.3: "a narrower set covers windows under 1280 px"). Docs:
+[Qvt-Client, Lists by width](../docs/ui/Qvt-Client.md#lists-by-width), Practices-App-Dev Lists, XSD `form-list field@priority`.
+
+- **Columns by width, not named sets.** A form-list `field` takes `priority` (1 kept longest; a column of several fields the
+  smallest of theirs). The client (`moqui.listColumns`, the directive `v-m-columns` that ScreenQvt.js writes on the grid and
+  `m-static-form-list` adds to its own) fits the columns to the list's box (a ResizeObserver): the largest number goes first,
+  of one number the rightmost, and they come back as it widens (24 px of slack against a scroll bar's flip). A fit by the
+  list's own width, not breakpoints, so a narrow list in a wide window, a list beside peek and a short list all get it right,
+  and a list that fits loses nothing. Named sets per breakpoint were not chosen: each list would need several, and they would
+  go stale as columns are added.
+- **A default that needs no declaration.** The first column 1 (never out); buttons, inputs, numbers, statuses and chips 2;
+  then by the column's measured width on one line: up to 10rem (ids, dates, codes, short names) 3, up to 20rem 4, longer text
+  5. A column needs its one-line width, a wrapping one half that (at least 10rem and its longest word), so a long name takes a
+  second line before a column goes. Every list has this today; Marble adds `priority` where the default is wrong (a find's
+  party is a `priority="2"`). Measured once per rows drawn (two layouts, written for every list waiting before any is read),
+  planned again on a resize without measuring.
+- **The user's choice wins**: width leaves out only of the columns drawn, and those are the user's (select-columns, a saved
+  find) when the user chose; `m-static-form-list` takes the priorities by field and reads them over the user's columns.
+- **Hidden values stay reachable** through the header's `+n` control (its title names the columns left out): a click shows
+  every column, the list scrolling sideways, and `−n` fits them again. Chosen over a row tooltip (no touch, no keyboard,
+  one row at a time) and a row expansion (a div table cannot span a row, and it compares nothing): the values of every row
+  are then side by side. The record (its link, peek) shows every value too.
+- **Text wraps.** A list cell's text wraps in both densities; an id (`m-id`), a date (`m-date`, the value classes), an amount
+  or number, a status word (`m-status`, new on a `display-entity` of `StatusItem` in the qvt, static and html macros; chips)
+  and a button keep their line, neither wrapped nor cut. `m-wrap` lets such a field wrap. The round 2 one-line grid, its
+  hover title and tap are gone for plain text: only a field styled `m-clip` (new, opt-in, for a free text in a dense list) is
+  one line, at most 24rem, cut with an ellipsis, whole on hover (`moqui.clippedCell`) or a tap (`moqui.clippedTap`, which no
+  longer took every row for a control because a row has a tabindex). Compact rows read as lines: cells on the baseline, 18 px
+  lines, 24 px a row. Plain html keeps the same tokens on their line and wraps the rest, `m-clip` too.
+- **Not fed by `priority`:** the terminal, which lays out every column in order and scrolls a wide list (Shift+Right), so its
+  order matches the titles; plain html, whose table scrolls; `m-form-list` (a `.qvue`'s list, which r3fin was changing).
+
+**Files.** `WebrootVue.qvt.js` (`moqui.listColumns`, `qvt.columnsDirective` registered in `qvt.start`, `m-static-form-list`
+`columnPriorities` and `columnPriorityList`, the m-clip hover and tap), `WebrootPublic.qvt.js` (the directive),
+`WebrootVue.qvt.css` (the list cells, the measure and `m-col-off` classes, `m-cols-more`, the compact rows), `moqui-html.css`;
+`ScreenQvt.js` (`v-m-columns`, a field's `priority`, `m-sel` on the selection header, `m-status`), `ScreenQvtStatic.js`
+(`:column-priorities`, `m-status`, `m-date`), `ScreenHtml.js` (`m-status`); `mr-xml-form.xsd`.
+
+**Tests.** Page spec `WebrootVue.qvt.fields` "compact fields keep their value inside the box; a list's text wraps and its
+columns fit its width" (rewritten from round 2's one-line feature, one page): at 1600 px nothing is left out and a long
+name wraps while the date, total and status keep one line; at 1100 the m-clip note goes, `+1`; at 640 the date and facility
+too, the customer (declared 2), status, total and button stay; the control shows all and fits again; at 2400 every column is
+back and the names are one line; m-clip's hover title and tap; an `m-wrap` date wraps. `WebrootVue.qvt.static` page: the
+column picker test's `columnPriorityList` over the user's columns (`[4, 2]`, fixture `Static/Items.xml` with priorities).
+
+**Checked live** (debug build, a worktree runtime with every data type loaded, `127.0.0.1:18443`, as `marble.full`, compact,
+the built-in browser). Find Order: nothing left out at 1440 and 1280 (the party and facility names wrap to two lines), the
+facility out at 1024 (`+1`). Find Asset (Available queue): Lot out at 1440, Product and Lot at 1280, Product, Owner Party
+and Lot at 1024. Find Shipment: nothing out at 1440, Customer / Supplier, Ship Method and Picklist at 1024. Find Task: Name
+and Assigned out at 1440 and 1280, Resolution, Parent and Last Updated too at 1024. No list overflowed its box; the control
+showed every column (the list scrolling) and fitted them again; status words, totals and dates stayed on one line. Plain html
+Find Order keeps its statuses and totals on one line. Fixed while checking: the selection column's width was not counted (Find
+Task overflowed by 12 px), the control's title read the sort icons' names, and a density change now measures the lists again.
+
+**For Marble**: with the defaults after review (below) Find Asset's Product, Find Shipment's Customer / Supplier and Find
+Task's Name stay at every width checked; no explicit priority is needed for them.
+
+**Left.** `m-form-list` (a `.qvue`'s client list) is not fitted: its grid line is the one r3fin gives its roles, so it is a
+small follow-up after both merge. A list without a header row is not fitted. The `+n` cell
+stands in the header row only, so the body rows' separators stop short of it. The column a list leaves out is chosen again
+on each page load (`_mColsAll`, the shown-all state, is kept on the grid element, not across loads).
+
+**Run.** `cargo lint`, `cargo lint-min` clean; `cargo test -p moqui-core --lib screen::` 593 passed (goldens rewritten and
+read: `v-m-columns` on each merged grid, `[0,0,0,0,0,0,5]` for the cells fixture's note, `m-sel` on the selection header,
+`:column-priorities` on the static lists); `moqui test-client webroot --offline` 701 features, all passing after the start
+page's app stub got `directive` (75 s of feature time on the debug build on a loaded machine, as round 2's 71.5 s, over the
+53 s budget, under the 1.5× line; the rewritten fields feature takes 0.8 s). Prettier is not installed in this checkout and
+was not run.
+
+**After review** (same batch).
+
+- **Defaults:** a column whose data rows hold a link (`a[href]`, `m-link-text`) is 2, and the first column of wrapping text
+  after the first (a name) is 2; the width tiers 3 to 5 are for the rest (`listColumns.priorities`). A declared priority wins on
+  the first column too. What a column holds is read from data rows, not add rows or the total row.
+- **Filters:** a column one of whose fields has a find parameter (the value, `_from`, `_thru`, `_period`, `_pdate`, in the
+  page's address or the list's `data-list-query`) is never left out; the directive's value is now `{fields, priorities}` and
+  the static list takes `column-names` for its template's columns. With that rule a hidden column never filters, so the `+n`
+  control needs no filter flag.
+- **Dialogs:** widths are layout widths (`offsetWidth`), which a dialog's opening scale does not change.
+- **Content-sized boxes:** the room is read with the grid as wide as it could be (`m-cols-probe`), its container's inner width
+  (a dialog card's max-width), capped by the box that keeps its width: the container, or the box above the highest one that
+  follows its content (inline, table cell, float, `col-auto`). Both are observed.
+- **Scroll:** the probe and a measure put back the scroll places around the lists (the page's, a shown-all list's sideways).
+- **Cost and the control:** a fit that leaves the room, the rows and what is left out unchanged writes nothing; the measure's
+  text signature leaves the control out; the control is kept the head's last cell; when it goes with the focus, the focus goes to
+  the head row. `m-status` matches `StatusItem` by its short name too.
+- **Compact rows:** a row's dense buttons are 20 px on the text's line (Quasar's 2 px margins off), so a row with a checkbox and
+  a button is 24 px.
+- **Lint:** `moqui lint --screens` lists a `priority` on a field outside a form-list, or one that is not a positive integer, with
+  the attributes the XSD does not define (`screen_lint::scan_list_priorities`).
+
+Tests: the static page's pure test of `priorities`, `needOf`, `plan` and `filters`, and `columnsInfo` over the user's columns;
+the fields feature's list has a selection column, a filter that keeps the date, a one-line row that stays 24 px at three widths,
+the shown-all scroll kept across a measure, and a list in a `col-auto` that gets its columns back as its row widens and measures
+the same under `scale(0.01)`; `moqui-devkit` `screen_lint::tests::a_field_priority_is_a_form_list_fields_positive_integer`;
+`moqui-core` the status board test asserts `m-status`, and the cells fixture's date display (`m-date` in the static golden).
+Checked live again at 1440, 1280 and 1024: Find Asset leaves out Lot, then Owner Party and Lot, then Location, Received Date,
+Owner Party, Lot and Asset Type, Product kept; Find Shipment leaves out Est. Ship, Est. Arrival and Ship Method at 1280 (Dir and
+Picklist too at 1024), Customer / Supplier kept; Find Task leaves out Purpose, Resolution and Last Updated at 1280 (Due Date, Est,
+Rem and Actual too at 1024), Name kept; no list overflowed.
+
+Run after review: `cargo lint`, `cargo lint-min` clean; `cargo test -p moqui-core --lib screen::` 593 passed (goldens rewritten
+and read: the directive's `{fields, priorities}`, the static `:column-names`, the cells fixture's `dueOn` with `m-date`);
+`cargo test -p moqui-devkit --lib screen_lint` 26 passed; `moqui test-client webroot --offline` 702 passed, 74.1 s of feature
+time (the lints building beside it).

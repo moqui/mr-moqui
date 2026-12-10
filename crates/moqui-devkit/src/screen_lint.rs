@@ -773,6 +773,7 @@ fn scan_screen_text(
     scan_client_context(&root, &mut file);
     scan_plain_screen_links(&root, &mut file);
     scan_form_field_names(&root, &mut file);
+    scan_list_priorities(&root, &mut file);
     crate::shortcut_lint::scan(&root, &mut file.shortcut_findings);
     if root.has_name("screen") {
         file.screen_keys = crate::shortcut_lint::screen_keys(&root);
@@ -829,6 +830,32 @@ fn scan_form_field_names(node: &MNode, file: &mut FileReport) {
             }
         }
         scan_form_field_names(&child, file);
+    }
+}
+
+/// A field's `priority` (columns chosen by width, docs/ui/Qvt-Client.md "Lists by width") is a form-list field's only, and a
+/// positive integer; elsewhere, or as other text, the browser ignores it. Listed with the attributes the XSD does not define (a
+/// warning), as the XSD's `field` type is one element name for both forms.
+fn scan_list_priorities(node: &MNode, file: &mut FileReport) {
+    for child in node.child_iter() {
+        if child.has_name("field") {
+            if let Some(priority) = child.attribute("priority") {
+                let in_list = node.has_name("form-list");
+                let valid = priority.trim().parse::<u32>().is_ok_and(|value| value > 0);
+                if !in_list {
+                    file.unknown_attributes.push((
+                        child.line(),
+                        format!("<field> priority is a form-list field's only, not a {}'s", node.name()),
+                    ));
+                } else if !valid {
+                    file.unknown_attributes.push((
+                        child.line(),
+                        format!("<field> priority {priority} is not a positive integer"),
+                    ));
+                }
+            }
+        }
+        scan_list_priorities(&child, file);
     }
 }
 
