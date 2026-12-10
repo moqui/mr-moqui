@@ -1,4 +1,4 @@
-# 17. `moqui/mr-steward` (T3 Code Soft Fork) & Homelab Rollout Plan
+# 17. `moqui/mr-code` (T3 Code Soft Fork) & Homelab Rollout Plan
 
 Part of [Agent Code](README.md). This plan replaces a full UI rewrite inside `mr-moqui` with a **clean two-repo soft-fork architecture** that guarantees **100% T3 Code behavioral parity from Day 1** while converting Git hosting (`GitHub ↔ Smithy`), compute/GPUs (`reddesktop`), control plane (`spongebob`), and edge (`gary`) in small, reversible chunks.
 
@@ -8,7 +8,7 @@ Part of [Agent Code](README.md). This plan replaces a full UI rewrite inside `mr
 
 | Repository | Role | What Lives Here |
 |---|---|---|
-| **`moqui/mr-steward`** *(new repo)* | **Soft fork of `pingdotgg/t3code`** (branched from upstream `984c1485af`, keeping `upstream` remote clean for rebases/merges) | T3 Code's **actual** Web (`apps/web`), Electron Desktop (`apps/desktop`), and Expo / React Native Mobile (`apps/mobile`, Android + iOS) + T3 server (`apps/server`) + one isolated bridge package **`packages/moqui-bridge/`** connecting cleanly to MR Moqui |
+| **`moqui/mr-code`** *(new repo)* | **Soft fork of `pingdotgg/t3code`** (branched from upstream `984c1485af`, keeping `upstream` remote clean for rebases/merges) | T3 Code's **actual** Web (`apps/web`), Electron Desktop (`apps/desktop`), and Expo / React Native Mobile (`apps/mobile`, Android + iOS) + T3 server (`apps/server`) + one isolated bridge package **`packages/moqui-bridge/`** connecting cleanly to MR Moqui |
 | **`moqui/mr-moqui`** *(this repo)* | **Platform, Git/Smithy, Egress, Kubernetes & Homelab Infra** | `crates/moqui-kube/` (`D100` GPU manifests, `moqui-capacity`), `crates/moqui-git/` (Smithy hosting, `SSHSIG`, `mirror_gate`, 3-step `A–C` publish, K8s CI), `crates/moqui-code/` (`moqui-egress` broker, per-repo forge policy, `KubeAdapter`, Vault lease issuer), and `deploy/` (`helm/moqui`, `admission/`, `lab/`, `tofu/`, `fleet/`, `install/homelab-install.sh`, `scripts/migrate-repo.sh`) |
 
 ### Why You Don't Have to Bet on a Rewrite
@@ -24,7 +24,7 @@ Part of [Agent Code](README.md). This plan replaces a full UI rewrite inside `mr
   [SC-1: Chunked GitHub <-> Smithy] ──┐
   [SC-2a: reddesktop GPU CUDA Proof] ─┼─► [SC-2b: 3-Command Homelab Installer]
                                       │
-  [Bootstrap moqui/mr-steward Fork] ──┼─► [SC-3: Desktop App (zenbook)]
+  [Bootstrap moqui/mr-code Fork] ──┼─► [SC-3: Desktop App (zenbook)]
                                       └─► [SC-4: Mobile App (Android / iOS)]
                                                    │
                                                    ▼
@@ -48,7 +48,7 @@ Every repo has its own stage (`AgentCodeRepoForge`), movable in **either directi
 **Steps:**
 1. **`mr-moqui`:** Add `AgentCodeRepoForge` entity (`AgentCodeEntities.xml`), re-enable typed `gh.*` routes (`gh.pr.{view,list,checks,create,comment}`, `gh.issue.{view,list,comment}`) in `crates/moqui-code/src/egress/{mod,routes,server}.rs` gated per repo by stage, wire dual-host PR/MR linking in `pr.rs` + `migrate#RepoForge` in `KernelServices.xml` / `services.rs`.
 2. **`mr-moqui`:** Add `deploy/scripts/migrate-repo.sh` (`status`, `promote <owner/repo>`, `rollback <owner/repo>`, `batch <manifest>`) with preflight checks (mirror lag == 0, destination CI green).
-3. **`mr-steward`:** Add Forge Adapter in `packages/moqui-bridge/src/forge.ts` so T3's existing PR/Git UI transparently calls `moqui-egress` and works identically on both GitHub PRs and Smithy MRs.
+3. **`mr-code`:** Add Forge Adapter in `packages/moqui-bridge/src/forge.ts` so T3's existing PR/Git UI transparently calls `moqui-egress` and works identically on both GitHub PRs and Smithy MRs.
 4. **Done Proof:** Live `kind-moqui-lab` test runs Repo A (`github`, `gh.pr.view` 200) and Repo B (`smithy`, `gh.pr.view` 403 / `smithy.mr.view` 200) simultaneously; `migrate-repo.sh` promotes Repo A through all 4 stages and rolls it back to `github` cleanly.
 
 ---
@@ -71,19 +71,19 @@ Every repo has its own stage (`AgentCodeRepoForge`), movable in **either directi
    - **Step 1:** `cp deploy/install/homelab.env.example deploy/install/homelab.env` (host SSH names `spongebob`/`reddesktop`/`gary`/`zenbook`, LAN/Tailscale IPs, S3 bucket, initial `github` repo list).
    - **Step 2:** `./deploy/install/homelab-install.sh preflight` (100% read-only audit of OS, RAM, disk, GPUs, ports, and Chisel on `gary`).
    - **Step 3:** Per-host idempotent install (each host independent, each has `--uninstall --host <h>`):
-     - `--host spongebob`: k3s server + Helm `deploy/helm/moqui` (PostgreSQL 18, `mr-moqui`, `moqui-egress`, `moqui-capacity`, Smithy, ValidatingAdmissionPolicies, ResourceQuotas) + `mr-steward` server.
+     - `--host spongebob`: k3s server + Helm `deploy/helm/moqui` (PostgreSQL 18, `mr-moqui`, `moqui-egress`, `moqui-capacity`, Smithy, ValidatingAdmissionPolicies, ResourceQuotas) + `mr-code` server.
      - `--host reddesktop`: k3s agent + `nvidia-container-toolkit` CDI + NVIDIA device plugin + `moqui.org/heavy=true` + runs `gpu-proof.sh`.
      - `--host gary`: Chisel-safe side-by-side edge ingress/relay on non-conflicting ports (skipped unless `--host gary` is explicitly passed).
-     - `--host zenbook`: installs the built `mr-steward` desktop app beside stock T3 Code.
+     - `--host zenbook`: installs the built `mr-code` desktop app beside stock T3 Code.
 6. **Done Proof:** `gpu-proof.sh` executes real CUDA compute inside a `D100`-admitted K8s Pod on `reddesktop`; `homelab-install.sh preflight` + dry-run + `kind` tests pass; `gary` Chisel untouched.
 
 ---
 
-### SC-3 — Desktop App (`moqui/mr-steward` `apps/desktop`, for `zenbook`)
+### SC-3 — Desktop App (`moqui/mr-code` `apps/desktop`, for `zenbook`)
 
 **Steps:**
-1. **Create & bootstrap `moqui/mr-steward`:**
-   - Fork/mirror `pingdotgg/t3code` (`984c1485af`) into `moqui/mr-steward` with `origin` = `moqui/mr-steward` and `upstream` = `pingdotgg/t3code`.
+1. **Create & bootstrap `moqui/mr-code`:**
+   - Fork/mirror `pingdotgg/t3code` (`984c1485af`) into `moqui/mr-code` with `origin` = `moqui/mr-code` and `upstream` = `pingdotgg/t3code`.
    - Keep `upstream` commits clean; add `packages/moqui-bridge/` as an isolated workspace package so future upstream merges have near-zero conflicts.
 2. **Wire the 4 narrow adapter seams in `packages/moqui-bridge/`:**
    - `forge.ts`: Per-repo GitHub ↔ Smithy routing through `moqui-egress` (`SC-1`).
@@ -91,22 +91,22 @@ Every repo has its own stage (`AgentCodeRepoForge`), movable in **either directi
    - `egress.ts`: Optional `moqui-egress` broker & Vault token lease integration (off by default per repo/env until enabled).
    - `selfhost.ts`: Connect directly to `spongebob` + `reddesktop` + `gary` (LAN → Tailscale → `gary` edge) without requiring Clerk or Cloudflare T3 Connect.
 3. **Package & smoke-test the Desktop app:**
-   - Build `apps/desktop` artifact for `zenbook` (rebranded cleanly as **MR Steward** so it installs side-by-side with stock T3 Code without colliding on app ID, config dir, or ports!).
+   - Build `apps/desktop` artifact for `zenbook` (rebranded cleanly as **MR Code** so it installs side-by-side with stock T3 Code without colliding on app ID, config dir, or ports!).
    - Verify stock T3 Code workflows (threads, worktrees, Claude/Codex/ACP, queue/steer, diff, terminal, preview, notifications) + MR Moqui extensions (GitHub repo + Smithy repo side-by-side, `reddesktop` GPU workload dispatch).
-4. **Done Proof:** Built `mr-steward` desktop artifact installs & launches cleanly beside stock T3 Code, connects to live `mr-moqui` / `moqui-egress`, and passes every T3 desktop workflow + GitHub/Smithy + GPU dispatch check.
+4. **Done Proof:** Built `mr-code` desktop artifact installs & launches cleanly beside stock T3 Code, connects to live `mr-moqui` / `moqui-egress`, and passes every T3 desktop workflow + GitHub/Smithy + GPU dispatch check.
 
 ---
 
-### SC-4 — Mobile App (`moqui/mr-steward` `apps/mobile`, Android & iOS)
+### SC-4 — Mobile App (`moqui/mr-code` `apps/mobile`, Android & iOS)
 
 **Steps:**
-1. **Configure `apps/mobile` for self-hosted `mr-steward`:**
-   - Point Expo / React Native app config (`app.config.ts`) to a distinct bundle ID (`org.moqui.mrsteward`) so it installs side-by-side with stock T3 Mobile.
+1. **Configure `apps/mobile` for self-hosted `mr-code`:**
+   - Point Expo / React Native app config (`app.config.ts`) to a distinct bundle ID (`org.moqui.mrcode`) so it installs side-by-side with stock T3 Mobile.
    - Wire `packages/moqui-bridge/src/selfhost.ts` into T3's existing `packages/client-runtime` route list (`LAN → Tailscale → gary` edge) and self-hosted push/notifications (FCM / MR Moqui edge push instead of Cloudflare T3 Connect).
 2. **Build & verify installable Android APK (and iOS EAS/local project ready):**
    - Build installable Android APK directly on `reddesktop` (Android SDK + `adb` already present).
-   - Boot the APK on an Android emulator (`device_open` + `device_screenshot`) connected to the live `mr-steward` + `mr-moqui` backend.
-3. **Done Proof:** Real installable `mr-steward` Android APK boots cleanly, pairs to the self-hosted server, streams live threads, approves a waiting tool call, inspects diffs/PRs (both GitHub and Smithy), and flushes an offline queued message.
+   - Boot the APK on an Android emulator (`device_open` + `device_screenshot`) connected to the live `mr-code` + `mr-moqui` backend.
+3. **Done Proof:** Real installable `mr-code` Android APK boots cleanly, pairs to the self-hosted server, streams live threads, approves a waiting tool call, inspects diffs/PRs (both GitHub and Smithy), and flushes an offline queued message.
 
 ---
 
@@ -117,9 +117,9 @@ Every repo has its own stage (`AgentCodeRepoForge`), movable in **either directi
 | **M1** | `mr-moqui` | Per-repo `AgentCodeRepoForge` + gated `gh.*`/`smithy.*` in `moqui-egress` + `pr.rs` dual-host + `migrate-repo.sh` | Live `kind-moqui-lab` dual-forge test + promote/rollback round-trip |
 | **M2** | `mr-moqui` (`reddesktop`) | Diagnose GPU 1 (`0b:00.0`), install CDI, build `deploy/lab/gpu-proof.sh`, update Talos Pascal pin | Real CUDA compute passes in a `D100`-admitted `nvidia.com/gpu: 1` K8s Pod on `reddesktop` |
 | **M3** | `mr-moqui` | `deploy/install/homelab-install.sh` + `homelab.env.example` (preflight + per-host `spongebob`/`reddesktop`/`gary`/`zenbook` + uninstall) | Preflight + dry-run + `kind` validation pass; `gary` Chisel untouched |
-| **M4** | `moqui/mr-steward` | Create `moqui/mr-steward` soft fork from `pingdotgg/t3code` (`984c1485af`), distinct app/bundle IDs, verify baseline Web/Desktop/Mobile builds | Clean `upstream` tracking + stock build & test suite green |
-| **M5** | `moqui/mr-steward` | Implement `packages/moqui-bridge/` (Forge `GitHub ↔ Smithy`, `moqui-kube`/GPU compute, `moqui-egress`, self-hosted `spongebob`/`gary` routes) | Integration tests against live `kind-moqui-lab` (`moqui-egress`, `mr-moqui`, GPU dispatch) pass |
-| **M6** | `moqui/mr-steward` | Build & prove **Desktop app** (`apps/desktop`) for `zenbook` + **Mobile APK** (`apps/mobile`) on Android emulator | Packaged desktop artifact + installable Android APK verified end-to-end side-by-side with stock T3 Code |
+| **M4** | `moqui/mr-code` | Create `moqui/mr-code` soft fork from `pingdotgg/t3code` (`984c1485af`), distinct app/bundle IDs, verify baseline Web/Desktop/Mobile builds | Clean `upstream` tracking + stock build & test suite green |
+| **M5** | `moqui/mr-code` | Implement `packages/moqui-bridge/` (Forge `GitHub ↔ Smithy`, `moqui-kube`/GPU compute, `moqui-egress`, self-hosted `spongebob`/`gary` routes) | Integration tests against live `kind-moqui-lab` (`moqui-egress`, `mr-moqui`, GPU dispatch) pass |
+| **M6** | `moqui/mr-code` | Build & prove **Desktop app** (`apps/desktop`) for `zenbook` + **Mobile APK** (`apps/mobile`) on Android emulator | Packaged desktop artifact + installable Android APK verified end-to-end side-by-side with stock T3 Code |
 | **M7** | Homelab (on your trigger) | Run `homelab-install.sh` chunk by chunk: `spongebob` → `reddesktop` (GPU proof) → `zenbook` (Desktop) + Phone (APK) → optional `gary` → pilot repo Chunk 1 | All 4 success criteria live on your hardware |
 
 ---
@@ -128,7 +128,7 @@ Every repo has its own stage (`AgentCodeRepoForge`), movable in **either directi
 
 - **Keeping up with upstream `pingdotgg/t3code`:** Never edit T3 core UI files unless a tiny 1–5 line hook is unavoidable; put all custom logic in `packages/moqui-bridge/`. Upstream updates are a clean `git fetch upstream && git merge upstream/main`.
 - **Zero lock-in / instant rollback:**
-  - **Clients:** `mr-steward` uses its own app ID (`org.moqui.mrsteward`) and data directory — stock T3 Code stays installed and untouched on `zenbook` and your phone.
+  - **Clients:** `mr-code` uses its own app ID (`org.moqui.mrcode`) and data directory — stock T3 Code stays installed and untouched on `zenbook` and your phone.
   - **Repos:** `deploy/scripts/migrate-repo.sh rollback <owner/repo>` moves any repo back toward `github` without losing commits or PR/MR history.
   - **Hosts:** `deploy/install/homelab-install.sh uninstall --host <host>` cleanly removes a single host without affecting others; `gary` is never touched unless `--host gary` is explicitly passed.
 - **What stays out of `mr-moqui`:** No further React→QVue rewrite of T3 Code inside `mr-moqui`. `mr-moqui` remains focused on the Rust control plane (`moqui-kube`, `moqui-git`/Smithy, `moqui-egress`, `moqui-llm`, `deploy/`).
