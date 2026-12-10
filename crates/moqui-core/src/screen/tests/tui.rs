@@ -1555,7 +1555,8 @@ fn a_list_gives_its_exports_and_columns() {
 
 /// A list's column chooser offers no field its hide condition hides, as the list shows no column for it (477f9e89; a
 /// money column for a user without financial read), in each mode's own chooser: ScreenHtml's dialog, ScreenQvt's tree
-/// and ScreenTui's `selectColumns`.
+/// and ScreenTui's `selectColumns`. A column titled "" is offered by its field's name, not as a blank (round 2 terminal
+/// fixes).
 #[test]
 fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
     let xml = format!(
@@ -1564,6 +1565,7 @@ fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
                 <field name="name"><header-field title="Name"/><default-field><display/></default-field></field>
                 <field name="extra"><default-field title="Offered field"><display/></default-field></field>
                 <field name="rate" hide="1 == 1"><default-field title="Hidden rate"><display/></default-field></field>
+                <field name="unitCost"><default-field title=""><display/></default-field></field>
                 <form-list-column><field-ref name="name"/></form-list-column>
             </form-list>
         </widgets></screen>"#
@@ -1577,7 +1579,7 @@ fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
     let columns = &list_named(&doc, "Cols")["selectColumns"];
     assert_eq!(
         columns["hidden"],
-        json!([{"name": "extra", "title": "Offered field"}]),
+        json!([{"name": "extra", "title": "Offered field"}, {"name": "unitCost", "title": "Unit Cost"}]),
         "{columns}"
     );
 }

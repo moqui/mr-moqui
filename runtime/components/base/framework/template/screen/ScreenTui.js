@@ -688,7 +688,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
         const idExpr = o.idExpr || `$uid(${jsString(fieldIdOf(field))})`;
         const nameExpr = o.nameExpr || jsString(attr(field, "name") || "field");
         // a list row's field with no title of its own is titled as its column (the row editor's labels)
-        const titleExpr = o.listTitle && !has(sub, "title") ? fieldTitleExpr(field) : fieldTitleOf(sub);
+        const titleExpr = o.listTitle && !has(sub, "title") ? fieldTitleExpr(field) : `String(${fieldTitleOf(sub)} || "")`;
         // a visible-when or require-when: the field (with a multi row's suffix), its value and an operator other than equals
         const whenObject = (rule) => {
             const operator = attr(rule, "operator");
@@ -705,7 +705,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
                 if ($found[$ri].kind === "required") $required = true;
                 else $rules.push($found[$ri]);
             }
-            const $field = {t:"field",id:${idExpr},name:${nameExpr},title:String(${titleExpr} || ""),w:${nullable ? "$w" : w}};
+            const $field = {t:"field",id:${idExpr},name:${nameExpr},title:${titleExpr},w:${nullable ? "$w" : w}};
             if ($required) $field.required = true;
             if ($max > 0) $field.maxlength = $max;
             if ($rules.length) $field.rules = $rules;
@@ -1150,7 +1150,12 @@ try {
         if (holder) return attr(holder, "title") ? `String(${S.localizedTitle(holder)} || "")` : '""';
         return sub ? `String(${S.localizedTitle(sub)} || "")` : jsString(attr(field, "name") || "");
     };
-    const columnChoice = (field) => `{name:${jsString(attr(field, "name") || "")},title:${fieldTitleExpr(field)}}`;
+    // a column's choice in the select-columns dialog: its title, else (a column titled "") its field's name as a title
+    const columnChoice = (field) => {
+        const name = attr(field, "name") || "";
+        const named = name.split(/(?=[A-Z])/).map((word) => (word.charAt(0).toUpperCase() + word.slice(1)).replace("Id", "ID")).join(" ");
+        return `{name:${jsString(name)},title:(${fieldTitleExpr(field)}) || String(ec.l10n.localize(${jsString(named)}) || "")}`;
+    };
     // The form-list as the host reads its hidden-parameters: its attributes and only that child.
     const listLit = (node) => {
         const hidden = child(node, "hidden-parameters");
