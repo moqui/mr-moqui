@@ -116,4 +116,22 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="epoch"/>
         </out-parameters>
     </service>
+
+    <service verb="list" noun="RepoForges" type="rust" location="moqui_code::services::list_repo_forges" transaction="ignore">
+        <description>List per-repo GitHub &lt;-&gt; Smithy chunked migration stages (plan 17 SC-1).</description>
+        <out-parameters><parameter name="repos" type="List"/></out-parameters>
+    </service>
+
+    <service verb="migrate" noun="RepoForge" type="rust" location="moqui_code::services::migrate_repo_forge" transaction="ignore">
+        <description>Set, promote, or roll back one repo's GitHub &lt;-&gt; Smithy stage (requires AgentCodeAdmin).</description>
+        <in-parameters>
+            <parameter name="repo" required="true"/>
+            <parameter name="action" default-value="promote"/>
+            <parameter name="stage"/>
+            <parameter name="mirrorUrl"/>
+            <parameter name="mirrorLagCommits" type="Long"/>
+            <parameter name="targetCiGreen" type="Boolean"/>
+        </in-parameters>
+        <out-parameters><parameter name="policy" type="Map"/></out-parameters>
+    </service>
 </services>

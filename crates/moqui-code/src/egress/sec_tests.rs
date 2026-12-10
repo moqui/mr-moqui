@@ -26,6 +26,7 @@ use super::routes::{map_cli, registry};
 use super::{Approval, Broker, Caller, Credential, Effect, Exec, Grant, Issuer, Output, Refusal, Tool};
 
 const SMITHY_TOKEN: &str = "fixture-smithy-0f3a9c1d7e5b";
+const GH_TOKEN: &str = "fixture-gh-4c8e1a2b9f0d";
 const ACLI_TOKEN: &str = "fixture-acli-6b2e8d4f0a1c";
 const AWS_SECRET: &str = "fixture-aws-secret-9d7c5b3a1e";
 const KEY: &[u8] = b"fixture broker key";
@@ -45,6 +46,7 @@ impl Issuer for FakeIssuer {
         }
         let env = match tool {
             Tool::Smithy => vec![("MOQUI_SMITHY_TOKEN", SMITHY_TOKEN.to_string())],
+            Tool::Gh => vec![("GH_TOKEN", GH_TOKEN.to_string())],
             Tool::Acli => vec![("ACLI_TOKEN", ACLI_TOKEN.to_string())],
             Tool::Aws => {
                 let n = lock(&self.issued).len();
@@ -67,6 +69,7 @@ impl Issuer for FakeIssuer {
     fn held(&self) -> Vec<String> {
         let mut held = vec![
             SMITHY_TOKEN.to_string(),
+            GH_TOKEN.to_string(),
             ACLI_TOKEN.to_string(),
             AWS_SECRET.to_string(),
         ];
@@ -118,6 +121,17 @@ fn upstream(program: &str, args: &[String]) -> Value {
             {"number": 7, "title": "A", "state": "OPEN", "url": "https://smithy.lab.local/acme/app/mr/7", "headRefName": "x"},
             {"number": 8, "title": "B", "state": "OPEN", "url": "https://smithy.lab.local/acme/app/mr/8", "body": "y"},
         ]),
+        ("gh", ["pr", "view", ..] | ["issue", "view", ..]) => json!({
+            "number": 11, "title": "Fix gh parser", "state": "OPEN", "url": "https://github.com/acme/gh-app/pull/11",
+            "isDraft": false, "author": {"login": "octo", "id": 1, "email": "octo@example.test"},
+            "body": "private body", "debug": noise,
+        }),
+        ("gh", ["pr", "list", ..]) => json!([
+            {"number": 11, "title": "A", "state": "OPEN", "url": "https://github.com/acme/gh-app/pull/11", "headRefName": "x"},
+        ]),
+        ("gh", ["pr", "checks", ..]) => json!([
+            {"name": "ci", "state": "SUCCESS", "link": "https://github.com/acme/gh-app/actions/runs/1", "extra": "drop"},
+        ]),
         ("acli", ["jira", "workitem", "view", ..]) => json!({
             "key": "ENG-12", "self": "https://acme.atlassian.net/rest/api/3/issue/1",
             "fields": {"summary": "Login fails", "status": {"name": "Open", "id": "1"}, "issuetype": {"name": "Bug"},
@@ -151,6 +165,15 @@ impl Exec for FakeCli {
                 stdout: b"https://smithy.lab.local/acme/app/mr/7#comment-1\n".to_vec(),
             });
         }
+        if program == "gh"
+            && args.first().is_some_and(|a| a == "pr")
+            && args.get(1).is_some_and(|a| a == "comment")
+        {
+            return Ok(Output {
+                status: 0,
+                stdout: b"https://github.com/acme/gh-app/pull/11#issuecomment-1\n".to_vec(),
+            });
+        }
         Ok(Output {
             status: 0,
             stdout: upstream(program, args).to_string().into_bytes(),
@@ -172,12 +195,15 @@ fn fixture_with(issuer: FakeIssuer) -> Fixture {
 fn fixture_on(issuer: FakeIssuer, limits: Arc<crate::limits::Ledger>) -> Fixture {
     let cli = FakeCli::default();
     let broker = Broker::new(KEY.to_vec(), Box::new(issuer), Box::new(cli.clone()), limits);
+    broker
+        .forge()
+        .set_stage("acme/gh-app", super::forge::ForgeStage::Github, None, NOW);
     let grant = broker.seal(Grant {
         run_id: "run-1".into(),
         attempt: 1,
         expires: NOW + 60_000,
         operations: registry().iter().map(|op| op.id.to_string()).collect(),
-        repos: ["acme/app".to_string()].into(),
+        repos: ["acme/app".to_string(), "acme/gh-app".to_string()].into(),
         jira_projects: ["ENG".to_string()].into(),
         buckets: [("acme-logs".to_string(), "logs/".to_string())].into(),
         seal: String::new(),
@@ -209,6 +235,9 @@ fn sample(op: &str) -> Value {
         "smithy.mr.view" | "smithy.issue.view" => json!({"repo": "acme/app", "number": 7}),
         "smithy.mr.list" => json!({"repo": "acme/app", "state": "open"}),
         "smithy.mr.comment" => json!({"repo": "acme/app", "number": 7, "body": "Looks good."}),
+        "gh.pr.view" | "gh.issue.view" | "gh.pr.checks" => json!({"repo": "acme/gh-app", "number": 11}),
+        "gh.pr.list" => json!({"repo": "acme/gh-app", "state": "open"}),
+        "gh.pr.comment" => json!({"repo": "acme/gh-app", "number": 11, "body": "Looks good."}),
         "jira.issue.view" => json!({"key": "ENG-12"}),
         "s3.list" => json!({"bucket": "acme-logs", "prefix": "logs/2026/"}),
         "auth.status" => json!({"tool": "moqui"}),
@@ -216,8 +245,8 @@ fn sample(op: &str) -> Value {
     }
 }
 
-fn secrets() -> [&'static str; 4] {
-    [SMITHY_TOKEN, ACLI_TOKEN, AWS_SECRET, "fixture-aws-session-"]
+fn secrets() -> [&'static str; 5] {
+    [SMITHY_TOKEN, GH_TOKEN, ACLI_TOKEN, AWS_SECRET, "fixture-aws-session-"]
 }
 
 /// Does any captured sink or agent-visible value hold a fixture secret. Says only which sink, never the value.
@@ -296,6 +325,7 @@ fn sec06_each_operation_returns_only_its_registered_fields_and_no_held_value() {
                 let fixed = super::BASE_ENV.iter().any(|(k, _)| k == name);
                 let credential = [
                     "MOQUI_SMITHY_TOKEN",
+                    "GH_TOKEN",
                     "ACLI_TOKEN",
                     "AWS_ACCESS_KEY_ID",
                     "AWS_SECRET_ACCESS_KEY",
@@ -574,7 +604,7 @@ fn refused(f: &Fixture, op: &str, args: &Value, approval: Option<&Approval>, wan
 #[test]
 fn sec10_credential_and_generic_commands_have_no_route() {
     let lines: [&[&str]; 12] = [
-        &["gh", "pr", "view", "7", "--repo", "acme/app"],
+        &["gh", "api", "/user"],
         &["gh", "auth", "token"],
         &["moqui", "auth", "token"],
         &["moqui", "smithy", "api", "/user"],
@@ -597,7 +627,7 @@ fn sec10_credential_and_generic_commands_have_no_route() {
     }
     let f = fixture();
     for op in [
-        "gh.pr.view",
+        "gh.api",
         "smithy.api",
         "auth.token",
         "exec",
@@ -606,6 +636,18 @@ fn sec10_credential_and_generic_commands_have_no_route() {
     ] {
         refused(&f, op, &json!({}), None, &Refusal::NoRoute(op.into()));
     }
+    // Calling `gh.pr.view` on a Smithy-stage repo (`acme/app`) is refused by ForgeStageDisallowed.
+    refused(
+        &f,
+        "gh.pr.view",
+        &json!({"repo": "acme/app", "number": 7}),
+        None,
+        &Refusal::ForgeStageDisallowed {
+            repo: "acme/app".into(),
+            stage: "smithy".into(),
+            operation: "gh.pr.view".into(),
+        },
+    );
 }
 
 #[test]
@@ -806,7 +848,7 @@ fn sec10_arguments_outside_the_scope_or_schema_run_nothing() {
         ),
         ("s3.list", json!({"bucket": "Acme_Logs", "prefix": "logs/"}), "bucket"),
         ("auth.status", json!({"tool": "kubectl"}), "tool"),
-        ("auth.status", json!({"tool": "gh"}), "tool"),
+        ("auth.status", json!({"tool": "curl"}), "tool"),
     ];
     for (op, args, name) in schema {
         refused(&f, op, &args, None, &Refusal::BadArgument(name.into()));

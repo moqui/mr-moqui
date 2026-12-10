@@ -153,9 +153,8 @@ assert st == 200 and len(cl["nodes"]) >= 1 and cl["nodes"][0]["heavy"] == "1", c
 print("PASS mr-moqui /v1/cluster/status reads live K8s Node UID & moqui.org/heavy=1")
 
 st, eg = wait_ok("http://127.0.0.1:18443/readyz")
-assert st == 200 and eg["ready"] is True and "smithy.mr.view" in eg["operations"], eg
-assert not any(o.startswith("gh.") for o in eg["operations"]), eg
-print("PASS moqui-egress /readyz lists Smithy routes and zero gh.* routes")
+assert st == 200 and eg["ready"] is True and "smithy.mr.view" in eg["operations"] and "gh.pr.view" in eg["operations"], eg
+print("PASS moqui-egress /readyz lists Smithy and per-repo gated GitHub routes")
 
 st, res = post("http://127.0.0.1:18443/v1/cli", {
     "caller": {"runId": "lab-e2e", "attempt": 1},
@@ -164,7 +163,7 @@ st, res = post("http://127.0.0.1:18443/v1/cli", {
     "args": {"repo": "acme/app", "number": 7},
 })
 assert st == 200 and res["ok"] is True and res["result"]["number"] == 7 and "unregisteredExtra" not in res["result"], res
-print("PASS moqui-egress POST /v1/cli smithy.mr.view returns projected fields only")
+print("PASS moqui-egress POST /v1/cli smithy.mr.view returns projected fields on smithy-stage repo")
 
 st, gh = post("http://127.0.0.1:18443/v1/cli", {
     "caller": {"runId": "lab-e2e", "attempt": 1},
@@ -172,8 +171,32 @@ st, gh = post("http://127.0.0.1:18443/v1/cli", {
     "operation": "gh.pr.view",
     "args": {"repo": "acme/app", "number": 7},
 })
-assert st == 403 and gh["ok"] is False, (st, gh)
-print("PASS moqui-egress POST /v1/cli refuses dropped gh.pr.view (D5)")
+assert st == 403 and gh["ok"] is False and "forge stage smithy" in gh["refused"], (st, gh)
+print("PASS moqui-egress refuses gh.pr.view on smithy-stage repo (acme/app)")
+
+st, gh_ok = post("http://127.0.0.1:18443/v1/cli", {
+    "caller": {"runId": "lab-e2e", "attempt": 1},
+    "labAutoGrant": True,
+    "operation": "gh.pr.view",
+    "args": {"repo": "acme/gh-app", "number": 11},
+})
+assert st == 200 and gh_ok["ok"] is True and gh_ok["result"]["number"] == 11, (st, gh_ok)
+print("PASS moqui-egress allows gh.pr.view on github-stage repo (acme/gh-app)")
+
+for want in ("dual_github_primary", "dual_smithy_primary", "smithy"):
+    st, p = post("http://127.0.0.1:18443/v1/forge/promote", {"repo": "acme/gh-app", "mirrorLagCommits": 0, "targetCiGreen": True})
+    assert st == 200 and p["policy"]["stage"] == want, (st, p)
+st, blocked = post("http://127.0.0.1:18443/v1/cli", {
+    "caller": {"runId": "lab-e2e", "attempt": 1},
+    "labAutoGrant": True,
+    "operation": "gh.pr.view",
+    "args": {"repo": "acme/gh-app", "number": 11},
+})
+assert st == 403, (st, blocked)
+for want in ("dual_smithy_primary", "dual_github_primary", "github"):
+    st, rb = post("http://127.0.0.1:18443/v1/forge/rollback", {"repo": "acme/gh-app"})
+    assert st == 200 and rb["policy"]["stage"] == want, (st, rb)
+print("PASS moqui-egress live chunked promote (github->smithy) & rollback (smithy->github) verified")
 
 st, okp = post("http://127.0.0.1:18443/v1/provider/complete", {"prompt": "check smithy", "costMicros": 250})
 assert st == 200 and okp["ok"] is True and okp["usage"]["costMicros"] == 250, (st, okp)

@@ -1573,4 +1573,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="resolvedDate" type="date-time"/>
         <index name="AGT_EXPOSURE_SRC"><index-field name="sourceEntity"/><index-field name="sourcePk"/></index>
     </entity>
+    <entity entity-name="AgentCodeRepoForge" package="moqui.agent.code" use="transactional" cache="never">
+        <description>Per-repository GitHub &lt;-&gt; Smithy chunked migration stage (plan 17 SC-1). Unlisted repos default to smithy.</description>
+        <field name="repoKey" type="text-medium" is-pk="true"/>
+        <field name="stage" type="text-short"><description>github, dual_github_primary, dual_smithy_primary, smithy.</description></field>
+        <field name="mirrorUrl" type="text-medium"/>
+        <field name="updatedDate" type="date-time"/>
+    </entity>
 </entities>

@@ -55,7 +55,9 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_rollout_status)?;
     rust_service!(map, export_focus_cost)?;
     rust_service!(map, get_cluster_status)?;
-    rust_service!(map, bind_durable_run_service)
+    rust_service!(map, bind_durable_run_service)?;
+    rust_service!(map, list_repo_forges)?;
+    rust_service!(map, migrate_repo_forge)
 }
 
 /// The current user when Agent Code is on and they hold `permission`; else an error on the context and `None`.
@@ -566,6 +568,70 @@ fn bind_durable_run_service(parameters: &Parameters, facade: &EntityFacade) -> O
         ])),
         Err(err) => {
             add_error(format!("bind durable run failed: {err:?}"));
+            Ok(BTreeMap::new())
+        }
+    }
+}
+
+/// `KernelServices.list#RepoForges`: list per-repo GitHub <-> Smithy migration stages (plan 17 SC-1).
+fn list_repo_forges(_parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if user_with(USE_PERMISSION).is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let repos = crate::egress::forge::list_repo_forges(facade)?;
+    let items: Vec<serde_json::Value> = repos.iter().map(crate::egress::forge::RepoForgePolicy::to_json).collect();
+    Ok(out([("repos", from_json(&serde_json::Value::Array(items)))]))
+}
+
+/// `KernelServices.migrate#RepoForge`: set, promote, or roll back one repo's forge stage (`AgentCodeAdmin`).
+fn migrate_repo_forge(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if user_with(ADMIN_PERMISSION).is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let Some(repo) = text(parameters, "repo") else {
+        add_error("repo is required");
+        return Ok(BTreeMap::new());
+    };
+    let action = text(parameters, "action").unwrap_or_else(|| "promote".into());
+    let router = crate::egress::forge::ForgeRouter::default();
+    for existing in crate::egress::forge::list_repo_forges(facade)? {
+        router.set_stage(&existing.repo, existing.stage, existing.mirror_url, existing.updated_ms);
+    }
+    let now = now_millis();
+    let res = match action.as_str() {
+        "set" => {
+            let stage_str = text(parameters, "stage").unwrap_or_else(|| "github".into());
+            crate::egress::forge::ForgeStage::parse(&stage_str)
+                .map(|stage| router.set_stage(&repo, stage, text(parameters, "mirrorUrl"), now))
+        }
+        "promote" => {
+            let lag = parameters
+                .get("mirrorLagCommits")
+                .and_then(|v| to_json(v).as_u64())
+                .unwrap_or(0);
+            let ci = parameters
+                .get("targetCiGreen")
+                .and_then(|v| to_json(v).as_bool())
+                .unwrap_or(true);
+            router.promote(
+                &repo,
+                &crate::egress::forge::MigrationPreflight {
+                    mirror_lag_commits: lag,
+                    target_ci_green: ci,
+                },
+                now,
+            )
+        }
+        "rollback" => router.rollback(&repo, now),
+        other => Err(format!("unknown migrate action: {other}")),
+    };
+    match res {
+        Ok(policy) => {
+            crate::egress::forge::save_repo_forge(facade, &policy)?;
+            Ok(out([("policy", from_json(&policy.to_json()))]))
+        }
+        Err(msg) => {
+            add_error(msg);
             Ok(BTreeMap::new())
         }
     }

@@ -32,6 +32,7 @@
 //! Plan 32 puts the registry in `crates/moqui-host/src/egress/`. It is here, with no transport, until the run channel
 //! exists (decision row 56).
 
+pub mod forge;
 pub mod intake;
 pub mod lease;
 pub mod routes;
@@ -47,10 +48,11 @@ use moqui_lib::sigv4::{hex, hmac, sha256_hex};
 use moqui_lib::sync::lock;
 use serde_json::{json, Map, Value};
 
-/// A CLI the broker runs for an agent (`moqui` for Smithy, `acli` for Jira, `aws` for S3; `gh` is dropped per D5).
+/// A CLI the broker runs for an agent (`moqui` for Smithy, `gh` for per-repo GitHub chunks, `acli` for Jira, `aws` for S3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Tool {
     Smithy,
+    Gh,
     Acli,
     Aws,
 }
@@ -61,6 +63,7 @@ impl Tool {
     pub fn program(self) -> &'static str {
         match self {
             Self::Smithy => "moqui",
+            Self::Gh => "gh",
             Self::Acli => "acli",
             Self::Aws => "aws",
         }
@@ -69,6 +72,7 @@ impl Tool {
     fn parse(name: &str) -> Option<Self> {
         match name {
             "moqui" | "smithy" => Some(Self::Smithy),
+            "gh" | "github" => Some(Self::Gh),
             "acli" => Some(Self::Acli),
             "aws" => Some(Self::Aws),
             _ => None,
@@ -358,6 +362,12 @@ pub enum Refusal {
     Withheld,
     /// The limit catalog refused the call (plan 34 section 1): no row, or the run or cell is at its bound.
     Limit(String),
+    /// The repository's current forge migration stage does not allow this forge operation (plan 17 SC-1).
+    ForgeStageDisallowed {
+        repo: String,
+        stage: String,
+        operation: String,
+    },
 }
 
 impl fmt::Display for Refusal {
@@ -377,6 +387,10 @@ impl fmt::Display for Refusal {
             Self::Upstream => f.write_str("the operation failed"),
             Self::Withheld => f.write_str("the result was withheld: it holds a credential value"),
             Self::Limit(text) => write!(f, "over a resource limit: {text}"),
+            Self::ForgeStageDisallowed { repo, stage, operation } => write!(
+                f,
+                "forge stage {stage} for repo {repo} does not allow {operation}"
+            ),
         }
     }
 }
@@ -389,6 +403,7 @@ pub struct Broker {
     issuer: Box<dyn Issuer>,
     exec: Box<dyn Exec>,
     limits: Arc<crate::limits::Ledger>,
+    forge: Arc<forge::ForgeRouter>,
     used: Mutex<HashSet<String>>,
     audit: Mutex<Vec<String>>,
 }
@@ -409,9 +424,23 @@ impl Broker {
             issuer,
             exec,
             limits,
+            forge: Arc::new(forge::ForgeRouter::default()),
             used: Mutex::default(),
             audit: Mutex::default(),
         }
+    }
+
+    /// Attach a shared per-repo forge router (`github` ⇄ `smithy` chunked migration).
+    #[must_use]
+    pub fn with_forge_router(mut self, forge: Arc<forge::ForgeRouter>) -> Self {
+        self.forge = forge;
+        self
+    }
+
+    /// Access the per-repo forge router.
+    #[must_use]
+    pub fn forge(&self) -> &Arc<forge::ForgeRouter> {
+        &self.forge
     }
 
     fn mac(&self, text: &str) -> String {
@@ -502,6 +531,16 @@ impl Broker {
         }
         let checked = check_args(op, args)?;
         check_scope(op, &checked, grant)?;
+        if matches!(op.tool, Tool::Smithy | Tool::Gh) && checked.has("repo") {
+            let repo = checked.str("repo");
+            if !self.forge.allows(repo, op.tool, op.effect) {
+                return Err(Refusal::ForgeStageDisallowed {
+                    repo: repo.to_owned(),
+                    stage: self.forge.stage_of(repo).as_str().to_owned(),
+                    operation: op.id.to_owned(),
+                });
+            }
+        }
         let held = self.issuer.held();
         if checked
             .0

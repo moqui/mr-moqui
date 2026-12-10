@@ -30,6 +30,7 @@ use std::time::Duration;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value};
 
+use super::forge::{ForgeStage, MigrationPreflight};
 use super::routes::registry;
 use super::{Approval, Broker, Caller, Credential, Exec, Grant, Issuer, Output, Tool};
 use crate::limits::Ledger;
@@ -40,6 +41,7 @@ pub const MAX_REQUEST_BYTES: usize = 65_536;
 
 /// Synthetic fixture tokens for the `kind` test environment (never real credentials).
 pub const FIXTURE_SMITHY_TOKEN: &str = "lab-fixture-smithy-tok-7f8a9b0c";
+pub const FIXTURE_GH_TOKEN: &str = "lab-fixture-gh-tok-3e4f5a6b";
 pub const FIXTURE_ACLI_TOKEN: &str = "lab-fixture-acli-tok-1d2e3f4a";
 pub const FIXTURE_AWS_SECRET: &str = "lab-fixture-aws-sec-5b6c7d8e";
 
@@ -51,6 +53,7 @@ impl Issuer for LabFixtureIssuer {
     fn issue(&self, tool: Tool) -> Result<Credential, String> {
         let env = match tool {
             Tool::Smithy => vec![("MOQUI_SMITHY_TOKEN", FIXTURE_SMITHY_TOKEN.to_owned())],
+            Tool::Gh => vec![("GH_TOKEN", FIXTURE_GH_TOKEN.to_owned())],
             Tool::Acli => vec![("ACLI_TOKEN", FIXTURE_ACLI_TOKEN.to_owned())],
             Tool::Aws => vec![
                 ("AWS_ACCESS_KEY_ID", "lab-fixture-aws-id".to_owned()),
@@ -67,6 +70,7 @@ impl Issuer for LabFixtureIssuer {
     fn held(&self) -> Vec<String> {
         vec![
             FIXTURE_SMITHY_TOKEN.to_owned(),
+            FIXTURE_GH_TOKEN.to_owned(),
             FIXTURE_ACLI_TOKEN.to_owned(),
             FIXTURE_AWS_SECRET.to_owned(),
         ]
@@ -97,6 +101,27 @@ impl Exec for LabFixtureExec {
             .to_string(),
             ("moqui", ["smithy", "mr", "comment", ..]) => {
                 "https://smithy.lab.local/acme/app/mr/7#comment-1\n".to_owned()
+            }
+            ("gh", ["pr", "view", ..] | ["issue", "view", ..]) => json!({
+                "number": 11,
+                "title": "Lab GitHub PR #11",
+                "state": "OPEN",
+                "author": { "login": "gh-dev", "email": "dropped@github.local" },
+                "url": "https://github.com/acme/gh-app/pull/11",
+                "isDraft": false,
+                "unregisteredExtra": "must-be-dropped"
+            })
+            .to_string(),
+            ("gh", ["pr", "list", ..]) => json!([
+                {"number": 11, "title": "Lab GitHub PR #11", "state": "OPEN", "url": "https://github.com/acme/gh-app/pull/11"}
+            ])
+            .to_string(),
+            ("gh", ["pr", "checks", ..]) => json!([
+                {"name": "ci/build", "state": "SUCCESS", "link": "https://github.com/acme/gh-app/actions/runs/1"}
+            ])
+            .to_string(),
+            ("gh", ["pr", "comment", ..]) => {
+                "https://github.com/acme/gh-app/pull/11#issuecomment-1\n".to_owned()
             }
             ("acli", ["jira", "workitem", "view", ..]) => json!({
                 "key": "ENG-12",
@@ -140,6 +165,15 @@ impl EgressState {
         let issuer = LabFixtureIssuer;
         let held = issuer.held();
         let broker = Broker::new(key, Box::new(issuer), Box::new(LabFixtureExec), limits);
+        // Seed dual-repo chunked migration fixtures: `acme/app` on Smithy, `acme/gh-app` on GitHub.
+        let now = now_millis();
+        broker.forge().set_stage("acme/app", ForgeStage::Smithy, None, now);
+        broker.forge().set_stage(
+            "acme/gh-app",
+            ForgeStage::Github,
+            Some("https://smithy.lab.local/acme/gh-app.git".into()),
+            now,
+        );
         Self {
             env: env.into(),
             fixture_providers,
@@ -159,7 +193,7 @@ impl EgressState {
             attempt,
             expires,
             operations: registry().iter().map(|op| op.id.to_owned()).collect(),
-            repos: ["acme/app".to_owned()].into_iter().collect(),
+            repos: ["acme/app".to_owned(), "acme/gh-app".to_owned()].into_iter().collect(),
             jira_projects: ["ENG".to_owned()].into_iter().collect(),
             buckets: [("acme-logs".to_owned(), "logs/".to_owned())].into_iter().collect(),
             seal: String::new(),
@@ -211,6 +245,13 @@ pub fn handle_request(state: &EgressState, method: &str, path: &str, body: &[u8]
         ),
         ("POST", "/v1/cli") => handle_cli(state, body),
         ("POST", "/v1/provider/complete") => handle_provider_complete(state, body),
+        ("GET", "/v1/forge/repos") => {
+            let repos: Vec<Value> = state.broker.forge().list().iter().map(|p| p.to_json()).collect();
+            (200, json!({ "ok": true, "repos": repos }))
+        }
+        ("POST", "/v1/forge/set") => handle_forge_set(state, body),
+        ("POST", "/v1/forge/promote") => handle_forge_promote(state, body),
+        ("POST", "/v1/forge/rollback") => handle_forge_rollback(state, body),
         _ => (404, json!({ "error": "not_found" })),
     }
 }
@@ -258,6 +299,55 @@ fn parse_approval(v: &Value) -> Option<Approval> {
         expires: v["expires"].as_i64()?,
         seal: v["seal"].as_str()?.to_owned(),
     })
+}
+
+fn handle_forge_set(state: &EgressState, body: &[u8]) -> (u16, Value) {
+    let Ok(req) = serde_json::from_slice::<Value>(body) else {
+        return (400, json!({ "ok": false, "error": "invalid_json" }));
+    };
+    let Some(repo) = req["repo"].as_str() else {
+        return (400, json!({ "ok": false, "error": "missing_repo" }));
+    };
+    let Some(stage_str) = req["stage"].as_str() else {
+        return (400, json!({ "ok": false, "error": "missing_stage" }));
+    };
+    let stage = match ForgeStage::parse(stage_str) {
+        Ok(s) => s,
+        Err(e) => return (400, json!({ "ok": false, "error": e })),
+    };
+    let mirror = req["mirrorUrl"].as_str().map(ToOwned::to_owned);
+    let policy = state.broker.forge().set_stage(repo, stage, mirror, now_millis());
+    (200, json!({ "ok": true, "policy": policy.to_json() }))
+}
+
+fn handle_forge_promote(state: &EgressState, body: &[u8]) -> (u16, Value) {
+    let Ok(req) = serde_json::from_slice::<Value>(body) else {
+        return (400, json!({ "ok": false, "error": "invalid_json" }));
+    };
+    let Some(repo) = req["repo"].as_str() else {
+        return (400, json!({ "ok": false, "error": "missing_repo" }));
+    };
+    let preflight = MigrationPreflight {
+        mirror_lag_commits: req["mirrorLagCommits"].as_u64().unwrap_or(0),
+        target_ci_green: req["targetCiGreen"].as_bool().unwrap_or(true),
+    };
+    match state.broker.forge().promote(repo, &preflight, now_millis()) {
+        Ok(policy) => (200, json!({ "ok": true, "policy": policy.to_json() })),
+        Err(e) => (409, json!({ "ok": false, "error": e })),
+    }
+}
+
+fn handle_forge_rollback(state: &EgressState, body: &[u8]) -> (u16, Value) {
+    let Ok(req) = serde_json::from_slice::<Value>(body) else {
+        return (400, json!({ "ok": false, "error": "invalid_json" }));
+    };
+    let Some(repo) = req["repo"].as_str() else {
+        return (400, json!({ "ok": false, "error": "missing_repo" }));
+    };
+    match state.broker.forge().rollback(repo, now_millis()) {
+        Ok(policy) => (200, json!({ "ok": true, "policy": policy.to_json() })),
+        Err(e) => (409, json!({ "ok": false, "error": e })),
+    }
 }
 
 fn handle_cli(state: &EgressState, body: &[u8]) -> (u16, Value) {
@@ -440,9 +530,9 @@ mod tests {
         assert_eq!(body["ready"], json!(true));
         let ops = body["operations"].as_array().unwrap();
         assert!(ops.iter().any(|o| o == "smithy.mr.view"));
-        assert!(!ops.iter().any(|o| o.as_str().is_some_and(|s| s.starts_with("gh."))));
+        assert!(ops.iter().any(|o| o == "gh.pr.view"));
 
-        // Smithy CLI route works with labAutoGrant and strips extra upstream fields.
+        // Smithy CLI route works on Smithy-stage repo (`acme/app`) and strips extra upstream fields.
         let cli_req = json!({
             "caller": { "runId": "r1", "attempt": 1, "now": 1_800_000_000_000i64 },
             "labAutoGrant": true,
@@ -454,15 +544,44 @@ mod tests {
         assert_eq!(body["result"]["number"], json!(7));
         assert!(body["result"]["unregisteredExtra"].is_null());
 
-        // Dropped `gh.pr.view` route is refused.
-        let gh_req = json!({
+        // `gh.pr.view` on a Smithy-stage repo (`acme/app`) is refused by ForgeStageDisallowed.
+        let gh_on_smithy = json!({
             "caller": { "runId": "r1", "attempt": 1, "now": 1_800_000_000_000i64 },
             "labAutoGrant": true,
             "operation": "gh.pr.view",
             "args": { "repo": "acme/app", "number": 7 }
         });
-        let (code, _) = handle_request(&state, "POST", "/v1/cli", gh_req.to_string().as_bytes());
+        let (code, body) = handle_request(&state, "POST", "/v1/cli", gh_on_smithy.to_string().as_bytes());
+        assert_eq!(code, 403, "{body}");
+
+        // `gh.pr.view` on a GitHub-stage repo (`acme/gh-app`) succeeds, while `smithy.mr.view` is refused.
+        let gh_on_gh = json!({
+            "caller": { "runId": "r1", "attempt": 1, "now": 1_800_000_000_000i64 },
+            "labAutoGrant": true,
+            "operation": "gh.pr.view",
+            "args": { "repo": "acme/gh-app", "number": 11 }
+        });
+        let (code, body) = handle_request(&state, "POST", "/v1/cli", gh_on_gh.to_string().as_bytes());
+        assert_eq!(code, 200, "{body}");
+        assert_eq!(body["result"]["number"], json!(11));
+
+        // Chunked promote github -> dual_github_primary -> dual_smithy_primary -> smithy and rollback.
+        for want in ["dual_github_primary", "dual_smithy_primary", "smithy"] {
+            let p = json!({ "repo": "acme/gh-app", "mirrorLagCommits": 0, "targetCiGreen": true });
+            let (code, body) = handle_request(&state, "POST", "/v1/forge/promote", p.to_string().as_bytes());
+            assert_eq!(code, 200, "{body}");
+            assert_eq!(body["policy"]["stage"], json!(want));
+        }
+        // Now `gh.pr.view` on `acme/gh-app` is refused!
+        let (code, _) = handle_request(&state, "POST", "/v1/cli", gh_on_gh.to_string().as_bytes());
         assert_eq!(code, 403);
+        // Roll back one step to `dual_smithy_primary` -> read `gh.pr.view` works again.
+        let rb = json!({ "repo": "acme/gh-app" });
+        let (code, body) = handle_request(&state, "POST", "/v1/forge/rollback", rb.to_string().as_bytes());
+        assert_eq!(code, 200, "{body}");
+        assert_eq!(body["policy"]["stage"], json!("dual_smithy_primary"));
+        let (code, _) = handle_request(&state, "POST", "/v1/cli", gh_on_gh.to_string().as_bytes());
+        assert_eq!(code, 200);
 
         // Provider complete blocks held secret on intake (D77).
         let leak_req = json!({ "prompt": format!("leak: {FIXTURE_SMITHY_TOKEN}"), "costMicros": 100 });
