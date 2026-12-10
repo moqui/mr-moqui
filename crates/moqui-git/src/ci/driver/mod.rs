@@ -30,6 +30,7 @@ use super::{field, parameters};
 
 pub mod docker;
 pub mod fake;
+pub mod kube;
 
 pub(crate) const INSTANCE_HOST: &str = "moqui.server.instance.InstanceHost";
 pub(crate) const INSTANCE_HOST_TYPE: &str = "moqui.server.instance.InstanceHostType";
@@ -41,7 +42,8 @@ pub const LABEL_SERVER: &str = "moqui.ci.server";
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
     docker::register(map)?;
-    fake::register(map)
+    fake::register(map)?;
+    kube::register(map)
 }
 
 /// A container beside the job.

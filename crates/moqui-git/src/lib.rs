@@ -52,6 +52,7 @@ pub(crate) mod leftovers;
 pub(crate) mod lfs_files;
 pub(crate) mod merge;
 pub(crate) mod mirror;
+pub mod mirror_gate;
 pub(crate) mod ops;
 pub(crate) mod reach;
 pub(crate) mod revwalk;
@@ -59,6 +60,7 @@ pub(crate) mod rules;
 pub mod server;
 pub mod service;
 pub(crate) mod shared;
+pub mod signing;
 pub(crate) mod storage;
 pub(crate) mod store;
 #[cfg(test)]
