@@ -1365,8 +1365,9 @@ moqui test tools --agents --llm-profile local-qwen --feature "approval" --db sna
 `--spec` picks agent spec files by name (without `.agent.js`), `--feature` tasks by name, and `--db` works as for the
 specs. A live profile is a model of the conf, such as the commented `local-qwen` example of `MoquiDefaultConf.xml` (Qwen
 in LM Studio at `http://127.0.0.1:1234`): copy it into the runtime's conf, or set the default endpoint's
-`llm-facade/endpoint[default]@url` and `llm-facade/model[default]@name` and use `--llm-profile default`. The dev conf has `claude-haiku` (Claude Haiku
-5.5 on the Claude API), live once `llm-facade/endpoint[anthropic]@api-key` is set in `runtime/.env`: `--llm-profile claude-haiku`. The
+`llm-facade/endpoint[default]@url` and `llm-facade/model[default]@name` and use `--llm-profile default`. The dev conf has `claude-haiku`, `claude-sonnet`,
+`claude-opus` and `claude-fable` (Claude Haiku 5.5, Sonnet 5.5, Opus 5.5 and Fable 5.2 on the Claude API), live once
+`llm-facade/endpoint[anthropic]@api-key` is set in `runtime/.env`: `--llm-profile claude-sonnet`. The
 tests boot on a scratch runtime with no `.env`; a live run takes the `moqui_conf__llm_facade__*` entries of the real one (an endpoint's key, the
 default model) and nothing else of it.
 

@@ -107,6 +107,35 @@
             <reasoning level="medium">{"output_config":{"effort":"medium"}}</reasoning>
             <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
         </model>
+        <!-- Claude Sonnet 5.5, Opus 5.5 and Fable 5.2 on the same endpoint, for the dev instance and the live agent evals
+            (their ids are the agent tests' llm-profile names). All three refuse {"thinking":{"type":"disabled"}}:
+            Sonnet turns thinking off with between_tools (only at effort high or below), and Opus and Fable cannot turn
+            it off, so their none level is low effort. The conf has no xhigh level, so max sends xhigh. Opus's own default
+            effort is medium; Fable needs the organization's 30-day data retention (a zero-retention one gets a 400). -->
+        <model id="claude-sonnet" endpoint="anthropic" name="claude-sonnet-5-5" tier="balanced" context-window="1000000"
+                max-output="32000" price-input="2.00" price-cached-input="0.10" price-output="10.00">
+            <reasoning level="none">{"thinking":{"type":"between_tools"},"output_config":{"effort":"low"}}</reasoning>
+            <reasoning level="low">{"output_config":{"effort":"low"}}</reasoning>
+            <reasoning level="medium">{"output_config":{"effort":"medium"}}</reasoning>
+            <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
+            <reasoning level="max">{"output_config":{"effort":"xhigh"}}</reasoning>
+        </model>
+        <model id="claude-opus" endpoint="anthropic" name="claude-opus-5-5" tier="thorough" context-window="1000000"
+                max-output="32000" price-input="4.00" price-cached-input="0.20" price-output="20.00">
+            <reasoning level="none">{"output_config":{"effort":"low"}}</reasoning>
+            <reasoning level="low">{"output_config":{"effort":"low"}}</reasoning>
+            <reasoning level="medium">{"output_config":{"effort":"medium"}}</reasoning>
+            <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
+            <reasoning level="max">{"output_config":{"effort":"xhigh"}}</reasoning>
+        </model>
+        <model id="claude-fable" endpoint="anthropic" name="claude-fable-5-2" tier="thorough" context-window="1000000"
+                max-output="32000" price-input="8.00" price-cached-input="0.20" price-output="40.00">
+            <reasoning level="none">{"output_config":{"effort":"low"}}</reasoning>
+            <reasoning level="low">{"output_config":{"effort":"low"}}</reasoning>
+            <reasoning level="medium">{"output_config":{"effort":"medium"}}</reasoning>
+            <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
+            <reasoning level="max">{"output_config":{"effort":"xhigh"}}</reasoning>
+        </model>
         <!-- Example settings for Qwen in LM Studio, with the content of calls kept for testing:
         <model id="default" endpoint="default" name="qwen3.8-27b-imatrix-nvfp4-mtp" tier="balanced" context-window="32768"
                 max-output="6144" prompt-variant="small" result-cap-chars="4000" list-limit="10" reasoning-replay="none"
