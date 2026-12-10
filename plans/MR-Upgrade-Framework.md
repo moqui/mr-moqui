@@ -790,3 +790,37 @@ build); `moqui test-client webroot --offline` 702 passed, webroot 71.5 s of feat
 53 s budget; the features added here are pure page tests and checks on an existing page). Measured on the debug build with
 the whole runtime: `pathLocation` of an app 17 ms; `getScreenInfoList(apps, 1)` 11.4 s cold. Prettier was not run (not
 installed in this checkout).
+
+**After review** (same batch).
+
+- **Asked as the palette opens.** The browser no longer asks 3 s after every shell load: it asks as the palette opens (once the
+  answer is a minute old), and a page asks after its shell data only once the palette has been opened in the browser session
+  (`shellPalette.recentUsed`, `sessionStorage`). An answer that comes while the palette is open is shown from its next
+  opening (`recentPending`; the terminal's `recent_pending`), so no row moves under the user; until an answer, Recent is the
+  history. `get#ShellRecentRecords` is `transaction="ignore"`: each check renders in a transaction it rolls back, so a listing
+  holds none open.
+- **The kept checks.** A check the listing's 3 s cut short after a level rendered is kept as not shown for the minute (a slow
+  screen is not rendered on every listing); one cut short before any level rendered is not kept. The key has the active
+  organization.
+- **`pathLocation`** follows a `no-sub-path` wrapper (the screen of the path's last name is at the walked path's length,
+  `minimal_path`, the wrapper's name included); a path that does not resolve is logged; documented as resolving the path as a
+  request does, which may evaluate a `conditional-default`.
+- **`m-form-list` ARIA.** The header find form is before the grid, not in its head's rowgroup. With `selection` the grid is
+  `aria-multiselectable`, the checked rows are `aria-selected` and the row the keys act on is `aria-current`
+  (`listKeys.mark` leaves `aria-selected` alone in such a grid). Space on a row (`listKeys.select`) now gives the focus back to
+  the row: the check box's click took it, and the Space's keyup on the check box (Quasar's own key) unchecked it again, so in
+  a real browser Space checked nothing (the synthetic tests did not see it). The macros' lists keep `aria-selected` on the
+  keys' row: marking their checked rows needs the three renderers and their goldens, left (Left).
+- Tests: `HomeWidgets` "/apps/recentRecords answers 401 without a user, and the user's records of the apps under the root it
+  is on" (the gallery's Detail of an enumeration, through the transition from the webroot) and `pathLocation` through a
+  `no-sub-path` wrapper (fixture `HomeWrap.xml`); the entry spec's m-form-list check now has a header form, a list with and one
+  without selection, and Space pressed on a row; the page tests the session flag and an answer kept for the next opening; the
+  terminal test opens the palette twice.
+
+Run: `cargo lint`, `cargo lint-min` clean; `moqui-tui` all passed; `moqui-devkit --lib` 328; `moqui-core` `script::host` 20 and
+the precompiled components; `HomeWidgets` 6 passed; `moqui test-client webroot --offline` 702 passed (webroot 72.9 s).
+
+**Left.**
+
+- The macros' lists with `row-selection` (`ScreenQvt.js`, `ScreenQvtStatic.js`, `m-static-form-list`) keep `aria-selected` on
+  the row the keys act on rather than on the checked rows.
