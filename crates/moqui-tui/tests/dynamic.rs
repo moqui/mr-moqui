@@ -826,3 +826,68 @@ fn a_search_drop_down_shows_its_values_label_before_a_search() {
     assert_eq!(label.as_deref(), Some("Beta Company"));
     assert!(!session.any_dirty());
 }
+
+/// Round 2 terminal fixes, after review: a reload that keeps the edits (F5, a parent's level, a save's answer) neither
+/// asks for a start load's options again nor loses the value it chose or its label, so a save after it posts the value.
+#[test]
+fn a_reload_keeps_a_start_loads_value_and_asks_once() {
+    let link = FakeLink::from_json(&[FIRST_CHOICE_JSON]).unwrap();
+    link.answer_options(
+        "/first/accounts",
+        map(&[("itemTypeEnumId", "ItemFee")]),
+        vec![Choice {
+            value: "400000".into(),
+            label: "Fees".into(),
+        }],
+    );
+    let mut session = Session::start("/first");
+    session.run_now(&link);
+    let asked = |link: &FakeLink| {
+        calls(link)
+            .iter()
+            .filter(|call| matches!(call, LinkCall::Options { url, .. } if url == "/first/accounts"))
+            .count()
+    };
+    assert_eq!(asked(&link), 1);
+    press(&mut session, &link, Key::F(5));
+    session.run_now(&link);
+    assert_eq!(asked(&link), 1, "a reload asks no more");
+    assert_eq!(session.buffer("I.account"), "400000");
+    assert_eq!(session.buffer("I.type"), "ItemFee");
+    assert!(session
+        .index()
+        .choices("I.account")
+        .iter()
+        .any(|choice| choice.label == "Fees"));
+    assert!(!session.any_dirty());
+}
+
+const OLD_VALUE_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/old", "title": "Old" },
+  "c": [ { "t": "form", "id": "O", "name": "O", "transitionUrl": "/old/save", "c": [
+    { "t": "field", "id": "O.org", "name": "orgId", "title": "Org", "w": { "kind": "textLine", "value": "O1" } },
+    { "t": "field", "id": "O.account", "name": "glAccountId", "title": "Account",
+      "w": { "kind": "dropDown", "value": "OLD", "options": [ { "value": "OLD", "label": "OLD" } ],
+             "optionsUrl": "/old/accounts", "dependsOn": { "orgId": "orgId" } } }
+  ] } ]
+}"#;
+
+/// Round 2 terminal fixes, after review: a start load whose options lack the value replaces it as the screen's starting
+/// value (here with the first choice), so the screen is not changed by it.
+#[test]
+fn a_start_load_that_drops_a_value_leaves_the_screen_unchanged() {
+    let link = FakeLink::from_json(&[OLD_VALUE_JSON]).unwrap();
+    link.answer_options(
+        "/old/accounts",
+        map(&[("orgId", "O1")]),
+        vec![Choice {
+            value: "400000".into(),
+            label: "Fees".into(),
+        }],
+    );
+    let mut session = Session::start("/old");
+    session.run_now(&link);
+    assert_eq!(session.buffer("O.account"), "400000");
+    assert!(!session.any_dirty());
+}

@@ -311,6 +311,10 @@ pub struct Session {
     /// not in a dialog): while it is empty and untouched (no key since), the screen's keys act there, as the browser's
     /// `formFocus.placed`. Any key takes it.
     placed: Option<String>,
+    /// The remote drop-downs that asked for their options as the screen came ([`Self::load_start_choices`]), with what
+    /// came: asked once a screen gone to, and put back in the index on each reload, so a reload neither asks again
+    /// nor loses their labels.
+    start_loads: BTreeMap<String, Vec<Choice>>,
     keys: KeyMap,
     key_skips: Vec<MergeSkip>,
     /// The key scheme in use, and the one `--keys` (or an agent) asked for, which wins over the shell's.
@@ -449,6 +453,7 @@ impl Session {
             go_wait: None,
             focus_after: None,
             placed: None,
+            start_loads: BTreeMap::new(),
             walk: None,
             walk_turn: None,
             recent_key: String::new(),
@@ -2489,6 +2494,14 @@ impl Session {
         self.apply_views();
         self.index = Index::with_extras(self.nav.models(), &self.extras);
         self.edits.load(self.index.initial_values(), keep);
+        if !keep {
+            self.start_loads.clear();
+        }
+        for (field, choices) in &self.start_loads {
+            if !choices.is_empty() && self.index.fields.contains_key(field) {
+                self.index.set_choices(field, choices.clone());
+            }
+        }
         self.load_start_choices();
         let lists: Vec<(String, usize)> = self
             .index

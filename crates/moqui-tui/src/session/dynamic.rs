@@ -178,7 +178,12 @@ impl Session {
                 else {
                     return None;
                 };
-                if options_url.is_empty() || depends_on.is_empty() || *multiple {
+                // asked once a screen gone to: a reload keeps what came (reindex)
+                if options_url.is_empty()
+                    || depends_on.is_empty()
+                    || *multiple
+                    || self.start_loads.contains_key(&field.id)
+                {
                     return None;
                 }
                 let value = values(&field.id);
@@ -208,6 +213,7 @@ impl Session {
             })
             .collect();
         for (field, url, parameters) in wanted {
+            self.start_loads.insert(field.clone(), Vec::new());
             self.lanes
                 .push(Purpose::Options(field), LinkCall::Options { url, parameters });
         }

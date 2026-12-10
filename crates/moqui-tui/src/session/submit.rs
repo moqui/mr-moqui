@@ -466,7 +466,13 @@ impl Session {
                 }
             }
         } else if !value.is_empty() && !combo && !multiple && !known {
-            self.edits.set(field, String::new());
+            // a value the options do not hold goes: an edit after an edit, else where the screen starts (a start load
+            // leaves the screen unchanged)
+            if self.edits.is_dirty(field) {
+                self.edits.set(field, String::new());
+            } else {
+                self.edits.set_start(field, String::new());
+            }
         }
         // A drop-down left with no value takes the first choice where the browser's does (forms::takes_first): a value
         // the screen starts with when the user has not touched it, else an edit as the choice that emptied it was.
@@ -476,6 +482,9 @@ impl Session {
                     .and_then(|widget| forms::takes_first(widget, &choices))
             })
             .flatten();
+        if let Some(kept) = self.start_loads.get_mut(field) {
+            kept.clone_from(&choices);
+        }
         self.index.set_choices(field, choices);
         if let Some(first) = first {
             if self.edits.is_dirty(field) {
