@@ -683,13 +683,16 @@ Measured by its acceptance test (`cargo test -p moqui-host --lib -- --ignored --
 rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models`, a debug build with optimized dependencies):
 a person's 5.5 s turn played into the call in real time, then a 70-character answer. The M1 Pro on 2026-12-06; the
 Ryzen 9 9900X on Linux, and its RTX 5070 Ti in a CUDA build ([A CUDA build](../Build-Test.md#a-cuda-build)), on
-2026-12-07.
+2026-12-07. The last column is the 1.7B models on 2026-12-10 (plans/ML-Helper.md H-7): a release build, the CUDA
+helper, `transcribe-live` and `speak` bound to the families (`MOQUI_ACCEPT_ASR_MODEL=qwen3-asr`,
+`MOQUI_ACCEPT_TTS_MODEL=qwen3-tts`), which resolved to the 1.7B variants on `cuda:0`; the turn's text is the pause's
+partial (H-2).
 
-| §2.7 target | M1 Pro CPU + Accelerate | M1 Pro Metal | Linux CPU | Linux CUDA |
-| --- | --- | --- | --- | --- |
-| First audio within 500 ms of `say` | 283 ms, met | 136 ms, met | 310 ms, met | 80 ms, met |
-| `turn.final` within 1 s of the end of the speech (with the gate's 600 ms of silence) | 1,013 ms (the text 575 ms after the turn closed), missed | 722 ms (282 ms), met | 1,310 ms (877 ms), missed | 482 ms (55 ms), met |
-| The speech keeping up as it plays | RTF 1.56: 19 stalls, 3.2 s waiting in 5.8 s of audio, missed | RTF 0.98: 1 stall of 0.25 s, nearly | RTF 1.84: 22 stalls, 5.7 s waiting in 6.9 s, missed | RTF 0.25: 1 stall of 29 ms at the start, nearly |
+| §2.7 target | M1 Pro CPU + Accelerate | M1 Pro Metal | Linux CPU | Linux CUDA | Linux CUDA, 1.7B, helper |
+| --- | --- | --- | --- | --- | --- |
+| First audio within 500 ms of `say` | 283 ms, met | 136 ms, met | 310 ms, met | 80 ms, met | 150 ms, met |
+| `turn.final` within 1 s of the end of the speech (with the gate's 600 ms of silence) | 1,013 ms (the text 575 ms after the turn closed), missed | 722 ms (282 ms), met | 1,310 ms (877 ms), missed | 482 ms (55 ms), met | 82 ms (0 ms), met |
+| The speech keeping up as it plays | RTF 1.56: 19 stalls, 3.2 s waiting in 5.8 s of audio, missed | RTF 0.98: 1 stall of 0.25 s, nearly | RTF 1.84: 22 stalls, 5.7 s waiting in 6.9 s, missed | RTF 0.25: 1 stall of 29 ms at the start, nearly | RTF 0.27: no stall in 4.9 s, met |
 
 ### `moqui models`
 

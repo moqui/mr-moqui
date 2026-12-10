@@ -468,6 +468,8 @@ fn an_agent_leg_on_the_built_in_worker_hears_a_turn_and_answers_a_say() {
 /// `MOQUI_ACCEPT_REQUIRE_MODELS=1`. The worker runs without a meter here (no database). Run alone, once (the engine
 /// is registered once a process):
 /// `cargo test -p moqui-host --lib -- --ignored --nocapture --exact rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models`.
+/// `MOQUI_ACCEPT_ASR_MODEL` and `MOQUI_ACCEPT_TTS_MODEL` bind others (a model's id or a family's, `qwen3-asr` and
+/// `qwen3-tts`: the 1.7B variants on a GPU, plans/ML-Helper.md H-7); what a family resolved to is printed.
 #[cfg(feature = "ml")]
 #[test]
 #[ignore = "acceptance: needs runtime/models/qwen3-asr-0.6b and runtime/models/qwen3-tts-0.6b-customvoice"]
@@ -483,14 +485,11 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
 
     use super::super::worker::speech::{Bound, Voices};
 
-    const ASR: &str = "qwen3-asr-0.6b";
-    const TTS: &str = "qwen3-tts-0.6b-customvoice";
+    let (asr_name, tts_name) = speech_bindings();
+    let (asr_id, tts_id) = (asr_name.as_str(), tts_name.as_str());
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let models = std::env::var("moqui_conf__ml__models_location")
-        .ok()
-        .filter(|location| !location.trim().is_empty())
-        .map_or_else(|| repo.join("runtime/models"), PathBuf::from);
-    if let Some(missing) = [ASR, TTS].into_iter().find(|id| !models.join(id).is_dir()) {
+    let models = models_dir(&[asr_id, tts_id]);
+    if let Some(missing) = [asr_id, tts_id].into_iter().find(|id| !has_model(&models, id)) {
         let why = format!("{missing} is not in {}", models.display());
         assert!(
             std::env::var("MOQUI_ACCEPT_REQUIRE_MODELS").as_deref() != Ok("1"),
@@ -530,7 +529,7 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
             fell_back_from: None,
         }
     };
-    let (asr, tts) = (target(ASR), target(TTS));
+    let (asr, tts) = (target(asr_id), target(tts_id));
     for model in [&asr, &tts] {
         let loading = Instant::now();
         engine
@@ -538,7 +537,7 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
             .unwrap_or_else(|error| panic!("{} did not load: {error}", model.model.name));
         println!("{} loaded in {} ms", model.model.name, loading.elapsed().as_millis());
     }
-    let device = helper_devices(&engine);
+    let device = format!("{}; {}", helper_devices(&engine), resolved(&engine, &[asr_id, tts_id]));
     assert!(
         moqui_llm::local::set_engine(Box::new(engine)).is_ok(),
         "another engine is registered in this process: run this test alone"
@@ -662,7 +661,9 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
     let mark = |met: bool| if met { "met" } else { "missed" };
     println!(
         "M6 acceptance: the voice agent on local:, ml@engine {}, ml@device {:?} ({device}), ml@threads {}",
-        settings.engine, settings.device, settings.threads
+        settings.engine_name(),
+        settings.device,
+        settings.threads
     );
     println!("  heard ({spoken_ms} ms of speech, {} turns): {text:?}", turns.len());
     println!(
@@ -886,8 +887,56 @@ fn models_dir(ids: &[&str]) -> std::path::PathBuf {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     repo.ancestors()
         .map(|dir| dir.join("runtime/models"))
-        .find(|models| ids.iter().all(|id| models.join(id).is_dir()))
+        .find(|models| ids.iter().all(|id| has_model(models, id)))
         .unwrap_or_else(|| repo.join("runtime/models"))
+}
+
+/// The speech bindings of the acceptance tests: `MOQUI_ACCEPT_ASR_MODEL` and `MOQUI_ACCEPT_TTS_MODEL` (a model's id, or
+/// a family's: `qwen3-asr`, `qwen3-tts`), else the 0.6B models.
+#[cfg(feature = "ml")]
+fn speech_bindings() -> (String, String) {
+    let named = |name: &str, default: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| default.to_string())
+    };
+    (
+        named("MOQUI_ACCEPT_ASR_MODEL", "qwen3-asr-0.6b"),
+        named("MOQUI_ACCEPT_TTS_MODEL", "qwen3-tts-0.6b-customvoice"),
+    )
+}
+
+/// Whether `models` has the model `name`, or for a family's name (`qwen3-asr`) a variant of it (`qwen3-asr-1.7b`).
+#[cfg(feature = "ml")]
+fn has_model(models: &std::path::Path, name: &str) -> bool {
+    models.join(name).is_dir()
+        || std::fs::read_dir(models).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().starts_with(&format!("{name}-")))
+        })
+}
+
+/// What each family among `names` resolved to when its session opened, for the printed numbers.
+#[cfg(feature = "ml")]
+fn resolved(engine: &moqui_llm::local::engine::BuiltIn, names: &[&str]) -> String {
+    let each: Vec<String> = names
+        .iter()
+        .map(|name| match engine.resolution(name) {
+            Some(resolved) => format!(
+                "{name} -> {} on {}{}",
+                resolved.model,
+                resolved.device.name(),
+                resolved
+                    .fallback
+                    .map(|why| format!(" (fell back: {why})"))
+                    .unwrap_or_default()
+            ),
+            None => format!("{name} (a model)"),
+        })
+        .collect();
+    each.join(", ")
 }
 
 /// Acceptance (plans/archive/Machine-Learning.md §3 M7 "Done when", §4 "Assist in a call"): a director's spoken request
@@ -921,11 +970,11 @@ fn acceptance_assist_in_a_call() {
     use super::super::captions::{self, Outside, Speaker, Transcriber};
     use super::super::worker::speech::{Bound, Voices};
 
-    const ASR: &str = "qwen3-asr-0.6b";
-    const TTS: &str = "qwen3-tts-0.6b-customvoice";
+    let (asr_name, tts_name) = speech_bindings();
+    let (asr_id, tts_id) = (asr_name.as_str(), tts_name.as_str());
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let models = models_dir(&[ASR, TTS]);
-    if let Some(missing) = [ASR, TTS].into_iter().find(|id| !models.join(id).is_dir()) {
+    let models = models_dir(&[asr_id, tts_id]);
+    if let Some(missing) = [asr_id, tts_id].into_iter().find(|id| !has_model(&models, id)) {
         let why = format!("{missing} is not in {}", models.display());
         assert!(
             std::env::var("MOQUI_ACCEPT_REQUIRE_MODELS").as_deref() != Ok("1"),
@@ -965,7 +1014,7 @@ fn acceptance_assist_in_a_call() {
             fell_back_from: None,
         }
     };
-    let (asr, mut tts) = (target(ASR), target(TTS));
+    let (asr, mut tts) = (target(asr_id), target(tts_id));
     // text to speech samples: a seed makes the person's phrases the same each run
     tts.model.api_config = Some(json!({"seed": 7}));
     for model in [&asr, &tts] {
@@ -975,7 +1024,7 @@ fn acceptance_assist_in_a_call() {
             .unwrap_or_else(|error| panic!("{} did not load: {error}", model.model.name));
         println!("{} loaded in {} ms", model.model.name, loading.elapsed().as_millis());
     }
-    let device = helper_devices(&engine);
+    let device = format!("{}; {}", helper_devices(&engine), resolved(&engine, &[asr_id, tts_id]));
     assert!(
         moqui_llm::local::set_engine(Box::new(engine)).is_ok(),
         "another engine is registered in this process: run this test alone"
@@ -1194,7 +1243,9 @@ fn acceptance_assist_in_a_call() {
         .collect();
     println!(
         "M7 acceptance: Assist in a call, ml@engine {}, ml@device {:?} ({device}), ml@threads {}",
-        settings.engine, settings.device, settings.threads
+        settings.engine_name(),
+        settings.device,
+        settings.threads
     );
     println!("  said {asked:?} and {aside:?}; the person's captions: {person_lines:?}");
     for (at, leg, text) in &heard_now {
