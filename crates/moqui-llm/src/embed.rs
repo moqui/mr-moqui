@@ -347,7 +347,13 @@ impl LlmFacade {
             }
             let started = Instant::now();
             if crate::local::is_local(target) {
-                let outcome = embed_local(target, batch, &crate::local::Call::new(limits.deadline, None));
+                let opened = crate::local::Opened::default();
+                let outcome = embed_local(
+                    target,
+                    batch,
+                    &crate::local::Call::new(limits.deadline, None).noting(&opened),
+                );
+                record.opened(&opened);
                 record.duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
                 record.usage_estimated = true;
                 let outcome = match outcome {

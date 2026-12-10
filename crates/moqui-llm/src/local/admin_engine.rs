@@ -26,7 +26,7 @@ use moqui_ml_meta::catalog::{Catalog, CatalogEntry, Mode};
 use moqui_ml_meta::device::DeviceKind;
 use moqui_ml_meta::hardware::{self, Hardware};
 use moqui_ml_meta::store::{Status, Store};
-use moqui_ml_proto::types::Fit;
+use moqui_ml_proto::types::{Fit, FitReport};
 
 use super::{add_error, EntityFacade, ExecutionContext, LocalModelRow, Value};
 use super::{
@@ -74,10 +74,10 @@ impl Here {
         })
     }
 
-    /// The fit mark of `name`, and why there is none (its files cannot be measured).
-    fn fit_of(&self, name: &str, row: Option<&LocalModelRow>) -> Option<Fit> {
+    /// The fit of `name` and where (its budget, plans/ML-Helper.md H-6), or none (its files cannot be measured).
+    fn fit_of(&self, name: &str, row: Option<&LocalModelRow>) -> Option<FitReport> {
         if let Ok(engine) = &self.engine {
-            return engine.fit_of(name);
+            return engine.fit_report(name);
         }
         // as the engine would: the row's device, dtype and working memory (on the CPU: no helper has said what GPUs
         // it has)
@@ -85,11 +85,34 @@ impl Here {
         let need = engine::need_for(&self.store, &self.catalog, name, row, &|kind| {
             remote::held_on(engine, kind.unwrap_or(device), &[])
         })?;
-        Some(remote::fit_unloaded(
-            &self.settings.engine_config(),
-            &need,
-            hardware::memory(),
-        ))
+        let memory = hardware::memory();
+        Some(FitReport {
+            fit: remote::fit_unloaded(&self.settings.engine_config(), &need, memory),
+            device: None,
+            need,
+            free: memory.available_bytes,
+            total: memory.total_bytes,
+            note: None,
+        })
+    }
+
+    /// What a catalog model's family says on the page: the family, and where its sessions last opened.
+    fn family_text(&self, entry: &CatalogEntry) -> String {
+        let Some(family) = &entry.family else {
+            return String::new();
+        };
+        let resolved = self.engine.as_ref().ok().and_then(|engine| engine.resolution(family));
+        match resolved {
+            Some(resolved) if resolved.model == entry.id => {
+                let fell_back = resolved
+                    .fallback
+                    .map(|why| format!("; fell back: {why}"))
+                    .unwrap_or_default();
+                format!("family {family}, its sessions on {}{fell_back}", resolved.device.name())
+            }
+            Some(resolved) => format!("family {family}, its sessions on {}", resolved.model),
+            None => format!("family {family}"),
+        }
     }
 
     /// The hardware report: with what the engine's helper said of itself, once one did.
@@ -113,9 +136,26 @@ pub(crate) fn device_name(kind: DeviceKind) -> String {
     }
 }
 
-/// The fit mark's fields: `fit` (`fits`, `tight`, `too-large` or empty), its label and its color.
-fn fit_fields(fit: Option<Fit>) -> [(&'static str, Value); 3] {
-    let (key, label, color) = match fit {
+/// The fit mark's fields: `fit` (`fits`, `tight`, `too-large` or empty), its label, its color and its budget's text
+/// (`fitText`: where it would load, what it needs there and what is free).
+fn fit_fields(report: Option<&FitReport>) -> [(&'static str, Value); 4] {
+    let text = report.map_or_else(String::new, |report| {
+        let place = report
+            .device
+            .as_ref()
+            .map_or_else(|| "in memory".to_string(), |device| format!("on {device}"));
+        let free = match (report.free, report.total) {
+            (Some(free), Some(total)) => format!(", {} of {} free", size_text(free), size_text(total)),
+            (Some(free), None) => format!(", {} free", size_text(free)),
+            _ => String::new(),
+        };
+        let note = report
+            .note
+            .as_ref()
+            .map_or_else(String::new, |note| format!(" ({note})"));
+        format!("{place}: needs {}{free}{note}", size_text(report.need.total()))
+    });
+    let (key, label, color) = match report.map(|report| report.fit) {
         Some(Fit::Fits) => ("fits", "Fits", "positive"),
         Some(Fit::Tight) => ("tight", "Tight", "warning"),
         Some(Fit::TooLarge) => ("too-large", "Too large", "negative"),
@@ -125,6 +165,7 @@ fn fit_fields(fit: Option<Fit>) -> [(&'static str, Value); 3] {
         ("fit", Value::string(key)),
         ("fitLabel", Value::string(label)),
         ("fitColor", Value::string(color)),
+        ("fitText", Value::string(text)),
     ]
 }
 
@@ -449,7 +490,8 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             ];
             fields.extend(shared.of(&entry.id));
             fields.extend(settings_fields(row, &device));
-            fields.extend(fit_fields(fit));
+            fields.extend(fit_fields(fit.as_ref()));
+            fields.push(("familyText", Value::string(here.family_text(entry))));
             installed.push(map(fields));
         }
         let fetch = here
@@ -515,8 +557,9 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
                 ),
             ),
             ("retry", Value::Bool(state == "failed")),
+            ("familyText", Value::string(here.family_text(entry))),
         ];
-        fields.extend(fit_fields(fit));
+        fields.extend(fit_fields(fit.as_ref()));
         catalog_list.push(map(fields));
     }
     for row in all_rows.iter().filter(|row| row.is_hand()) {
@@ -575,7 +618,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
         ];
         fields.extend(shared.of(&row.id));
         fields.extend(settings_fields(Some(row), &device));
-        fields.extend(fit_fields(here.fit_of(&row.id, Some(row))));
+        fields.extend(fit_fields(here.fit_of(&row.id, Some(row)).as_ref()));
         installed.push(map(fields));
     }
 
@@ -848,7 +891,36 @@ pub(super) fn download(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     }
 }
 
-/// The ids of the `LlmModel` rows on `endpoint` that name `id`.
+/// What a catalog model's removal leaves using it, said after "Removed the files of {id}": the bindings and aliases of
+/// the local models named `id` (which answer that it is not downloaded until it is fetched again), and of those named
+/// its `family` (which open another of its variants meanwhile, plans/ML-Helper.md H-6). Empty when nothing does.
+fn still_using(facade: &EntityFacade, id: &str, family: Option<&str>) -> Result<String, moqui_lib::error::Error> {
+    let Some(endpoint) = registry(facade).and_then(|registry| local_endpoint(&registry)) else {
+        return Ok(String::new());
+    };
+    let mut said = String::new();
+    let direct = references(facade, &model_rows_naming(facade, &endpoint, id)?)?;
+    if !direct.is_empty() {
+        said.push_str(&format!(
+            "; {} still {} it, answering that it is not downloaded until it is fetched again",
+            direct.join(", "),
+            if direct.len() == 1 { "uses" } else { "use" }
+        ));
+    }
+    if let Some(family) = family {
+        let through = references(facade, &model_rows_naming(facade, &endpoint, family)?)?;
+        if !through.is_empty() {
+            said.push_str(&format!(
+                "; {} {} its family {family}, which opens another of its variants meanwhile",
+                through.join(", "),
+                if through.len() == 1 { "uses" } else { "use" }
+            ));
+        }
+    }
+    Ok(said)
+}
+
+/// The ids of the `LlmModel` rows on `endpoint` that name `id` (a model's id, or a family's).
 fn model_rows_naming(facade: &EntityFacade, endpoint: &str, id: &str) -> Result<Vec<String>, moqui_lib::error::Error> {
     Ok(facade
         .find("moqui.llm.LlmModel")?
@@ -958,6 +1030,8 @@ pub(super) fn remove(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 return Ok(BTreeMap::new());
             }
         }
+        let family = here.catalog.get(&id).and_then(|entry| entry.family.clone());
+        let still = still_using(facade, &id, family.as_deref())?;
         unload();
         if let Err(error) = here.store.remove(&id) {
             add_error(format!("The files of {id} were not removed: {error}"));
@@ -966,7 +1040,7 @@ pub(super) fn remove(parameters: &Parameters, facade: &EntityFacade) -> Out {
         speeds(facade)?;
         return Ok(out([(
             "removedText",
-            Value::string(format!("Removed the files of {id}")),
+            Value::string(format!("Removed the files of {id}{still}")),
         )]));
     }
     let Some(row) = all.iter().find(|row| row.id == id && row.is_hand()).cloned() else {

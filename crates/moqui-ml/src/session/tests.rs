@@ -61,6 +61,7 @@ impl Log {
                 total_bytes: Some(64 << 30),
                 available_bytes: available,
             }),
+            ..EngineHooks::default()
         }
     }
 
@@ -346,6 +347,117 @@ fn speech_streams_frames_and_stops_when_asked() {
     let pending = session.send(speak("endless"));
     drop(pending);
     assert!(matches!(session.call(Request::Voices), Ok(Response::Voices(_))));
+}
+
+/// A script that speaks `text` frames (a number) as fast as it can, or without end for `endless`.
+const FAST_TTS: &str = r"
+({
+  load() { return {} },
+  speak(model, text, opts, onFrame) {
+    const n = text === 'endless' ? Infinity : Number(text);
+    for (let i = 0; i < n; i++) if (onFrame(new Float32Array(4).fill(i / 4096), {index: i}) === false) return;
+  },
+})
+";
+
+/// A caller slower than the script holds the script back: at most reply::CHUNKS_QUEUED frames wait, none is dropped,
+/// and the stream ends with every frame in order (plans/ML-Helper.md H-6).
+#[test]
+fn a_slow_caller_keeps_the_frames_waiting_bounded_and_gets_every_one() {
+    let scratch = Scratch::new("fast-tts");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let model = spec(&scratch, "fast-tts", Mode::Tts, FAST_TTS, 1);
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    let total = 3000;
+    let mut pending = session.send(Request::Speak {
+        text: total.to_string(),
+        voice: None,
+        rate: None,
+    });
+    let mut seen = 0usize;
+    let done = loop {
+        match pending.next().expect("an event") {
+            Event::Chunk(Chunk::Frame { timings, .. }) => {
+                assert_eq!(timings["index"], seen, "in order, none dropped");
+                seen += 1;
+                // slow for the first frames, so the script runs ahead and waits
+                if seen < 200 {
+                    std::thread::sleep(Duration::from_micros(500));
+                }
+            }
+            Event::Chunk(other) => panic!("{other:?}"),
+            Event::Done(result) => break result,
+        }
+    };
+    let peak = pending.peak();
+    assert_eq!(
+        done.expect("spoke"),
+        Response::Spoken {
+            frames: total,
+            stopped: false
+        }
+    );
+    assert_eq!(seen, total);
+    assert!(
+        peak <= super::reply::CHUNKS_QUEUED,
+        "{peak} frames waited at once, past the bound"
+    );
+    assert!(peak >= super::reply::CHUNKS_QUEUED / 2, "the script ran ahead: {peak}");
+}
+
+/// A stop reaches a script waiting for room (the caller reading nothing): the call ends at once, not at the grace's
+/// interrupt or the deadline; a caller that lets a full call go frees the script too.
+#[test]
+fn a_stop_while_the_frames_wait_ends_the_call_promptly() {
+    let scratch = Scratch::new("full-tts");
+    let mut cfg = config();
+    cfg.stop_grace = Duration::from_secs(5);
+    let engine = Engine::new(cfg, Log::default().hooks(None));
+    let model = spec(&scratch, "full-tts", Mode::Tts, FAST_TTS, 1);
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    let endless = || Request::Speak {
+        text: "endless".to_string(),
+        voice: None,
+        rate: None,
+    };
+    let mut pending = session.send(endless());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pending.peak() < super::reply::CHUNKS_QUEUED {
+        assert!(Instant::now() < deadline, "the queue did not fill");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // full, and the script waiting for room
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(pending.peak(), super::reply::CHUNKS_QUEUED);
+    let started = Instant::now();
+    pending.stop();
+    let mut frames = 0;
+    let done = loop {
+        match pending.next().expect("an event") {
+            Event::Chunk(_) => frames += 1,
+            Event::Done(result) => break result,
+        }
+    };
+    let elapsed = started.elapsed();
+    let Response::Spoken { stopped, .. } = done.expect("stopped cleanly, not interrupted") else {
+        panic!("spoken");
+    };
+    assert!(stopped);
+    assert!(frames <= super::reply::CHUNKS_QUEUED + 1, "{frames}");
+    assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
+    let pending = session.send(endless());
+    while pending.peak() < super::reply::CHUNKS_QUEUED {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    drop(pending);
+    let started = Instant::now();
+    let next = session.call(Request::Speak {
+        text: "3".to_string(),
+        voice: None,
+        rate: None,
+    });
+    assert!(matches!(next, Ok(Response::Spoken { frames: 3, .. })), "{next:?}");
+    assert!(started.elapsed() < Duration::from_secs(1));
 }
 
 #[test]

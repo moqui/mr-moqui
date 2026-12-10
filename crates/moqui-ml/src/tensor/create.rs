@@ -58,6 +58,16 @@ impl Tensor {
     #[inline]
     pub fn zeros<S: Into<Shape>>(shape: S, dtype: DType, device: &Device) -> Result<Tensor> {
         match target(device) {
+            #[cfg(feature = "cuda")]
+            Target::Candle(d) => {
+                let shape: Shape = shape.into();
+                if super::cuda_cannot_make(d, dtype, shape.elem_count()) {
+                    let host = candle_core::Tensor::zeros(shape, dtype.to_candle(), &candle_core::Device::Cpu)?;
+                    return Ok(Tensor::Candle(host.to_device(d)?));
+                }
+                Ok(Tensor::Candle(candle_core::Tensor::zeros(shape, dtype.to_candle(), d)?))
+            }
+            #[cfg(not(feature = "cuda"))]
             Target::Candle(d) => Ok(Tensor::Candle(candle_core::Tensor::zeros(shape, dtype.to_candle(), d)?)),
             #[cfg(feature = "burn")]
             Target::Burn(d) => Ok(Tensor::Burn(BurnTensor::filled(shape.into().dims(), dtype, 0.0, d)?)),
@@ -67,6 +77,16 @@ impl Tensor {
     #[inline]
     pub fn ones<S: Into<Shape>>(shape: S, dtype: DType, device: &Device) -> Result<Tensor> {
         match target(device) {
+            #[cfg(feature = "cuda")]
+            Target::Candle(d) => {
+                let shape: Shape = shape.into();
+                if super::cuda_cannot_make(d, dtype, shape.elem_count()) {
+                    let host = candle_core::Tensor::ones(shape, dtype.to_candle(), &candle_core::Device::Cpu)?;
+                    return Ok(Tensor::Candle(host.to_device(d)?));
+                }
+                Ok(Tensor::Candle(candle_core::Tensor::ones(shape, dtype.to_candle(), d)?))
+            }
+            #[cfg(not(feature = "cuda"))]
             Target::Candle(d) => Ok(Tensor::Candle(candle_core::Tensor::ones(shape, dtype.to_candle(), d)?)),
             #[cfg(feature = "burn")]
             Target::Burn(d) => Ok(Tensor::Burn(BurnTensor::filled(shape.into().dims(), dtype, 1.0, d)?)),
@@ -77,6 +97,16 @@ impl Tensor {
     #[inline]
     pub fn full<T: WithDType, S: Into<Shape>>(value: T, shape: S, device: &Device) -> Result<Tensor> {
         match target(device) {
+            #[cfg(feature = "cuda")]
+            Target::Candle(d) => {
+                let shape: Shape = shape.into();
+                if super::cuda_cannot_make(d, <T as WithDType>::dtype(), shape.elem_count()) {
+                    let host = candle_core::Tensor::full(value, shape, &candle_core::Device::Cpu)?;
+                    return Ok(Tensor::Candle(host.to_device(d)?));
+                }
+                Ok(Tensor::Candle(candle_core::Tensor::full(value, shape, d)?))
+            }
+            #[cfg(not(feature = "cuda"))]
             Target::Candle(d) => Ok(Tensor::Candle(candle_core::Tensor::full(value, shape, d)?)),
             #[cfg(feature = "burn")]
             Target::Burn(d) => Ok(Tensor::Burn(BurnTensor::filled(
@@ -91,6 +121,8 @@ impl Tensor {
     #[inline]
     pub fn zeros_like(&self) -> Result<Tensor> {
         match self {
+            #[cfg(feature = "cuda")]
+            Tensor::Candle(t) if super::cuda_lacks(&[t]) => super::on_candle_host(&[self], |h| h[0].zeros_like()),
             Tensor::Candle(t) => Ok(Tensor::Candle(t.zeros_like()?)),
             #[cfg(feature = "burn")]
             Tensor::Burn(t) => Ok(Tensor::Burn(BurnTensor::filled(t.dims(), t.dtype(), 0.0, &t.device())?)),
@@ -100,6 +132,8 @@ impl Tensor {
     #[inline]
     pub fn ones_like(&self) -> Result<Tensor> {
         match self {
+            #[cfg(feature = "cuda")]
+            Tensor::Candle(t) if super::cuda_lacks(&[t]) => super::on_candle_host(&[self], |h| h[0].ones_like()),
             Tensor::Candle(t) => Ok(Tensor::Candle(t.ones_like()?)),
             #[cfg(feature = "burn")]
             Tensor::Burn(t) => Ok(Tensor::Burn(BurnTensor::filled(t.dims(), t.dtype(), 1.0, &t.device())?)),
@@ -165,6 +199,30 @@ impl Tensor {
     #[inline]
     pub fn cat<A: AsRef<Tensor>, D: Dim>(args: &[A], dim: D) -> Result<Tensor> {
         if let Some(ts) = candle_all(args.iter().map(AsRef::as_ref)) {
+            #[cfg(feature = "cuda")]
+            if super::cuda_lacks(&ts) {
+                // the empty parts of a cat of floats add nothing: left out, the rest stays on the GPU (a key/value
+                // cache's first part); only parts candle would join (the same dtype, and the same size but along `dim`),
+                // so a mismatch is still refused
+                let full: Vec<&candle_core::Tensor> = ts.iter().copied().filter(|t| t.elem_count() > 0).collect();
+                let rank = ts[0].rank();
+                if !full.is_empty() && !super::cuda_lacks(&full) && ts.iter().all(|t| t.rank() == rank) {
+                    let at = dim.to_index(ts[0].shape(), "cat")?;
+                    let like = |t: &&candle_core::Tensor| {
+                        t.dtype() == full[0].dtype()
+                            && t.dims()
+                                .iter()
+                                .zip(full[0].dims())
+                                .enumerate()
+                                .all(|(i, (a, b))| i == at || a == b)
+                    };
+                    if ts.iter().all(like) {
+                        return Ok(Tensor::Candle(candle_core::Tensor::cat(&full, dim)?));
+                    }
+                }
+                let all: Vec<&Tensor> = args.iter().map(AsRef::as_ref).collect();
+                return super::on_candle_host(&all, |h| Tensor::cat(h, dim));
+            }
             return Ok(Tensor::Candle(candle_core::Tensor::cat(&ts, dim)?));
         }
         #[cfg(feature = "burn")]
@@ -178,6 +236,11 @@ impl Tensor {
     #[inline]
     pub fn stack<A: AsRef<Tensor>, D: Dim>(args: &[A], dim: D) -> Result<Tensor> {
         if let Some(ts) = candle_all(args.iter().map(AsRef::as_ref)) {
+            #[cfg(feature = "cuda")]
+            if super::cuda_lacks(&ts) {
+                let all: Vec<&Tensor> = args.iter().map(AsRef::as_ref).collect();
+                return super::on_candle_host(&all, |h| Tensor::stack(h, dim));
+            }
             return Ok(Tensor::Candle(candle_core::Tensor::stack(&ts, dim)?));
         }
         #[cfg(feature = "burn")]

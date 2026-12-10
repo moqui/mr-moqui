@@ -23,6 +23,11 @@
 //! safetensors file's header gives each tensor's dtype and shape, so the figure is measured once the files are there
 //! (a tensor no script reads is counted too, and a script that holds its tensors otherwise is not seen); before a
 //! download it is the files' sizes, and marked as an estimate.
+//!
+//! On a GPU (plans/ML-Helper.md H-6) a file counts at the dtype its script loads it at there ([`LoadOn`]): the model's
+//! dtype through the file's rules (`FileLoad::dtype_for`: Qwen3-TTS's f16 at f32, and with none asked f32 on Burn's
+//! CUDA), else the file's own, or f32 for a bf16 file on a GPU that does not compute in bf16 (NVIDIA's Vulkan). A GGUF
+//! counts at its size, which is what candle's CUDA holds; Burn dequantizes one at load, which this does not see.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -45,6 +50,47 @@ pub enum HeldOn {
     Cpu,
     /// A GPU: floating point at the dtype asked, or the file's own.
     Gpu,
+}
+
+/// Where a load runs, as its memory need sees it: where the weights are held, the device's class for the files' dtype
+/// rules (`catalog::DEVICE_CLASSES`; `None` where it is not known), and whether the device computes in bf16.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadOn<'a> {
+    pub held: HeldOn,
+    pub class: Option<&'a str>,
+    pub bf16: bool,
+}
+
+impl From<HeldOn> for LoadOn<'static> {
+    /// A CPU's class is its engine's; a GPU's is not known, and taken to compute in bf16.
+    fn from(held: HeldOn) -> LoadOn<'static> {
+        LoadOn {
+            held,
+            class: match held {
+                HeldOn::CandleCpu => Some("cpu"),
+                HeldOn::Cpu => Some("burn-cpu"),
+                HeldOn::Gpu => None,
+            },
+            bf16: true,
+        }
+    }
+}
+
+/// The device class of `kind` on `engine` (`candle` or `burn`) for the files' dtype rules: `cpu`, `cuda`, `metal`,
+/// `burn-cpu`, `burn-cuda`, `vulkan` or `burn-metal`; `None` for `auto` (not opened yet).
+pub fn device_class(engine: &str, kind: crate::device::DeviceKind) -> Option<&'static str> {
+    use crate::device::DeviceKind;
+    let burn = engine == "burn";
+    Some(match kind {
+        DeviceKind::Cpu if burn => "burn-cpu",
+        DeviceKind::Cpu => "cpu",
+        DeviceKind::Cuda(_) if burn => "burn-cuda",
+        DeviceKind::Cuda(_) => "cuda",
+        DeviceKind::Metal(_) if burn => "burn-metal",
+        DeviceKind::Metal(_) => "metal",
+        DeviceKind::Vulkan(_) => "vulkan",
+        DeviceKind::Auto => return None,
+    })
 }
 
 impl HeldOn {
@@ -104,11 +150,29 @@ pub fn weight_bytes_with(
     quantize: bool,
     load: &FileLoad,
 ) -> Result<u64, StoreError> {
-    let cpu = on.is_cpu();
-    let quantize = quantize && load.quantize && on.quantizes();
+    weight_bytes_on(path, dtype, on.into(), quantize, load)
+}
+
+/// [`weight_bytes_with`] on the device `on` describes: the file at the dtype its rules give there (`dtype` the model's).
+pub fn weight_bytes_on(
+    path: &Path,
+    dtype: Option<&str>,
+    on: LoadOn<'_>,
+    quantize: bool,
+    load: &FileLoad,
+) -> Result<u64, StoreError> {
+    let cpu = on.held.is_cpu();
+    let quantize = quantize && load.quantize && on.held.quantizes();
     let only = load.only.as_deref();
+    let dtype = load.dtype_for(dtype, on.class);
+    let dtype = dtype.as_deref();
+    let target = Target {
+        dtype,
+        cpu,
+        bf16: on.bf16,
+    };
     match extension(&path.to_string_lossy()).as_str() {
-        "safetensors" => safetensors_bytes(path, dtype, cpu, quantize, only),
+        "safetensors" => safetensors_bytes(path, target, quantize, only),
         "json" => {
             let text = std::fs::read_to_string(path).map_err(io_error(path))?;
             let index: serde_json::Value = serde_json::from_str(&text).map_err(|e| bad(path, e))?;
@@ -123,7 +187,7 @@ pub fn weight_bytes_with(
             let mut total = 0;
             for shard in shards {
                 crate::catalog::check_relative_path(shard).map_err(|e| bad(path, format!("shard {shard}: {e}")))?;
-                total = u64::saturating_add(total, safetensors_bytes(&dir.join(shard), dtype, cpu, quantize, only)?);
+                total = u64::saturating_add(total, safetensors_bytes(&dir.join(shard), target, quantize, only)?);
             }
             Ok(total)
         }
@@ -161,13 +225,16 @@ fn ties_head(name: &str, tensors: &serde_json::Map<String, serde_json::Value>) -
     !tensors.contains_key(&format!("{root}lm_head.weight"))
 }
 
-fn safetensors_bytes(
-    path: &Path,
-    dtype: Option<&str>,
+/// What a file's floating point tensors are held at: `dtype` asked (as the catalog names it), else f32 on a CPU, else
+/// the file's own, or f32 for bf16 on a GPU without it.
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    dtype: Option<&'a str>,
     cpu: bool,
-    quantize: bool,
-    only: Option<&str>,
-) -> Result<u64, StoreError> {
+    bf16: bool,
+}
+
+fn safetensors_bytes(path: &Path, target: Target<'_>, quantize: bool, only: Option<&str>) -> Result<u64, StoreError> {
     let mut file = File::open(path).map_err(io_error(path))?;
     let mut len = [0u8; 8];
     file.read_exact(&mut len).map_err(io_error(path))?;
@@ -181,10 +248,10 @@ fn safetensors_bytes(
     let tensors = header
         .as_object()
         .ok_or_else(|| bad(path, "the header is not an object"))?;
-    let target = match dtype {
+    let asked = match target.dtype {
         Some("f16" | "bf16") => Some(2),
         Some(_) => Some(4),
-        None if cpu => Some(4),
+        None if target.cpu => Some(4),
         None => None,
     };
     let mut total = 0u64;
@@ -219,8 +286,10 @@ fn safetensors_bytes(
             total = total.saturating_add(bytes);
             continue;
         }
-        let size = match target {
-            Some(target) if float => target,
+        let size = match asked {
+            Some(asked) if float => asked,
+            // a GPU that does not compute in bf16 loads a bf16 tensor at f32 (weights::target_dtype)
+            None if kind == "BF16" && !target.bf16 => 4,
             _ => own,
         };
         total = total.saturating_add(numel.saturating_mul(size));
@@ -232,6 +301,11 @@ impl Store {
     /// What catalog model `entry` needs held `on`, by its weight files as they are in the store (their catalog sizes for
     /// those not fetched yet) at its `dtype`, plus its working memory.
     pub fn need(&self, entry: &CatalogEntry, on: HeldOn) -> Need {
+        self.need_on(entry, on.into())
+    }
+
+    /// [`Store::need`] on the device `on` describes, each file at the dtype its rules give there.
+    pub fn need_on(&self, entry: &CatalogEntry, on: LoadOn<'_>) -> Need {
         let mut need = Need {
             weights_bytes: 0,
             working_bytes: entry.working_bytes,
@@ -243,7 +317,7 @@ impl Store {
                 .file_path(&entry.id, &file.path)
                 .ok()
                 .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == file.size))
-                .and_then(|p| weight_bytes_with(&p, entry.dtype.as_deref(), on, quantize, &file.load).ok());
+                .and_then(|p| weight_bytes_on(&p, entry.dtype.as_deref(), on, quantize, &file.load).ok());
             match measured {
                 Some(bytes) => need.weights_bytes = need.weights_bytes.saturating_add(bytes),
                 None => {
@@ -276,9 +350,20 @@ pub fn need_of_files_with(
     quantize: bool,
     working_bytes: u64,
 ) -> Result<Need, StoreError> {
+    need_of_files_on(files, dtype, on.into(), quantize, working_bytes)
+}
+
+/// [`need_of_files_with`] on the device `on` describes, each file at the dtype its rules give there.
+pub fn need_of_files_on(
+    files: &[(PathBuf, FileLoad)],
+    dtype: Option<&str>,
+    on: LoadOn<'_>,
+    quantize: bool,
+    working_bytes: u64,
+) -> Result<Need, StoreError> {
     let mut weights_bytes = 0;
     for (file, load) in files {
-        weights_bytes = u64::saturating_add(weights_bytes, weight_bytes_with(file, dtype, on, quantize, load)?);
+        weights_bytes = u64::saturating_add(weights_bytes, weight_bytes_on(file, dtype, on, quantize, load)?);
     }
     Ok(Need {
         weights_bytes,

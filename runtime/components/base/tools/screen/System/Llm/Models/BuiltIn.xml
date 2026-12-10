@@ -185,14 +185,14 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="InstalledSection" condition="installedRows.length"><widgets>
             <form-list name="InstalledList" list="installedRows" skip-form="true" paginate="false">
                 <field name="localModelId"><default-field title="Model"><display text="${localModelId}"/></default-field></field>
-                <field name="name"><default-field title="Name"><display/></default-field></field>
+                <field name="name"><default-field title="Name"><display text="${name}${familyText ? ' (' + familyText + ')' : ''}"/></default-field></field>
                 <field name="mode"><default-field><display/></default-field></field>
                 <field name="sizeText"><default-field title="Size"><display/></default-field></field>
                 <field name="dtypeText"><default-field title="Dtype"><display/></default-field></field>
                 <field name="deviceText"><default-field title="Device"><display/></default-field></field>
                 <field name="loadedLabel"><default-field title="Loaded"><display text="${loadedLabel}${memoryText ? ' (' + memoryText + ')' : ''}"/></default-field></field>
                 <field name="fit"><default-field title="Fit">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${fitColor}">${fitLabel}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${fitColor}">${fitLabel}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: fitLabel})}]]></text></render-mode>
+                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${fitColor}">${fitLabel}</q-chip><div class="text-caption m-muted">${fitText}</div>]]></text><text type="html"><![CDATA[<span class="text-${fitColor}">${fitLabel}</span> <small>${fitText}</small>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: fitText ? fitLabel + " · " + fitText : fitLabel})}]]></text></render-mode>
                 </default-field></field>
                 <field name="featuresText"><default-field title="Features"><display/></default-field></field>
                 <field name="speedText"><default-field title="Here"><display/></default-field></field>
@@ -273,13 +273,13 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" style="m-muted" text="The models the components' catalogs list, each its publisher's files at a pinned revision. Its licence and attribution show before it is downloaded (ml@download ${downloadPolicy})."/>
             <form-list name="CatalogList" list="catalogRows" skip-form="true" paginate="false">
                 <field name="localModelId"><default-field title="Model"><display/></default-field></field>
-                <field name="name"><default-field title="Name"><display/></default-field></field>
+                <field name="name"><default-field title="Name"><display text="${name}${familyText ? ' (' + familyText + ')' : ''}"/></default-field></field>
                 <field name="mode"><default-field><display/></default-field></field>
                 <field name="sizeText"><default-field title="Size"><display/></default-field></field>
                 <field name="licenceText"><default-field title="Licence"><display/></default-field></field>
                 <field name="attribution"><default-field><display/></default-field></field>
                 <field name="fit"><default-field title="Fit">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${fitColor}">${fitLabel}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${fitColor}">${fitLabel}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: fitLabel})}]]></text></render-mode>
+                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${fitColor}">${fitLabel}</q-chip><div class="text-caption m-muted">${fitText}</div>]]></text><text type="html"><![CDATA[<span class="text-${fitColor}">${fitLabel}</span> <small>${fitText}</small>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: fitText ? fitLabel + " · " + fitText : fitLabel})}]]></text></render-mode>
                 </default-field></field>
                 <field name="state"><default-field title="State">
                     <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateLabel}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${stateColor}">${stateLabel}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateLabel})}]]></text></render-mode>

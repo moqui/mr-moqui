@@ -59,8 +59,8 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 - **The helper speaks first: its `hello`**, its protocol versions (lowest, highest), its version, the source revision
   it was built from (`revision`: the git commit, or `MOQUI_BUILD_REVISION`, as the server's own; left out by a helper
   from before it, which reads as unknown), the tensor engine its GPU runs on (an open name), what it was built with,
-  the devices it computes on (the CPU first, then each GPU it opened and probed, with its name and memory where known)
-  and the host's memory.
+  the devices it computes on (the CPU first, then each GPU it opened and probed, with its name, its memory as admission
+  measures it and, from H-6, whether it computes in bf16) and the host's memory.
 - **The server reads the versions first** (`read_hello`: their place is the same in every version), so a helper of
   another version is refused for its versions however the rest of its hello changed: the server answers `refused` with
   why, says it in its log, and does not use that program until the backoff's longest wait; the helper exits with code
@@ -68,7 +68,9 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   one of its own, then `configure`. A helper whose version or revision is not the server's (one left from another
   build) is used all the same; the server logs a warning naming both builds and how to rebuild it, once a process.
 - **The version is 1.** A new device or engine name reads (kept as it came, passed over by a server that does not know
-  it); a changed message is a new version.
+  it); a changed message is a new version. Fields and messages added since (H-6: `ask_place`/`placed` and its `note`, a
+  device's `bf16`, an admission refusal's `gpu`) are optional on both sides, so a helper and a server of version 1 from before
+  them still speak.
 
 ## Calls
 
@@ -83,8 +85,16 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   to stop and interrupts nothing, so a chat ends with its answer and its kept cache.
 - **`close`** lets the session go: what it runs is stopped, a call it has not started answers `failed` closed, and the
   engine keeps the model loaded for the next caller.
-- **`ask_fit`** (a model, its need) answers `fit`; **`unload`** (a model) answers `unloaded` with how many sessions
-  went; **`ask_status`** answers `status` (the models loaded, the callers waiting by mode, the memory, the devices).
+- **`ask_fit`** (a model, its need) answers `fit`; **`ask_place`** (a model's spec) answers `placed`: the fit on the
+  device the spec would load on, its need there at the dtype it loads at, and that memory's free and total, with a
+  `note` of what those figures do not see on one of Burn's GPUs (an estimate blind to other programs since the helper
+  started, or no free figure at all) (a helper before it answers `error`, and the server asks `ask_fit`); **`unload`** (a model) answers `unloaded` with how many
+  sessions went; **`ask_status`** answers `status` (the models loaded, the callers waiting by mode, the memory, the
+  devices, each GPU's free memory measured again).
+- **A stream is bounded end to end in the helper**: a script's frames and tokens wait for its session's thread at most
+  64 at a time (the script's `onFrame`/`onToken` waits for room, a stop, a close or its deadline still ending the wait;
+  none is dropped), and that thread waits for room in the writer's data queue, so a server that reads slowly slows the
+  script. The server's own side reads every message as it comes into the call's channel.
   These answers, and an `error` for a message not served, go out ahead of the sessions' chunks and answers: a stream
   the server reads slowly does not hold them back, and they are not dropped while it fills the helper's queue.
 - **`shutdown`**, or the end of its input, shuts the engine down (sessions stopped, their threads waited for, bounded)
@@ -102,6 +112,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 | `cancel` (`ask`) | server | the call it stops |
 | `close` | server | the session |
 | `ask_fit` → `fit` | server → helper | model, need → `fits`, `tight`, `too-large` |
+| `ask_place` → `placed` | server → helper | spec → fit, device, need, free, total, note |
 | `unload` → `unloaded` | server → helper | model → sessions unloaded |
 | `ask_status` → `status` | server → helper | loaded, queued, memory, devices |
 | `log` | helper | a model script's `ec.logger` line: level, model, text |
@@ -125,7 +136,8 @@ not written.
 - **A message not read** (a header that is not a message, a payload that does not match it) is answered `error`, with
   its call when the header named one, and the link goes on; a frame out of step (a prefix over a limit, a stream that
   ended inside a frame) ends it.
-- **The engine's errors** cross as `failed`: config, busy, admission (with the numbers), load, script, interrupted,
+- **The engine's errors** cross as `failed`: config, busy, admission (with the numbers, and on a GPU `gpu`: its name
+  and free memory), load, script, interrupted,
   panic, contract, closed, each naming the model and the mode, said on the server as the engine says them.
 - **The helper's end** fails every call in flight on the server (closed, with the helper's last log lines) and closes
   every session it held; the supervisor starts it again with backoff.

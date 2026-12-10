@@ -17,7 +17,8 @@ PyTorch's layouts and meaning; an `Error` names the operation, its operands' sha
 
 - `src/device.rs`: the engine (`ml@engine`, candle or burn) and its devices as built: on candle the CPU, Metal and
   CUDA (features `metal`, `cuda`, `accelerate`; never `mkl`), on Burn Flex, CUDA, Vulkan and Metal (features
-  `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`); and `auto`.
+  `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`); and `auto`. `gpu_memory`: a GPU's free and total memory for
+  admission (candle's CUDA and Metal by their own reading, Burn's GPUs estimated; plans/ML-Helper.md H-6).
 - `src/weights`: safetensors (single, or sharded through `model.safetensors.index.json`) and GGUF into a `StateDict`
   (`get`, `prefix`, `has`, `keys`, `meta`, `matmul`). Floating point tensors load at f32 on the CPU unless a dtype is
   asked for; GGUF's quantized tensors stay quantized for `QMatMul`. A quantizing load (`quantize`, candle's CPU) reads
@@ -41,7 +42,9 @@ PyTorch's layouts and meaning; an `Error` names the operation, its operands' sha
 - `src/session`: model scripts in sessions (a thread and a quickjs-oxide runtime each, `ec.ml` and `ec.logger` only),
   the mode contracts typed at the boundary, failures kept in their session (`catch_unwind`, a deadline, a stop), and
   the `Engine`: session threads, bounded per-mode queues with a fair share per caller, the compute pool (`ml@threads`,
-  low priority), memory admission, load at first use and idle unload.
+  low priority), memory admission (on a GPU against its free memory, at the dtype the files load at there), load at
+  first use and idle unload. `reply.rs`: a call's events, at most 64 chunks waiting for the caller (the script waits
+  for room).
 - The catalog, the model store, the memory need and hardware detection are
   [moqui-ml-meta](../moqui-ml-meta/README.md)'s, which has no candle, re-exported here at their old paths
   (`moqui_ml::catalog`, `store`, `hardware`, and `device::DeviceKind`); `src/store/need.rs` adds where an opened device

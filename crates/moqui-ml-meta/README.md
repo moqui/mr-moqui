@@ -5,11 +5,12 @@ What the built-in machine learning engine knows of its models and the machine, w
 runs in a helper process. [moqui-ml](../moqui-ml/README.md) depends on it and re-exports each module at its old path
 (`moqui_ml::catalog`, `moqui_ml::store`, `moqui_ml::hardware`, `moqui_ml::device::DeviceKind`).
 
-- `src/catalog`: a component's `ml/catalog.json`, its models and their files at pinned revisions.
+- `src/catalog`: a component's `ml/catalog.json`, its models and their files at pinned revisions, a weight file's dtype
+  rules, and the families a binding may name (`family`, `devices`; plans/ML-Helper.md H-6).
 - `src/store`: the models under `ml@models-location` in `hf download`'s layout, listed, verified, fetched through the
   host's `Fetch` (resumed, hash-checked) and removed; a model added by hand and its confirmed script; `need.rs`, a
   model's memory need from its safetensors headers (where a device holds the weights, `HeldOn`, is moqui-ml's to say,
-  as it opens the device).
+  as it opens the device; on a GPU, `LoadOn`, at the dtype each file loads at there).
 - `src/hardware`: the CPU, SIMD features, memory, GPUs (nvidia-smi, `/sys/class/drm`, Apple silicon) and the hints, for
   a build described by a `BuiltWith`; moqui-ml's `hardware::detect` passes its own build and, in a metal build, the
   Metal device.

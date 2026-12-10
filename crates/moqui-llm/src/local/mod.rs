@@ -78,17 +78,52 @@ pub const MAX_AUDIO_SECONDS: u32 = 30 * 60;
 /// The longest recording decoded when the caller names no limit: `voicemail@max-seconds`' own upper bound.
 pub const DEFAULT_AUDIO_SECONDS: u32 = 600;
 
-/// The bounds of one engine call: when it must end, and a token the caller cancels it by.
+/// The bounds of one engine call: when it must end, and a token the caller cancels it by; and where the engine says
+/// what model it opened ([`Opened`]), for the call's `LlmCall` row.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Call<'a> {
     pub deadline: Option<Instant>,
     pub cancel: Option<&'a CancelToken>,
+    pub opened: Option<&'a Opened>,
+}
+
+/// The model an engine call opened its session of: a family's variant (plans/ML-Helper.md H-6), told back so that the
+/// call's `LlmCall` row names the model that answered it, not the family.
+#[derive(Debug, Default)]
+pub struct Opened(Mutex<Option<String>>);
+
+impl Opened {
+    /// The model the call opened, the last when it opened more than one; `None` before one opened.
+    pub fn model(&self) -> Option<String> {
+        lock(&self.0).clone()
+    }
 }
 
 impl<'a> Call<'a> {
     /// A call that ends by `deadline` (when there is one) or when `cancel` is set.
     pub fn new(deadline: Option<Instant>, cancel: Option<&'a CancelToken>) -> Self {
-        Self { deadline, cancel }
+        Self {
+            deadline,
+            cancel,
+            opened: None,
+        }
+    }
+
+    /// The same call, the model it opens told to `opened`.
+    #[must_use]
+    pub fn noting(self, opened: &'a Opened) -> Self {
+        Self {
+            opened: Some(opened),
+            ..self
+        }
+    }
+
+    /// Tells the caller the call opened a session of `model` (the built-in engine's).
+    #[cfg(feature = "ml")]
+    pub(crate) fn note_opened(&self, model: &str) {
+        if let Some(opened) = self.opened {
+            *lock(&opened.0) = Some(model.to_string());
+        }
     }
 
     /// A call that ends `timeout` from now.
@@ -453,6 +488,12 @@ pub trait LocalEngine: Send + Sync {
 
     /// The context of chat model `model` when the engine already knows it (a call told it), without loading the model.
     fn known_context(&self, _model: &ModelConf) -> Option<u64> {
+        None
+    }
+
+    /// The model `name` resolved to when a session of it last opened: a family's variant (plans/ML-Helper.md §2.2,
+    /// H-6); `None` for a model's own id or a name no session has opened.
+    fn resolved(&self, _name: &str) -> Option<String> {
         None
     }
 }

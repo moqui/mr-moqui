@@ -10,7 +10,8 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
 - `src/serve.rs`: the helper's life, a library function the binary and the tests run: its hello, the welcome and the
   configure, then the server's messages read on one thread that never waits on a call (an open on a thread of its
   own, each session's calls on its session's thread, every answer through one writer thread and a bounded queue).
-- `src/hello.rs`: the devices this build computes on, each GPU opened and probed.
+- `src/hello.rs`: the devices this build computes on, each GPU opened and probed, its memory as admission measures it
+  (the status measures it again).
 - `src/sandbox.rs`: no core dump; on Linux Landlock to the configure's directories, its own executable and the few
   system files a CPU or GPU stack reads, and a seccomp filter against new sockets
   ([Ml-Helper, The boundary](../../docs/interfaces/Ml-Helper.md#the-boundary)).

@@ -402,7 +402,8 @@
         one on the speak and transcribe-live bindings (options as a query, local:?hear=barge), or an external worker's
         ws:// URL (empty: no agent joins a call); calls/agent@token, its bearer token (a secret), or
         calls/agent@token-file, a file with it; calls/agent@local-legs, the most local: agent legs one node runs at once
-        (a further one is refused busy: each holds its speech models' compute for the call);
+        (a further one is refused busy: each holds its speech models' compute for the call; auto: two per 16 GB of the
+        engine helper's GPU, within its memory at the speech families' GPU variants, 1 on a CPU);
         calls/agent@services, a comma list of the services an agent user's moqui.call.agentService preference may name
         (empty: no agent is asked to join a call). -->
     <calls ring-seconds="45" guest-joins-per-minute="20" transfer-ring-seconds="30" hold-music-location=""
@@ -1352,7 +1353,8 @@
         free, else half the logical cores; a number set here works best at candle's count or a divisor of it; candle's
         element-wise operations run on threads of its own, sized by CANDLE_NUM_THREADS else RAYON_NUM_THREADS else the
         physical cores, so to leave cores free set both in the server's environment), max-concurrent the
-        session threads, max-memory-mb what loaded models may hold in all (0: no cap beyond the free memory),
+        session threads (auto: on a GPU helper two for each live leg it serves, two per 16 GB, and two more, at least
+        4), max-memory-mb what loaded models may hold in all (0: no cap beyond the free memory),
         idle-unload-minutes how long a model with no caller stays loaded (0: unloaded at once). engine is the tensor
         engine, candle or burn (plans/ML-Burn-Engine.md; burn needs a build with the burn feature, and burn-cuda or
         burn-vulkan for its GPUs). device is cpu, metal, cuda, vulkan or auto: auto by default, the best the build has

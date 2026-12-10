@@ -132,6 +132,8 @@
     {
       "id": "qwen3-asr-0.6b",
       "mode": "stt",
+      "family": "qwen3-asr",
+      "devices": ["cpu", "gpu"],
       "name": "Qwen3 ASR 0.6B",
       "description": "Speech to text in 30 languages and 22 Chinese dialects, for recordings and live captions.",
       "script": "component://framework/ml/qwen3_asr.js",
@@ -237,6 +239,8 @@
     {
       "id": "qwen3-tts-0.6b-customvoice",
       "mode": "tts",
+      "family": "qwen3-tts",
+      "devices": ["cpu", "gpu"],
       "name": "Qwen3 TTS 0.6B CustomVoice",
       "description": "Text to speech in 10 languages with nine preset speakers (no voice cloning), on its 12 Hz speech tokenizer.",
       "script": "component://framework/ml/qwen3_tts.js",
@@ -265,7 +269,9 @@
           "path": "model.safetensors",
           "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/model.safetensors",
           "sha256": "bc3c7e785eb961179c25450d1acff03f839e0002f2f3a5aeb67b5735c0fa2adb",
-          "size": 1811626576
+          "size": 1811626576,
+          "dtype_instead": {"f16": "f32"},
+          "dtype_on": {"burn-cuda": "f32"}
         },
         {
           "path": "vocab.json",
@@ -303,7 +309,8 @@
           "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
           "size": 682293092,
           "only": "decoder.",
-          "quantize": false
+          "quantize": false,
+          "dtype": "f32"
         },
         {
           "path": "speech_tokenizer/preprocessor_config.json",

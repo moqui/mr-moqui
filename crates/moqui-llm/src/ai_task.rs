@@ -541,9 +541,10 @@ fn classify_local(
     record.usage_estimated = true;
     record.usage.input = (asked.text.chars().count() as u64).div_ceil(4).max(1);
     let started = std::time::Instant::now();
+    let opened = crate::local::Opened::default();
     let answered = crate::provider::outside_transaction(Some(facade), &target.model.id, |ends| {
         let limit = std::time::Instant::now() + crate::COMPLETE_TIMEOUT;
-        let call = crate::local::Call::new(Some(ends.map_or(limit, |ends| ends.min(limit))), None);
+        let call = crate::local::Call::new(Some(ends.map_or(limit, |ends| ends.min(limit))), None).noting(&opened);
         let engine = crate::local::engine_for(&target.model)?;
         crate::local::with_permit(&call, || {
             engine.classify(
@@ -556,6 +557,7 @@ fn classify_local(
             )
         })
     })?;
+    record.opened(&opened);
     record.duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
     let output = answered.as_ref().map(|classified| classified_output(asked, classified));
     match &output {

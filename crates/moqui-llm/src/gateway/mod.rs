@@ -1718,6 +1718,7 @@ fn call(
                         level,
                         timeout,
                         local: local_ask.as_ref(),
+                        opened: crate::local::Opened::default(),
                     };
                     upstream.run(respond);
                 }
@@ -2012,6 +2013,8 @@ struct Upstream<'a> {
     timeout: Duration,
     /// A chat on the built-in engine ([`local_chat`]).
     local: Option<&'a local_chat::Ask>,
+    /// The model a call on the built-in engine opened (a family's variant), named by its `LlmCall` row.
+    opened: crate::local::Opened,
 }
 
 /// What a call left for its `LlmCall` row.
@@ -2087,6 +2090,7 @@ impl Upstream<'_> {
             (None, _) => self.whole(&url, &body, started, &cancel),
         };
         record.duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        record.opened(&self.opened);
         record.http_status = outcome.status;
         record.first_token_ms = outcome.first_byte_ms;
         record.usage = outcome.usage;
@@ -2161,7 +2165,7 @@ impl Upstream<'_> {
             match local_embeddings(
                 self.target,
                 body,
-                &crate::local::Call::new(Some(started + self.timeout), Some(cancel)),
+                &crate::local::Call::new(Some(started + self.timeout), Some(cancel)).noting(&self.opened),
             ) {
                 Ok(json) => {
                     outcome.status = Some(200);
@@ -2586,7 +2590,7 @@ impl Upstream<'_> {
         let estimator = super::tokens::Estimator::for_model(&self.target.model);
         let local = crate::local::is_local(self.target);
         let answered = if local {
-            let call = crate::local::Call::new(Some(started + self.timeout), Some(cancel));
+            let call = crate::local::Call::new(Some(started + self.timeout), Some(cancel)).noting(&self.opened);
             self.transcribe_on_engine(audio, format, words, language, &call)
         } else {
             self.transcribe_upstream(url, audio, format, words, started, cancel, &mut outcome)
@@ -2787,7 +2791,7 @@ impl Upstream<'_> {
         cancel: &CancelToken,
         outcome: &mut Outcome,
     ) -> u64 {
-        let call = crate::local::Call::new(Some(started + self.timeout), Some(cancel));
+        let call = crate::local::Call::new(Some(started + self.timeout), Some(cancel)).noting(&self.opened);
         let fields = &self.prepared.fields;
         let ask = SpeakAsk {
             text: fields.get("input").and_then(Json::as_str).unwrap_or_default(),

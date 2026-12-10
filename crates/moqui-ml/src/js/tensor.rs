@@ -111,8 +111,8 @@ pub(crate) fn bytes_of(t: &Tensor) -> usize {
     t.elem_count() * t.dtype().size_in_bytes()
 }
 
-/// A tensor's storage: its address (stable while the tensor lives) and its bytes (a CPU storage's whole buffer, else
-/// the tensor's own elements; a Burn tensor's storage is sized by the elements of the tensor that made it).
+/// A tensor's storage: its address (stable while the tensor lives) and its bytes (a CPU or CUDA storage's whole buffer,
+/// else the tensor's own elements; a Burn tensor's storage is sized by the elements of the tensor that made it).
 #[cfg_attr(not(feature = "burn"), allow(clippy::infallible_destructuring_match))]
 pub(crate) fn storage_of(t: &Tensor) -> (usize, usize) {
     // the candle escape: candle's storage, its address and its buffer's length
@@ -135,6 +135,24 @@ pub(crate) fn storage_of(t: &Tensor) -> (usize, usize) {
                 candle_core::CpuStorage::F16(v) => v.len(),
                 candle_core::CpuStorage::F32(v) => v.len(),
                 candle_core::CpuStorage::F64(v) => v.len(),
+                _ => t.elem_count(),
+            };
+            n * t.dtype().size_in_bytes()
+        }
+        // a CUDA storage's whole buffer too, so a view (a narrow, an expand) declares what it keeps alive
+        #[cfg(feature = "cuda")]
+        candle_core::Storage::Cuda(cuda) => {
+            use candle_core::cuda_backend::CudaStorageSlice as S;
+            let n = match &cuda.slice {
+                S::U8(v) => v.len(),
+                S::U32(v) => v.len(),
+                S::I16(v) => v.len(),
+                S::I32(v) => v.len(),
+                S::I64(v) => v.len(),
+                S::BF16(v) => v.len(),
+                S::F16(v) => v.len(),
+                S::F32(v) => v.len(),
+                S::F64(v) => v.len(),
                 _ => t.elem_count(),
             };
             n * t.dtype().size_in_bytes()

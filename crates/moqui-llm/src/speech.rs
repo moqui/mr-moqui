@@ -109,6 +109,19 @@ pub fn bound_feature(asked: &'static str, bound: impl Fn(&str) -> bool) -> Optio
     }
 }
 
+/// The name of the model `feature` resolves to (its binding, else the fallback) when it is on the built-in engine, as
+/// the call worker's `auto` legs count the agent's chat model; `None` for an endpoint's model, or none.
+pub fn local_model_of(factory: &ExecutionContextFactory, feature: &str) -> Option<String> {
+    let llm = crate::facade(factory);
+    if !llm.enabled() {
+        return None;
+    }
+    let facade = run::facade_of(factory).ok()?;
+    let registry = quietly(|| llm.registry(&facade));
+    let target = registry.resolve_feature(feature).ok()?;
+    crate::local::is_local(&target).then(|| target.model.name.clone())
+}
+
 /// The model bound to `feature` (as [`bound_feature`] picks it; `speak` is text to speech's,
 /// [`crate::speak::FEATURE`]). Not configured when the facade is off or nothing is bound (a fallback model is a chat
 /// model, not a speech one, so it is not used). The call worker (moqui-host `rtc/worker`) resolves its two models here.
@@ -228,7 +241,10 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
     let started = Instant::now();
     // the built-in engine's refusals keep their code (notBuiltIn, invalid audio); an endpoint's are failures
     let answered = if crate::local::is_local(&target) {
-        transcribe_local(&target, &request).map_err(|error| local_speech_error(&error))
+        let opened = crate::local::Opened::default();
+        let answered = transcribe_local(&target, &request, &opened).map_err(|error| local_speech_error(&error));
+        record.opened(&opened);
+        answered
     } else {
         transcribe_with(&target, &request)
             .map_err(|error| SpeechError::new("failed", format!("the audio was not transcribed: {}", error.message())))
@@ -371,9 +387,10 @@ pub(crate) fn local_speech_error(error: &crate::local::LocalError) -> SpeechErro
 pub(crate) fn transcribe_local(
     target: &Target,
     request: &SpeechRequest<'_>,
+    opened: &crate::local::Opened,
 ) -> Result<String, crate::local::LocalError> {
     let engine = crate::local::engine_for(&target.model)?;
-    let call = crate::local::Call::within(request.timeout.unwrap_or(DEFAULT_TIMEOUT));
+    let call = crate::local::Call::within(request.timeout.unwrap_or(DEFAULT_TIMEOUT)).noting(opened);
     crate::local::with_permit(&call, || {
         let seconds = request.max_seconds.unwrap_or(crate::local::DEFAULT_AUDIO_SECONDS);
         let pcm = crate::local::pcm16k(request.audio, seconds)?;
@@ -506,7 +523,8 @@ pub fn record_speech_call(factory: &ExecutionContextFactory, call: &SpeechCall<'
 /// built-in engine, as [`transcribe_local`].
 pub fn transcribe_with(target: &Target, request: &SpeechRequest<'_>) -> Result<String, Error> {
     if crate::local::is_local(target) {
-        return transcribe_local(target, request).map_err(|error| Error::new(error.to_string()));
+        return transcribe_local(target, request, &crate::local::Opened::default())
+            .map_err(|error| Error::new(error.to_string()));
     }
     // the guard every model call has: a private address needs allow-private-network
     crate::provider::check_address(target).map_err(Error::new)?;

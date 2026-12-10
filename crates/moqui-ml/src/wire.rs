@@ -23,8 +23,9 @@ use moqui_ml_proto::types as w;
 
 use crate::js::LogLevel;
 use crate::session::{
-    Chunk, Classification, DownloadPolicy, EmbedKind, EngineConfig, ErrorKind, Event, Fit, Isolation, LoadedModel,
-    ModelSpec, OpenBounds, Pcm, Refusal, Request, Response, Segment, SessionError, SpeechEvent, Transcript, Word,
+    Chunk, Classification, DownloadPolicy, EmbedKind, EngineConfig, ErrorKind, Event, Fit, FitReport, Isolation,
+    LoadedModel, ModelSpec, OnGpu, OpenBounds, Pcm, Refusal, Request, Response, Segment, SessionError, SpeechEvent,
+    Transcript, Word,
 };
 use crate::tensor::Engine;
 
@@ -450,6 +451,12 @@ impl From<Refusal> for w::Refusal {
             available: r.available,
             limit: r.limit,
             held: r.held,
+            gpu: r.gpu.map(|gpu| {
+                Box::new(w::OnGpu {
+                    device: gpu.device,
+                    available: gpu.available,
+                })
+            }),
         }
     }
 }
@@ -462,6 +469,25 @@ impl From<w::Refusal> for Refusal {
             available: r.available,
             limit: r.limit,
             held: r.held,
+            gpu: r.gpu.map(|gpu| {
+                Box::new(OnGpu {
+                    device: gpu.device,
+                    available: gpu.available,
+                })
+            }),
+        }
+    }
+}
+
+impl From<FitReport> for w::FitReport {
+    fn from(r: FitReport) -> Self {
+        w::FitReport {
+            fit: r.fit.into(),
+            device: r.device,
+            need: r.need,
+            free: r.free,
+            total: r.total,
+            note: r.note,
         }
     }
 }

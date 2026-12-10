@@ -54,7 +54,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use moqui_core::context::ExecutionContextFactory;
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::llm_hooks::SpeechError;
 use moqui_lib::sync::lock;
 use moqui_llm::provider::CancelToken;
@@ -84,6 +84,9 @@ const START_WAIT: Duration = Duration::from_secs(10);
 const RECV_WAIT: Duration = Duration::from_secs(1);
 /// `calls/agent@local-legs` when it does not read.
 const DEFAULT_LEGS: usize = 1;
+
+/// The feature the call agent chats on (Assist in calls), whose model `auto` legs count when it shares the GPU.
+const AGENT_CHAT_FEATURE: &str = "assist";
 /// The most audio a say sends ahead of what has played.
 pub(crate) const MAX_AHEAD: Duration = Duration::from_secs(10);
 /// A frame of the worker's audio: 20 ms at 24 kHz.
@@ -235,19 +238,44 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
-    /// The node's: `calls/agent@local-legs` (1 when it does not read), shared by every `local:` leg of the process.
-    pub(crate) fn of_node(property: &dyn Fn(&str) -> String) -> Limits {
+    /// The node's: `calls/agent@local-legs` (1 when it does not read), shared by every `local:` leg of the process;
+    /// `auto` with the call agent's chat model on the built-in engine, `chat` (asked only for `auto`).
+    pub(crate) fn of_node(property: &dyn Fn(&str) -> String, chat: &dyn Fn() -> Option<String>) -> Limits {
         static RUNNING: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
-        let legs = property("calls/agent@local-legs")
-            .trim()
-            .parse()
-            .unwrap_or(DEFAULT_LEGS);
+        let legs = match property("calls/agent@local-legs").trim() {
+            "auto" => auto_legs(chat().as_deref()),
+            text => text.parse().unwrap_or(DEFAULT_LEGS),
+        };
         Limits {
             legs,
             running: Arc::clone(RUNNING.get_or_init(|| Arc::new(AtomicUsize::new(0)))),
             ahead: MAX_AHEAD,
         }
     }
+}
+
+/// `calls/agent@local-legs` `auto`: what the built-in engine's helper's GPU serves (plans/ML-Helper.md H-6), with the
+/// agent's `chat` model when it is on that GPU; 1 on a CPU.
+#[cfg(feature = "ml")]
+fn auto_legs(chat: Option<&str>) -> usize {
+    moqui_llm::local::engine::auto_legs(chat)
+}
+
+/// `calls/agent@local-legs` `auto` in a build without the built-in engine: the default.
+#[cfg(not(feature = "ml"))]
+fn auto_legs(_chat: Option<&str>) -> usize {
+    DEFAULT_LEGS
+}
+
+/// The call agent's chat model on the built-in engine, its name there: Assist's (`assist`; docs/interfaces/Call-Agent.md,
+/// Assist in calls) when it resolves to a local model.
+fn agent_chat(factory: &Arc<ExecutionContextFactory>) -> Option<String> {
+    let resolving = Arc::clone(factory);
+    let model = factory.service_pools().call(move || {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        Ok(moqui_llm::speech::local_model_of(&resolving, AGENT_CHAT_FEATURE))
+    });
+    model.ok().flatten()
 }
 
 /// One of a node's sessions, given back when dropped.
@@ -284,6 +312,9 @@ pub(crate) fn open(
     leg: &Leg,
 ) -> Result<ChannelTransport, &'static str> {
     let defaults = url_options(url)?;
+    let limits = Limits::of_node(&moqui_core::context::conf_env::setting_or_property, &|| {
+        agent_chat(factory)
+    });
     let factory = Arc::clone(factory);
     let leg = leg.clone();
     spawn(
@@ -297,7 +328,7 @@ pub(crate) fn open(
             };
             Ok(Arc::new(bound.with_meter(Arc::new(meter))) as Arc<dyn Voices>)
         }),
-        Limits::of_node(&moqui_core::context::conf_env::setting_or_property),
+        limits,
     )
 }
 

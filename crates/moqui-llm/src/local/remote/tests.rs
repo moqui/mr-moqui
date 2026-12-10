@@ -224,6 +224,7 @@ impl Spawn for OtherVersion {
                 name: "cpu".to_string(),
                 total_bytes: None,
                 free_bytes: None,
+                bf16: None,
             }];
             hello.memory = Memory::default();
             let _ = write_message(&mut out_write, &Envelope::new(Body::Hello(hello)), None);

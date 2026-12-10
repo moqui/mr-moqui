@@ -50,12 +50,13 @@ use std::time::{Duration, Instant};
 
 use moqui_helper::process::{Backoff, CommandSpawn, Spawn, Supervisor};
 use moqui_lib::sync::lock;
+use moqui_ml_meta::catalog::{extension, FileLoad};
 use moqui_ml_meta::hardware::{self, Gpu, GpuVendor, Hardware};
-use moqui_ml_meta::store::need::{HeldOn, Need};
-use moqui_ml_proto::message::{Body, Configure, Envelope, Hello, Status};
+use moqui_ml_meta::store::need::{device_class, need_of_files_on, HeldOn, LoadOn, Need};
+use moqui_ml_proto::message::{Body, Configure, DeviceInfo, Envelope, Hello, Status};
 use moqui_ml_proto::types::{
-    Chunk, DeviceKind, EngineConfig, ErrorKind, Fit, LoadedModel, Mode, ModelSpec, Request, Response, SessionError,
-    TensorEngine,
+    burn_gpu_note, Chunk, DeviceKind, EngineConfig, ErrorKind, Fit, FitReport, LoadedModel, Mode, ModelSpec, Request,
+    Response, SessionError, TensorEngine,
 };
 use serde_json::Value as Json;
 
@@ -63,7 +64,7 @@ pub use choose::{built_helper, choose, probe, Chosen, CPU_HELPER, CUDA_HELPER, V
 use link::{NotReady, Reply, Unready, Wire};
 
 /// How long a helper has to say hello (a GPU's driver starting, its probe's kernels compiled).
-const HELLO_WAIT: Duration = Duration::from_secs(60);
+pub const HELLO_WAIT: Duration = Duration::from_secs(60);
 /// The longest an open waits for the helper to start.
 const START_WAIT: Duration = Duration::from_secs(90);
 /// How often a running helper is asked its status.
@@ -382,6 +383,73 @@ impl RemoteEngine {
             return fit;
         }
         fit_unloaded(&self.inner.config, need, hardware::memory())
+    }
+
+    /// How `spec` would fit now and where, with its budget (plans/ML-Helper.md H-6): the running helper's answer (on
+    /// the device it would load on, at the dtype it loads at there); a helper before `AskPlace` answers its fit
+    /// alone; with no helper running, the same check with nothing loaded against the GPU its last hello named (its
+    /// free memory then), else this machine's memory. Never starts one.
+    pub fn fit_report(&self, spec: &ModelSpec) -> FitReport {
+        if let Some(Body::Placed(report)) = self.ask(Body::AskPlace {
+            spec: Box::new(spec.clone()),
+        }) {
+            return report;
+        }
+        let memory = hardware::memory();
+        if let Some(Body::Fit(fit)) = self.ask(Body::AskFit {
+            model: spec.id.clone(),
+            need: spec.need,
+        }) {
+            return FitReport {
+                fit,
+                device: None,
+                need: spec.need,
+                free: memory.available_bytes,
+                total: memory.total_bytes,
+                note: None,
+            };
+        }
+        let hello = self.hello();
+        let kind = spec.device.unwrap_or(self.inner.config.device);
+        match hello
+            .as_ref()
+            .and_then(|hello| gpu_of(hello, self.inner.config.engine, kind))
+        {
+            Some(gpu) => fit_on_gpu(&self.inner.config, spec, gpu, memory),
+            None => FitReport {
+                fit: fit_unloaded(&self.inner.config, &spec.need, memory),
+                device: None,
+                need: spec.need,
+                free: memory.available_bytes,
+                total: memory.total_bytes,
+                note: None,
+            },
+        }
+    }
+
+    /// The GPU a session on `device` (`None`: `ml@device`) would load on, as the helper's hello names its devices; none
+    /// before a hello, or on the CPU.
+    pub fn gpu(&self, device: Option<DeviceKind>) -> Option<DeviceInfo> {
+        let hello = self.hello()?;
+        gpu_of(
+            &hello,
+            self.inner.config.engine,
+            device.unwrap_or(self.inner.config.device),
+        )
+        .cloned()
+    }
+
+    /// The helper's hello, starting it when none said one yet (within `wait`): what a family's resolution and the
+    /// legs' `auto` need to know of its GPUs. `None` when it is not there in time, or not found.
+    pub fn hello_within(&self, wait: Duration, give_up: Option<&(dyn Fn() -> bool + Sync)>) -> Option<Hello> {
+        if let Some(hello) = self.hello() {
+            return Some(hello);
+        }
+        if !self.inner.config.enabled {
+            return None;
+        }
+        let _busy = Busy::new(&self.inner);
+        self.ready(wait, give_up).ok()?.hello()
     }
 
     /// The models with sessions now: none when no helper runs.
@@ -732,6 +800,105 @@ pub fn held_on(engine: TensorEngine, kind: DeviceKind, kinds: &[DeviceKind]) -> 
         kind if runs(&kind) && kinds.contains(&kind) => HeldOn::Gpu,
         _ => cpu,
     }
+}
+
+/// The GPU of `hello` that `engine` loads on for `kind`: the one named, or for `auto` the first GPU the engine runs
+/// on; none for the CPU or a GPU the hello does not name.
+fn gpu_of(hello: &Hello, engine: TensorEngine, kind: DeviceKind) -> Option<&DeviceInfo> {
+    let runs = |info: &&DeviceInfo| {
+        info.kind
+            .known()
+            .is_some_and(|known| held_on(engine, known, &[known]) == HeldOn::Gpu)
+    };
+    match kind {
+        DeviceKind::Cpu => None,
+        DeviceKind::Auto => hello.devices.iter().find(runs),
+        kind => hello
+            .devices
+            .iter()
+            .filter(runs)
+            .find(|info| info.kind.known() == Some(kind)),
+    }
+}
+
+/// How `spec` fits the GPU `gpu` with nothing loaded: its files measured at the dtype each loads at there (the
+/// engine's own measure, `moqui_ml::session::Engine::fit_spec`), against the GPU's memory as the hello said it, and
+/// its working memory against the host's.
+fn fit_on_gpu(config: &EngineConfig, spec: &ModelSpec, gpu: &DeviceInfo, memory: hardware::Memory) -> FitReport {
+    let name = gpu.kind.name();
+    let need = gpu_need(config.engine, spec, gpu);
+    let on_gpu = if gpu.total_bytes.is_some_and(|total| need.total() > total) {
+        Fit::TooLarge
+    } else if gpu
+        .free_bytes
+        .is_some_and(|free| need.total().saturating_mul(10) > free.saturating_mul(8))
+    {
+        Fit::Tight
+    } else {
+        Fit::Fits
+    };
+    let on_host = fit_unloaded(
+        config,
+        &Need {
+            weights_bytes: 0,
+            ..need
+        },
+        memory,
+    );
+    FitReport {
+        fit: on_gpu.max(on_host),
+        device: Some(name),
+        need,
+        free: gpu.free_bytes,
+        total: gpu.total_bytes,
+        note: (config.engine == TensorEngine::Burn).then(|| burn_gpu_note(gpu.free_bytes.is_some())),
+    }
+}
+
+/// What `spec` needs on `gpu`: its weight files at the dtype each loads at there, when they are all here, else its
+/// own figure.
+pub fn gpu_need(engine: TensorEngine, spec: &ModelSpec, gpu: &DeviceInfo) -> Need {
+    let Some(kind) = gpu.kind.known() else {
+        return spec.need;
+    };
+    let files: Vec<(PathBuf, FileLoad)> = spec
+        .files
+        .iter()
+        .filter(|f| matches!(extension(f).as_str(), "safetensors" | "gguf"))
+        .map(|f| {
+            let load = spec.file_loads.iter().find(|(path, _)| path == f);
+            (spec.dir.join(f), load.map(|(_, load)| load.clone()).unwrap_or_default())
+        })
+        .collect();
+    if files.is_empty() || !files.iter().all(|(f, _)| f.is_file()) {
+        return spec.need;
+    }
+    let on = LoadOn {
+        held: HeldOn::Gpu,
+        class: device_class(engine.name(), kind),
+        bf16: gpu.bf16.unwrap_or(true),
+    };
+    let quantize = spec.settings.get("quantize").is_some_and(Json::is_string);
+    need_of_files_on(&files, spec.dtype.as_deref(), on, quantize, spec.need.working_bytes).unwrap_or(spec.need)
+}
+
+/// What catalog model `entry` needs on `gpu` (a hello's device) as the store has its files: each at the dtype it loads
+/// at there.
+pub fn gpu_need_of(
+    store: &moqui_ml_meta::store::Store,
+    entry: &moqui_ml_meta::catalog::CatalogEntry,
+    engine: TensorEngine,
+    gpu: &DeviceInfo,
+) -> Need {
+    let class = gpu.kind.known().and_then(|kind| device_class(engine.name(), kind));
+    store.need_on(
+        entry,
+        LoadOn {
+            held: HeldOn::Gpu,
+            class,
+            bf16: gpu.bf16.unwrap_or(true),
+        },
+    )
 }
 
 /// How a model with `need` fits with nothing loaded: the engine's check (`moqui_ml::session::Engine::fit`) against

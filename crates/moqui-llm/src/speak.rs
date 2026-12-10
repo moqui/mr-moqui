@@ -807,9 +807,10 @@ pub fn speak(
     let mut encoding: Option<String> = None;
     let mut stopped = false;
     let max_ms = request.max_seconds.map(|seconds| u64::from(seconds) * 1000);
+    let opened = crate::local::Opened::default();
     let answered = crate::provider::outside_transaction(Some(&facade), &target.model.id, |ends| {
         let limit = Instant::now() + timeout;
-        let call = Call::new(Some(ends.map_or(limit, |ends| ends.min(limit))), None);
+        let call = Call::new(Some(ends.map_or(limit, |ends| ends.min(limit))), None).noting(&opened);
         speak_with(
             &target,
             &speech,
@@ -830,6 +831,7 @@ pub fn speak(
     })
     .map_err(|error| SpeechError::new("refused", error.message()))
     .and_then(|answered| answered);
+    record.opened(&opened);
     let answered = match (answered, encoding) {
         (Err(error), _) => Err(error),
         (Ok(_), Some(error)) => Err(SpeechError::new(

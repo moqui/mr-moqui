@@ -190,9 +190,14 @@ impl MlSettings {
                 .collect(),
             download,
             threads: usize::try_from(number("threads", 0)).unwrap_or(0),
-            max_concurrent: usize::try_from(number("max-concurrent", DEFAULT_MAX_CONCURRENT as u64))
-                .unwrap_or(DEFAULT_MAX_CONCURRENT)
-                .max(1),
+            // `auto` (0) is the helper's to compute from its device (plans/ML-Helper.md H-6)
+            max_concurrent: if text("max-concurrent").eq_ignore_ascii_case("auto") {
+                0
+            } else {
+                usize::try_from(number("max-concurrent", DEFAULT_MAX_CONCURRENT as u64))
+                    .unwrap_or(DEFAULT_MAX_CONCURRENT)
+                    .max(1)
+            },
             max_memory_mb: number("max-memory-mb", 0),
             idle_unload_minutes: number("idle-unload-minutes", DEFAULT_IDLE_UNLOAD_MINUTES),
             engine,

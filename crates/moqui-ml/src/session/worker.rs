@@ -36,6 +36,7 @@ use super::convert::{
     exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_to_json, json_to_js, kind_of, string,
     texts_to_js, type_error, Scale,
 };
+use super::reply::{Reply, Sent};
 use super::{
     Chunk, Classification, ErrorKind, Event, Mode, Pcm, Request, Response, SessionError, SpeechEvent, Transcript,
 };
@@ -181,7 +182,7 @@ pub(super) enum ToWorker {
         request: Request,
         options: serde_json::Value,
         timeout: Duration,
-        reply: Sender<Event>,
+        reply: Reply,
     },
     /// The caller let the session go: drop its stream, give the model a fresh state (`reset(model)` when the script
     /// has one, `load` again otherwise), then tell the engine through `Start::released`.
@@ -296,12 +297,12 @@ pub(super) fn run(
             } => {
                 if control.closed() {
                     let closed = ErrorKind::Closed("the session was closed".to_string());
-                    let _ = reply.send(Event::Done(Err(fail(closed))));
+                    reply.done(Event::Done(Err(fail(closed))));
                     continue;
                 }
                 if control.stopped_seq(seq) {
                     let text = "it was stopped before it started".to_string();
-                    let _ = reply.send(Event::Done(Err(fail(ErrorKind::Interrupted(text)))));
+                    reply.done(Event::Done(Err(fail(ErrorKind::Interrupted(text)))));
                     continue;
                 }
                 control.start(seq, timeout);
@@ -311,7 +312,7 @@ pub(super) fn run(
                 control.finish();
                 match outcome {
                     Ok(result) => {
-                        let _ = reply.send(Event::Done(result.map_err(fail)));
+                        reply.done(Event::Done(result.map_err(fail)));
                         if control.dead() {
                             return;
                         }
@@ -320,7 +321,7 @@ pub(super) fn run(
                         let text = panic_text(&panic);
                         control.mark_dead();
                         (start.logger)(LogLevel::Error, &format!("model '{model}' ({mode}) panicked: {text}"));
-                        let _ = reply.send(Event::Done(Err(fail(ErrorKind::Panic(text)))));
+                        reply.done(Event::Done(Err(fail(ErrorKind::Panic(text)))));
                         // The runtime is poisoned: this session is over.
                         return;
                     }
@@ -552,7 +553,7 @@ fn call(
     control: &Arc<Control>,
     request: Request,
     options: &serde_json::Value,
-    reply: &Sender<Event>,
+    reply: &Reply,
 ) -> Result<Response, ErrorKind> {
     if !request.modes().contains(&start.mode) {
         return Err(ErrorKind::Contract(format!(
@@ -722,7 +723,7 @@ fn arguments(
 fn stream_callback(
     cx: &mut Context,
     request: &Request,
-    channel: &Rc<RefCell<Option<Sender<Event>>>>,
+    channel: &Rc<RefCell<Option<Reply>>>,
     control: &Arc<Control>,
     count: &Rc<Cell<usize>>,
     stopped: &Rc<Cell<bool>>,
@@ -758,11 +759,14 @@ fn stream_callback(
                     Chunk::Token { token }
                 };
                 count.set(count.get() + 1);
-                let sent = channel
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|reply| reply.send(Event::Chunk(chunk)).is_ok());
-                if !sent {
+                // past the chunks the caller has not taken, the script waits here (reply.rs), and a stop, a close or
+                // the deadline still ends the wait
+                let reply = channel.borrow().clone();
+                let sent = reply.map_or(Sent::Gone, |reply| {
+                    reply.chunk(chunk, || control.stopped() || control.reason().is_some())
+                });
+                // a deadline or a close that ended the wait interrupts the script as it goes on
+                if sent == Sent::Gone || control.stopped() {
                     stopped.set(true);
                     return Ok(Value::Bool(false));
                 }

@@ -40,6 +40,7 @@
 pub(crate) mod convert;
 mod engine;
 pub mod pool;
+mod reply;
 mod worker;
 
 use std::collections::BTreeMap;
@@ -49,8 +50,8 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::catalog::Mode;
 pub use engine::{
-    DownloadPolicy, Engine, EngineConfig, EngineHooks, Fit, Isolation, LoadedModel, ModelSpec, OpenBounds, Pending,
-    Refusal, Session,
+    DeviceMemory, DownloadPolicy, Engine, EngineConfig, EngineHooks, Fit, FitReport, Isolation, LoadedModel, ModelSpec,
+    OnGpu, OpenBounds, Pending, Refusal, Session,
 };
 
 /// PCM samples into a model: 16 kHz mono for speech to text and voice activity.

@@ -2045,9 +2045,11 @@ along with this software (see the LICENSE.md file). If not, see
                 environment variable (else RAYON_NUM_THREADS, else the physical cores), so to leave cores free set
                 CANDLE_NUM_THREADS and RAYON_NUM_THREADS in the server's environment too.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-concurrent" type="xs:string" default="4"><xs:annotation><xs:documentation>Session
-                threads, busy or idle; a caller past them waits in its mode's queue, with a fair share per user.</xs:documentation></xs:annotation></xs:attribute>
+                threads, busy or idle; a caller past them waits in its mode's queue, with a fair share per user. auto:
+                computed by the helper from its device, on a GPU two sessions for each of its live legs (two per 16 GB)
+                and two more, at least 4; 4 on a CPU.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-memory-mb" type="xs:string" default="0"><xs:annotation><xs:documentation>What loaded
-                models may hold in all; 0 is no cap beyond the free memory, against which every load is checked.</xs:documentation></xs:annotation></xs:attribute>
+                models may hold in all in the host's memory (a GPU's weights are the GPU's, not counted here); 0 is no cap beyond the free memory, against which every load is checked.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="idle-unload-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
                 long a model with no caller stays loaded; 0 unloads it at once.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="engine" type="xs:string" default="candle"><xs:annotation><xs:documentation>The tensor
@@ -2921,7 +2923,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="url" type="xs:string"><xs:annotation><xs:documentation>The worker: local: for the built-in worker in this process (options as a query, local:?hear=barge), or an external worker's WebSocket URL, only ws://. Empty: agents cannot join calls.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="token" type="xs:string"><xs:annotation><xs:documentation>The bearer token sent to the worker (a secret).</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="token-file" type="xs:string"><xs:annotation><xs:documentation>A file with the token, used when token is empty; ~/ is the home directory.</xs:documentation></xs:annotation></xs:attribute>
-                    <xs:attribute name="local-legs" type="xs:string" default="1"><xs:annotation><xs:documentation>The most agent legs on the built-in worker (url local:) one node runs at once; a further one is refused (session.error busy). Each holds its speech models' compute for the length of the call.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="local-legs" type="xs:string" default="1"><xs:annotation><xs:documentation>The most agent legs on the built-in worker (url local:) one node runs at once; a further one is refused (session.error busy). Each holds its speech models' compute for the length of the call. auto: on the built-in engine's GPU helper two per 16 GB of the GPU, no more than its memory holds at the speech families' GPU variants and Assist's chat model when it is a built-in model on that GPU; 1 on a CPU.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="services" type="xs:string" default=""><xs:annotation><xs:documentation>A comma list of the services an agent user's moqui.call.agentService preference may name; a preference naming another service is ignored. Empty: no agent is asked to join a call.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="presenter"><xs:annotation><xs:documentation>The Assist presenter: a browser worker's Chromium on a call's stage, worked by an agent (plans/archive/Assist-Presenter.md).</xs:documentation></xs:annotation><xs:complexType>
