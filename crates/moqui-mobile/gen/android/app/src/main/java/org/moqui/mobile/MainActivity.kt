@@ -135,14 +135,28 @@ class MainActivity : TauriActivity() {
     super.onNewIntent(intent)
   }
 
-  /** A call or dial link the activity is started with again from the recent apps is not taken again (its nonce is gone
-   *  anyway): it goes before tao reads the intent. */
+  /** A call, dial, web-link, or share intent replayed from recent apps (FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) is dropped
+   *  before tao reads the intent. */
   private fun replayed(intent: Intent?) {
-    val data = intent?.data ?: return
-    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 && data.scheme == "org.moqui.mobile" &&
-      (data.path == "/call" || data.path == "/dial")
-    ) {
+    if (intent == null) return
+    val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (fromHistory && (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE)) {
+      intent.action = Intent.ACTION_MAIN
       intent.data = null
+      intent.removeExtra(Intent.EXTRA_TEXT)
+      intent.removeExtra(Intent.EXTRA_STREAM)
+      intent.clipData = null
+      return
+    }
+    val data = intent.data ?: return
+    val scheme = data.scheme?.lowercase() ?: ""
+    val isLinkReplay = fromHistory && (
+      (scheme == "org.moqui.mobile" && (data.path == "/call" || data.path == "/dial")) ||
+      (intent.action == Intent.ACTION_VIEW && (scheme == "http" || scheme == "https" || BuildConfig.LINK_SCHEMES.any { it.equals(scheme, ignoreCase = true) }))
+    )
+    if (isLinkReplay) {
+      intent.data = null
+      intent.action = Intent.ACTION_MAIN
       return
     }
     // a number from the phone's dialer came: its notification, if one was shown, goes
@@ -158,7 +172,8 @@ class MainActivity : TauriActivity() {
     val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: ""
     val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString() ?: ""
     val streams = SharedFiles.streams(intent)
-    val link = if (BuildConfig.LINK_HOSTS.isEmpty() || streams.isNotEmpty()) null else SharedLinks.first(text, BuildConfig.LINK_HOSTS)
+    val hasLinkConfig = BuildConfig.LINK_HOSTS.isNotEmpty() || BuildConfig.LINK_SCHEMES.isNotEmpty()
+    val link = if (!hasLinkConfig || streams.isNotEmpty()) null else SharedLinks.first(text, BuildConfig.LINK_HOSTS, BuildConfig.LINK_SCHEMES)
     if (link == null && (text.isNotBlank() || streams.isNotEmpty()) && Native.ensure(this)) {
       val app = applicationContext
       kotlin.concurrent.thread(name = "moqui-share") {

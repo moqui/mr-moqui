@@ -914,6 +914,39 @@ pub(crate) fn open_external(url: String) -> Result<(), String> {
     crate::try_open_externally(&url)
 }
 
+/// Share plain text and/or a URL through Android's native share sheet (excluding this app).
+#[tauri::command(async)]
+pub(crate) fn share_text(title: Option<String>, text: Option<String>, url: Option<String>) -> Result<(), String> {
+    let title = title.unwrap_or_default();
+    let text = text.unwrap_or_default();
+    let url = url.unwrap_or_default();
+    if title.trim().is_empty() && text.trim().is_empty() && url.trim().is_empty() {
+        return Err("Nothing to share".to_string());
+    }
+    #[cfg(target_os = "android")]
+    {
+        crate::android::share_text(&title, &text, &url)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (title, text, url);
+        Ok(())
+    }
+}
+
+/// Open the system "Open by default" link settings for this app on Android.
+#[tauri::command(async)]
+pub(crate) fn open_link_settings() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android::open_link_settings()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(())
+    }
+}
+
 /// The schemes never opened outside the app, though a phone app may say it handles them: the phone's files and data,
 /// scripts, intents and pages of the WebView.
 const SCHEMES_KEPT: [&str; 14] = [

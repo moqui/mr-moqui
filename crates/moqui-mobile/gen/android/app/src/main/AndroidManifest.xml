@@ -2,6 +2,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Allow ExternalLinks.openExternal to resolve external browsers/handlers on Android 11+ when the app also claims link hosts. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+        </intent>
+    </queries>
     <!-- The incoming call (MT2, CallManager.kt): the ring's notification (asked at run time on Android 13+, once an
         account is signed in), its full-screen screen over the lock screen (Android 14+ lets the user turn it off: a
         heads-up notification then), the self-managed Telecom call and its phoneCall foreground service. -->

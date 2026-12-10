@@ -174,6 +174,8 @@ pub fn run() {
             commands::push_check_fix,
             commands::push_test,
             commands::open_external,
+            commands::share_text,
+            commands::open_link_settings,
             commands::call_state,
             commands::call_take_answer,
             commands::call_audio,
