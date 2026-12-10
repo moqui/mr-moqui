@@ -383,9 +383,11 @@
     // Under compact a list's row is one line (MR-Upgrade §5.3; WebrootVue.qvt.css, the compact rules): a cell's text clipped to
     // its column shows whole on hover, as its title, set as the pointer comes over the text of a cell (.td > .form-group > *)
     // while it is clipped, and taken off when it no longer is (a row drawn again with other data keeps its elements); a title
-    // of its own stays. The title it has now, or null.
+    // of its own stays. The title it has now, or null. The page's one mouseover listener (an element entered, not each move)
+    // returns at once outside compact and outside a list's body.
+    const CLIPPED = ".m-density-compact .q-table .tbody .td > .form-group > *";
     moqui.clippedCell = (target) => {
-        const item = target && target.closest ? target.closest(".m-density-compact .q-table .tbody .td > .form-group > *") : null;
+        const item = target && target.closest ? target.closest(CLIPPED) : null;
         if (!item || (item.hasAttribute("title") && !item.hasAttribute("data-m-clipped"))) return item ? item.getAttribute("title") : null;
         if (item.scrollWidth > item.clientWidth + 1) {
             item.setAttribute("title", String(item.textContent || "").replace(/\s+/g, " ").trim());
@@ -396,7 +398,26 @@
         item.removeAttribute("data-m-clipped");
         return null;
     };
-    if (root.document && root.document.addEventListener) root.document.addEventListener("mouseover", (event) => { moqui.clippedCell(event.target); });
+    // A touch screen has no hover: a tap on a clipped text that is not a link or a control opens it whole in its cell
+    // (m-clip-open), and a tap again closes it. A link's tap opens what it links to, whose screen shows the whole text.
+    moqui.clippedTap = (target) => {
+        const item = target && target.closest ? target.closest(CLIPPED) : null;
+        if (!item || (target.closest && target.closest("a, button, input, select, textarea, [tabindex]") && !item.classList.contains("m-clip-open"))) return false;
+        if (!item.classList.contains("m-clip-open") && !(item.scrollWidth > item.clientWidth + 1)) return false;
+        item.classList.toggle("m-clip-open");
+        return true;
+    };
+    if (root.document && root.document.addEventListener) {
+        root.document.addEventListener("mouseover", (event) => {
+            const target = event.target;
+            const body = root.document.body;
+            if (!body || !body.classList.contains("m-density-compact") || !target.closest || !target.closest(".tbody")) return;
+            moqui.clippedCell(target);
+        });
+        root.document.addEventListener("pointerup", (event) => {
+            if (event.pointerType === "touch" && root.document.body && root.document.body.classList.contains("m-density-compact")) moqui.clippedTap(event.target);
+        });
+    }
     // The appearance (docs/ui/Qvt-Client.md, Appearance): config.appearance is what org.moqui.ui.ShellServices.get#Appearance built
     // for the theme (after its STRT_APPEARANCE_SERVICE extensions): the color schemes, the fonts, the default scheme, the policy and the
     // user's THEME_* values it allows. The scheme shown is the user's, else the theme's default: a style sheet (the apps colorSchemeCss

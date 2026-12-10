@@ -490,6 +490,10 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   fields by hand to fake one page: Accounting P2 had sixty such lines.
 - **A row action's dialog id carries the row's key** (`EditLine_${acctgTransEntrySeqId}`); a fixed id repeats on
   every row.
+- **One line a row under compact density.** The qvt client keeps a cell's one text on its line, cut with an ellipsis and
+  whole on hover or a tap ([Qvt-Client, Fields and list rows under compact](../ui/Qvt-Client.md)); numbers, buttons and
+  inputs keep their width. A field whose text is meant to take several lines (a long description, a note) says so with
+  `style="m-wrap"` on its widget (`display`, `label`), or `m-wrap-anywhere` for text without spaces (a URL).
 
 ### Inputs
 

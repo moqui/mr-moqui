@@ -101,8 +101,8 @@ feature("compact density draws a field that only shows a value as label and valu
 // drop-down's chosen option under it) or over its label (a text, a date), and a narrow field cut its label. Each value is inside its
 // box and under its label, the label whole; a list row editor's field without a label is 32 px with its value inside (a narrow
 // drop-down's long option cut on its line, not pushing its search input to a second). A list's row
-// is one line: a long text is clipped with an ellipsis and shows whole on hover, a number and a cell of buttons keep their width,
-// and a field styled m-wrap wraps.
+// is one line: a long text is clipped with an ellipsis and shows whole on hover (on a touch screen, on a tap), a number and a
+// cell of buttons keep their width, a cell of stacked blocks keeps them stacked, and a field styled m-wrap wraps.
 feature("compact fields keep their value inside the box under the label, and a list row is one line", {
     expect() {
         const page = browser.newPage({ viewport: { width: 1440, height: 900 } })
@@ -125,6 +125,7 @@ feature("compact fields keep their value inside the box under the label, and a l
               </div></div></div></div>
             <div class="q-table__container q-table--dense q-table--flat" style="width:600px"><div class="table q-table"><div class="tbody">
               <div class="tr">
+                <div class="td"><div class="form-group"><div id="stackA">Placed by</div><div id="stackB">Joe</div></div></div>
                 <div class="td"><div class="form-group"><span id="facility">Ziziwork Main Warehouse and Distribution Center of the Northern Region</span></div></div>
                 <div class="td"><div class="form-group"><a id="owner" href="/owner" class="m-link-text">Ziziwork Industries Incorporated Holding Company</a>&nbsp;</div></div>
                 <div class="td"><div class="form-group text-right"><span id="total" class="BigDecimal currency text-right">$1,234,567.89</span></div></div>
@@ -184,6 +185,7 @@ feature("compact fields keep their value inside the box under the label, and a l
                 ellipsis: getComputedStyle(facility).textOverflow, title: facility.title, ownerTitle: owner.title,
                 ownerHigh: owner.getBoundingClientRect().height, buttonWhole: receive.scrollWidth <= receive.clientWidth + 1,
                 buttonHigh: receive.getBoundingClientRect().height,
+                stacked: document.getElementById('stackB').getBoundingClientRect().top > document.getElementById('stackA').getBoundingClientRect().top,
                 totalWhole: document.getElementById('total').scrollWidth <= document.getElementById('total').getBoundingClientRect().width + 1 &&
                     document.getElementById('total').getBoundingClientRect().height <= line + 1,
                 noteLines: document.getElementById('note').getBoundingClientRect().height / line,
@@ -194,6 +196,17 @@ feature("compact fields keep their value inside the box under the label, and a l
         assert.equal(row.title, 'Ziziwork Main Warehouse and Distribution Center of the Northern Region')
         assert.equal(row.ownerTitle, 'Ziziwork Industries Incorporated Holding Company')
         assert.ok(row.totalWhole, 'a number is never cut: ' + JSON.stringify(row))
+        assert.ok(row.stacked, 'a cell of two blocks keeps them stacked: ' + JSON.stringify(row))
+        // on a touch screen a tap opens a clipped text whole, and a tap again closes it
+        const tapped = page.evaluate(() => {
+            const facility = document.getElementById('facility')
+            const tap = () => facility.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', bubbles: true }))
+            tap()
+            const open = facility.getBoundingClientRect().height
+            tap()
+            return { open, closed: facility.getBoundingClientRect().height }
+        })
+        assert.ok(tapped.open > row.line * 1.5 && tapped.closed <= row.line + 1, JSON.stringify(tapped))
         assert.ok(row.buttonWhole && row.buttonHigh < 40, 'a cell of buttons keeps its width, its label on one line: ' + JSON.stringify(row))
         assert.ok(row.noteLines >= 2, 'an m-wrap field wraps: ' + JSON.stringify(row))
         assert.ok(row.tableWidth <= 601, 'the row fits its list: ' + JSON.stringify(row))

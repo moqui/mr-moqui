@@ -1195,15 +1195,18 @@ body.m-density-compact .q-table--dense .q-table .thead .tr, body.m-density-compa
     body.m-density-compact .q-table--dense .q-table .tbody .td { height:24px; }
 /* compact: a list's row is one line (MR-Upgrade §5.3). A cell's text stays on its line and, when the columns do not all fit, is
    clipped with an ellipsis, and shows whole on hover (moqui.clippedCell sets its title): the cell is a grid of minmax(0,
-   max-content) columns side by side (a widget, the &nbsp; beside a link), so it has no min-content width and its column may
-   shrink. A number (right aligned, or a number field's display) is never cut, nor a cell of buttons or inputs: each keeps its
-   width on one line. A field whose style is m-wrap (or m-wrap-anywhere), or a pre, wraps as it did. */
-body.m-density-compact .q-table .tbody .td > .form-group:not(.text-right):not(:has(.q-btn, .q-field, input, textarea, select, .q-checkbox, .q-toggle, .q-radio,
-        .text-right, .currency, .BigDecimal, .Long, .Integer, .Double, .m-wrap, .m-wrap-anywhere, pre)) {
+   max-content) columns side by side (its one widget and the &nbsp; a conditional field writes beside a link), so it has no
+   min-content width and its column may shrink. Only a cell of one widget: one of several (stacked blocks, a field row) is left
+   as it was. A number (right aligned, or a number field's display) is never cut, nor a cell of buttons or inputs: each keeps
+   its width on one line. A field whose style is m-wrap (or m-wrap-anywhere), or a pre, wraps as it did. On a touch screen,
+   where there is no hover, a tap on a clipped text that is not a link shows it whole (m-clip-open). */
+body.m-density-compact .q-table .tbody .td > .form-group:has(> :only-child):not(.text-right):not(:has(.q-btn, .q-field, input, textarea, select, .q-checkbox,
+        .q-toggle, .q-radio, .text-right, .currency, .BigDecimal, .Long, .Integer, .Double, .m-wrap, .m-wrap-anywhere, pre)) {
     display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0, max-content); justify-content:start; }
-body.m-density-compact .q-table .tbody .td > .form-group:not(.text-right):not(:has(.q-btn, .q-field, input, textarea, select, .q-checkbox, .q-toggle, .q-radio,
-        .text-right, .currency, .BigDecimal, .Long, .Integer, .Double, .m-wrap, .m-wrap-anywhere, pre)) > * {
+body.m-density-compact .q-table .tbody .td > .form-group:has(> :only-child):not(.text-right):not(:has(.q-btn, .q-field, input, textarea, select, .q-checkbox,
+        .q-toggle, .q-radio, .text-right, .currency, .BigDecimal, .Long, .Integer, .Double, .m-wrap, .m-wrap-anywhere, pre)) > * {
     min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+body.m-density-compact .q-table .tbody .td > .form-group > .m-clip-open { white-space:normal !important; overflow-wrap:anywhere; }
 body.m-density-compact .q-table .tbody .td > .form-group.text-center, body.m-density-compact .q-table .tbody .td.text-center > .form-group { justify-content:center; }
 body.m-density-compact .q-table .tbody .td > .form-group:is(.text-right, :has(.text-right, .currency, .BigDecimal, .Long, .Integer, .Double)):not(:has(.m-wrap, .m-wrap-anywhere)),
     body.m-density-compact .q-table .tbody .td .q-btn { white-space:nowrap; }
@@ -1211,8 +1214,9 @@ body.m-density-compact .q-table .tbody .td > .form-group:is(.text-right, :has(.t
    the fields are stack-label) and the value on its own line under it, both inside the box, whether the value is an input's text, a
    date or a drop-down's chosen option (q-select is auto-height: its control-container takes the label's room, not the native's
    padding; a single select's chosen option is cut with an ellipsis beside its search input rather than pushing it to a second
-   line). A field that grows (a select with chips, a text area) keeps its minimum and grows. A labeled field is at least wide
-   enough for a short label (Quantity over a five-character input) rather than cutting it. */
+   line). A field that grows (a select with chips, a text area) keeps its minimum and grows. A labeled field of a form (not a
+   list header's filter) is at least wide enough for a short label (Quantity over a five-character input) rather than cutting
+   it. */
 body.m-density-compact .q-field--dense .q-field__control, body.m-density-compact .q-field--dense .q-field__marginal { height:32px; min-height:32px; }
 body.m-density-compact .q-field--dense.q-field--labeled .q-field__control,
     body.m-density-compact .q-field--dense.q-field--labeled .q-field__marginal { height:34px; min-height:34px; }
@@ -1220,7 +1224,7 @@ body.m-density-compact .q-field--dense :is(.q-field__native, .q-field__prefix, .
 body.m-density-compact .q-field--dense.q-field--labeled :is(.q-field__native, .q-field__prefix, .q-field__suffix) { padding-top:14px; padding-bottom:2px; line-height:18px; }
 body.m-density-compact .q-field--dense .q-field__label { top:2px; font-size:13px; line-height:15px; }
 body.m-density-compact .q-field--dense.q-field--float .q-field__label { transform:scale(.8); max-width:125%; }
-body.m-density-compact .q-field--dense.q-field--labeled { min-width:6rem; }
+body.m-density-compact .q-field--dense.q-field--labeled:not(:is(.thead, .th, form[id$="_header"]) *) { min-width:6rem; }
 body.m-density-compact .q-field--dense:is(.q-field--auto-height, .q-textarea) .q-field__control { height:auto; }
 body.m-density-compact .q-field--dense.q-field--auto-height .q-field__native { min-height:32px; padding-top:0; padding-bottom:0; line-height:18px; }
 body.m-density-compact .q-field--dense.q-field--auto-height .q-field__input { min-height:18px; line-height:18px; }
