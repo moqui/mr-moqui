@@ -756,6 +756,14 @@ tabular figures). A run of them in a form or a field group flows into columns of
 field with an input keeps its box and a row of its own. Comfortable draws the read-only box as before. Plain html draws
 every display as its label and text already.
 
+**Fields and list rows under compact.** A field with an input is 34 px with its label and 32 px without (a list's row editor):
+the label small at the top of the box and the value (a text, a date, a drop-down's chosen option) on its own line under it,
+both inside the box (a single drop-down's long option cut on its line beside its search input); a labeled field is at least
+6rem wide, so a short label over a narrow input is not cut. A form-list's row is one line: a cell's text stays on its line, is
+clipped with an ellipsis when the columns do not all fit, and shows whole on hover (`moqui.clippedCell` sets its title). A
+number and a cell of buttons or inputs keep their width; give a field's widget the style `m-wrap` (or `m-wrap-anywhere`) to
+keep its text on several lines, a long description for one.
+
 **A screen's density wins over the preference.** `density="handheld"` on a screen (an app root or any screen; the screens below it
 inherit it) is in that screen's entry of the menu data (`density`), and the root's `screenDensity` is that of the deepest screen of
 the path that sets one (`moqui.screenDensity(navMenuList)`). While it is `handheld`, `moqui.setScreenDensity` puts

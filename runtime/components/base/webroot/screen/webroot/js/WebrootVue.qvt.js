@@ -380,6 +380,23 @@
         if (body && body.classList) body.classList.toggle("m-density-handheld", density === "handheld");
         moqui.applyDensity(moqui.densityPreference);
     };
+    // Under compact a list's row is one line (MR-Upgrade §5.3; WebrootVue.qvt.css, the compact rules): a cell's text clipped to
+    // its column shows whole on hover, as its title, set as the pointer comes over the text of a cell (.td > .form-group > *)
+    // while it is clipped, and taken off when it no longer is (a row drawn again with other data keeps its elements); a title
+    // of its own stays. The title it has now, or null.
+    moqui.clippedCell = (target) => {
+        const item = target && target.closest ? target.closest(".m-density-compact .q-table .tbody .td > .form-group > *") : null;
+        if (!item || (item.hasAttribute("title") && !item.hasAttribute("data-m-clipped"))) return item ? item.getAttribute("title") : null;
+        if (item.scrollWidth > item.clientWidth + 1) {
+            item.setAttribute("title", String(item.textContent || "").replace(/\s+/g, " ").trim());
+            item.setAttribute("data-m-clipped", "");
+            return item.getAttribute("title");
+        }
+        item.removeAttribute("title");
+        item.removeAttribute("data-m-clipped");
+        return null;
+    };
+    if (root.document && root.document.addEventListener) root.document.addEventListener("mouseover", (event) => { moqui.clippedCell(event.target); });
     // The appearance (docs/ui/Qvt-Client.md, Appearance): config.appearance is what org.moqui.ui.ShellServices.get#Appearance built
     // for the theme (after its STRT_APPEARANCE_SERVICE extensions): the color schemes, the fonts, the default scheme, the policy and the
     // user's THEME_* values it allows. The scheme shown is the user's, else the theme's default: a style sheet (the apps colorSchemeCss
