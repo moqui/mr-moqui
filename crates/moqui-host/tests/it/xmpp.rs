@@ -519,7 +519,7 @@ fn xmpp_clients_sign_in_chat_with_the_web_page_the_archive_upload_publish_and_re
             .await;
         assert_eq!(missed.attr("from"), Some("xmpp.ann@moqui.local"));
     });
-    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    moqui_lib::test_budget::assert_within(started);
 }
 
 /// A PUT's request line and headers (and the start of its body) on a connection of its own, left open.
@@ -635,5 +635,5 @@ fn an_upload_put_is_checked_before_its_body_kept_to_its_size_and_deadline_and_pu
         })
         .unwrap_or_default();
     assert!(spooled.is_empty(), "{spooled:?}");
-    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    moqui_lib::test_budget::assert_within(started);
 }

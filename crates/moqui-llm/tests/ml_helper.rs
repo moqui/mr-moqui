@@ -27,7 +27,7 @@
 #![cfg(unix)]
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use moqui_llm::local::remote::{built_helper, probe, Event, HelperConf, OpenBounds, RemoteEngine, RemoteSession};
 use moqui_ml_proto::types::{
@@ -350,7 +350,7 @@ fn the_built_helper_serves_every_mode_cancels_and_is_started_again_after_a_kill(
     assert_eq!(bed.engine.spawns(), 2, "started again once");
     assert_ne!(bed.engine.helper_pid(), Some(pid));
     drop(tts);
-    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    moqui_lib::test_budget::assert_within(started);
 }
 
 /// Whether this kernel has Landlock, which holds the helper to its directories.
