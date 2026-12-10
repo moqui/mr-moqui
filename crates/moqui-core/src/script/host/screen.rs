@@ -266,10 +266,11 @@ fn path_target(call: &mut Call<'_>) -> Result<Ret, HostError> {
     )
 }
 
-/// `ec.screen.pathLocation(rootScreen, path)`: the location of the screen `path` (screen names joined by `/`) names
-/// under the root screen (its last name's, not a default subscreen under it) (the webroot's when empty), or null when it does not resolve or reaches a transition or a file.
-/// Reads the definitions on the path only (an apps root's subscreen by its name: an app's root); no authorization is
-/// checked and nothing runs.
+/// `ec.screen.pathLocation(rootScreen, path)`: the location of the screen `path` (screen names joined by `/`) names under
+/// the root screen (the webroot's when empty): its last name's, not a default subscreen under it, through any `no-sub-path`
+/// wrapper the walk joins. Null when it does not resolve (logged), or ends in a transition, a file or names past a screen
+/// that allows an extra path. Reads screen definitions and resolves the path as a request would, which may evaluate a
+/// `conditional-default`; no authorization is checked and no actions run.
 fn path_location(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let root = call.text(0).unwrap_or_default();
     let path = call.text(1).unwrap_or_default();
@@ -286,14 +287,20 @@ fn path_location(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let factory = with_ec(|ec| Arc::clone(ec.factory()))?;
     Ok(
         match crate::screen::ScreenUrlInfo::resolve(&factory, &root, &names, 0) {
-            // the screen of the path's last name (path_defs starts with the root), not a default subscreen under it; a last
-            // name that is a transition leaves the defs one short
+            // path_defs starts with the root, then a screen for each name of the walked path (a wrapper's name joins it),
+            // the default subscreens after them; a path that ends in a transition has no screen for its last name
             Ok(info)
-                if info.file_resource.is_none() && info.extra_path.is_empty() && info.path_defs.len() > names.len() =>
+                if info.file_resource.is_none()
+                    && info.extra_path.is_empty()
+                    && info.path_defs.len() > info.minimal_path.len() =>
             {
-                Ret::Value(Value::string(&info.path_defs[names.len()].location))
+                Ret::Value(Value::string(&info.path_defs[info.minimal_path.len()].location))
             }
-            _ => Ret::Value(Value::Null),
+            Ok(_) => Ret::Value(Value::Null),
+            Err(err) => {
+                tracing::warn!("ec.screen.pathLocation: {path} under {root} does not resolve: {err}");
+                Ret::Value(Value::Null)
+            }
         },
     )
 }

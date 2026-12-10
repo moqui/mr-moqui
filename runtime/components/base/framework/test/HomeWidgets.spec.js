@@ -177,9 +177,10 @@ feature("a recent record is listed while its screen shows it to the user: not an
                 lastViewedDate: ec.user.nowTimestamp, viewCount: 1}))
             const shell = Array.from(ec.service.sync().name(HOME + ".get#ShellRecentRecords").parameters({appsRoot: APPS}).call()?.records || [])
                 .map(record => record.app + ":" + record.recordId + ":" + record.path).sort().join(",")
-            // an app's root by its name under the apps root: the screen named, not its default subscreen; none for a transition
+            // an app's root by its name under the apps root: the screen named, not its default subscreen, through a no-sub-path
+            // wrapper; none for a transition
             const locations = [ec.screen.pathLocation(APPS, "homeSpec"), ec.screen.pathLocation(APPS, "nope"),
-                ec.screen.pathLocation(ROOT, "Item/markSeen"), ec.screen.pathLocation(ROOT, "Item")]
+                ec.screen.pathLocation(ROOT, "Item/markSeen"), ec.screen.pathLocation(ROOT, "Item"), ec.screen.pathLocation(APPS, "wrapped")]
             asAdmin(() => ec.entity.find("spec.home.FilteredRecord").condition("recordId", "HW2").deleteAll())
             ec.cache.getCache("moqui.home.recent.visible").clear()
             const after = listed()
@@ -206,7 +207,7 @@ feature("a recent record is listed while its screen shows it to the user: not an
         before === "HW1,HW2"
         shell === "homeSpec:HW1:Item/Detail,homeSpec:HW2:Item/Detail"
         locations[0] === ROOT && locations[1] === null && locations[2] === null
-        locations[3] === "component://framework/test/screen/HomeItem.xml"
+        locations[3] === "component://framework/test/screen/HomeItem.xml" && locations[4] === locations[3]
         after === "HW1"
         failuresAfter === failuresBefore
         parameters === JSON.stringify({recordId: "HW1"})

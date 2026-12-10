@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- The HomeWidgets spec's apps root (test only, never mounted): the spec's app root as the app homeSpec, for the palette's
-    Recent (HomeServices.get#ShellRecentRecords). -->
+    Recent (HomeServices.get#ShellRecentRecords), and a no-sub-path wrapper for ec.screen.pathLocation. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Home apps">
     <subscreens>
         <subscreens-item name="homeSpec" location="component://framework/test/screen/HomeRoot.xml"/>
+        <subscreens-item name="wrap" location="component://framework/test/screen/HomeWrap.xml" no-sub-path="true"/>
     </subscreens>
     <widgets><subscreens-active/></widgets>
 </screen>

@@ -1269,7 +1269,7 @@ interface MoquiScreenFacade {
     render(options: MoquiScreenRenderOptions): { status: number; contentType: string; text: string; bytes: Uint8Array };
     /** What a path of screen names reaches under the root screen (the webroot's when empty, ""), or null when it does not resolve. */
     pathTarget(rootScreen: string, path: string): "screen" | "transition" | "file" | null;
-    /** The location of the screen a path of screen names names under the root screen (the webroot's when empty, ""; its last name's, not a default subscreen), or null when it does not resolve or ends in a transition or a file. */
+    /** The location of the screen a path of screen names names under the root screen (the webroot's when empty, ""; its last name's, not a default subscreen, through a no-sub-path wrapper), or null when it does not resolve (logged) or ends in a transition, a file or an extra path. May evaluate a conditional-default; runs no actions. */
     pathLocation(rootScreen: string, path: string): string | null;
     makeRender(): MoquiScreenRenderBuilder;
     /** Java's ScreenTest: renders whose errors are collected instead of thrown. */
