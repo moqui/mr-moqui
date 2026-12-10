@@ -203,7 +203,7 @@ test("the screen is fetched from actions, and renders with the package and the f
     assert.match(text, /textContent='Item ID'/);
 });
 
-// plans/MR-Upgrade-Framework.md, Always-actions errors: a package the screen's guard refused shows its errors in place,
+// plans/archive/MR-Upgrade-Framework.md, Always-actions errors: a package the screen's guard refused shows its errors in place,
 // not a spinner that never ends
 test("a refused package shows its errors in place of the screen", async () => {
     await setup();

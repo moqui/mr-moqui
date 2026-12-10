@@ -221,7 +221,7 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-chart`, `m-mermaid` | Chart.js 4 and Mermaid 12, loaded on first use. Mermaid 12 lays diagrams out with ELK by default and needs a browser with ES2024 (Safari 17.4 or later, current Chromium and Firefox). `m-chart` takes `config`; `m-mermaid` takes the diagram in its `text` attribute (the compiler condenses the line breaks of slot content), `height` and `config`. Both it and `m-markdown` draw through `moqui.mermaid.run(nodes, config)` (loads Mermaid, `securityLevel: "strict"` unless the config says otherwise, one call at a time). A drawn diagram of either opens in `m-diagram-zoom` from the button in its corner (fit) or a click on it (100% where clicked): the cloned SVG in a dialog nearly the window's size on `m-pan-zoom` (`js/WebrootCode.js`, loaded then), where the wheel zooms at the pointer, a drag pans, and buttons zoom out, to 100%, in and to fit. `m-pan-zoom` takes `wheel-zoom` (a plain wheel zooms, Shift+wheel pans) and `controls` (those buttons), as the Artifact Browser uses it |
 | `m-script`, `m-stylesheet` | `<script>` and `<link>` of a screen's text |
 
-**Dialogs that stay open** (`keep-open` on `container-dialog` and `dynamic-dialog`; plans/MR-Upgrade-Framework.md F7), for
+**Dialogs that stay open** (`keep-open` on `container-dialog` and `dynamic-dialog`; plans/archive/MR-Upgrade-Framework.md F7), for
 entering several records in a row. The macros pass `keep-open` and `keep-values` to `m-container-dialog` and `m-dynamic-dialog`,
 which provide themselves as `mKeepOpen` to the forms in them. A form there (`m-form`) whose answer has no errors does not go to
 the answer's `screenUrl` or `redirectUrl`, and a `submit-hide-id` naming the dialog does not close it: `moqui.keepOpen.submitted`
@@ -263,7 +263,7 @@ so the submit's Required stays. A form-single's text field a `focus-field` put t
 dialog, not a list's row or add row, where the first letter is the entry's) lets
 the screen's keys act while it is empty and untouched (`formFocus.placed`; see Keys).
 
-**A form-list's `focus-field`** (plans/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
+**A form-list's `focus-field`** (plans/archive/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
 a first or second row with a transition of its own (`transition-first-row`), else the first data row (its row form's
 `focus-field`, or `name_0` of a multi form), else a last row with its transition (the add row of an entry list); a display in a
 row does not count. A first, second or last row with its transition is an `m-form` of its own (`<list>_last`) whose
@@ -278,7 +278,7 @@ screen as `m-container-box`'s `memory-key` (a short hash of the location of the 
 record header's box, which the record's screen holds, is remembered across the record's subscreens; without it the key is the
 page's path.
 
-**Home pins and recent records** (plans/MR-Upgrade-Framework.md, Round 2; `mr-xml-screen.xsd`): two widgets for an app's
+**Home pins and recent records** (plans/archive/MR-Upgrade-Framework.md, Round 2; `mr-xml-screen.xsd`): two widgets for an app's
 home, which the screen's load writes as a section of links (`screen/home_widgets.rs`), so every mode draws them, the terminal
 as a line of links. `<saved-find-pins screen-root="component://my-app/screen/MyApp.xml" link-base=".." under="..."/>`: the
 user's saved finds whose form is in a screen under `screen-root`, by description, each a link with its `formListFindId` and
@@ -587,7 +587,7 @@ dialog or menu is open (Quasar closes those), `?` the overlay of the keys on now
 scope everywhere, another while its app is the current one. The `KEYMAP` user preference (`config.preferences`) changes keys:
 `{"global": {"palette": "Mod+P", "g c": "g x"}}`, by scope, the binding's `action` or else its keys.
 
-**The screen's keys** (`shortcut` on a `link`, `container-dialog`, `dynamic-dialog` or `submit`; plans/MR-Upgrade-Framework.md
+**The screen's keys** (`shortcut` on a `link`, `container-dialog`, `dynamic-dialog` or `submit`; plans/archive/MR-Upgrade-Framework.md
 F2): the screen macros (`ScreenQvt.js`, `ScreenQvtStatic.js`) give the element that is pressed `data-shortcut` and
 `aria-keyshortcuts`, and show the key in the button as a small `m-kbd m-shortcut`; a dialog takes it as its `shortcut`
 property and puts both on its button. A key in a form-list row, or one that is not one character, is left out.
@@ -611,7 +611,7 @@ typed, no click in it, not left and come back to) the screen's keys act there to
 character, when it is a screen key, presses the key; once the user has typed or clicked in it, it types. A field the cursor
 came back to after its own submit (an entry row) and a dialog's field type as always.
 
-**Next and previous record** (`moqui.recordWalk`; plans/MR-Upgrade-Framework.md F5). A click on a link in a list row (a
+**Next and previous record** (`moqui.recordWalk`; plans/archive/MR-Upgrade-Framework.md F5). A click on a link in a list row (a
 div table's `.tbody .tr`, without a modifier) keeps, for the tab (`sessionStorage`), the links at the same place (column
 and link) in every row of the page shown that go to the same screen as the one clicked, in the list's order, with the
 list's count and page (the table's `data-count`, `data-page-index` and `data-page-size`, which `ScreenQvt.js` and the
@@ -633,7 +633,7 @@ and so do a sign-out (`moqui.beforeLogoutHooks`) and a session the server ended 
 and the re-login dialog). A screen needs nothing
 declared. Plain html has no such keys.
 
-**A list's row keys** (`moqui.listKeys`; plans/MR-Upgrade-Framework.md F3), as the terminal has them. The rows of a form-list
+**A list's row keys** (`moqui.listKeys`; plans/archive/MR-Upgrade-Framework.md F3), as the terminal has them. The rows of a form-list
 (a div table's `.tbody .tr`, not its first, second, last, sub or total rows, nor a tree's) are focusable with a roving
 tabindex: the macros (`ScreenQvt.js`, `ScreenQvtStatic.js`) and `m-form-list` and `m-static-form-list` write `tabindex="0"` on
 the first row and `-1` on the others, a row focused by a click or Tab becomes the one Tab comes back to (the shell's `focusin`,
@@ -763,7 +763,7 @@ the shell reads: `QUASAR_DARK` (`$q.dark`; `auto` follows the system), `QUASAR_L
 tighten the page, boxes, list rows, fields and menu items; anything else is the comfortable default) and the `THEME_*` keys of the
 Appearance below. Another key is only kept.
 
-**Fields as text under compact** (plans/MR-Upgrade-Framework.md F1). A form-single field that only shows a value (a
+**Fields as text under compact** (plans/archive/MR-Upgrade-Framework.md F1). A form-single field that only shows a value (a
 `display`, a `display-entity`, an anchor `link`; the macros give its box `m-field-ro`) is its label and value as text
 while compact is on (`moqui.densityState.compact`): the macros give its widgets `compact-text`, and `m-display` and
 `m-field` with it draw a `dl` of one `dt`, the
@@ -1081,7 +1081,7 @@ no image but `data:`; the text and print modes write the text (or the HTML's tex
 ## Lists by width
 
 A form-list in the browser shows the columns that fit its width, and wraps its text rather than cutting it
-(plans/MR-Upgrade-Framework.md, Round 3).
+(plans/archive/MR-Upgrade-Framework.md, Round 3).
 
 **Text wraps.** A list cell's text wraps: a long name takes a second line, nothing is hidden behind an ellipsis. What reads as
 one token keeps its line whole, neither wrapped nor cut: an id (`m-id`, which the macros give a display of a field named

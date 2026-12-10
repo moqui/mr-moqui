@@ -1912,7 +1912,7 @@ fn the_record_before_and_after_open_on_brackets_over_the_list_it_was_opened_from
     }
 }
 
-/// Round 2 (plans/MR-Upgrade-Framework.md): a capital letter that nothing takes acts as its letter for the scheme's keys and the
+/// Round 2 (plans/archive/MR-Upgrade-Framework.md): a capital letter that nothing takes acts as its letter for the scheme's keys and the
 /// layers (Caps Lock, which the terminal sends as the capital, changes no such key), but never as a screen action's key, since
 /// it may be Shift; a capital the screen keys (`R`) keeps its action, and a text field types the capital.
 #[test]

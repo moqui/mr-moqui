@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! An app home's widgets (plans/MR-Upgrade-Framework.md, Round 2; docs/ui/Qvt-Client.md, Home pins and recent records):
+//! An app home's widgets (plans/archive/MR-Upgrade-Framework.md, Round 2; docs/ui/Qvt-Client.md, Home pins and recent records):
 //! `saved-find-pins` and `recent-records` are written as the widgets they stand for when a screen is read, so every
 //! render mode (qvt, server-static, html, the terminal, the text modes) draws them as it draws a section of links.
 //!

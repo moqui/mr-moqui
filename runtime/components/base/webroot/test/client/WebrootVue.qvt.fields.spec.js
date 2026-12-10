@@ -39,7 +39,7 @@ feature("a required drop-down refuses an empty choice and submits a chosen one",
     },
 })
 
-// F1 (plans/MR-Upgrade-Framework.md): under compact density a form-single field that only shows a value (compact-text, which the macros
+// F1 (plans/archive/MR-Upgrade-Framework.md): under compact density a form-single field that only shows a value (compact-text, which the macros
 // write in an m-field-ro box) is its label and value as text (a dt and a dd, no field box), an id in the mono font and a number right aligned, and a run of them flows into columns; a field with an
 // input keeps its box and its row. Comfortable draws the read-only box again, at once.
 feature("compact density draws a field that only shows a value as label and value text, in columns", {
@@ -97,7 +97,7 @@ feature("compact density draws a field that only shows a value as label and valu
     },
 })
 
-// Round 2 browser check (plans/MR-Upgrade-Framework.md): under compact a form-single's field drew its value outside its box (a
+// Round 2 browser check (plans/archive/MR-Upgrade-Framework.md): under compact a form-single's field drew its value outside its box (a
 // drop-down's chosen option under it) or over its label (a text, a date), and a narrow field cut its label. Each value is inside its
 // box and under its label, the label whole; a list row editor's field without a label is 32 px with its value inside (a narrow
 // drop-down's long option cut on its line, not pushing its search input to a second).

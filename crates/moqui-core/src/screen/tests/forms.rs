@@ -575,7 +575,7 @@ fn the_shell_wraps_a_page_and_the_real_error_pages_show_the_error_context() {
 
 /// The footer's scripts and style sheets of this site carry their content's `?v=` (`sri.assetVersion`: the first 16 hex digits
 /// of the file's SHA-256), as the header's do, so a browser takes a changed file at once (the client of `/qapps` is a
-/// footer script; a browser kept its day-old copy after an upgrade: plans/MR-Upgrade-Framework.md, Round 2 browser check)
+/// footer script; a browser kept its day-old copy after an upgrade: plans/archive/MR-Upgrade-Framework.md, Round 2 browser check)
 /// and keeps an unchanged one across a restart; a file changed in place gets a new one. One with a query, of another site
 /// or with no file there is written as given.
 #[test]

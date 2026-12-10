@@ -530,7 +530,7 @@ test("an m-screen-context registers with the root, follows its props and leaves 
     // the canvas the reach list names is in the shell
     assert.match(qvt.components["m-qapps-root"].template, /<q-page-container id="m-canvas">/);
 
-    // Round 2 browser check (plans/MR-Upgrade-Framework.md): the root's screenRecord watcher posts a record screen's record
+    // Round 2 browser check (plans/archive/MR-Upgrade-Framework.md): the root's screenRecord watcher posts a record screen's record
     // once to /apps/recentRecord, its path under the apps root; the same record and screen again does not, another does
     const posted = [], original = moqui.request;
     moqui.request = (url, opts) => { posted.push({ url, params: opts.params }); return Promise.resolve({}); };

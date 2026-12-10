@@ -1198,7 +1198,7 @@ const RECORD_JSON: &str = r#"{
          { "t": "text", "id": "t", "text": "An order" } ]
 }"#;
 
-/// Round 2 (plans/MR-Upgrade-Framework.md): the title line draws the shell's indicators (`/shellIndicators`, Marble's
+/// Round 2 (plans/archive/MR-Upgrade-Framework.md): the title line draws the shell's indicators (`/shellIndicators`, Marble's
 /// organization) as chips that open their screens, asked again on a push their `refreshOn` names; quick create offers a
 /// kind that needs a record only on a screen with one (its `context`), and sends the record as the browser's + does.
 /// It draws the shell, so it needs the `ui` feature.

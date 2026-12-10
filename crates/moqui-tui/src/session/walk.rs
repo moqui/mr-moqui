@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Next and previous record over the list a record was opened from, on `[` and `]` (plans/MR-Upgrade-Framework.md F5;
+//! Next and previous record over the list a record was opened from, on `[` and `]` (plans/archive/MR-Upgrade-Framework.md F5;
 //! docs/ui/TUI.md, Keys). A row opened from a list (Enter, Right, a click) keeps the open links of the list's page: each
 //! row's [`row_link_target`] to the same screen as the row opened, in the list's order, with the page's place in the
 //! whole list. While the screen shown is one of them (its path, or a subscreen of it, with the link's parameters), the

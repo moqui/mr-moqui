@@ -277,7 +277,7 @@ The keys that differ:
 | Quick create (with the screen's record, as the browser's +: `recordEntity`, `recordId`, `recordTitle` from its `context`; a kind that needs a record only on a screen with one) | `+` | F6, `+` |
 | Select all rows | Ctrl+A, `*` | `*` |
 
-**Screen keys** (plans/MR-Upgrade-Framework.md F2). A `link`, `container-dialog`, `dynamic-dialog` or `submit` with a
+**Screen keys** (plans/archive/MR-Upgrade-Framework.md F2). A `link`, `container-dialog`, `dynamic-dialog` or `submit` with a
 `shortcut` (one character; a capital is the letter with Shift) is pressed by that key, as Enter on it would: the link
 followed, the dialog opened, the form submitted, with its confirmation. The keys of the screen act on the screen; those in a
 dialog act while that dialog is open; an item of a button menu is picked by its key while the menu (or F10) is open. The
@@ -482,7 +482,7 @@ Leaving a changed form (a link, Back, Ctrl+Q) asks: Stay, Discard or Save. A but
 No or Yes, starting at No.
 
 A form in a dialog closes the dialog when it saves, and the screen loads again or goes where the answer says. A dialog
-with `keep-open` (plans/MR-Upgrade-Framework.md F7), for a run of entries, stays: the form's fields go back to their
+with `keep-open` (plans/archive/MR-Upgrade-Framework.md F7), for a run of entries, stays: the form's fields go back to their
 first values but those named in `keep-values` (a party, a date), the form's `focus-field` (else its first field) takes
 the focus, the answer's message is
 on the message line, and the screen loads again on the screen shown (never the answer's), so its list shows the new

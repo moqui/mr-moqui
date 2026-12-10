@@ -563,7 +563,7 @@ const QUICK_JSON: &str = r#"{
   ]
 }"#;
 
-/// F7 (plans/MR-Upgrade-Framework.md): a keep-open dialog stays after a save, its form started again but for the
+/// F7 (plans/archive/MR-Upgrade-Framework.md): a keep-open dialog stays after a save, its form started again but for the
 /// keep-values fields, the first field focused, the message shown and the screen loaded again (not the answer's screen);
 /// a dynamic one asks for its body again; a dialog without it still closes.
 #[test]
@@ -664,7 +664,7 @@ const ENTRY_ROW_JSON: &str = r#"{
   ]
 }"#;
 
-/// The entry row (plans/MR-Upgrade-Framework.md, Fixes from the record passes): a form's submit answered with this
+/// The entry row (plans/archive/MR-Upgrade-Framework.md, Fixes from the record passes): a form's submit answered with this
 /// screen puts the cursor back in the form's focus-field when the screen comes; another form's submit on the same screen
 /// leaves the cursor where it was.
 #[test]

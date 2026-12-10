@@ -1,6 +1,21 @@
 # MR Upgrade: the framework track
 
-The framework needs of [Marble's upgrade](../runtime/components/addon/mr-marble/plan/MR-Upgrade.md#57-framework-needs)
+Status 2026-12-10: built. F1 to F5 and F7 (round 1, Dec 9), the fixes from Marble's record passes, round 2's loose
+ends (the box memory by its screen, the record walk across pages, the terminal's shell chips and agent keys, the
+cross-file key lint, home pins and recent records), the terminal fixes and the browser check's fixes of Marble's
+validation, and round 3 (Dec 10: the palette's Recent from the server, `m-form-list`'s grid roles and selection, a
+list's columns fitted to its width by priority, list text wrapping where it was cut). F6, F8 and F9 were in the
+framework before. **Archived 2026-12-10**: what was left (a list with no header row and the shown-all state across
+loads, a screen's own files' versions; the terminal's peek and palette walk) is in [Future-Plans](../Future-Plans.md#the-qvt-web-client).
+Known limits, kept as they are and documented in `docs/ui/TUI.md` and `docs/ui/Qvt-Client.md`: under Caps Lock the
+terminal cannot tell Caps Lock with a letter from Shift with it (a terminal sends both alike), so a bound capital wins and
+a small letter's screen key does not act; a button menu's item key acts only while the menu is open (Quasar draws no
+closed menu); an overlay menu over the agent's folded rows losing rows was never reproduced. The webroot client
+suite's feature time (72.6 s on release, Dec 10, of a 53 s budget; master before round 2's browser fixes measured 69.0 s)
+is the user's to settle. The Marble side, [MR-Upgrade](../../runtime/components/addon/mr-marble/plan/MR-Upgrade.md),
+stays open for its tier C ports.
+
+The framework needs of [Marble's upgrade](../../runtime/components/addon/mr-marble/plan/MR-Upgrade.md#57-framework-needs)
 (§5.7, F1 to F9), as they are built in mr-moqui. Each section is one batch: its design, the files, the tests, and what
 is left.
 
@@ -593,8 +608,8 @@ the rows of a screen whose path refused the request.
 **After review** (same batch): one helper, `render::send_refusal_if_errors`, for every refusal; the check runs before the
 static package's template is found and the saved find applied; a form's rows and a tree's nodes run the screen's actions
 first (`prepare::run_screen_actions`) and refuse before the form is made; the qvt client shows a refused package's errors
-in place (`qvt.packageFailure`) instead of a spinner. Docs: [Attack-Surface-Routes](../docs/security/Attack-Surface-Routes.md#transitions-every-screen-has),
-[Parity-Diffs](Parity-Diffs.md) (Screen actions transition). Tests added: an ancestor's guard, a pre-actions error, a tree's
+in place (`qvt.packageFailure`) instead of a spinner. Docs: [Attack-Surface-Routes](../../docs/security/Attack-Surface-Routes.md#transitions-every-screen-has),
+[Parity-Diffs](../Parity-Diffs.md) (Screen actions transition). Tests added: an ancestor's guard, a pre-actions error, a tree's
 nodes; tools `AlwaysActionsRefusals` (AutoFind's restricted entity, getGroupList without AgentAdmin); the static page test of
 a refused package.
 
@@ -826,7 +841,7 @@ the precompiled components; `HomeWidgets` 6 passed; `moqui test-client webroot -
 
 Batch `r3cols`, Dec 10, 2026: the browser client's lists choose their columns by width and wrap their text, the user's two
 asks after the round 2 browser check (Marble MR-Upgrade §5.3: "a narrower set covers windows under 1280 px"). Docs:
-[Qvt-Client, Lists by width](../docs/ui/Qvt-Client.md#lists-by-width), Practices-App-Dev Lists, XSD `form-list field@priority`.
+[Qvt-Client, Lists by width](../../docs/ui/Qvt-Client.md#lists-by-width), Practices-App-Dev Lists, XSD `form-list field@priority`.
 
 - **Columns by width, not named sets.** A form-list `field` takes `priority` (1 kept longest; a column of several fields the
   smallest of theirs). The client (`moqui.listColumns`, the directive `v-m-columns` that ScreenQvt.js writes on the grid and

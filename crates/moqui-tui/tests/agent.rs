@@ -902,7 +902,7 @@ const ORDER_JSON: &str = r#"{
   "c": [ { "t": "link", "id": "hold", "text": "Hold", "url": "/apps/app/Order/Hold", "shortcut": "h" } ]
 }"#;
 
-/// Round 2 (plans/MR-Upgrade-Framework.md): `help` lists the screen's own keys and, on a record opened from a list, `[ ]`
+/// Round 2 (plans/archive/MR-Upgrade-Framework.md): `help` lists the screen's own keys and, on a record opened from a list, `[ ]`
 /// with where it is; `elements` gives an element's key; `key ]` opens the next record of the list.
 #[test]
 fn help_and_elements_give_the_screens_keys_and_brackets_walk_the_list() {

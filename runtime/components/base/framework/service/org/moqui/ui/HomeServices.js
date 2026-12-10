@@ -1,4 +1,4 @@
-// An app home's pins and recent records (plans/MR-Upgrade-Framework.md, Round 2; docs/ui/Qvt-Client.md, Home pins and recent
+// An app home's pins and recent records (plans/archive/MR-Upgrade-Framework.md, Round 2; docs/ui/Qvt-Client.md, Home pins and recent
 // records): the user's saved finds with the count each gives, and the records they last opened. CC0 plus patent grant.
 
 // how long a user's pin counts are kept, and the cache they are kept in (Marble's queue rule: per user and active organization)

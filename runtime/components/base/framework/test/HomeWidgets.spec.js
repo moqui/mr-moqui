@@ -1,4 +1,4 @@
-// An app home's pins and recent records (plans/MR-Upgrade-Framework.md, Round 2; org.moqui.ui.HomeServices): a saved find's pin
+// An app home's pins and recent records (plans/archive/MR-Upgrade-Framework.md, Round 2; org.moqui.ui.HomeServices): a saved find's pin
 // has the count its list gives as the user, none when the list's always-actions refuse it, and the counts are kept a minute; a
 // recent record is kept once a minute without its credential-like parameters, the latest 50, and listed only while its screen
 // still shows it to the user (a user whose entity access comes from a screen grant, under an entity filter: not another

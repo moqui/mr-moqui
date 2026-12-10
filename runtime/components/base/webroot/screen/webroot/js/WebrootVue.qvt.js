@@ -357,7 +357,7 @@
     // A screen's density (the density attribute, in the menu data of the path) wins over the preference: on a handheld screen the
     // body has m-density-handheld and never m-density-compact; leaving it puts the preference back.
     // moqui.densityState.compact is the same, for a component that draws otherwise under compact (m-display and m-field: a field that only
-    // shows a value is label and value text, plans/MR-Upgrade-Framework.md F1).
+    // shows a value is label and value text, plans/archive/MR-Upgrade-Framework.md F1).
     moqui.densityState = root.Vue && root.Vue.reactive ? root.Vue.reactive({ compact: false }) : { compact: false };
     moqui.applyDensity = (value) => {
         moqui.densityPreference = value || "";
@@ -1754,7 +1754,7 @@
             methods: {
                 loadPackage() {
                     moqui.request(key + "/actions", { params: parameters }).then((result) => { this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {}; }, (err) => {
-                        // a refused package (the screen's guard: its errors, plans/MR-Upgrade-Framework.md, Always-actions errors) shows
+                        // a refused package (the screen's guard: its errors, plans/archive/MR-Upgrade-Framework.md, Always-actions errors) shows
                         // the errors in place, as the merged render writes them, not a spinner that never ends
                         this.failure = qvt.packageFailure(err);
                         moqui.handleLoadError(err);
@@ -2393,7 +2393,7 @@
         }
     });
 
-    // A dialog that stays open after a successful submit (keep-open on container-dialog and dynamic-dialog; plans/MR-Upgrade-Framework.md
+    // A dialog that stays open after a successful submit (keep-open on container-dialog and dynamic-dialog; plans/archive/MR-Upgrade-Framework.md
     // F7; docs/ui/Qvt-Client.md, Dialogs that stay open). A form in it (m-form, by the mKeepOpen it injects) that submits without errors
     // does not go where the answer says: the dialog's form starts again (its first values, with the fields named in keep-values as the
     // user left them), the first field has the focus, the answer's message shows, and the screen behind loads again so its list shows
@@ -10897,7 +10897,7 @@
     };
     moqui.keymap = keymap;
 
-    // Next and previous record over the list a record was opened from, on [ and ] (plans/MR-Upgrade-Framework.md F5; docs/ui/Qvt-Client.md,
+    // Next and previous record over the list a record was opened from, on [ and ] (plans/archive/MR-Upgrade-Framework.md F5; docs/ui/Qvt-Client.md,
     // Keys). A click on a link in a list row (a div table's .tbody .tr) keeps, for this tab (sessionStorage), the walk of that list: the
     // links at the same place (column and link) in every row of the page shown, the ones to the same screen as the link clicked, in the
     // list's order, with the list's count and page (the table's data-count, data-page-index and data-page-size) for "3 of 212". While the
@@ -11076,7 +11076,7 @@
         if (rootVm() && "recordWalk" in rootVm()) rootVm().recordWalk = null;
     });
 
-    // The row keys of a list (plans/MR-Upgrade-Framework.md F3; docs/ui/Qvt-Client.md, Keys), as the terminal has them. The rows of
+    // The row keys of a list (plans/archive/MR-Upgrade-Framework.md F3; docs/ui/Qvt-Client.md, Keys), as the terminal has them. The rows of
     // a form-list (a div table's .tbody .tr, but not a special, sub or total row, nor a tree's) are focusable with a roving tabindex,
     // which the screen macros and the list components write: the first row 0, the others -1, so Tab reaches a list once and lands on
     // its current row, and a click on a row focuses it. Roving tabindex rather than aria-activedescendant: the focus is on the row

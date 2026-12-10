@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="getGroupList">
         <actions>
             <!-- the System > Llm always-actions refused (no AgentAdmin): a transition's actions run after it (Java's rule), so
-                 this read stops here and answers that error (plans/MR-Upgrade-Framework.md, Always-actions errors) -->
+                 this read stops here and answers that error (plans/archive/MR-Upgrade-Framework.md, Always-actions errors) -->
             <if condition="ec.message.hasError()"><return/></if>
             <entity-find entity-name="moqui.security.UserGroup" list="groupList" limit="20">
                 <econditions combine="or">

@@ -514,7 +514,7 @@ body.desktop .q-table .tr:not(.q-tr--no-hover):hover .td:not(.q-td--no-hover):be
 .q-table--dark .tbody .td:before { background: rgba(255,255,255,0.07); }
 .q-table--dark .tbody .td:after { background: rgba(255,255,255,0.1); }
 .q-table--dark .tbody .tr.selected .td:after { background: var(--m-selection-bg, rgba(255,255,255,0.1)); }
-/* a list's current row (the row keys, moqui.listKeys; plans/MR-Upgrade-Framework.md F3): the focused row has the hover tint, and with the
+/* a list's current row (the row keys, moqui.listKeys; plans/archive/MR-Upgrade-Framework.md F3): the focused row has the hover tint, and with the
    keys a ring, as the tree's row */
 /* a transparent outline, which forced colors (Windows High Contrast) draws where the shadows are dropped */
 .q-table .tbody .tr[tabindex]:not(.m-tree-row):focus { outline: 2px solid transparent; outline-offset: -2px; }
@@ -1254,7 +1254,7 @@ body.m-density-compact .q-item { min-height:32px; padding:4px 12px; }
 body.m-density-compact .q-list--dense > .q-item, body.m-density-compact .q-item--dense { min-height:28px; padding:2px 12px; }
 body.m-density-compact .q-mb-md { margin-bottom:8px; }
 /* compact: a form-single field that only shows a value (the box m-field-ro; m-display, and m-field read-only) is label and value text
-   rather than a field box (plans/MR-Upgrade-Framework.md F1), and a run of them in a form or a field group flows into columns of at
+   rather than a field box (plans/archive/MR-Upgrade-Framework.md F1), and a run of them in a form or a field group flows into columns of at
    least 22rem, two or three on a desktop; a field with an input takes a whole row */
 body.m-density-compact .m-field-ro { margin:1px 8px; min-width:0; }
 body.m-density-compact :is(fieldset, .form-single-field-group):has(> .m-field-ro) { display:grid; grid-template-columns:repeat(auto-fill, minmax(22rem, 1fr));

@@ -1,8 +1,8 @@
-// The record pass fixes of MR Upgrade in a real page (plans/MR-Upgrade-Framework.md, Fixes from the record passes): the keys of
+// The record pass fixes of MR Upgrade in a real page (plans/archive/MR-Upgrade-Framework.md, Fixes from the record passes): the keys of
 // dialogs and of a status bar, _openDialog, a box's memory, focus-field and a keep-open dialog's fresh form.
 spec({ server: false, timeout: 60 })
 
-// MR Upgrade, fixes from the record passes (plans/MR-Upgrade-Framework.md): in a real page the keys of a dynamic-dialog, of a
+// MR Upgrade, fixes from the record passes (plans/archive/MR-Upgrade-Framework.md): in a real page the keys of a dynamic-dialog, of a
 // container-dialog in a section of a tab panel and of a status-bar's buttons open them as their clicks do; a capital key is the
 // character typed (Shift, or Caps Lock, or a key event of "B" alone), so Caps Lock's b is not the small b's; _openDialog in the
 // screen's query opens the dialog it names as it is made; a box with an id opens as the user left it on that screen.
@@ -148,7 +148,7 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
     },
 })
 
-// The entry row and a keep-open dialog (plans/MR-Upgrade-Framework.md): a form's focus-field naming a drop-down focuses its search
+// The entry row and a keep-open dialog (plans/archive/MR-Upgrade-Framework.md): a form's focus-field naming a drop-down focuses its search
 // input (its name is on a hidden input), without scrolling the page to a form below the first screen, and left untouched it shows
 // no Required; after a submit the screen answered with itself, the form drawn again takes the cursor and another form's
 // focus-field does not; a keep-open dialog's form starts again with no Required shown on its emptied fields.
@@ -225,7 +225,7 @@ feature("focus-field reaches a drop-down and comes back to the submitted form on
     },
 })
 
-// A form-list's add row and focus-field (plans/MR-Upgrade-Framework.md, Round 2): the add row's form (refocus-field) takes no focus as
+// A form-list's add row and focus-field (plans/archive/MR-Upgrade-Framework.md, Round 2): the add row's form (refocus-field) takes no focus as
 // the page is drawn and takes the cursor back after its own save; a text field a focus-field put the cursor in as the page was drawn
 // lets the screen's keys act while it is empty and untouched, and types them once the user has typed or clicked in it.
 feature("an add row comes back to its field after its save, and the screen's keys act in an untouched empty focus field", {

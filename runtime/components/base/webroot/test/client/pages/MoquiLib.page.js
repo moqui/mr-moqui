@@ -218,7 +218,7 @@ test("loadScript: a failed load rejects every waiter and a later call tries agai
     }
 });
 
-// MR Upgrade round 2 (plans/MR-Upgrade-Framework.md, Round 2 browser check): a browser kept a day-old WebrootVue.qvt.js after
+// MR Upgrade round 2 (plans/archive/MR-Upgrade-Framework.md, Round 2 browser check): a browser kept a day-old WebrootVue.qvt.js after
 // an upgrade, as the footer's scripts had no ?v=. A script or style sheet of this server loaded later gets the page's version,
 // the client's (WebrootVue.qvt.js's content version).
 test("a script or style sheet of this server loaded later gets the page's ?v=, and one with a query or of another site does not", async () => {

@@ -14,7 +14,7 @@
 
 //! An error the always-actions of a screen on the path leave (a record-scope guard's `<return error="true">`) refuses the
 //! request: the render, the implicit `actions` transition's package and form rows, and the other read endpoints answer
-//! the errors and none of the screen's data (plans/MR-Upgrade-Framework.md, Always-actions errors).
+//! the errors and none of the screen's data (plans/archive/MR-Upgrade-Framework.md, Always-actions errors).
 
 use std::collections::BTreeMap;
 

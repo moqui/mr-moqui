@@ -269,7 +269,7 @@ impl Session {
                 Some(done) if self.index.forms.get(&done.form).is_some_and(|form| !form.writes) => String::new(),
                 _ => "Saved".to_string(),
             });
-        // The dialog the form was in, and whether it stays open (`keep-open`, plans/MR-Upgrade-Framework.md F7) with the
+        // The dialog the form was in, and whether it stays open (`keep-open`, plans/archive/MR-Upgrade-Framework.md F7) with the
         // names of the fields that keep what the user typed (`keep-values`).
         let dialog = submitted
             .as_ref()
@@ -362,7 +362,7 @@ impl Session {
     }
 
     /// A form submitted whose answer is `path`: when that is this screen and the form has a `focus-field`, the cursor
-    /// goes back to that field when the screen arrives (the entry row, plans/MR-Upgrade-Framework.md); else nothing.
+    /// goes back to that field when the screen arrives (the entry row, plans/archive/MR-Upgrade-Framework.md); else nothing.
     fn focus_after_submit(&mut self, submitted: Option<&Submitted>, path: &str) {
         let terminal_path = super::shell::terminal_url(path);
         let here = path == self.path() || terminal_path == self.path();

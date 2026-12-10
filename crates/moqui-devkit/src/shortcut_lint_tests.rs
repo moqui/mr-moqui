@@ -77,7 +77,7 @@ fn a_status_bars_key_that_never_acts_is_reported() {
     assert!(found[3].contains("OrderLost has no key"), "{found:?}");
 }
 
-/// Round 2 (plans/MR-Upgrade-Framework.md): a screen's key that a screen above it on the same page has (its directory's
+/// Round 2 (plans/archive/MR-Upgrade-Framework.md): a screen's key that a screen above it on the same page has (its directory's
 /// screen, or one that names it in a subscreens-item) is reported on the screen below; a sibling's same key, a dialog's
 /// and a key no screen above has are not.
 #[test]

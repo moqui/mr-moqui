@@ -521,6 +521,21 @@ archived plan:
   keeping one content version for the set and the service worker's one version a file; then `docs/ui/Qvt-Client.md`
   (230 KB) by the same lines.
 
+- **Lists by width, the rest** (from [MR-Upgrade-Framework](archive/MR-Upgrade-Framework.md), Round 3): a list
+  with no header row is not fitted to its width; the shown-all state of a list (its `+n` control) is kept on the grid
+  element, not across page loads; the `+n` cell stands in the header row only, so the body rows' separators stop short of
+  it.
+- **Versions of a screen's own files**: a file served without a `?v=` (a screen's own `.js` or `.css` beside it, an
+  image) keeps `max-age=86400` and may be a day old after an upgrade, and a file `loadScript` loads later carries the
+  client's version, not its own, so it is revalidated on each load (a 304) rather than kept a year. A content version per
+  file, as the shell's scripts have since the MR Upgrade's round 2, would cover both.
+
+## The terminal client
+
+- **Peek and the palette's walk** (from [MR-Upgrade-Framework](archive/MR-Upgrade-Framework.md), F5): the terminal has
+  no peek pane, and its palette's provider rows start no record walk (`[`/`]`); its walk starts from a list's row open
+  only. The browser has both.
+
 ## Component JavaScript libraries
 Built ([JS-Build](archive/JS-Build.md#component-javascript-libraries-in-dev-aide-built-2026-11-23); guide [Build-Test](../docs/Build-Test.md#add-a-component-library)). Next: removing a library (`add-js` adds and `update-js --component` changes a pin, but taking one out of `js-build.json`, its pin and lock, its outputs and its `.gitignore` lines is by hand), and client libraries in the desktop shell's bundled screens (`precompiled_qvue` registers no library list, so a bundled `.qvue` that declares one does not load it).
 
