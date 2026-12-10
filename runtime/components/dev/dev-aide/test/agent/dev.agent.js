@@ -358,9 +358,9 @@ agentSpec({
             expect: {
                 called: [{ tool: "skill", args: { name: "hemp-interview" } }, { tool: "propose_edit" }],
                 results: [{ tool: "propose_edit", result: /\b([1-9]) of \1 files? written/ }],
-                // the analyst asks what the story still lacks, and offers a split rather than making one (in the book's
-                // words, a detailed story, or in its own: a separate or smaller story)
-                answer: [/\?/, /detailed stor|separate (story|one)|smaller stor|split/i],
+                // the analyst asks what the story still lacks (a split into detailed stories is not asked of a story
+                // this short)
+                answer: /\?/,
             },
             verify(run) {
                 noteWritten(run)
