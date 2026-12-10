@@ -639,6 +639,8 @@ fn static_files_are_served_with_validators_compression_and_no_way_out() {
     assert_eq!(status, 304);
     assert!(body.is_empty());
     assert_eq!(header(&headers304, "etag").as_deref(), Some(tag.as_str()));
+    // a v that is the file's content version (its SHA-256's first 16 hex digits, as a page's links carry) is kept a year;
+    // any other v is no-cache (revalidated by its ETag), as a URL is never kept with bytes it does not name
     let (status, _, versioned) = get("/js/moqui-html.js?v=abc", &[]);
     assert_eq!(status, 200);
     assert!(versioned.contains("moqui"), "{versioned}");
@@ -647,6 +649,16 @@ fn static_files_are_served_with_validators_compression_and_no_way_out() {
         header(&headers, "content-type").as_deref(),
         Some("text/javascript; charset=UTF-8")
     );
+    assert_eq!(header(&headers, "cache-control").as_deref(), Some("no-cache"));
+    assert!(header(&headers, "etag").is_some());
+    let own = {
+        use sha2::Digest as _;
+        sha2::Sha256::digest(versioned.as_bytes())[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let (_, headers, _) = get(&format!("/js/moqui-html.js?v={own}"), &[]);
     assert_eq!(
         header(&headers, "cache-control").as_deref(),
         Some("public, max-age=31536000, immutable")

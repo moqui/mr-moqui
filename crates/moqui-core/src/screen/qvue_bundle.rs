@@ -121,7 +121,7 @@ pub(crate) fn answer_file(
     factory: &ExecutionContextFactory,
     request: &WebRequest,
     location: &str,
-    versioned: bool,
+    version: super::static_files::AskedVersion,
 ) -> Result<(), Error> {
     let text = factory.resource().get(location)?.read_text()?;
     let bundles = factory.extension(|_| FileBundles(Mutex::new(crate::script::BoundedMap::new(MAX_FILE_BUNDLES))));
@@ -138,12 +138,20 @@ pub(crate) fn answer_file(
     let made = slot.made(factory, &text, false);
     let mut headers = Vec::new();
     web::apply_conf_headers(Some(factory), "screen-resource-text", &mut headers, false);
-    if versioned {
-        headers.retain(|(name, _)| !name.eq_ignore_ascii_case("Cache-Control"));
-        headers.push((
-            "Cache-Control".to_string(),
-            "public, max-age=31536000, immutable".to_string(),
-        ));
+    // the version asked of the source file: its own a year, another revalidated each time (static_files::AskedVersion)
+    match version {
+        super::static_files::AskedVersion::Own => {
+            headers.retain(|(name, _)| !name.eq_ignore_ascii_case("Cache-Control"));
+            headers.push((
+                "Cache-Control".to_string(),
+                "public, max-age=31536000, immutable".to_string(),
+            ));
+        }
+        super::static_files::AskedVersion::Other => {
+            headers.retain(|(name, _)| !name.eq_ignore_ascii_case("Cache-Control"));
+            headers.push(("Cache-Control".to_string(), "no-cache".to_string()));
+        }
+        super::static_files::AskedVersion::None => {}
     }
     respond(request, headers, made, location);
     Ok(())

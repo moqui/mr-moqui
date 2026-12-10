@@ -288,6 +288,27 @@
 
         // ---- scripts and styles ----
 
+        // The version a script or style sheet of this server loaded later (loadScript, loadStylesheet) carries as ?v=: the one
+        // the page's client has (WebrootVue.qvt.js, else the page's last script with one; Header.html.fancy and Footer.html.fancy
+        // give each file its content's, sri.assetVersion), read at the first load. A file loaded later ships with the client,
+        // so after an upgrade its URL is new and the browser does not run its day-old copy beside the new page; the server
+        // keeps a v that is not the file's own for a day only. Null until read; empty in a page without one.
+        assetVersion: null,
+        pageAssetVersion: () => {
+            const doc = root.document;
+            const scripts = doc ? Array.from(doc.querySelectorAll("script[src]")) : [];
+            const versionOf = (script) => { try { return new URL(script.src, root.location.href).searchParams.get("v") || ""; } catch (err) { return ""; } };
+            const client = scripts.find((script) => /\/js\/WebrootVue\.qvt\.js\?/.test(script.getAttribute("src") || ""));
+            const versioned = scripts.filter((script) => versionOf(script));
+            return client ? versionOf(client) : versioned.length ? versionOf(versioned[versioned.length - 1]) : "";
+        },
+        // A path of this server to a script or a style sheet with the page's version, when it has no query of its own.
+        versionedAsset: (src) => {
+            if (typeof src !== "string" || !/^\/(?!\/)[^?#]*\.(?:m?js|css)$/.test(src)) return src;
+            if (moqui.assetVersion === null) moqui.assetVersion = moqui.pageAssetVersion();
+            return moqui.assetVersion ? src + "?v=" + encodeURIComponent(moqui.assetVersion) : src;
+        },
+
         // Load a script once. The callback gets (error, script) as in the Java client, and a promise is returned too. A validate
         // function says whether the library has set its global yet; it is retried with a growing wait, and the promise rejects
         // when it never does. One load runs per src (moqui.scriptLoads): a call while it runs waits for it, and when it fails
@@ -305,7 +326,7 @@
                         return;
                     }
                     const script = doc.createElement("script");
-                    script.src = src;
+                    script.src = moqui.versionedAsset(src);
                     script.async = false;
                     script.dataset.mqState = "loading";
                     script.onload = () => { script.dataset.mqState = "loaded"; script.onerror = script.onload = null; resolve(script); };
@@ -346,7 +367,7 @@
             const loaded = Array.from(doc.querySelectorAll("link[href]")).some((item) => item.getAttribute("href").indexOf(href) !== -1);
             if (loaded) return;
             const link = doc.createElement("link");
-            link.href = href;
+            link.href = moqui.versionedAsset(href);
             link.rel = rel || "stylesheet";
             link.type = type || "text/css";
             doc.head.appendChild(link);

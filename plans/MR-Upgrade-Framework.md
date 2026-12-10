@@ -630,3 +630,118 @@ assign runs first, so `one` found nothing and the create failed as a duplicate; 
 connection specs, Mantle's GatewayConnections and SmsSends, BOSS's AdminRelays). An equality set on its own
 (`condition(field, value)`, a `field-map`) has always been kept beside the key, with or without the cache: a scope check
 is written so (JS-Core-API, EntityFind). Test `script::actions::tests::a_find_one_by_key_applies_the_equalities_set_on_their_own`.
+
+## Round 2 browser check
+
+Batch `r2bfw`, Dec 9, 2026: what the orchestrator's check of Marble's lead screens in `/qapps/marble` at 1440×900, as
+non-ADMIN demo users, found in the framework.
+
+- **A day-old client after an upgrade** (`Footer.html.fancy`, `MoquiLib.js`). The status bar's `shortcuts` reached Order
+  Detail's root div as a plain attribute and no `recentRecord` went out because the browser ran a WebrootVue.qvt.js of a
+  day before (its `m-status-bar` had no `shortcuts` prop, its shell no `noteRecentRecord`), while the style sheet was
+  current: the header's scripts and style sheets carry the server's `?v=` (`getResourceDistinctValue`, the start), the
+  footer's (the qvt client and its libraries) did not, and an unversioned file is `max-age=86400`, which a browser serves
+  from its cache without asking. The footer's paths of this server now carry it too (and so the long `immutable` cache of
+  a versioned file), and `moqui.loadScript` and `loadStylesheet` give a later load (WebrootCode.js, WebrootMap.js) the
+  page's version (`moqui.assetVersion`, read from MoquiLib.js's own script element; `versionedAsset`). The macros, the
+  prop and the client's recent-record post were right; tests now hold each (below).
+- **Compact fields** (`WebrootVue.qvt.css`). Compact set the control to 32 px and the labeled native's padding to 12 px
+  over Quasar's dense sizes, so a drop-down (auto-height: the label's room is the control-container's padding, and the
+  native has a 24–40 px minimum) drew its chosen option under the box, and a text's or a date's value ran into the
+  floated label. A labeled field is now 34 px: the label at 2 px, scaled to 0.8 (no translate), the value on an 18 px
+  line under it at 14 px, the same for a select's container and a text area's; an unlabeled one (a list row editor) 32 px
+  with its value centered. A single select keeps its chosen option and its search input on one line (the option cut
+  with Quasar's ellipsis), which in Order Detail's line row had pushed the input to a second line (52 px). A field that
+  grows (chips, a text area) keeps its minimum. A labeled field is at least 6rem wide, so "Quantity" over a
+  five-character input is whole.
+- **One-line list rows under compact** (`WebrootVue.qvt.css`, `moqui.clippedCell`). A form-list cell of text is a grid of
+  `minmax(0, max-content)` columns side by side (the widget, and the `&nbsp;` a conditional field writes beside a link,
+  which as a grid row had made Find Order's customer cells two lines), so it has no min-content width: its text stays on
+  one line, the columns share the width and a long text is clipped with an ellipsis; the pointer over a clipped one sets
+  its title to the whole text (and takes it off when it is no longer clipped). A number (right aligned, or a number
+  field's display) is never cut (the invoice line's Total showed "5,600…."), nor a cell of buttons or inputs, each on one
+  line; a field styled `m-wrap` (new, or the existing `m-wrap-anywhere`) or a `pre` wraps as it did.
+- **A focus-field far down** (`m-form`, `m-form-link`). The field a form's `focus-field` puts the cursor in as a screen
+  is drawn is focused with `preventScroll`, so Order Detail's entry row no longer takes the page down to the lines; the
+  screen's keys already act from the placed field. In a dialog or a dynamic container, or after the form's own submit,
+  it is scrolled to as before. (Quasar's select needs nothing more: its search input is the element focused.)
+- **Another form's focus-field after a submit** (`formFocus.navigate`, `formFocus.quiet`; from the Marble worker). On
+  Shipment Detail a post answered with the same screen let every form with a `focus-field` take the cursor, the last
+  drawn (Pack Item's required Product) winning. `setUrl` took only the exact address for "the screen again"; a
+  transition's `url="."` answers with the screen's own parameters, which need not be the address's (the posted fields
+  that are screen parameters), so it counted as another screen and cleared the submitted form. The same path while a
+  submit waits is now the screen again: only the submitted form focuses. And a field a form focused itself, left
+  without input, has its validation reset after Quasar's blur check, so a required field the user never typed in does
+  not say Required when the cursor leaves it (its rules still run on submit).
+- **Empty home widgets** (`home_widgets.rs`). A `saved-find-pins` or `recent-records` with a title says "None yet" beside
+  it while its list is empty, rather than a heading over nothing; the title and links of either are a wrapping line with
+  gaps (`.m-home-pins`, `.m-home-recent`), as the links ran together.
+
+**Tests.** Page specs (`moqui test-client webroot --offline`): `WebrootVue.qvt.fields` "compact fields keep their value
+inside the box under the label, and a list row is one line" (fails on the old CSS: the description's label over its
+value, the select's option under the box; and without the select's nowrap, a row editor's drop-down two lines high);
+`WebrootVue.qvt.entry` "opening a record screen with a context posts its record once to recentRecord" (the shell's own
+watcher and method in a Vue app), and the focus-field feature with its entry row below the first screen (the page stays
+at its top; fails with a plain `focus()`) and a required field that lost the cursor without a Required (fails without
+`quiet`); `WebrootVue.qvt` the shell's `setUrl` to the same path at other parameters after a submit (only that form
+focuses; another screen lets all); `MoquiLib` "a script or style sheet of this server loaded later gets the page's ?v=".
+The status bar's keys in a page were already held by the entry spec's first feature. `moqui-core`:
+`screen::tests::forms::the_footer_scripts_and_style_sheets_carry_the_server_version`, the static status-bar test now
+asserts `shortcuts`, the `home_widgets` unit test the "None yet" line; framework spec `HomeWidgets` an empty widget's line
+in the terminal's render (a pins widget of nothing added to `HomeDash.xml`).
+
+**Run.** `cargo lint`, `cargo lint-min` clean; `cargo test -p moqui-core --lib screen::` 592 passed, no golden changed;
+`moqui test-client webroot --offline` 701 passed (webroot 71.5 s of feature time on the debug build on a loaded machine,
+over its 53 s budget but under the 1.5× failure line; the features added here take about 1.2 s); framework spec
+`HomeWidgets` 5 passed. Checked on a worktree runtime with Mantle's demo data (debug build, as `marble.full`, 1440×900,
+compact): Edit Invoice's 15 fields and Order Detail's 12 (Shipping Address, Shipment Method, the line row and the add
+row) each with its value inside its box and under a whole label; Find Order and Find Asset rows 25 px, one line, long
+names cut with a title on hover, totals whole; Order Detail opens at its top with the cursor in the line row's Product,
+its status bar's Approve carrying `a` (pressing it asks the confirmation), and posts its record to `recentRecord`, which
+the home's Recent then lists; the home's My finds says None yet.
+
+**Left.**
+
+- A file served without a version (a screen's own `.js` or `.css` beside it, an image) is still `max-age=86400` and may
+  be a day old after an upgrade; the `?v=` covers the shell's scripts and style sheets and what `loadScript` loads.
+- A file `loadScript` loads later carries the client's version, not its own, so it is revalidated on each load (a 304)
+  rather than kept a year.
+
+**After review** (same batch).
+
+- **Content versions** (`static_files::content_version`, `sri.assetVersion`). A page's `?v=` was the server's start: every
+  restart invalidated every file, nodes of a cluster disagreed, and a file edited while the server ran kept its URL. A
+  link's `?v=` is now its file's content version, the first 16 hex digits of its SHA-256, kept per location while its size
+  and time hold (`DIGESTS`, which `asked_version` reads too, so a 900 KB client is not hashed on each request). Only a `v`
+  that names the file's content (that version or the whole digest) is kept a year `immutable`; any other has the day's
+  cache. Header.html.fancy and Footer.html.fancy use `sri.assetVersion(path)`; a file missing has no `?v=`. A later
+  `loadScript` takes the client's version (`moqui.pageAssetVersion`), so its URL changes with each release; the server
+  gives it the day's cache.
+- **The service worker** (`sw.js`, cache `moqui-shell-v3`) keeps a `?v=` file only when the answer is `immutable` (its `v`
+  names its content), and a new version of a file drops its copies under other `v`s (`otherVersions`).
+- **"The screen again" is the server's word.** A `url="."` answer says `screenAgain: true` (`send_json_redirect`); the
+  form's submit records it and only the first navigation after it is the screen again (`formFocus.navigate`). A copy
+  landing on another record at the same path, or a record walk within the 15 s, is another screen.
+- **Quiet blur without hiding a submit's errors.** This Quasar validates a field on every blur (the focused watcher), as a
+  debounced timeout set after its own focus-out timeout; `formFocus.quiet` resets the field in a timeout set within a
+  timeout from the blur, which falls between the two, so the validation is cancelled before it shows. A submit (the
+  form's submit event: Enter, a tap on Submit) or an error already shown ends it.
+- **One-line cells** apply only to a cell of one widget (`:has(> :only-child)`): stacked blocks stay stacked. On a touch
+  screen a tap on a clipped text that is not a link opens it whole (`moqui.clippedTap`, `m-clip-open`). The mouseover
+  listener returns at once outside compact and a list's body. `min-width:6rem` leaves a list header's filters alone.
+  `m-wrap` is in Practices-App-Dev, Lists.
+- The recent-record check moved into the `m-screen-context` page test (no page of its own).
+
+Tests: `screen::tests::tui` `only_a_dot_url_answer_is_the_screen_again` and `screenAgain` on the dot answer;
+`screen::tests::files` the day's cache for a `v` that names no content and the year for the content version;
+`screen::tests::forms::the_footer_scripts_and_style_sheets_carry_their_content_version` (a file changed in place gets a
+new link); `gate3` `static_files_are_served_...` (run alone); page specs: the entry spec's submit-then-blur keeps
+Required, `WebrootVue.qvt` setUrl after a `screenAgain` submit and after another answer at the same path,
+`WebrootServiceWorker` `keepableFor` and `otherVersions`, `MoquiLib` `pageAssetVersion`, the fields spec's stacked cell
+and touch tap. Typegen golden rewritten (`sri.assetVersion`).
+
+**Second review.** A `v` that names no content of the file had the conf's day: in a rolling deploy a new page's
+`?v=<new>` answered by an old node kept the old bytes a day. `static_files::asked_version` now says `None`, `Own` or
+`Other`, and an `Other` (also a file `loadScript` loads with the client's version, and a `.qvue` source) is answered
+`no-cache` with its `ETag`, so the browser asks again each time and gets a 304 while the bytes are the same. Tests:
+`screen::tests::files` (a mismatched `v`, also on a `.min.` file, is `no-cache` with an `ETag`), gate3's static test.

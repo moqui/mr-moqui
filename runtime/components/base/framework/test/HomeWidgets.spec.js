@@ -3,7 +3,7 @@
 // recent record is kept once a minute without its credential-like parameters, the latest 50, and listed only while its screen
 // still shows it to the user (a user whose entity access comes from a screen grant, under an entity filter: not another
 // organization's record, nor one deleted, nor one behind a denied screen, whose refusal keeps no failure row) and only for them;
-// the home's widgets draw as links in the terminal's render.
+// the home's widgets draw as links in the terminal's render, an empty one as None yet under its title.
 // Run: ./moq test framework --spec HomeWidgets
 const ROOT = "component://framework/test/screen/HomeRoot.xml"
 const ITEMS = "component://framework/test/screen/HomeItems.xml.form_list$ItemList"
@@ -213,7 +213,7 @@ feature("a user keeps the latest 50 records", {
     }
 })
 
-feature("the home's widgets draw as the user's pins and recent records in the terminal's render", {
+feature("the home's widgets draw as the user's pins and recent records in the terminal's render, and an empty one says None yet", {
     when() {
         asAdmin(() => ec.entity.find(RECENT).condition("userId", ec.user.userId).deleteAll())
         call("note#RecentRecord", {recordEntity: "spec.home.FilteredRecord", recordId: "HW1", recordTitle: "Apple one", screenPath: "homeSpec/Item/Detail",
@@ -231,5 +231,8 @@ feature("the home's widgets draw as the user's pins and recent records in the te
         out.output.includes('"text":"Apples 3"')
         out.output.includes('"text":"Apple one"')
         out.output.includes("formListFindId=HW_APPLES")
+        // an empty widget says so under its title; the others, with their links, do not
+        out.output.includes('"text":"Nothing pinned"')
+        out.output.split('"text":"None yet"').length === 2
     }
 })

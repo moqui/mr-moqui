@@ -439,6 +439,35 @@ fn join_query(mut base: String, query: &str) -> String {
 /// # Errors
 ///
 /// Returns an error when an expression in the path does not expand.
+/// `sri.assetVersion(path)`: the `?v=` of a static file of this site at `path` (`/js/WebrootVue.qvt.js`, from the render's
+/// root screen), its [`content_version`](super::static_files::content_version), or empty for a path that is not one (another
+/// site's, one with a query, a screen, nothing there), so a page's links change with the files' content.
+///
+/// # Errors
+///
+/// Returns an error when the file cannot be read.
+pub fn asset_version(state: &RenderState, path: &str) -> Result<String, Error> {
+    if !path.starts_with('/') || path.starts_with("//") || path.contains(['?', '#']) {
+        return Ok(String::new());
+    }
+    let Some(root) = state.url_info.path_defs.first().map(|def| def.location.as_str()) else {
+        return Ok(String::new());
+    };
+    let names: Vec<String> = path
+        .split('/')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    let file = match ScreenUrlInfo::resolve(&state.factory, root, &names, 0) {
+        Ok(info) => info.file_resource.clone(),
+        Err(_) => None,
+    };
+    match file {
+        Some(location) => Ok(super::static_files::content_version(&state.factory, &location)?.unwrap_or_default()),
+        None => Ok(String::new()),
+    }
+}
+
 pub fn build_url(state: &RenderState, subscreen_path: &str) -> Result<UrlInstance, Error> {
     build_url_inline(state, subscreen_path).map(|(url, _)| url)
 }

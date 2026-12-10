@@ -135,7 +135,7 @@ const SRI_JS: &str = r#"(function (global, hidden) {
         "getShellSearch", "staticUrl", "staticDisableKey", "staticCheck", "staticNote", "xlsxSheet", "xlsxHeader",
         "xlsxCell", "xlsxCellCount", "xlsxEndRow",
         "buildUrl", "buildUrlFromTarget", "getScreenUrlInstance", "getCurrentScreenUrl", "makeUrlByType",
-        "isAnchorLink"]) {
+        "isAnchorLink", "assetVersion"]) {
         sri[name] = wrapped[name] || hidden[name];
     }
     defineProperty(sri, "activeInCurrentMenu", { get: hidden.activeInCurrentMenu, enumerable: true });
