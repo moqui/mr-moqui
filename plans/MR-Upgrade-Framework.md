@@ -704,5 +704,38 @@ the home's Recent then lists; the home's My finds says None yet.
 
 - A file served without a version (a screen's own `.js` or `.css` beside it, an image) is still `max-age=86400` and may
   be a day old after an upgrade; the `?v=` covers the shell's scripts and style sheets and what `loadScript` loads.
-- A versioned file is now cached `immutable` for the server's run, so in development an edit of WebrootVue.qvt.js (as of
-  WebrootVue.qvt.css before) shows after a restart or a reload that skips the cache.
+- A file `loadScript` loads later carries the client's version, not its own, so it has the day's cache and an edit of it
+  alone (in development) shows after a reload that skips the cache.
+
+**After review** (same batch).
+
+- **Content versions** (`static_files::content_version`, `sri.assetVersion`). A page's `?v=` was the server's start: every
+  restart invalidated every file, nodes of a cluster disagreed, and a file edited while the server ran kept its URL. A
+  link's `?v=` is now its file's content version, the first 16 hex digits of its SHA-256, kept per location while its size
+  and time hold (`DIGESTS`, which `version_holds` reads too, so a 900 KB client is not hashed on each request). Only a `v`
+  that names the file's content (that version or the whole digest) is kept a year `immutable`; any other has the day's
+  cache. Header.html.fancy and Footer.html.fancy use `sri.assetVersion(path)`; a file missing has no `?v=`. A later
+  `loadScript` takes the client's version (`moqui.pageAssetVersion`), so its URL changes with each release; the server
+  gives it the day's cache.
+- **The service worker** (`sw.js`, cache `moqui-shell-v3`) keeps a `?v=` file only when the answer is `immutable` (its `v`
+  names its content), and a new version of a file drops its copies under other `v`s (`otherVersions`).
+- **"The screen again" is the server's word.** A `url="."` answer says `screenAgain: true` (`send_json_redirect`); the
+  form's submit records it and only the first navigation after it is the screen again (`formFocus.navigate`). A copy
+  landing on another record at the same path, or a record walk within the 15 s, is another screen.
+- **Quiet blur without hiding a submit's errors.** This Quasar validates a field on every blur (the focused watcher), as a
+  debounced timeout set after its own focus-out timeout; `formFocus.quiet` resets the field in a timeout set within a
+  timeout from the blur, which falls between the two, so the validation is cancelled before it shows. A submit (the
+  form's submit event: Enter, a tap on Submit) or an error already shown ends it.
+- **One-line cells** apply only to a cell of one widget (`:has(> :only-child)`): stacked blocks stay stacked. On a touch
+  screen a tap on a clipped text that is not a link opens it whole (`moqui.clippedTap`, `m-clip-open`). The mouseover
+  listener returns at once outside compact and a list's body. `min-width:6rem` leaves a list header's filters alone.
+  `m-wrap` is in Practices-App-Dev, Lists.
+- The recent-record check moved into the `m-screen-context` page test (no page of its own).
+
+Tests: `screen::tests::tui` `only_a_dot_url_answer_is_the_screen_again` and `screenAgain` on the dot answer;
+`screen::tests::files` the day's cache for a `v` that names no content and the year for the content version;
+`screen::tests::forms::the_footer_scripts_and_style_sheets_carry_their_content_version` (a file changed in place gets a
+new link); `gate3` `static_files_are_served_...` (run alone); page specs: the entry spec's submit-then-blur keeps
+Required, `WebrootVue.qvt` setUrl after a `screenAgain` submit and after another answer at the same path,
+`WebrootServiceWorker` `keepableFor` and `otherVersions`, `MoquiLib` `pageAssetVersion`, the fields spec's stacked cell
+and touch tap. Typegen golden rewritten (`sri.assetVersion`).
