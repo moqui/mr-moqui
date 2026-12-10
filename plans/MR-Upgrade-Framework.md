@@ -803,11 +803,11 @@ showed every column (the list scrolling) and fitted them again; status words, to
 Find Order keeps its statuses and totals on one line. Fixed while checking: the selection column's width was not counted (Find
 Task overflowed by 12 px), the control's title read the sort icons' names, and a density change now measures the lists again.
 
-**For Marble** (no component change here): the default leaves out a find's name or party column with the other text where
-Marble would keep it: Find Asset's Product, Find Shipment's Customer / Supplier, Find Task's Name. Give those fields
-`priority="2"`.
+**For Marble**: with the defaults after review (below) Find Asset's Product, Find Shipment's Customer / Supplier and Find
+Task's Name stay at every width checked; no explicit priority is needed for them.
 
-**Left.** `m-form-list` (a `.qvue`'s client list) is not fitted. A list without a header row is not fitted. The `+n` cell
+**Left.** `m-form-list` (a `.qvue`'s client list) is not fitted: its grid line is the one r3fin gives its roles, so it is a
+small follow-up after both merge. A list without a header row is not fitted. The `+n` cell
 stands in the header row only, so the body rows' separators stop short of it. The column a list leaves out is chosen again
 on each page load (`_mColsAll`, the shown-all state, is kept on the grid element, not across loads).
 
@@ -817,3 +817,40 @@ read: `v-m-columns` on each merged grid, `[0,0,0,0,0,0,5]` for the cells fixture
 page's app stub got `directive` (75 s of feature time on the debug build on a loaded machine, as round 2's 71.5 s, over the
 53 s budget, under the 1.5× line; the rewritten fields feature takes 0.8 s). Prettier is not installed in this checkout and
 was not run.
+
+**After review** (same batch).
+
+- **Defaults:** a column whose data rows hold a link (`a[href]`, `m-link-text`) is 2, and the first column of wrapping text
+  after the first (a name) is 2; the width tiers 3 to 5 are for the rest (`listColumns.priorities`). A declared priority wins on
+  the first column too. What a column holds is read from data rows, not add rows or the total row.
+- **Filters:** a column one of whose fields has a find parameter (the value, `_from`, `_thru`, `_period`, `_pdate`, in the
+  page's address or the list's `data-list-query`) is never left out; the directive's value is now `{fields, priorities}` and
+  the static list takes `column-names` for its template's columns. With that rule a hidden column never filters, so the `+n`
+  control needs no filter flag.
+- **Dialogs:** widths are layout widths (`offsetWidth`), which a dialog's opening scale does not change.
+- **Content-sized boxes:** the room is read with the grid as wide as it could be (`m-cols-probe`), its container's inner width
+  (a dialog card's max-width), capped by the box that keeps its width: the container, or the box above the highest one that
+  follows its content (inline, table cell, float, `col-auto`). Both are observed.
+- **Scroll:** the probe and a measure put back the scroll places around the lists (the page's, a shown-all list's sideways).
+- **Cost and the control:** a fit that leaves the room, the rows and what is left out unchanged writes nothing; the measure's
+  text signature leaves the control out; the control is kept the head's last cell; when it goes with the focus, the focus goes to
+  the head row. `m-status` matches `StatusItem` by its short name too.
+- **Compact rows:** a row's dense buttons are 20 px on the text's line (Quasar's 2 px margins off), so a row with a checkbox and
+  a button is 24 px.
+- **Lint:** `moqui lint --screens` lists a `priority` on a field outside a form-list, or one that is not a positive integer, with
+  the attributes the XSD does not define (`screen_lint::scan_list_priorities`).
+
+Tests: the static page's pure test of `priorities`, `needOf`, `plan` and `filters`, and `columnsInfo` over the user's columns;
+the fields feature's list has a selection column, a filter that keeps the date, a one-line row that stays 24 px at three widths,
+the shown-all scroll kept across a measure, and a list in a `col-auto` that gets its columns back as its row widens and measures
+the same under `scale(0.01)`; `moqui-devkit` `screen_lint::tests::a_field_priority_is_a_form_list_fields_positive_integer`;
+`moqui-core` the status board test asserts `m-status`, and the cells fixture's date display (`m-date` in the static golden).
+Checked live again at 1440, 1280 and 1024: Find Asset leaves out Lot, then Owner Party and Lot, then Location, Received Date,
+Owner Party, Lot and Asset Type, Product kept; Find Shipment leaves out Est. Ship, Est. Arrival and Ship Method at 1280 (Dir and
+Picklist too at 1024), Customer / Supplier kept; Find Task leaves out Purpose, Resolution and Last Updated at 1280 (Due Date, Est,
+Rem and Actual too at 1024), Name kept; no list overflowed.
+
+Run after review: `cargo lint`, `cargo lint-min` clean; `cargo test -p moqui-core --lib screen::` 593 passed (goldens rewritten
+and read: the directive's `{fields, priorities}`, the static `:column-names`, the cells fixture's `dueOn` with `m-date`);
+`cargo test -p moqui-devkit --lib screen_lint` 26 passed; `moqui test-client webroot --offline` 702 passed, 74.1 s of feature
+time (the lints building beside it).
