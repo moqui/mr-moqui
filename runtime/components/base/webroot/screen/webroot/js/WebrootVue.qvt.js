@@ -3287,11 +3287,13 @@
                         '<slot name="nav"></slot>' +
                     '</div>' +
                     // a grid as the macros' lists (round 3): the .qvue's own cells take their roles after each draw (listKeys.cellRoles)
-                    '<div role="grid" class="table q-table" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize">' +
+                    // the header find form before the grid: no row of a rowgroup
+                    '<m-form-link v-if="!skipHeader && headerForm && !headerDialog" :name="idVal+\'_header\'" :id="idVal+\'_header\'" :action="$root.currentLinkPath" :fields-initial="searchObj" v-slot:default="formProps">' +
+                        '<slot name="headerForm" :search="formProps.fields"></slot>' +
+                    '</m-form-link>' +
+                    // with selection the checked rows are aria-selected and the keys' row aria-current (listKeys.mark)
+                    '<div role="grid" class="table q-table" :aria-multiselectable="selection ? \'true\' : null" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize">' +
                         '<div v-if="!skipHeader" role="rowgroup" class="thead">' +
-                            '<m-form-link v-if="headerForm && !headerDialog" :name="idVal+\'_header\'" :id="idVal+\'_header\'" :action="$root.currentLinkPath" :fields-initial="searchObj" v-slot:default="formProps">' +
-                                '<slot name="headerForm" :search="formProps.fields"></slot>' +
-                            '</m-form-link>' +
                             '<div role="row" class="tr">' +
                                 '<div v-if="selection" role="columnheader" class="th m-sel"><q-checkbox dense size="sm" :model-value="allSelected" @update:model-value="selectAll"></q-checkbox></div>' +
                                 '<slot name="header" :search="searchObj" :sort-by="sortBy" :order-by="orderBy"></slot>' +
@@ -3299,7 +3301,8 @@
                         '</div>' +
                         '<div role="rowgroup" class="tbody">' +
                             '<template v-for="(fields, rowIndex) in rowList" :key="rowIndex">' +
-                                '<div role="row" class="tr" :class="{selected:selected[rowIndex]}" :tabindex="rowIndex === 0 ? 0 : -1" :aria-selected="rowIndex === 0 ? \'true\' : \'false\'">' +
+                                '<div role="row" class="tr" :class="{selected:selected[rowIndex]}" :tabindex="rowIndex === 0 ? 0 : -1"' +
+                                        ' :aria-selected="(selection ? !!selected[rowIndex] : rowIndex === 0) ? \'true\' : \'false\'" :aria-current="selection && rowIndex === 0 ? \'true\' : null">' +
                                     '<div v-if="selection" role="gridcell" class="td m-sel"><q-checkbox dense size="sm" :model-value="!!selected[rowIndex]" @update:model-value="selected[rowIndex] = $event"></q-checkbox></div>' +
                                     '<slot name="row" :fields="fields" :row-index="rowIndex" :selected="!!selected[rowIndex]"></slot>' +
                                 '</div>' +
@@ -10745,18 +10748,22 @@
             return table ? recordWalk.rowsOf(table).filter((other) => other.hasAttribute("tabindex") && !other.matches(listKeys.SKIP)) : [];
         },
         // The row the list's Tab goes to: tabindex 0 on it, -1 on the list's other rows, and in a grid (role="grid", the macros')
-        // aria-selected true on it alone, the row the keys act on; and its keys described to a screen reader (aria-describedby,
-        // the hidden hint).
+        // aria-selected true on it alone, the row the keys act on; in a grid whose rows are selected by their check boxes
+        // (aria-multiselectable, an m-form-list with selection) aria-selected is the check and the keys' row is aria-current.
+        // Its keys are described to a screen reader (aria-describedby, the hidden hint).
         mark(rows, current) {
             rows.forEach((other) => {
                 other.setAttribute("tabindex", other === current ? "0" : "-1");
                 const grid = other.closest && other.closest('[role="grid"]');
-                if (grid) other.setAttribute("aria-selected", other === current ? "true" : "false");
+                if (!grid) return;
+                if (grid.getAttribute("aria-multiselectable") !== "true") other.setAttribute("aria-selected", other === current ? "true" : "false");
+                else if (other === current) other.setAttribute("aria-current", "true");
+                else other.removeAttribute("aria-current");
             });
         },
         // The cells of a grid's rows under el that have no role of their own (an m-form-list's, which are a .qvue's slots): a
-        // th, or any cell of the head's row, a columnheader, else a gridcell. Only an element child of a row: a slot's text or
-        // its header find form (outside the head's row) stays as it is.
+        // th, or any cell of the head's row, a columnheader, else a gridcell. Only an element child of a row: a slot's text
+        // stays as it is.
         cellRoles(el) {
             if (!el || !el.querySelectorAll) return;
             Array.from(el.querySelectorAll('[role="grid"] [role="row"]')).forEach((row) => Array.from(row.children).forEach((cell) => {
@@ -10866,6 +10873,8 @@
             const box = listKeys.own(row, ".q-checkbox").find((el) => listKeys.shown(el) && el.getAttribute("aria-disabled") !== "true");
             if (!box) return false;
             box.click();
+            // the click focuses the check box, where the Space's keyup would toggle it back (Quasar's own key): the row keeps the focus
+            if (row.focus) row.focus({ preventScroll: true });
             return true;
         },
         // f: the first find field in the list's head, else the button of its Find Options dialog (the m-container-dialog <list>_hdialog)

@@ -24,9 +24,13 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
             <m-container-dialog v-if="asked" id="ReviewDialog" button-text="Review"><div id="review-body">review</div></m-container-dialog>
             <m-container-box v-if="boxes" id="MoreBox" title="More" :initial-open="false"><div id="more-body">more</div></m-container-box>
             <m-container-box v-if="boxes" id="KeyBox" memory-key="s1abc" title="Key" :initial-open="false"><div id="key-body">key</div></m-container-box>
-            <m-form-list name="Lines" :rows="[{a:'one'},{a:'two'}]" skip-form selection>
+            <m-form-list name="Lines" :rows="[{a:'one'},{a:'two'}]" skip-form selection header-form>
+              <template v-slot:[hf]><input name="a"></template>
               <template v-slot:header><div class="th">A</div><div>B</div></template>
               <template v-slot:row="{fields}"><div class="td">{{fields.a}}</div><div>x</div></template>
+            </m-form-list>
+            <m-form-list name="Plain" :rows="[{a:'one'},{a:'two'}]" skip-form>
+              <template v-slot:row="{fields}"><div class="td">{{fields.a}}</div></template>
             </m-form-list>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
@@ -34,10 +38,10 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
             window.posted=[];
             window.fetch=async(url,init)=>{ if(String(url)==='/status'){posted.push(Object.fromEntries(init.body.entries()));return new Response('{}',{status:200});} return new Response('',{status:404}); };
             localStorage.removeItem('moqui.boxOpen');
-            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,tab:'one',asked:false,boxes:true,currentPath:'/qapps/app/Supplier',
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,tab:'one',asked:false,boxes:true,hf:'headerForm',currentPath:'/qapps/app/Supplier',
                 currentParameters:{}};},methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
-            ['m-form','m-dialog','m-container-dialog','m-dynamic-dialog','m-status-bar','m-container-box','m-form-list','m-form-paginate','m-form-go-page'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            ['m-form','m-dialog','m-container-dialog','m-dynamic-dialog','m-status-bar','m-container-box','m-form-list','m-form-link','m-form-paginate','m-form-go-page'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             moqui.keymap.screenDoc=document;
             document.addEventListener('keydown',(e)=>moqui.keymap.handle(e));
             window.vm=moqui.webrootVue=app.mount('#app');
@@ -113,22 +117,34 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
         page.evaluate(() => { document.querySelector('#KeyBox .m-box-toggle').click(); return true })
         assert.equal(page.evaluate(() => moqui.boxMemory.get('s1abc', 'KeyBox')), false)
         assert.equal(page.evaluate(() => moqui.boxMemory.get('/qapps/app/Supplier', 'KeyBox')), null)
-        // a .qvue's list (m-form-list) is a grid as the macros' are: its own parts and the slots' cells by their roles, the row
-        // the keys act on aria-selected as the focus moves
-        const grid = () => page.evaluate(() => {
-            const table = document.getElementById('Lines_table');
+        // a .qvue's list (m-form-list) is a grid as the macros' are: its own parts and the slots' cells by their roles, its header
+        // find form before the grid; with selection the checked rows are aria-selected and the keys' row aria-current, else the
+        // keys' row is aria-selected, as the focus moves
+        const grid = (id) => page.evaluate((id) => {
+            const table = document.getElementById(id + '_table');
             const roles = (list) => list.map((el) => el.getAttribute('role')).join(',');
             const rows = Array.from(table.querySelectorAll('.tbody > [role="row"]'));
-            return { grid: table.getAttribute('role'), groups: roles(Array.from(table.children)),
-                head: roles(Array.from(table.querySelectorAll('.thead > [role="row"] > *'))),
-                cells: rows.map((row) => roles(Array.from(row.children))), selected: rows.map((row) => row.getAttribute('aria-selected')).join(',') };
-        })
-        assert.deepEqual(grid(), { grid: 'grid', groups: 'rowgroup,rowgroup', head: 'columnheader,columnheader,columnheader',
-            cells: ['gridcell,gridcell,gridcell', 'gridcell,gridcell,gridcell'], selected: 'true,false' })
+            const attr = (name) => rows.map((row) => row.getAttribute(name)).join(',');
+            return { grid: table.getAttribute('role'), multi: table.getAttribute('aria-multiselectable'), groups: roles(Array.from(table.children)),
+                head: roles(Array.from(table.querySelectorAll('.thead > [role="row"] > *'))), form: !!table.querySelector('form'),
+                cells: rows.map((row) => roles(Array.from(row.children))), selected: attr('aria-selected'), current: attr('aria-current') };
+        }, id)
+        assert.deepEqual(grid('Lines'), { grid: 'grid', multi: 'true', groups: 'rowgroup,rowgroup', head: 'columnheader,columnheader,columnheader',
+            form: false, cells: ['gridcell,gridcell,gridcell', 'gridcell,gridcell,gridcell'], selected: 'false,false', current: 'true,' })
+        assert.equal(page.evaluate(() => !!document.querySelector('form input[name="a"]')), true)
         page.evaluate(() => { document.querySelector('#Lines_table .tbody .tr').focus(); return true })
         page.keyboard.press("ArrowDown")
         page.waitFor(() => document.activeElement === document.querySelectorAll('#Lines_table .tbody .tr')[1])
-        assert.equal(grid().selected, 'false,true')
+        // Space checks the row, which keeps the focus (the check box's own Space would uncheck it again)
+        page.keyboard.press("Space")
+        page.waitFor(() => document.querySelectorAll('#Lines_table .tbody .tr')[1].getAttribute('aria-selected') === 'true')
+        assert.deepEqual([grid('Lines').selected, grid('Lines').current], ['false,true', ',true'])
+        assert.equal(page.evaluate(() => document.activeElement === document.querySelectorAll('#Lines_table .tbody .tr')[1]), true)
+        assert.deepEqual([grid('Plain').multi, grid('Plain').selected, grid('Plain').current], [null, 'true,false', ','])
+        page.evaluate(() => { document.querySelector('#Plain_table .tbody .tr').focus(); return true })
+        page.keyboard.press("ArrowDown")
+        page.waitFor(() => document.activeElement === document.querySelectorAll('#Plain_table .tbody .tr')[1])
+        assert.equal(grid('Plain').selected, 'false,true')
     },
 })
 

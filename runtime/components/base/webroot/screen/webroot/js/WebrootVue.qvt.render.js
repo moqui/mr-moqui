@@ -8585,7 +8585,7 @@
               }, 8, ["onSubmit", "onReset"]))
             }
         } },
-        "m-form-list": { hash: "e6943a58", make: function (Vue) {
+        "m-form-list": { hash: "c7447357", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, renderSlot: _renderSlot, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementVNode: _createElementVNode, createVNode: _createVNode, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
@@ -8675,9 +8675,26 @@
                       : _createCommentVNode("", true),
                     _renderSlot(_ctx.$slots, "nav")
                   ]),
+                  (!_ctx.skipHeader && _ctx.headerForm && !_ctx.headerDialog)
+                    ? (_openBlock(), _createBlock(_component_m_form_link, {
+                        key: 0,
+                        name: _ctx.idVal+'_header',
+                        id: _ctx.idVal+'_header',
+                        action: _ctx.$root.currentLinkPath,
+                        "fields-initial": _ctx.searchObj
+                      }, {
+                        default: _withCtx((formProps) => [
+                          _renderSlot(_ctx.$slots, "headerForm", {
+                            search: formProps.fields
+                          })
+                        ]),
+                        _: 3
+                      }, 8, ["name", "id", "action", "fields-initial"]))
+                    : _createCommentVNode("", true),
                   _createElementVNode("div", {
                     role: "grid",
                     class: "table q-table",
+                    "aria-multiselectable": _ctx.selection ? 'true' : null,
                     id: _ctx.idVal+'_table',
                     "data-count": _ctx.paginate && _ctx.paginate.count,
                     "data-page-index": _ctx.paginate && _ctx.paginate.pageIndex,
@@ -8689,22 +8706,6 @@
                           role: "rowgroup",
                           class: "thead"
                         }, [
-                          (_ctx.headerForm && !_ctx.headerDialog)
-                            ? (_openBlock(), _createBlock(_component_m_form_link, {
-                                key: 0,
-                                name: _ctx.idVal+'_header',
-                                id: _ctx.idVal+'_header',
-                                action: _ctx.$root.currentLinkPath,
-                                "fields-initial": _ctx.searchObj
-                              }, {
-                                default: _withCtx((formProps) => [
-                                  _renderSlot(_ctx.$slots, "headerForm", {
-                                    search: formProps.fields
-                                  })
-                                ]),
-                                _: 3
-                              }, 8, ["name", "id", "action", "fields-initial"]))
-                            : _createCommentVNode("", true),
                           _createElementVNode("div", {
                             role: "row",
                             class: "tr"
@@ -8741,7 +8742,8 @@
                             role: "row",
                             class: _normalizeClass(["tr", {selected:_ctx.selected[rowIndex]}]),
                             tabindex: rowIndex === 0 ? 0 : -1,
-                            "aria-selected": rowIndex === 0 ? 'true' : 'false'
+                            "aria-selected": (_ctx.selection ? !!_ctx.selected[rowIndex] : rowIndex === 0) ? 'true' : 'false',
+                            "aria-current": _ctx.selection && rowIndex === 0 ? 'true' : null
                           }, [
                             (_ctx.selection)
                               ? (_openBlock(), _createElementBlock("div", {
@@ -8762,7 +8764,7 @@
                               rowIndex: rowIndex,
                               selected: !!_ctx.selected[rowIndex]
                             })
-                          ], 10, ["tabindex", "aria-selected"]),
+                          ], 10, ["tabindex", "aria-selected", "aria-current"]),
                           (fields.aggregateSubList && fields.aggregateSubList.length)
                             ? (_openBlock(true), _createElementBlock(_Fragment, { key: 0 }, _renderList(fields.aggregateSubList, (subRow, subIndex) => {
                                 return (_openBlock(), _createElementBlock("div", {
@@ -8793,10 +8795,10 @@
                           ]))
                         : _createCommentVNode("", true)
                     ])
-                  ], 8, ["id", "data-count", "data-page-index", "data-page-size"]),
+                  ], 8, ["aria-multiselectable", "id", "data-count", "data-page-index", "data-page-size"]),
                   (_ctx.paginate && _ctx.paginate.pageMaxIndex > 0)
                     ? (_openBlock(), _createElementBlock("div", {
-                        key: 0,
+                        key: 1,
                         class: "form-list-nav-row row items-center"
                       }, [
                         _createVNode(_component_q_space),

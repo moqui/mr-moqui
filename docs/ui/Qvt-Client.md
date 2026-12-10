@@ -640,7 +640,8 @@ exactly one row at `0` (`listKeys.settle`: the focused row, else the first). The
 `role="grid"` on the table, `rowgroup` on its head and body, `row` on each row, `columnheader` and `gridcell` on the cells, in
 the macros, `m-static-form-list` and `m-form-list` (round 3: its cells are a `.qvue`'s slots, so after each draw
 `listKeys.cellRoles` gives a child of a row with no role its own, a `th` or a cell of the head's row `columnheader`, else
-`gridcell`; a header find form, outside the head's row, stays as it is); the row the keys act on, the one at
+`gridcell`; its header find form is before the grid; with `selection` the grid is `aria-multiselectable`, the checked rows are
+`aria-selected` and the row the keys act on is `aria-current`); the row the keys act on, the one at
 tabindex 0, is `aria-selected="true"` and the others `false` (`listKeys.mark`), while the selection check box says what is
 selected. A focused row is described by a hidden hint of its keys (`aria-describedby`, `labels.listKeysHint`). The focus ring
 is a transparent outline too, so forced colors draw it. Roving tabindex rather than `aria-activedescendant`: the focus is on
