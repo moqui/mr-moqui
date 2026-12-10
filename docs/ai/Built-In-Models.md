@@ -417,7 +417,9 @@ protocol, frames of a JSON header and raw samples over its standard input and ou
   install it, at once, and is looked for again at the first call a minute later, not started again with backoff.
 - **Started at need, stopped when idle.** The helper starts at the first open of a session (not at boot): its hello
   (its versions, engine, build, devices with their memory, and the host's memory) is agreed, and a helper of another
-  protocol version is refused, said in the log, and not used until it is replaced. The server then configures it once:
+  protocol version is refused, said in the log, and not used until it is replaced. One of the same protocol but
+  another build (its version or the commit it was built from not the server's: a helper left from an older build) is
+  used, and the log warns of it once, with how to rebuild it. The server then configures it once:
   the engine's settings, the components' script directories and the spill directory (the runtime's `tmp/ml-helper`,
   which a sample payload past 64 MiB crosses through). After `ml@helper-idle-exit-minutes` with no session open and no
   call it is told to shut down and stopped, and the next call starts it again; the Built-in page's and the readiness

@@ -22,19 +22,14 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
 | Build | Features | Installed as | `./moq build` |
 | --- | --- | --- | --- |
 | CPU (Metal and Accelerate on macOS) | none | `moqui-ml-helper` | always, for a package with `ml` |
-| candle's CUDA | `cuda` (nvcc on the `PATH`, no newer than the driver: [A CUDA build](../../docs/Build-Test.md#a-cuda-build)) | `moqui-ml-helper-cuda` | `--ml-helper cuda` |
+| candle's CUDA | `cuda` ([A CUDA build](../../docs/Build-Test.md#a-cuda-build)) | `moqui-ml-helper-cuda` | `--ml-helper cuda` |
 | Burn's Vulkan | `burn-vulkan` ([A Burn build](../../docs/Build-Test.md#a-burn-build)) | `moqui-ml-helper-vulkan` | `--ml-helper vulkan` |
 
-Every build makes one binary, `moqui-ml-helper`. `./moq build` builds the CPU one with the package's profile beside
-moqui (`target/<package>/moqui-ml-helper`), and each GPU one asked for in a target directory of its own
-(`target/ml-helper-cuda`, `target/ml-helper-vulkan`), linked beside moqui by its name, which `ml@helper` `auto` looks
-for beside the server's binary and on the `PATH` ([Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers)).
-Archives, the images and the desktop app carry the CPU helper; the GPU ones are optional, installed beside the server's
-binary where the GPU is, with the libraries they load at run time
-([Built-in models, The helper process](../../docs/ai/Built-In-Models.md#the-helper-process)): the CUDA helper links the
-driver's `libcuda` and the toolkit's `libcudart`, `libcublas`, `libcublasLt` and `libcurand` dynamically; the Vulkan
-helper opens `libvulkan.so.1` and the drivers' ICDs at run time; the CPU helper needs only the C library. Sizes and
-details: [Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers).
+Every build makes one binary, `moqui-ml-helper`, which `./moq build` puts beside moqui under its name. Where each is
+built, what the packages carry, sizes and what each needs at run time:
+[Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers); installing one and how the server chooses:
+[Built-in models, The helper process](../../docs/ai/Built-In-Models.md#the-helper-process). Its hello carries its
+version and the commit it was built from (`build.rs`), which the server compares with its own.
 
 ```sh
 ./moq build                                             # moqui and the CPU helper, target/release

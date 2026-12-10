@@ -159,20 +159,28 @@ builds it too:
   rebuild the CPU helper's crates each time), and linked beside moqui as `moqui-ml-helper-cuda` (candle's CUDA,
   `--features cuda`) and `moqui-ml-helper-vulkan` (Burn's Vulkan, `--features burn-vulkan`). `ml@helper` `auto` takes
   them when their GPU works. A failure stops the build.
-  - **CUDA** needs `nvcc` on the `PATH` (or `NVCC` naming it). The build prints the toolkit's version and the driver's
-    CUDA version (`nvidia-smi`) and refuses a toolkit newer than the driver ([A CUDA build](#a-cuda-build)):
-    `PATH=/usr/local/cuda-13.1/bin:$PATH ./moq build --ml-helper cuda`. Without `nvidia-smi` it warns and builds (set
-    `CUDA_COMPUTE_CAP` for the GPU it will run on). It records the toolkit it built with
-    (`target/ml-helper-cuda/nvcc-used-<profile>`) and cleans `candle-kernels` when the next build has another, so the
-    kernels are compiled again.
+  - **CUDA** needs `nvcc`, found as candle's build (cudaforge) finds it: `NVCC` naming a file, the `PATH`,
+    `CUDA_HOME/bin`, `CUDA_PATH/bin` (Windows), then `/usr/local/cuda`, `/opt/cuda`, `/usr/lib/cuda` and `/usr`. The
+    build prints the toolkit's version and path and the driver's CUDA version (`nvidia-smi`) and refuses a toolkit
+    newer than the driver ([A CUDA build](#a-cuda-build)): `PATH=/usr/local/cuda-13.1/bin:$PATH ./moq build --ml-helper
+    cuda`. Without `nvidia-smi` it warns and builds (set `CUDA_COMPUTE_CAP` for the GPU it will run on). It records
+    the toolkit's version it built with (`target/ml-helper-cuda/nvcc-used-<profile>`) and cleans `candle-kernels` when
+    the next build has another version, so the kernels are compiled again; the same toolkit by another path is not.
   - **Vulkan** needs no SDK to build; the build warns when this machine has no Vulkan loader (`libvulkan.so.1`), which
     the helper needs to run ([A Burn build](#a-burn-build)).
 
-Only `./moq build` builds the helpers; `./moq run`, `test` and the other tasks that build moqui first leave them as they
-are, and a helper of another protocol version is refused by the server's handshake until `./moq build` brings it up to
-date. `cargo build -p moqui-ml-helper` (debug, beside `target/debug/moqui`) is the quick one for development.
+`./moq run`, `test` and the other tasks that build moqui first build the CPU helper with it (a cargo no-op when it is
+fresh; not with `--nobuild` or `MOQ_ML_HELPER=0`), and `./moq desktop dev` builds it beside the dev app. A helper
+beside moqui that a `./moq build` did not make and that is older than moqui (a GPU helper of an earlier `--ml-helper`,
+or the CPU one with `--no-ml-helper`) is named in a warning with how to rebuild it, and left in place. At run time the
+helper's hello carries its build, its version and the commit it was built from (`MOQUI_BUILD_REVISION`, else `git
+rev-parse HEAD`, as the server's own): the server logs a warning, once, when that is not its own build, naming both
+and how to rebuild it, and goes on; a helper of another protocol version is refused by the handshake until it is
+rebuilt. `cargo build -p moqui-ml-helper` (debug, beside `target/debug/moqui`) is the quick one for development.
 
-**What carries it.** `./moq archive` puts the CPU helper beside `moqui` (built first unless `--nobuild`), and `--binary`
+**What carries it.** `./moq archive` puts the CPU helper beside `moqui`: the one in the binary's directory, built with
+it unless `--nobuild` (which takes the debug binary and its helper when that is the newer, and refuses one with no
+helper beside it), and `--binary`
 writes it gzipped beside the binary (`moqui-YYYYMMDD-ml-helper.gz`); the images (`podman/build.sh`) carry it beside
 moqui and check that it starts on their base; the desktop bundle stages it as an `externalBin` beside the app and the
 sidecar (Metal on a Mac). The GPU helpers go in none of them: they are optional, built where the GPU and its toolkit
