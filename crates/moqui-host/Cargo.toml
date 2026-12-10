@@ -361,6 +361,8 @@ moqui-client = { path = "../moqui-client", features = ["mesh"] }
 moqui-mesh = { workspace = true, features = ["fake"] }
 # A browser editor's Yjs document in tests/it/collab.rs.
 yrs = { workspace = true }
+# Budget concurrency race in tests/it/agent_code_pg_concurrency.rs; already in the graph through moqui-lib.
+rust_decimal = { workspace = true }
 
 # Out of the default `cargo test`: each test boots its own embedded Postgres and seed, and the browser
 # tests drive Chromium. Run them by name: `cargo test -p moqui-host --test gate3 --test gate3_browser`.

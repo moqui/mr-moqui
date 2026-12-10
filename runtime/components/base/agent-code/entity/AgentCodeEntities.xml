@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="resultJson" type="text-very-long"/>
         <field name="changeSeq" type="number-integer"/>
         <field name="errorText" type="text-long"/>
-        <field name="commandHash" type="text-short"><description>SHA-256 of the canonical command. A reused commandId
+        <field name="commandHash" type="text-medium"><description>SHA-256 of the canonical command. A reused commandId
             with another hash is refused (plan 14 §2.2 rule 3).</description></field>
     </entity>
 
@@ -80,7 +80,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="state" type="text-short"><description>ready, withdrawn, gone</description></field>
         <field name="lastProbeAt" type="date-time"/>
         <field name="qualificationId" type="text-medium"/>
-        <field name="factsDigest" type="text-short"/>
+        <field name="factsDigest" type="text-medium"/>
     </entity>
 
     <entity entity-name="AgentCostRate" package="moqui.agent.code" use="configuration" cache="never">
@@ -1503,7 +1503,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The head of one application audit stream (plan 07 §6). An append locks this row, so appends are serial.</description>
         <field name="streamId" type="id" is-pk="true"/>
         <field name="lastSeq" type="number-integer"/>
-        <field name="lastHash" type="text-short"/>
+        <field name="lastHash" type="text-medium"/>
     </entity>
 
     <entity entity-name="AgentAuditEvent" package="moqui.agent.code" use="transactional" cache="never">
@@ -1513,8 +1513,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="eventType" type="text-short"/>
         <field name="payloadJson" type="text-long"/>
         <field name="eventDate" type="date-time"/>
-        <field name="prevHash" type="text-short"/>
-        <field name="eventHash" type="text-short"/>
+        <field name="prevHash" type="text-medium"/>
+        <field name="eventHash" type="text-medium"/>
     </entity>
 
     <entity entity-name="AgentRunnerEventBatch" package="moqui.agent.code" use="transactional" cache="never">
@@ -1525,7 +1525,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="firstFrameId" type="number-integer" is-pk="true"/>
         <field name="lastFrameId" type="number-integer"/>
         <field name="frameCount" type="number-integer"/>
-        <field name="digest" type="text-short"/>
+        <field name="digest" type="text-medium"/>
         <field name="firstEventSeq" type="number-integer"/>
         <field name="lastEventSeq" type="number-integer"/>
         <field name="kindEnumId" type="id"><description>frames or gap</description></field>

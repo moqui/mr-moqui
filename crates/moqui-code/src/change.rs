@@ -29,6 +29,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, Weak};
 
+use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
@@ -241,7 +242,11 @@ pub fn generation(facade: &EntityFacade) -> Result<String, Error> {
     row.set("feedId", Value::string(FEED_ID));
     row.set("generation", Value::string(&generation));
     row.set("rotatedDate", stamp(now_millis()));
-    match row.create(facade) {
+    let created = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        row.create(facade)
+    };
+    match created {
         Ok(()) => Ok(generation),
         // another caller wrote it first: read theirs
         Err(_) => facade
@@ -265,7 +270,10 @@ pub fn rotate_generation(facade: &EntityFacade) -> Result<String, Error> {
     row.set("feedId", Value::string(FEED_ID));
     row.set("generation", Value::string(&generation));
     row.set("rotatedDate", stamp(now_millis()));
-    row.create_or_update(facade)?;
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        row.create_or_update(facade)?;
+    }
     wake(facade);
     Ok(generation)
 }

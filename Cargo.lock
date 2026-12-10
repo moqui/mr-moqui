@@ -8108,6 +8108,7 @@ dependencies = [
  "rsipstack",
  "russh",
  "russh-sftp",
+ "rust_decimal",
  "rustix 1.1.6",
  "rustls",
  "rustls-webpki",

@@ -184,9 +184,12 @@ fn slot_of(facade: &EntityFacade, row: &EntityValue) -> Result<Option<EntityValu
 /// Claim a device slot. One live lease per slot; a replay of the request returns the same lease.
 pub fn open(facade: &EntityFacade, spec: &OpenSpec, now: i64) -> Result<Result<Lease, OpenRefusal>, Error> {
     in_tx(facade, SESSION, || {
+        // Lock the host row first so two concurrent first-time opens of a missing AgentDeviceSlot serialize cleanly
+        // on PostgreSQL instead of racing into a primary-key conflict (lock-then-insert).
         let host = facade
             .find(HOST)?
             .eq("deviceHostId", Value::string(&spec.host_id))
+            .for_update(true)
             .disable_authz()
             .one()?;
         let active = host.as_ref().is_some_and(|h| {
