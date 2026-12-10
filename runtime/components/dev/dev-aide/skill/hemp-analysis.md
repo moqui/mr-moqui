@@ -25,7 +25,8 @@ already does it (a component built from scratch needs none: each of its activiti
    - an `<overlap>` whose text is what an end user would do (the menu path, the screen, what they record), with a link
      `type="existing"` to each screen and service by its exact id (`screen:component://...`, `service:...`);
    - `extent="partial"` when it is mostly there and needs a small change, the text saying what is missing;
-   - a `<gap>` listing what is missing and the upstream artifacts worth building on, entities included;
+   - a `<gap>` listing what is missing and the upstream artifacts worth building on, entities included, named in its
+     text: a gap has no `existing` link (only an overlap does; the write leaves one out, `hemp.type`);
    - `kind="no-system-interaction"` on a gap for an activity that involves no system, the text saying why.
    Each names its activities with links `type="analysed"`; a run of activities with one answer shares a description.
 4. One change set: `component://<component>/hemp/analysis/<Story>.xml` (root `<analysis story="story/<Story>">`) as a

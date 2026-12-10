@@ -15,5 +15,9 @@ them is what tests the skills' wording. A hand-authored reply uses only what an 
 header's model settings: a result past `resultCapChars` is offloaded and only its start is seen, so a story is read with
 `outline: true` and then a line range, as the skills say.
 
+Two recordings are a model's: `analyse-a-story-against-the-existing-system-1.jsonl` and
+`fix-a-reported-bug-in-a-service-1.jsonl` are passing runs of Claude Opus 5.5, with its `tool` lines, so a replay notes
+drift where a live run's ids differ (the conversation's artifact names, the approval's hash) and the checks decide.
+
 To replace a recording with one from a model, run the task live and copy its transcript here as `dev/<task>-1.jsonl`
 (`runtime/log/agent-eval/<run>/dev/<task>-<n>.jsonl`).
