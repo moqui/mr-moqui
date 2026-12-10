@@ -91,8 +91,8 @@ pinned revision with only the files its script reads:
 | `qwen3-reranker-0.6b` | `classify` | `qwen3_rerank.js` | `task`, `scores_mode`, `max_tokens` (8192), `batch_tokens` (4096) |
 | `qwen3-asr-0.6b` | `stt` | `qwen3_asr.js` | `max_new_tokens` (512), `max_chunk_seconds` (30), `context`, `partial_ms` (1000), `stream_max_seconds` (15), `quantize` (q8_0: its linear weights and output head held only at 8 bits on candle's CPU and its token embeddings at bf16, a decode step twice as fast with the same transcripts in about a third of f32's memory; nothing on a GPU) |
 | `qwen3-asr-1.7b` | `stt` | `qwen3_asr.js` | the 0.6B's: Qwen3-ASR-1.7B, more accurate, sharded (`model.safetensors.index.json` and two files, 4.7 GB at bf16); the family `qwen3-asr`'s GPU variant (`devices` `["gpu"]`) |
-| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32), `quantize` (q8_0: the talker's and code predictor's linear weights and heads held only at 8 bits on candle's CPU and their embeddings at bf16; real time, RTF 0.79 against 1.72, but less faithful and its end of speech sometimes late; nothing on a GPU); `keeps_up_on` `["cpu", "cuda", "metal"]`, candle's classes (it does not keep up on Burn's Vulkan, RTF 1.85, nor on Flex without q8_0) |
-| `qwen3-tts-1.7b-customvoice` | `tts` | `qwen3_tts.js` | the 0.6B's: Qwen3-TTS-12Hz-1.7B-CustomVoice, more natural, 4.5 GB on a GPU at bf16 with its codec at f32; the family `qwen3-tts`'s GPU variant (`devices` `["gpu"]`) on candle's GPUs alone (`keeps_up_on` `["cpu", "cuda", "metal"]`: on Burn's Vulkan RTF 2.1) |
+| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32), `quantize` (q8_0: the talker's and code predictor's linear weights and heads held only at 8 bits on candle's CPU and their embeddings at bf16; real time, RTF 0.79 against 1.72, but less faithful and its end of speech sometimes late; nothing on a GPU); `keeps_up_on` `["cpu", "cuda"]` (it does not keep up on Burn's Vulkan, RTF 1.85, nor on Flex without q8_0, nor on a Mac's Metal beside Qwen3-ASR: on an M1 Pro at bf16 RTF 0.90 alone, 1.26 to 1.66 with the 1.7B ASR on the GPU, against 0.54 on the CPU at q8_0) |
+| `qwen3-tts-1.7b-customvoice` | `tts` | `qwen3_tts.js` | the 0.6B's: Qwen3-TTS-12Hz-1.7B-CustomVoice, more natural, 4.5 GB on a GPU at bf16 with its codec at f32; the family `qwen3-tts`'s GPU variant (`devices` `["gpu"]`) on candle's CUDA alone (`keeps_up_on` `["cpu", "cuda"]`: on Burn's Vulkan RTF 2.1, on an M1 Pro's Metal 1.08 alone) |
 | `qwen3-1.7b-q8_0` | `chat` | `chat.js` | `max_tokens` (8192: the context, held to the file's 40960), `temperature` (0.7), `top_p` (0.8), `top_k` (20): Qwen's own GGUF (`Qwen/Qwen3-1.7B-GGUF`), 1.8 GB |
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
 
@@ -596,10 +596,12 @@ helper started for it when none runs, within the call's bound) and admission:
 device's class is not tried on that device: the class of the GPU or the CPU with the engine it runs on there, as
 [Sessions on their device's engine](#sessions-on-their-devices-engine) gives it (with `ml@engine` `auto` the CPU is
 candle's, `cpu`; the Vulkan helper's GPU is `vulkan`). This is catalog data, not a rule in code: a variant says where
-it keeps up live, and a class measured too slow later (Metal for the 1.7B, say) is a catalog change. Qwen3-TTS's
-variants keep up on `["cpu", "cuda", "metal"]`, as neither keeps up on Burn's Vulkan (measured on an RTX 5070 Ti: the
-1.7B at RTF 2.1, the 0.6B at 1.85), so on the Vulkan helper `qwen3-tts` resolves to the 0.6B on candle's CPU at q8_0
-(RTF 0.79) while `qwen3-asr` keeps the 1.7B on the GPU (RTF about 0.1). When the rule would leave a family nothing to
+it keeps up live, and a class measured too slow later is a catalog change. Qwen3-TTS's variants keep up on
+`["cpu", "cuda"]`: neither keeps up on Burn's Vulkan (measured on an RTX 5070 Ti: the 1.7B at RTF 2.1, the 0.6B at
+1.85), nor on a Mac's Metal beside the speech to text on the same GPU (an M1 Pro at bf16: the 1.7B at 1.08 alone, the
+0.6B at 0.90 alone and 1.26 to 1.66 in a leg with Qwen3-ASR-1.7B, 2026-12-10). So on the Vulkan helper and on a Mac
+`qwen3-tts` resolves to the 0.6B on candle's CPU at q8_0 (RTF 0.79 on the Ryzen, 0.54 on the M1 Pro with Accelerate)
+while `qwen3-asr` keeps the 1.7B on the GPU (RTF about 0.1 on Vulkan, 0.137 on the M1 Pro's Metal). When the rule would leave a family nothing to
 try (`ml@engine` `burn`, whose CPU is Flex, on the Vulkan helper or a Burn CUDA one), its variants for a GPU alone are
 passed over and the rest tried in their order (the 0.6B on the GPU, then on the CPU), and the log says once that none
 keeps up live there (`ml@engine` `auto` runs the CPU's on candle's at q8_0, which does); a binding of a variant's own id
@@ -617,13 +619,13 @@ are its variants' own rows. Removing a variant's files says which bindings still
 
 The framework's families (plans/archive/ML-Helper.md H2, H-7): `qwen3-asr` (`qwen3-asr-1.7b` for a GPU, `qwen3-asr-0.6b`
 for both) and `qwen3-tts` (`qwen3-tts-1.7b-customvoice` for a GPU, `qwen3-tts-0.6b-customvoice` for both; both on
-candle's classes alone). Where they resolve with nothing loaded:
+candle's CPU and CUDA alone). Where they resolve with nothing loaded:
 
 | The helper | `qwen3-asr` | `qwen3-tts` |
 | --- | --- | --- |
 | CUDA (candle) | the 1.7B on the GPU, else the 0.6B there, else the 0.6B on the CPU | the same, the 1.7B first |
 | Vulkan (Burn), `ml@engine` `auto` | the 1.7B on the GPU, else the 0.6B there, else the 0.6B on candle's CPU | the 0.6B on candle's CPU at q8_0 |
-| The CPU helper (Metal on a Mac) | on a Mac's Metal as on CUDA; on Linux the 0.6B on the CPU at q8_0 | the same |
+| The CPU helper (Metal on a Mac) | on a Mac's Metal as on CUDA; on Linux the 0.6B on the CPU at q8_0 | the 0.6B on the CPU at q8_0 |
 
 The 0.6B variants stay meant for both: a GPU too small for a 1.7B (with the legs it serves) runs the 0.6B there faster
 than the CPU does (candle's CUDA, bf16: Qwen3-TTS 0.6B RTF 0.24 against 0.79 on the CPU at q8_0). Measured on the RTX
@@ -692,13 +694,14 @@ Ryzen 9 9900X on Linux, and its RTX 5070 Ti in a CUDA build ([A CUDA build](../B
 2026-12-07. The last column is the 1.7B models on 2026-12-10 (plans/archive/ML-Helper.md H-7): a release build, the CUDA
 helper, `transcribe-live` and `speak` bound to the families (`MOQUI_ACCEPT_ASR_MODEL=qwen3-asr`,
 `MOQUI_ACCEPT_TTS_MODEL=qwen3-tts`), which resolved to the 1.7B variants on `cuda:0`; the turn's text is the pause's
-partial (H-2).
+partial (H-2). The M1 Pro's families column is the same run through the Mac's helper on 2026-12-10, the families
+resolving to Qwen3-ASR-1.7B on `metal:0` and Qwen3-TTS-0.6B on the CPU at q8_0 (its `keeps_up_on`).
 
-| §2.7 target | M1 Pro CPU + Accelerate | M1 Pro Metal | Linux CPU | Linux CUDA | Linux CUDA, 1.7B, helper |
-| --- | --- | --- | --- | --- | --- |
-| First audio within 500 ms of `say` | 283 ms, met | 136 ms, met | 310 ms, met | 80 ms, met | 150 ms, met |
-| `turn.final` within 1 s of the end of the speech (with the gate's 600 ms of silence) | 1,013 ms (the text 575 ms after the turn closed), missed | 722 ms (282 ms), met | 1,310 ms (877 ms), missed | 482 ms (55 ms), met | 82 ms (0 ms), met |
-| The speech keeping up as it plays | RTF 1.56: 19 stalls, 3.2 s waiting in 5.8 s of audio, missed | RTF 0.98: 1 stall of 0.25 s, nearly | RTF 1.84: 22 stalls, 5.7 s waiting in 6.9 s, missed | RTF 0.25: 1 stall of 29 ms at the start, nearly | RTF 0.27: no stall in 4.9 s, met |
+| §2.7 target | M1 Pro CPU + Accelerate | M1 Pro Metal | M1 Pro, families, helper | Linux CPU | Linux CUDA | Linux CUDA, 1.7B, helper |
+| --- | --- | --- | --- | --- | --- | --- |
+| First audio within 500 ms of `say` | 283 ms, met | 136 ms, met | 286 ms, met | 310 ms, met | 80 ms, met | 150 ms, met |
+| `turn.final` within 1 s of the end of the speech (with the gate's 600 ms of silence) | 1,013 ms (the text 575 ms after the turn closed), missed | 722 ms (282 ms), met | 313 ms (254 ms), met | 1,310 ms (877 ms), missed | 482 ms (55 ms), met | 82 ms (0 ms), met |
+| The speech keeping up as it plays | RTF 1.56: 19 stalls, 3.2 s waiting in 5.8 s of audio, missed | RTF 0.98: 1 stall of 0.25 s, nearly | RTF 0.56: no stall in 5.8 s, met | RTF 1.84: 22 stalls, 5.7 s waiting in 6.9 s, missed | RTF 0.25: 1 stall of 29 ms at the start, nearly | RTF 0.27: no stall in 4.9 s, met |
 
 ### `moqui models`
 
@@ -707,7 +710,7 @@ server reads them):
 
 | Command | |
 | --- | --- |
-| `moqui models list` | Each catalog model: mode, size, state (present, partial, missing), licence; each family with its variants' devices and what a binding of it would open here with nothing loaded (on the GPU the helper `ml@helper` chooses reports, else the CPU); then the store's directories no catalog lists. |
+| `moqui models list` | Each catalog model: mode, size, state (present, partial, missing), licence; each family with its variants' devices and what a binding of it would open here with nothing loaded (on the GPU the helper `ml@helper` chooses reports, the helper started to ask it, so a Mac's CPU helper reports Metal; else the CPU); then the store's directories no catalog lists. |
 | `moqui models fetch <id>` | Shows the licence, attribution and any notice, then downloads with its progress; resumes a stopped download. Refused while `ml@download` is `never`. |
 | `moqui models verify [--remove] [<id>]` | Checks the files of one model, or of every model with files here, by size and SHA-256, and reports what does not match; nothing is changed. With `--remove` a file that does not match is removed. |
 | `moqui models remove <id>` | Removes the model's directory. |

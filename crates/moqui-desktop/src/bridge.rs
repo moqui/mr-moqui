@@ -563,31 +563,37 @@ pub(crate) fn on_download(webview: Webview, event: DownloadEvent<'_>) -> bool {
 ///
 /// Capturing the screen (`getDisplayMedia`, and on macOS the app's own picker's request) is for the same pages only:
 /// [`crate::capture::answer`].
+///
+/// The page is told by the request's own origin, which the runtime holds while this runs
+/// ([`tauri_runtime_cef::requesting_origin`]), never by `Webview::url`: CEF asks on the UI thread from its message pump,
+/// where that blocking getter waits for the loop the same thread runs, and the app froze at a call's first
+/// `getUserMedia` (macOS, plans/Mobile-Desktop-Exit-Checks.md MD3-9). No origin is no page of the app's.
 pub(crate) fn on_permission(webview: Webview, kind: PermissionKind) -> PermissionResponse {
-    if matches!(kind, PermissionKind::DisplayCapture) {
-        let app = webview.app_handle();
-        let shell = crate::client::active(app).then(crate::client::shell_origin);
-        let allowed = webview
-            .url()
-            .is_ok_and(|url| media_allowed(&url, app.state::<Bridge>().node.get(), shell.as_ref()));
+    let media = matches!(kind, PermissionKind::Camera | PermissionKind::Microphone);
+    let capture = matches!(kind, PermissionKind::DisplayCapture);
+    if !media && !capture {
+        return PermissionResponse::Default;
+    }
+    let app = webview.app_handle();
+    let shell = crate::client::active(app).then(crate::client::shell_origin);
+    let origin = tauri_runtime_cef::requesting_origin().and_then(|origin| Url::parse(&origin).ok());
+    let allowed = origin
+        .as_ref()
+        .is_some_and(|url| media_allowed(url, app.state::<Bridge>().node.get(), shell.as_ref()));
+    if capture {
         if !allowed {
             tracing::warn!("Screen capture refused to a page off the app's origins");
         }
         return crate::capture::answer(app, &webview, allowed);
     }
-    if !matches!(kind, PermissionKind::Camera | PermissionKind::Microphone) {
-        return PermissionResponse::Default;
+    if allowed {
+        return PermissionResponse::Allow;
     }
-    let app = webview.app_handle();
-    let shell = crate::client::active(app).then(crate::client::shell_origin);
-    match webview.url() {
-        Ok(url) if media_allowed(&url, app.state::<Bridge>().node.get(), shell.as_ref()) => PermissionResponse::Allow,
-        Ok(url) => {
-            tracing::warn!("Camera and microphone refused to {}", clip(url.as_str(), 200));
-            PermissionResponse::Deny
-        }
-        Err(_) => PermissionResponse::Deny,
+    match origin {
+        Some(url) => tracing::warn!("Camera and microphone refused to {}", clip(url.as_str(), 200)),
+        None => tracing::warn!("Camera and microphone refused to a request with no origin"),
     }
+    PermissionResponse::Deny
 }
 
 /// Whether a page at `url` may have the camera and microphone: on the node's origin, or a client's shell's.
