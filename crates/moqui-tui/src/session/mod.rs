@@ -331,6 +331,8 @@ pub struct Session {
     /// The palette's Recent from the server (`/apps/recentRecords`), and when it was last asked: None until answered.
     recent_records: Option<Vec<shell::RecentRecord>>,
     recent_at: Option<Instant>,
+    /// An answer that came while the palette was open, shown from its next opening.
+    recent_pending: Option<Vec<shell::RecentRecord>>,
     /// A `[` or `]` past the walk's page, while the list's next page is asked for.
     walk_turn: Option<walk::WalkTurn>,
     /// The link pushes notifications, so the counters are read on a push rather than each minute.
@@ -462,6 +464,7 @@ impl Session {
             recent_key: String::new(),
             recent_records: None,
             recent_at: None,
+            recent_pending: None,
             pushed: false,
             frames: false,
             joined: BTreeMap::new(),
@@ -2402,6 +2405,7 @@ impl Session {
         self.read_indicators();
         // the shell data comes for each sign-in: the palette's Recent is asked anew for this user
         self.recent_records = None;
+        self.recent_pending = None;
         self.recent_at = None;
     }
 

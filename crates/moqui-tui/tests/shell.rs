@@ -1344,7 +1344,8 @@ fn a_record_shown_is_posted_once_as_a_recent_record() {
 
 /// Round 3: the palette's Recent is the server's recent records (`/apps/recentRecords`, as an app home's recent-records
 /// lists them), each to its screen under the apps root with its app's title, asked as the palette opens and not again
-/// while the answer is a minute old; a record shown goes first at once; an empty answer leaves the screens gone to.
+/// while the answer is a minute old, an answer shown from the next opening; a record shown goes first at once; an empty
+/// answer leaves the screens gone to.
 #[test]
 fn the_palettes_recent_is_the_servers_records_else_the_screens_gone_to() {
     let link = FakeLink::from_json(&[MAIN_JSON, RECORD_JSON]).unwrap();
@@ -1387,6 +1388,12 @@ fn the_palettes_recent_is_the_servers_records_else_the_screens_gone_to() {
     session.run_now(&link);
     assert_eq!(asked(&link), 0, "asked only as the palette opens");
     session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    assert!(
+        recent(&session).is_empty(),
+        "an answer that comes while the palette is open waits for its next opening"
+    );
+    press(&mut session, &link, Key::Escape);
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
     assert_eq!(
         recent(&session),
         [
@@ -1398,8 +1405,6 @@ fn the_palettes_recent_is_the_servers_records_else_the_screens_gone_to() {
             ("Acme".to_string(), "gone".to_string(), "/apps/gone".to_string()),
         ]
     );
-    press(&mut session, &link, Key::Escape);
-    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
     press(&mut session, &link, Key::Escape);
     assert_eq!(asked(&link), 1, "not asked again while the answer is fresh");
     // a record shown is first at once, before the server lists it, but not on its own screen
@@ -1433,6 +1438,8 @@ fn the_palettes_recent_is_the_servers_records_else_the_screens_gone_to() {
     session.run_now(&link);
     session.navigate("/apps/app/Record?orderId=SO1", true);
     session.run_now(&link);
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    press(&mut session, &link, Key::Escape);
     session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
     assert_eq!(
         recent(&session),

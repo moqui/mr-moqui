@@ -572,10 +572,12 @@ app home's `recent-records` lists them (Home pins and recent records, above), so
 and the terminal: `/apps/recentRecords` answers `HomeServices.get#ShellRecentRecords`, the user's records in every app under the apps
 root, newest first (15), each checked with its app's root (the apps root's subscreen of that name) as the screen root, so the two
 share the kept checks. A row is the record's title under its app's title, to its screen with its parameters. The palette never waits
-for it: the shell asks a moment after its shell data and again as the palette opens once the answer is a minute old
-(`recentDue`), in the background, and shows the answer it has; while the answer is fresh an open asks nothing, and the server's checks
-are kept a minute too, so no screen is rendered on each open. A record the tab shows goes first at once (`recentNoted`), before the
-next ask lists it. With no answer yet, or an empty one, Recent is the screens of this page before the current one.
+for it: the shell asks as the palette opens once the answer is a minute old (`recentDue`), in the background, and shows the answer it
+has; a page asks a moment after its shell data only once the palette has been opened in the browser session (`recentUsed`,
+`sessionStorage`). An answer that comes while the palette is open is shown from its next opening, so no row moves under the user.
+While the answer is fresh an open asks nothing, and the server's checks are kept a minute too, so no screen is rendered on each
+open. A record the tab shows goes first at once (`recentNoted`), before the next ask lists it, and the record of the screen shown is
+left out. With no answer yet, or an empty one, Recent is the screens of this page before the current one.
 
 **Keys** (`moqui.keymap`, design §1.7): `registerScope(scope, bindings)` returns the function that takes them back; a binding is
 `{keys, label, run(event), action, when(), notInEditor}`, keys like `Mod+K` (Ctrl or Cmd), `Ctrl+Shift+A`, `Esc`, `?` or the chord `g c`

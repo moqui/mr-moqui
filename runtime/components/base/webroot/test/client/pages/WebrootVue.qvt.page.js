@@ -559,6 +559,17 @@ test("an m-screen-context registers with the root, follows its props and leaves 
         opened("ACME-3");
         assert.deepEqual(posted.map((one) => one.url), ["/apps/recentRecords", "/apps/recentRecord"]);
         assert.deepEqual(root.recentRecords.map((one) => [one.title, one.app, one.path]), [["ACME-3", "marble", "Task/TaskSummary"], ["Nine", "marble", "Task"]]);
+        // an answer that comes while the palette is open waits for its next opening, which also marks the session's palette used
+        const shown = root.recentRecords;
+        Object.assign(root, { paletteOpen: true, recentRecordsAt: 0 });
+        await root.loadRecentRecords();
+        assert.equal(root.recentRecords, shown);
+        assert.deepEqual(root.recentPending.map((one) => one.title), ["Nine"]);
+        root.paletteOpen = false;
+        options.watch.paletteOpen.call(root, true);
+        assert.deepEqual([root.recentRecords.map((one) => one.title), root.recentPending], [["Nine"], null]);
+        assert.equal(sessionStorage.getItem("moqui.palette.used"), "1");
+        sessionStorage.removeItem("moqui.palette.used");
     } finally {
         moqui.request = original;
     }

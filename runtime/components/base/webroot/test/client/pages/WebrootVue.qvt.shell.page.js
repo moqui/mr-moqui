@@ -118,6 +118,11 @@ test("the palette's Recent: the server's records under their apps' titles to the
     assert.equal(palette.recentDue(0, 1000), true);
     assert.equal(palette.recentDue(1000, 60999), false);
     assert.equal(palette.recentDue(1000, 61000), true);
+    // a page asks before the palette opens only once the palette was opened in the session
+    sessionStorage.removeItem("moqui.palette.used");
+    assert.equal(palette.recentUsed(), false);
+    assert.equal(palette.recentUsed(true), true);
+    sessionStorage.removeItem("moqui.palette.used");
     // a record the tab shows goes first, once; none answered yet stays none
     const noted = palette.recentNoted(records, { app: "Hub", recordEntity: "E", recordId: "2", title: "Two", path: "X", parameters: {} });
     assert.deepEqual(noted.map((record) => [record.title, record.path]), [["Two", "X"], ["Acme", "Contacts/ContactDetail"], ["", undefined]]);

@@ -10143,6 +10143,14 @@
         // keeps each record's check a minute too, so opening the palette renders no screen while the answer is fresh.
         RECENT_FRESH_MS: 60000,
         recentDue(at, now) { return !at || now - at >= palette.RECENT_FRESH_MS; },
+        // Whether the palette was opened in this browser session (sessionStorage), so a page asks for its Recent before the
+        // palette opens; set with true. No storage: never.
+        recentUsed(set) {
+            try {
+                if (set) root.sessionStorage.setItem("moqui.palette.used", "1");
+                return root.sessionStorage.getItem("moqui.palette.used") === "1";
+            } catch (err) { return false; }
+        },
         // The records with the one the tab just showed first (once: the same entity and id leave their place), so it is there
         // before the next ask; none answered yet stays none.
         recentNoted(records, record) {
@@ -11689,7 +11697,7 @@
                 // the tray's open state, tab, the tabs loaded once and their scroll positions; the quick-create dialog; the ? overlay
                 shellData: null, shellCounts: {}, paletteOpen: false,
                 // the palette's Recent from the server (loadRecentRecords): null until answered, and when it was last asked
-                recentRecords: null, recentRecordsAt: 0,
+                recentRecords: null, recentRecordsAt: 0, recentPending: null,
                 trayOpen: false, trayTab: "", trayMounted: false, trayLoaded: {}, trayScroll: {},
                 quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, keysHelpShow: false, appearanceShow: false,
                 // the list a record was opened from, for [ and ] (moqui.recordWalk), kept for the tab
@@ -11873,17 +11881,21 @@
                     this.registerProviderKeys();
                     this.restoreTray();
                     this.loadShellIndicators();
-                    // the palette's Recent, asked anew for this session's user once the page has settled
+                    // the palette's Recent, asked anew for this session's user: once the page has settled, only when the palette
+                    // was opened before in this browser session (palette.recentUsed); else as it opens
                     this.recentRecords = null;
+                    this.recentPending = null;
                     this.recentRecordsAt = 0;
                     clearTimeout(this.recentTimer);
-                    this.recentTimer = setTimeout(() => this.loadRecentRecords(), 3000);
+                    if (palette.recentUsed()) this.recentTimer = setTimeout(() => this.loadRecentRecords(), 3000);
                 }, moqui.handleAjaxError);
             },
-            // The palette's Recent (palette.recentRows): /apps/recentRecords, asked a moment after the shell data and again as the
-            // palette opens once the answer is a minute old (palette.recentDue), in the background: the palette shows the answer
-            // it has (else the tab's history) and never waits, and an open renders no screen on the server while the answer is
-            // fresh. Only the answer to the last ask is taken; a failure keeps what was there until the next minute.
+            // The palette's Recent (palette.recentRows): /apps/recentRecords, asked as the palette opens once the answer is a minute
+            // old (palette.recentDue), and a moment after the shell data once the palette has been opened in the session, in the
+            // background: the palette shows the answer it has (else the tab's history) and never waits, and an open renders no
+            // screen on the server while the answer is fresh. An answer that comes while the palette is open waits for its next
+            // opening (recentPending), so no row moves under the user. Only the answer to the last ask is taken; a failure keeps
+            // what was there until the next minute.
             loadRecentRecords() {
                 const now = Date.now();
                 if (!this.userId || !palette.recentDue(this.recentRecordsAt, now)) return null;
@@ -11891,7 +11903,9 @@
                 const ask = this.recentAsk = (this.recentAsk || 0) + 1;
                 return moqui.request(this.appRootPath + "/apps/recentRecords").then((result) => {
                     if (ask !== this.recentAsk) return;
-                    if (result.json && Array.isArray(result.json.records)) this.recentRecords = result.json.records;
+                    if (!result.json || !Array.isArray(result.json.records)) return;
+                    if (this.paletteOpen) this.recentPending = result.json.records;
+                    else this.recentRecords = result.json.records;
                 }, (err) => { console.info("recent records not read", err && err.status); });
             },
             // The indicators of the server (/shellIndicators: the shell-indicator providers), set as the shell's own: asked
@@ -12482,7 +12496,13 @@
             // a screen with a record (its context) is kept as one the user last opened, for an app home's recent-records
             screenRecord(record) { this.noteRecentRecord(record); },
             // the palette's Recent asked again as it opens, once a minute old
-            paletteOpen(open) { if (open) this.loadRecentRecords(); },
+            // the palette's Recent: an answer that came while it was open is shown from this opening; asked again once a minute old
+            paletteOpen(open) {
+                if (!open) return;
+                palette.recentUsed(true);
+                if (this.recentPending) { this.recentRecords = this.recentPending; this.recentPending = null; }
+                this.loadRecentRecords();
+            },
             // a screen neither in the walk of [ and ] nor its list as it was drops the walk (moqui.recordWalk)
             currentLinkUrl() {
                 if (!recordWalk.stale(this.recordWalk, this.currentLinkPath, this.currentParameters)) return;

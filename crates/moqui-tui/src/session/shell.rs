@@ -521,13 +521,18 @@ impl Session {
             at: 0,
         }));
         if !go {
+            // an answer that came while the palette was open is shown from this opening
+            if let Some(records) = self.recent_pending.take() {
+                self.recent_records = Some(records);
+            }
             self.ask_recent_records();
         }
     }
 
     /// The palette's Recent is asked as the palette opens, once the answer is a minute old (or none came): in the
     /// background, so the palette shows what it has (else the screens gone to) and never waits, and an open renders no
-    /// screen on the server while the answer is fresh. A failure keeps what was there until the next minute.
+    /// screen on the server while the answer is fresh. An answer that comes while the palette is open waits for its next
+    /// opening, so no row moves under the user. A failure keeps what was there until the next minute.
     fn ask_recent_records(&mut self) {
         let now = Instant::now();
         if self.recent_at.is_some_and(|at| now.duration_since(at) < RECENT_FRESH) {
@@ -587,7 +592,15 @@ impl Session {
                 })
             })
             .collect();
-        self.recent_records = Some(records);
+        if self
+            .overlays
+            .iter()
+            .any(|overlay| matches!(overlay, Overlay::Palette(_)))
+        {
+            self.recent_pending = Some(records);
+        } else {
+            self.recent_records = Some(records);
+        }
     }
 
     /// The title of the app of that name under the apps root, else the name.

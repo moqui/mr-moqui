@@ -506,7 +506,8 @@ shell posts it, so an app home's `recent-records` lists what the user opened in 
 `recent-records` draw as a section of links ([Qvt-Client](Qvt-Client.md), Home pins and recent records). The palette's
 Recent is the same list (`/apps/recentRecords`, the records the user may still see, newest first; at most 8 rows, each the
 record's title under its app's title, to its screen), asked as the palette opens once the answer is a minute old, in the
-background: the palette shows what it has and never waits. A record shown goes first at once. With no answer yet, or an empty
+background: the palette shows what it has and never waits, and an answer that comes while it is open is shown from its next
+opening. A record shown goes first at once; the record of the screen shown is left out. With no answer yet, or an empty
 one, Recent is the screens the session went to.
 
 A form-list's first, second and last rows with a transition of their own (`transition-last-row`: an entry list's add row)
