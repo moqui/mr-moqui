@@ -779,7 +779,9 @@ and Replace across files are off. Remove takes the root away (who added it, or t
 
 With `dev-aide shared="true"`, one dev instance serves a team:
 
-- commits carry the signed-in user as their author;
+- commits carry the signed-in user as their author (on a dev instance of one developer, `shared` off, a commit's author
+  is the repository's git identity, `user.name` and `user.email`: the developer's, which the release audit's
+  `AUTHORS.md` check knows, where the signed-in user may be a demo account);
 - fetch, pull and push are off until an admin turns on Settings › Shared dev server › Network git commands; Settings ›
   Git tokens then stores a root's deploy token or a user's own token, encrypted, given to git only for the host it was
   stored for;

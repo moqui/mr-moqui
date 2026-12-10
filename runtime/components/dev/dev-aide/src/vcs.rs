@@ -14,7 +14,8 @@
 
 //! `org.moqui.devaide.VcsServices`: the git of a root (plans/archive/design-dev-aide.md 4.5 and 4.6): status, diffs and the log;
 //! stage, unstage and discard by file; commit with the current task's trailer and the `Activity:` trailers of the
-//! activities it delivers (plans/Dev-HEMP.md H21), the user as author and the server's git identity as committer;
+//! activities it delivers (plans/Dev-HEMP.md H21), on a shared dev server the user as author and the server's git
+//! identity as committer, on one developer's the repository's git identity as both;
 //! fetch, pull (fast-forward only) and push; switch and create a branch; and Publish (D18): the site component's
 //! changes staged, committed and pushed, to the publish branch when one is set (question 15), with the activities
 //! offered from what changed (`crate::activity`).
@@ -100,8 +101,14 @@ pub(crate) fn paths(context: &Context, root: &Root, parameters: &Parameters) -> 
     Ok(out)
 }
 
-/// The author of a commit: the logged-in user's name and email (D19: a shared server names who made each commit).
+/// The author of a commit. On a shared dev server, the logged-in user's name and email (D19: a shared server names who
+/// made each commit); on a dev instance of one developer, none, so git takes the repository's own identity
+/// (`user.name`, `user.email`): the developer's, which a release's author audit knows, where the signed-in user may be a
+/// demo account. [`user_author`] decides.
 pub(crate) fn author_env(context: &Context) -> Vec<(&'static str, String)> {
+    if !context.settings.shared {
+        return Vec::new();
+    }
     let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
     let row = context
         .facade
@@ -115,12 +122,31 @@ pub(crate) fn author_env(context: &Context) -> Vec<(&'static str, String)> {
             .map(moqui_lib::object::to_plain_string)
             .filter(|value| !value.is_empty())
     };
+    user_author(
+        context.settings.shared,
+        field("userFullName").or_else(|| field("username")),
+        field("emailAddress"),
+    )
+}
+
+/// The name and email of a `git var GIT_AUTHOR_IDENT` line (`Name <email> 1700000000 +0000`), when it reads.
+fn ident_parts(line: &str) -> Option<(String, String)> {
+    let (name, rest) = line.trim().split_once(" <")?;
+    let (email, _) = rest.split_once('>')?;
+    Some((name.trim().to_string(), email.to_string()))
+}
+
+/// The author environment for git: the user's `name` and `email` on a `shared` dev server, else nothing (git's own
+/// identity of the repository).
+fn user_author(shared: bool, name: Option<String>, email: Option<String>) -> Vec<(&'static str, String)> {
+    if !shared {
+        return Vec::new();
+    }
     let mut env = Vec::new();
-    let name = field("userFullName").or_else(|| field("username"));
     if let Some(name) = name {
         env.push(("GIT_AUTHOR_NAME", name));
     }
-    if let Some(email) = field("emailAddress") {
+    if let Some(email) = email {
         env.push(("GIT_AUTHOR_EMAIL", email));
     }
     env
@@ -486,26 +512,23 @@ fn get_status(
                 .collect::<Vec<_>>(),
         ),
     );
+    // what git will use where the user is not the author: its own identity, from the environment or the config
+    let ident = |var: &str| {
+        let line = git.read(&root.path, &["var", var]).unwrap_or_default();
+        ident_parts(&line).unwrap_or_else(|| (config("user.name"), config("user.email")))
+    };
+    let (git_author_name, git_author_email) = ident("GIT_AUTHOR_IDENT");
+    let (committer_name, committer_email) = ident("GIT_COMMITTER_IDENT");
     out.insert(
         "authorName".into(),
-        Value::string(
-            author
-                .get("GIT_AUTHOR_NAME")
-                .cloned()
-                .unwrap_or_else(|| config("user.name")),
-        ),
+        Value::string(author.get("GIT_AUTHOR_NAME").cloned().unwrap_or(git_author_name)),
     );
     out.insert(
         "authorEmail".into(),
-        Value::string(
-            author
-                .get("GIT_AUTHOR_EMAIL")
-                .cloned()
-                .unwrap_or_else(|| config("user.email")),
-        ),
+        Value::string(author.get("GIT_AUTHOR_EMAIL").cloned().unwrap_or(git_author_email)),
     );
-    out.insert("committerName".into(), Value::string(config("user.name")));
-    out.insert("committerEmail".into(), Value::string(config("user.email")));
+    out.insert("committerName".into(), Value::string(committer_name));
+    out.insert("committerEmail".into(), Value::string(committer_email));
     out.insert("currentTask".into(), task.map_or(Value::Null, Value::string));
     let conflicted = status.entries.iter().any(|entry| entry.conflicted);
     out.insert(
@@ -1374,6 +1397,33 @@ fn publish_site(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A shared dev server names the signed-in user as a commit's author; one developer's leaves the author to the
+    /// repository's git identity, so a demo account's name never goes into a commit there.
+    #[test]
+    fn the_user_is_the_author_only_on_a_shared_dev_server() {
+        let user = || (Some("Ann Dev".to_string()), Some("ann@example.com".to_string()));
+        let (name, email) = user();
+        assert_eq!(
+            user_author(true, name, email),
+            [
+                ("GIT_AUTHOR_NAME", "Ann Dev".to_string()),
+                ("GIT_AUTHOR_EMAIL", "ann@example.com".to_string())
+            ]
+        );
+        let (name, email) = user();
+        assert!(user_author(false, name, email).is_empty());
+        assert_eq!(
+            ident_parts("Dev Server <server@example.com> 1700000000 +0000\n"),
+            Some(("Dev Server".to_string(), "server@example.com".to_string()))
+        );
+        assert_eq!(ident_parts("fatal: no identity"), None);
+        assert_eq!(
+            user_author(true, Some("Ann Dev".to_string()), None),
+            [("GIT_AUTHOR_NAME", "Ann Dev".to_string())],
+            "no email: git's own for the email"
+        );
+    }
 
     /// git's own `credential fill` with the helper for `prefix`, asked for `host`: what it answers.
     fn fill(prefix: &str, host: &str) -> Option<String> {
