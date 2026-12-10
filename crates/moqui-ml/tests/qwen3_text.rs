@@ -670,11 +670,12 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
                 format!("https://huggingface.co/{repository}/resolve/{revision}/{}", file.path)
             );
         }
-        // a chat model is its publisher's GGUF, the others safetensors
+        // a chat model is its publisher's GGUF, the others safetensors (one file, or shards with their index: the 1.7B
+        // speech to text)
         let weights = if entry.mode == Mode::Chat {
             ".gguf"
         } else {
-            "model.safetensors"
+            ".safetensors"
         };
         assert!(entry.files.iter().any(|f| f.path.ends_with(weights)), "{}", entry.id);
         assert_eq!(

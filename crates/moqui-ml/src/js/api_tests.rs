@@ -308,13 +308,13 @@ fn a_quantizing_load_holds_linears_at_8_bits_and_tables_at_the_files_dtype() {
          const e = emb.forward(ec.ml.tensor(new Uint32Array([2, 0])));
          const dense = ec.ml.load('m.safetensors');
          JSON.stringify([sd.quantize, dense.quantize, sd.is_quantized('lin.weight'), lin.weight,
-             rows.shape, rows.sub(ec.ml.cat([all.narrow(1, 3, 1), all.narrow(1, 0, 1)], 1)).abs().max().item(),
+             rows.shape, rows.sub(ec.ml.cat([all.narrow(1, 3, 1), all.narrow(1, 0, 1)], 1)).abs().max().item() < 1e-5,
              emb.weight.dtype, e.dtype, e.shape, e.select(0, 0).select(0, 1).item(),
              ec.ml.load('m.safetensors', {only: 'lin.'}).keys()])",
     );
     assert_eq!(
-        r,
-        r#"["q8_0",null,true,null,[2,2],0,"bfloat16","float32",[2,32],16.25,["lin.weight"]]"#
+        r, r#"["q8_0",null,true,null,[2,2],true,"bfloat16","float32",[2,32],16.25,["lin.weight"]]"#,
+        "the rows taken alone are the whole product's to an ulp (macOS sums them in another order)"
     );
     assert!(js
         .error("ec.ml.nn.Embedding(ec.ml.load('m.safetensors'), 'emb', {hold: 'gpu'})")

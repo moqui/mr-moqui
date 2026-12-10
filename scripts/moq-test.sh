@@ -1781,8 +1781,12 @@ if have zip && have unzip && have tar && have gzip; then
     check "archive --no-data readme names the ML helper" 0 'moqui-ml-helper is the built-in engine.s program' -- \
         unzip -p "$O/clean.zip" clean/README.txt
     lacks "archive --no-data readme has no .env paragraph" '\.env holds' -- unzip -p "$O/clean.zip" clean/README.txt
-    # --nobuild with a newer debug binary: the helper beside it, never the release one, and nothing built
+    # --nobuild with a newer debug binary: the helper beside it, never the release one, and nothing built. The release
+    # binary is made clearly older for these checks (macOS's bash 3.2 compares -nt in whole seconds, and both are made
+    # within one), and its time put back after them.
     mkdir -p "$R/target/debug"
+    touch -r "$R/target/release/moqui" "$R/release.mtime"
+    touch -t 200001010000 "$R/target/release/moqui"
     cp "$R/target/release/moqui.keep" "$R/target/debug/moqui"
     touch "$R/target/debug/moqui"
     : >"$R/cargo.log"
@@ -1798,6 +1802,8 @@ if have zip && have unzip && have tar && have gzip; then
         sh -c "mkdir -p '$O/nbbin' && '$M' archive --binary --nobuild '$O/nbbin/nb.gz' && gzip -dc '$O/nbbin/nb-ml-helper.gz'"
     lacks "archive --nobuild built no ML helper" 'moqui-ml-helper' -- cat "$R/cargo.log"
     rm -rf "$R/target/debug" "$O/nbbin" "$O/nb.zip"
+    touch -r "$R/release.mtime" "$R/target/release/moqui"
+    rm -f "$R/release.mtime"
     check "archive refuses inside runtime" 1 'is inside runtime' -- "$M" archive "$R/runtime/x.zip"
     ln -s "$R" "$FIX/root-link"
     check "archive refuses inside runtime through a symlink" 1 'is inside runtime' -- "$M" archive "$FIX/root-link/runtime/x.zip"

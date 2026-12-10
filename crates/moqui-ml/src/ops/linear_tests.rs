@@ -158,9 +158,14 @@ fn rows_of_a_dense_layer_on_the_test_device() {
 }
 
 /// candle's f16 form (a GGUF weight with CANDLE_DEQUANTIZE_ALL_F16) keeps its form in its rows: an f32 input gives f32,
-/// as the whole layer does, and the rows' bytes are counted.
+/// as the whole layer does, and the rows' bytes are counted. Passed over with Accelerate (every macOS build of the
+/// helper, and moqui-ml in a workspace test there), which refuses an f16 product.
 #[test]
 fn rows_of_candles_f16_form_take_an_f32_input() {
+    if cfg!(feature = "accelerate") {
+        eprintln!("passed over: Accelerate has no f16 matrix multiply");
+        return;
+    }
     let w = random(&[8, 32], 17);
     let f16 = w.to_dtype(DType::F16).unwrap().as_candle().unwrap().clone();
     let layer = Linear::new(LinearWeight::Quantized(QuantizedWeight(QMatMul::TensorF16(f16))), None);
