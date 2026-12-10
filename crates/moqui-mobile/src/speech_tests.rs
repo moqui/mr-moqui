@@ -135,7 +135,8 @@ fn the_apps_model_scripts_are_staged_once_and_again_when_they_change() {
         .ends_with("// changed\n"));
     assert!(!dir.with_extension("new").exists() && !dir.with_extension("old").exists());
 
-    // the phone offers the framework's two speech models from them, never a path
+    // the phone offers every speech model of the framework from them (no filter by device; the tested 0.6B ones
+    // first in each family, the ones used when both are there), never a path
     let speech = DeviceSpeech::phone(&dir, &scratch.0.join("speech/models"), Arc::new(Unmetered));
     let answer = moqui_client_tauri::speech::models_json(&speech);
     let ids: Vec<&str> = answer["models"]
@@ -144,7 +145,15 @@ fn the_apps_model_scripts_are_staged_once_and_again_when_they_change() {
         .iter()
         .filter_map(|model| model["id"].as_str())
         .collect();
-    assert_eq!(ids, ["qwen3-asr-0.6b", "qwen3-tts-0.6b-customvoice"]);
+    assert_eq!(
+        ids,
+        [
+            "qwen3-asr-0.6b",
+            "qwen3-asr-1.7b",
+            "qwen3-tts-0.6b-customvoice",
+            "qwen3-tts-1.7b-customvoice"
+        ]
+    );
     assert!(!answer.to_string().contains(&scratch.0.display().to_string()));
     speech.shutdown();
 

@@ -32,9 +32,16 @@ fn the_shell_is_offered_the_frameworks_speech_models_with_no_path() {
     assert_eq!(answer["built"], true);
     let list = answer["models"].as_array().expect("models");
     let ids: Vec<&str> = list.iter().filter_map(|model| model["id"].as_str()).collect();
+    // every speech model of the catalog, whatever the device: the person may try any. The tested 0.6B ones come
+    // first in each family, so with more than one downloaded they are the ones used (the first present of its kind)
     assert_eq!(
         ids,
-        ["qwen3-asr-0.6b", "qwen3-tts-0.6b-customvoice"],
+        [
+            "qwen3-asr-0.6b",
+            "qwen3-asr-1.7b",
+            "qwen3-tts-0.6b-customvoice",
+            "qwen3-tts-1.7b-customvoice"
+        ],
         "speech models only"
     );
     for model in list {
