@@ -206,6 +206,23 @@ leave room for both.
 - **A message** in the drawer or the terminal, and one a manager sends a worker or a delegate, is at most 64,000
   characters, room for a pasted document.
 
+## Choosing a model
+
+The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each
+model and reports them by role, so a model can be chosen for the work an agent does. On the Claude models:
+
+- **Navigation and app use** (the `assist` agent, at low reasoning): a fast-tier model does it, and costs a fraction of
+  the others; a larger one is not more right on screens, forms and approvals.
+- **Business and data analysis** (Insights' datasets, a currency kept apart, a comparison, a cost refused): a
+  balanced-tier model answers as well as a thorough one, at about half its cost; a fast one now and then misses the
+  cause of a change or the chart.
+- **Development** (Dev Assist, at medium reasoning): a thorough-tier model. A balanced one makes more first-pass
+  mistakes (a change set proposed again, a rule of the story missed), and higher reasoning gains it little. A whole
+  requirement in one conversation, from the interview to tested code, passes 128k of context, so a model with a large
+  window and its prompt cache matter more than the price a token.
+
+`tier` and `<bind feature>` in the conf, or an agent's own `tier`, give each agent its model.
+
 ## The calls
 
 ### `GET bootstrap`
