@@ -487,7 +487,7 @@ test("a menu image of type icon is a Quasar icon name for q-icon, or CSS classes
     assert.doesNotMatch(shell, /navHistoryList|screenHistory/);
 });
 
-test("an m-screen-context registers with the root, follows its props and leaves on unmount; the latest one is the screen context", () => {
+test("an m-screen-context registers with the root, follows its props and leaves on unmount; the latest one is the screen context, posted once as a recent record", () => {
     const options = qvt.rootOptions({ basePath: "/apps", linkBasePath: "/qapps", appRootPath: "" });
     const data = options.data();
     assert.deepEqual(data.screenContexts, []);
@@ -529,6 +529,28 @@ test("an m-screen-context registers with the root, follows its props and leaves 
     assert.deepEqual(root.screenContexts, []);
     // the canvas the reach list names is in the shell
     assert.match(qvt.components["m-qapps-root"].template, /<q-page-container id="m-canvas">/);
+
+    // Round 2 browser check (plans/MR-Upgrade-Framework.md): the root's screenRecord watcher posts a record screen's record
+    // once to /apps/recentRecord, its path under the apps root; the same record and screen again does not, another does
+    const posted = [], original = moqui.request;
+    moqui.request = (url, opts) => { posted.push({ url, params: opts.params }); return Promise.resolve({}); };
+    try {
+        Object.assign(root, { userId: "U1", linkBasePath: "/qapps", currentPathList: ["marble", "Task", "TaskSummary"], extraPathList: [],
+            currentParameters: { workEffortId: "ACME-1" } });
+        Object.defineProperty(root, "currentLinkPath", { configurable: true, get: () => options.computed.currentLinkPath.call(root) });
+        const opened = (id) => { const task = make({ recordEntity: "mantle.work.effort.WorkEffort", recordId: id, title: id });
+            comp.mounted.call(task); options.watch.screenRecord.call(root, root.screenRecord); return task; };
+        comp.unmounted.call(opened("ACME-1"));
+        opened("ACME-1");
+        assert.equal(posted.length, 1);
+        assert.equal(posted[0].url, "/apps/recentRecord");
+        assert.deepEqual([posted[0].params.recordId, posted[0].params.screenPath, posted[0].params.screenParameters],
+            ["ACME-1", "marble/Task/TaskSummary", '{"workEffortId":"ACME-1"}']);
+        opened("ACME-2");
+        assert.equal(posted.length, 2);
+    } finally {
+        moqui.request = original;
+    }
 });
 
 test("a screen the client bundled is not fetched, and its style is added once", async () => {
