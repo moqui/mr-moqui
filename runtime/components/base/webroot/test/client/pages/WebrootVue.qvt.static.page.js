@@ -433,7 +433,9 @@ test("Parity: row selection is a checkbox set over the rows' ids, a checkbox for
     assert.deepEqual(set.checkboxValues, ["E1", "E2"]);
     assert.equal(set.checkboxParameter, "itemId");
     assert.equal(set.checkboxCount, 2);
-    const table = text.slice(text.indexOf("<div role='grid' class='table q-table' id='PickList_table'>"));
+    // a grid of checked rows: aria-multiselectable (the rows' aria-selected follow their check boxes)
+    const table = text.slice(text.indexOf("<div role='grid' class='table q-table' aria-multiselectable='true' id='PickList_table'>"));
+    assert.ok(table.length < text.length, text);
     assert.equal((table.match(/<q-checkbox dense='' size='sm'/g) || []).length, 2, table);
     // the menu of the head holds the action: its dialog and the form-single that posts the selected rows
     assert.match(table, /<m-container-dialog[^>]*button-text='Archive'/);

@@ -514,7 +514,8 @@ return function render(_ctx, _cache) {
           role: "row",
           class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}]),
           tabindex: _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 0 : -1,
-          "aria-selected": _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 'true' : 'false'
+          "aria-selected": _ctx._moquiRowType === 'total' ? undefined : (_ctx.mqSel ? !!_ctx.mqSel.checkboxStates[_ctx.rowIndex] : _ctx.rowIndex === 0) ? 'true' : 'false',
+          "aria-current": _ctx._moquiRowType !== 'total' && _ctx.mqSel && _ctx.rowIndex === 0 ? 'true' : undefined
         }, [
           _createElementVNode("div", {
             role: "gridcell",
@@ -577,7 +578,7 @@ return function render(_ctx, _cache) {
               }, null, 8, ["value"])
             ])
           ])
-        ], 10, ["tabindex", "aria-selected"])
+        ], 10, ["tabindex", "aria-selected", "aria-current"])
       ]),
       selection: _withCtx((mqSelSet) => [
         _createVNode(_component_q_card, { flat: "" }, {

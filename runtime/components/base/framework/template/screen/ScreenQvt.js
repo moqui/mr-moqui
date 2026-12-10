@@ -1920,8 +1920,10 @@
                 const priorities = visible.map((col) => col.reduce((least, f) => (f.priority && (!least || f.priority < least) ? f.priority : least), 0));
                 const columnsInfo = "{fields:[" + visible.map((col) => "[" + col.map((f) => sq(f.name)).join(",") + "]").join(",") + "]" +
                     (priorities.some((p) => p > 0) ? ",priorities:[" + priorities.join(",") + "]" : "") + "}";
+                // with selection the grid is aria-multiselectable: its checked rows are aria-selected (listKeys.mark leaves them)
                 w(' <div role="grid" class="' + cls("table q-table", xn(at(n, "style")) || null) + '" id="' + e(formId) + '_table"' +
-                    A({ "data-count": pageOf("Count"), "data-page-index": pageOf("PageIndex"), "data-page-size": pageOf("PageSize"), "v-m-columns": columnsInfo }) + ">");
+                    A({ "aria-multiselectable": rowSel ? "true" : null, "data-count": pageOf("Count"), "data-page-index": pageOf("PageIndex"), "data-page-size": pageOf("PageSize"),
+                        "v-m-columns": columnsInfo }) + ">");
                 if (!skipHeader) {
                     w('<div role="rowgroup" class="thead"><div role="row" class="tr">');
                     if (rowSel) {
@@ -2004,8 +2006,11 @@
                     st.entry = String(i);
                     const total = ctx("_moquiRowType") === "total";
                     // in a list with a peek-url the row's index, by which the peek pane finds its key
+                    // the row the keys act on is aria-selected; with selection the checked rows are, and that row is aria-current
+                    const aria = total ? "" : rowSel ? ' :aria-selected="formProps.checkboxStates[' + i + '] ? \'true\' : \'false\'"' + (roving ? "" : ' aria-current="true"')
+                        : ' aria-selected="' + (roving ? "false" : "true") + '"';
                     w('<div role="row" class="tr' + (total ? " text-weight-bold m-total-row" : "") + '"' + (views && at(n, "peek-url") ? ' data-row="' + i + '"' : "") +
-                        (total ? "" : ' tabindex="' + (roving ? "-1" : "0") + '" aria-selected="' + (roving ? "false" : "true") + '"') + ">");
+                        (total ? "" : ' tabindex="' + (roving ? "-1" : "0") + '"' + aria) + ">");
                     if (!total) roving = true;
                     if (rowSel) {
                         w('<div role="gridcell" class="td">' + (ids[i] ? '<q-checkbox dense size="sm" :model-value="formProps.checkboxStates[' + i + ']" @update:model-value="(value, event) => { formProps.clickCheckbox(event || {}, ' + i + '); formProps.checkboxStates[' + i + '] = value; }"></q-checkbox>' : "") + "</div>");

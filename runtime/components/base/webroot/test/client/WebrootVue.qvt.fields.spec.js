@@ -155,6 +155,10 @@ feature("compact fields keep their value inside the box; a list's text wraps and
                 <div role="gridcell" class="td"><div class="form-group"><q-btn dense no-caps label="Receive"></q-btn></div></div>
               </div></div>
             </div></div>
+            <div id="qvueBox" style="width:140px"><m-form-list name="Qvue" :rows="[{a:'one',b:'a longer text of a few words in its column'}]" skip-form selection>
+              <template v-slot:header><div class="th">A</div><div class="th">B</div></template>
+              <template v-slot:row="{fields}"><div class="td">{{fields.a}}</div><div class="td">{{fields.b}}</div></template>
+            </m-form-list></div>
             <div id="holder" class="row" style="width:500px"><div class="col-auto"><div class="q-table__container q-table--dense q-table--flat">
               <div role="grid" class="table q-table" id="auto" v-m-columns="{fields:[['a'],['b'],['c']]}">
                 <div role="rowgroup" class="thead"><div role="row" class="tr"><div role="columnheader" class="th"><div class="form-title">A</div></div>
@@ -166,7 +170,7 @@ feature("compact fields keep their value inside the box; a list's text wraps and
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},methods:{getCsrfToken(){},addNotify(){}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
-            ['m-form','m-text-line','m-date-time','m-drop-down'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            ['m-form','m-text-line','m-date-time','m-drop-down','m-form-list','m-form-link','m-form-paginate','m-form-go-page'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             app.directive('m-columns', moqui.qvt.columnsDirective);
             moqui.applyDensity('compact');
             window.vm=moqui.webrootVue=app.mount('#app');
@@ -300,6 +304,19 @@ feature("compact fields keep their value inside the box; a list's text wraps and
         })
         assert.deepEqual([auto.narrow, auto.wide], [['C'], []], JSON.stringify(auto))
         assert.deepEqual(auto.scaled, auto.needs, JSON.stringify(auto))
+        // a .qvue's list (m-form-list) fits its columns by the defaults: narrow, its text column goes (its selection column kept out
+        // of the room), and it comes back as its box widens
+        const qvue = page.evaluate(async () => {
+            const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+            const table = document.getElementById('Qvue_table'), box = document.getElementById('qvueBox')
+            const off = () => Array.from(table.querySelectorAll('.thead [role="columnheader"]:not(.m-cols-more)')).map((th) => th.classList.contains('m-col-off'))
+            await frames()
+            const narrow = { off: off(), more: !!table.querySelector('.m-cols-more-btn') }
+            box.style.width = '1000px'
+            await frames()
+            return { narrow, wide: { off: off(), more: !!table.querySelector('.m-cols-more-btn') } }
+        })
+        assert.deepEqual(qvue, { narrow: { off: [false, false, true], more: true }, wide: { off: [false, false, false], more: false } })
         // m-wrap lets a date wrap where its cell is narrow; a button keeps its label on one line
         const other = page.evaluate(() => ({ span: document.getElementById('span').getBoundingClientRect().height,
             button: document.getElementById('receive').getBoundingClientRect().height }))

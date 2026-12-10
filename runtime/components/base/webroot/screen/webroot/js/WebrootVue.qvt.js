@@ -496,6 +496,7 @@
         },
         // the rows of a list's grid, and the cells of a row, not those of a list inside a cell nor the +n control
         rowsOf: (table) => Array.from(table.querySelectorAll(".tr")).filter((row) => row.closest(".table") === table),
+        // (a cell by its class, td or th: an element without one is no table cell in the CSS, whatever its role)
         cellsOf: (row) => Array.from(row.querySelectorAll(".td, .th")).filter((cell) => cell.closest(".tr") === row && !cell.classList.contains("m-cols-more")),
         // the head row, its cells, the selection cells before the columns, and the rows of as many cells (not a sub-row)
         layout(table) {
@@ -642,7 +643,8 @@
             tables.forEach((table) => { for (let el = table.parentElement; el; el = el.parentElement) keep(el); });
             keep(root.document.scrollingElement);
             tables.forEach((table) => table.classList.add("m-cols-probe"));
-            const rooms = tables.map((table) => listColumns.roomOf(table));
+            // a grid not laid out as a table (a page without WebrootVue.qvt.css) has no columns to fit: no room
+            const rooms = tables.map((table) => (root.getComputedStyle(table).display === "table" ? listColumns.roomOf(table) : 0));
             tables.forEach((table) => table.classList.remove("m-cols-probe"));
             const measured = tables.filter((table, index) => !table._mCols && rooms[index] > 0);
             const lays = measured.map((table) => listColumns.layout(table));
@@ -2048,12 +2050,15 @@
             const columnsRow = (rowIndex, multiProps) => {
                 const total = !!this.rows[rowIndex] && this.rows[rowIndex]._moquiRowType === "total";
                 const rowClass = total ? "tr text-weight-bold m-total-row" : "tr";
-                // the roving tabindex of the row keys (moqui.listKeys)
+                // the roving tabindex of the row keys (moqui.listKeys); the row they act on is aria-selected, or with selection the checked
+                // rows are and that row is aria-current (an aria-multiselectable grid, as m-form-list's)
                 const tabindex = total ? undefined : rowIndex === 0 ? 0 : -1;
-                if (multiProps || this.skipForm) return h("div", { role: "row", class: rowClass, tabindex, "aria-selected": total ? undefined : rowIndex === 0 ? "true" : "false", key: this.generation + "_" + rowIndex }, [selCell(rowIndex)].concat(cellsOf(this.rowScope(rowIndex, formScope, multiProps, null))));
+                const aria = total ? {} : sel ? { "aria-selected": sel.checkboxStates && sel.checkboxStates[rowIndex] ? "true" : "false", "aria-current": rowIndex === 0 ? "true" : undefined }
+                    : { "aria-selected": rowIndex === 0 ? "true" : "false" };
+                if (multiProps || this.skipForm) return h("div", Object.assign({ role: "row", class: rowClass, tabindex, key: this.generation + "_" + rowIndex }, aria), [selCell(rowIndex)].concat(cellsOf(this.rowScope(rowIndex, formScope, multiProps, null))));
                 const initial = Object.assign({}, this.rowInitial ? this.rowInitial(this.rowScope(rowIndex, formScope, null, null)) : {},
                     { moquiFormName: this.name, pageIndex: String((this.pkg && this.pkg.pageIndex) || 0) });
-                return h("div", { role: "row", class: rowClass, tabindex, "aria-selected": total ? undefined : rowIndex === 0 ? "true" : "false", key: this.generation + "_" + rowIndex }, [selCell(rowIndex), h(V.resolveComponent("m-form"), { name: this.idVal + "_" + rowIndex, id: this.idVal + "_" + rowIndex, action: this.action, disable: this.disableKey ? this.rows[rowIndex][this.disableKey] !== false : this.disable, fieldsInitial: initial,
+                return h("div", Object.assign({ role: "row", class: rowClass, tabindex, key: this.generation + "_" + rowIndex }, aria), [selCell(rowIndex), h(V.resolveComponent("m-form"), { name: this.idVal + "_" + rowIndex, id: this.idVal + "_" + rowIndex, action: this.action, disable: this.disableKey ? this.rows[rowIndex][this.disableKey] !== false : this.disable, fieldsInitial: initial,
                     focusField: rowIndex === 0 && this.focusKind === "r" ? this.focusField : undefined },
                     { default: (formProps) => cellsOf(this.rowScope(rowIndex, formScope, null, formProps)) })]);
             };
@@ -2112,7 +2117,7 @@
             // not have, so a walk of its rows asks for its other pages in that order (recordWalk.listOf)
             const ownQuery = Object.assign({}, this.searchObj);
             delete ownQuery.pageIndex;
-            const table = h("div", { role: "grid", class: "table q-table", id: this.idVal + "_table", "data-count": page.count, "data-page-index": page.pageIndex, "data-page-size": page.pageSize,
+            const table = h("div", { role: "grid", class: "table q-table", "aria-multiselectable": sel ? "true" : undefined, id: this.idVal + "_table", "data-count": page.count, "data-page-index": page.pageIndex, "data-page-size": page.pageSize,
                 "data-list-query": Object.keys(ownQuery).length ? moqui.objToSearch(ownQuery) : undefined }, [
                 this.skipHeader ? null : h("div", { role: "rowgroup", class: "thead" }, [h("div", { role: "row", class: "tr" }, header), subHeader]),
                 h("div", { role: "rowgroup", class: "tbody" }, [specialRow("first"), specialRow("second")].concat(multiForm ? [body] : body, [specialRow("last")]))
@@ -3607,6 +3612,8 @@
             savedFinds: Boolean, selectColumns: Boolean, allButton: Boolean, csvButton: Boolean, textButton: Boolean, pdfButton: Boolean,
             selection: Boolean, selectionField: String, columns: [String, Number] },
         data() { return { rowList: [], paginate: null, searchObj: {}, selected: [], loading: false }; },
+        // the directive here, so a page that registers only this component fits its columns too
+        directives: { "m-columns": qvt.columnsDirective },
         template:
             '<div>' +
                 '<template v-if="!multi && !skipForm">' +
@@ -3630,7 +3637,8 @@
                         '<slot name="headerForm" :search="formProps.fields"></slot>' +
                     '</m-form-link>' +
                     // with selection the checked rows are aria-selected and the keys' row aria-current (listKeys.mark)
-                    '<div role="grid" class="table q-table" :aria-multiselectable="selection ? \'true\' : null" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize">' +
+                    // v-m-columns: the columns that fit the list's width (moqui.listColumns), by the defaults (a .qvue's cells declare none)
+                    '<div role="grid" class="table q-table" :aria-multiselectable="selection ? \'true\' : null" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize" v-m-columns>' +
                         '<div v-if="!skipHeader" role="rowgroup" class="thead">' +
                             '<div role="row" class="tr">' +
                                 '<div v-if="selection" role="columnheader" class="th m-sel"><q-checkbox dense size="sm" :model-value="allSelected" @update:model-value="selectAll"></q-checkbox></div>' +

@@ -642,10 +642,10 @@ exactly one row at `0` (`listKeys.settle`: the focused row, else the first). The
 `role="grid"` on the table, `rowgroup` on its head and body, `row` on each row, `columnheader` and `gridcell` on the cells, in
 the macros, `m-static-form-list` and `m-form-list` (round 3: its cells are a `.qvue`'s slots, so after each draw
 `listKeys.cellRoles` gives a child of a row with no role its own, a `th` or a cell of the head's row `columnheader`, else
-`gridcell`; its header find form is before the grid; with `selection` the grid is `aria-multiselectable`, the checked rows are
-`aria-selected` and the row the keys act on is `aria-current`); the row the keys act on, the one at
-tabindex 0, is `aria-selected="true"` and the others `false` (`listKeys.mark`), while the selection check box says what is
-selected. A focused row is described by a hidden hint of its keys (`aria-describedby`, `labels.listKeysHint`). The focus ring
+`gridcell`; its header find form is before the grid); the row the keys act on, the one at tabindex 0, is
+`aria-selected="true"` and the others `false` (`listKeys.mark`). A list with selection (`row-selection` in the macros and
+`m-static-form-list`, `selection` in `m-form-list`) is `aria-multiselectable` instead: its checked rows are `aria-selected`,
+bound to their check boxes, and the row the keys act on is `aria-current`, which `listKeys.mark` moves. A focused row is described by a hidden hint of its keys (`aria-describedby`, `labels.listKeysHint`). The focus ring
 is a transparent outline too, so forced colors draw it. Roving tabindex rather than `aria-activedescendant`: the focus is on
 the row itself, so the browser scrolls it into view, `:focus-visible` draws its ring (a line above and below its cells), a
 screen reader reads the row, and Tab goes on into its links and fields; the Quasar controls in a row take the focus
@@ -1134,7 +1134,9 @@ the columns left out, and a click shows them all, the list then scrolling sidewa
 fits them again; when it goes while it has the focus, the focus goes to the head row. The values of every row are then side by
 side, which a row's tooltip or expansion would not give, and the control works by keyboard and on a touch screen; the record
 itself (its row's link, or peek beside the list) shows every value too. A list without a header row is not fitted.
-`m-form-list` (a `.qvue`'s list) is not fitted yet.
+`m-form-list` (a `.qvue`'s list) is fitted by the defaults: its cells are the `.qvue`'s slots, which declare no priority and
+name no fields, so no filter keeps a column of it; a slot's cell is a column only with the class `td` (`th` in the header), as
+a div table needs.
 
 The terminal does not read `priority`: it lays out a list's columns in order and scrolls a wide one sideways with its first
 column kept (Shift+Right, [TUI](TUI.md)), so every column stays in reach in the order of the titles; leaving some out by
