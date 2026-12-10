@@ -221,6 +221,18 @@ pub struct Refusal {
     pub available: Option<u64>,
     pub limit: Option<u64>,
     pub held: u64,
+    /// The GPU it would load on, whose memory `need` is of (plans/ML-Helper.md H-6); absent on a CPU, and from a
+    /// helper before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<Box<OnGpu>>,
+}
+
+/// The GPU a load would be on (`cuda:0`), and its free memory less what loads under way there will take
+/// (`moqui_ml::session::OnGpu`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnGpu {
+    pub device: String,
+    pub available: Option<u64>,
 }
 
 // ---- The engine (moqui_ml::session::Engine) ----
@@ -462,13 +474,24 @@ pub struct OpenBounds {
     pub affinity: Option<String>,
 }
 
-/// How a model would fit now (System's mark).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// How a model would fit now (System's mark), from best to worst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Fit {
     Fits,
     Tight,
     TooLarge,
+}
+
+/// How a model would fit now and where (`moqui_ml::session::FitReport`): the GPU it would load on (none for the CPU),
+/// its need there at the dtype it loads at, and that memory's free and total bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FitReport {
+    pub fit: Fit,
+    pub device: Option<String>,
+    pub need: Need,
+    pub free: Option<u64>,
+    pub total: Option<u64>,
 }
 
 /// A model with sessions.
@@ -534,9 +557,13 @@ impl std::error::Error for SessionError {}
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use moqui_ml_meta::store::mib;
+        match &self.gpu {
+            Some(gpu) => write!(f, "does not fit on {}", gpu.device)?,
+            None => write!(f, "does not fit in memory")?,
+        }
         write!(
             f,
-            "does not fit in memory: it needs {} ({} of weights and {} of working memory)",
+            ": it needs {} ({} of weights and {} of working memory)",
             mib(self.need.total()),
             mib(self.need.weights_bytes),
             mib(self.need.working_bytes)
@@ -544,8 +571,18 @@ impl std::fmt::Display for Refusal {
         if self.need_now != self.need.total() {
             write!(f, ", {} now as its weights are loaded", mib(self.need_now))?;
         }
+        if let Some(OnGpu {
+            device,
+            available: Some(available),
+        }) = self.gpu.as_deref()
+        {
+            write!(f, "; {} of {device}'s memory is free", mib(*available))?;
+        }
         if let Some(available) = self.available {
-            write!(f, "; {} is available", mib(available))?;
+            match self.gpu {
+                Some(_) => write!(f, "; {} of the host's memory is available", mib(available))?,
+                None => write!(f, "; {} is available", mib(available))?,
+            }
         }
         if let Some(limit) = self.limit {
             write!(

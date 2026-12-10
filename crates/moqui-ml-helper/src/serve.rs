@@ -410,7 +410,7 @@ fn body_name(body: &Body) -> &'static str {
         Body::Failed(_) => "failure",
         Body::Log(_) => "log line",
         Body::Status(_) => "status",
-        Body::Fit(_) => "fit",
+        Body::Fit(_) | Body::Placed(_) => "fit",
         Body::Unloaded { .. } => "unload's answer",
         Body::Opened => "open's answer",
         _ => "message",
@@ -484,6 +484,10 @@ impl Served {
             (Body::Close, _, Some(session)) => self.close(session),
             (Body::AskFit { model, need }, Some(call), _) => {
                 self.reply(Some(call), Body::Fit(self.engine.fit(&model, &need).into()));
+            }
+            (Body::AskPlace { spec }, Some(call), _) => {
+                let spec: moqui_ml::session::ModelSpec = (*spec).into();
+                self.reply(Some(call), Body::Placed(self.engine.fit_spec(&spec).into()));
             }
             (Body::Unload { model }, Some(call), _) => {
                 let sessions = self.engine.unload(&model);
@@ -704,8 +708,27 @@ impl Served {
                 })
                 .collect(),
             memory: hardware::memory(),
-            devices: self.devices.clone(),
+            devices: self.devices(),
         }
+    }
+
+    /// The hello's devices, each GPU's memory measured again now (as admission measures it).
+    fn devices(&self) -> Vec<DeviceInfo> {
+        let mut devices = self.devices.clone();
+        for device in &mut devices {
+            let Some(kind) = device
+                .kind
+                .known()
+                .filter(|kind| *kind != moqui_ml::device::DeviceKind::Cpu)
+            else {
+                continue;
+            };
+            if let Some(memory) = self.engine.device_memory(kind) {
+                device.total_bytes = memory.total_bytes.or(device.total_bytes);
+                device.free_bytes = memory.available_bytes;
+            }
+        }
+        devices
     }
 }
 
@@ -725,6 +748,8 @@ fn body_kind(body: &Body) -> &'static str {
         Body::Close => "close",
         Body::AskFit { .. } => "ask_fit",
         Body::Fit(_) => "fit",
+        Body::AskPlace { .. } => "ask_place",
+        Body::Placed(_) => "placed",
         Body::Unload { .. } => "unload",
         Body::Unloaded { .. } => "unloaded",
         Body::AskStatus => "ask_status",

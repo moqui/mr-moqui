@@ -46,8 +46,8 @@ use serde_json::Value;
 
 use crate::frame::{read_frame, write_frame, Frame, MAX_PAYLOAD};
 use crate::types::{
-    Chunk, DeviceName, EngineConfig, EngineName, Fit, LoadedModel, Memory, Mode, ModelSpec, Need, OpenBounds, Pcm,
-    Request, Response, SessionError, TensorEngine,
+    Chunk, DeviceName, EngineConfig, EngineName, Fit, FitReport, LoadedModel, Memory, Mode, ModelSpec, Need,
+    OpenBounds, Pcm, Request, Response, SessionError, TensorEngine,
 };
 use crate::{ProtoError, PROTOCOL};
 
@@ -107,6 +107,11 @@ pub enum Body {
     AskFit { model: String, need: Need },
     /// Helper: the fit.
     Fit(Fit),
+    /// Server, a call: how the model `spec` would fit now and where, on the device it would load on at the dtype it
+    /// loads at there (plans/ML-Helper.md H-6). A helper before it answers `error`, and the server asks `AskFit`.
+    AskPlace { spec: Box<ModelSpec> },
+    /// Helper: the fit, the device and its memory.
+    Placed(FitReport),
     /// Server, a call: unload the idle sessions of `model`.
     Unload { model: String },
     /// Helper: how many were unloaded.
@@ -195,7 +200,12 @@ pub struct DeviceInfo {
     /// As the system names it (`NVIDIA GeForce RTX 4090`, `Apple M1 Pro`).
     pub name: String,
     pub total_bytes: Option<u64>,
+    /// Measured as admission measures it (`moqui_ml::device::gpu_memory`), again at each status.
     pub free_bytes: Option<u64>,
+    /// Whether it computes in bf16 (NVIDIA's Vulkan does not, and loads a bf16 file at f32); absent is unknown, and from
+    /// a helper before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bf16: Option<bool>,
 }
 
 /// What a helper holds and waits on.

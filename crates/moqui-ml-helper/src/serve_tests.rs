@@ -155,6 +155,7 @@ impl Server {
                 name: "cpu".to_string(),
                 total_bytes: None,
                 free_bytes: None,
+                bf16: None,
             }]),
         };
         let helper = std::thread::spawn(move || serve(to_read, from_write, options));

@@ -70,6 +70,7 @@ impl Spawn for InProcess {
                 name: "cpu".to_string(),
                 total_bytes: None,
                 free_bytes: None,
+                bf16: None,
             }]),
         };
         std::thread::Builder::new()

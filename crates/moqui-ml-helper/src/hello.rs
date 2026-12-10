@@ -63,6 +63,7 @@ pub fn devices(found: &Hardware) -> Vec<DeviceInfo> {
         name: found.cpu.model.clone().unwrap_or_else(|| "cpu".to_string()),
         total_bytes: found.memory.total_bytes,
         free_bytes: found.memory.available_bytes,
+        bf16: None,
     }];
     let built = device::built_with();
     let engine = match gpu_engine(&built) {
@@ -106,15 +107,23 @@ pub fn devices(found: &Hardware) -> Vec<DeviceInfo> {
     devices
 }
 
-/// The device `kind` of `engine` when it opens (and runs its probe), named and sized from the hardware report's `gpu`.
+/// The device `kind` of `engine` when it opens (and runs its probe), named from the hardware report's `gpu` and sized
+/// as admission measures it (plans/ML-Helper.md H-6): candle's CUDA and Metal by their own reading, Burn's GPUs from
+/// the report's, which is the base of their estimate from now on (`device::set_reported_memory`).
 fn opened(engine: Engine, kind: DeviceKind, gpu: Option<&Gpu>) -> Option<DeviceInfo> {
     match device::device(engine, kind) {
-        Ok(_) => Some(DeviceInfo {
-            kind: kind.into(),
-            name: gpu.map_or_else(|| kind.name(), |gpu| gpu.name.clone()),
-            total_bytes: gpu.and_then(|gpu| gpu.total_bytes),
-            free_bytes: gpu.and_then(|gpu| gpu.free_bytes),
-        }),
+        Ok(device) => {
+            let (total, free) = (gpu.and_then(|gpu| gpu.total_bytes), gpu.and_then(|gpu| gpu.free_bytes));
+            device::set_reported_memory(&device, total, free);
+            let measured = device::gpu_memory(&device);
+            Some(DeviceInfo {
+                kind: kind.into(),
+                name: gpu.map_or_else(|| kind.name(), |gpu| gpu.name.clone()),
+                total_bytes: measured.and_then(|m| m.total_bytes).or(total),
+                free_bytes: measured.and_then(|m| m.available_bytes).or(free),
+                bf16: Some(device.supports_bf16()),
+            })
+        }
         Err(error) => {
             tracing::info!("{} is not offered: {error}", kind.name());
             None

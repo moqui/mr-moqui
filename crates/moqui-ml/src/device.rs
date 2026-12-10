@@ -249,6 +249,102 @@ pub fn set_kernel_cache(dir: &std::path::Path) {
     let _ = dir;
 }
 
+/// What a GPU has free now and in all, for admission (plans/ML-Helper.md H-6): candle's CUDA by its driver
+/// (`cuMemGetInfo`, for the whole device, other processes' use included); candle's Metal by its working set
+/// (`recommendedMaxWorkingSetSize` less what the device has allocated; compiled only on macOS); Burn's GPUs, whose
+/// runtimes say nothing of the device's free memory, an estimate: what the system reported free when the helper looked
+/// ([`set_reported_memory`]: nvidia-smi or amdgpu's sysfs, before it confined itself) less what CubeCL's pools reserve
+/// now beyond what they did then. `None` for a CPU, or what cannot be read.
+pub fn gpu_memory(device: &Device) -> Option<crate::hardware::Memory> {
+    if device.is_cpu() {
+        return None;
+    }
+    #[cfg(feature = "burn")]
+    if let Device::Burn(burn) = device {
+        let reserved = burn
+            .as_burn()
+            .memory_pool_usage()
+            .map_or(0, |usage| usage.bytes_reserved);
+        let reported = *reported().get(&device_name(device))?;
+        let free = reported
+            .free
+            .map(|free| free.saturating_sub(reserved.saturating_sub(reported.reserved)));
+        return Some(crate::hardware::Memory {
+            total_bytes: reported.total,
+            available_bytes: free,
+        });
+    }
+    candle_gpu_memory(device.as_candle()?)
+}
+
+#[cfg(feature = "cuda")]
+fn cuda_memory(cuda: &candle_core::CudaDevice) -> Option<crate::hardware::Memory> {
+    let (free, total) = cuda.cuda_stream().context().mem_get_info().ok()?;
+    Some(crate::hardware::Memory {
+        total_bytes: Some(total as u64),
+        available_bytes: Some(free as u64),
+    })
+}
+
+#[cfg_attr(
+    not(any(feature = "cuda", all(feature = "metal", target_vendor = "apple"))),
+    allow(unused_variables)
+)]
+fn candle_gpu_memory(device: &candle_core::Device) -> Option<crate::hardware::Memory> {
+    #[cfg(feature = "cuda")]
+    if let candle_core::Device::Cuda(cuda) = device {
+        return cuda_memory(cuda);
+    }
+    #[cfg(all(feature = "metal", target_vendor = "apple"))]
+    if let candle_core::Device::Metal(metal) = device {
+        use objc2_metal::MTLDevice;
+        let raw = metal.metal_device();
+        let total = raw.recommended_max_working_set_size() as u64;
+        let allocated = raw.current_allocated_size() as u64;
+        return Some(crate::hardware::Memory {
+            total_bytes: Some(total),
+            available_bytes: Some(total.saturating_sub(allocated)),
+        });
+    }
+    None
+}
+
+/// What the system said of a Burn GPU's memory, and what its pools reserved then.
+#[derive(Debug, Clone, Copy)]
+#[cfg(feature = "burn")]
+struct Reported {
+    total: Option<u64>,
+    free: Option<u64>,
+    reserved: u64,
+}
+
+#[cfg(feature = "burn")]
+fn reported() -> std::sync::MutexGuard<'static, HashMap<String, Reported>> {
+    static REPORTED: OnceLock<Mutex<HashMap<String, Reported>>> = OnceLock::new();
+    REPORTED
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The memory the system reports for `device` (nvidia-smi, amdgpu's sysfs), the base of [`gpu_memory`]'s estimate on
+/// Burn's GPUs; nothing for the others, which measure their own. The helper says it when it opens its GPUs, before it
+/// confines itself (it cannot run nvidia-smi after).
+pub fn set_reported_memory(device: &Device, total: Option<u64>, free: Option<u64>) {
+    #[cfg(feature = "burn")]
+    if let Device::Burn(burn) = device {
+        if !burn.is_cpu() {
+            let reserved = burn
+                .as_burn()
+                .memory_pool_usage()
+                .map_or(0, |usage| usage.bytes_reserved);
+            reported().insert(device_name(device), Reported { total, free, reserved });
+        }
+    }
+    #[cfg(not(feature = "burn"))]
+    let _ = (device, total, free);
+}
+
 /// The name of a device as [`DeviceKind::parse`] reads it (`cpu`, `metal:0`, `cuda:1`, `vulkan:0`), so that a name
 /// passed back gives the same device of the same engine. A GPU is named by the ordinal it was opened with: candle's own
 /// `gpu_id` for Metal is the device's registry id, not its ordinal.

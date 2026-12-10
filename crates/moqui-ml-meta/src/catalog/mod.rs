@@ -58,12 +58,20 @@
 //! - **`languages`**, **`voices`** (`id`, optional `name`, `language`, `gender`), and for an embedder **`embedding`**
 //!   (`dims`, `query_prefix`, `document_prefix`).
 //! - **`dtype`**: what the script runs the weights at (`f32` on a CPU when absent), for the memory estimate;
-//!   **`working_memory_mb`**: the working memory a session needs beyond its weights at the default context.
+//!   **`working_memory_mb`**: the working memory a session needs beyond its weights at the default context. A weight
+//!   file may say what its script loads it at where that is not `ec.ml.load`'s own rule (the dtype asked, else f32 on
+//!   a CPU and the file's on a GPU): `dtype` (always), `dtype_instead` (a dtype asked to the one loaded) and
+//!   `dtype_on` (with none asked, on a device class: `burn-cuda`), for the memory need on a GPU (plans/ML-Helper.md
+//!   H-6).
+//! - **`family`** and **`devices`** (plans/ML-Helper.md §2.2, H-6): the models of one family (`qwen3-asr`) are
+//!   variants of one model a binding may name by the family, resolved when a session opens: a variant for the GPU
+//!   (`devices` `["gpu"]` before one that also runs on a CPU) when the helper has one and it fits, else one for the
+//!   CPU. `devices` absent is both. A family is not a model's id, and its variants share a mode.
 //!
 //! An entry that does not parse or check is logged and skipped, and the rest are kept (failure tolerance); a file that
 //! is not JSON or has no `models` array is an error.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -123,13 +131,24 @@ pub struct ModelFile {
 }
 
 /// How a model's script loads one of its weight files, for the memory need (store/need.rs): the tensors under `only`,
-/// and with the entry's `quantize` unless `quantize` is false.
+/// with the entry's `quantize` unless `quantize` is false, and at the dtype its dtype rules give where they differ from
+/// `ec.ml.load`'s own ([`FileLoad::dtype_for`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileLoad {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<String>,
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     pub quantize: bool,
+    /// The dtype the script always loads it at, whatever the model's (Qwen3-TTS's codec at f32).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dtype: Option<String>,
+    /// A dtype asked for and the one the script loads at instead (Qwen3-TTS: f16 at f32, its code predictor overflows).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dtype_instead: BTreeMap<String, String>,
+    /// With no dtype asked, the dtype the script loads at on a device class ([`DEVICE_CLASSES`]; Qwen3-TTS: f32 on
+    /// `burn-cuda`, where bf16 drifts its speech).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dtype_on: BTreeMap<String, String>,
 }
 
 impl Default for FileLoad {
@@ -137,8 +156,56 @@ impl Default for FileLoad {
         FileLoad {
             only: None,
             quantize: true,
+            dtype: None,
+            dtype_instead: BTreeMap::new(),
+            dtype_on: BTreeMap::new(),
         }
     }
+}
+
+/// The device classes a file's `dtype_on` names: candle's `cpu`, `cuda` and `metal`; Burn's `burn-cpu` (Flex),
+/// `burn-cuda` (CubeCL's CUDA, compiled at run time), `vulkan` and `burn-metal`.
+pub const DEVICE_CLASSES: [&str; 7] = ["cpu", "cuda", "metal", "burn-cpu", "burn-cuda", "vulkan", "burn-metal"];
+
+/// A dtype as the catalog writes it (`f32`, `f16`, `bf16`), from any of the names scripts take (`float16`, `half`).
+pub fn dtype_name(dtype: &str) -> Option<&'static str> {
+    match dtype.trim().to_ascii_lowercase().as_str() {
+        "f32" | "float32" | "float" => Some("f32"),
+        "f16" | "float16" | "half" => Some("f16"),
+        "bf16" | "bfloat16" => Some("bf16"),
+        _ => None,
+    }
+}
+
+impl FileLoad {
+    /// What the script loads the file at with `asked` (the model's dtype) on a device of `class`: its own `dtype`, else
+    /// `asked` (or what `dtype_instead` gives for it), else `dtype_on`'s for the class; `None` is `ec.ml.load`'s own
+    /// rule (f32 on a CPU, the file's own on a GPU).
+    pub fn dtype_for(&self, asked: Option<&str>, class: Option<&str>) -> Option<String> {
+        if let Some(dtype) = &self.dtype {
+            return Some(dtype.clone());
+        }
+        match asked {
+            Some(asked) => {
+                let name = dtype_name(asked).unwrap_or(asked);
+                Some(
+                    self.dtype_instead
+                        .get(name)
+                        .cloned()
+                        .unwrap_or_else(|| name.to_string()),
+                )
+            }
+            None => class.and_then(|class| self.dtype_on.get(class).cloned()),
+        }
+    }
+}
+
+/// A hint of the devices a model is meant for, among its family's variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceHint {
+    Gpu,
+    Cpu,
 }
 
 fn yes() -> bool {
@@ -202,6 +269,10 @@ pub struct CatalogEntry {
     pub dtype: Option<String>,
     /// Working memory a session needs beyond the weights, in bytes.
     pub working_bytes: u64,
+    /// The family it is a variant of (plans/ML-Helper.md §2.2): a binding naming the family resolves to a variant.
+    pub family: Option<String>,
+    /// The devices it is meant for among its family's variants; empty is both.
+    pub devices: Vec<DeviceHint>,
     /// Which catalog it came from (the caller's name for it: a component's `ml/catalog.json`).
     pub source: String,
 }
@@ -217,6 +288,21 @@ impl CatalogEntry {
     /// The bytes of all its files.
     pub fn download_bytes(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
+    }
+
+    /// Whether it is meant for a GPU (its `devices` name one, or none).
+    pub fn for_gpu(&self) -> bool {
+        self.devices.is_empty() || self.devices.contains(&DeviceHint::Gpu)
+    }
+
+    /// Whether it is meant for a CPU.
+    pub fn for_cpu(&self) -> bool {
+        self.devices.is_empty() || self.devices.contains(&DeviceHint::Cpu)
+    }
+
+    /// Whether it is meant for a GPU alone (a family's GPU variant, preferred there).
+    pub fn gpu_only(&self) -> bool {
+        self.devices == [DeviceHint::Gpu]
     }
 }
 
@@ -303,7 +389,10 @@ impl Catalog {
                     "the id '{}' is already in the catalog; this entry is skipped",
                     entry.id
                 ))),
-                Ok(entry) => Ok(entry),
+                Ok(entry) => match self.family_problem(&entry) {
+                    Some(message) => Err(problem(message)),
+                    None => Ok(entry),
+                },
                 Err(message) => Err(problem(message)),
             };
             match entry {
@@ -322,6 +411,41 @@ impl Catalog {
 
     pub fn get(&self, id: &str) -> Option<&CatalogEntry> {
         self.models.iter().find(|m| m.id == id)
+    }
+
+    /// The variants of family `name`, in the catalogs' order; none when it is no family.
+    pub fn family(&self, name: &str) -> Vec<&CatalogEntry> {
+        self.models
+            .iter()
+            .filter(|m| m.family.as_deref() == Some(name))
+            .collect()
+    }
+
+    /// Whether `name` is a family (and so no model's id).
+    pub fn is_family(&self, name: &str) -> bool {
+        self.models.iter().any(|m| m.family.as_deref() == Some(name))
+    }
+
+    /// Why `entry` cannot join the catalog as its family stands: a family that is a model's id, an id that is a family,
+    /// or a variant of another mode than the family's.
+    fn family_problem(&self, entry: &CatalogEntry) -> Option<String> {
+        if self.is_family(&entry.id) {
+            return Some(format!(
+                "the id '{}' is a family's name in the catalog; this entry is skipped",
+                entry.id
+            ));
+        }
+        let family = entry.family.as_deref()?;
+        if family == entry.id || self.get(family).is_some() {
+            return Some(format!("the family '{family}' is a model's id; this entry is skipped"));
+        }
+        match self.family(family).first() {
+            Some(first) if first.mode != entry.mode => Some(format!(
+                "the family '{family}' is of {} models, and this one is {}; this entry is skipped",
+                first.mode, entry.mode
+            )),
+            _ => None,
+        }
     }
 }
 
@@ -357,6 +481,10 @@ struct RawEntry {
     dtype: Option<String>,
     #[serde(default)]
     working_memory_mb: Option<u64>,
+    #[serde(default)]
+    family: Option<String>,
+    #[serde(default)]
+    devices: Vec<DeviceHint>,
 }
 
 #[derive(Deserialize)]
@@ -371,6 +499,12 @@ struct RawFile {
     only: Option<String>,
     #[serde(default = "yes")]
     quantize: bool,
+    #[serde(default)]
+    dtype: Option<String>,
+    #[serde(default)]
+    dtype_instead: BTreeMap<String, String>,
+    #[serde(default)]
+    dtype_on: BTreeMap<String, String>,
 }
 
 /// The working memory assumed when an entry gives none.
@@ -401,6 +535,7 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
     for file in raw.files {
         check_relative_path(&file.path).map_err(|e| format!("file '{}': {e}", file.path))?;
         check_file_kind(&file.path, file.size).map_err(|e| format!("file '{}': {e}", file.path))?;
+        check_dtype_rules(&file).map_err(|e| format!("file '{}': {e}", file.path))?;
         if !paths.insert(file.path.clone()) {
             return Err(format!("file '{}' is listed twice", file.path));
         }
@@ -428,8 +563,12 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
             }
         };
         let weights = matches!(extension(&file.path).as_str(), "safetensors" | "gguf");
-        if !weights && (file.only.is_some() || !file.quantize) {
-            return Err(format!("file '{}': only and quantize are for a weight file", file.path));
+        let dtyped = file.dtype.is_some() || !file.dtype_instead.is_empty() || !file.dtype_on.is_empty();
+        if !weights && (file.only.is_some() || !file.quantize || dtyped) {
+            return Err(format!(
+                "file '{}': only, quantize and the dtype rules are for a weight file",
+                file.path
+            ));
         }
         files.push(ModelFile {
             path: file.path,
@@ -439,6 +578,13 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
             load: FileLoad {
                 only: file.only,
                 quantize: file.quantize,
+                dtype: file.dtype.as_deref().and_then(dtype_name).map(str::to_string),
+                dtype_instead: names(&file.dtype_instead),
+                dtype_on: file
+                    .dtype_on
+                    .iter()
+                    .map(|(class, dtype)| (class.clone(), dtype_name(dtype).unwrap_or_default().to_string()))
+                    .collect(),
             },
         });
     }
@@ -459,6 +605,12 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
             return Err(format!("dtype '{dtype}': f32, f16 or bf16"));
         }
     }
+    if let Some(family) = &raw.family {
+        check_id(family).map_err(|e| format!("family: {e}"))?;
+    }
+    let mut devices = raw.devices;
+    devices.sort();
+    devices.dedup();
     Ok(CatalogEntry {
         name: raw.name.unwrap_or_else(|| raw.id.clone()),
         id: raw.id,
@@ -480,8 +632,47 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
             .working_memory_mb
             .unwrap_or(DEFAULT_WORKING_MB)
             .saturating_mul(1024 * 1024),
+        family: raw.family,
+        devices,
         source: source.to_string(),
     })
+}
+
+/// A file's dtype rules name dtypes (`f32`, `f16`, `bf16` or a script's name of one) and device classes
+/// ([`DEVICE_CLASSES`]).
+fn check_dtype_rules(file: &RawFile) -> Result<(), String> {
+    let dtype = |text: &str| {
+        dtype_name(text)
+            .map(|_| ())
+            .ok_or_else(|| format!("dtype '{text}': f32, f16 or bf16"))
+    };
+    if let Some(text) = &file.dtype {
+        dtype(text)?;
+    }
+    for (asked, loaded) in &file.dtype_instead {
+        dtype(asked)?;
+        dtype(loaded)?;
+    }
+    for (class, loaded) in &file.dtype_on {
+        if !DEVICE_CLASSES.contains(&class.as_str()) {
+            return Err(format!("dtype_on '{class}': one of {}", DEVICE_CLASSES.join(", ")));
+        }
+        dtype(loaded)?;
+    }
+    Ok(())
+}
+
+/// Dtype rules with each dtype as the catalog writes it.
+fn names(rules: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    rules
+        .iter()
+        .map(|(asked, loaded)| {
+            (
+                dtype_name(asked).unwrap_or_default().to_string(),
+                dtype_name(loaded).unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
 }
 
 /// A model id: lower case letters, digits, `.`, `_` and `-`, starting with a letter or digit, at most 64.

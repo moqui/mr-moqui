@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use super::need::{need_of_files, weight_bytes, weight_bytes_with, HeldOn};
+use super::need::{device_class, need_of_files, weight_bytes, weight_bytes_on, weight_bytes_with, HeldOn, LoadOn};
 use super::scratch::Scratch;
 use super::*;
 use crate::catalog::Catalog;
@@ -250,6 +250,7 @@ fn a_quantized_need_counts_what_the_scripts_hold() {
     let decoder = FileLoad {
         only: Some("decoder.".to_string()),
         quantize: false,
+        ..FileLoad::default()
     };
     assert_eq!(
         measure("codec.safetensors", codec, HeldOn::CandleCpu, true, &decoder),
@@ -260,6 +261,81 @@ fn a_quantized_need_counts_what_the_scripts_hold() {
         q8(256) * 3,
         "as a quantizing load of it all would hold it"
     );
+}
+
+/// On a GPU a file counts at the dtype its script loads it at there (plans/ML-Helper.md H-6): the file's own, its
+/// rules' (an f16 asked loaded at f32, f32 on Burn's CUDA with none asked, a codec always at f32), and f32 for bf16 on a
+/// GPU without it.
+#[test]
+fn a_gpu_need_counts_the_dtype_the_script_loads_at() {
+    let scratch = Scratch::new("need-gpu");
+    let talker: &[(&str, &str, &[u64])] = &[
+        ("talker.model.layers.0.mlp.up_proj.weight", "BF16", &[4, 64]),
+        ("talker.model.norm.weight", "BF16", &[64]),
+    ];
+    let path = scratch.path().join("talker.safetensors");
+    std::fs::write(&path, safetensors(talker)).expect("writes");
+    let numel = 256 + 64;
+    let rules = FileLoad {
+        dtype_instead: [("f16".to_string(), "f32".to_string())].into(),
+        dtype_on: [("burn-cuda".to_string(), "f32".to_string())].into(),
+        ..FileLoad::default()
+    };
+    let gpu = |class: &'static str, bf16: bool| LoadOn {
+        held: HeldOn::Gpu,
+        class: Some(class),
+        bf16,
+    };
+    let measure = |dtype: Option<&str>, on: LoadOn<'_>, load: &FileLoad| {
+        weight_bytes_on(&path, dtype, on, false, load).expect("measures")
+    };
+    assert_eq!(measure(None, gpu("cuda", true), &rules), numel * 2, "the file's bf16");
+    assert_eq!(
+        measure(None, gpu("burn-cuda", true), &rules),
+        numel * 4,
+        "f32 on Burn's CUDA"
+    );
+    assert_eq!(
+        measure(Some("f16"), gpu("cuda", true), &rules),
+        numel * 4,
+        "f16 asked, f32 loaded"
+    );
+    assert_eq!(measure(Some("f16"), gpu("cuda", true), &FileLoad::default()), numel * 2);
+    assert_eq!(
+        measure(Some("bf16"), gpu("burn-cuda", true), &rules),
+        numel * 2,
+        "asked wins"
+    );
+    assert_eq!(
+        measure(None, gpu("vulkan", false), &rules),
+        numel * 4,
+        "no bf16 on the GPU"
+    );
+    assert_eq!(measure(None, gpu("vulkan", true), &rules), numel * 2);
+    let codec = FileLoad {
+        dtype: Some("f32".to_string()),
+        ..FileLoad::default()
+    };
+    assert_eq!(
+        measure(Some("bf16"), gpu("cuda", true), &codec),
+        numel * 4,
+        "always f32"
+    );
+    assert_eq!(
+        measure(None, HeldOn::CandleCpu.into(), &rules),
+        numel * 4,
+        "the CPU at f32 as before"
+    );
+    assert_eq!(
+        device_class("burn", crate::device::DeviceKind::Cuda(0)),
+        Some("burn-cuda")
+    );
+    assert_eq!(device_class("candle", crate::device::DeviceKind::Cuda(1)), Some("cuda"));
+    assert_eq!(
+        device_class("burn", crate::device::DeviceKind::Vulkan(0)),
+        Some("vulkan")
+    );
+    assert_eq!(device_class("candle", crate::device::DeviceKind::Auto), None);
 }
 
 #[test]

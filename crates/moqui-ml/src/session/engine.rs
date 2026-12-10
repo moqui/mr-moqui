@@ -30,6 +30,12 @@
 //!   long as the slot is, and go a moment after it with its thread) against the free memory less what loads under way
 //!   will take, and `max_memory_mb` less what loaded models hold. Idle sessions are unloaded to make room; if it still
 //!   does not fit, it is refused with the numbers.
+//! - **On a GPU** (plans/ML-Helper.md H-6, closing plans/ML-Burn-Engine.md §7's open item) the weights and the working
+//!   memory are the GPU's: the need is measured at the dtype the script loads at there (the files' dtype rules, f32 for
+//!   bf16 on a GPU without it: [`crate::store::need::LoadOn`]) and checked against the GPU's free memory
+//!   ([`crate::device::gpu_memory`]) less what loads under way on it will take, while the host still covers the
+//!   session's working memory (its script's heap, staging). An idle session on the same GPU unloaded for room counts as
+//!   freed there.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -41,14 +47,16 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use super::reply;
 use super::worker::{self, Control, Start, ToWorker};
 use super::{ErrorKind, Event, Mode, Request, Response, SessionError};
 use crate::catalog::{extension, CatalogEntry, FileLoad};
 use crate::device::{self, DeviceKind};
 use crate::hardware::{self, Memory};
 use crate::js::LogLevel;
-use crate::store::need::{held_on, need_of_files_with, HeldOn, Need};
+use crate::store::need::{device_class, held_on, held_on_device, need_of_files_on, HeldOn, LoadOn, Need};
 use crate::store::{mib, Store, StoreError};
+use crate::tensor::Device;
 
 const MIB: u64 = 1024 * 1024;
 
@@ -148,12 +156,17 @@ impl Default for EngineConfig {
 /// Logs a session's `ec.logger` lines with its model's id.
 pub type ModelLogger = Arc<dyn Fn(&str, LogLevel, &str) + Send + Sync>;
 
-/// What the engine asks of its host: where scripts log, and how much memory there is.
+/// What the engine asks of its host: where scripts log, and how much memory there is, on the host and on a GPU.
 #[derive(Clone)]
 pub struct EngineHooks {
     pub logger: ModelLogger,
     pub memory: Arc<dyn Fn() -> Memory + Send + Sync>,
+    /// A GPU's memory now ([`device::gpu_memory`]; a test's own); `None` where it is not known.
+    pub device_memory: DeviceMemory,
 }
+
+/// How the engine reads a GPU's memory ([`EngineHooks::device_memory`]).
+pub type DeviceMemory = Arc<dyn Fn(&Device) -> Option<Memory> + Send + Sync>;
 
 impl Default for EngineHooks {
     fn default() -> Self {
@@ -166,6 +179,7 @@ impl Default for EngineHooks {
                 LogLevel::Error => tracing::error!(model, "{text}"),
             }),
             memory: Arc::new(hardware::memory),
+            device_memory: Arc::new(device::gpu_memory),
         }
     }
 }
@@ -269,13 +283,26 @@ pub struct Refusal {
     pub limit: Option<u64>,
     /// What loaded models hold.
     pub held: u64,
+    /// The GPU it would load on, whose memory `need` is of; `None` on a CPU.
+    pub gpu: Option<Box<OnGpu>>,
+}
+
+/// The GPU a load would be on (`cuda:0`), and its free memory less what loads under way there will take.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OnGpu {
+    pub device: String,
+    pub available: Option<u64>,
 }
 
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.gpu {
+            Some(gpu) => write!(f, "does not fit on {}", gpu.device)?,
+            None => write!(f, "does not fit in memory")?,
+        }
         write!(
             f,
-            "does not fit in memory: it needs {} ({} of weights and {} of working memory)",
+            ": it needs {} ({} of weights and {} of working memory)",
             mib(self.need.total()),
             mib(self.need.weights_bytes),
             mib(self.need.working_bytes)
@@ -283,8 +310,18 @@ impl fmt::Display for Refusal {
         if self.need_now != self.need.total() {
             write!(f, ", {} now as its weights are loaded", mib(self.need_now))?;
         }
+        if let Some(OnGpu {
+            device,
+            available: Some(available),
+        }) = self.gpu.as_deref()
+        {
+            write!(f, "; {} of {device}'s memory is free", mib(*available))?;
+        }
         if let Some(available) = self.available {
-            write!(f, "; {} is available", mib(available))?;
+            match self.gpu {
+                Some(_) => write!(f, "; {} of the host's memory is available", mib(available))?,
+                None => write!(f, "; {} is available", mib(available))?,
+            }
         }
         if let Some(limit) = self.limit {
             write!(
@@ -298,8 +335,8 @@ impl fmt::Display for Refusal {
     }
 }
 
-/// How a model would fit on this machine now (System's mark).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// How a model would fit on this machine now (System's mark), from best to worst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Fit {
     Fits,
@@ -307,6 +344,17 @@ pub enum Fit {
     Tight,
     /// More than the machine (or `ml@max-memory-mb`) has at all.
     TooLarge,
+}
+
+/// How a model would fit now, and where: the fit, the GPU it would load on (none for the CPU), its need there (at the
+/// dtype it loads at), and that memory's free and total bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FitReport {
+    pub fit: Fit,
+    pub device: Option<String>,
+    pub need: Need,
+    pub free: Option<u64>,
+    pub total: Option<u64>,
 }
 
 /// A model with sessions, for System.
@@ -335,8 +383,12 @@ struct Slot {
     caller: Option<String>,
     last_used: Instant,
     need: Need,
-    /// What its admission counted (its working memory alone when its weights were already held).
+    /// What its admission counted on the host (its working memory alone when its weights were already held, or when
+    /// they are a GPU's).
     charged: u64,
+    /// The GPU it holds its weights on (`cuda:0`), and what its admission counted there.
+    gpu: Option<String>,
+    gpu_charged: u64,
     control: Arc<Control>,
     /// `None` while it loads.
     tx: Option<Sender<ToWorker>>,
@@ -424,6 +476,14 @@ impl State {
         weights.values().fold(working, |sum, w| sum.saturating_add(*w))
     }
 
+    /// What loads under way on the GPU `gpu` will take there.
+    fn gpu_loading(&self, gpu: &str) -> u64 {
+        self.slots
+            .iter()
+            .filter(|s| s.loading && s.gpu.as_deref() == Some(gpu))
+            .fold(0, |sum, s| sum.saturating_add(s.gpu_charged))
+    }
+
     /// What dropping slot `index` frees: its working memory, and its weights if it is their last session.
     fn frees(&self, index: usize) -> u64 {
         let slot = &self.slots[index];
@@ -463,6 +523,12 @@ struct Inner {
     /// The [`Engine`] handles: the last one dropped shuts the engine down. Counted apart from `Arc<Inner>`, which a
     /// session, a session thread and the idle unloader hold too.
     handles: AtomicUsize,
+    /// What a spec needs on a GPU, by its key, the GPU and the need it came with ([`Inner::placement`]).
+    gpu_needs: Mutex<HashMap<String, Need>>,
+}
+
+fn lock_map<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
+    map.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The session threads still running, counted until each has dropped its runtime and tensors, so that a shutdown can
@@ -556,6 +622,7 @@ impl Engine {
             shut: AtomicBool::new(false),
             workers: Arc::default(),
             handles: AtomicUsize::new(1),
+            gpu_needs: Mutex::new(HashMap::new()),
         });
         if inner.config.idle_unload_minutes > 0 {
             let weak = Arc::downgrade(&inner);
@@ -610,7 +677,12 @@ impl Engine {
             st.slots.retain(|s| s.busy || s.key != key);
             return Err(fail(kind));
         }
-        let need = inner.effective_need(spec);
+        // the device first (an explicit one that does not open is a configuration error, `auto` falls back to the
+        // CPU), so the need is measured at the dtype the weights load at there
+        let device = device::device(self.inner.config.engine, inner.device_kind(spec))
+            .map_err(|e| fail(ErrorKind::Config(e.to_string())))?;
+        let place = inner.placement(spec, &device);
+        let need = place.need;
         let weights_key = inner.weights_key(spec);
         let max = inner.config.max_concurrent.max(1);
         let mut st = inner.lock();
@@ -655,7 +727,7 @@ impl Engine {
             let (id, tx, control) = (slot.id, slot.tx.clone().expect("reusable"), Arc::clone(&slot.control));
             return Ok(self.session(id, tx, control, spec, caller, options));
         }
-        let charged = match inner.admit(&mut st, &need, &weights_key) {
+        let (charged, gpu_charged) = match inner.admit(&mut st, &place, &weights_key) {
             Ok(charged) => charged,
             Err(refusal) => {
                 st.give_back(caller);
@@ -678,6 +750,8 @@ impl Engine {
             last_used: Instant::now(),
             need,
             charged,
+            gpu: place.gpu.clone(),
+            gpu_charged,
             control: Arc::clone(&control),
             tx: None,
             affinities: VecDeque::new(),
@@ -685,7 +759,7 @@ impl Engine {
         let index = st.slots.len() - 1;
         st.serve(index, bounds.affinity);
         drop(st);
-        let started = Inner::spawn(inner, spec, id, Arc::clone(&control), &need);
+        let started = Inner::spawn(inner, spec, id, Arc::clone(&control), &need, device);
         let mut st = inner.lock();
         match started {
             Ok(tx) => {
@@ -756,6 +830,69 @@ impl Engine {
             Some(free) if need_now.saturating_mul(10) > free.saturating_mul(8) => Fit::Tight,
             _ => Fit::Fits,
         }
+    }
+
+    /// How `spec` would fit now and where (System's mark with its budget): on the GPU it would load on, its need at the
+    /// dtype it loads at there against that GPU's free memory less loads under way (and the host's for its working
+    /// memory); on the CPU, [`Engine::fit`]. A device that does not open answers as the CPU would, with no device.
+    pub fn fit_spec(&self, spec: &ModelSpec) -> FitReport {
+        let inner = &self.inner;
+        let host = |need: Need| {
+            let memory = (inner.hooks.memory)();
+            FitReport {
+                fit: self.fit(&spec.id, &need),
+                device: None,
+                need,
+                free: memory.available_bytes,
+                total: memory.total_bytes,
+            }
+        };
+        let Ok(device) = device::device(inner.config.engine, inner.device_kind(spec)) else {
+            return host(spec.need);
+        };
+        let place = inner.placement(spec, &device);
+        let Some(gpu) = place.gpu else {
+            return host(place.need);
+        };
+        let memory = (inner.hooks.device_memory)(&device).unwrap_or_default();
+        let st = inner.lock();
+        let shared = st
+            .slots
+            .iter()
+            .any(|s| s.model == spec.id && s.gpu.as_deref() == Some(gpu.as_str()));
+        let need_now = if shared {
+            place.need.working_bytes
+        } else {
+            place.need.total()
+        };
+        let free = memory
+            .available_bytes
+            .map(|free| free.saturating_sub(st.gpu_loading(&gpu)));
+        drop(st);
+        let on_gpu = gpu_fit(place.need.total(), need_now, free, memory.total_bytes);
+        let on_host = self.fit(
+            &spec.id,
+            &Need {
+                weights_bytes: 0,
+                ..place.need
+            },
+        );
+        FitReport {
+            fit: on_gpu.max(on_host),
+            device: Some(gpu),
+            need: place.need,
+            free,
+            total: memory.total_bytes,
+        }
+    }
+
+    /// The memory of the device `kind` of this engine now, when it is a GPU that opens (the helper's status).
+    pub fn device_memory(&self, kind: DeviceKind) -> Option<Memory> {
+        let device = device::device(self.inner.config.engine, kind).ok()?;
+        if device.is_cpu() {
+            return None;
+        }
+        (self.inner.hooks.device_memory)(&device)
     }
 
     /// The models with sessions now.
@@ -834,6 +971,10 @@ impl Engine {
 }
 
 #[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;
+
+#[cfg(test)]
 impl Engine {
     /// The session threads still running, read through a handle that outlives the engine: waiting at most `limit`
     /// for them to end.
@@ -853,6 +994,41 @@ impl Drop for Engine {
         let held = self.inner.lock().slots.iter().any(|s| s.caller.is_some());
         if !held {
             self.shutdown();
+        }
+    }
+}
+
+/// How a need of `total` bytes (`need_now` with its weights already there) fits a GPU with `free` of `total_bytes`:
+/// past its whole memory too large, past 80% of what is free tight.
+fn gpu_fit(total: u64, need_now: u64, free: Option<u64>, total_bytes: Option<u64>) -> Fit {
+    if total_bytes.is_some_and(|t| total > t) {
+        return Fit::TooLarge;
+    }
+    match free {
+        Some(free) if need_now.saturating_mul(10) > free.saturating_mul(8) => Fit::Tight,
+        _ => Fit::Fits,
+    }
+}
+
+/// Where a session's need is held: on a GPU the weights and working memory are the GPU's, and the host keeps the
+/// working memory (the script's heap, staging); on the CPU all of it is the host's.
+#[derive(Debug, Clone)]
+struct Placement {
+    /// The GPU's name (`cuda:0`); `None` for the CPU.
+    gpu: Option<String>,
+    /// The weights at the dtype they load at there, and the working memory.
+    need: Need,
+    /// The GPU's free memory as the open found it.
+    free: Option<u64>,
+}
+
+impl Placement {
+    /// What the host and the GPU take of `need_now` (the whole need, or the working memory alone when the weights are
+    /// there already).
+    fn split(&self, need_now: u64) -> (u64, u64) {
+        match self.gpu {
+            Some(_) => (self.need.working_bytes.min(need_now), need_now),
+            None => (need_now, 0),
         }
     }
 }
@@ -930,9 +1106,50 @@ impl Inner {
         format!("{}\u{1}{:?}\u{1}{:?}", spec.id, spec.dtype, self.device_kind(spec))
     }
 
-    /// The spec's need, measured from the weight files when the spec's was an estimate (made before a fetch).
-    fn effective_need(&self, spec: &ModelSpec) -> Need {
-        if spec.need.exact {
+    /// Where `spec` is held on `device` and what it needs there: on a GPU measured from its files at the dtype each
+    /// loads at there (kept per spec and device, as the files are read only for that), else
+    /// [`Inner::effective_need`].
+    fn placement(&self, spec: &ModelSpec, device: &Device) -> Placement {
+        if device.is_cpu() {
+            return Placement {
+                gpu: None,
+                need: self.effective_need(spec, None),
+                free: None,
+            };
+        }
+        let gpu = device::device_name(device);
+        let free = (self.hooks.device_memory)(device).and_then(|memory| memory.available_bytes);
+        let key = format!("{}\u{1}{gpu}\u{1}{:?}", spec.key(), spec.need);
+        if let Some(need) = lock_map(&self.gpu_needs).get(&key) {
+            return Placement {
+                gpu: Some(gpu),
+                need: *need,
+                free,
+            };
+        }
+        let engine = match self.config.engine {
+            crate::tensor::Engine::Candle => "candle",
+            _ => "burn",
+        };
+        let class = DeviceKind::parse(&gpu).ok().and_then(|kind| device_class(engine, kind));
+        let on = LoadOn {
+            held: held_on_device(device),
+            class,
+            bf16: device.supports_bf16(),
+        };
+        let need = self.effective_need(spec, Some(on));
+        lock_map(&self.gpu_needs).insert(key, need);
+        Placement {
+            gpu: Some(gpu),
+            need,
+            free,
+        }
+    }
+
+    /// The spec's need, measured from the weight files when the spec's was an estimate (made before a fetch) or the
+    /// weights load on a GPU (`on`: the server's figure does not know the GPU's class or dtypes).
+    fn effective_need(&self, spec: &ModelSpec, gpu: Option<LoadOn<'_>>) -> Need {
+        if spec.need.exact && gpu.is_none() {
             return spec.need;
         }
         let load = |f: &String| {
@@ -948,9 +1165,9 @@ impl Inner {
         if files.is_empty() || !files.iter().all(|(f, _)| f.is_file()) {
             return spec.need;
         }
-        let on = held_on(self.config.engine, self.device_kind(spec));
+        let on = gpu.unwrap_or_else(|| held_on(self.config.engine, self.device_kind(spec)).into());
         let quantize = spec.settings.get("quantize").is_some_and(|q| q.is_string());
-        need_of_files_with(&files, spec.dtype.as_deref(), on, quantize, spec.need.working_bytes).unwrap_or(spec.need)
+        need_of_files_on(&files, spec.dtype.as_deref(), on, quantize, spec.need.working_bytes).unwrap_or(spec.need)
     }
 
     /// Waits in the mode's queue until a thread is granted, or refuses.
@@ -1078,15 +1295,21 @@ impl Inner {
         }
     }
 
-    /// Admits a model of `need`, unloading idle sessions (least recently used first) for a thread or memory; refuses
-    /// with the numbers when it cannot fit. Answers what it charged.
-    fn admit(&self, st: &mut State, need: &Need, weights_key: &str) -> Result<u64, Refusal> {
+    /// Admits a model placed as `place`, unloading idle sessions (least recently used first) for a thread or memory;
+    /// refuses with the numbers when it cannot fit. Answers what it charged the host and the GPU.
+    fn admit(&self, st: &mut State, place: &Placement, weights_key: &str) -> Result<(u64, u64), Refusal> {
         let max = self.config.max_concurrent.max(1);
         let limit = self.limit();
+        let need = &place.need;
+        let gpu = place.gpu.as_deref();
+        // the GPU's memory as the open read it: what loads, unloads and frees meanwhile is counted here
+        let gpu_free = place.free;
         let mut freed = 0u64;
+        let mut gpu_freed = 0u64;
         loop {
             let shared = st.slots.iter().any(|s| s.weights_key == weights_key);
             let need_now = if shared { need.working_bytes } else { need.total() };
+            let (host_now, gpu_now) = place.split(need_now);
             let held = st.held_bytes();
             // What loads under way will take is not free yet, whatever the system says.
             let loading: u64 = st
@@ -1097,26 +1320,42 @@ impl Inner {
             let available = (self.hooks.memory)()
                 .available_bytes
                 .map(|a| a.saturating_add(freed).saturating_sub(loading));
+            let device_available = gpu.and_then(|gpu| {
+                gpu_free.map(|free| free.saturating_add(gpu_freed).saturating_sub(st.gpu_loading(gpu)))
+            });
             let threads_full = st.slots.len() >= max;
             let over_limit = limit.is_some_and(|l| held.saturating_add(need_now) > l);
-            let over_free = available.is_some_and(|a| need_now > a);
-            if !threads_full && !over_limit && !over_free {
-                return Ok(need_now);
+            let over_free = available.is_some_and(|a| host_now > a);
+            let over_gpu = device_available.is_some_and(|a| gpu_now > a);
+            if !threads_full && !over_limit && !over_free && !over_gpu {
+                return Ok((host_now, gpu_now));
             }
+            // short only of the GPU's memory: an idle session elsewhere would free none of it
+            let gpu_only = over_gpu && !threads_full && !over_limit && !over_free;
             let idle = st
                 .slots
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| !s.busy)
+                .filter(|(_, s)| !s.busy && (!gpu_only || s.gpu.as_deref() == gpu))
                 .min_by_key(|(_, s)| s.last_used)
                 .map(|(i, _)| i);
             match idle {
                 Some(index) => {
-                    freed = freed.saturating_add(st.frees(index));
+                    let frees = st.frees(index);
+                    let slot = &st.slots[index];
+                    match slot.gpu.as_deref() {
+                        Some(on) => {
+                            if Some(on) == gpu {
+                                gpu_freed = gpu_freed.saturating_add(frees);
+                            }
+                            freed = freed.saturating_add(slot.need.working_bytes);
+                        }
+                        None => freed = freed.saturating_add(frees),
+                    }
                     st.slots.remove(index);
                 }
                 // Every slot is busy, so the thread count is within bounds; only memory can refuse.
-                None if !over_limit && !over_free => return Ok(need_now),
+                None if !over_limit && !over_free && !over_gpu => return Ok((host_now, gpu_now)),
                 None => {
                     return Err(Refusal {
                         need: *need,
@@ -1124,6 +1363,12 @@ impl Inner {
                         available,
                         limit,
                         held,
+                        gpu: place.gpu.clone().map(|device| {
+                            Box::new(OnGpu {
+                                device,
+                                available: device_available,
+                            })
+                        }),
                     })
                 }
             }
@@ -1138,10 +1383,9 @@ impl Inner {
         id: u64,
         control: Arc<Control>,
         need: &Need,
+        device: Device,
     ) -> Result<Sender<ToWorker>, SessionError> {
         let fail = |kind| SessionError::new(&spec.id, spec.mode, kind);
-        let device = device::device(self.config.engine, self.device_kind(spec))
-            .map_err(|e| fail(ErrorKind::Config(e.to_string())))?;
         let memory = device.clone();
         let heap = script_heap_bytes(self.config.heap_floor_mb, need);
         let (tx, inbox) = mpsc::channel();
@@ -1305,11 +1549,11 @@ impl Session {
     /// [`Session::send`] with its own deadline: a helper serving many callers' calls on one session (moqui-ml-helper),
     /// each with the deadline its caller sent.
     pub fn send_within(&self, request: Request, timeout: Duration) -> Pending<'_> {
-        let (reply, rx) = mpsc::channel();
+        let (reply, rx) = reply::channel(reply::CHUNKS_QUEUED);
         let seq = self.control.next_seq();
         self.last_seq.store(seq, Ordering::SeqCst);
         if self.inner.shut.load(Ordering::SeqCst) || self.control.closed() {
-            let _ = reply.send(Event::Done(Err(self.closed("the engine has shut down"))));
+            reply.done(Event::Done(Err(self.closed("the engine has shut down"))));
         } else {
             let message = ToWorker::Call {
                 seq,
@@ -1319,7 +1563,7 @@ impl Session {
                 reply: reply.clone(),
             };
             if self.tx.send(message).is_err() {
-                let _ = reply.send(Event::Done(Err(self.closed("its thread has ended"))));
+                reply.done(Event::Done(Err(self.closed("its thread has ended"))));
             }
         }
         Pending {
@@ -1369,7 +1613,7 @@ impl Drop for Session {
 /// A request in flight: its chunks, then its response.
 pub struct Pending<'s> {
     session: &'s Session,
-    rx: Receiver<Event>,
+    rx: reply::Events,
     seq: u64,
     done: bool,
 }
@@ -1383,6 +1627,12 @@ impl Pending<'_> {
     /// The call's number in its session, for [`Session::stop_call`].
     pub fn seq(&self) -> u64 {
         self.seq
+    }
+
+    /// The most chunks that waited for the caller at once.
+    #[cfg(test)]
+    pub(super) fn peak(&self) -> usize {
+        self.rx.peak()
     }
 
     /// The response, after any chunks (dropped).
