@@ -152,6 +152,10 @@ version = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies.objc2]
 version = "0.6"
 
+# MR Moqui patch: the answer of AVFoundation's access request (src/cef_impl/client/media_access.rs)
+[target.'cfg(target_os = "macos")'.dependencies.block2]
+version = "0.6"
+
 [target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
 version = "0.3"
 features = [

@@ -149,7 +149,8 @@ impl WebPermissionAsk {
         if remember {
           crate::cef_impl::client::allow_media_settings(host.as_ref(), &self.origin, requested);
         }
-        callback.cont(requested);
+        // MR Moqui patch: only as macOS grants the devices to the app
+        crate::cef_impl::client::grant_media(callback, requested);
       }
       Some(Reply::Prompt(callback)) => callback.cont(PermissionRequestResult::ACCEPT),
       None => {}

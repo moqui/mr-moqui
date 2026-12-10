@@ -267,7 +267,12 @@ The acceptance walk `acceptance/tools-walk.mjs` drives a running `./moq desktop 
   the window opens the attach wizard (`/qapps/system/EdgeNode/Pair`) once, kept by a marker file; the wizard can be
   left.
 - **macOS:** `Info.plist` has the microphone and camera prompts, and `entitlements.plist` the entitlements calls need
-  under the hardened runtime.
+  under the hardened runtime. The app asks macOS for the camera and microphone from its own process before a page has
+  them (the runtime patch's `media_access.rs`). macOS charges a process's devices to the app responsible for it: a dev
+  run that a terminal or another app's shell starts gets that app's answer (silently refused where it has the
+  microphone off), so for the camera and microphone launch the dev bundle by itself:
+  `open -n --env MOQUI_DESKTOP_NODE=client target/debug/bundle/macos/MR-Moqui.app` (its own prompt, once per build,
+  the dev bundle being signed ad hoc).
 
 ## Backups, restore and sleep
 

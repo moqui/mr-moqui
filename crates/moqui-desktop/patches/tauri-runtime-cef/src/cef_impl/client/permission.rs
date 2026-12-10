@@ -305,7 +305,8 @@ wrap_permission_handler! {
             requesting_origin,
             &media_content_settings(requested_permissions),
           );
-          callback.cont(requested_permissions);
+          // MR Moqui patch: only as macOS grants the devices to the app (grant_media)
+          grant_media(callback.clone(), requested_permissions);
           1
         }
         AppDecision::NoOpinion => {
@@ -338,7 +339,8 @@ wrap_permission_handler! {
             &media_content_settings(allowed),
           );
 
-          callback.cont(allowed);
+          // MR Moqui patch: only as macOS grants the devices to the app (grant_media)
+          grant_media(callback.clone(), allowed);
           1
         }
       }
@@ -492,6 +494,42 @@ fn origin_text(origin: Option<&CefString>) -> String {
 
 /// MR Moqui patch: the content settings of granted camera and microphone capture written for `origin`, as the media
 /// path does for an `Allow` (a web content ask granted to be remembered).
+/// MR Moqui patch: a page's grant of the camera and the microphone answered with what macOS grants the app too: on
+/// macOS each device asked of it from this, the browser process ([`super::media_access`]), the answer given when macOS
+/// gives its own (at once when it is known, after the person's answer to its prompt otherwise); elsewhere at once.
+pub(crate) fn grant_media(callback: MediaAccessCallback, requested: u32) {
+  #[cfg(target_os = "macos")]
+  if requested & (AUDIO_CAPTURE | VIDEO_CAPTURE) != 0 {
+    let callback = SendCallback(callback);
+    super::media_access::ask(
+      requested & AUDIO_CAPTURE != 0,
+      requested & VIDEO_CAPTURE != 0,
+      Box::new(move |audio, video| {
+        let mut granted = requested;
+        if !audio {
+          granted &= !AUDIO_CAPTURE;
+        }
+        if !video {
+          granted &= !VIDEO_CAPTURE;
+        }
+        callback.0.cont(granted);
+      }),
+    );
+    return;
+  }
+  callback.cont(requested);
+}
+
+/// A media access callback answered from AVFoundation's thread: CEF's callbacks may be continued on any thread of the
+/// browser process.
+#[cfg(target_os = "macos")]
+struct SendCallback(MediaAccessCallback);
+
+// SAFETY: CefMediaAccessCallback is reference counted and thread-safe; its methods may be called on any browser
+// process thread.
+#[cfg(target_os = "macos")]
+unsafe impl Send for SendCallback {}
+
 pub(crate) fn allow_media_settings(host: Option<&BrowserHost>, origin: &str, granted: u32) {
   if origin.is_empty() {
     return;
