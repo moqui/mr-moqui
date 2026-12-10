@@ -200,6 +200,40 @@ suite_summary() {
     return $SUITE_FAILED
 }
 
+# The speed file of the test budgets (moqui_lib::test_budget): the last baseline's, which every test run of these tasks
+# reads. test-framework and test-all write it first (speed_baseline); test-apps reads the last one.
+export MOQUI_TEST_SPEED_FILE="$ROOT/target/test-speed.json"
+
+# The test that measures this machine's speed for the test budgets, alone: moqui-host's ignored baseline test.
+BASELINE_TEST=(cargo test -p moqui-host --test it baseline:: -- --ignored --test-threads=1 --nocapture)
+
+# speed_baseline: the first step of test-framework and test-all, run before anything else loads the machine; with
+# MOQUI_TEST_SPEED set (a CI runner's pinned factor) it is skipped.
+speed_baseline() {
+    if [ -n "${MOQUI_TEST_SPEED:-}" ]; then
+        suite_skip "speed baseline" "MOQUI_TEST_SPEED is $MOQUI_TEST_SPEED"
+        return 0
+    fi
+    suite "speed baseline" "${BASELINE_TEST[@]}"
+}
+
+task_test_baseline() {
+    local record=''
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --record) record=1 ;;
+            *) die "unknown option $1 (test-baseline takes --record)" ;;
+        esac
+        shift
+    done
+    need_cargo
+    if [ -n "$record" ]; then
+        MOQUI_TEST_BASELINE_RECORD=1 run_cmd "${BASELINE_TEST[@]}"
+    else
+        run_cmd "${BASELINE_TEST[@]}"
+    fi
+}
+
 # The workers of moqui test in test-framework, test-apps and test-all: MOQ_TEST_WORKERS, 4 by default.
 TEST_WORKERS=${MOQ_TEST_WORKERS:-4}
 
@@ -262,6 +296,7 @@ framework_suites() {
         proofs+=("$name")
     done < <(served_components test/proofs "$BASE_SET" "$DEV_SET")
     need_cargo
+    speed_baseline
     suite "cargo test --workspace" cargo test --workspace
     suite "scripts/moq-test.sh" bash scripts/moq-test.sh
     if [ ${#server[@]} -gt 0 ]; then
@@ -874,6 +909,8 @@ help_test_framework() {
 Runs the framework's regression tests in turn, each whatever the ones before it did, then lists which
 passed and exits 1 when any failed. For work on the framework: crates/, runtime/components/base,
 runtime/components/dev, moq or the scripts.
+  speed baseline                    this machine's speed for the test budgets, alone, first (./moq help
+                                    test-baseline); skipped with MOQUI_TEST_SPEED set
   cargo test --workspace            the unit and integration tests of every crate
   scripts/moq-test.sh               the tests of this script
   moqui test <components> --workers 4
@@ -935,6 +972,21 @@ asked; not for application work. The acceptance suite is not part of it (./moq a
 Options:
 $PACKAGE_OPTIONS_HELP
       --nobuild        Skip the build before moqui test and test-client
+EOF
+}
+
+help_test_baseline() {
+    cat <<EOF
+Measures this machine's speed for the test budgets: moqui-host's baseline test, alone (a test server's
+boot and sign-in, entity writes and reads, screen renders), against the reference machine's times in
+crates/moqui-host/tests/baseline-reference.json. It writes target/test-speed.json, whose factor (at
+least 1) stretches the 15-second limit of a Rust test and a spec and the components' test/budget on a
+slower machine; test-framework and test-all run it first. MOQUI_TEST_SPEED pins the factor instead
+(a CI runner). docs/Build-Test.md#the-regression-budget.
+
+Options:
+      --record         Write this machine's times as the reference (on the reference machine, the
+                       Linux desktop), for a commit
 EOF
 }
 

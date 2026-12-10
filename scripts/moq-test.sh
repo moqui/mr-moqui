@@ -1160,6 +1160,14 @@ lacks "test-apps runs no cargo" 'cargo|moq-test.sh' -- dry "$M" test-apps
 lacks "test-framework runs no app suite" '\(apps\)' -- dry "$M" test-framework
 # the client crates: moqui-client in the workspace, the others each in a workspace of its own
 check "help test-clients" 0 'crates/moqui-client-tauri' -- "$M" help test-clients
+check "help test-baseline" 0 'baseline-reference.json' -- "$M" help test-baseline
+check "test-baseline runs the baseline test alone" 0 \
+    'cargo test -p moqui-host --test it baseline:: -- --ignored --test-threads=1 --nocapture$' -- dry "$M" test-baseline
+check "test-baseline refuses another option" 1 'test-baseline takes --record' -- "$M" test-baseline --nope
+check "test-framework runs the speed baseline first" 0 '^== speed baseline' -- \
+    sh -c "MOQ_DRY_RUN=1 '$M' test-framework 2>&1 | grep '^== ' | head -n 1"
+check "test-framework skips the baseline with a pinned speed" 0 'not run: MOQUI_TEST_SPEED is 2' -- \
+    sh -c "MOQUI_TEST_SPEED=2 MOQ_DRY_RUN=1 '$M' test-framework 2>&1"
 check "test-clients runs the client's tests" 0 'cargo test -p moqui-client$' -- dry "$M" test-clients
 check "test-clients runs the apps' tests" 0 'cargo test --manifest-path crates/moqui-mobile/Cargo.toml$' -- dry "$M" test-clients
 check "test-clients runs the phone APK's and its plugins' tests" 0 \

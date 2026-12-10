@@ -1269,6 +1269,18 @@ budget, and fails over 1.5 times it, or when one spec takes over 15 seconds. The
 failing a run; the warning keeps the growth visible. A new app adds its own budget. A budget is raised only with the
 user's agreement, like any other performance regression; cut duplicates or move scenarios to acceptance instead.
 
+A Rust regression test keeps to 15 seconds too (else `#[ignore]` or an opt-in test); one that holds itself to it ends
+with `moqui_lib::test_budget::assert_within(started)`. The 15 seconds, a spec's 15 seconds and the budgets above are the
+**reference machine's** (the Linux desktop's), stretched on a slower one by its **speed factor**: `./moq test-baseline`
+times the work integration tests spend their time on (moqui-host's ignored `baseline` test, alone: a test server's
+boot and sign-in, entity writes and reads, screen renders) against the reference machine's times in
+`crates/moqui-host/tests/baseline-reference.json`, and writes the factor, the median of the parts' ratios and at least 1,
+to `target/test-speed.json`, which every test run reads (`MOQUI_TEST_SPEED_FILE` names another). `./moq test-framework`
+and `test-all` run it first, before anything else loads the machine; `MOQUI_TEST_SPEED` pins the factor instead, for a
+CI runner. `./moq test-baseline --record`, run on the reference machine, writes its times as the reference (for a
+commit). A Rust test's limit is stretched again past it by the machine's **load** (the 1-minute load average per CPU, at
+least 1): `cargo test --workspace` runs tests side by side, and a test of 6 seconds alone took 17 there.
+
 ### Rendering screens in tests
 
 These rules are the regression suite's. A sweep has one place, `test/acceptance/`, and one per app per mode.

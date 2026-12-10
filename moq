@@ -161,6 +161,7 @@ test-client|Run|[component...] [-p N] [opts]|Run component client tests (moqui t
 test-load|Run|[component] [--script Name] [-p N] [opts]|Run a component load script (moqui test-load) against a running server
 test-apps|Run|[--lite/--debug/--release/--enterprise] [--nobuild]|Run the application tests: moqui test and test-client --serve over runtime/components/addon
 test-framework|Run|[--lite/--debug/--release/--enterprise] [--nobuild]|Run the framework tests: cargo, moq, and the specs of components/base and components/dev
+test-baseline|Run|[--record]|Measure this machine for the test budgets: its speed against the reference machine (test-framework and test-all run it first)
 test-all|Run|[--lite/--debug/--release/--enterprise] [--nobuild]|Run the whole regression suite: test-framework, then test-apps
 test-clients|Run|[client/tauri/mobile/desktop...] [-- cargo args]|Run the tests of the client crates: moqui-client, the Tauri glue, and the mobile and desktop apps
 update-app-locks|Run||Bring the root Cargo.lock versions of shared crates into the committed locks of the mobile app and the Tauri glue

@@ -1,0 +1,8 @@
+{
+  "machine": "macos aarch64, 8 CPUs",
+  "ms": {
+    "boot": 1913,
+    "entities": 338,
+    "screens": 575
+  }
+}

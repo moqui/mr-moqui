@@ -621,7 +621,7 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
 
     remote.stop();
     drop(gate);
-    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    moqui_lib::test_budget::assert_within(started);
 }
 
 /// The first conversations of several users with other servers at once, on a node where nothing has made the federation

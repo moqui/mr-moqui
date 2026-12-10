@@ -43,6 +43,7 @@ mod agentws;
 mod assist;
 mod authz_revocation;
 mod backup;
+mod baseline;
 mod carried_live;
 mod cluster_listeners;
 mod cluster_notify;
