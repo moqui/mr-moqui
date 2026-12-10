@@ -242,3 +242,42 @@ feature("an add row comes back to its field after its save, and the screen's key
         assert.equal(page.evaluate(() => vm.held), before)
     },
 })
+
+// Round 2 browser check (plans/MR-Upgrade-Framework.md): in /qapps no recentRecord went out (the browser ran a day-old client,
+// the footer's scripts having no ?v=). The shell's own watcher and method, in a real Vue app: a screen with a record's context
+// posts it once to /apps/recentRecord with its path under the apps root; the same record and screen drawn again does not, and
+// another record does.
+feature("opening a record screen with a context posts its record once to recentRecord", {
+    expect() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 800 } })
+        page.setContent(`<!doctype html><html><body><div id="app"></div>
+            <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            window.posted=[];
+            window.fetch=async(url,init)=>{ posted.push({url:String(url),body:Object.fromEntries(new URLSearchParams(init.body))}); return new Response('{}',{status:200}); };
+            const options=moqui.qvt.rootOptions({basePath:'/apps',linkBasePath:'/qapps',appRootPath:'',userId:'U1',sessionToken:'t'});
+            // the shell's data, methods, computed and watchers, without its start (menus, sockets) or its template
+            const app=Vue.createApp(Object.assign({},options,{created(){},mounted(){},unmounted(){},
+                data(){ return Object.assign(options.data.call(this),{taskId:null}); },
+                template:'<div><m-screen-context v-if="taskId" :key="taskId" record-entity="mantle.work.effort.WorkEffort" :record-id="taskId" :title="taskId"></m-screen-context></div>'}));
+            app.config.globalProperties.moqui=moqui;
+            app.component('m-screen-context',moqui.qvt.components['m-screen-context']);
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        page.waitFor(() => !!window.vm)
+        page.evaluate(() => { vm.currentPath = '/qapps/marble/Task/TaskSummary'; vm.currentParameters = { workEffortId: 'ACME-1' }; vm.taskId = 'ACME-1'; return true })
+        page.waitFor(() => posted.length === 1)
+        const first = page.evaluate(() => posted[0])
+        assert.equal(first.url, '/apps/recentRecord')
+        assert.deepEqual([first.body.recordEntity, first.body.recordId, first.body.recordTitle, first.body.screenPath, first.body.screenParameters],
+            ['mantle.work.effort.WorkEffort', 'ACME-1', 'ACME-1', 'marble/Task/TaskSummary', '{"workEffortId":"ACME-1"}'])
+        // the screen drawn again (its context made anew) posts nothing more; another record posts it
+        page.evaluate(() => { vm.taskId = null; return true })
+        page.evaluate(() => new Promise((resolve) => setTimeout(() => { vm.taskId = 'ACME-1'; resolve(true) }, 50)))
+        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 150)))
+        assert.equal(page.evaluate(() => posted.length), 1)
+        page.evaluate(() => { vm.currentParameters = { workEffortId: 'ACME-2' }; vm.taskId = 'ACME-2'; return true })
+        page.waitFor(() => posted.length === 2)
+        assert.equal(page.evaluate(() => posted[1].body.recordId), 'ACME-2')
+    },
+})

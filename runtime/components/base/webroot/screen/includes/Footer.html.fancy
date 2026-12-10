@@ -1,10 +1,13 @@
-<#-- The end of an html page: widget forms and dialogs that were saved for it, the libraries its widgets need, and its script. -->
+<#-- The end of an html page: widget forms and dialogs that were saved for it, the libraries its widgets need, and its script.
+     A path of this server gets the server's ?v= as the header's do, so a browser takes the files of a new start (an upgrade)
+     at once rather than its copy of a day (the client of /qapps is here). -->
 ${raw(sri.getAfterScreenWriterText())}
+<#assign assetVersion = "?v=" + ec.web.getResourceDistinctValue()>
 <#list Array.from(footer_stylesheets || []) as sheet>
-<link rel="stylesheet" href="${sheet}">
+<link rel="stylesheet" href="${sheet}${(sheet.indexOf("/") === 0 && sheet.indexOf("//") !== 0 && sheet.indexOf("?") < 0) ? assetVersion : ""}">
 </#list>
 <#list Array.from(footer_scripts || []).concat(sri.getThemeValues("STRT_SCRIPT_FOOTER")) as script>
-<script src="${script}"></script>
+<script src="${script}${(script.indexOf("/") === 0 && script.indexOf("//") !== 0 && script.indexOf("?") < 0) ? assetVersion : ""}"></script>
 </#list>
 <#assign scriptText = sri.getScriptWriterText()>
 <#if scriptText>

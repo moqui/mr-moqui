@@ -573,6 +573,42 @@ fn the_shell_wraps_a_page_and_the_real_error_pages_show_the_error_context() {
     );
 }
 
+/// The footer's scripts and style sheets of this server carry the server's `?v=` as the header's do, so a browser takes the
+/// files of a new start at once (the client of `/qapps` is a footer script; a browser kept its day-old copy after an
+/// upgrade: plans/MR-Upgrade-Framework.md, Round 2 browser check); one with a query or of another site is written as given.
+#[test]
+fn the_footer_scripts_and_style_sheets_carry_the_server_version() {
+    let site = shell_root("footer-version");
+    std::fs::write(
+        site.dir.join("Shell/Home.xml"),
+        r#"<screen require-authentication="false"><actions><script>
+            footer_scripts.add('/js/Client.js'); footer_scripts.add('/js/Asked.js?x=1'); footer_scripts.add('https://cdn.example/a.js')
+            footer_stylesheets.add('/css/Late.css')
+        </script></actions><widgets><label text="the home page"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let world = World::open("");
+    let mut home = request("GET", "/");
+    home.set_header("accept", "text/html");
+    let page = serve_at(&world.factory, home, &site.root);
+    let html = page.body_text();
+    assert_eq!(page.status, 200, "{html}");
+    let version = crate::web::resource_distinct_value();
+    assert!(
+        html.contains(&format!("<script src=\"/js/Client.js?v={version}\"></script>")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!("<link rel=\"stylesheet\" href=\"/css/Late.css?v={version}\">")),
+        "{html}"
+    );
+    assert!(html.contains("<script src=\"/js/Asked.js?x=1\"></script>"), "{html}");
+    assert!(
+        html.contains("<script src=\"https://cdn.example/a.js\"></script>"),
+        "{html}"
+    );
+}
+
 /// A subscreen's NotFound answers 404 with the Not Found page whether its `<actions>` or its `<pre-actions>` throw it,
 /// though the shell above it has written its header by the time the actions run.
 #[test]

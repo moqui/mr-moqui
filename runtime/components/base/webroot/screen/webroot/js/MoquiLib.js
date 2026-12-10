@@ -288,6 +288,17 @@
 
         // ---- scripts and styles ----
 
+        // The ?v= of the page's own scripts (Footer.html.fancy and Header.html.fancy give the server's start), read from this
+        // file's script element: a script or style sheet of this server loaded later (loadScript, loadStylesheet) gets it too,
+        // so after an upgrade the browser does not run its day-old copy beside the new page. Empty in a page without one.
+        assetVersion: (() => {
+            const script = root.document && root.document.currentScript;
+            try { return script && script.src ? new URL(script.src).searchParams.get("v") || "" : ""; } catch (err) { return ""; }
+        })(),
+        // A path of this server to a script or a style sheet with the page's version, when it has no query of its own.
+        versionedAsset: (src) => (moqui.assetVersion && typeof src === "string" && /^\/(?!\/)[^?#]*\.(?:m?js|css)$/.test(src) ?
+            src + "?v=" + encodeURIComponent(moqui.assetVersion) : src),
+
         // Load a script once. The callback gets (error, script) as in the Java client, and a promise is returned too. A validate
         // function says whether the library has set its global yet; it is retried with a growing wait, and the promise rejects
         // when it never does. One load runs per src (moqui.scriptLoads): a call while it runs waits for it, and when it fails
@@ -305,7 +316,7 @@
                         return;
                     }
                     const script = doc.createElement("script");
-                    script.src = src;
+                    script.src = moqui.versionedAsset(src);
                     script.async = false;
                     script.dataset.mqState = "loading";
                     script.onload = () => { script.dataset.mqState = "loaded"; script.onerror = script.onload = null; resolve(script); };
@@ -346,7 +357,7 @@
             const loaded = Array.from(doc.querySelectorAll("link[href]")).some((item) => item.getAttribute("href").indexOf(href) !== -1);
             if (loaded) return;
             const link = doc.createElement("link");
-            link.href = href;
+            link.href = moqui.versionedAsset(href);
             link.rel = rel || "stylesheet";
             link.type = type || "text/css";
             doc.head.appendChild(link);
