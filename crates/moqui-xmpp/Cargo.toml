@@ -30,13 +30,13 @@ serde_json = { workspace = true }
 # SCRAM-SHA-1 of the client (src/client.rs, plans/archive/JMP-Chat.md J6), for a server that offers no SHA-256
 sha1 = { workspace = true }
 sha2 = { workspace = true }
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util", "sync"] }
 tokio-rustls = { workspace = true }
 tracing = { workspace = true }
 webpki = { workspace = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util", "test-util"] }
 
 [lints]
 workspace = true

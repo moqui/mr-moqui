@@ -36,7 +36,7 @@ webpki-roots = { workspace = true, optional = true }
 # DKIM key. reqwest (blocking) fetches MTA-STS policies.
 mail-auth = { workspace = true, optional = true }
 hickory-resolver = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util"] }
 aws-lc-rs = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 

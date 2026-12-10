@@ -28,7 +28,7 @@ rustls-platform-verifier = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
 # The runtime of the abortable HTTP open (src/http.rs, RestClient::open_abortable): the async reqwest client, on a thread
 # of its own. Already in the graph under reqwest.
-tokio = { version = "1", default-features = false, features = ["rt", "net", "time"], optional = true }
+tokio = { workspace = true, features = ["rt", "net", "time"], optional = true }
 hmac = { workspace = true, optional = true }
 hkdf = { workspace = true, optional = true }
 chacha20poly1305 = { workspace = true, optional = true }

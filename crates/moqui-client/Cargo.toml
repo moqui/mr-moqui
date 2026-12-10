@@ -68,7 +68,7 @@ windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 [dev-dependencies]
 # The mesh path's tests (src/mesh/tests.rs) run in every `cargo test`, not only with --features mesh, on fake radios;
 # the device speech's (src/speech/tests.rs) likewise, on fake scripts and a fake fetch (`./moq test-clients client`).
-moqui-client = { path = ".", features = ["mesh", "speech"] }
+moqui-client = { workspace = true, features = ["mesh", "speech"] }
 moqui-mesh = { workspace = true, features = ["fake"] }
 # The test servers' certificates of the TLS proofs (src/tls_tests.rs), as the host's tests make theirs.
 rcgen = { workspace = true }

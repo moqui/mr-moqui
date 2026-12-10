@@ -39,7 +39,7 @@ moqui-helper = { workspace = true, optional = true }
 # A JMP number whose JID is on another server (src/jmp_client.rs, plans/archive/JMP-Chat.md J6): moqui-xmpp's client, on its own
 # runtime and TLS, with the public roots and SRV lookups, under the jmp-client feature.
 moqui-xmpp = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util"] }
 rustls = { workspace = true, optional = true }
 webpki-roots = { workspace = true, optional = true }
 hickory-resolver = { workspace = true, optional = true }
