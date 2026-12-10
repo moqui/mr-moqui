@@ -2918,9 +2918,20 @@
                 recorder.start(1000);
             }, (err) => { S().error = assist.labels.dictationFailed; console.info("Assist dictation: no microphone", err); });
         },
-        transcribe(blob, type) {
+        transcribe(recorded, recordedType) {
             const dictation = S().dictation;
             dictation.busy = true;
+            // sent as a 16 kHz WAV made in the page where it has moqui.speech (the built-in engine reads no browser's
+            // recording as it is), and not sent when silent
+            const prepared = moqui.speech && moqui.speech.prepare ? moqui.speech.prepare(recorded, assist.limits().maxAudioBytes) : Promise.resolve(recorded);
+            return prepared.then((blob) => assist.sendDictation(blob, blob.type || recordedType), (err) => {
+                dictation.busy = false;
+                S().error = assist.labels.dictationFailed + (err && err.message ? ": " + err.message : "");
+            });
+        },
+        // a recording posted to transcribe: its text into the draft
+        sendDictation(blob, type) {
+            const dictation = S().dictation;
             const form = new root.FormData();
             const ext = /ogg/.test(type) ? "ogg" : /mp4/.test(type) ? "m4a" : /wav/.test(type) ? "wav" : /mpeg/.test(type) ? "mp3" : "webm";
             form.append("audio", blob, "dictation." + ext);

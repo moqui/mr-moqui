@@ -120,6 +120,21 @@ test("a silent recording is not sent: a microphone that gave no sound, or nothin
     assert.equal(speech.silence(new Float32Array([0, 0.02, -0.4])), null, "speech is far over the floor");
 });
 
+test("a recording for a server's speech to text is a 16 kHz WAV, cut to fit, and a silent one is refused", async () => {
+    const header = async (blob) => new DataView(await blob.arrayBuffer());
+    const wav = await speech.prepare(tone(), 1000000);
+    assert.equal(wav.type, "audio/wav");
+    const view = await header(wav);
+    assert.equal(view.getUint32(24, true), 16000);
+    assert.equal(view.getUint32(40, true), 8000 * 2, "half a second at 16 kHz, 16-bit");
+    const cut = await speech.prepare(tone(), 44 + 2000);
+    assert.equal(cut.size, 44 + 2000, "cut to the bytes allowed");
+    const silent = await speech.prepare(new Blob([speech.wav16(new Float32Array(24000), 48000)], { type: "audio/wav" }), 0).then(() => null, (err) => err);
+    assert.equal(silent && silent.silent, "none");
+    const odd = new Blob(["not audio"], { type: "audio/x-unknown" });
+    assert.equal(await speech.prepare(odd, 0), odd, "what the browser cannot decode is sent as it is");
+});
+
 test("a long text is read a piece at a time, each made on the device while the one before plays", async () => {
     assert.deepEqual(speech.pieces("One. Two!  Three?", 8), ["One.", "Two!", "Three?"]);
     assert.deepEqual(speech.pieces("One. Two. Three.", 100), ["One. Two. Three."]);

@@ -1059,7 +1059,9 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
 - **Composer**: an attach button, drop and paste. Files are checked against `limits` (count, size, `type/*` patterns),
   then uploaded with `POST attachments`; chips show their state, and Send waits while one uploads. The turn posts
   `attachments` as JSON text, and a user message's `file` parts are chips that download through `GET attachment`.
-  Dictation records with `MediaRecorder` and posts `transcribe` when `features.transcribe`, else uses the browser's
+  Dictation records with `MediaRecorder` and posts `transcribe` when `features.transcribe` (the recording as a 16 kHz
+  mono WAV made in the page by `moqui.speech.prepare`, which the built-in engine reads where it reads no browser's own
+  WebM or MP4; a silent one is not sent and says so), else uses the browser's
   speech API when `features.browserDictation`, else shows no microphone; the text goes into the draft and is never sent
   by itself.
 - **Thread**: queued rows get Edit and Cancel (`POST queued`; a 409 or 404 reads the conversation again). Suggested
