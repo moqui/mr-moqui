@@ -145,10 +145,6 @@ work in [Future-Plans](Future-Plans.md#desktop-and-mobile-apps). Checked against
 | Android: the WebView renderer gone mid-call now makes the activity again and ends the call here, but the call's other party keeps the phone's leg until the server's timeout: the host could leave the leg it knew (`MobileHost`, the page's last `call_state`) | `crates/moqui-mobile/patches/wry` `RustWebViewClient.onRenderProcessGone` |
 | Phone APK build: `./moq android build --phone` failed once in `tauri-plugin-sim-sms`'s build script, copying tauri's Android project out of the cargo registry (`tauri-3.0.0-alpha.6/mobile/android`, whose `build/` Gradle writes in place) while Gradle rewrote `build/kotlin/compileDebugKotlin/classpath-snapshot` ("No such file or directory"); it passed on the next run (2026-12-04). The copy should leave out `build/`, or the Gradle build of `:tauri-android` should not run in the registry (small) | `crates/tauri-plugin-sim-sms/build.rs`, `crates/tauri-plugin-sim-dialer/build.rs` (`tauri_plugin::Builder`), `gen/android` |
 | Times in the shell and in a browser are in the zone the server gives the session (UTC on the Android walk's `moqui test --serve` server, its users having none of their own), not the device's (America/Chicago on the emulator and the host): `MoquiL10n` uses the device's only when the server sends no zone. Whether a user with no zone of their own should get the device's, and the server not send its default, is a decision | `MoquiL10n.js` `displayZone`, `WebrootVue.qvt.js` `setTimeZone(config.timeZone)`; Mobile-Desktop-Exit-Checks Results |
-- **A draft reopened offline after its Compose closed offline** (MD4-4 on a Mac, 2026-12-10): a Compose draft saved
-  online, then the server lost with that Compose still open, does not open from Drafts offline ("This needs a connection
-  to the server"): the draft's composeData is kept when Compose closes online (`keepForOffline`, `4923fda2a`), and here
-  it closed offline. Keep it at each save online, or from the kept message row.
 
 ## Files and drives
 

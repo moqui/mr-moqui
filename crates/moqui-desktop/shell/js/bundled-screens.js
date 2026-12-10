@@ -32469,6 +32469,8 @@ module.exports = {
                 if (saved === false) return false;
                 this.saveError = null;
                 if (this.dirty) return this.save(force);
+                // the draft as just saved, kept for offline now: a Compose left once the server is gone keeps nothing
+                this.keepForOffline();
                 return true;
             }, (err) => {
                 this.saving = false;
@@ -32999,7 +33001,10 @@ module.exports = {
         },
         // The desktop client, an email draft on the server: read once as Drafts opens it, so the app keeps that answer and
         // the draft opens offline (MD4 check 4); the app's mirror reads the Drafts folder only at its next run.
-        // Once for each save it follows (keptFor): Close, Back and another screen all leave by it.
+        // Once for each save it follows (keptFor): after each save online with nothing more to save, so a Compose left
+        // once the server is gone still reopens offline as last saved (MD4-4 on a Mac, 2026-12-10), and as it is left
+        // (Close, Back, another screen), which then reads only a save not yet kept. Each save's: a copy kept before a
+        // later save would reopen offline without that save's writing.
         keepForOffline() {
             const id = this.mode === 'email' ? this.draft.emailMessageId : null;
             if (!id || this.sent || !moqui.hostOutbox() || this.offlineDraft || this.noConnection) return;
