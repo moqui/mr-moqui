@@ -475,12 +475,15 @@ td, .td { min-height:21px; }
     vertical-align: bottom; }
 .q-table .tbody .td .m-clip.m-clip-open { white-space: normal; overflow-wrap: anywhere; }
 /* Columns chosen by width (moqui.listColumns): a column the list's width leaves out (m-col-off), the two layouts it measures the
-   columns in (each column on one line; each at its narrowest), and the header's control that shows the columns left out */
+   columns in (each column on one line; each at its narrowest), the probe of its room, and the header's control that shows the
+   columns left out */
 .q-table .m-col-off { display: none !important; }
 .table.m-cols-natural, .table.m-cols-least { table-layout: auto; }
 .table.m-cols-natural { width: max-content !important; }
 .table.m-cols-natural :is(.th, .td), .table.m-cols-natural :is(.th, .td) * { white-space: nowrap !important; }
 .table.m-cols-least { width: min-content !important; }
+/* the room probe: the grid as wide as it could be, so a box with a max-width, or one that follows its content, gives its room */
+.table.m-cols-probe { min-width: 200vw !important; }
 .q-table .th.m-cols-more { width: 1%; padding-left: 0; padding-right: 4px; text-align: right; vertical-align: middle; }
 .m-cols-more-btn { font: inherit; font-size: calc(12px * var(--m-fs-small-scale)); line-height: 18px; padding: 0 6px; border: 0; border-radius: 9px;
     color: var(--m-link); background: color-mix(in srgb, currentColor 12%, transparent); cursor: pointer; white-space: nowrap; }
@@ -1220,6 +1223,10 @@ body.m-density-compact .q-table--dense .q-table .thead .tr, body.m-density-compa
    line, an amount, a status chip and a button's label on one line), every line 18 px, so a row is 24 px and grows a line at a
    time; the text-wrap rules of a list's cells are above (the div table) and the same in both densities */
 body.m-density-compact .q-table .tbody .td { line-height:18px; vertical-align:baseline; }
+/* a row's dense buttons and its selection checkbox fit the 24 px row: a button 20 px high on the text's line */
+body.m-density-compact .q-table .tbody .td .q-btn--dense { min-height:20px; margin-top:0; margin-bottom:0; padding:0 6px; font-size:13px; line-height:18px; vertical-align:top; }
+body.m-density-compact .q-table .tbody .td .q-btn--dense .q-btn__content { line-height:18px; }
+body.m-density-compact .q-table .tbody .td .q-btn--dense .q-icon { font-size:18px; }
 /* compact fields: 34 px with a label, 32 without (a list's row editor). The label sits small at the top of the box (always floated:
    the fields are stack-label) and the value on its own line under it, both inside the box, whether the value is an input's text, a
    date or a drop-down's chosen option (q-select is auto-height: its control-container takes the label's room, not the native's

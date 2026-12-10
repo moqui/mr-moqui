@@ -945,7 +945,7 @@
             const out = Object.assign({
                 name, "label-wrapper": formKind === "form-single" || null,
                 // a status word (m-status), which a list cell keeps on its line
-                class: cls(at(n, "entity-name") === "moqui.basic.StatusItem" ? "m-status" : null, align === "center" ? "text-center" : align === "right" ? "text-right" : null, style),
+                class: cls(/(^|\.)StatusItem$/.test(at(n, "entity-name")) ? "m-status" : null, align === "center" ? "text-center" : align === "right" ? "text-right" : null, style),
                 ":class": boundStyle
             }, st.inRow ? { ":id": sq((st.fieldForm || at(formOf(n), "name")) + "_" + name) + "+'_'+rowIndex+'_display'" } : { id: (st.fieldForm || at(formOf(n), "name")) + "_" + name + "_display" });
             if (formKind === "form-single") labelAttr(n, out);
@@ -1463,6 +1463,8 @@
             } else {
                 const list = cols.map((fields) => fields.reduce((least, field) => (declared(field) && (!least || declared(field) < least) ? declared(field) : least), 0));
                 if (list.some((priority) => priority > 0)) attrs[":column-priorities"] = js_(list);
+                // the field names of each column, by which a find parameter keeps it
+                attrs[":column-names"] = js_(cols.map((fields) => fields.map((field) => at(field, "name"))));
             }
             if (cfg.selection) {
                 if (cfg.selection.condition) attrs[":selection-id-field"] = held(cfg.selection.condition, cfg.selection.node, "condition") + " ? " + sq(cfg.selection.idField) + " : null";

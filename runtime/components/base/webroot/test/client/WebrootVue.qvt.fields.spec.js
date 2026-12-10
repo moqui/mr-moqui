@@ -127,14 +127,15 @@ feature("compact fields keep their value inside the box; a list's text wraps and
               </div>
               <div class="tr"><div class="td"><div class="form-group" style="width:80px"><span id="span" class="Timestamp m-wrap">2026-12-05 03:08 to 2026-12-09 17:45</span></div></div></div>
             </div></div></div>
-            <div id="list" class="q-table__container q-table--dense q-table--flat" style="width:1600px"><div role="grid" class="table q-table" v-m-columns="[0,0,2]">
-              <div role="rowgroup" class="thead"><div role="row" class="tr">
+            <div id="list" class="q-table__container q-table--dense q-table--flat" style="width:1600px"><div role="grid" class="table q-table"
+                data-list-query="placedDate_from=2026-12-01" v-m-columns="{fields:[['orderId'],['statusId'],['customerId'],['total'],['placedDate'],['facilityId'],['note'],['receive']],priorities:[0,0,2]}">
+              <div role="rowgroup" class="thead"><div role="row" class="tr"><div role="columnheader" class="th m-sel"><q-checkbox dense size="sm" :model-value="false"></q-checkbox></div>
                 <div role="columnheader" class="th"><div class="form-title">Order</div></div><div role="columnheader" class="th"><div class="form-title">Status</div></div>
                 <div role="columnheader" class="th"><div class="form-title">Customer</div></div><div role="columnheader" class="th"><div class="form-title">Total</div></div>
                 <div role="columnheader" class="th"><div class="form-title">Placed</div></div><div role="columnheader" class="th"><div class="form-title">Facility</div></div>
                 <div role="columnheader" class="th"><div class="form-title">Note</div></div><div role="columnheader" class="th"><div class="form-title"></div></div>
               </div></div>
-              <div role="rowgroup" class="tbody"><div role="row" class="tr" tabindex="0">
+              <div role="rowgroup" class="tbody"><div role="row" class="tr" tabindex="0"><div role="gridcell" class="td"><q-checkbox dense size="sm" :model-value="false"></q-checkbox></div>
                 <div role="gridcell" class="td"><div class="form-group"><a id="order" href="/order" class="m-link-text">CS_SO_PICK</a></div></div>
                 <div role="gridcell" class="td"><div class="form-group"><span id="status" class="m-status">In Progress</span></div></div>
                 <div role="gridcell" class="td"><div class="form-group"><a id="owner" href="/owner" class="m-link-text">Ziziwork Industries Incorporated Holding Company</a>&nbsp;</div></div>
@@ -143,8 +144,24 @@ feature("compact fields keep their value inside the box; a list's text wraps and
                 <div role="gridcell" class="td"><div class="form-group"><span id="facility">Ziziwork Main Warehouse and Distribution Center of the Northern Region</span></div></div>
                 <div role="gridcell" class="td"><div class="form-group"><span id="note" class="m-clip">A long description kept to one line in its column of the list, whole on hover</span></div></div>
                 <div role="gridcell" class="td"><div class="form-group"><q-btn id="receive" dense no-caps label="Receive All Items"></q-btn></div></div>
+              </div><div role="row" class="tr" id="short" tabindex="-1"><div role="gridcell" class="td"><q-checkbox dense size="sm" :model-value="true"></q-checkbox></div>
+                <div role="gridcell" class="td"><div class="form-group"><a href="/order2" class="m-link-text">CS_SO_HELD</a></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span class="m-status">Held</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><a href="/joe" class="m-link-text">Joe Public</a></div></div>
+                <div role="gridcell" class="td"><div class="form-group text-right"><span class="BigDecimal currency text-right">$15.00</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span class="Timestamp">2026-12-05 03:08</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span>Retail</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span class="m-clip">Short</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><q-btn dense no-caps label="Receive"></q-btn></div></div>
               </div></div>
             </div></div>
+            <div id="holder" class="row" style="width:500px"><div class="col-auto"><div class="q-table__container q-table--dense q-table--flat">
+              <div role="grid" class="table q-table" id="auto" v-m-columns="{fields:[['a'],['b'],['c']]}">
+                <div role="rowgroup" class="thead"><div role="row" class="tr"><div role="columnheader" class="th"><div class="form-title">A</div></div>
+                  <div role="columnheader" class="th"><div class="form-title">B</div></div><div role="columnheader" class="th"><div class="form-title">C</div></div></div></div>
+                <div role="rowgroup" class="tbody"><div role="row" class="tr"><div role="gridcell" class="td"><a href="/a">A-1</a></div>
+                  <div role="gridcell" class="td">${'a name of a few words '.repeat(5)}</div><div role="gridcell" class="td">${'a longer text of several words '.repeat(6)}</div></div></div>
+              </div></div></div></div>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},methods:{getCsrfToken(){},addNotify(){}}});
@@ -201,6 +218,7 @@ feature("compact fields keep their value inside the box; a list's text wraps and
                 return { off: Array.from(document.querySelectorAll('#list .th.m-col-off')).map((th) => th.textContent.trim()),
                     cellsOff: document.querySelectorAll('#list .td.m-col-off').length, more: more ? more.textContent : null, moreTitle: more ? more.title : null,
                     owner: lines('owner'), facility: lines('facility'), total: lines('total'), placed: lines('placed'), status: lines('status'),
+                    short: Math.round(document.getElementById('short').getBoundingClientRect().height),
                     scrolls: document.getElementById('list').scrollWidth > document.getElementById('list').clientWidth + 1 }
             })
         }
@@ -226,27 +244,62 @@ feature("compact fields keep their value inside the box; a list's text wraps and
         // the amount, the date and the status keep theirs; the +n control names what is left out
         const middle = at(1100)
         assert.deepEqual(middle.off, ['Note'], JSON.stringify(middle))
-        assert.equal(middle.cellsOff, 1)
+        assert.equal(middle.cellsOff, 2)
         assert.equal(middle.more, '+1')
         assert.match(middle.moreTitle, /: Note$/)
         assert.ok(middle.facility === 2 && middle.total === 1 && middle.placed === 1 && middle.status === 1, JSON.stringify(middle))
         assert.ok(!middle.scrolls, 'the list fits: ' + JSON.stringify(middle))
-        // narrower still: the facility and the date go too; the customer (declared 2), the status, the total and the button stay
+        // narrower still: of the columns of priority 2 (the facility as the first column of text), the rightmost go, the button and
+        // the facility; the date (3) stays, as the list is filtered by it (placedDate_from), and so do the status, the customer
+        // (declared 2) and the total
         const narrow = at(640)
-        assert.deepEqual(narrow.off, ['Placed', 'Facility', 'Note'], JSON.stringify(narrow))
+        assert.deepEqual(narrow.off, ['Facility', 'Note', ''], JSON.stringify(narrow))
         assert.equal(narrow.more, '+3')
-        assert.ok(narrow.owner >= 2 && narrow.total === 1 && narrow.status === 1, JSON.stringify(narrow))
+        assert.match(narrow.moreTitle, /: Facility, Note$/)
+        assert.ok(narrow.owner >= 2 && narrow.total === 1 && narrow.status === 1 && narrow.placed === 1, JSON.stringify(narrow))
+        // a compact row of one line, with its checkbox and a dense button, is 24 px at every width
+        assert.deepEqual([wide.short, middle.short, narrow.short], [24, 24, 24], JSON.stringify({ wide, middle, narrow }))
         // the +n control shows every column (the list scrolls sideways), and again fits them
         page.evaluate(() => { document.querySelector('#list .m-cols-more-btn').click(); return true })
         page.waitFor(() => document.querySelectorAll('#list .m-col-off').length === 0)
         assert.equal(page.evaluate(() => document.querySelector('#list .m-cols-more-btn').getAttribute('aria-expanded')), 'true')
+        // a measure again (rows drawn anew, a density change) keeps where the shown-all list was scrolled
+        assert.equal(page.evaluate(async () => {
+            const list = document.getElementById('list'), table = list.querySelector('.table')
+            list.scrollLeft = 150
+            moqui.listColumns.schedule(table, true)
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            return list.scrollLeft
+        }), 150)
         page.evaluate(() => { document.querySelector('#list .m-cols-more-btn').click(); return true })
         page.waitFor(() => document.querySelectorAll('#list .th.m-col-off').length === 3)
+        // the shown-all list scrolls sideways; the fit again keeps the page where it was
         // wider than before: every column back, no control, and given the room a name is one line
         const back = at(2400)
         assert.deepEqual(back.off, [], JSON.stringify(back))
         assert.equal(back.more, null)
         assert.ok(back.owner === 1 && back.facility === 1, JSON.stringify(back))
+        // a list in a box that follows its content (a col-auto) reads its room from the row around it, so what it left out comes back
+        // as the row widens; measured under a transform (a dialog opening at scale 0) its columns have their layout widths
+        const auto = page.evaluate(async () => {
+            const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+            const table = document.getElementById('auto'), holder = document.getElementById('holder')
+            const off = () => Array.from(table.querySelectorAll('.th.m-col-off')).map((th) => th.textContent.trim())
+            await frames()
+            const narrow = off()
+            holder.style.width = '2000px'
+            await frames()
+            const wide = off()
+            const needs = table._mCols.map((column) => Math.round(column.need))
+            holder.style.transform = 'scale(0.01)'
+            moqui.listColumns.schedule(table, true)
+            await frames()
+            const scaled = table._mCols.map((column) => Math.round(column.need))
+            holder.style.transform = ''
+            return { narrow, wide, needs, scaled }
+        })
+        assert.deepEqual([auto.narrow, auto.wide], [['C'], []], JSON.stringify(auto))
+        assert.deepEqual(auto.scaled, auto.needs, JSON.stringify(auto))
         // m-wrap lets a date wrap where its cell is narrow; a button keeps its label on one line
         const other = page.evaluate(() => ({ span: document.getElementById('span').getBoundingClientRect().height,
             button: document.getElementById('receive').getBoundingClientRect().height }))

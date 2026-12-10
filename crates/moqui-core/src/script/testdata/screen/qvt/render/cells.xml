@@ -31,6 +31,8 @@
             <!-- a style that is an expression, of a label and of a display, read in each row -->
             <field name="state"><default-field title="State"><label text="${note}" style="${on ? 'text-weight-medium' : 'm-muted'}"/></default-field></field>
             <field name="kind"><default-field><display style="${on ? 'text-positive' : ''}"/></default-field></field>
+            <!-- a date by its format: m-date in a server-static template, which a list cell keeps on its line -->
+            <field name="dueOn" from="due"><default-field><display format="yyyy-MM-dd"/></default-field></field>
             <!-- the column a narrow window leaves out first (v-m-columns) -->
             <field name="note" priority="5"><default-field>
                 <editable id="NoteEdit" text="${note}" transition="saveNote" display-if-empty="true"><parameter name="id"/></editable></default-field></field>

@@ -2057,6 +2057,8 @@ fn a_status_board_has_the_columns_and_flow_of_the_status_type() {
         "'colors':{'EsNotStarted':'grey-7','EsRunning':'primary','EsComplete':'positive','EsOtherError':'negative'}",
         "'columnOrder':['EsComplete','EsRunning']",
         "'statusId':'EsRunning','statusId_display':'Running'",
+        // a status word, which a list cell keeps on its line
+        r#"class="m-status""#,
         // status-flow-id: that flow's transitions are the drag hints, not Default's
         "'statusFlowId':'FastSync'",
         "'flow':{'EsNotStarted':['EsComplete']}",

@@ -435,7 +435,8 @@ return function render(_ctx, _cache) {
       "disable-key": "mqDisable_3a76ce2e76385fe0",
       "list-name": "itemList",
       multi: "",
-      "row-initial": (_ctx) => ({'itemId':_ctx.$mq.dflt(_ctx.$scope['mqPlain_bdc48d3f1ad50e7b'],_ctx.$mq.str(_ctx.$scope['itemId'])),'itemId_display':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name'])})
+      "row-initial": (_ctx) => ({'itemId':_ctx.$mq.dflt(_ctx.$scope['mqPlain_bdc48d3f1ad50e7b'],_ctx.$mq.str(_ctx.$scope['itemId'])),'itemId_display':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name'])}),
+      "column-names": [['itemId'],['name'],['go']]
     }, {
       header: _withCtx((hs) => [
         _createElementVNode("div", {

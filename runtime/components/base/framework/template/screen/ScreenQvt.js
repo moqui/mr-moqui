@@ -1015,7 +1015,7 @@
                 name, id: id + "_display", label: formKind === "form-single" ? label(n) : null, "label-wrapper": formKind === "form-single" || null,
                 "compact-text": (formKind === "form-single" && st.textBox) || null, tooltip: tip(n),
                 // a status word (m-status), which a list cell keeps on its line
-                class: cls(at(n, "entity-name") === "moqui.basic.StatusItem" ? "m-status" : null, align === "center" ? "text-center" : align === "right" ? "text-right" : null,
+                class: cls(/(^|\.)StatusItem$/.test(at(n, "entity-name")) ? "m-status" : null, align === "center" ? "text-center" : align === "right" ? "text-right" : null,
                     xn(at(n, "style")) || null)
             };
             if (st.inForm) {
@@ -1915,12 +1915,13 @@
                     return Number.isFinite(value) && value >= 0 ? String(value) : null;
                 };
                 // a grid (role="grid", rows and cells by their roles): a focused row is aria-selected, the one the row keys act on
-                // v-m-columns: the columns that fit the list's width (moqui.listColumns), with the priority each column's fields declare
-                // (the smallest; 0 for none) when any does
+                // v-m-columns: the columns that fit the list's width (moqui.listColumns): the field names of each column, by which a find
+                // parameter keeps it, and the priority each column's fields declare (the smallest; 0 for none) when any does
                 const priorities = visible.map((col) => col.reduce((least, f) => (f.priority && (!least || f.priority < least) ? f.priority : least), 0));
+                const columnsInfo = "{fields:[" + visible.map((col) => "[" + col.map((f) => sq(f.name)).join(",") + "]").join(",") + "]" +
+                    (priorities.some((p) => p > 0) ? ",priorities:[" + priorities.join(",") + "]" : "") + "}";
                 w(' <div role="grid" class="' + cls("table q-table", xn(at(n, "style")) || null) + '" id="' + e(formId) + '_table"' +
-                    A({ "data-count": pageOf("Count"), "data-page-index": pageOf("PageIndex"), "data-page-size": pageOf("PageSize") }) +
-                    (priorities.some((p) => p > 0) ? ' v-m-columns="[' + priorities.join(",") + ']"' : " v-m-columns") + ">");
+                    A({ "data-count": pageOf("Count"), "data-page-index": pageOf("PageIndex"), "data-page-size": pageOf("PageSize"), "v-m-columns": columnsInfo }) + ">");
                 if (!skipHeader) {
                     w('<div role="rowgroup" class="thead"><div role="row" class="tr">');
                     if (rowSel) {

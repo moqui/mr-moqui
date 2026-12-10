@@ -250,6 +250,7 @@ return function render(_ctx, _cache) {
       disable: _ctx.$scope['mqDisable_6e8ee364ab4dc5de']!==false,
       "disable-key": "mqDisable_6e8ee364ab4dc5de",
       "list-name": "itemsForEdit",
+      "column-names": [['itemId'],['name'],['go']],
       "special-rows": {first:{action:'/Parity/createItem',initial:(_ctx) => ({'itemId':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'secret':_ctx.$mq.dflt(_ctx.$scope['mqPlain_2e2888dee5ba2b1c'],_ctx.$mq.str(_ctx.$mq.dflt(_ctx.$scope['secret'],'S1')))})},last:{action:null,initial:(_ctx) => ({'name':_ctx.$mq.dflt(_ctx.$scope['mqPlain_9c6a5fdf17587e16'],_ctx.$mq.str(_ctx.$scope['name'])),'name_display':_ctx.ec.l10n.localize('the last row')})}}
     }, {
       header: _withCtx((hs) => [
@@ -478,6 +479,7 @@ return function render(_ctx, _cache) {
       "disable-key": "mqDisable_18154e833286d13f",
       "list-name": "itemsForEdit",
       "skip-form": "",
+      "column-names": [['itemId'],['name']],
       "selection-id-field": "itemId",
       "selection-list-mode": false
     }, {
@@ -669,7 +671,8 @@ return function render(_ctx, _cache) {
       disable: _ctx.$scope['mqDisable_2fd76e652ef1d296']!==false,
       "disable-key": "mqDisable_2fd76e652ef1d296",
       "list-name": "orderLines",
-      "skip-form": ""
+      "skip-form": "",
+      "column-names": [['orderId'],['customer']]
     }, {
       header: _withCtx((hs) => [
         _createElementVNode("div", {
