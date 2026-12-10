@@ -1008,8 +1008,9 @@ fn a_variants_name_is_keyed_and_a_callers_message_carries_no_detail() {
         digest.iter().take(20).map(|byte| format!("{byte:02x}")).collect()
     };
     assert_ne!(key, unkeyed, "not a plain hash anyone can work out");
-    let detailed =
-        JobError::NotAvailable("needs moqui-gpl-helper installed: /opt/secret/moqui-gpl-helper was not found".to_string());
+    let detailed = JobError::NotAvailable(
+        "needs moqui-gpl-helper installed: /opt/secret/moqui-gpl-helper was not found".to_string(),
+    );
     assert!(!detailed.caller_message().contains('/'));
     let helper = JobError::Helper {
         code: "bad_input".to_string(),
