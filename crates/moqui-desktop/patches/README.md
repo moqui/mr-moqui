@@ -23,6 +23,16 @@ the page asks for the one picked by its desktop media id (`getUserMedia` with `c
   Chrome style, refused under Alloy style.
 - `src/lib.rs`, `src/cef_impl/client/mod.rs`: the function exported.
 
+The application decides a page's camera, microphone and screen capture by the page's origin. Tauri's permission
+callback gives it the webview and the kind alone, and the webview's URL getter blocks until the event loop answers: CEF
+calls the permission handler on the UI thread from its message pump, outside any winit callback, so the getter waited
+on the loop that thread runs and the app froze at a call's first `getUserMedia` (macOS, 2026-12-10).
+
+- `src/cef_impl/client/permission.rs`: `requesting_origin()` is the origin CEF gave for the request the application's
+  handler is deciding, held on that thread while it decides (media access and the other permission prompts), `None`
+  outside it.
+- `src/lib.rs`, `src/cef_impl/client/mod.rs`: the function exported.
+
 Offline Maps reads a packaged PMTiles archive by ranges through the app's protocol handler, which answers each with the
 slice alone (206). CEF then asks the resource handler to skip to the range's start, which the published handler refused,
 and for an open-ended range it was told no length.

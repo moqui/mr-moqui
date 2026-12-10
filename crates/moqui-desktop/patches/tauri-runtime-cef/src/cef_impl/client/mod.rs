@@ -26,7 +26,7 @@ mod life_span;
 mod load;
 mod permission;
 // MR Moqui patch
-pub use permission::grant_next_desktop_capture;
+pub use permission::{grant_next_desktop_capture, requesting_origin};
 pub(crate) use permission::allow_media_settings;
 mod process;
 
