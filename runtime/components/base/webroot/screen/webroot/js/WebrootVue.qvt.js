@@ -2051,12 +2051,15 @@
             const columnsRow = (rowIndex, multiProps) => {
                 const total = !!this.rows[rowIndex] && this.rows[rowIndex]._moquiRowType === "total";
                 const rowClass = total ? "tr text-weight-bold m-total-row" : "tr";
-                // the roving tabindex of the row keys (moqui.listKeys)
+                // the roving tabindex of the row keys (moqui.listKeys); the row they act on is aria-selected, or with selection the checked
+                // rows are and that row is aria-current (an aria-multiselectable grid, as m-form-list's)
                 const tabindex = total ? undefined : rowIndex === 0 ? 0 : -1;
-                if (multiProps || this.skipForm) return h("div", { role: "row", class: rowClass, tabindex, "aria-selected": total ? undefined : rowIndex === 0 ? "true" : "false", key: this.generation + "_" + rowIndex }, [selCell(rowIndex)].concat(cellsOf(this.rowScope(rowIndex, formScope, multiProps, null))));
+                const aria = total ? {} : sel ? { "aria-selected": sel.checkboxStates && sel.checkboxStates[rowIndex] ? "true" : "false", "aria-current": rowIndex === 0 ? "true" : undefined }
+                    : { "aria-selected": rowIndex === 0 ? "true" : "false" };
+                if (multiProps || this.skipForm) return h("div", Object.assign({ role: "row", class: rowClass, tabindex, key: this.generation + "_" + rowIndex }, aria), [selCell(rowIndex)].concat(cellsOf(this.rowScope(rowIndex, formScope, multiProps, null))));
                 const initial = Object.assign({}, this.rowInitial ? this.rowInitial(this.rowScope(rowIndex, formScope, null, null)) : {},
                     { moquiFormName: this.name, pageIndex: String((this.pkg && this.pkg.pageIndex) || 0) });
-                return h("div", { role: "row", class: rowClass, tabindex, "aria-selected": total ? undefined : rowIndex === 0 ? "true" : "false", key: this.generation + "_" + rowIndex }, [selCell(rowIndex), h(V.resolveComponent("m-form"), { name: this.idVal + "_" + rowIndex, id: this.idVal + "_" + rowIndex, action: this.action, disable: this.disableKey ? this.rows[rowIndex][this.disableKey] !== false : this.disable, fieldsInitial: initial,
+                return h("div", Object.assign({ role: "row", class: rowClass, tabindex, key: this.generation + "_" + rowIndex }, aria), [selCell(rowIndex), h(V.resolveComponent("m-form"), { name: this.idVal + "_" + rowIndex, id: this.idVal + "_" + rowIndex, action: this.action, disable: this.disableKey ? this.rows[rowIndex][this.disableKey] !== false : this.disable, fieldsInitial: initial,
                     focusField: rowIndex === 0 && this.focusKind === "r" ? this.focusField : undefined },
                     { default: (formProps) => cellsOf(this.rowScope(rowIndex, formScope, null, formProps)) })]);
             };
@@ -2115,7 +2118,7 @@
             // not have, so a walk of its rows asks for its other pages in that order (recordWalk.listOf)
             const ownQuery = Object.assign({}, this.searchObj);
             delete ownQuery.pageIndex;
-            const table = h("div", { role: "grid", class: "table q-table", id: this.idVal + "_table", "data-count": page.count, "data-page-index": page.pageIndex, "data-page-size": page.pageSize,
+            const table = h("div", { role: "grid", class: "table q-table", "aria-multiselectable": sel ? "true" : undefined, id: this.idVal + "_table", "data-count": page.count, "data-page-index": page.pageIndex, "data-page-size": page.pageSize,
                 "data-list-query": Object.keys(ownQuery).length ? moqui.objToSearch(ownQuery) : undefined }, [
                 this.skipHeader ? null : h("div", { role: "rowgroup", class: "thead" }, [h("div", { role: "row", class: "tr" }, header), subHeader]),
                 h("div", { role: "rowgroup", class: "tbody" }, [specialRow("first"), specialRow("second")].concat(multiForm ? [body] : body, [specialRow("last")]))

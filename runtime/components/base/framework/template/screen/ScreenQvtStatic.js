@@ -2280,10 +2280,14 @@
             st.inRow = true;
             // the show-total row, which the component draws after the rows, is bold as the server-merged one is
             // in a list with a peek-url the row's index, by which the peek pane finds its key
-            // the roving tabindex of the row keys (moqui.listKeys): the first row 0, the others -1, the total row none
+            // the roving tabindex of the row keys (moqui.listKeys): the first row 0, the others -1, the total row none; the row they act on
+            // is aria-selected, or with selection (the component's checkbox set, mqSel) the checked rows are and that row is aria-current
+            const ariaSelected = cfg.selection
+                ? ' :aria-selected="_moquiRowType === \'total\' ? undefined : (mqSel ? !!mqSel.checkboxStates[rowIndex] : rowIndex === 0) ? \'true\' : \'false\'"' +
+                    ' :aria-current="_moquiRowType !== \'total\' && mqSel && rowIndex === 0 ? \'true\' : undefined"'
+                : ' :aria-selected="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? \'true\' : \'false\'"';
             w('<div role="row" class="tr" :class="{\'text-weight-bold m-total-row\': _moquiRowType === \'total\'}"' + (opened.views && at(n, "peek-url") ? ' :data-row="rowIndex"' : "") +
-                ' :tabindex="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? 0 : -1"' +
-                ' :aria-selected="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? \'true\' : \'false\'">');
+                ' :tabindex="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? 0 : -1"' + ariaSelected + ">");
             if (cfg.selection) w(selectionCell(cfg.selection));
             const formOpened = rowFormOpen(n, cfg, kids(n, "field"), opened);
             columnFieldLists.forEach((fields) => {
