@@ -550,6 +550,21 @@ passed. No macro shared with the browser changed, so `moqui test-client webroot`
 loaded runtime: the Phone dialog's row on one line with no Address titles, the invoice row editor's Product, Type and
 Override GL Account labels, `key z` from Edit Product's New price opening its Audit log.
 
+**After review** (same batch). A start load ran on every reindex (each reload asked again and dropped the chosen value,
+so a save in between posted it empty): it is asked once per screen gone to (`Session.start_loads`), its choices put back
+on each reload, and a value the client chose to start with is kept by a reload that keeps edits while the server sends
+the value it replaced (`Edits.starts`); a start load that drops a value resets it as the starting value, never dirty.
+The placed field's screen keys end on any mouse event, a paste, the agent's `type` and a focus move, as the browser's
+mousedown, input and blur; an add row is told by its form node's `kind` `row` (`FormInfo.list_row`), not its name. The
+column chooser offers a column titled `""` by its field's name. qvt's render (`ScreenQvt.js` drop-down) no longer gives a
+`required-manual-select` of several options its first, as `m-drop-down`'s mount does not. TUI.md says a theme's
+`STRT_TUI_KEYS` capital is the capital. Tests: `tests/dynamic.rs` `a_reload_keeps_a_start_loads_value_and_asks_once`,
+`a_start_load_that_drops_a_value_leaves_the_screen_unchanged`; `tests/mouse.rs` `a_click_ends_the_screen_keys_of_a_placed_field`;
+`tests/agent.rs` `type_in_a_placed_field_types_and_key_presses_the_screen_key`; `tests/keys.rs` `a_theme_keys_capital_is_the_capital`;
+`moqui-core` `screen::tests::tui::a_qvt_manual_select_of_several_options_is_left_empty` and the chooser test's blank
+title. Run: `cargo lint`, `cargo lint-min` clean; `moqui-tui` 396 passed; `moqui-core --lib screen::tests` 474 passed
+(goldens, qvt included); `moqui test-client webroot --offline` 698 passed; the five framework specs, 29 features passed.
+
 **Left.**
 
 - An overlay menu over rows the agent's answer folds as empty losing its lower rows was not reproduced: the Actions menu,
