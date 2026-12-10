@@ -407,12 +407,21 @@ impl DeviceSpeech {
         let Response::Transcript(transcript) = response else {
             return Err(format!("The model {} did not answer a transcript", entry.id));
         };
+        let millis = elapsed_ms(started);
+        let text = transcript.full_text().trim().to_string();
+        // the time of each, for how a device keeps up (the first after a load includes loading the model)
+        tracing::info!(
+            "Speech on this device: {} transcribed {audio_ms} ms of audio in {millis} ms (RTF {:.2}), {} characters",
+            entry.id,
+            ratio(millis, audio_ms),
+            text.chars().count()
+        );
         Ok(Transcribed {
             model: entry.id.clone(),
-            text: transcript.full_text().trim().to_string(),
+            text,
             language: transcript.language,
             audio_ms,
-            millis: elapsed_ms(started),
+            millis,
         })
     }
 
@@ -459,10 +468,19 @@ impl DeviceSpeech {
         if !matches!(response, Response::Spoken { .. }) {
             return Err(format!("The model {} did not answer speech", entry.id));
         }
+        let millis = elapsed_ms(started);
+        let audio_ms = (pcm.len() as u64 * 1000) / u64::from(SPEAK_RATE);
+        tracing::info!(
+            "Speech on this device: {} read {} characters as {audio_ms} ms of audio in {millis} ms (RTF {:.2}), the first audio at {} ms",
+            entry.id,
+            text.chars().count(),
+            ratio(millis, audio_ms),
+            first_millis.map_or_else(|| "none".to_string(), |first| first.to_string())
+        );
         Ok(Spoken {
             model: entry.id.clone(),
             pcm,
-            millis: elapsed_ms(started),
+            millis,
             first_millis,
         })
     }
@@ -991,6 +1009,12 @@ fn script_of(scripts: &Path, location: &str) -> Result<PathBuf, String> {
 /// A session's error for the page: what failed, without the model's internals beyond its message.
 fn said(error: &SessionError) -> String {
     error.to_string()
+}
+
+/// `millis` of work per millisecond of audio: the real-time factor, under 1 when it keeps up.
+#[allow(clippy::cast_precision_loss)]
+fn ratio(millis: u64, audio_ms: u64) -> f64 {
+    millis as f64 / audio_ms.max(1) as f64
 }
 
 fn elapsed_ms(started: Instant) -> u64 {

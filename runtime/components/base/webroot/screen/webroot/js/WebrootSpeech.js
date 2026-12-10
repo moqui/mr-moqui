@@ -32,6 +32,8 @@
     // the longest dictation a page records: under the device's 5 minutes (moqui_client::speech::MAX_TRANSCRIBE_SECONDS),
     // with room for the recorder's stop; its WAV (9.4 MB) is also under the gateway's default max-audio-bytes
     const MAX_DICTATION_MS = 295 * 1000;
+    // the loudest sample of a recording with no word in it: -40 dBFS, which room noise stays under and speech is far over
+    const QUIET_PEAK = 0.01;
 
     // what the server offers (configure): its gateway's speech, and whether the browser's API may stand in
     const settings = { server: false, browserDictation: false };
@@ -169,6 +171,22 @@
         body: JSON.stringify(Object.assign({ model: ALIAS.speak, input: text, response_format: "wav" }, voice ? { voice } : {}))
     }).then((response) => (response.ok ? response.arrayBuffer() : serverError("speak", response)));
 
+    // A recording with nothing to transcribe: "none" when every sample is 0 (the microphone gave no sound: not allowed to
+    // this app or site, or muted), "quiet" when its loudest is under QUIET_PEAK (no word reached it), else null. A model
+    // given silence makes words up (Qwen3-ASR answers "The."), so neither is sent.
+    const silence = (samples) => {
+        let peak = 0;
+        for (let i = 0; i < samples.length; i++) {
+            const level = Math.abs(samples[i]);
+            if (level > peak) peak = level;
+        }
+        return peak === 0 ? "none" : peak < QUIET_PEAK ? "quiet" : null;
+    };
+    const SILENCE_SAID = {
+        none: "The microphone gave no sound: check that it may be used here (the system's privacy settings for an app) and is not muted",
+        quiet: "Nothing was heard: speak closer to the microphone, or check its input level"
+    };
+
     // ---- dictation ----
     // A recording's text: {text, via}. The browser's API takes no recording (listen is its way); with neither a model
     // nor the server it rejects.
@@ -176,7 +194,11 @@
         const language = (options && options.language) || null;
         return how("transcribe").then((via) => {
             if (via !== "device" && via !== "server") throw Object.assign(new Error("No speech to text is set up here"), { via });
-            return toPcm16k(blob).then((samples) => (via === "device"
+            return toPcm16k(blob).then((samples) => {
+                const silent = silence(samples);
+                if (silent) throw Object.assign(new Error(SILENCE_SAID[silent]), { via, silent });
+                return samples;
+            }).then((samples) => (via === "device"
                 ? Promise.resolve(host().transcribe(base64Of(pcm16(samples)), language)).then((answer) => String((answer && answer.text) || ""))
                 : serverTranscribe(samples, language)).then((text) => ({ text, via })));
         });
@@ -276,7 +298,7 @@
     };
 
     moqui.speech = Object.freeze({
-        choose, how, configure, transcribe, listen, speak, stop, pieces, wav16, pcm16, base64Of, toPcm16k,
+        choose, how, configure, transcribe, listen, speak, stop, pieces, wav16, pcm16, base64Of, toPcm16k, silence,
         // the longest recording transcribe takes: a page's dictation stops there
         maxDictationMs: MAX_DICTATION_MS,
         // the device's models and their changes (the shell's Speech dialog): a download is the person's choice

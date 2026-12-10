@@ -103,6 +103,23 @@ test("a recording goes to the device as 16 kHz samples, or to the server as a WA
     assert.equal(new DataView(head.buffer).getUint32(24, true), 16000);
 });
 
+test("a silent recording is not sent: a microphone that gave no sound, or nothing loud enough to be a word", async () => {
+    window.moquiDesktop = { speech: device };
+    deviceModels = [model("asr", "stt", "present")];
+    await speech.models();
+    const recording = (level) => new Blob([speech.wav16(new Float32Array(24000).fill(level), 48000)], { type: "audio/wav" });
+    asked.length = 0;
+    const refusal = (blob) => speech.transcribe(blob, {}).then(() => null, (err) => err);
+    const none = await refusal(recording(0));
+    assert.equal(none && none.silent, "none");
+    assert.match(none.message, /microphone gave no sound/);
+    const quiet = await refusal(recording(0.003));
+    assert.equal(quiet && quiet.silent, "quiet");
+    assert.match(quiet.message, /Nothing was heard/);
+    assert.deepEqual(asked, [], "neither reached the model");
+    assert.equal(speech.silence(new Float32Array([0, 0.02, -0.4])), null, "speech is far over the floor");
+});
+
 test("a long text is read a piece at a time, each made on the device while the one before plays", async () => {
     assert.deepEqual(speech.pieces("One. Two!  Three?", 8), ["One.", "Two!", "Three?"]);
     assert.deepEqual(speech.pieces("One. Two. Three.", 100), ["One. Two. Three."]);

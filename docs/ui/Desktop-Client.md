@@ -320,7 +320,9 @@ the app's executable and the sidecar ([Built-In-Models, The helper process](../a
   and it has not refused this session (the host adds the account's key as the
   bearer for those two paths only, `moqui_client::proxy::GATEWAY_SPEECH`); and the browser's speech API only where the
   server's `llm-facade/assist@browser-dictation` allows it (`server.features.speech.browserDictation`, off by default:
-  the audio may go to the vendor). A recording is decoded and resampled in the page to 16 kHz (a WAV for the server), and a
+  the audio may go to the vendor). A recording is decoded and resampled in the page to 16 kHz (a WAV for the server); one
+  with no sound (every sample 0: a microphone not allowed or muted) or nothing over -40 dBFS is not sent, and says so,
+  since a model given silence makes words up. A
   dictation stops at `moqui.speech.maxDictationMs` (just under the device's 5 minutes; a voice note keeps its 10); a
   long text is read a sentence or so at a time, the next made while one plays.
 - **Where it is used:** Chat's composer has Dictate (its text goes into the composer, never sent by itself) and a
@@ -890,7 +892,7 @@ All of these are framework tests in the regression suite, run while working on t
   `-- --ignored --nocapture` and the real models in `runtime/models`, one dictation and one read-aloud timed. `./moq test-clients tauri` runs the commands'
   tests with and without the feature. `moqui test-client webroot --spec WebrootSpeech`: `moqui.speech`'s order of
   choice, a server refusal passed by, the recording sent to the device and to the gateway, and a long text read in
-  pieces.
+  pieces, and a silent recording kept from the model.
 - `moqui test-client webroot --offline`: MoquiLib's drafts and connection, WebrootChat's host outbox and import, its
   notification rules and missed rooms; m-map's package mode (`WebrootMap`) and the offline Maps screen with the shell's
   Maps entry (`ShellMapsOffline`).
