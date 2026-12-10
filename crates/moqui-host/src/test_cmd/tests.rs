@@ -117,7 +117,17 @@ fn agent_args_parse() {
     let replay = parse_test_args(&["--agents".to_string(), "--replay".to_string(), "dir".to_string()]).unwrap();
     assert_eq!(replay.replay, Some(PathBuf::from("dir")));
     assert_eq!(replay.runs, 1);
-    for bad in [["--runs", "0"], ["--seed", "x"], ["--min-pass", "2"]] {
+    let level =
+        parse_test_args(&["--agents", "--reasoning", "high", "--compare", "a", "--compare", "b"].map(String::from))
+            .unwrap();
+    assert_eq!(level.reasoning.as_deref(), Some("high"));
+    assert_eq!(level.compare, [PathBuf::from("a"), PathBuf::from("b")]);
+    for bad in [
+        ["--runs", "0"],
+        ["--seed", "x"],
+        ["--min-pass", "2"],
+        ["--reasoning", "xhigh"],
+    ] {
         let bad: Vec<String> = bad.iter().map(|arg| (*arg).to_string()).collect();
         assert!(parse_test_args(&bad).is_err(), "{bad:?}");
     }

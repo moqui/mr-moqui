@@ -116,7 +116,10 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
     #[cfg(all(feature = "axum", feature = "tui"))]
     crate::llm::screens::install(&fixture.factory);
 
-    let label = mode.label();
+    let label = match &args.reasoning {
+        Some(level) if matches!(mode, Mode::Live { .. }) => format!("{}-{level}", mode.label()),
+        _ => mode.label(),
+    };
     let stamp = jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S").to_string();
     let run_dir = std::fs::canonicalize(runtime)
         .unwrap_or_else(|_| runtime.to_path_buf())
@@ -130,6 +133,11 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
             seed: args.seed,
             task_filter: args.feature.clone(),
             out_dir: run_dir.clone(),
+            reasoning: args
+                .reasoning
+                .as_deref()
+                .and_then(moqui_llm::conf::ReasoningLevel::parse)
+                .filter(|_| matches!(mode, Mode::Live { .. })),
         };
         let specs: Vec<AgentSpecFile> = component
             .specs
@@ -327,4 +335,141 @@ fn discover(runtime: &Path) -> Result<Vec<TestComponent>, Error> {
         }
     }
     Ok(found)
+}
+
+/// `--compare dir...`: the summaries of agent evaluation runs side by side, a table for each component, each task's
+/// pass@1, mean tokens and mean cost by profile, its rows by role, with each role's and the suite's line at its foot.
+/// Printed and written to `runtime/log/agent-eval/compare-<stamp>.md`.
+pub(super) fn compare(dirs: &[PathBuf], runtime: &Path) -> Result<(), Error> {
+    use agents::metrics::Summary;
+    use std::collections::BTreeMap;
+
+    // component -> profile column -> summary, the columns in the order given
+    let mut columns: Vec<String> = Vec::new();
+    let mut by_component: BTreeMap<String, BTreeMap<String, Summary>> = BTreeMap::new();
+    for dir in dirs {
+        let entries = std::fs::read_dir(dir)
+            .map_err(|err| Error::new(format!("--compare {}: not a run directory", dir.display())).with_source(err))?;
+        let mut found = false;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Some(component) = name
+                .strip_prefix("summary-")
+                .and_then(|rest| rest.strip_suffix(".json"))
+            else {
+                continue;
+            };
+            let text = std::fs::read_to_string(entry.path()).map_err(|err| Error::new(err.to_string()))?;
+            let json: serde_json::Value =
+                serde_json::from_str(&text).map_err(|err| Error::new(format!("{name}: {err}")))?;
+            let summary: Summary = serde_json::from_value(json.get("summary").cloned().unwrap_or_default())
+                .map_err(|err| Error::new(format!("{name}: {err}")))?;
+            // a profile run twice (or at two levels) keeps each column apart by its run directory's stamp
+            let mut column = summary.profile.clone();
+            if by_component
+                .get(component)
+                .is_some_and(|seen| seen.contains_key(&column))
+            {
+                let run = dir
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                column = format!("{column} ({run})");
+            }
+            if !columns.contains(&column) {
+                columns.push(column.clone());
+            }
+            by_component
+                .entry(component.to_string())
+                .or_default()
+                .insert(column, summary);
+            found = true;
+        }
+        if !found {
+            return Err(Error::new(format!(
+                "--compare {}: no summary-<component>.json in it",
+                dir.display()
+            )));
+        }
+    }
+    let mut out = String::from("# Agent evaluation compared\n");
+    for (component, runs) in &by_component {
+        let cols: Vec<&String> = columns.iter().filter(|column| runs.contains_key(*column)).collect();
+        out.push_str(&format!("\n## {component}\n\n| Role | Task |"));
+        for column in &cols {
+            let runs_of = runs[*column].runs;
+            out.push_str(&format!(
+                " {column} ({runs_of} run{}) |",
+                if runs_of == 1 { "" } else { "s" }
+            ));
+        }
+        out.push_str("\n|---|---|");
+        out.push_str(&"---|".repeat(cols.len()));
+        out.push('\n');
+        // every task any column ran, by role then name
+        let mut tasks: BTreeMap<(String, String), ()> = BTreeMap::new();
+        for summary in runs.values() {
+            for (key, task) in &summary.tasks {
+                tasks.insert((task.role.clone(), key.clone()), ());
+            }
+        }
+        let cell = |pass: f64, tokens: u64, cost: f64| {
+            if cost > 0.0 {
+                format!("{pass:.2} · {}k · ${cost:.3}", tokens / 1000)
+            } else {
+                format!("{pass:.2} · {}k", tokens / 1000)
+            }
+        };
+        for (role, key) in tasks.keys() {
+            out.push_str(&format!("| {} | {key} |", if role.is_empty() { "-" } else { role }));
+            for column in &cols {
+                match runs[*column].tasks.get(key) {
+                    Some(task) => out.push_str(&format!(
+                        " {} |",
+                        cell(
+                            task.pass_at1,
+                            task.tokens,
+                            task.metrics.cost / f64::from(task.runs.max(1))
+                        )
+                    )),
+                    None => out.push_str(" |"),
+                }
+            }
+            out.push('\n');
+        }
+        let roles: Vec<String> = runs
+            .values()
+            .flat_map(|summary| summary.roles.keys().cloned())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for role in &roles {
+            out.push_str(&format!("| **{role}** | all |"));
+            for column in &cols {
+                match runs[*column].roles.get(role) {
+                    Some(r) => out.push_str(&format!(" **{}** |", cell(r.pass_at1, r.tokens, r.cost))),
+                    None => out.push_str(" |"),
+                }
+            }
+            out.push('\n');
+        }
+        out.push_str("| **suite** | pass^k, cost in all |");
+        for column in &cols {
+            let summary = &runs[*column];
+            out.push_str(&format!(
+                " **{:.2}** pass^{} {:.2}, ${:.2} |",
+                summary.pass_at1, summary.runs, summary.pass_all, summary.totals.cost
+            ));
+        }
+        out.push('\n');
+    }
+    println!("{out}");
+    let stamp = jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S").to_string();
+    let path = std::fs::canonicalize(runtime)
+        .unwrap_or_else(|_| runtime.to_path_buf())
+        .join("log/agent-eval")
+        .join(format!("compare-{stamp}.md"));
+    std::fs::write(&path, &out).map_err(|err| Error::new(format!("{}: {err}", path.display())))?;
+    println!("Written to {}", path.display());
+    Ok(())
 }
