@@ -202,11 +202,23 @@ impl Tensor {
             #[cfg(feature = "cuda")]
             if super::cuda_lacks(&ts) {
                 // the empty parts of a cat of floats add nothing: left out, the rest stays on the GPU (a key/value
-                // cache's first part)
+                // cache's first part); only parts candle would join (the same dtype, and the same size but along `dim`),
+                // so a mismatch is still refused
                 let full: Vec<&candle_core::Tensor> = ts.iter().copied().filter(|t| t.elem_count() > 0).collect();
                 let rank = ts[0].rank();
                 if !full.is_empty() && !super::cuda_lacks(&full) && ts.iter().all(|t| t.rank() == rank) {
-                    return Ok(Tensor::Candle(candle_core::Tensor::cat(&full, dim)?));
+                    let at = dim.to_index(ts[0].shape(), "cat")?;
+                    let like = |t: &&candle_core::Tensor| {
+                        t.dtype() == full[0].dtype()
+                            && t.dims()
+                                .iter()
+                                .zip(full[0].dims())
+                                .enumerate()
+                                .all(|(i, (a, b))| i == at || a == b)
+                    };
+                    if ts.iter().all(like) {
+                        return Ok(Tensor::Candle(candle_core::Tensor::cat(&full, dim)?));
+                    }
                 }
                 let all: Vec<&Tensor> = args.iter().map(AsRef::as_ref).collect();
                 return super::on_candle_host(&all, |h| Tensor::cat(h, dim));

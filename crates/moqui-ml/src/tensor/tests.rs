@@ -145,3 +145,38 @@ fn safetensors_round_trip() {
     assert_eq!(read["w"].to_vec2::<f32>().unwrap(), [[1.0, 2.0], [3.0, 4.0]]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An index by no ids is empty without the table leaving its device, and on candle's CUDA i32 ids index the table
+/// where it is (they are widened, the table not copied to the host).
+#[test]
+fn an_index_by_no_ids_or_i32_ids_keeps_the_table_where_it_is() {
+    let device = crate::testdata::test_device();
+    let table = t(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0], &[3, 2]);
+    let none = Tensor::from_slice(&[] as &[i64], &[0], &device).unwrap();
+    let picked = table.index_select(&none, 0).unwrap();
+    assert_eq!(picked.dims(), &[0, 2]);
+    assert!(picked.device().same_device(&device));
+    assert_eq!(table.embedding(&none).unwrap().dims(), &[0, 2]);
+    // candle's CPU takes no i32 ids (the scripts make theirs i64); its CUDA's are widened there
+    if device.is_cuda() {
+        let ids = Tensor::from_slice(&[2i32, 0], &[2], &device).unwrap();
+        let picked = table.index_select(&ids, 0).unwrap();
+        assert!(picked.device().same_device(&device));
+        assert_eq!(picked.to_vec2::<f32>().unwrap(), [[4.0, 5.0], [0.0, 1.0]]);
+    }
+}
+
+/// A cat with an empty part joins as candle joins: an empty part of another dtype or another size off the cat's dim is
+/// refused, not left out unseen.
+#[test]
+fn a_cat_with_empty_parts_is_held_to_candles_rules() {
+    let device = crate::testdata::test_device();
+    let a = t(&[1.0, 2.0, 3.0, 4.0], &[2, 2]);
+    let empty = Tensor::zeros((0, 2), DType::F32, &device).unwrap();
+    let joined = Tensor::cat(&[&empty, &a], 0).unwrap();
+    assert_eq!(joined.to_vec2::<f32>().unwrap(), [[1.0, 2.0], [3.0, 4.0]]);
+    let wide = Tensor::zeros((0, 3), DType::F32, &device).unwrap();
+    assert!(Tensor::cat(&[&wide, &a], 0).is_err(), "another size off the cat's dim");
+    let other = Tensor::zeros((0, 2), DType::F64, &device).unwrap();
+    assert!(Tensor::cat(&[&other, &a], 0).is_err(), "another dtype");
+}

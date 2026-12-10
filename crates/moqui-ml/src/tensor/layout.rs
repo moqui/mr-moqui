@@ -37,12 +37,24 @@ macro_rules! pass {
     };
 }
 
-/// Operations of a tensor and an index tensor and their arguments, passed to the engine's own of the same name.
+/// Operations of a tensor and an index tensor and their arguments, passed to the engine's own of the same name;
+/// `$empty` is the shape of the result of no ids, from the table and the ids.
 macro_rules! indexed {
-    ($self:ident, $ids:ident, $name:ident ( $($arg:expr),* )) => {
+    ($self:ident, $ids:ident, $name:ident ( $($arg:expr),* ), $empty:expr) => {
         match ($self, $ids) {
+            // no ids on candle's CUDA (which launches no kernel over no elements): the empty result made where the
+            // table is, the table not copied to the host
             #[cfg(feature = "cuda")]
-            (Tensor::Candle(t), Tensor::Candle(ids)) if $crate::tensor::cuda_lacks(&[t, ids]) => {
+            (Tensor::Candle(t), Tensor::Candle(ids))
+                if ids.elem_count() == 0 && t.device().is_cuda() && ids.device().same_device(t.device()) =>
+            {
+                let dims: Vec<usize> = $empty(t, ids)?;
+                let host = candle_core::Tensor::zeros(dims, t.dtype(), &candle_core::Device::Cpu)?;
+                Ok(Tensor::Candle(host.to_device(t.device())?))
+            }
+            // the table through the host only when its own kind lacks kernels; i32 ids are widened below
+            #[cfg(feature = "cuda")]
+            (Tensor::Candle(t), Tensor::Candle(ids)) if $crate::tensor::cuda_lacks(&[t]) => {
                 $crate::tensor::on_candle_host(&[$self, $ids], |h| h[0].$name(&h[1], $($arg),*))
             }
             (Tensor::Candle(t), Tensor::Candle(ids)) => {
@@ -181,19 +193,35 @@ impl Tensor {
     /// The slices of `dim` at `indexes` (a rank 1 integer tensor).
     #[inline]
     pub fn index_select<I: Dim>(&self, indexes: &Tensor, dim: I) -> Result<Tensor> {
-        indexed!(self, indexes, index_select(dim))
+        indexed!(self, indexes, index_select(dim), |t: &candle_core::Tensor,
+                                                    ids: &candle_core::Tensor|
+         -> Result<Vec<usize>> {
+            let mut dims = t.dims().to_vec();
+            dims[dim.to_index(t.shape(), "index-select")?] = ids.elem_count();
+            Ok(dims)
+        })
     }
 
     /// The elements along `dim` at `indexes`, which has the output's shape.
     #[inline]
     pub fn gather<I: Dim>(&self, indexes: &Tensor, dim: I) -> Result<Tensor> {
-        indexed!(self, indexes, gather(dim))
+        indexed!(self, indexes, gather(dim), |_: &candle_core::Tensor,
+                                              ids: &candle_core::Tensor|
+         -> Result<Vec<usize>> {
+            Ok(ids.dims().to_vec())
+        })
     }
 
     /// The rows of `self` (a rank 2 table) at `ids`.
     #[inline]
     pub fn embedding(&self, ids: &Tensor) -> Result<Tensor> {
-        indexed!(self, ids, embedding())
+        indexed!(self, ids, embedding(), |t: &candle_core::Tensor,
+                                          ids: &candle_core::Tensor|
+         -> Result<Vec<usize>> {
+            let mut dims = ids.dims().to_vec();
+            dims.push(t.dims().last().copied().unwrap_or(0));
+            Ok(dims)
+        })
     }
 
     /// A copy with `source`'s elements put at `indexes` along `dim`.

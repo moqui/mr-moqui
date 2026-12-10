@@ -810,8 +810,9 @@ impl FromHost for Vec<Tensor> {
 /// i32 or i16 (a reduction, a fill, a cast or an index over one is "named symbol not found"), and it refuses a launch
 /// over no elements ("invalid argument"). An operation with such an operand, all of its operands on one CUDA device,
 /// runs on candle's CPU over host copies ([`on_candle_host`]) and its result is moved back: an i32 or i16 tensor on
-/// the GPU is rare and small (the scripts' ids are widened to i64 as they are made, [`layout::candle_ids`]), and an
-/// empty one costs nothing to copy. So an operation over no elements never reaches a CUDA kernel, and an i32 view
+/// the GPU is rare and small (the scripts' ids are widened to i64 as they are made, [`layout::candle_ids`]; an index's
+/// i32 ids alone are widened, its table staying on the GPU), and an empty one costs nothing to copy (an index by no ids
+/// is made empty where its table is, which is not copied). So an operation over no elements never reaches a CUDA kernel, and an i32 view
 /// there (a `narrow`, a `reshape`) is a copy, not a view. Operands on two devices are left to candle, which names
 /// them.
 #[cfg(feature = "cuda")]
