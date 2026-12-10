@@ -53,10 +53,12 @@ pub use factor::{
 pub(crate) use factor::{CODE_NOT_VALID, FACTOR_INFO, SEND_CODE, VALIDATE_CODE};
 pub(crate) use filter::apply_view_filters;
 pub use filter::{apply_entity_filters, entity_filters_apply, find_filters_for_user};
+pub(crate) use login::end_replaced_keys;
 pub(crate) use login::login_user_local;
 #[cfg(test)]
 pub(crate) use login::note_recent_auth;
 pub use login::stamp_value;
+pub use login::RENEWED_MARK;
 pub use login::{account_may_sign_in, account_open, user_account_closed, username_account_closed};
 pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};
 pub use login::{

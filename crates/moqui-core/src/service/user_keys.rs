@@ -706,6 +706,12 @@ fn get_device_keys(
                 .and_then(crate::user::value_millis)
                 .is_none_or(|thru| thru > now)
         })
+        // a key a renewal replaced is the same device as its new key, for the rest of its grace: not listed apart
+        .filter(|row| {
+            !row.get("description")
+                .map(to_plain_string)
+                .is_some_and(|description| description.starts_with(crate::user::RENEWED_MARK))
+        })
         .map(|row| {
             let mut map = indexmap::IndexMap::default();
             for field in ["loginKey", "deviceName", "fromDate", "lastUsedDate", "thruDate"] {
@@ -750,6 +756,8 @@ fn revoke_device_key(
     if updated == 0 {
         add_error("you have no such device");
     } else {
+        // and the key it replaced, still in its grace: a device signed out keeps no key signing in
+        crate::user::end_replaced_keys(facade, &user_id, &key)?;
         // the device gets no more pushes (plans/archive/Mobile-Desktop.md §5, native push), and its location shares stop
         // (plans/archive/Location-Sharing.md §3.4)
         super::web_push::forget_device_key(facade, &key);

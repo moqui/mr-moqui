@@ -505,6 +505,20 @@ fn run_for(host: &dyn ClientHost, client: &Client, id: &str, generation: u64, he
         if heads_only { ", heads" } else { "" },
         started.elapsed().as_secs()
     );
+    // a personal store held to `mirror-days`: what an earlier run kept from before it goes (store::prune)
+    if job.mode == DeviceMode::Personal && ended == Ended::Done {
+        let bound = cutoff(&job);
+        match client.with_store(id, |store| store.prune_mirror(bound, TIMELINE_LIMIT, THREADS_PAGE)) {
+            Some(Ok(pruned)) if pruned != crate::store::Pruned::default() => tracing::info!(
+                "Mirror of {id}: {} chat events and {} mail threads older than {} days let go",
+                pruned.events,
+                pruned.threads,
+                job.conf.mirror_days
+            ),
+            Some(Err(err)) => tracing::warn!("Mirror of {id}: the store not held to mirror-days: {err}"),
+            _ => {}
+        }
+    }
     if syncs {
         finish_feeds(host, client, id, ended);
     }
