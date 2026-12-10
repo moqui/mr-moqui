@@ -606,7 +606,9 @@ A screen theme (the user's `STT_INTERNAL_QUASAR` theme, else `DEFAULT_QUASAR`) c
 
 A value that does not read is logged and the built-in one stays. Esc, Enter and Tab keep what they do whatever a theme
 binds. A `STRT_TUI_KEYS` row replaces the action's chords in the scheme in use. A row for one scheme (`modern.find-next
-= f7`) wins over the same action's row without one, and a row for the other scheme is left out.
+= f7`) wins over the same action's row without one, and a row for the other scheme is left out. A letter in a chord keeps
+its case, as the agent's `key` reads it: `R` (or `shift+r`) is the capital, `r` the small letter, and with `ctrl` or `alt`
+case does not matter (`ctrl+K` is `ctrl+k`).
 
 - **Brand colors.** The theme's browser brand colors (`STRT_QUASAR_CONFIG`, `{"brand": {"primary": …}}`) are the
   terminal's `primary`, `secondary`, `positive`, `negative`, `warning` and `info` too; a `STRT_TUI_COLORS` row wins.

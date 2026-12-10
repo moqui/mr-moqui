@@ -1990,3 +1990,18 @@ fn a_screen_key_acts_in_the_untouched_field_a_focus_field_placed() {
     assert_eq!(went("NewSalesPrice", "single", "1h"), (false, "1h".to_string()));
     assert_eq!(went("Lines_last", "row", "h"), (false, "h".to_string()));
 }
+
+/// Round 2 terminal fixes, after review: a theme's `STRT_TUI_KEYS` capital is the capital (the chord keeps the letter's
+/// case, as the agent's `key` reads it), `shift+` a letter is its capital, and with Ctrl case does not matter.
+#[test]
+fn a_theme_keys_capital_is_the_capital() {
+    let (map, skipped) = merge_keys(
+        &KeyMap::classic(),
+        &[("refresh", "R"), ("view", "shift+w"), ("find-text", "ctrl+K")],
+    );
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(map.action(&KeyPress::plain(Key::Char('R'))), Some(Action::Refresh));
+    assert_ne!(map.action(&KeyPress::plain(Key::Char('r'))), Some(Action::Refresh));
+    assert_eq!(map.action(&KeyPress::plain(Key::Char('W'))), Some(Action::View));
+    assert_eq!(map.action(&KeyPress::with_ctrl(Key::Char('k'))), Some(Action::FindText));
+}
