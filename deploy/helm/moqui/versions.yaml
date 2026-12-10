@@ -34,6 +34,12 @@ exceptions:
     use: [lab]
     owner: platform
     why: systemd and the OS packages that boot kindest/node. kind fixtures only. Package list due at K1.
+  - id: fedora-minimal-lab
+    class: run-only
+    license: MIT AND GPL-2.0-or-later AND LGPL-2.1-or-later
+    use: [lab]
+    owner: agent-runtime
+    why: Base image of the PoC session image (deploy/poc) so its glibc matches the build host. Lab fixtures only. Package list due at K1.
   - id: bind
     class: weak-copyleft
     license: MPL-2.0
@@ -75,6 +81,7 @@ pins:
     image: registry.fedoraproject.org/fedora-minimal
     digest: sha256:8f4c2eab6bd47a5c6df7f2f65fa196645884b9186af9878b27da8bfa362d8413
     license: MIT AND GPL-2.0-or-later AND LGPL-2.1-or-later
+    exception: fedora-minimal-lab
     owner: agent-runtime
     use: [lab]
 
