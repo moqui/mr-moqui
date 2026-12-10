@@ -1,0 +1,33 @@
+{{- if .Values.namespaces.createSystem }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+---
+{{- end }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.runners }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    moqui.org/runner-pool: "true"
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.verify }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    moqui.org/runner-pool: "true"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.devices }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted

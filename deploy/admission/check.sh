@@ -105,11 +105,15 @@ session_checks() {
     deny "wrong environment label" moqui-runner-pods "$s" '[{"op":"replace","path":"/metadata/labels/moqui.org~1env","value":"prod"}]' "${creator[@]}"
     deny "default service account" moqui-runner-pods "$s" '[{"op":"replace","path":"/spec/serviceAccountName","value":"default"}]' "${creator[@]}"
     deny "session Pod owned by a Job" moqui-runner-pods "$s" '[{"op":"add","path":"/metadata/ownerReferences","value":[{"apiVersion":"batch/v1","kind":"Job","name":"j","uid":"00000000-0000-0000-0000-000000000002","controller":true}]}]' "${jobctl[@]}"
+    # D100: general-purpose GPU requests on work are admitted via device plugin/CDI, never via hostPath or privileged.
+    admit "session work container with GPU request (D100)" "$s" '[{"op":"add","path":"/spec/containers/1/resources/limits/nvidia.com~1gpu","value":"1"}]' "${creator[@]}"
 }
 
 verifier_checks() {
     local v="$fx/verifier.yaml"
     admit "verifier Pod from the Job controller is admitted" "$v" '[]' "${jobctl[@]}"
+    admit "verifier workload with GPU request (D100)" "$v" '[{"op":"add","path":"/spec/containers/0/resources/limits/nvidia.com~1gpu","value":"1"}]' "${jobctl[@]}"
+    deny "GPU hostPath device mount is denied (D100)" moqui-runner-pods "$v" '[{"op":"add","path":"/spec/volumes/-","value":{"name":"gpu","hostPath":{"path":"/dev/nvidia0"}}}]' "${jobctl[@]}"
     deny "Job Pod from MR Moqui" moqui-runner-pods "$v" '[]' "${creator[@]}"
     deny "Job role Pod with no owner Job" moqui-runner-pods "$v" '[{"op":"remove","path":"/metadata/ownerReferences"}]' "${creator[@]}"
     # The API server refuses host namespaces with hostUsers: false, so these variants also set hostUsers.

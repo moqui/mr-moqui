@@ -1,0 +1,64 @@
+{{- if .Values.networkPolicy.enabled }}
+# Default-deny egress for runner and verifier pools: pods reach only CoreDNS and moqui-egress (plan 05, 35).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runner-default-egress
+  namespace: {{ .Values.namespaces.runners }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.system }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: moqui-egress
+      ports:
+        - protocol: TCP
+          port: {{ .Values.egress.port }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: verify-default-egress
+  namespace: {{ .Values.namespaces.verify }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.system }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: moqui-egress
+      ports:
+        - protocol: TCP
+          port: {{ .Values.egress.port }}
+{{- end }}

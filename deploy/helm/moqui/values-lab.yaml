@@ -1,0 +1,61 @@
+# Lab overrides for the kind test environment (D90, D101).
+# Keeps resource footprint small for a shared development host while exercising full RBAC,
+# admission parameters, NetworkPolicies, and general-purpose GPU settings.
+
+env: lab
+
+admission:
+  enabled: true
+
+gpu:
+  enabled: true
+  kataVfioRuntimeClass:
+    enabled: false
+
+controlPlane:
+  enabled: true
+  slot: blue
+  replicas: 1
+  # Uses pinned pause stand-in until the lab image is loaded by deploy/lab/test-env.sh
+  image: registry.k8s.io/pause@sha256:e5b941ef8f71de54dc3a13398226c269ba217d06650a21bd3afcf9d890cf1f41
+  standInMode: true
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+
+egress:
+  enabled: true
+  replicas: 1
+  image: registry.k8s.io/pause@sha256:e5b941ef8f71de54dc3a13398226c269ba217d06650a21bd3afcf9d890cf1f41
+  standInMode: true
+  fixtureProviders: true
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+
+capacity:
+  enabled: true
+  replicas: 1
+  image: registry.k8s.io/pause@sha256:e5b941ef8f71de54dc3a13398226c269ba217d06650a21bd3afcf9d890cf1f41
+  standInMode: true
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+
+gateway:
+  enabled: false
+
+networkPolicy:
+  enabled: true

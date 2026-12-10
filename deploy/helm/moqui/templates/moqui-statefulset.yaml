@@ -1,0 +1,113 @@
+{{- if .Values.controlPlane.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: mr-moqui-{{ .Values.controlPlane.slot }}
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    app.kubernetes.io/name: mr-moqui
+    moqui.org/slot: {{ .Values.controlPlane.slot | quote }}
+spec:
+  selector:
+    app.kubernetes.io/name: mr-moqui
+    moqui.org/slot: {{ .Values.controlPlane.slot | quote }}
+  ports:
+    - name: http
+      port: {{ .Values.controlPlane.httpPort }}
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mr-moqui
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    app.kubernetes.io/name: mr-moqui
+spec:
+  selector:
+    app.kubernetes.io/name: mr-moqui
+    moqui.org/slot: {{ .Values.controlPlane.slot | quote }}
+  ports:
+    - name: http
+      port: {{ .Values.controlPlane.httpPort }}
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mr-moqui-{{ .Values.controlPlane.slot }}
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    app.kubernetes.io/name: mr-moqui
+    moqui.org/slot: {{ .Values.controlPlane.slot | quote }}
+spec:
+  serviceName: mr-moqui-{{ .Values.controlPlane.slot }}
+  replicas: {{ .Values.controlPlane.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mr-moqui
+      moqui.org/slot: {{ .Values.controlPlane.slot | quote }}
+  template:
+    metadata:
+      labels:
+        {{- include "moqui.labels" . | nindent 8 }}
+        app.kubernetes.io/name: mr-moqui
+        moqui.org/slot: {{ .Values.controlPlane.slot | quote }}
+    spec:
+      serviceAccountName: mr-moqui
+      terminationGracePeriodSeconds: {{ .Values.controlPlane.drainTimeoutSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: moqui
+          image: {{ .Values.controlPlane.image }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.controlPlane.httpPort }}
+          env:
+            - name: MOQUI_ENV
+              value: {{ .Values.env | quote }}
+            - name: MOQUI_SLOT
+              value: {{ .Values.controlPlane.slot | quote }}
+            - name: MOQUI_PG_HOST
+              value: {{ .Values.database.host | quote }}
+            - name: MOQUI_PG_PORT
+              value: {{ .Values.database.port | quote }}
+            - name: MOQUI_PG_DB
+              value: {{ .Values.database.name | quote }}
+            - name: MOQUI_S3_PROVIDER
+              value: {{ .Values.s3.provider | quote }}
+            - name: MOQUI_SMITHY_BASE_URL
+              value: {{ .Values.smithy.baseUrl | quote }}
+            - name: MOQUI_RUNNER_NAMESPACE
+              value: {{ .Values.namespaces.runners | quote }}
+            - name: MOQUI_VERIFY_NAMESPACE
+              value: {{ .Values.namespaces.verify | quote }}
+            - name: MOQUI_GPU_RESOURCES
+              value: {{ join "," .Values.gpu.resourceNames | quote }}
+          {{- if not .Values.controlPlane.standInMode }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.controlPlane.resources | nindent 12 }}
+{{- end }}

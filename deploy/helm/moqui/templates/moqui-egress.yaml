@@ -1,0 +1,66 @@
+{{- if .Values.egress.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: moqui-egress
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    app.kubernetes.io/name: moqui-egress
+spec:
+  selector:
+    app.kubernetes.io/name: moqui-egress
+  ports:
+    - name: https
+      port: {{ .Values.egress.port }}
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: moqui-egress
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    app.kubernetes.io/name: moqui-egress
+spec:
+  replicas: {{ .Values.egress.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: moqui-egress
+  template:
+    metadata:
+      labels:
+        {{- include "moqui.labels" . | nindent 8 }}
+        app.kubernetes.io/name: moqui-egress
+    spec:
+      serviceAccountName: moqui-egress
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: egress
+          image: {{ .Values.egress.image }}
+          ports:
+            - name: https
+              containerPort: {{ .Values.egress.port }}
+          env:
+            - name: MOQUI_ENV
+              value: {{ .Values.env | quote }}
+            - name: MOQUI_EGRESS_FIXTURE_PROVIDERS
+              value: {{ .Values.egress.fixtureProviders | quote }}
+            - name: MOQUI_SMITHY_BASE_URL
+              value: {{ .Values.smithy.baseUrl | quote }}
+            - name: MOQUI_CONTROL_PLANE_URL
+              value: "http://mr-moqui.{{ .Values.namespaces.system }}.svc.cluster.local:{{ .Values.controlPlane.httpPort }}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.egress.resources | nindent 12 }}
+{{- end }}
