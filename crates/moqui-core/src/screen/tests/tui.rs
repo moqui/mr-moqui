@@ -1555,7 +1555,8 @@ fn a_list_gives_its_exports_and_columns() {
 
 /// A list's column chooser offers no field its hide condition hides, as the list shows no column for it (477f9e89; a
 /// money column for a user without financial read), in each mode's own chooser: ScreenHtml's dialog, ScreenQvt's tree
-/// and ScreenTui's `selectColumns`.
+/// and ScreenTui's `selectColumns`. A column titled "" is offered by its field's name, not as a blank (round 2 terminal
+/// fixes).
 #[test]
 fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
     let xml = format!(
@@ -1564,6 +1565,7 @@ fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
                 <field name="name"><header-field title="Name"/><default-field><display/></default-field></field>
                 <field name="extra"><default-field title="Offered field"><display/></default-field></field>
                 <field name="rate" hide="1 == 1"><default-field title="Hidden rate"><display/></default-field></field>
+                <field name="unitCost"><default-field title=""><display/></default-field></field>
                 <form-list-column><field-ref name="name"/></form-list-column>
             </form-list>
         </widgets></screen>"#
@@ -1577,7 +1579,7 @@ fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
     let columns = &list_named(&doc, "Cols")["selectColumns"];
     assert_eq!(
         columns["hidden"],
-        json!([{"name": "extra", "title": "Offered field"}]),
+        json!([{"name": "extra", "title": "Offered field"}, {"name": "unitCost", "title": "Unit Cost"}]),
         "{columns}"
     );
 }
@@ -3198,7 +3200,7 @@ fn a_shortcut_reaches_the_terminal_with_its_scope() {
 
 /// The terminal pass (plans/MR-Upgrade-Framework.md, Fixes from the record passes): a `display text=" "` between a list
 /// cell's links adds no line of its own (the cell is its two links on one line); a `field-row-big`'s title is drawn as
-/// its row's label, for fields with no titles of their own.
+/// its row's label, for fields with no titles of their own, and only when a field of the row shows.
 #[test]
 fn a_blank_cell_text_adds_no_line_and_a_big_rows_title_is_its_label() {
     let context = ExecutionContextFactory::test_context();
@@ -3224,5 +3226,73 @@ fn a_blank_cell_text_adds_no_line_and_a_big_rows_title_is_its_label() {
         .unwrap_or_else(|| panic!("no row in {doc}"));
     assert_eq!(row["c"][0]["t"], json!("text"), "{row:?}");
     assert_eq!(row["c"][0]["text"], json!("Card:"), "{row:?}");
+    // a row whose fields are all ignored or hidden has no title (round 2 terminal fixes), and keeps its hidden value
+    assert!(!body.contains("Phone:"), "{body}");
+    let rows: Vec<_> = nodes(&doc)
+        .into_iter()
+        .filter(|node| node.get("t").and_then(Json::as_str) == Some("row"))
+        .collect();
+    assert_eq!(rows.len(), 2, "{body}");
+    assert_eq!(rows[1]["c"][0]["name"], json!("contactNumber"), "{body}");
     client_model(&body);
+}
+
+/// Round 2 terminal fixes (plans/MR-Upgrade-Framework.md): a list field whose conditional-field has no title is titled as
+/// its column is, by its default-field ("Type"), not by its name ("Item Type Enum ID"), so the row editor labels it so;
+/// and a drop-down's `required-manual-select` reaches the client, which then leaves a choice of several to the user.
+#[test]
+fn a_rows_field_is_titled_as_its_column_and_a_manual_select_is_marked() {
+    let output = render(
+        "row-titles",
+        &format!(
+            r#"<screen require-authentication="false">
+            <transition name="saveRow"><default-response type="none"/></transition>
+            <actions><script>{ROWS}</script></actions><widgets>
+            <form-list name="Items" list="rows" transition="saveRow">
+                <field name="id"><default-field><hidden/></default-field></field>
+                <field name="itemTypeEnumId">
+                    <header-field><drop-down allow-empty="true"><option key="A" text="A"/></drop-down></header-field>
+                    <conditional-field condition="true"><drop-down><option key="A" text="A"/></drop-down></conditional-field>
+                    <default-field title="Type"><display/></default-field>
+                </field>
+                <field name="go"><default-field title="Go"><submit/></default-field></field>
+            </form-list>
+            <form-single name="Pick" transition="saveRow">
+                <field name="kind"><default-field><drop-down required-manual-select="true">
+                    <option key="A" text="A"/><option key="B" text="B"/></drop-down></default-field></field>
+            </form-single>
+        </widgets></screen>"#
+        ),
+        BTreeMap::new(),
+    );
+    let doc = document(&output);
+    let items = list_named(&doc, "Items");
+    assert_eq!(items["columns"][0]["title"], json!("Type"), "{items:?}");
+    let cell = &items["rows"][0]["cells"][0];
+    assert_eq!(cell["t"], json!("field"), "{cell}");
+    assert_eq!(cell["title"], json!("Type"), "{cell}");
+    let kind = field_named(&doc, "kind");
+    assert_eq!(kind["w"]["requiredManualSelect"], json!(true), "{kind:?}");
+}
+
+/// Round 2 terminal fixes, after review: qvt's render gives a drop-down with no value its first option only as the
+/// browser's m-drop-down does when mounted: a `required-manual-select` of more than one option is left for the user.
+#[test]
+fn a_qvt_manual_select_of_several_options_is_left_empty() {
+    let xml = format!(
+        r#"<screen require-authentication="false"><actions><script>{ROWS}</script></actions><widgets>
+            <form-list name="Picks" list="rows" skip-form="true">
+                <field name="several"><default-field><drop-down required-manual-select="true">
+                    <option key="SevA" text="Several A"/><option key="SevB" text="Several B"/></drop-down></default-field></field>
+                <field name="single"><default-field><drop-down required-manual-select="true">
+                    <option key="OneA" text="One A"/></drop-down></default-field></field>
+                <field name="plain"><default-field><drop-down>
+                    <option key="PlainA" text="Plain A"/><option key="PlainB" text="Plain B"/></drop-down></default-field></field>
+            </form-list>
+        </widgets></screen>"#
+    );
+    let body = render_in("manual-select", "qvt", &xml).body_text();
+    assert!(!body.contains(r#"model-value="SevA""#), "{body}");
+    assert!(body.contains(r#"model-value="OneA""#), "{body}");
+    assert!(body.contains(r#"model-value="PlainA""#), "{body}");
 }

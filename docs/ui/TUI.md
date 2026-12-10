@@ -159,11 +159,11 @@ session is found only by its own user. It ends on `close`, or after 10 minutes w
 | Command | |
 | --- | --- |
 | `look` | the screen again |
-| `key <chord>...` | keys, as `F10`, `Enter`, `Esc`, `Tab`, `Shift+Tab`, `Down`, `Ctrl+K`, `Alt+M`, `F4` |
+| `key <chord>...` | keys, as `F10`, `Enter`, `Esc`, `Tab`, `Shift+Tab`, `Down`, `Ctrl+K`, `Alt+M`, `F4`; a letter keeps its case, so `key L` (or `key Shift+L`) presses a screen's capital key and `key l` its small one |
 | `type <text>` | characters as typed; `\r` is Enter, `\t` is Tab, `\s` a space; the text is trimmed, so a space at its start or end is `\s` (or `\ ` at the start) |
 | `go <path[?query]>` | go to a screen |
 | `focus <element>` | move the focus |
-| `set <element> <value>` | replace a field's value; a drop-down takes a choice's value or label and chooses it as a person does, so its dependent fields follow. `set <element>` alone, or with `""` as its value, empties it (over ssh, quote it from the local shell: `'""'`) |
+| `set <element> <value>` | replace a field's value; a drop-down takes a choice's value or label and chooses it as a person does, so its dependent fields follow; a radio takes an option's value or label. `set <element>` alone, or with `""` as its value, empties it (over ssh, quote it from the local shell: `'""'`) |
 | `do <element>` | focus and press Enter: a button, link, dialog button, menu (a submit button by its text); a subscreen tab by its title (one past the ninth too, which has no number key); with a confirm open, `do Yes` answers it |
 | `do Find [list]` | open a list's find fields (as `f` on the list), and with the find open, find: the list again with the fields set, each with its own operator, and none of an empty field's flags |
 | `find <text>` | move to the text on the screen, a list or tree row's included (it becomes the current row), and a button menu by its items; then `key Right` follows the row's link (an agent's keys are Classic unless `--keys modern`). A subscreen tab is no stop: `find` names it and how it opens |
@@ -174,7 +174,8 @@ session is found only by its own user. It ends on `close`, or after 10 minutes w
 
 An element is its id, its number from `elements` (`#3`), or its label: the same label first, then the one label that
 holds the text as whole words, ignoring case (`No` does not name `Notify`; words held by two labels name neither, and
-the answer lists them). `do` on a check or radio is refused: set it. `set` takes the longest run of leading words that names an element, so `set Thru Date 2026-10-21
+the answer lists them). `do` on a check or radio is refused: set it. A multiple drop-down takes its choices' values or labels separated by
+commas, and `set` closes the list it opened whatever it chose, in the row editor too. `set` takes the longest run of leading words that names an element, so `set Thru Date 2026-10-21
 00:53` needs no quotes. An answer is:
 
 ```
@@ -403,6 +404,13 @@ search drop-down over its screen's `scanResolve` transition: the code typed or s
 and the form posts the id with a scan id the screen made when it rendered ([Qvt-Client](Qvt-Client.md#scan-input)). In the date
 picker the arrows move a day or a week, PgUp and PgDn a month, Home is today and Enter picks.
 
+A drop-down with no value takes its first choice as the browser's does: one that may not be empty (no `allow-empty`), is
+not multiple and whose first choice has a value, from its own options as the screen comes, and a dynamic one from the
+options it loads (a `required-manual-select` takes it only when it has one choice, and does not submit on select). The
+value is where the screen starts, not an edit. A dynamic drop-down that depends on another field loads its options as the
+screen comes, as the browser's `options-load-init` does: one with no value, so it takes its first, and one whose value the
+render could not label (a search asking for the value as its term), so the label shows before anything is searched.
+
 A `date-period` field is a period choice, then from and thru. The choice lists the common periods by the range each
 names ("Today", "Last 30 Days", "Last Month", "Last 90 Days"; `ec.user.getPeriodLabel`), and the field's own when it is
 another; with one chosen the form posts `_period`, `_poffset` and `_pdate`, and the from and thru are not drawn. The first
@@ -421,8 +429,8 @@ columns drawn. A cell's row actions (an icon or button link, a link that posts, 
 is not counted in the footer. A `pre` text in a dialog wraps at the dialog's edge rather than being cut, and a dialog
 blanks a column and a row around its frame.
 
-A list row with fields (a list with a `transition`) opens in the row editor with Enter or `e`: its fields under their
-column titles; Enter or Ctrl+S saves the row, or every row of a `multi` list. A row action (`row-selection` `action`)
+A list row with fields (a list with a `transition`) opens in the row editor with Enter or `e`: its fields labelled by
+their column titles (a field with no title of its own takes its column's: the default-field's, not the field's name); Enter or Ctrl+S saves the row, or every row of a `multi` list. A row action (`row-selection` `action`)
 with a `dialog` is on F10; one without is its form after the list. Either form posts the rows selected with Space. F10 also offers the current row's dialogs and write links,
 including those inside a cell container; each keeps its own row's values and confirmation. It then lists the row's
 navigation links as `column ▸ text` (a dashboard row's Name, Receivable, Payable and Settings), since Enter and Right
@@ -480,6 +488,10 @@ the focus, the answer's message is
 on the message line, and the screen loads again on the screen shown (never the answer's), so its list shows the new
 record; a form with a `background-reload-id` loads only that container. A dynamic dialog asks for its body again. Esc
 ends the run. The browser does the same ([Qvt-Client](Qvt-Client.md), Dialogs that stay open).
+
+A form-single's `focus-field` puts the cursor in its field as the screen comes; while that field is empty and untouched
+(no key since), the screen's own keys act there, as the browser's do (Edit Product's New price and the record's letters).
+Not in a list's add row, where a word typed would press its first letter's key, and not after the form's own save.
 
 A form whose submit is answered with the screen shown (the entry row: a transition with `url="."`) puts the cursor back in
 its `focus-field` when the screen comes (the form node's `focusField`); another form's save on the same screen, and any
@@ -562,7 +574,7 @@ The client measures the canvas: the terminal less a docked drawer. The width cla
 | Class | Canvas columns | What changes |
 | --- | --- | --- |
 | xs | under 80 | A form narrower than 40 columns puts its labels above the values (one of 40 or more keeps label and value on a line); dialogs are full screen; the mobile column set is asked for |
-| sm | 80–119 | One column of boxes; a `field-row` keeps its cells side by side while each has its label and 24 columns |
+| sm | 80–119 | One column of boxes; a `field-row` keeps its cells side by side while each has its label and 24 columns; a row of short parts (a `field-row-big`'s title, label widgets, untitled inputs: a phone's `+ [1] - [702] - [555-1234]`) is one line, the title in the label column, wrapping where it does not fit |
 | md | 120–179 | Two columns: `row-col md` and `lg` sizes apply; panels and splits show their sides |
 | lg | 180–239 | As md, three columns where `row-col lg="4"` asks |
 | xl | 240 and up | As lg |
@@ -575,7 +587,9 @@ menu data, `menuData`), so Payroll's runs and settings are there though Payroll 
 subscreen on the path has its own title gives way to it. The arrows walk every row. Where rows share a screen, as a saved find (`?formListFindId=`) does its Find
 screen, the one whose parameters the screen shown holds is marked, and the plain row only when none is. A box narrower
 than 40 columns goes on a line of its own rather than squeeze, where it stands among the others (a label column stays
-above its value). A word too long for its line, a URL, is broken across lines rather than cut. A list's page size
+above its value). A box's toolbar wraps inside the box, as a row of buttons does. A `field-row-big`'s title is drawn only
+when a field of its row is (a row of ignored or hidden fields draws nothing). Going back up to the first thing to focus
+scrolls the lines above it into view too, as far as it stays shown. A word too long for its line, a URL, is broken across lines rather than cut. A list's page size
 follows the rows of the terminal (10 to 100).
 
 ## Themes
@@ -592,7 +606,9 @@ A screen theme (the user's `STT_INTERNAL_QUASAR` theme, else `DEFAULT_QUASAR`) c
 
 A value that does not read is logged and the built-in one stays. Esc, Enter and Tab keep what they do whatever a theme
 binds. A `STRT_TUI_KEYS` row replaces the action's chords in the scheme in use. A row for one scheme (`modern.find-next
-= f7`) wins over the same action's row without one, and a row for the other scheme is left out.
+= f7`) wins over the same action's row without one, and a row for the other scheme is left out. A letter in a chord keeps
+its case, as the agent's `key` reads it: `R` (or `shift+r`) is the capital, `r` the small letter, and with `ctrl` or `alt`
+case does not matter (`ctrl+K` is `ctrl+k`).
 
 - **Brand colors.** The theme's browser brand colors (`STRT_QUASAR_CONFIG`, `{"brand": {"primary": …}}`) are the
   terminal's `primary`, `secondary`, `positive`, `negative`, `warning` and `info` too; a `STRT_TUI_COLORS` row wins.

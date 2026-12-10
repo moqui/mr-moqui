@@ -109,6 +109,9 @@ pub struct FormInfo {
     /// The field id of its `focus-field`, empty for none: where the cursor goes when its submit answers with this
     /// screen.
     pub focus_field: String,
+    /// A list's row: a data row's form, or a first, second or last row with its own transition (the form node's `kind`
+    /// `row`, an entry list's add row), where a word typed would press a screen key's letter.
+    pub list_row: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -333,6 +336,7 @@ impl Index {
                     exclude_empty_fields,
                     id,
                     name,
+                    kind,
                     multipart,
                     transition_url,
                     method,
@@ -386,6 +390,7 @@ impl Index {
                             dom_id: dom_id.clone(),
                             writes: *writes,
                             focus_field: focus,
+                            list_row: kind == "row",
                         },
                     );
                     let inner = At {
@@ -1114,6 +1119,7 @@ fn list_form(list: &FormList, id: &str, fields: Vec<String>, hidden: Vec<(String
         dom_id: list.dom_id.clone(),
         writes: list.writes,
         focus_field: String::new(),
+        list_row: true,
     }
 }
 
@@ -1179,12 +1185,20 @@ fn initial_parts(id: &str, widget: &Widget) -> Vec<(String, String)> {
         ],
         Widget::DropDown {
             value,
+            options,
             multiple,
             show_not,
             not,
             ..
         } => {
-            let mut out = main(&if *multiple { choice_buffer(value) } else { value.clone() });
+            let value = if *multiple {
+                choice_buffer(value)
+            } else if value.is_empty() {
+                takes_first(widget, options).unwrap_or_default()
+            } else {
+                value.clone()
+            };
+            let mut out = main(&value);
             if *show_not {
                 out.push(part("not", yes(*not)));
             }
@@ -1220,6 +1234,25 @@ fn initial_parts(id: &str, widget: &Widget) -> Vec<(String, String)> {
         | Widget::Image { .. }
         | Widget::Editable { .. } => Vec::new(),
     }
+}
+
+/// The value a drop-down with none takes from its options, as the browser's does: the first option, when the drop-down
+/// may not be empty, is not multiple and the first option has a value, unless `required-manual-select` leaves the
+/// choice to the user (any but one option, or one that submits on select). None for any other widget.
+pub fn takes_first(widget: &Widget, options: &[Choice]) -> Option<String> {
+    let Widget::DropDown {
+        multiple,
+        allow_empty,
+        required_manual_select,
+        submit_on_select,
+        ..
+    } = widget
+    else {
+        return None;
+    };
+    let first = options.first().filter(|first| !first.value.is_empty())?;
+    let manual = *required_manual_select && (*submit_on_select || options.len() != 1);
+    (!*multiple && !*allow_empty && !manual).then(|| first.value.clone())
 }
 
 /// List-valued choices arrive as JSON text; the picker and painter share comma-separated edit buffers.

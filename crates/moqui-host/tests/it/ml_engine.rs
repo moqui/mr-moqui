@@ -83,6 +83,16 @@ fn a_feature_bound_to_a_catalog_model_on_the_local_endpoint_runs_on_the_built_in
     if !crate::common::own_process() {
         return;
     }
+    // the engine runs in the helper: this workspace's build of it (a test's executable is not beside the server's), set
+    // for this test's own process before its server starts
+    #[cfg(feature = "ml")]
+    match moqui_llm::local::remote::built_helper() {
+        Some(helper) => std::env::set_var("moqui_conf__ml__helper", helper),
+        None => {
+            eprintln!("passed over: no moqui-ml-helper built (cargo build -p moqui-ml-helper, or name it in MOQUI_ML_HELPER)");
+            return;
+        }
+    }
     let catalog = catalog();
     let files = [
         ("components/addon/mltest/component.xml", COMPONENT),

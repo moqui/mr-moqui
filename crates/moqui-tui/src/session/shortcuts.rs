@@ -125,6 +125,27 @@ impl Session {
         true
     }
 
+    /// A screen action's key typed in the field a focus-field put the cursor in, while it is empty and untouched: it
+    /// presses the action as [`Self::shortcut_key`] does outside a text field. Only the screen's own keys.
+    pub(super) fn placed_shortcut(&mut self, press: &KeyPress) -> bool {
+        let Key::Char(ch) = press.key else {
+            return false;
+        };
+        if !press.is_plain() {
+            return false;
+        }
+        let Some(shortcut) = self
+            .shortcuts()
+            .into_iter()
+            .find(|shortcut| shortcut.key == ch)
+            .cloned()
+        else {
+            return false;
+        };
+        self.press_shortcut(&shortcut);
+        true
+    }
+
     /// Press a screen action: focus it where it has a stop, then follow the link, open the dialog or submit the form.
     pub(super) fn press_shortcut(&mut self, shortcut: &Shortcut) {
         if shortcut.menu.is_none() {

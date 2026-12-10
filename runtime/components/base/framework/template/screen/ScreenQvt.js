@@ -859,7 +859,10 @@
             const currentList = current ? current.split(",") : [];
             if (multiple) current = "";
             else current = currentList[0] || "";
-            if (!multiple && !allowEmpty && !current && options.size > 0) current = options.keys().next().value;
+            // with an empty value not allowed the first option is the value, as m-drop-down's mount gives it: but with
+            // required-manual-select only for one option that does not submit on select, so the user chooses among more
+            const manual = at(n, "required-manual-select") === "true" && (at(n, "submit-on-select") === "true" || options.size !== 1);
+            if (!multiple && !allowEmpty && !current && options.size > 0 && !manual) current = options.keys().next().value;
             let description = options.get(current);
             const optionsHasCurrent = !!description;
             if (!optionsHasCurrent && at(n, "current-description")) description = x(at(n, "current-description"));

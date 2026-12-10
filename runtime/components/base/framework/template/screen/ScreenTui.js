@@ -102,7 +102,7 @@ const $closeChildren = () => {
 };
 // The nodes the statements of body write, as values: a container-dialog of a list row. A failure is an error node in
 // their place, and the document stays whole.
-const $captured = (body) => {
+const $captured = (body, failure) => {
     const $was = {sink: $sink, comma: $comma, depth: $stack.length};
     $sink = [];
     $comma = false;
@@ -113,13 +113,23 @@ const $captured = (body) => {
         $w("]");
         $nodes = JSON.parse($sink.join(""));
     } catch ($err) {
-        $nodes = [{t: "error", text: "A dialog of a list row did not render: " + String($err && $err.message || $err)}];
+        $nodes = [{t: "error", text: (failure || "A dialog of a list row did not render") + ": " + String($err && $err.message || $err)}];
     } finally {
         $sink = $was.sink;
         $comma = $was.comma;
         $stack.length = $was.depth;
     }
     return $nodes;
+};
+// A field-row-big with a title: the title labels its row, so it is drawn only when a field of the row is (a row of
+// ignored or hidden fields, an address's in a form showing only a phone, draws no title of nothing).
+const $titledRow = (row, title, titleId, body) => {
+    const $nodes = $captured(body, "A field row did not render");
+    $openChildren(row);
+    const $shown = $nodes.some(($node) => !($node && $node.t === "field" && $node.w && $node.w.kind === "hidden"));
+    if ($shown && title.trim()) $emit({t: "text", id: $uid(titleId), text: title + ":"});
+    $nodes.forEach(($node) => $emit($node));
+    $closeChildren();
 };
 const $whole = (value) => {
     const n = Number(value);
@@ -605,7 +615,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
                 if (value === "true") return stmt;
                 return String(value).includes("${") ? `if (String(${S.expandNoL10nExpr(value)}) === "true") { ${stmt} }` : "";
             };
-            const flags = [["allow-multiple", "multiple"], ["combo-box", "combo"], ["submit-on-select", "submitOnSelect"], ["allow-empty", "allowEmpty"]]
+            const flags = [["allow-multiple", "multiple"], ["combo-box", "combo"], ["submit-on-select", "submitOnSelect"], ["allow-empty", "allowEmpty"], ["required-manual-select", "requiredManualSelect"]]
                 .map(([name, key]) => flagStmt(name, `$w.${key} = true;`))
                 .concat(flagStmt("show-not", `$w.showNot = true; $w.not = ${findValue(field, "_not", '"N"')} === "Y";`))
                 .filter((stmt) => stmt);
@@ -677,6 +687,8 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
         const nullable = widget.name === "editable";
         const idExpr = o.idExpr || `$uid(${jsString(fieldIdOf(field))})`;
         const nameExpr = o.nameExpr || jsString(attr(field, "name") || "field");
+        // a list row's field with no title of its own is titled as its column (the row editor's labels)
+        const titleExpr = o.listTitle && !has(sub, "title") ? fieldTitleExpr(field) : `String(${fieldTitleOf(sub)} || "")`;
         // a visible-when or require-when: the field (with a multi row's suffix), its value and an operator other than equals
         const whenObject = (rule) => {
             const operator = attr(rule, "operator");
@@ -693,7 +705,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
                 if ($found[$ri].kind === "required") $required = true;
                 else $rules.push($found[$ri]);
             }
-            const $field = {t:"field",id:${idExpr},name:${nameExpr},title:String(${fieldTitleOf(sub)} || ""),w:${nullable ? "$w" : w}};
+            const $field = {t:"field",id:${idExpr},name:${nameExpr},title:${titleExpr},w:${nullable ? "$w" : w}};
             if ($required) $field.required = true;
             if ($max > 0) $field.maxlength = $max;
             if ($rules.length) $field.rules = $rules;
@@ -791,11 +803,13 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
                     const id = formNameOf(form) + ".l" + seq++;
                     // a field-row-big's title is the label of its row (Edit Payment Method's card, address and phone rows,
                     // whose fields have no titles of their own), as the browser's title column
-                    const title = kid.name === "field-row-big" && (attr(kid, "title") || "").trim()
-                        ? `{\n    const $rowTitle = String(${titleOf(attr(kid, "title"))} || "");\n    if ($rowTitle.trim()) $emit({t:"text",id:$uid(${jsString(id + ".title")}),text:$rowTitle + ":"});\n}\n`
-                        : "";
                     const inner = walk(kid);
-                    code += `$openChildren({t:"row",id:$uid(${jsString(id)})});\n${title}${inner}$closeChildren();\n`;
+                    if (kid.name === "field-row-big" && (attr(kid, "title") || "").trim()) {
+                        // its title only when a field of the row shows ($titledRow)
+                        code += `$titledRow({t:"row",id:$uid(${jsString(id)})}, String(${titleOf(attr(kid, "title"))} || ""), ${jsString(id + ".title")}, () => {\n${inner}});\n`;
+                    } else {
+                        code += `$openChildren({t:"row",id:$uid(${jsString(id)})});\n${inner}$closeChildren();\n`;
+                    }
                 } else if (kid.name === "field-col") {
                     const inner = walk(kid);
                     code += `$openChildren({t:"col",id:$uid(${jsString(formNameOf(form) + ".l" + seq++)}),xs:${jsString(attr(kid, "xs"))},sm:${jsString(attr(kid, "sm"))},md:${jsString(attr(kid, "md"))},lg:${jsString(attr(kid, "lg"))}});\n${inner}$closeChildren();\n`;
@@ -876,7 +890,8 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
         return {
             idExpr: `$uid(${jsString(fieldIdOf(field) + ".")} + $rowKey)`,
             nameExpr: multi ? `${jsString(name + "_")} + $index` : jsString(name),
-            suffixExpr: multi ? `"_" + $index` : ""
+            suffixExpr: multi ? `"_" + $index` : "",
+            listTitle: true
         };
     };
     // A section or section-iterate: rendered in place, or, inside a captured list row dialog, as the value of its node.
@@ -1126,11 +1141,21 @@ try {
             (widget.name === "display" && (attr(widget, "currency-unit-field") || /[#0]/.test(attr(widget, "format")))) ||
             (widget.name === "text-line" && attr(widget, "input-type") === "number"));
     };
+    // A list field's title, as its column's: a title the field gives, even an empty one, the header-field's, else the
+    // default-field's, else that of the part the header is drawn from (so a conditional-field with no title of its own is
+    // not labelled by the field's name when its default-field has a title: the row editor's "Type", not "Item Type Enum ID")
     const fieldTitleExpr = (field) => {
         const sub = S.headerSub(field);
+        const holder = [child(field, "header-field"), child(field, "default-field"), sub].find((part) => part?.attrs?.title !== undefined);
+        if (holder) return attr(holder, "title") ? `String(${S.localizedTitle(holder)} || "")` : '""';
         return sub ? `String(${S.localizedTitle(sub)} || "")` : jsString(attr(field, "name") || "");
     };
-    const columnChoice = (field) => `{name:${jsString(attr(field, "name") || "")},title:${fieldTitleExpr(field)}}`;
+    // a column's choice in the select-columns dialog: its title, else (a column titled "") its field's name as a title
+    const columnChoice = (field) => {
+        const name = attr(field, "name") || "";
+        const named = name.split(/(?=[A-Z])/).map((word) => (word.charAt(0).toUpperCase() + word.slice(1)).replace("Id", "ID")).join(" ");
+        return `{name:${jsString(name)},title:(${fieldTitleExpr(field)}) || String(ec.l10n.localize(${jsString(named)}) || "")}`;
+    };
     // The form-list as the host reads its hidden-parameters: its attributes and only that child.
     const listLit = (node) => {
         const hidden = child(node, "hidden-parameters");
@@ -1222,7 +1247,7 @@ try {
                 $hidden.push({name:String($key),value:String($value)});
             }
             ${hiddenCode}let $focusId = "";
-            $openChildren({t:"form",id:$uid(${jsString(listName + "." + kind)}),name:${jsString(formName)},kind:"single",excludeEmptyFields:false,transitionUrl:$made.url || "",domId:(String(${exprNoL10n(attr(node, "name"))} ?? "") + $sec() + ${jsString("_" + kind)}),writes:$writes($made),method:"post",hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""${backTo ? `,focusField:${jsString(backTo)}` : ""}});
+            $openChildren({t:"form",id:$uid(${jsString(listName + "." + kind)}),name:${jsString(formName)},kind:"row",excludeEmptyFields:false,transitionUrl:$made.url || "",domId:(String(${exprNoL10n(attr(node, "name"))} ?? "") + $sec() + ${jsString("_" + kind)}),writes:$writes($made),method:"post",hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""${backTo ? `,focusField:${jsString(backTo)}` : ""}});
             $openChildren({t:"row",id:$uid(${jsString(listName + "." + kind + ".row")})});
             ${fieldsCode}$closeChildren();
             $closeChildren();
@@ -1392,10 +1417,7 @@ try {
                 const sub = S.headerSub(field);
                 // a column of submit buttons has no title, as qvt's header and Java's leave it blank
                 if (sub && child(sub, "submit")) return '""';
-                const holder = [child(field, "header-field"), child(field, "default-field"), sub]
-                    .find((part) => part?.attrs?.title !== undefined);
-                if (holder) return attr(holder, "title") ? `String(${S.localizedTitle(holder)} || "")` : '""';
-                return sub ? `String(${S.localizedTitle(sub)} || "")` : jsString(attr(field, "name") || "");
+                return fieldTitleExpr(field);
             });
             // orderBy is the orderByField value for the column's first field with show-order-by, as the html header links send it
             const showOrderBy = (field) => {

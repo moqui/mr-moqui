@@ -153,6 +153,72 @@ impl Session {
         }
     }
 
+    /// A remote drop-down that depends on another field asks for its options as the screen comes, as the browser's does
+    /// (`options-load-init`): one with no value, so it takes its first choice where the browser's would
+    /// ([`forms::takes_first`], in `apply_choices`), unless it may be empty, is multiple or a search; and one with a
+    /// value the screen could not label (the render's lookup needs the fields it depends on, which only the form has),
+    /// a search asking for that value as its term, so the label shows before anything is searched. None whose fields it
+    /// depends on are empty (unless `depends-optional`).
+    pub(super) fn load_start_choices(&mut self) {
+        let values = |key: &str| self.edits.get(key).to_string();
+        let wanted: Vec<(String, String, BTreeMap<String, String>)> = self
+            .index
+            .fields
+            .values()
+            .filter_map(|field| {
+                let Widget::DropDown {
+                    options_url,
+                    depends_on,
+                    depends_optional,
+                    multiple,
+                    allow_empty,
+                    server_search,
+                    ..
+                } = &field.widget
+                else {
+                    return None;
+                };
+                // asked once a screen gone to: a reload keeps what came (reindex)
+                if options_url.is_empty()
+                    || depends_on.is_empty()
+                    || *multiple
+                    || self.start_loads.contains_key(&field.id)
+                {
+                    return None;
+                }
+                let value = values(&field.id);
+                let unlabelled = !value.is_empty()
+                    && self
+                        .index
+                        .choices(&field.id)
+                        .iter()
+                        .find(|choice| choice.value == value)
+                        .is_none_or(|choice| choice.label.is_empty() || choice.label == value);
+                let first = value.is_empty() && !*allow_empty && !*server_search;
+                let depends = *depends_optional
+                    || depends_on.values().all(|name| {
+                        self.index
+                            .sibling(field, name)
+                            .is_some_and(|other| !values(&other.id).is_empty())
+                    });
+                if !(first || unlabelled) || !depends {
+                    return None;
+                }
+                let (url, mut parameters) = self.index.option_query(&field.id, &values)?;
+                if *server_search {
+                    parameters.insert("term".to_string(), value);
+                    parameters.insert("pageIndex".to_string(), "0".to_string());
+                }
+                Some((field.id.clone(), url, parameters))
+            })
+            .collect();
+        for (field, url, parameters) in wanted {
+            self.start_loads.insert(field.clone(), Vec::new());
+            self.lanes
+                .push(Purpose::Options(field), LinkCall::Options { url, parameters });
+        }
+    }
+
     // ---- value urls ----
 
     /// A field changed: a display whose value url depends on it asks again, and an empty text line whose default does.
