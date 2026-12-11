@@ -19,6 +19,8 @@
 // pattern, where FreeMarker failed on a date it could not treat as text. A label is not written: the FreeMarker
 // macro wrote its text with no line break after it, so the header row of the list ran on from the label.
 // Fields that never write data have no header, and conditional empty cells keep their place in the row.
+// The outermost unit writes U+FEFF first. Chinese Windows Excel opens a UTF-8 file with no BOM as the
+// system code page. A nested section does not write another mark.
 (function (T, S) {
     "use strict";
 
@@ -34,7 +36,8 @@
     // $sep writes the comma between the values of a row. Inside a cell ($cellStart to $cellEnd) $csv only collects each
     // widget's text, and the cell's whole text is guarded and quoted once: a field with two widgets cannot put a formula
     // in a cell of its own (SEC-SCR-88).
-    const prelude = `let $hasPrev = false;
+    const prelude = `if ($depth === 0) sri.write("\\uFEFF");
+let $hasPrev = false;
 let $cellParts = null;
 const $escape = (value) => {
     value = String(value);

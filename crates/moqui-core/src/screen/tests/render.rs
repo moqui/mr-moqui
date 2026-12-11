@@ -198,7 +198,7 @@ fn make_render_without_a_socket_sends_status_content_type_and_an_empty_body() {
     assert!(html.body.is_empty(), "{}", html.body_text());
 
     for (mode, content_type, body) in [
-        ("csv", "text/csv;charset=UTF-8", ""),
+        ("csv", "text/csv;charset=UTF-8", "\u{FEFF}"),
         ("text", "text/plain;charset=UTF-8", ""),
         ("xml", "text/xml;charset=UTF-8", "<PickerA>\n</PickerA>\n"),
         ("qjs", "application/javascript;charset=UTF-8", ""),
