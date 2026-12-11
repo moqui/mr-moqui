@@ -24,12 +24,16 @@ impl Drop for DirGuard {
     }
 }
 
+/// A scratch directory of its own: the process, the time and a count, since the clock's nanoseconds are microseconds on
+/// macOS and two tests starting in one of them took the same directory (its pgpass "File exists").
 fn temp_dir() -> PathBuf {
+    static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let name = format!("moqui-backup-{}-{nanos}", std::process::id());
+    let count = TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("moqui-backup-{}-{nanos}-{count}", std::process::id());
     if Path::new("/tmp").is_dir() {
         PathBuf::from("/tmp").join(name)
     } else {
