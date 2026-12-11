@@ -685,6 +685,11 @@ impl Guard {
         self.shedder.observe_secondary(wait.as_secs_f64() * 1000.0);
     }
 
+    /// Whether the edge load shedder is on (`shadow` or `enforce`).
+    pub(crate) fn shedding_on(&self) -> bool {
+        self.shedder.mode() != crate::shed::ShedMode::Off
+    }
+
     /// Advance the edge load shedder with the latest CPU utilization reading.
     pub(crate) fn tick_shedder(&self, now: Instant, cpu_sample: Option<f64>) {
         self.shedder.tick(now, cpu_sample, None);

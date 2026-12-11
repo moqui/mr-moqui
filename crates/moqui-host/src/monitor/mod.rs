@@ -37,9 +37,15 @@ pub(crate) fn install(factory: &Arc<ExecutionContextFactory>) {
 #[cfg(all(feature = "axum", feature = "telemetry"))]
 mod receiver;
 #[cfg(all(feature = "axum", feature = "telemetry"))]
-pub(crate) use receiver::{metrics_values as receiver_metrics_values, routes, tick as tick_receiver};
+pub(crate) use receiver::{
+    metrics_values as receiver_metrics_values, routes, shedding_on as receiver_shedding_on, tick as tick_receiver,
+};
 #[cfg(all(feature = "axum", not(feature = "telemetry")))]
 pub(crate) fn tick_receiver(_: &ExecutionContextFactory, _: std::time::Instant, _: Option<f64>) {}
+#[cfg(all(feature = "axum", not(feature = "telemetry")))]
+pub(crate) fn receiver_shedding_on(_: &ExecutionContextFactory) -> bool {
+    false
+}
 #[cfg(all(feature = "axum", not(feature = "telemetry")))]
 pub(crate) fn receiver_metrics_values(_: &ExecutionContextFactory) -> [(&'static str, u64); 0] {
     []

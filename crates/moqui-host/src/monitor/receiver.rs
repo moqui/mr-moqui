@@ -149,6 +149,14 @@ fn receiver_retry_after(factory: &ExecutionContextFactory) -> u64 {
 
 /// Advance the receiver's load shedder with the latest CPU reading and the larger of telemetry queue fill and
 /// `concurrent-requests` permit saturation.
+/// Whether the receiver's shedder needs its tick: `shed-mode` is on, or it was on and is not yet turned off.
+pub(crate) fn shedding_on(factory: &ExecutionContextFactory) -> bool {
+    ShedMode::parse(&factory.conf_setting("telemetry/receiver", "shed-mode")).is_some_and(|mode| mode != ShedMode::Off)
+        || factory
+            .extension_if_present::<ReceiverShed>()
+            .is_some_and(|shed| shed.shedder.mode() != ShedMode::Off)
+}
+
 pub(crate) fn tick(factory: &ExecutionContextFactory, now: Instant, cpu_sample: Option<f64>) {
     let shed = receiver_shed(factory);
     let config = shed_config(factory);

@@ -973,9 +973,13 @@ along with this software (see the LICENSE.md file). If not, see
                         (plans/proposals/Load-Shedding.md): protects CPU and the request pool by shedding clients whose
                         traffic or payload bytes grew the most rather than failing steady clients. Applied live on
                         web-protection conf reload.</xs:documentation></xs:annotation>
-                    <xs:attribute name="mode" type="xs:string" default="off"><xs:annotation><xs:documentation>
+                    <xs:attribute name="mode" default="off"><xs:annotation><xs:documentation>
                         off, shadow (decides, counts and tags spans without refusing) or enforce (503 with Retry-After
-                        and X-Moqui-Overload: load-shed). Default off.</xs:documentation></xs:annotation></xs:attribute>
+                        and X-Moqui-Overload: load-shed). Default off.</xs:documentation></xs:annotation>
+                        <xs:simpleType><xs:restriction base="xs:token">
+                            <xs:enumeration value="off"/><xs:enumeration value="shadow"/><xs:enumeration value="enforce"/>
+                        </xs:restriction></xs:simpleType>
+                    </xs:attribute>
                     <xs:attribute name="cpu-trip" type="xs:string" default="0.85"><xs:annotation><xs:documentation>
                         Smoothed CPU utilization (0 to 1) at which load shedding trips (0.85).</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="cpu-release" type="xs:string" default="0.65"><xs:annotation><xs:documentation>

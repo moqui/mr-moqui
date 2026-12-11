@@ -57,10 +57,23 @@ One shared, per-node, in-memory `LoadShedder<K>` (zero database I/O on the hot p
 Exposed on `/metrics` (text and Prometheus) and as OTel observable gauges:
 
 - Edge: `edge_shed`, `edge_shed_shadow`, `edge_shed_bytes`, `edge_shed_active_actors`, `cpu_ewma`,
-  `request_queue_wait_ms_ewma`.
+  `request_queue_wait_ms_ewma`. The two EWMAs are sampled only while a shedder is on (`shadow` or `enforce`): with
+  both off, the 1s ticker reads nothing, so `cpu_ewma` is not a CPU gauge of an idle server.
 - Receiver: `receiver_shed`, `receiver_shed_shadow`, `receiver_shed_bytes`, `receiver_shed_active_actors`,
   `receiver_refused_busy`, `receiver_refused_rate`, `receiver_refused_queue_full`.
 
 Because effective shedding keeps 5xx and latency low, autoscalers should scale out on
 `rate(moqui_edge_shed[30s]) > 0` or `rate(moqui_receiver_shed[30s]) > 0` (and/or `moqui_edge_shed_bytes`) and suppress
 scale-in while `moqui_edge_shed_active_actors > 0` or `moqui_receiver_shed_active_actors > 0`.
+
+## Limits
+
+- **CPU off Linux.** The CPU reading is Linux only (cgroup v2, then `/proc/stat`). On Windows and macOS only the
+  secondary signal trips a shedder: request-pool queue wait at the edge, telemetry queue or permit occupancy at the
+  receiver.
+- **One lock per shedder.** In `shadow` and `enforce` every request that reaches the check takes the shedder's
+  `Mutex<Inner>` to count its actor. The critical section is a map update, but under a flood it is one lock for all
+  workers. Shard it (as `Guard` shards its clients) if a load test shows contention.
+- **Client addressing.** The edge sheds by client address (`Guard::key`, with `client-ipv6-prefix`). Behind a proxy
+  without `trusted-proxies`, every client is the proxy, so the boot warns when the mode is on and web protection is
+  off. A large NAT is one actor and can be the biggest sender on a cold start.

@@ -59,9 +59,9 @@ pub(crate) enum ShedMode {
 impl ShedMode {
     pub(crate) fn parse(text: &str) -> Option<Self> {
         match text.trim().to_ascii_lowercase().as_str() {
-            "" | "off" | "false" => Some(Self::Off),
+            "" | "off" => Some(Self::Off),
             "shadow" => Some(Self::Shadow),
-            "enforce" | "on" | "true" => Some(Self::Enforce),
+            "enforce" => Some(Self::Enforce),
             _ => None,
         }
     }
@@ -608,16 +608,24 @@ fn select_targets<K: Eq + Hash + Clone>(actors: &HashMap<K, ActorTraffic>, targe
     selected
 }
 
-/// Samples host or cgroup v2 CPU utilization in `0.0..=1.0` without external dependencies.
+/// Samples host or cgroup v2 CPU utilization in `0.0..=1.0` without external dependencies. Linux only: elsewhere it
+/// reads nothing, and only the secondary signal (queue wait or occupancy) trips a shedder.
 #[derive(Default)]
 pub(crate) struct CpuSampler {
+    #[cfg(target_os = "linux")]
     last_cgroup: Option<(Instant, u64)>,
+    #[cfg(target_os = "linux")]
     last_proc: Option<(u64, u64)>,
 }
 
 impl CpuSampler {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Forget the last reading, so the next [`Self::sample`] primes again (after a time with no shedder on).
+    pub(crate) fn reset(&mut self) {
+        *self = Self::default();
     }
 
     /// Take one utilization reading (`0.0..=1.0`), returning `None` on the priming call or off Linux.
@@ -668,6 +676,7 @@ impl CpuSampler {
 }
 
 /// Parse `usage_usec <n>` from Linux cgroup v2 `cpu.stat`.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn parse_cgroup_usage_usec(text: &str) -> Option<u64> {
     text.lines().find_map(|line| {
         let mut parts = line.split_whitespace();
@@ -676,6 +685,7 @@ pub(crate) fn parse_cgroup_usage_usec(text: &str) -> Option<u64> {
 }
 
 /// Parse `<quota> <period>` from Linux cgroup v2 `cpu.max` into effective core count (`None` for `max`).
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn parse_cgroup_cpu_max(text: &str) -> Option<f64> {
     let mut parts = text.split_whitespace();
     let quota: f64 = parts.next()?.parse().ok()?;
@@ -684,6 +694,7 @@ pub(crate) fn parse_cgroup_cpu_max(text: &str) -> Option<f64> {
 }
 
 /// Parse the aggregate `cpu ` line of Linux `/proc/stat` into `(active_jiffies, total_jiffies)`.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn parse_proc_stat_cpu(text: &str) -> Option<(u64, u64)> {
     let line = text.lines().find(|line| line.starts_with("cpu "))?;
     let fields: Vec<u64> = line

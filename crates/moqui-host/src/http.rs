@@ -737,21 +737,29 @@ async fn sweep(guard: Arc<Guard>, mut stopped: tokio::sync::watch::Receiver<bool
 }
 
 /// Sample CPU and queue saturation every second to drive adaptive load shedding for the HTTP edge and OTLP receiver.
+/// With both shedders off (the default) it reads nothing: the CPU and queue-wait gauges stay where they were, and the
+/// first second after one is turned on primes the CPU reading.
 async fn sample_load(
     factory: Arc<ExecutionContextFactory>,
     guard: Arc<Guard>,
     mut stopped: tokio::sync::watch::Receiver<bool>,
 ) {
     let mut cpu = crate::shed::CpuSampler::new();
-    let _ = cpu.sample();
     loop {
         tokio::select! {
             _ = stopped.wait_for(|stopped| *stopped) => return,
             () = tokio::time::sleep(Duration::from_secs(1)) => {
+                let receiver_on = crate::monitor::receiver_shedding_on(&factory);
+                if !guard.shedding_on() && !receiver_on {
+                    cpu.reset();
+                    continue;
+                }
                 let now = std::time::Instant::now();
                 let reading = cpu.sample();
                 guard.tick_shedder(now, reading);
-                crate::monitor::tick_receiver(&factory, now, reading);
+                if receiver_on {
+                    crate::monitor::tick_receiver(&factory, now, reading);
+                }
             }
         }
     }
