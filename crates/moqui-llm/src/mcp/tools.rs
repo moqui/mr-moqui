@@ -144,15 +144,15 @@ impl<'a> Ctx<'a> {
         if crate::presenter::controls(factory) {
             caps = caps.with([caps::PRESENT]);
         }
-        // a remote member's user, and whether its agent allows writes; when it cannot be told, a member without them
-        let member =
-            quietly(|| crate::remote_member::member_writes(&facade, &caller.user_id)).unwrap_or_else(|error| {
-                tracing::error!(
-                    "whether MCP caller {} is a remote chat member could not be read: {error}",
-                    caller.user_id
-                );
-                Some(false)
-            });
+        // a remote member's user, and whether its agent allows writes: one that cannot be told refuses the request, as
+        // a policy that cannot be read does
+        let member = quietly(|| crate::remote_member::member_writes(&facade, &caller.user_id)).map_err(|error| {
+            tracing::error!(
+                "whether MCP caller {} is a remote chat member could not be read: {error}",
+                caller.user_id
+            );
+            McpError::internal("whether the caller is a remote chat member could not be read")
+        })?;
         Ok(Self {
             factory,
             facade,
@@ -536,7 +536,8 @@ fn structured(ctx: &Ctx<'_>, name: &str, result: &tools::ToolResult, fitted: &st
             url.push('?');
             url.push_str(&query.join("&"));
         }
-        let url = (path.starts_with('/') && !path.starts_with("//")).then_some(url);
+        let from_root = path.starts_with('/') && !path.starts_with("//") && !path.split('/').any(|part| part == "..");
+        let url = from_root.then_some(url);
         return Some(json!({"ok": data.get("ok"), "title": data.get("title"), "path": path,
             "parameters": data.get("parameters"), "url": url, "text": fitted}));
     }

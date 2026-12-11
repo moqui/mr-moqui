@@ -820,6 +820,10 @@ fn a_write_in_the_turn_is_a_room_card_a_person_decides_then_the_retry_runs_it() 
         .find(|(_, _, _, content)| content["assist"]["itemId"] == approval_id.as_str())
         .expect("the approval card in the room, posted by the member");
     assert_eq!(card.3["assist"]["requesterUserId"], MEMBER);
+    assert_eq!(
+        card.3["assist"]["moderatorsDecide"], true,
+        "the card says a moderator decides it"
+    );
     let decide = |user: &str| {
         approval::decide(
             &bed.factory,
@@ -945,6 +949,118 @@ fn a_member_whose_agent_does_not_allow_writes_reads_and_replies_only() {
     );
     let replied = reply_call(&bed, &key, json!({"turn": token, "text": "I can only read here."}));
     assert_eq!(replied["result"]["isError"], false, "{replied}");
+}
+
+#[test]
+fn a_members_writes_never_run_at_once_and_its_writes_follow_every_live_agent_of_its_user() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    // an exposure that runs at once for a person waits for a card for a member
+    {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find(crate::tools::catalog::EXPOSURE)
+            .unwrap()
+            .eq("toolName", text("enum_update"))
+            .update_all([("mcpApprovalModeEnumId".to_string(), text("AgamPolicy"))])
+            .unwrap();
+    }
+    let room = room_with(&["olaf"]);
+    send(&bed, "erin", &room, &mention("rename MCP_E1"));
+    let (_, body) = next_wake(&bed);
+    let token = body["statusUpdate"]["metadata"]["org.moqui/chatTurn"]["turn"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let write = |key: &str, meta: Json, description: &str| {
+        rpc(
+            &bed,
+            key,
+            "tools/call",
+            json!({"name": "enum_update", "arguments": {"enumId": "MCP_E1", "description": description}}),
+            json!({}),
+            meta,
+        )
+    };
+    let asked = write(&login_key(MEMBER), json!({"org.moqui/turn": token}), "Member");
+    assert_eq!(
+        asked["result"]["resultType"], "input_required",
+        "the member's write waits: {asked}"
+    );
+    let ran = write(&login_key("erin"), json!({}), "Erin");
+    assert_eq!(
+        ran["result"]["isError"], false,
+        "a person's runs at once by the exposure's policy: {ran}"
+    );
+
+    let writes = || super::member_writes(&bed.facade, MEMBER).unwrap();
+    assert_eq!(writes(), Some(true));
+    assert_eq!(
+        super::member_writes(&bed.facade, "erin").unwrap(),
+        None,
+        "a person is no member"
+    );
+    // a second live agent of the same chat user that does not allow writes: none
+    row(
+        &bed.facade,
+        "moqui.agent.AgentRemoteEndpoint",
+        &[
+            ("endpointId", "CLAUDE2"),
+            ("kindEnumId", "ArekWebhook"),
+            ("url", "https://hooks.example.com/2"),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.agent.AgentDefinition",
+        &[
+            ("agentId", "claude2"),
+            ("agentName", "Claude too"),
+            ("surfaces", "chat"),
+            ("chatUserId", MEMBER),
+            ("remoteEndpointId", "CLAUDE2"),
+        ],
+    );
+    assert_eq!(writes(), Some(false), "every live agent of the user must allow writes");
+    // that agent disabled, the first decides again; its endpoint disabled, the member has none
+    {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.agent.AgentDefinition")
+            .unwrap()
+            .eq("agentId", text("claude2"))
+            .update_all([("disabled".to_string(), text("Y"))])
+            .unwrap();
+    }
+    assert_eq!(writes(), Some(true));
+    {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.agent.AgentRemoteEndpoint")
+            .unwrap()
+            .eq("endpointId", text("CLAUDE"))
+            .update_all([("disabled".to_string(), text("Y"))])
+            .unwrap();
+    }
+    assert_eq!(writes(), Some(false), "a member with no live endpoint has no writes");
+
+    // allowWrites is Y or N
+    login("ada");
+    let parameters: BTreeMap<String, Value> = [("agentId", text("claude")), ("allowWrites", text("yes"))]
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), value))
+        .collect();
+    let _ = moqui_core::service::sync(
+        "org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint",
+        &parameters,
+    );
+    let errors = ExecutionContext::with_current(|ec| {
+        let text = ec.message().errors().join("\n");
+        ec.message().clear_errors();
+        text
+    })
+    .unwrap_or_default();
+    assert!(errors.contains("allowWrites is Y or N"), "{errors}");
 }
 
 /// The token of the wake a mention of the member in `room` gave it.

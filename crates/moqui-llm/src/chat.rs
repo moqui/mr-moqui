@@ -1089,7 +1089,7 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
         "itemId": approval_id, "requesterUserId": run.user_id, "requesterName": requester,
         "title": "Approval needed", "summary": summary, "rows": card.get("changes").cloned().unwrap_or(json!([])),
         "classification": card.get("classification"), "risk": card.get("risk"),
-        "expiresAt": card.get("expiresAt"), "state": "pending"});
+        "expiresAt": card.get("expiresAt"), "state": "pending", "moderatorsDecide": room.turn});
     let text = format!("Approval needed for {requester}: {summary}");
     chat_call(
         "send#AssistCard",
@@ -1312,8 +1312,8 @@ fn post_answer(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Json)
 /// run is a chat run, or a remote member's MCP call in its turn (any other MCP run's card in a room is its requester's
 /// alone), the user may post in its room, and the user is no agent (no agent member of the room, nor the chat or
 /// run-as user of any agent, so never the remote member itself) and not external (`EXTERNAL_USER`). A remote member's
-/// write, an outside agent's, is decided by a moderator or owner of the room only, or in a direct room (which has
-/// none) by the person it is with. `None` otherwise, so the caller answers as for none.
+/// write, an outside agent's, is decided by a moderator or owner of the room only. `None` otherwise, so the caller
+/// answers as for none.
 ///
 /// # Errors
 ///
@@ -1350,17 +1350,10 @@ pub(crate) fn room_approval(
         &json!({"chatRoomId": room.room_id, "userId": user_id}),
     )?;
     let flag = |key: &str| access.get(key).map(to_plain_string).as_deref() == Some("true");
+    // an outside agent's write is a moderator's or owner's to decide (a direct room has none: a member is woken only in a
+    // room where it holds the agent role, which a direct room does not give)
     if room.turn {
-        let direct = access
-            .get("room")
-            .and_then(|room| match room {
-                Value::Map(map) => map.get("roomTypeEnumId").map(to_plain_string),
-                _ => None,
-            })
-            .as_deref()
-            == Some("CrtDirect");
-        let decides = flag("canModerate") || (direct && flag("canPost"));
-        return Ok(decides.then_some(view));
+        return Ok(flag("canModerate").then_some(view));
     }
     Ok(flag("canPost").then_some(view))
 }

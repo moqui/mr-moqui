@@ -1804,10 +1804,13 @@ fn store_tool_exposure(parameters: &Parameters, facade: &EntityFacade) -> Out {
             existing.as_ref().and_then(|row| super::text_of(row, field))
         }
     };
-    if let Some(uri) = saved("uiResourceUri") {
+    // checked when the save names the panel, the class or the service, so a stale panel blocks no other edit (the list
+    // leaves one that no longer fits out)
+    let panel_checked = given("uiResourceUri") || given("classificationEnumId") || given("serviceName");
+    if let Some(uri) = saved("uiResourceUri").filter(|_| panel_checked) {
         if !crate::mcp::apps::known(&uri) {
             add_error(format!(
-                "{uri} is not a panel of this server ({})",
+                "{uri} is not a panel of this server ({}); clear its MCP App Panel to save",
                 crate::mcp::apps::uris().join(", ")
             ));
             return Ok(BTreeMap::new());

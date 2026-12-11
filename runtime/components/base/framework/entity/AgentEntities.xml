@@ -856,7 +856,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="disabled" type="text-indicator"/>
         <field name="allowWrites" type="text-indicator"><description>Y: the remote member may ask for writes over MCP
             (chat_post, screen saves, exposed writes), each a card in the turn's room that a moderator decides; empty or
-            N: it reads and replies only (docs/ai/MCP.md "Remote chat members")</description></field>
+            N: over MCP it reads and replies only (docs/ai/MCP.md "Remote chat members")</description></field>
         <relationship type="one" title="AgentRemoteEndpointKind" related="moqui.basic.Enumeration" short-alias="kind">
             <key-map field-name="kindEnumId"/></relationship>
     </entity>

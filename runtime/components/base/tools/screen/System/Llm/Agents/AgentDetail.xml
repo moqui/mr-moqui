@@ -181,7 +181,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="token"><default-field title="Token" tooltip="Kept encrypted and never shown; leave empty to keep the one set (${endpointTokenSet})"><password size="40"/></default-field></field>
                     <field name="description"><default-field><text-area rows="2" cols="80"/></default-field></field>
                     <field name="disabled"><default-field title="Disabled"><drop-down allow-empty="true"><option key="Y" text="Yes"/><option key="N" text="No"/></drop-down></default-field></field>
-                    <field name="allowWrites"><default-field title="Allow writes" tooltip="Off: the outside agent reads and replies only. On: it may also ask to post elsewhere, save through screens and run exposed writes, each a card in the room that a moderator or owner of the room approves (in a direct room, the person it is with)">
+                    <field name="allowWrites"><default-field title="Allow writes" tooltip="Off: over MCP the outside agent reads (screens too) and replies only. On: it may also ask to post elsewhere, save through screens and run exposed writes, each a card in the room that a moderator or owner of the room approves. Its user's own groups still decide what else its login reaches: give it AGENT_MCP_USERS alone">
                         <drop-down allow-empty="true"><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                 </form-single>

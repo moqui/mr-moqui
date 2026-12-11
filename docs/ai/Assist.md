@@ -1636,10 +1636,11 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
   description and disabled. **Remove** disables the endpoint and forgets its token but keeps it named by the agent,
   so the member's user stays known as one and its chat reads answer for no room; revoke the user's login key or MCP
   connection (and take it out of its rooms) as well. **Allow writes** (`allowWrites`, off unless set) decides whether
-  it may ask for more than reading and replying: off, it gets what a read-only grant gets and `chat_reply`, so no
+  it may ask over MCP for more than reading and replying: off, it gets what a read-only grant gets and `chat_reply`, so no
   `chat_post`, `present` or exposed write, and `screen` reads but a press that would save is refused; on, each write it asks for is a card in its turn's room that a
-  moderator or owner of the room decides (in a direct room, the person it is with), never one that runs at once
-  ([MCP, Remote chat members](MCP.md#remote-chat-members)). A moderator adds the member to a room with role `agent` and the `agentRef`
+  moderator or owner of the room decides, never one that runs at once ([MCP, Remote chat
+  members](MCP.md#remote-chat-members)). The gate is the MCP server's: its login reaches what its user's groups reach
+  elsewhere, so give that user `AGENT_MCP_USERS` alone. A moderator adds the member to a room with role `agent` and the `agentRef`
   `org.moqui.agent.RemoteAgentServices.deliver#ChatTurn` (in the default `chat@agent-entry-services`).
 - **What wakes it.** The chat agent's rules: a message that mentions it, any message of a direct room with it, and the
   sender's next message in a thread where it had a turn for them. Messages of agents never wake it; an encrypted

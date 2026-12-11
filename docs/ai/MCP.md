@@ -415,8 +415,7 @@ members](Assist.md#remote-members)): its wake names a turn and its token, and th
   none it is an ordinary call (a client without URL elicitations cannot write). A write it makes has its run's conversation tied to the turn's room and thread
   (`AgentConversation.remoteTurnId`), so its approval is a card in the room, posted by the member, which only a
   moderator or owner of the room decides, under the rules of a chat agent's card otherwise ([Assist, Chat agent
-  members](Assist.md#chat-agent-members)); in a direct room, which has no moderator, the person it is with decides it.
-  The member itself never decides one, nor does any agent's chat user. It needs no URL elicitation: it answers
+  members](Assist.md#chat-agent-members)); the card says so, beside its buttons. The member itself never decides one, nor does any agent's chat user. It needs no URL elicitation: it answers
   `input_required` with its `requestState`, no `inputRequests`, and `_meta["org.moqui/approval"]` with the room
   (`chatRoomId`, `threadRootEventSeq`) and a message; the retry with that state (the token need not go with it) waits
   and runs it once decided, as any write's. Another MCP run's card in a room (a `present` press) stays its requester's

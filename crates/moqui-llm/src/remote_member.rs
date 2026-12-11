@@ -261,8 +261,9 @@ pub(crate) fn agent_of_member(facade: &EntityFacade, user_id: &str) -> Result<Op
 }
 
 /// What a remote member's user may do over MCP beyond reading: `None` for a user who is no remote member, else whether
-/// its agent's live endpoint allows writes (`AgentRemoteEndpoint.allowWrites`, off unless set; a member whose endpoint
-/// is disabled or removed asks for none). Its writes then go through a card that a moderator of the room decides.
+/// its agents' live endpoints allow writes (`AgentRemoteEndpoint.allowWrites`, off unless set): every one of them, when
+/// more than one live agent has the user as its chat user; a member whose endpoint is disabled or removed asks for none.
+/// Its writes then go through a card that a moderator of the room decides.
 ///
 /// # Errors
 ///
@@ -271,9 +272,34 @@ pub fn member_writes(facade: &EntityFacade, user_id: &str) -> Result<Option<bool
     if !was_member(facade, user_id)? {
         return Ok(None);
     }
-    Ok(Some(member_of(facade, user_id)?.is_some_and(|(_, endpoint)| {
-        crate::flag_of(&endpoint, "allowWrites") == Some(true)
-    })))
+    let agents = facade
+        .find(AGENT)?
+        .eq("chatUserId", Value::string(user_id))
+        .disable_authz()
+        .list()?;
+    let mut live = 0;
+    for agent in agents.values() {
+        let Some(endpoint_id) = text_of(agent, "remoteEndpointId") else {
+            continue;
+        };
+        if crate::flag_of(agent, "disabled") == Some(true) {
+            continue;
+        }
+        let endpoint = facade
+            .find(ENDPOINT)?
+            .eq("endpointId", Value::string(endpoint_id))
+            .disable_authz()
+            .one()?
+            .filter(|row| crate::flag_of(row, "disabled") != Some(true));
+        let Some(endpoint) = endpoint else {
+            continue;
+        };
+        if crate::flag_of(&endpoint, "allowWrites") != Some(true) {
+            return Ok(Some(false));
+        }
+        live += 1;
+    }
+    Ok(Some(live > 0))
 }
 
 /// A turn row as [`Turn`].
