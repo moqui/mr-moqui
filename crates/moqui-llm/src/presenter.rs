@@ -86,9 +86,9 @@ pub trait PresenterHooks: Send + Sync {
         Err(NOT_AVAILABLE.to_string())
     }
 
-    /// The presenter `user_id` directs over MCP: the one `session` names, else their only one. Checked on every call:
-    /// its request is still theirs and running, and they still direct the session (a host of its call, or a director
-    /// still in it).
+    /// The presenter `user_id` directs over MCP: the one `session` names, else their only one; with `take`, a new hold
+    /// when they hold none. Checked on every call: its request is still theirs and running, and they still direct the
+    /// session (a host of its call, or a director still in it).
     ///
     /// # Errors
     ///
@@ -98,6 +98,7 @@ pub trait PresenterHooks: Send + Sync {
         _factory: &Arc<ExecutionContextFactory>,
         _user_id: &str,
         _session: Option<&str>,
+        _take: bool,
     ) -> Result<Control, String> {
         Err(NOT_AVAILABLE.to_string())
     }
@@ -187,8 +188,9 @@ pub fn control(
     factory: &Arc<ExecutionContextFactory>,
     user_id: &str,
     session: Option<&str>,
+    take: bool,
 ) -> Result<Control, String> {
-    hooks()?.control(factory, user_id, session)
+    hooks()?.control(factory, user_id, session, take)
 }
 
 /// [`PresenterHooks::control_stop`] of the installed hooks.

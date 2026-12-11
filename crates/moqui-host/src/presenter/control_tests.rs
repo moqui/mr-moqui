@@ -22,7 +22,7 @@ use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 use moqui_lib::object::Value;
 
-use super::{card_sender, control, let_go_lapsed, start, stop, KEY_PREFIX};
+use super::{card_sender, control, let_go_lapsed, start, stop, take_hold, wait_live, KEY_PREFIX};
 use crate::presenter::services::text;
 use crate::presenter::{REQUEST, SESSION};
 
@@ -30,6 +30,8 @@ const HOST: &str = "pc.host";
 const DIRECTOR: &str = "pc.director";
 const MEMBER: &str = "pc.member";
 const CHAT_USER: &str = "pc.chat";
+/// An AgentAdmin in no call.
+const ADMIN: &str = "pc.admin";
 
 struct Bed {
     ctx: ExecutionContext,
@@ -71,7 +73,7 @@ fn bed() -> Bed {
     .unwrap();
     assert!(failures.is_empty(), "{failures:?}");
     drop(entered);
-    for user in [HOST, DIRECTOR, MEMBER, CHAT_USER, "pc.view"] {
+    for user in [HOST, DIRECTOR, MEMBER, CHAT_USER, ADMIN, "pc.view"] {
         row(
             &facade,
             "moqui.security.UserAccount",
@@ -89,6 +91,25 @@ fn bed() -> Bed {
         &[
             ("userGroupId", s("PC_AGENT_USE")),
             ("userPermissionId", s("AgentUse")),
+            ("fromDate", stamp(60)),
+        ],
+    );
+    row(&facade, "moqui.security.UserGroup", &[("userGroupId", s("PC_ADMIN"))]);
+    row(
+        &facade,
+        "moqui.security.UserGroupPermission",
+        &[
+            ("userGroupId", s("PC_ADMIN")),
+            ("userPermissionId", s("AgentAdmin")),
+            ("fromDate", stamp(60)),
+        ],
+    );
+    row(
+        &facade,
+        "moqui.security.UserGroupMember",
+        &[
+            ("userGroupId", s("PC_ADMIN")),
+            ("userId", s(ADMIN)),
             ("fromDate", stamp(60)),
         ],
     );
@@ -256,15 +277,15 @@ fn a_hold_is_taken_on_a_free_live_session_by_one_who_directs_it() {
     let bed = bed();
     let _entered = bed.ctx.enter();
     // a member who directs nothing gets none, and no request is made
-    let refused = as_user(MEMBER, || control(&bed.factory, MEMBER, None)).unwrap_err();
+    let refused = as_user(MEMBER, || control(&bed.factory, MEMBER, None, true)).unwrap_err();
     assert!(refused.starts_with("You direct no presenter"), "{refused}");
     assert_eq!(
-        as_user(MEMBER, || control(&bed.factory, MEMBER, Some("P1"))).unwrap_err(),
+        as_user(MEMBER, || control(&bed.factory, MEMBER, Some("P1"), true)).unwrap_err(),
         "Presenter not found"
     );
     assert!(requests(&bed).is_empty());
     // the director takes a hold, keyed for the browser provider, and a second call finds the same one
-    let held = as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None)).unwrap();
+    let held = as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None, true)).unwrap();
     assert!(held.key.starts_with(KEY_PREFIX), "{held:?}");
     assert_eq!(
         (
@@ -275,14 +296,14 @@ fn a_hold_is_taken_on_a_free_live_session_by_one_who_directs_it() {
         ("P1", "R1", "AgpnLive")
     );
     assert!(held.local, "a session with no owner node is this node's");
-    let again = as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, Some("P1"))).unwrap();
+    let again = as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, Some("P1"), true)).unwrap();
     assert_eq!(again.key, held.key);
     assert_eq!(
         requests(&bed),
         [(DIRECTOR.to_string(), "AgpqRunning".to_string(), held.key.clone())]
     );
     // the session is busy with the director's hold: the host gets no second one
-    let busy = as_user(HOST, || control(&bed.factory, HOST, Some("P1"))).unwrap_err();
+    let busy = as_user(HOST, || control(&bed.factory, HOST, Some("P1"), true)).unwrap_err();
     assert!(busy.contains("working on the call's requests"), "{busy}");
 }
 
@@ -301,7 +322,7 @@ fn a_hold_is_refused_while_the_queue_works_or_the_presenter_is_paused() {
             ("requestDate", stamp(1)),
         ],
     );
-    let busy = as_user(HOST, || control(&bed.factory, HOST, None)).unwrap_err();
+    let busy = as_user(HOST, || control(&bed.factory, HOST, None, true)).unwrap_err();
     assert!(busy.contains("working on the call's requests"), "{busy}");
     {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
@@ -318,7 +339,7 @@ fn a_hold_is_refused_while_the_queue_works_or_the_presenter_is_paused() {
             .update_all([("statusId".to_string(), s("AgpnPaused"))])
             .unwrap();
     }
-    let paused = as_user(HOST, || control(&bed.factory, HOST, None)).unwrap_err();
+    let paused = as_user(HOST, || control(&bed.factory, HOST, None, true)).unwrap_err();
     assert!(paused.contains("not live (AgpnPaused)"), "{paused}");
 }
 
@@ -326,7 +347,7 @@ fn a_hold_is_refused_while_the_queue_works_or_the_presenter_is_paused() {
 fn a_hold_is_let_go_when_its_holder_no_longer_directs_or_it_lapses() {
     let bed = bed();
     let _entered = bed.ctx.enter();
-    let held = as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None)).unwrap();
+    let held = as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None, true)).unwrap();
     // the host revokes the director: their next call finds nothing, and the hold is done
     {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
@@ -338,7 +359,7 @@ fn a_hold_is_let_go_when_its_holder_no_longer_directs_or_it_lapses() {
             .unwrap();
     }
     assert_eq!(
-        as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None)).unwrap_err(),
+        as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None, true)).unwrap_err(),
         "Presenter not found"
     );
     assert_eq!(
@@ -346,7 +367,7 @@ fn a_hold_is_let_go_when_its_holder_no_longer_directs_or_it_lapses() {
         [(DIRECTOR.to_string(), "AgpqDone".to_string(), held.key.clone())]
     );
     // the host's hold, with no call for longer than mcp-hold-minutes, is let go by the minute check
-    let host = as_user(HOST, || control(&bed.factory, HOST, None)).unwrap();
+    let host = as_user(HOST, || control(&bed.factory, HOST, None, true)).unwrap();
     set_request(&bed, &host.key, "lastCallDate", stamp(4));
     let_go_lapsed(&bed.factory, &bed.facade, "P1").unwrap();
     assert!(requests(&bed).contains(&(HOST.to_string(), "AgpqRunning".to_string(), host.key.clone())));
@@ -354,7 +375,7 @@ fn a_hold_is_let_go_when_its_holder_no_longer_directs_or_it_lapses() {
     let_go_lapsed(&bed.factory, &bed.facade, "P1").unwrap();
     assert!(requests(&bed).contains(&(HOST.to_string(), "AgpqDone".to_string(), host.key.clone())));
     // and a lapsed hold is not found by its holder's next call, which takes a new one
-    let renewed = as_user(HOST, || control(&bed.factory, HOST, None)).unwrap();
+    let renewed = as_user(HOST, || control(&bed.factory, HOST, None, true)).unwrap();
     assert_ne!(renewed.key, host.key);
 }
 
@@ -362,7 +383,7 @@ fn a_hold_is_let_go_when_its_holder_no_longer_directs_or_it_lapses() {
 fn stop_ends_for_a_host_and_lets_go_for_a_director() {
     let bed = bed();
     let _entered = bed.ctx.enter();
-    let held = as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None)).unwrap();
+    let held = as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None, true)).unwrap();
     let said = as_user(DIRECTOR, || stop(&bed.factory, DIRECTOR, None)).unwrap();
     assert!(
         said.starts_with("Only a host of the call ends the presentation"),
@@ -376,7 +397,7 @@ fn stop_ends_for_a_host_and_lets_go_for_a_director() {
     // a member who holds nothing and controls nothing stops nothing
     assert!(as_user(MEMBER, || stop(&bed.factory, MEMBER, None)).is_err());
     // the host stops it while another's hold runs, with no hold of their own
-    as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None)).unwrap();
+    as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None, true)).unwrap();
     let ended = as_user(HOST, || stop(&bed.factory, HOST, None)).unwrap();
     assert_eq!(ended, "The presentation ended (session P1).");
     assert_eq!(session_status(&bed), "AgpnEnded");
@@ -403,4 +424,215 @@ fn the_cards_sender_is_the_profiles_chat_user_of_the_rooms_live_presenter() {
             .unwrap();
     }
     assert_eq!(card_sender(&bed.facade, "R1"), None, "an ended presenter posts nothing");
+}
+
+fn set_session(bed: &Bed, id: &str, field: &str, value: Value) {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    bed.facade
+        .find(SESSION)
+        .unwrap()
+        .eq("presenterSessionId", s(id))
+        .update_all([(field.to_string(), value)])
+        .unwrap();
+}
+
+#[test]
+fn a_browser_command_goes_only_to_a_running_hold_of_its_user() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let read = moqui_llm::browser::BrowserCommand::Read { max_chars: None };
+    let held = as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None, true)).unwrap();
+    let commanded = |key: &str, user: &str| crate::presenter::commanded(&bed.factory, &bed.facade, key, user, &read);
+    assert_eq!(commanded(&held.key, DIRECTOR).map(|(id, _)| id), Ok("P1".to_string()));
+    assert!(commanded(&held.key, HOST).is_err(), "another user's key sends nothing");
+    // let go (the director's stop): the key sends nothing more, whatever the next request does with the browser
+    as_user(DIRECTOR, || stop(&bed.factory, DIRECTOR, None)).unwrap();
+    assert_eq!(
+        commanded(&held.key, DIRECTOR).map(|(id, _)| id),
+        Err(moqui_llm::browser::BrowserError::NoSession)
+    );
+}
+
+#[test]
+fn a_hosts_cancel_keeps_the_client_from_taking_the_hold_again_for_a_while() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let held = as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None, true)).unwrap();
+    let request_id = held.key.trim_start_matches(KEY_PREFIX).to_string();
+    as_user(HOST, || {
+        let out = moqui_core::service::call::sync_with_owned(
+            "org.moqui.agent.PresenterServices.cancel#PresenterRequest",
+            std::collections::BTreeMap::from([("presenterRequestId".to_string(), s(&request_id))]),
+            &moqui_core::service::call::CallOptions {
+                disable_authz: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!out.contains_key("reasonCode"), "{out:?}");
+    });
+    assert_eq!(
+        requests(&bed),
+        [(DIRECTOR.to_string(), "AgpqCancelled".to_string(), held.key.clone())]
+    );
+    let refused = as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None, true)).unwrap_err();
+    assert!(
+        refused.starts_with("A host of the call cancelled your direction"),
+        "{refused}"
+    );
+    // the host is not kept out by the director's cancel
+    let host = as_user(HOST, || control(&bed.factory, HOST, None, true)).unwrap();
+    as_user(HOST, || stop(&bed.factory, HOST, Some("P1"))).unwrap();
+    assert!(!host.key.is_empty());
+    // after mcp-hold-minutes the director may take one again (a cancelled session reopened for the test)
+    set_session(&bed, "P1", "statusId", s("AgpnLive"));
+    set_session(&bed, "P1", "endDate", Value::Null);
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        bed.facade
+            .find(REQUEST)
+            .unwrap()
+            .eq("agentRunId", s(&held.key))
+            .update_all([("endDate".to_string(), stamp(6))])
+            .unwrap();
+    }
+    assert!(as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None, true)).is_ok());
+}
+
+#[test]
+fn a_start_waits_while_starting_and_fails_when_it_ended() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    row(
+        &bed.facade,
+        SESSION,
+        &[
+            ("presenterSessionId", s("P2")),
+            ("callSessionId", s("C2")),
+            ("agentId", s("PC_PROFILE")),
+            ("statusId", s("AgpnStarting")),
+            ("startDate", stamp(0)),
+        ],
+    );
+    let hold = take_hold(&bed.facade, "P2", HOST, true).unwrap().unwrap();
+    let wait = std::time::Duration::from_millis(300);
+    let started = wait_live(&bed.factory, &bed.facade, &hold, "P2", wait).unwrap();
+    assert_eq!(started.status, "AgpnStarting", "still starting after the wait");
+    set_session(&bed, "P2", "statusId", s("AgpnPaused"));
+    let paused = wait_live(&bed.factory, &bed.facade, &hold, "P2", wait).unwrap();
+    assert_eq!(
+        paused.status, "AgpnPaused",
+        "a start the call tab moved on is still a start"
+    );
+    set_session(&bed, "P2", "statusId", s("AgpnEnded"));
+    set_session(&bed, "P2", "endReason", s("callFailed"));
+    let ended = wait_live(&bed.factory, &bed.facade, &hold, "P2", wait).unwrap_err();
+    assert_eq!(ended, "The presenter ended as it started (callFailed)");
+    let status = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        bed.facade
+            .find(REQUEST)
+            .unwrap()
+            .eq("agentRunId", s(&text(&hold, "agentRunId")))
+            .one()
+            .unwrap()
+            .map(|row| text(&row, "statusId"))
+    };
+    assert_eq!(status.as_deref(), Some("AgpqDone"), "its hold is let go");
+    // an ended session takes no start's hold
+    assert!(take_hold(&bed.facade, "P2", HOST, true).unwrap().is_err());
+}
+
+#[test]
+fn a_users_duplicate_holds_are_settled_to_the_newest() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    for (id, minutes_ago) in [("H1", 2), ("H2", 1)] {
+        row(
+            &bed.facade,
+            REQUEST,
+            &[
+                ("presenterRequestId", s(id)),
+                ("presenterSessionId", s("P1")),
+                ("requestedByUserId", s(DIRECTOR)),
+                ("statusId", s("AgpqRunning")),
+                ("agentRunId", s(&format!("{KEY_PREFIX}{id}"))),
+                ("requestDate", stamp(minutes_ago)),
+                ("lastCallDate", stamp(minutes_ago)),
+            ],
+        );
+    }
+    let held = as_user(DIRECTOR, || control(&bed.factory, DIRECTOR, None, true)).unwrap();
+    assert_eq!(held.key, format!("{KEY_PREFIX}H2"));
+    let mut found = requests(&bed);
+    found.sort_by(|left, right| left.2.cmp(&right.2));
+    assert_eq!(
+        found,
+        [
+            (DIRECTOR.to_string(), "AgpqDone".to_string(), format!("{KEY_PREFIX}H1")),
+            (
+                DIRECTOR.to_string(),
+                "AgpqRunning".to_string(),
+                format!("{KEY_PREFIX}H2")
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_session_another_node_works_is_not_local_and_no_new_hold_is_taken_unasked() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    assert_eq!(
+        as_user(HOST, || control(&bed.factory, HOST, None, false)).unwrap_err(),
+        "You hold no presenter now"
+    );
+    assert!(requests(&bed).is_empty());
+    set_session(&bed, "P1", "ownerInstanceId", s("another-node"));
+    let held = as_user(HOST, || control(&bed.factory, HOST, None, true)).unwrap();
+    assert!(!held.local, "{held:?}");
+}
+
+#[test]
+fn an_admins_stop_reaches_only_a_session_it_names() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    assert_eq!(
+        as_user(ADMIN, || stop(&bed.factory, ADMIN, None)).unwrap_err(),
+        "You direct no presenter to stop"
+    );
+    assert_eq!(session_status(&bed), "AgpnLive");
+    assert_eq!(
+        as_user(ADMIN, || stop(&bed.factory, ADMIN, Some("P1"))).unwrap(),
+        "The presentation ended (session P1)."
+    );
+}
+
+#[test]
+fn the_queue_starts_nothing_beside_a_hold() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let held = as_user(HOST, || control(&bed.factory, HOST, None, true)).unwrap();
+    row(
+        &bed.facade,
+        REQUEST,
+        &[
+            ("presenterRequestId", s("Q1")),
+            ("presenterSessionId", s("P1")),
+            ("requestedByUserId", s(DIRECTOR)),
+            ("statusId", s("AgpqQueued")),
+            ("requestDate", stamp(0)),
+        ],
+    );
+    assert!(crate::presenter::services::claim_next(&bed.facade, "P1")
+        .unwrap()
+        .is_none());
+    set_request(&bed, &held.key, "statusId", s("AgpqDone"));
+    let (_, claimed) = crate::presenter::services::claim_next(&bed.facade, "P1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (text(&claimed, "presenterRequestId"), text(&claimed, "statusId")),
+        ("Q1".to_string(), "AgpqRunning".to_string())
+    );
 }

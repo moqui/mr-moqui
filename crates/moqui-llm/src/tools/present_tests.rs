@@ -78,6 +78,19 @@ fn a_press_runs_on_the_content_tabs_screen_and_the_tab_follows_the_screen() {
     assert_eq!(page_path("https://example.com/qapps/system", ORIGIN), None);
     assert_eq!(page_path("https://localhost:9443/qapps", ORIGIN), None);
     assert_eq!(page_path("https://localhost:8443.example.com/qapps", ORIGIN), None);
+    // a default port is no port
+    assert_eq!(
+        page_path("https://erp.example.com/qapps", "https://ERP.example.com:443").as_deref(),
+        Some("/qapps")
+    );
+    assert_eq!(
+        page_path("http://erp.example.com:80/qapps", "http://erp.example.com").as_deref(),
+        Some("/qapps")
+    );
+    assert_eq!(
+        page_path("https://erp.example.com:80/qapps", "https://erp.example.com"),
+        None
+    );
     let mut parameters = Map::new();
     parameters.insert("userId".into(), json!("U 1"));
     assert_eq!(

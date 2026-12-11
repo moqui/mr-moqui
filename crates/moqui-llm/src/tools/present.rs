@@ -35,6 +35,7 @@ use serde_json::{json, Value as Json};
 use super::schema::{object, Property};
 use super::screen::ScreenTool;
 use super::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
+use crate::approval::{self, Resumed};
 use crate::browser::{self, BrowserCommand, BrowserError};
 use crate::presenter::{self, Control, ControlStart};
 use crate::prompt::untrusted;
@@ -156,7 +157,7 @@ impl AgentTool for PresentTool {
                 Err(why) => ToolOutcome::Failed(why),
             };
         }
-        let control = match held(&factory, &user, &args) {
+        let control = match held(&factory, &user, &args, true) {
             Ok(control) => control,
             Err(why) => return ToolOutcome::Failed(why),
         };
@@ -181,23 +182,49 @@ impl AgentTool for PresentTool {
     }
 
     /// The decision on a press's write came: the screen tool runs it (or says why not), then the content tab follows.
+    ///
+    /// An approved write runs only while the caller still holds the presenter and it is live: a pause, a revoked
+    /// director, a host's cancel or a lapsed hold since the press leaves it unrun. No new hold is taken here.
     fn resume(&self, ctx: &mut TurnContext<'_>, args: Json, input: &ToolInput) -> ToolOutcome {
-        let outcome = ScreenTool::default().resume(ctx, args.clone(), input);
         let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
-            return outcome;
+            return ToolOutcome::Failed("the present tool runs only in a request's context".to_string());
         };
-        match held(&factory, &ctx.user.user_id, &args) {
-            Ok(control) => follow(&control, &ctx.user.user_id, outcome),
+        let user = ctx.user.user_id.clone();
+        let control = held(&factory, &user, &args, false);
+        let approved = matches!(
+            approval::for_call(ctx),
+            Ok(Some(view)) if matches!(approval::resumed(&view), Ok(Resumed::Approved))
+        );
+        if approved {
+            match &control {
+                Ok(control) if control.status == "AgpnLive" => {}
+                Ok(control) => {
+                    return ToolOutcome::Failed(format!(
+                        "The presenter is not live now ({}), so the approved write was not run.",
+                        control.status
+                    ))
+                }
+                Err(why) => {
+                    return ToolOutcome::Failed(format!(
+                        "{why}: you no longer direct the presenter, so the approved write was not run."
+                    ))
+                }
+            }
+        }
+        let outcome = ScreenTool::default().resume(ctx, args, input);
+        match control {
+            Ok(control) => follow(&control, &user, outcome),
             Err(_) => outcome,
         }
     }
 }
 
-/// The caller's hold on the session (`session`, else their only one), checked again. Its bookkeeping (a new hold, the
-/// session kept from its idle stop) is the presenter's own rows, written past the read fence.
-fn held(factory: &Arc<ExecutionContextFactory>, user: &str, args: &Json) -> Result<Control, String> {
+/// The caller's hold on the session (`session`, else their only one), checked again; with `take`, a new hold when they
+/// hold none. Its bookkeeping (a new hold, the session kept from its idle stop) is the presenter's own rows, written
+/// past the read fence.
+fn held(factory: &Arc<ExecutionContextFactory>, user: &str, args: &Json, take: bool) -> Result<Control, String> {
     let _lifted = fence::lift();
-    presenter::control(factory, user, text(args, "session"))
+    presenter::control(factory, user, text(args, "session"), take)
 }
 
 /// `start`: the presenter as the caller, a host of the call.
@@ -334,18 +361,31 @@ fn page_path(url: &str, origin: &str) -> Option<String> {
     let path = if url.starts_with('/') {
         url.to_string()
     } else {
-        let origin = origin.trim().trim_end_matches('/');
         let (scheme_host, path) = url.split_once("://").map(|(scheme, rest)| {
             let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
             (format!("{scheme}://{host}"), path)
         })?;
-        if origin.is_empty() || !scheme_host.eq_ignore_ascii_case(origin) {
+        let origin = normal_origin(origin);
+        if origin.is_empty() || normal_origin(&scheme_host) != origin {
             return None;
         }
         format!("/{path}")
     };
     let path = path.split_once('#').map_or(path.as_str(), |(path, _)| path);
     Some(path.to_string())
+}
+
+/// An origin as compared: lowercase, no trailing slash, and no port that is its scheme's default.
+fn normal_origin(origin: &str) -> String {
+    let origin = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+    for (scheme, port) in [("https://", ":443"), ("http://", ":80")] {
+        if origin.starts_with(scheme) {
+            if let Some(bare) = origin.strip_suffix(port) {
+                return bare.to_string();
+            }
+        }
+    }
+    origin
 }
 
 /// The screen's path with its parameters (a result's `parameters`) as a query.

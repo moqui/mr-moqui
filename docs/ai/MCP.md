@@ -132,7 +132,9 @@ share. Its `action` is `start` (`callSessionId`, `profileId`; only a host of the
 `find`, `do`, `size` or `stop`; `session` names the presenter when the caller directs more than one. A `do` on a `ref`
 acts in that browser, whose account only reads; a `do` with `press` (and `set`) presses a button of its screen as the
 caller, through the screen tool (refused when the policy does not offer `screen`), so a write waits for its approval
-as `screen`'s do; its card is also posted in the call's room, where only the caller decides it. Only a press is a run;
+as `screen`'s do; its card is also posted in the call's room, where only the caller decides it. The approved write runs
+only while the caller still holds a live presenter: a press whose approval waits longer than
+`calls/presenter@mcp-hold-minutes` (5) loses its hold, and its retry runs nothing. Only a press is a run;
 the other actions read with none. The browser is worked from the session's node only: in a cluster, route an MCP
 client's requests to one node (sticky sessions); on another node `present` answers so. Tested in
 `crates/moqui-llm/tests/mcp_present.rs` (the host's presenter faked) and

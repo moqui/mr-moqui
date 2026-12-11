@@ -35,7 +35,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_llm::presenter::{Control, ControlStart};
 
-use super::services::{one, text};
+use super::services::{self, one, text};
 use super::{REQUEST, SESSION};
 
 /// How a request an MCP client holds a session by is keyed (its `agentRunId`): never a run's id.
@@ -122,19 +122,50 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, request: &ControlSta
             errors.join("; ")
         });
     }
-    let request = take_hold(&facade, &session_id, &user, true).map_err(|err| failed(&err))??;
-    let deadline = Instant::now() + LIVE_WAIT;
+    let request = match take_hold(&facade, &session_id, &user, true) {
+        Ok(Ok(request)) => request,
+        Ok(Err(why)) => return Err(why),
+        Err(err) => {
+            // a presenter no client holds is ended, not left in the call for no one
+            tracing::error!("Assist presenter {session_id}: the MCP client's hold was not taken: {err}");
+            match services::end_row(&facade, &session_id, "startFailed") {
+                Ok(true) => {
+                    if let Ok(Some(session)) = one(&facade, SESSION, "presenterSessionId", &session_id) {
+                        services::end_on_worker(&session);
+                    }
+                }
+                Ok(false) => {}
+                Err(err) => tracing::error!("Assist presenter {session_id}: it was not ended: {err}"),
+            }
+            return Err("The presenter started but could not be held, so it was ended".to_string());
+        }
+    };
+    wait_live(factory, &facade, &request, &session_id, LIVE_WAIT)
+}
+
+/// The control of a started session once it is no longer starting, or after `wait` (still starting); a session that
+/// ended meanwhile is a failure, and its hold is let go.
+pub(crate) fn wait_live(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    request: &EntityValue,
+    session_id: &str,
+    wait: Duration,
+) -> Result<Control, String> {
+    let deadline = Instant::now() + wait;
     loop {
-        let session = one(&facade, SESSION, "presenterSessionId", &session_id).map_err(|err| failed(&err))?;
+        let session = one(facade, SESSION, "presenterSessionId", session_id).map_err(|err| failed(&err))?;
         let status = session.as_ref().map(|row| text(row, "statusId")).unwrap_or_default();
         match session {
             Some(session) if status != "AgpnEnded" && (status != "AgpnStarting" || Instant::now() >= deadline) => {
-                return control_of(factory, &facade, &request, &session).map_err(|err| failed(&err));
+                return control_of(factory, facade, request, &session).map_err(|err| failed(&err));
             }
             Some(_) if status == "AgpnStarting" => std::thread::sleep(Duration::from_millis(250)),
             ended => {
                 let reason = ended.map(|row| text(&row, "endReason")).unwrap_or_default();
-                let _ = let_go(factory, &facade, &request);
+                if let Err(err) = let_go(factory, facade, request, None) {
+                    tracing::error!("Assist presenter {session_id}: the hold of an ended start was not let go: {err}");
+                }
                 return Err(format!("The presenter ended as it started ({reason})"));
             }
         }
@@ -169,7 +200,8 @@ fn only_profile(facade: &EntityFacade, user: &str) -> Result<String, String> {
 }
 
 /// A new hold of `user` on the session, taken with its row locked in a transaction of its own: refused when a request
-/// runs or waits in its queue, or (unless `starting`) when it is not live.
+/// runs or waits in its queue, when (unless `starting`, which takes any session not ended) it is not live, and for
+/// `calls/presenter@mcp-hold-minutes` after a host cancelled this user's hold on it.
 pub(crate) fn take_hold(
     facade: &EntityFacade,
     session_id: &str,
@@ -191,7 +223,7 @@ pub(crate) fn take_hold(
             };
             let status = text(&session, "statusId");
             let open = if starting {
-                status == "AgpnStarting"
+                status != "AgpnEnded"
             } else {
                 status == "AgpnLive"
             };
@@ -212,6 +244,22 @@ pub(crate) fn take_hold(
             if busy > 0 {
                 return Ok(Err(
                     "The presenter is working on the call's requests; ask again when its queue is empty".to_string(),
+                ));
+            }
+            let cancelled = facade
+                .find(REQUEST)?
+                .eq("presenterSessionId", Value::string(session_id))
+                .eq("requestedByUserId", Value::string(user))
+                .eq("statusId", Value::string("AgpqCancelled"))
+                .condition(Condition::like("agentRunId", Value::string(format!("{KEY_PREFIX}%"))))
+                .condition(Condition::is_not_null("decidedByUserId"))
+                .condition(Condition::greater("endDate", hold_cutoff()))
+                .use_cache(false)
+                .count()?;
+            if cancelled > 0 {
+                return Ok(Err(
+                    "A host of the call cancelled your direction of this presenter; ask the host, or try again later"
+                        .to_string(),
                 ));
             }
             let request_id = super::direct::add_request(facade, session_id, user, REQUEST_TEXT, None, "AgpqRunning")?;
@@ -252,22 +300,39 @@ fn control_of(
     })
 }
 
-/// Let go of a hold: its request done, and the session's queue goes on.
+/// Let go of a hold, only while it still runs (and, for a lapse, `before` a cutoff, only while its last call is still
+/// before it): its request done, and the session's queue goes on. Answers whether it was let go here.
 fn let_go(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
     request: &EntityValue,
-) -> Result<(), LibError> {
-    {
+    before: Option<Value>,
+) -> Result<bool, LibError> {
+    let moved = {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-        let mut row = request.clone();
-        row.set("statusId", Value::string("AgpqDone"));
-        row.set("endDate", now());
-        row.set("outcome", Value::string("let go"));
-        row.update(facade)?;
+        let mut find = facade
+            .find(REQUEST)?
+            .eq("presenterRequestId", Value::string(text(request, "presenterRequestId")))
+            .eq("statusId", Value::string("AgpqRunning"));
+        if let Some(before) = before {
+            find = find.condition(Condition::less("lastCallDate", before));
+        }
+        find.update_all([
+            ("statusId".to_string(), Value::string("AgpqDone")),
+            ("endDate".to_string(), now()),
+            ("outcome".to_string(), Value::string("let go")),
+        ])?
+    };
+    if moved > 0 {
+        services::start_next(factory, facade, &text(request, "presenterSessionId"));
     }
-    super::services::start_next(factory, facade, &text(request, "presenterSessionId"));
-    Ok(())
+    Ok(moved > 0)
+}
+
+/// `calls/presenter@mcp-hold-minutes` before now: a hold whose last call is before it has lapsed.
+fn hold_cutoff() -> Value {
+    let minutes = i64::try_from(super::setting_number("mcp-hold-minutes", 5)).unwrap_or(i64::MAX);
+    moqui_core::user::stamp_value(moqui_core::user::now_millis() - minutes.saturating_mul(60_000))
 }
 
 /// Whether the hold's last call is older than `calls/presenter@mcp-hold-minutes`.
@@ -281,12 +346,13 @@ fn lapsed(request: &EntityValue) -> bool {
     last.is_some_and(|at| moqui_core::user::now_millis() - at >= minutes.saturating_mul(60_000))
 }
 
-/// The presenter `user` directs over MCP: their hold on the session `named` (else their only one), or a new hold on a
-/// live session they direct whose queue is empty. They must still direct it.
+/// The presenter `user` directs over MCP: their hold on the session `named` (else their only one), or (with `take`) a
+/// new hold on a live session they direct whose queue is empty. They must still direct it.
 pub(crate) fn control(
     factory: &Arc<ExecutionContextFactory>,
     user: &str,
     named: Option<&str>,
+    take: bool,
 ) -> Result<Control, String> {
     let facade = factory.entity().ok_or("the presenter could not be read")?;
     if user.is_empty() || user != me() {
@@ -307,11 +373,12 @@ pub(crate) fn control(
                 };
                 // one who no longer directs it (a host no more, a director revoked or out of the call) lets go
                 if !super::direct::may_direct(&facade, &session, user)? {
-                    let_go(factory, &facade, one_held)?;
+                    let_go(factory, &facade, one_held, None)?;
                     return Ok(Err(NOT_FOUND.to_string()));
                 }
                 (one_held.clone(), session)
             }
+            [] if !take => return Ok(Err("You hold no presenter now".to_string())),
             [] => match free_session(&facade, user, named)? {
                 Ok(session) => match take_hold(&facade, &text(&session, "presenterSessionId"), user, false)? {
                     Ok(request) => (request, session),
@@ -371,9 +438,9 @@ fn held_requests(
         let duplicate = kept
             .iter()
             .any(|held| text(held, "presenterSessionId") == text(&row, "presenterSessionId"));
-        if duplicate || lapsed(&row) {
-            let_go(factory, facade, &row)?;
-        } else {
+        if duplicate {
+            let_go(factory, facade, &row, None)?;
+        } else if !(lapsed(&row) && let_go(factory, facade, &row, Some(hold_cutoff()))?) {
             kept.push(row);
         }
     }
@@ -422,14 +489,30 @@ fn the_one(sessions: Vec<EntityValue>, named: Option<&str>, none: &str) -> Resul
     }
 }
 
+/// The calls `user` is admitted to: only their sessions can be directed (a host or a director in the call).
+fn calls_of(facade: &EntityFacade, user: &str) -> Result<std::collections::HashSet<String>, LibError> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    Ok(facade
+        .find("moqui.call.CallParticipant")?
+        .eq("userId", Value::string(user))
+        .eq("admissionStatusId", Value::string("CasAdmitted"))
+        .use_cache(false)
+        .list()?
+        .values()
+        .iter()
+        .map(|row| text(row, "callSessionId"))
+        .collect())
+}
+
 /// The session `user` may take a new hold on: the one `named`, else their only one, not ended, that they direct.
 fn free_session(
     facade: &EntityFacade,
     user: &str,
     named: Option<&str>,
 ) -> Result<Result<EntityValue, String>, LibError> {
+    let calls = calls_of(facade, user)?;
     let directed = sessions_where(facade, named, |session| {
-        super::direct::may_direct(facade, session, user)
+        Ok(calls.contains(&text(session, "callSessionId")) && super::direct::may_direct(facade, session, user)?)
     })?;
     Ok(the_one(
         directed,
@@ -447,11 +530,22 @@ pub(crate) fn stop(factory: &Arc<ExecutionContextFactory>, user: &str, named: Op
     }
     let ended_by = (|| -> Result<Result<Option<String>, String>, LibError> {
         let held = held_requests(factory, &facade, user, named)?;
+        let holds = |session: &EntityValue| {
+            held.iter()
+                .any(|request| text(request, "presenterSessionId") == text(session, "presenterSessionId"))
+        };
+        // with no session named, only the caller's own: one they hold or host (an AgentAdmin reaches any session only
+        // by naming it)
+        let calls = calls_of(&facade, user)?;
         let candidates = sessions_where(&facade, named, |session| {
-            Ok(super::services::controls(&facade, session, user)?
-                || held
-                    .iter()
-                    .any(|request| text(request, "presenterSessionId") == text(session, "presenterSessionId")))
+            Ok(holds(session)
+                || match named {
+                    Some(_) => services::controls(&facade, session, user)?,
+                    None => {
+                        calls.contains(&text(session, "callSessionId"))
+                            && super::direct::is_host(&facade, session, user)?
+                    }
+                })
         })?;
         let session = match the_one(candidates, named, "You direct no presenter to stop") {
             Ok(session) => session,
@@ -463,7 +557,7 @@ pub(crate) fn stop(factory: &Arc<ExecutionContextFactory>, user: &str, named: Op
                 .iter()
                 .filter(|request| text(request, "presenterSessionId") == session_id)
             {
-                let_go(factory, &facade, request)?;
+                let_go(factory, &facade, request, None)?;
             }
             return Ok(Ok(None));
         }
@@ -521,7 +615,7 @@ pub(crate) fn let_go_lapsed(
             .to_vec()
     };
     for row in rows.iter().filter(|row| lapsed(row)) {
-        let_go(factory, facade, row)?;
+        let_go(factory, facade, row, Some(hold_cutoff()))?;
     }
     Ok(())
 }

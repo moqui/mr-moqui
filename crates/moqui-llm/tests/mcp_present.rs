@@ -56,6 +56,8 @@ struct Stage {
     /// The session's status and whether its browser is on this node.
     status: String,
     elsewhere: bool,
+    /// An approved write was run.
+    executed: bool,
 }
 
 static STAGE: Mutex<Stage> = Mutex::new(Stage {
@@ -65,6 +67,7 @@ static STAGE: Mutex<Stage> = Mutex::new(Stage {
     commands: Vec::new(),
     status: String::new(),
     elsewhere: false,
+    executed: false,
 });
 
 fn stage() -> std::sync::MutexGuard<'static, Stage> {
@@ -120,6 +123,7 @@ impl PresenterHooks for FakePresenter {
         _factory: &Arc<ExecutionContextFactory>,
         user_id: &str,
         _session: Option<&str>,
+        _take: bool,
     ) -> Result<Control, String> {
         if user_id != HOST || !stage().started {
             return Err("You direct no presenter: start one in a call you host with action start".to_string());
@@ -206,6 +210,7 @@ impl ScreenSessions for FakeScreens {
         _write: &PendingWrite,
         _grant: &ApprovalGrant,
     ) -> Result<ScreenAnswer, ScreenError> {
+        stage().executed = true;
         Err(ScreenError::Failed("not in this test".to_string()))
     }
 
@@ -512,9 +517,72 @@ fn a_press_that_writes_waits_for_its_approval_and_needs_url_elicitation() {
             .all(|command| !matches!(command, BrowserCommand::Open { .. })),
         "the browser did not move"
     );
-    // a paused presenter stops acting at once: a press is refused before any screen runs
+    // a host pauses the presenter, then the press is approved: the retry runs no write
     stage().status = "AgpnPaused".to_string();
+    let facade = bed.factory.entity().unwrap();
+    let approval_id = asked["result"]["_meta"]["org.moqui/approval"]["approvalId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let run_id = moqui_llm::approval::load(&facade, &approval_id)
+        .unwrap()
+        .unwrap()
+        .run_id;
+    let approve = moqui_llm::testkit::agents::ScriptedApproval {
+        kind: "approve".to_string(),
+        ..Default::default()
+    };
+    let applied = moqui_llm::testkit::agents::answer_approval(&bed.factory, &run_id, HOST, &approve);
+    assert!(
+        matches!(applied, moqui_llm::testkit::agents::ApprovalApplied::Applied),
+        "the approval is decided"
+    );
+    let (_, retried) = rpc(
+        &bed,
+        &host,
+        "tools/call",
+        json!({"name": "present", "arguments": {"action": "do", "press": "Save", "set": {"Name": "New"}},
+            "requestState": asked["result"]["requestState"], "inputResponses": {"approval": {"action": "accept"}},
+            "_meta": meta(url_caps())}),
+    );
+    assert_eq!(retried["result"]["isError"], true, "{retried}");
+    assert!(text(&retried).contains("not live now (AgpnPaused)"), "{retried}");
+    assert!(!stage().executed, "the approved write did not run");
+    // and a paused presenter stops acting at once: a press is refused before any screen runs
     let (_, paused) = present(&bed, &host, json!({"action": "do", "press": "Save"}), url_caps());
     assert_eq!(paused["result"]["isError"], true, "{paused}");
     assert!(text(&paused).contains("not live (AgpnPaused)"), "{paused}");
+}
+
+#[test]
+fn a_press_is_refused_when_the_policy_does_not_offer_screen() {
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bed = bed("policy");
+    let _entered = bed.ctx.enter();
+    let host = ready(&bed, HOST);
+    stage().available = true;
+    row(
+        &bed.factory.entity().unwrap(),
+        "moqui.agent.AgentToolPolicy",
+        &[
+            ("agentId", "mcp"),
+            ("sequenceNum", "1"),
+            ("toolPattern", "screen"),
+            ("approvalModeEnumId", "AgamNever"),
+        ],
+    );
+    let names = listed(&bed, &host);
+    assert!(
+        names.contains(&"present".to_string()) && !names.contains(&"screen".to_string()),
+        "{names:?}"
+    );
+    present(
+        &bed,
+        &host,
+        json!({"action": "start", "callSessionId": "C1"}),
+        json!({}),
+    );
+    let (_, refused) = present(&bed, &host, json!({"action": "do", "press": "Save"}), url_caps());
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert!(text(&refused).contains("is not offered"), "{refused}");
 }

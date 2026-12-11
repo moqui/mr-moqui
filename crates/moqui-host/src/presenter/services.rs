@@ -898,21 +898,13 @@ pub(crate) fn start_next(factory: &Arc<ExecutionContextFactory>, facade: &Entity
 }
 
 /// Start the first queued request of a live session when none runs, on this node, its owner (failure tolerant: a
-/// request that cannot start fails and the next is tried).
+/// request that cannot start fails and the next is tried). The request is claimed Running with the session's row
+/// locked, as an MCP client's hold is taken ([`super::control::take_hold`]), so the two never both run; its run starts
+/// after that commits.
 pub(crate) fn start_next_here(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, session_id: &str) {
     loop {
         let started = (|| -> Result<bool, LibError> {
-            let Some(session) = one(facade, SESSION, "presenterSessionId", session_id)? else {
-                return Ok(false);
-            };
-            if text(&session, "statusId") != "AgpnLive" {
-                return Ok(false);
-            }
-            let open = open_requests(facade, session_id)?;
-            if open.iter().any(|request| text(request, "statusId") == "AgpqRunning") {
-                return Ok(false);
-            }
-            let Some(next) = open.into_iter().next() else {
+            let Some((session, next)) = claim_next(facade, session_id)? else {
                 return Ok(false);
             };
             let call = one(
@@ -937,14 +929,9 @@ pub(crate) fn start_next_here(factory: &Arc<ExecutionContextFactory>, facade: &E
             let mut row = next.clone();
             match moqui_llm::presenter::start(factory, &run) {
                 Ok(started) => {
-                    row.set("statusId", Value::string("AgpqRunning"));
                     row.set("agentRunId", Value::string(&started.run_id));
-                    row.set("startDate", now());
                     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
                     row.update(facade)?;
-                    let mut session = session.clone();
-                    session.set("lastRequestDate", now());
-                    session.update(facade)?;
                     Ok(false)
                 }
                 Err(err) => {
@@ -953,6 +940,7 @@ pub(crate) fn start_next_here(factory: &Arc<ExecutionContextFactory>, facade: &E
                         run.request_id
                     );
                     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+                    // claimed Running with no run: settled as failed, which cancels nothing
                     settle_request(facade, &next, "AgpqFailed", Some(&format!("did not start: {err}")))?;
                     Ok(true)
                 }
@@ -967,6 +955,44 @@ pub(crate) fn start_next_here(factory: &Arc<ExecutionContextFactory>, facade: &E
             }
         }
     }
+}
+
+/// The session and its first queued request, claimed Running in a transaction of its own with the session's row
+/// locked, when the session is live and no request runs.
+pub(crate) fn claim_next(
+    facade: &EntityFacade,
+    session_id: &str,
+) -> Result<Option<(EntityValue, EntityValue)>, LibError> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    facade
+        .transactions_for(SESSION)?
+        .run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
+            let Some(mut session) = facade
+                .find(SESSION)?
+                .eq("presenterSessionId", Value::string(session_id))
+                .for_update(true)
+                .use_cache(false)
+                .one()?
+            else {
+                return Ok(None);
+            };
+            if text(&session, "statusId") != "AgpnLive" {
+                return Ok(None);
+            }
+            let open = open_requests(facade, session_id)?;
+            if open.iter().any(|request| text(request, "statusId") == "AgpqRunning") {
+                return Ok(None);
+            }
+            let Some(mut next) = open.into_iter().next() else {
+                return Ok(None);
+            };
+            next.set("statusId", Value::string("AgpqRunning"));
+            next.set("startDate", now());
+            next.update(facade)?;
+            session.set("lastRequestDate", now());
+            session.update(facade)?;
+            Ok(Some((session, next)))
+        })
 }
 
 fn earlier_outcomes(facade: &EntityFacade, session_id: &str) -> Result<Vec<String>, LibError> {
@@ -1326,8 +1352,9 @@ impl moqui_llm::presenter::PresenterHooks for Hooks {
         factory: &Arc<ExecutionContextFactory>,
         user_id: &str,
         session: Option<&str>,
+        take: bool,
     ) -> Result<moqui_llm::presenter::Control, String> {
-        super::control::control(factory, user_id, session)
+        super::control::control(factory, user_id, session, take)
     }
 
     fn control_stop(

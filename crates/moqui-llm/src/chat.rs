@@ -1277,9 +1277,9 @@ fn post_answer(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Json)
 // ---- decisions from the room ----
 
 /// The approval `approval_id` when `user_id` may decide it from its chat room (answered question 12): the approval's
-/// run is a chat run (an MCP run's card in a room is its requester's alone), the user may post in its room, and the user is no agent (no agent member of the room, nor the
-/// chat or run-as user of any agent) and not external (`EXTERNAL_USER`). `None` otherwise, so the caller answers as for
-/// none.
+/// run is a chat run (an MCP run's card in a room is its requester's alone), the user may post in its room, and the
+/// user is no agent (no agent member of the room, nor the chat or run-as user of any agent) and not external
+/// (`EXTERNAL_USER`). `None` otherwise, so the caller answers as for none.
 ///
 /// # Errors
 ///

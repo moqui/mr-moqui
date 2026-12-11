@@ -189,37 +189,7 @@ impl BrowserSessions for Provider {
         let presenter = presenter().ok_or(BrowserError::NoSession)?;
         let factory = presenter.factory().ok_or(BrowserError::NoSession)?;
         let facade = factory.entity().ok_or(BrowserError::NoSession)?;
-        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-        let read = |name: &str, field: &str, value: &str| {
-            facade
-                .find(name)
-                .and_then(|find| find.eq(field, Value::string(value)).use_cache(false).one())
-                .map_err(|err| BrowserError::Failed(err.to_string()))
-        };
-        let request = read(REQUEST, "agentRunId", run_id)?.ok_or(BrowserError::NoSession)?;
-        if services::text(&request, "requestedByUserId") != user_id {
-            return Err(BrowserError::NoSession);
-        }
-        let session_id = services::text(&request, "presenterSessionId");
-        let session = read(SESSION, "presenterSessionId", &session_id)?.ok_or(BrowserError::NoSession)?;
-        match services::text(&session, "statusId").as_str() {
-            "AgpnLive" => {}
-            "AgpnPaused" => return Err(BrowserError::Paused),
-            _ => return Err(BrowserError::NoSession),
-        }
-        if let BrowserCommand::Size { .. } = command {
-            if services::text(&session, "agentMayResize") != "Y" {
-                return Err(BrowserError::Refused(
-                    "the hosts have not let the presenter change its size".into(),
-                ));
-            }
-        }
-        if !route::is_owner(&factory, &session) {
-            // a safety net: the session's runs start and resume at the node of its browser (route)
-            return Err(BrowserError::Failed(
-                "the presenter's browser is on another node".into(),
-            ));
-        }
+        let (session_id, session) = commanded(&factory, &facade, run_id, user_id, command)?;
         let worker = services::text(&session, "workerId");
         let message = json!({ "type": "command", "session": session_id, "command": command.to_json() });
         let reply = presenter
@@ -235,6 +205,51 @@ impl BrowserSessions for Provider {
         }
         Ok(answer)
     }
+}
+
+/// The session a command of the run `run_id` (or an MCP client's hold, by its key) goes to, when it may: the request
+/// is `user_id`'s and still running (a request done, cancelled or let go sends nothing, so it never drives the browser
+/// beside the next one), its session is live, a size is the hosts' leave, and this node works its browser.
+pub(crate) fn commanded(
+    factory: &ExecutionContextFactory,
+    facade: &moqui_core::entity::EntityFacade,
+    run_id: &str,
+    user_id: &str,
+    command: &BrowserCommand,
+) -> Result<(String, moqui_core::entity::EntityValue), BrowserError> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let read = |name: &str, field: &str, value: &str| {
+        facade
+            .find(name)
+            .and_then(|find| find.eq(field, Value::string(value)).use_cache(false).one())
+            .map_err(|err| BrowserError::Failed(err.to_string()))
+    };
+    let request = read(REQUEST, "agentRunId", run_id)?.ok_or(BrowserError::NoSession)?;
+    if services::text(&request, "requestedByUserId") != user_id || services::text(&request, "statusId") != "AgpqRunning"
+    {
+        return Err(BrowserError::NoSession);
+    }
+    let session_id = services::text(&request, "presenterSessionId");
+    let session = read(SESSION, "presenterSessionId", &session_id)?.ok_or(BrowserError::NoSession)?;
+    match services::text(&session, "statusId").as_str() {
+        "AgpnLive" => {}
+        "AgpnPaused" => return Err(BrowserError::Paused),
+        _ => return Err(BrowserError::NoSession),
+    }
+    if let BrowserCommand::Size { .. } = command {
+        if services::text(&session, "agentMayResize") != "Y" {
+            return Err(BrowserError::Refused(
+                "the hosts have not let the presenter change its size".into(),
+            ));
+        }
+    }
+    if !route::is_owner(factory, &session) {
+        // a safety net: the session's runs start and resume at the node of its browser (route)
+        return Err(BrowserError::Failed(
+            "the presenter's browser is on another node".into(),
+        ));
+    }
+    Ok((session_id, session))
 }
 
 /// A worker's reply as the tool's answer, or its refusal.
