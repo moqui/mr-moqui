@@ -86,7 +86,8 @@ fn labels_containers_and_sections_in_text() {
 fn labels_containers_and_sections_in_csv_and_xml() {
     let context = ExecutionContextFactory::test_context();
     // csv writes no labels, in a box or a section or anywhere: only a form-list has a place in it.
-    assert_eq!(body(context.factory(), "/Labels.csv", &[]), "");
+    // The body is the UTF-8 mark alone.
+    assert_eq!(body(context.factory(), "/Labels.csv", &[]), "\u{FEFF}");
     // xml writes the screen element for each screen, and a line break around the widgets of each section.
     assert_eq!(
         body(context.factory(), "/Labels.xml", &[]),
@@ -164,7 +165,7 @@ fn a_form_list_in_csv_and_xml_and_a_form_single_in_neither() {
     // cells of a hidden conditional branch and of a conditional field with no matching branch.
     assert_eq!(
         body(context.factory(), "/Forms.csv", &[]),
-        "Item ID,Name,Price,Note\nI1,\"Widget, \"\"large\"\"\",12.50,\"first line\nsecond line\"\nI2,,3.00,\n"
+        "\u{FEFF}Item ID,Name,Price,Note\nI1,\"Widget, \"\"large\"\"\",12.50,\"first line\nsecond line\"\nI2,,3.00,\n"
     );
     // xml writes an entry for each row with an attribute for each displayed field.
     assert_eq!(
@@ -305,7 +306,7 @@ fn a_row_action_find_gives_each_row_its_own_value() {
     let _entered = context.enter();
     let _authz = context.disable_authz();
     let csv = body(&world.factory, "/RowFind.csv", &[]);
-    assert_eq!(csv, "Enum ID\nE1 (first)\nE2 (second)\nE3 (third)\n", "{csv}");
+    assert_eq!(csv, "\u{FEFF}Enum ID\nE1 (first)\nE2 (second)\nE3 (third)\n", "{csv}");
 }
 
 #[test]
@@ -337,7 +338,7 @@ fn entity_values_lists_options_and_display_entity() {
     let csv = body(&world.factory, "/Entities.csv", &[("enumTypeId", "TypeB")]);
     assert_eq!(
         csv,
-        "Enum ID,Upper,Enum Type ID\nE1,FIRST,Type B\nE2,SECOND,Type B\nE3,THIRD,Type B\n"
+        "\u{FEFF}Enum ID,Upper,Enum Type ID\nE1,FIRST,Type B\nE2,SECOND,Type B\nE3,THIRD,Type B\n"
     );
     let xml = body(&world.factory, "/Entities.xml", &[("enumTypeId", "TypeB")]);
     assert!(
@@ -699,7 +700,7 @@ fn a_dynamic_form_is_assembled_from_the_context_each_time_it_renders() {
         "/Dynamic.csv",
         &[("entityName", "moqui.basic.EnumerationType")],
     );
-    assert_eq!(csv, "");
+    assert_eq!(csv, "\u{FEFF}");
 }
 
 /// A section-include inside a section that is itself included from another file: what the inner include brings (its
@@ -779,7 +780,7 @@ fn csv_guards_and_quotes_a_cell_of_two_widgets_once() {
     let context = ExecutionContextFactory::test_context();
     assert_eq!(
         body(context.factory(), "/CsvGuardPair.csv", &[]),
-        "Code,After\n\"A12x,=1+cmd|' /C calc'!A0,y\",after\n'=B1plain,after\n"
+        "\u{FEFF}Code,After\n\"A12x,=1+cmd|' /C calc'!A0,y\",after\n'=B1plain,after\n"
     );
 }
 
@@ -790,7 +791,7 @@ fn csv_guards_formula_text_and_quotes_a_carriage_return() {
     // a CR is quoted as an LF is.
     assert_eq!(
         body(context.factory(), "/CsvGuard.csv", &[]),
-        "Text,Amount\n\"'=HYPERLINK(\"\"http://x\"\")\",-12.50\n'+A1,3.00\n+1,2.00\n'@SUM(A1),0.00\n'-cmd,\"-1,234.50\"\n\"line\rbreak\",1.00\n"
+        "\u{FEFF}Text,Amount\n\"'=HYPERLINK(\"\"http://x\"\")\",-12.50\n'+A1,3.00\n+1,2.00\n'@SUM(A1),0.00\n'-cmd,\"-1,234.50\"\n\"line\rbreak\",1.00\n"
     );
 }
 
