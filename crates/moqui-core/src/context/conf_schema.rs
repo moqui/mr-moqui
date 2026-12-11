@@ -208,8 +208,19 @@ pub static CATALOG: &[Unit] = &[
         // read on each post (moqui-report browser.rs)
         single("browser", Class::Live),
         // the OTLP receiver's switches, read on each request over HTTP and gRPC, which the gRPC listener's entry also
-        // reads to open its own port while a service is on (plans/archive/Runtime-Config.md §3.8, RC9); the rest is read once
-        single("receiver", TELEMETRY).attrs(&[("enabled", LISTENERS), ("grpc-enabled", LISTENERS)]),
+        // reads to open its own port while a service is on (plans/archive/Runtime-Config.md §3.8, RC9); its shedding
+        // settings are read on each 1s tick; the rest is read once
+        single("receiver", TELEMETRY).attrs(&[
+            ("enabled", LISTENERS),
+            ("grpc-enabled", LISTENERS),
+            ("shed-mode", Class::Live),
+            ("shed-cpu-trip", Class::Live),
+            ("shed-cpu-release", Class::Live),
+            ("shed-queue-trip", Class::Live),
+            ("shed-queue-release", Class::Live),
+            ("shed-step-seconds", Class::Live),
+            ("shed-retry-after", Class::Live),
+        ]),
     ]),
     // only read at boot for deprecation warnings
     single("server-stats", Class::Live).children(&[keyed("artifact-stats", &["type", "sub-type"], Class::Live)]),
@@ -267,6 +278,7 @@ pub static CATALOG: &[Unit] = &[
                 single("connections", LISTENER),
                 single("requests", LISTENER),
                 single("overload", WEB_PROTECTION),
+                single("load-shedding", WEB_PROTECTION),
                 keyed("rate-limit", &["name"], WEB_PROTECTION),
                 keyed("ban", &["name"], WEB_PROTECTION),
                 keyed("client-rule", &["name"], WEB_PROTECTION),

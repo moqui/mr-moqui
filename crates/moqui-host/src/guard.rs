@@ -152,6 +152,16 @@ pub(crate) struct Guard {
     no_idle_until: AtomicU64,
     /// When a full table last logged a refused client, nanoseconds after [`Self::epoch`]; 0 for never.
     untracked_logged: AtomicU64,
+    /// Targeted adaptive load shedder (`<load-shedding>`), per node and in memory.
+    shedder: crate::shed::LoadShedder<IpAddr>,
+}
+
+/// Attached to a request in `shadow` mode when adaptive load shedding would have refused it, so `log_http` records it
+/// on the SERVER span for validation before enforcing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ShedNote {
+    pub(crate) cpu_ewma: f64,
+    pub(crate) queue_wait_ms: f64,
 }
 
 /// The path an SSH login counts as for the rate limits: a POST of the web sign-in form ([`Guard::ssh_login`]).
@@ -196,6 +206,7 @@ pub(crate) struct Refused {
 
 impl Guard {
     pub(crate) fn new(conf: GuardConf) -> Self {
+        let shed_conf = conf.load_shedding.clone();
         Self {
             conf: arc_swap::ArcSwap::from_pointee(conf),
             shards: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
@@ -210,6 +221,7 @@ impl Guard {
             evict_from: AtomicUsize::new(0),
             untracked_logged: AtomicU64::new(0),
             no_idle_until: AtomicU64::new(0),
+            shedder: crate::shed::LoadShedder::new("edge", shed_conf),
         }
     }
 
@@ -287,6 +299,7 @@ impl Guard {
     /// they count against may have changed.
     pub(crate) fn replace_conf(&self, conf: GuardConf) {
         let (limits, bans) = (conf.rate_limits.len(), conf.bans.len());
+        self.shedder.replace_config(conf.load_shedding.clone());
         self.conf.store(Arc::new(conf));
         for shard in &self.shards {
             for client in moqui_lib::sync::lock(shard).values_mut() {
@@ -630,6 +643,56 @@ impl Guard {
                     .as_deref()
                     .is_some_and(|resolved| limit.applies(host, method, resolved, credentials))
         })
+    }
+
+    /// Adaptive load shedding check for a request that passed static rules and rate limits: exempts probes, OTLP
+    /// ingest routes (which shed by `IngestKey`), and `client-rule action="exempt"` clients. Never feeds ban rules.
+    pub(crate) fn check_load(
+        &self,
+        client: IpAddr,
+        host: &str,
+        path: &str,
+        headers: &HeaderMap,
+    ) -> Result<Option<ShedNote>, Refused> {
+        if self.shedder.mode() == crate::shed::ShedMode::Off
+            || is_shed_exempt_path(path)
+            || self.exempt(client, Some(host))
+        {
+            return Ok(None);
+        }
+        let bytes = headers
+            .get(axum::http::header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        match self.shedder.check(&self.key(client), bytes) {
+            crate::shed::Decision::Allow => Ok(None),
+            crate::shed::Decision::ShadowShed { cpu_ewma, secondary } => Ok(Some(ShedNote {
+                cpu_ewma,
+                queue_wait_ms: secondary,
+            })),
+            crate::shed::Decision::Shed { retry_after, .. } => {
+                tracing::debug!("web protection: adaptive load shedding refused a request from {client}");
+                Err(Refused {
+                    response: Box::new(load_shed_response(retry_after)),
+                })
+            }
+        }
+    }
+
+    /// Record how long a request waited in the request pool queue before a worker took it.
+    pub(crate) fn record_queue_wait(&self, wait: Duration) {
+        self.shedder.observe_secondary(wait.as_secs_f64() * 1000.0);
+    }
+
+    /// Advance the edge load shedder with the latest CPU utilization reading.
+    pub(crate) fn tick_shedder(&self, now: Instant, cpu_sample: Option<f64>) {
+        self.shedder.tick(now, cpu_sample, None);
+    }
+
+    /// Snapshot of the edge load shedder's counters and EWMAs.
+    pub(crate) fn shed_snapshot(&self) -> crate::shed::ShedSnapshot {
+        self.shedder.snapshot()
     }
 
     /// The path rules and rate limits again, in the request's worker, for `reached`: the screen paths the request
@@ -1001,7 +1064,24 @@ impl Guard {
             .iter()
             .map(|(name, value)| ((*name).to_string(), json!(value)))
             .collect();
-        json!({"enabled": conf.enabled, "counts": values, "rules": rules, "bans": bans})
+        let shed = self.shed_snapshot();
+        json!({
+            "enabled": conf.enabled,
+            "counts": values,
+            "rules": rules,
+            "bans": bans,
+            "loadShedding": {
+                "mode": shed.mode.as_str(),
+                "cpuEwma": shed.cpu_ewma,
+                "queueWaitMsEwma": shed.secondary_ewma,
+                "activeActors": shed.active_actors,
+                "trackedActors": shed.tracked_actors,
+                "shedRequests": shed.shed_requests,
+                "shedBytes": shed.shed_bytes,
+                "shadowShedRequests": shed.shadow_shed_requests,
+                "shadowShedBytes": shed.shadow_shed_bytes,
+            }
+        })
     }
 
     /// Drop the clients idle past every window, with no open connection and no ban.
@@ -1037,7 +1117,7 @@ impl Guard {
     }
 
     /// The `/metrics` line names and values, in their order; the telemetry gauges observe the same values.
-    pub(crate) fn values(&self) -> [(&'static str, u64); 9] {
+    pub(crate) fn values(&self) -> [(&'static str, u64); 13] {
         let now = self.now();
         let banned: usize = self
             .shards
@@ -1050,6 +1130,7 @@ impl Guard {
             })
             .sum();
         let count = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        let shed = self.shedder.snapshot();
         [
             ("edge_connections_refused", count(&self.counts.connections_refused)),
             ("edge_denied", count(&self.counts.denied)),
@@ -1060,6 +1141,10 @@ impl Guard {
             ("request_queue_full", count(&self.counts.queue_full)),
             ("request_queue_expired", count(&self.counts.queue_expired)),
             ("request_abandoned", count(&self.counts.abandoned)),
+            ("edge_shed", shed.shed_requests),
+            ("edge_shed_shadow", shed.shadow_shed_requests),
+            ("edge_shed_bytes", shed.shed_bytes),
+            ("edge_shed_active_actors", shed.active_actors),
         ]
     }
 
@@ -1073,16 +1158,25 @@ impl Guard {
                 addressing.header()
             );
         }
+        let shed_mode = self.shedder.mode();
+        if shed_mode != crate::shed::ShedMode::Off && !self.conf().enabled {
+            tracing::warn!(
+                "web-protection load-shedding is in {} mode without per-client addressing (trusted-proxies or enabled=true); \
+                 behind a proxy every client would share the proxy's address",
+                shed_mode.as_str()
+            );
+        }
         use moqui_core::startup::{integration, State};
         if self.conf().enabled {
             integration(
                 factory,
                 "Web protection",
                 State::on(format!(
-                    "{} rate limits, {} bans, {} connections per client",
+                    "{} rate limits, {} bans, {} connections per client, load shedding {}",
                     self.conf().rate_limits.len(),
                     self.conf().bans.len(),
-                    self.conf().max_per_client
+                    self.conf().max_per_client,
+                    shed_mode.as_str(),
                 )),
             );
         } else {
@@ -1093,6 +1187,25 @@ impl Guard {
             );
         }
     }
+}
+
+/// Routes that the HTTP edge shedder never sheds: health/metrics probes, recovery callbacks, and OTLP ingest paths
+/// (which shed by `IngestKey` inside the telemetry receiver).
+fn is_shed_exempt_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/health" | "/metrics" | "/v1/traces" | "/v1/logs" | "/v1/metrics" | "/v1/annotations" | "/v1/recovery"
+    ) || path.starts_with("/cluster/")
+}
+
+/// A 503 for adaptive load shedding: carries `Retry-After` and `X-Moqui-Overload: load-shed`.
+fn load_shed_response(retry_after: u64) -> Response {
+    let mut response = refusal(503, "the server is overloaded; try again", false, Some(retry_after));
+    response.headers_mut().insert(
+        axum::http::header::HeaderName::from_static(crate::shed::OVERLOAD_HEADER),
+        axum::http::HeaderValue::from_static(crate::shed::OVERLOAD_VALUE),
+    );
+    response
 }
 
 /// A short plain response for a refusal: `Retry-After` when `retry` is given, `Connection: close` when `close`.

@@ -320,6 +320,31 @@ along with this software (see the LICENSE.md file). If not, see
                 and closes as it changes, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8); off, a
                 call is UNIMPLEMENTED. Default false.</xs:documentation></xs:annotation>
             </xs:attribute>
+            <xs:attribute name="shed-mode"><xs:annotation><xs:documentation>Targeted per-ingest-key load shedding
+                (plans/proposals/Load-Shedding.md): off, shadow (decides and counts without refusing) or enforce
+                (503 / UNAVAILABLE with Retry-After). Read on each 1s sample tick. Default off.</xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token">
+                    <xs:enumeration value="off"/><xs:enumeration value="shadow"/><xs:enumeration value="enforce"/>
+                </xs:restriction></xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="shed-cpu-trip" type="xs:decimal"><xs:annotation><xs:documentation>Smoothed CPU
+                utilization (0 to 1) at which receiver load shedding trips. Default 0.85.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="shed-cpu-release" type="xs:decimal"><xs:annotation><xs:documentation>Smoothed CPU
+                utilization (0 to 1) below which receiver load shedding releases. Default 0.65.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="shed-queue-trip" type="xs:decimal"><xs:annotation><xs:documentation>Telemetry queue or
+                concurrency-permit occupancy ratio (0 to 1) at which receiver load shedding trips. Default 0.80.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="shed-queue-release" type="xs:decimal"><xs:annotation><xs:documentation>Telemetry queue
+                or concurrency-permit occupancy ratio (0 to 1) below which receiver load shedding releases. Default 0.50.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="shed-step-seconds" type="xs:positiveInteger"><xs:annotation><xs:documentation>Seconds
+                between exponential shed-set widening steps while overload continues. Default 7.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="shed-retry-after" type="xs:positiveInteger"><xs:annotation><xs:documentation>Retry-After
+                seconds sent on receiver overload refusals (503 / 429 and gRPC metadata). Default 5.</xs:documentation></xs:annotation>
+            </xs:attribute>
         </xs:complexType></xs:element>
         <xs:element name="browser" minOccurs="0"><xs:complexType>
             <xs:annotation><xs:documentation>Real-user monitoring from signed-in qvt pages: a page load span with its web
@@ -942,6 +967,31 @@ along with this software (see the LICENSE.md file). If not, see
                         longer is answered 503 instead of run. 0 is no limit.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="retry-after" type="xs:string"><xs:annotation><xs:documentation>
                         The Retry-After seconds of a 503 for a full queue or a busy server (5).</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
+                <xs:element minOccurs="0" name="load-shedding"><xs:complexType>
+                    <xs:annotation><xs:documentation>Targeted adaptive load shedding at the HTTP edge
+                        (plans/proposals/Load-Shedding.md): protects CPU and the request pool by shedding clients whose
+                        traffic or payload bytes grew the most rather than failing steady clients. Applied live on
+                        web-protection conf reload.</xs:documentation></xs:annotation>
+                    <xs:attribute name="mode" type="xs:string" default="off"><xs:annotation><xs:documentation>
+                        off, shadow (decides, counts and tags spans without refusing) or enforce (503 with Retry-After
+                        and X-Moqui-Overload: load-shed). Default off.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="cpu-trip" type="xs:string" default="0.85"><xs:annotation><xs:documentation>
+                        Smoothed CPU utilization (0 to 1) at which load shedding trips (0.85).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="cpu-release" type="xs:string" default="0.65"><xs:annotation><xs:documentation>
+                        Smoothed CPU utilization (0 to 1) below which load shedding releases (0.65).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="cpu-alpha" type="xs:string" default="0.35"><xs:annotation><xs:documentation>
+                        EWMA smoothing factor for 1s CPU and queue-wait samples (0.35).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="queue-wait-trip-ms" type="xs:string" default="2000"><xs:annotation><xs:documentation>
+                        Smoothed request-pool queue wait in milliseconds at which load shedding trips (2000); 0 disables.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="queue-wait-release-ms" type="xs:string" default="500"><xs:annotation><xs:documentation>
+                        Smoothed request-pool queue wait in milliseconds below which load shedding releases (500).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="step-seconds" type="xs:string" default="7"><xs:annotation><xs:documentation>
+                        Seconds between exponential shed-set widening steps while overload continues (7).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="retry-after" type="xs:string" default="5"><xs:annotation><xs:documentation>
+                        Retry-After seconds sent on load-shed 503 responses (5).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-tracked" type="xs:string" default="100000"><xs:annotation><xs:documentation>
+                        Maximum distinct clients tracked for growth ranking (100000); unseen clients fail open past this.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" maxOccurs="unbounded" name="rate-limit"><xs:complexType>
                     <xs:annotation><xs:documentation>Per client: requests per seconds sustained and burst at once, over
