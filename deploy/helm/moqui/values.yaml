@@ -1,0 +1,135 @@
+# Default values for MR Moqui Agent Code Kubernetes deployment (plan 01, 02, 05, 10, 16, 35, 36).
+# Image digests and component versions are tracked in versions.yaml and checked by scripts/check-versions.py.
+
+env: prod
+
+namespaces:
+  createSystem: false
+  system: moqui-system
+  runners: moqui-runners
+  verify: moqui-verify
+  devices: moqui-devices
+
+admission:
+  enabled: true
+  creators:
+    - system:serviceaccount:moqui-system:mr-moqui
+  jobController: system:serviceaccount:kube-system:job-controller
+  runtimeClasses:
+    - mq-session-runc
+    - mq-job-lab1
+  userNamespaceClasses:
+    - mq-session-runc
+    - mq-job-lab1
+  sessionSeccomp: moqui/session.json
+  tokenAudiences:
+    - moqui-job-input
+    - moqui-launch
+    - moqui-job-output
+  imageDigests:
+    - sha256:1111111111111111111111111111111111111111111111111111111111111111
+    - sha256:2222222222222222222222222222222222222222222222222222222222222222
+
+runtimeClasses:
+  - name: mq-session-runc
+    handler: runc
+  - name: mq-job-lab1
+    handler: runc
+
+# General-purpose GPU support (D100): GPUs are schedulable for any workload (sessions, verify, heavy, ML, emulators).
+gpu:
+  enabled: true
+  # CDI / Kubernetes device plugin resource names permitted on work/workload containers.
+  resourceNames:
+    - nvidia.com/gpu
+    - amd.com/gpu
+  # Optional Kata VFIO RuntimeClass for untrusted T3 GPU workloads on bare-metal nodes.
+  kataVfioRuntimeClass:
+    enabled: false
+    name: mq-kata-vfio
+    handler: kata-qemu-nvidia-gpu
+
+# PostgreSQL remains MR Moqui's database (never replaced); S3 remains Amazon S3 only (D96).
+database:
+  host: moqui-pg-rw.moqui-system.svc.cluster.local
+  port: 5432
+  name: moqui
+  contentName: moqui_content
+
+labPostgres:
+  enabled: false
+  image: docker.io/library/postgres@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+s3:
+  provider: aws-s3
+  bucket: ""
+  region: us-east-1
+
+# Smithy is the sole Git/MR/CI/release/landing host (D5, D99).
+smithy:
+  baseUrl: http://mr-moqui.moqui-system.svc.cluster.local:8080/apps/smithy
+  gitSshHost: mr-moqui.moqui-system.svc.cluster.local
+  gitSshPort: 2222
+
+controlPlane:
+  enabled: false
+  slot: blue
+  replicas: 1
+  image: localhost/mr-moqui@sha256:1111111111111111111111111111111111111111111111111111111111111111
+  httpPort: 8080
+  drainTimeoutSeconds: 45
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+egress:
+  enabled: false
+  replicas: 1
+  image: localhost/moqui-egress@sha256:1111111111111111111111111111111111111111111111111111111111111111
+  port: 8443
+  fixtureProviders: false
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+capacity:
+  enabled: false
+  replicas: 1
+  image: localhost/moqui-capacity@sha256:1111111111111111111111111111111111111111111111111111111111111111
+  leaseName: moqui-capacity-leader
+  pollIntervalSeconds: 5
+  heavyMemoryPercent: 80
+  heavyCpuPercent: 85
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 128Mi
+
+gateway:
+  enabled: false
+  gatewayName: moqui-gateway
+  gatewayNamespace: moqui-system
+  hostname: moqui.lab.local
+  blueWeight: 100
+  greenWeight: 0
+
+networkPolicy:
+  enabled: true

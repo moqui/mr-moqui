@@ -243,6 +243,7 @@ along with this software (see the LICENSE.md file). If not, see
             (plans/archive/Sealed-Secrets.md §3.6 "Credential scope")</description></field>
         <field name="surfaceEnumId" type="id"/>
         <field name="externalHarnessId" type="text-medium"><description>External executor owns this run; native claiming and lease recovery must not execute it.</description></field>
+        <field name="durableJobRunId" type="id"><description>The durable job (ServiceJobRun) that owns this run. Set once, never changed. Null selects legacy claims and lease recovery.</description></field>
         <field name="triggerId" type="id"/>
         <field name="triggerRef" type="text-medium"/>
         <field name="parentRunId" type="id"/>
@@ -344,6 +345,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="eventType" type="text-short"/>
         <field name="payloadJson" type="text-very-long"/>
         <field name="eventDate" type="date-time"/>
+        <field name="prevHash" type="text-medium"><description>The eventHash of the event before; 64 zeros for the first</description></field>
+        <field name="eventHash" type="text-medium"><description>SHA-256 hex of the canonical event with prevHash
+            (moqui_lib::json::run_event_hash); empty on an event written before the chain</description></field>
         <relationship type="one" related="moqui.agent.AgentRun" short-alias="run"/>
         <index name="AGENT_EVENT_DATE"><index-field name="eventDate"/></index>
     </entity>

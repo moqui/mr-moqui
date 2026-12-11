@@ -1,0 +1,24 @@
+# Smithy GitOps fleet state manifest (IP-1.6, plan 36 §4, D5, D96, D99, D100).
+schema: 1
+gitHost: smithy
+smithyRepo: platform/moqui-fleet
+database:
+  engine: postgresql
+  version: "18.7"
+  owner: mr-moqui
+objectStorage:
+  provider: aws-s3
+  objectLockMode: COMPLIANCE
+cells:
+  - id: lab-kind
+    env: lab
+    helmChart: deploy/helm/moqui
+    valuesFile: deploy/helm/moqui/values-lab.yaml
+    rollout: blue-green
+    gpuPolicy: general-purpose-cdi
+  - id: homelab-primary
+    env: homelab
+    helmChart: deploy/helm/moqui
+    valuesFile: deploy/helm/moqui/values.yaml
+    rollout: blue-green
+    gpuPolicy: general-purpose-cdi

@@ -383,22 +383,48 @@ fn write_events(
     }
     let mut run = super::held(facade, run_id, holder, super::Hold::LeaseOrNone)?;
     let mut seq = crate::int_of(&run, "lastEventSeq").unwrap_or_default();
-    let now = moqui_core::user::stamp_value(jiff::Timestamp::now().as_millisecond());
+    let millis = jiff::Timestamp::now().as_millisecond();
+    let now = moqui_core::user::stamp_value(millis);
+    let mut prev = prev_hash(facade, run_id, seq)?;
     let mut stored = Vec::with_capacity(events.len());
     for (event_type, payload) in events {
         seq += 1;
+        let text = payload.to_string();
+        // hash what a reader parses back from the stored text
+        let parsed: Json = serde_json::from_str(&text).unwrap_or_else(|_| payload.clone());
+        let hash = moqui_lib::json::run_event_hash(run_id, seq, event_type, &parsed, millis, &prev);
         let mut row = facade.make_value(RUN_EVENT)?;
         row.set("runId", Value::string(run_id));
         row.set("eventSeq", Value::I64(seq));
         row.set("eventType", Value::string(event_type));
-        row.set("payloadJson", Value::string(payload.to_string()));
+        row.set("payloadJson", Value::string(text));
         row.set("eventDate", now.clone());
+        row.set("prevHash", Value::string(&prev));
+        row.set("eventHash", Value::string(&hash));
         row.create(facade)?;
+        prev = hash;
         stored.push((seq, event_type.clone(), payload.clone()));
     }
     run.set("lastEventSeq", Value::I64(seq));
     run.update(facade)?;
     Ok(stored)
+}
+
+/// The `eventHash` of event `seq` of `run_id`, the link of the next event (plans 07-State-Audit section 6). The first
+/// event, and an event written before the chain, link to 64 zeros.
+fn prev_hash(facade: &EntityFacade, run_id: &str, seq: i64) -> Result<String, Error> {
+    if seq < 1 {
+        return Ok(moqui_lib::json::FIRST_EVENT_HASH.to_string());
+    }
+    let row = facade
+        .find(RUN_EVENT)?
+        .eq("runId", Value::string(run_id))
+        .eq("eventSeq", Value::I64(seq))
+        .disable_authz()
+        .one()?;
+    Ok(row
+        .and_then(|row| crate::text_of(&row, "eventHash"))
+        .unwrap_or_else(|| moqui_lib::json::FIRST_EVENT_HASH.to_string()))
 }
 
 /// Send one run signal to `user_id`'s sockets, not stored and with no alert. A failure is logged: a signal is a hint,

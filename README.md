@@ -206,7 +206,7 @@ Reference guides for built features are in [`docs/`](docs/), by tier and area wi
   tasks, the Rust tests and component specs, and the checks to run before a commit and before a release
   ([Validation](docs/Build-Test.md#validation)).
 - [Run and Deploy](docs/Run-Deploy.md): the runtime directory and conf, HTTPS certificates and ports, production
-  archives, clusters, and PASS and team topologies; Podman and systemd are in [`podman/README.md`](podman/README.md).
+  archives, clusters, and PASS and team topologies; Podman and systemd are in [`podman/README.md`](podman/README.md); Kubernetes pins and the kind lab in [`deploy/README.md`](deploy/README.md).
 
 The practices for [application development](docs/dev/Practices-App-Dev.md) and [Rust](docs/dev/Practices-Rust.md)
 are in `docs/dev/`. The [security policy](SECURITY.md) links to the attack-surface map and the HTTP proof tests.

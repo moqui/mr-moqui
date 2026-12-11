@@ -1,0 +1,95 @@
+{
+ "name": "thread-newer-snapshot-wins",
+ "reducer": "thread",
+ "threadId": "t1",
+ "steps": [
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "update",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 5
+    },
+    "snapshot": {
+     "thread": {
+      "id": "t1"
+     },
+     "sequence": 5,
+     "v": 1
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "update",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 4
+    },
+    "snapshot": {
+     "thread": {
+      "id": "t1"
+     },
+     "sequence": 4,
+     "v": 0
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "update",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 9
+    },
+    "snapshot": {
+     "thread": {
+      "id": "t2"
+     },
+     "sequence": 9,
+     "v": 7
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "update",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 8
+    },
+    "snapshot": {
+     "thread": {
+      "id": "t1"
+     },
+     "sequence": 8,
+     "v": 2
+    }
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "threadId": "t1",
+   "status": "live",
+   "generation": "g1",
+   "sequence": 8,
+   "snapshot": {
+    "thread": {
+     "id": "t1"
+    },
+    "sequence": 8,
+    "v": 2
+   }
+  },
+  "resume": {
+   "threadId": "t1",
+   "generation": "g1",
+   "afterSequence": 8
+  }
+ }
+}

@@ -18,6 +18,12 @@ along with this software (see the LICENSE.md file). If not, see
 
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <extend-entity entity-name="LlmCall" package="moqui.llm">
+        <field name="costBasis" type="text-short"><description>api, estimate, unknown (plan 18 §2). A call the agent
+            broker routed has source broker.</description></field>
+        <field name="costRateId" type="id"><description>The AgentCostRate the cost was priced at</description></field>
+    </extend-entity>
+
     <extend-entity entity-name="AgentToolCall" package="moqui.agent">
         <field name="parentToolCallId" type="id"/>
         <field name="harnessItemRef" type="text-medium"/>
@@ -50,6 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <extend-entity entity-name="AgentArtifact" package="moqui.agent">
         <field name="statusId" type="id"/>
+        <field name="buildReceiptJson" type="text-very-long"><description>An installable build (plan 08 §6): the trusted job, project, commit, platform, SHA-256 digest and package or bundle ID.</description></field>
     </extend-entity>
 
     <extend-entity entity-name="AgentMessage" package="moqui.agent">
@@ -57,9 +64,22 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="guestMessageId" type="id"/>
         <field name="linkedSenderJson" type="text-very-long"/>
         <field name="outputSchemaJson" type="text-very-long"/>
+        <field name="toRunId" type="id"><description>Agent channel: the one recipient; null for all other members.</description></field>
+        <field name="intent" type="text-short"/>
+        <field name="senderWorkloadGen" type="number-integer"/>
+        <field name="replyToMessageId" type="id"/>
+        <field name="channelToolCallId" type="text-medium"/>
+        <field name="inputHash" type="text-medium"/>
+        <field name="envelopeHash" type="text-medium"/>
+        <field name="signingKeyId" type="id"><description>The room and spec signer key (plan 07 §6.1).</description></field>
+        <field name="signature" type="text-long"><description>Base64 Ed25519 signature of the envelope hash statement.</description></field>
+        <field name="bodyText" type="text-very-long"/>
+        <field name="fileRefsJson" type="text-very-long"/>
     </extend-entity>
 
     <extend-entity entity-name="AgentConversation" package="moqui.agent">
+        <field name="taintJson" type="text-long"><description>Sticky privateRead, untrustedRead and externalCommunication flags with the first evidence of each (plan 05 §1)</description></field>
+        <field name="taintVersion" type="number-integer"/>
         <field name="engineEnumId" type="id"/>
         <field name="projectId" type="id"/>
         <field name="workRootId" type="id"/>
@@ -87,9 +107,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="hostInstanceId" type="id"/>
         <field name="archivedDate" type="date-time"/>
         <field name="deletedDate" type="date-time"/>
+        <field name="conversationKind" type="text-short"><description>Null for a thread; agentChannel for a channel.</description></field>
+        <field name="channelShape" type="text-short"><description>parent-child, peers, pair.</description></field>
+        <field name="channelState" type="text-short"><description>open, paused, closed.</description></field>
+        <field name="ownerEpoch" type="number-integer"/>
+        <field name="grantVersion" type="number-integer"/>
     </extend-entity>
 
     <extend-entity entity-name="AgentRun" package="moqui.agent">
+        <field name="taintJson" type="text-long"><description>Sticky privateRead, untrustedRead and externalCommunication flags with the first evidence of each (plan 05 §1)</description></field>
+        <field name="taintVersion" type="number-integer"/>
         <field name="runOrdinal" type="number-integer"/>
         <field name="providerInstanceId" type="id"/>
         <field name="harnessThreadId" type="id"/>
@@ -113,6 +140,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="guestMessageId" type="id"/>
         <field name="notifyOnDone" type="text-indicator"/>
         <field name="hostInstanceId" type="id"/>
+        <field name="cohort" type="text-short"/>
+        <field name="rolloutId" type="id"/>
+        <field name="quarantined" type="text-indicator"/>
+    </extend-entity>
+
+    <extend-entity entity-name="MonitorIncident" package="moqui.monitor">
+        <field name="incidentScope" type="text-short"><description>step, run, session, node, pool, cell, fleet (plan 16 §1.2).</description></field>
+        <field name="errorClass" type="text-short"><description>The closed class list of plan 16 §1.2.</description></field>
+        <field name="opsSeverity" type="text-short"><description>S0, S1, S2 or S3 (plan 16 §1.1).</description></field>
+        <field name="retryable" type="text-short"><description>yes, no, after-approval.</description></field>
+        <field name="evidenceHmac" type="text-medium"><description>The HMAC of a matched secret. Never the value.</description></field>
+        <field name="resourceIds" type="text-long"/>
+        <field name="postmortemRef" type="text-medium"><description>The lab-note name of the postmortem (plan 16 §1.5).</description></field>
     </extend-entity>
 
     <extend-entity entity-name="AgentTrigger" package="moqui.agent">
@@ -135,6 +175,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="nextRunDate" type="date-time"/>
         <field name="lastRunStatusEnumId" type="id"/>
         <field name="runCount" type="number-integer"/>
+        <field name="scheduleKind" type="text-short"><description>interval, fixed_time, once, webhook</description></field>
+        <field name="timeZone" type="text-medium"/>
+        <field name="title" type="text-medium"/>
+        <field name="bindToThread" type="text-indicator"/>
+        <field name="freshSession" type="text-indicator"/>
+        <field name="scheduleRevision" type="number-integer"/>
+        <field name="clientRequestId" type="id"/>
+        <field name="budgetMicros" type="number-integer"/>
+        <field name="authorityJson" type="text-very-long"><description>The exact schedule, scope, budget and run-as identity a human signed</description></field>
+        <field name="authorityHash" type="text-medium"/>
+        <field name="authorityReceiptId" type="id"/>
+        <field name="authorizedByUserId" type="id"/>
+        <field name="authorizedDate" type="date-time"/>
     </extend-entity>
 
     <extend-entity entity-name="LlmModel" package="moqui.llm">

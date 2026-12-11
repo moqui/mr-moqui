@@ -17,6 +17,7 @@ members = [
     "crates/moqui-llm",
     "crates/moqui-git",
     "crates/moqui-code",
+    "crates/moqui-kube",
     "crates/moqui-mail",
     "crates/moqui-report",
     "crates/moqui-collab",
@@ -116,6 +117,7 @@ moqui-llm = { path = "crates/moqui-llm" }
 # under its git feature.
 moqui-git = { path = "crates/moqui-git" }
 moqui-code = { path = "crates/moqui-code" }
+moqui-kube = { path = "crates/moqui-kube" }
 # The email services, on moqui-core (plans/archive/Crate-Split.md); the host links it under its smtp feature, and turns
 # on its imap feature under its own. default-features off so a host without imap leaves it out.
 moqui-mail = { path = "crates/moqui-mail", default-features = false }

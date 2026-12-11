@@ -1,0 +1,127 @@
+{
+ "name": "shell-window-moves-the-floor",
+ "reducer": "shell",
+ "steps": [
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "new",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 0
+    },
+    "snapshot": {
+     "sequence": 0,
+     "threads": []
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 1
+    },
+    "change": {
+     "sequence": 1,
+     "type": "thread.upserted",
+     "threadId": "t1",
+     "projectId": null,
+     "payload": {
+      "id": "t1",
+      "title": "a"
+     }
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 300
+    },
+    "change": {
+     "sequence": 300,
+     "type": "thread.upserted",
+     "threadId": "t2",
+     "projectId": null,
+     "payload": {
+      "id": "t2",
+      "title": "b"
+     }
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 1
+    },
+    "change": {
+     "sequence": 1,
+     "type": "thread.upserted",
+     "threadId": "t1",
+     "projectId": null,
+     "payload": {
+      "id": "t1",
+      "title": "old"
+     }
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 100
+    },
+    "change": {
+     "sequence": 100,
+     "type": "thread.upserted",
+     "threadId": "t1",
+     "projectId": null,
+     "payload": {
+      "id": "t1",
+      "title": "c"
+     }
+    }
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "status": "live",
+   "generation": "g1",
+   "top": 300,
+   "floor": 44,
+   "seen": [
+    100,
+    300
+   ],
+   "threads": {
+    "t1": {
+     "id": "t1",
+     "title": "c"
+    },
+    "t2": {
+     "id": "t2",
+     "title": "b"
+    }
+   },
+   "threadSeq": {
+    "t1": 100,
+    "t2": 300
+   },
+   "removed": []
+  },
+  "resume": {
+   "generation": "g1",
+   "afterSequence": 44
+  }
+ }
+}

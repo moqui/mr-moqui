@@ -23,8 +23,10 @@
 //! Each command type is a handler in a file of its group ([`thread`]). The dispatcher checks the type, the
 //! internal-only flag and the thread's owner; the handler checks its fields and any further permission.
 
+pub mod run;
 pub mod thread;
 
+use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -166,13 +168,12 @@ pub struct CommandType {
 }
 
 /// Every command type this server runs.
-#[must_use]
-pub fn command_types() -> &'static [CommandType] {
-    thread::TYPES
+pub fn command_types() -> impl Iterator<Item = &'static CommandType> {
+    thread::TYPES.iter().chain(run::TYPES)
 }
 
 fn command_type(name: &str) -> Option<&'static CommandType> {
-    command_types().iter().find(|kind| kind.name == name)
+    command_types().find(|kind| kind.name == name)
 }
 
 /// A command's answer.
@@ -206,7 +207,54 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
 }
 
-fn stored(facade: &EntityFacade, command_id: &str, user_id: &str) -> Result<Option<Receipt>, CommandError> {
+/// Write `value` as JSON with sorted keys, whatever the map order of the build.
+fn canonical(value: &serde_json::Value, out: &mut String) {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            out.push('{');
+            for (n, key) in keys.into_iter().enumerate() {
+                if n > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::Value::String(key.clone()).to_string());
+                out.push(':');
+                canonical(&map[key], out);
+            }
+            out.push('}');
+        }
+        serde_json::Value::Array(items) => {
+            out.push('[');
+            for (n, item) in items.iter().enumerate() {
+                if n > 0 {
+                    out.push(',');
+                }
+                canonical(item, out);
+            }
+            out.push(']');
+        }
+        other => out.push_str(&other.to_string()),
+    }
+}
+
+/// The SHA-256 of the canonical command, in hex.
+pub(crate) fn command_hash(command: &serde_json::Value) -> String {
+    use sha2::Digest;
+    let mut text = String::new();
+    canonical(command, &mut text);
+    sha2::Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn stored(
+    facade: &EntityFacade,
+    command_id: &str,
+    user_id: &str,
+    command: &serde_json::Value,
+) -> Result<Option<Receipt>, CommandError> {
     let row = facade
         .find(COMMAND)
         .and_then(|find| find.eq("commandId", Value::string(command_id)).disable_authz().one())
@@ -216,6 +264,12 @@ fn stored(facade: &EntityFacade, command_id: &str, user_id: &str) -> Result<Opti
     };
     if text_of(&row, "userId").as_deref() != Some(user_id) {
         return Err(CommandError::conflict(format!("commandId {command_id} is used")));
+    }
+    // a receipt from before the hash was kept has none: it replays as before
+    if text_of(&row, "commandHash").is_some_and(|hash| hash != command_hash(command)) {
+        return Err(CommandError::conflict(format!(
+            "commandId {command_id} was used for another command"
+        )));
     }
     Ok(Some(Receipt {
         command_id: command_id.to_string(),
@@ -261,13 +315,26 @@ pub fn dispatch(
             required_permission: None,
         });
     }
-    if let Some(receipt) = stored(facade, &command_id, user_id)? {
+    if let Some(receipt) = stored(facade, &command_id, user_id, command)? {
         return Ok(receipt);
     }
     let thread_id = command
         .get("threadId")
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
+    if let Some(active_user) = crate::support::current_user() {
+        if !internal && (active_user != user_id || !crate::support::has_permission(crate::USE_PERMISSION)) {
+            return Err(CommandError {
+                code: "not_authorized",
+                message: format!("this needs the {} permission", crate::USE_PERMISSION),
+                required_permission: Some(crate::USE_PERMISSION),
+            });
+        }
+    }
+    // AT_ENTITY stays closed to AGENT_CODE_USERS so generic entity endpoints cannot read across users; the caller
+    // permission (AgentCodeUse) is verified above and by the socket/service entry points, and each handler verifies
+    // thread ownership or project membership before writing.
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let mut refused = None;
     let ran = in_tx(facade, COMMAND, || {
         match run(facade, user_id, command, kind, &command_id, thread_id.as_deref()) {
@@ -286,7 +353,7 @@ pub fn dispatch(
                 return Err(refused);
             }
             // two sends of one command at once: the other one stored the receipt
-            if let Ok(Some(receipt)) = stored(facade, &command_id, user_id) {
+            if let Ok(Some(receipt)) = stored(facade, &command_id, user_id, command) {
                 return Ok(receipt);
             }
             Err(CommandError::failed(&err))
@@ -349,6 +416,7 @@ fn run(
         receipt.set("conversationId", Value::string(id));
     }
     receipt.set("receivedDate", stamp(call.now));
+    receipt.set("commandHash", Value::string(command_hash(command)));
     receipt.set("resultJson", Value::string(json_text(&outcome.result)));
     if let Some(seq) = sequence {
         receipt.set("changeSeq", Value::I64(seq));

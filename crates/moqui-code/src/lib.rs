@@ -16,21 +16,62 @@
 //! crate holds the parts with no transport: the command pipeline with its receipts ([`command`]), the change feed the
 //! shell stream reads ([`change`]), the effect outbox ([`effect`]), the method scopes ([`scopes`]), the shell snapshot
 //! ([`shell`]), the settings ([`settings`]), the environment descriptor ([`environment`]) and the `/agentws` frame
-//! protocol ([`ws`]). The host's `/agentws` route (`crates/moqui-host/src/agentws.rs`) carries the frames.
+//! protocol ([`ws`]). The typed CLI routes an agent calls in place of a credential: [`egress`]. The harness side: the process host ([`host`]) and the engine seam with its drivers ([`driver`]), and the runs with their mirror and supervisor ([`run`]).
+//! The host's `/agentws` route (`crates/moqui-host/src/agentws.rs`) carries the frames.
 //!
 //! Ported from T3 Code (MIT, see `runtime/components/base/agent-code/NOTICE`). The crate is on moqui-core, which reaches
 //! it through the [`moqui_core::extension`] entry below; moqui-host links it under its `code` feature.
 
+pub mod account;
+pub mod audit;
+pub mod automation;
+pub mod backup;
+pub mod budget;
 pub mod change;
+pub mod checkpoint;
 pub mod command;
+pub mod compute;
+pub mod cost;
+pub mod cost_compute;
+pub mod cost_focus;
+pub mod cost_reconcile;
+pub mod delegate;
+pub mod device;
+pub mod device_host;
+pub mod driver;
 pub mod effect;
+pub mod egress;
 pub mod environment;
+pub mod exec;
+pub mod host;
+pub mod improve;
+pub mod kube;
+pub mod labnotes;
+pub mod landing;
+pub mod limits;
+pub mod link;
+pub mod memory;
+pub mod ops;
 pub mod order_key;
+pub mod person;
+pub mod pr;
+pub mod preview;
+pub mod record_sign;
+pub mod reflink;
+pub mod rollout;
+pub mod run;
 pub mod scopes;
 pub(crate) mod services;
 pub mod settings;
 pub mod shell;
+pub mod spec_ledger;
+pub mod state_lease;
 pub(crate) mod support;
+pub mod t3import;
+pub mod taint;
+pub mod thread;
+pub mod workroot;
+pub mod worktree;
 pub mod ws;
 
 /// The `/agentws` protocol version (T3 `orchestrationProtocol`). A client sends it as `protocol=<n>`.
@@ -68,8 +109,16 @@ moqui_core::extension::submit! {
     moqui_core::extension::Extension {
         features: &["code"],
         register_services,
+        after_cluster_start,
+        before_shutdown,
+        terminal_policies,
         ..moqui_core::extension::Extension::EMPTY
     }
+}
+
+/// The `thread` terminal kind opens Agent Code threads' work directories (`workroot::TerminalPolicy`).
+fn terminal_policies() -> Vec<std::sync::Arc<dyn moqui_core::terminal::ThreadTerminalPolicy>> {
+    vec![std::sync::Arc::new(workroot::TerminalPolicy)]
 }
 
 fn register_services(
@@ -77,3 +126,63 @@ fn register_services(
 ) -> Result<(), String> {
     services::register(map)
 }
+
+/// Once the member has its cluster id: name the node for the harness sessions and recover the sessions it left open
+/// at a restart (`run::recovery`).
+fn after_cluster_start(factory: &moqui_core::context::ExecutionContextFactory) {
+    let node = moqui_core::cluster::instance_id(factory).unwrap_or_default();
+    run::recovery::set_node(&node);
+    let Some(facade) = factory.entity() else {
+        return;
+    };
+    let continue_after = settings::server_value(&facade, "continueThreadsAfterServerUpdate")
+        .as_bool()
+        .unwrap_or(true);
+    match run::recovery::recover(&facade, &node, continue_after) {
+        Ok(report) if report == run::recovery::Report::default() => {}
+        Ok(report) => tracing::info!("agent code: harness sessions recovered after the restart: {report:?}"),
+        Err(err) => tracing::error!("agent code: the harness sessions were not recovered: {err}"),
+    }
+}
+
+/// At shutdown: stop the live harness sessions, so no child process outlives the server.
+fn before_shutdown(_factory: &moqui_core::context::ExecutionContextFactory) {
+    if let Some(supervisor) = run::supervisor::installed() {
+        supervisor.stop_all();
+    }
+}
+
+#[cfg(test)]
+mod audit_tests;
+#[cfg(test)]
+mod backup_tests;
+#[cfg(test)]
+mod budget_tests;
+#[cfg(test)]
+mod cost_compute_tests;
+#[cfg(test)]
+mod cost_focus_tests;
+#[cfg(test)]
+mod cost_reconcile_tests;
+#[cfg(test)]
+mod device_host_tests;
+#[cfg(test)]
+mod device_tests;
+#[cfg(test)]
+mod improve_tests;
+#[cfg(test)]
+mod landing_tests;
+#[cfg(test)]
+mod limits_tests;
+#[cfg(test)]
+mod parity_tests;
+#[cfg(test)]
+mod preview_tests;
+#[cfg(test)]
+mod record_sign_tests;
+#[cfg(all(test, unix))]
+mod reflink_tests;
+#[cfg(test)]
+mod rollout_tests;
+#[cfg(test)]
+mod taint_tests;

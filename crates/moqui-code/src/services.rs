@@ -29,7 +29,10 @@ use moqui_lib::object::Value;
 use crate::support::{
     add_caught, add_error, add_fault, current_user, has_permission, now_millis, out, stamp, text, Parameters,
 };
-use crate::{command, effect, environment, settings, shell, ADMIN_PERMISSION, USE_PERMISSION};
+use crate::{
+    command, cost_focus, effect, environment, landing, ops, pr, rollout, run, settings, shell, ADMIN_PERMISSION,
+    USE_PERMISSION,
+};
 
 type Out = Result<BTreeMap<String, Value>, LibError>;
 
@@ -40,7 +43,21 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, update_settings)?;
     rust_service!(map, get_descriptor)?;
     rust_service!(map, run_effects)?;
-    rust_service!(map, clean_feed)
+    rust_service!(map, clean_feed)?;
+    rust_service!(map, recover_harness_sessions)?;
+    rust_service!(map, get_landing)?;
+    rust_service!(map, cancel_landing)?;
+    rust_service!(map, link_merge_request)?;
+    rust_service!(map, list_merge_request_links)?;
+    rust_service!(map, list_kill_switches)?;
+    rust_service!(map, set_kill_switch)?;
+    rust_service!(map, clear_kill_switch)?;
+    rust_service!(map, get_rollout_status)?;
+    rust_service!(map, export_focus_cost)?;
+    rust_service!(map, get_cluster_status)?;
+    rust_service!(map, bind_durable_run_service)?;
+    rust_service!(map, list_repo_forges)?;
+    rust_service!(map, migrate_repo_forge)
 }
 
 /// The current user when Agent Code is on and they hold `permission`; else an error on the context and `None`.
@@ -215,4 +232,407 @@ fn clean_feed(_parameters: &Parameters, facade: &EntityFacade) -> Out {
         ("receipts", count(receipts)),
         ("changes", Value::I64(changes)),
     ]))
+}
+
+/// `EffectServices.recover#HarnessSessions`: the recovery pass of `run::recovery` for this node. A job and the node
+/// start call it; it is not allowed remotely.
+fn recover_harness_sessions(_parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let node = crate::run::recovery::node();
+    let node = if node.is_empty() { node_name() } else { node.to_string() };
+    let continue_after = settings::server_value(facade, "continueThreadsAfterServerUpdate")
+        .as_bool()
+        .unwrap_or(true);
+    let report = crate::run::recovery::recover(facade, &node, continue_after)?;
+    let expired = crate::run::recovery::recover_expired(facade, &node, continue_after, now_millis())?;
+    let count = |n: usize| Value::I64(i64::try_from(n).unwrap_or_default());
+    Ok(out([
+        ("sessions", count(report.sessions + expired.sessions)),
+        ("restarted", count(report.restarted + expired.restarted)),
+        ("interrupted", count(report.interrupted + expired.interrupted)),
+        ("notResumable", count(report.not_resumable + expired.not_resumable)),
+    ]))
+}
+
+/// `KernelServices.get#Landing`: read one landing request's state, attempt, and candidate commit.
+fn get_landing(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if user_with(USE_PERMISSION).is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let Some(id) = text(parameters, "landingId") else {
+        add_error("landingId is required");
+        return Ok(BTreeMap::new());
+    };
+    match landing::load(facade, &id) {
+        Ok(l) => Ok(out([(
+            "landing",
+            from_json(&serde_json::json!({
+                "landingId": l.landing_id,
+                "status": l.status.as_str(),
+                "queueSeq": l.queue_seq,
+                "attempt": l.attempt,
+                "attemptId": l.attempt_id,
+                "fenceGeneration": l.fence_generation,
+                "predecessor": l.predecessor,
+                "expectedBase": l.expected_base,
+                "candidateCommit": l.candidate_commit,
+                "reason": l.reason,
+            })),
+        )])),
+        Err(err) => {
+            add_caught(&err);
+            Ok(BTreeMap::new())
+        }
+    }
+}
+
+/// `KernelServices.cancel#Landing`: cancel a landing request before publish begins.
+fn cancel_landing(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some(user_id) = user_with(USE_PERMISSION) else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(id) = text(parameters, "landingId") else {
+        add_error("landingId is required");
+        return Ok(BTreeMap::new());
+    };
+    let is_owner = has_permission(ADMIN_PERMISSION);
+    match landing::cancel(facade, &id, &user_id, is_owner, now_millis()) {
+        Ok(Ok(requeued)) => Ok(out([
+            ("cancelled", Value::Bool(true)),
+            ("requeued", from_json(&serde_json::json!(requeued))),
+        ])),
+        Ok(Err(refusal)) => {
+            add_error(format!("cancel refused: {refusal:?}"));
+            Ok(out([("cancelled", Value::Bool(false))]))
+        }
+        Err(err) => {
+            add_caught(&err);
+            Ok(BTreeMap::new())
+        }
+    }
+}
+
+/// `KernelServices.link#MergeRequest`: link a Smithy (or external read-only) MR/PR URL to a thread.
+fn link_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if user_with(USE_PERMISSION).is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let Some(thread_id) = text(parameters, "threadId") else {
+        add_error("threadId is required");
+        return Ok(BTreeMap::new());
+    };
+    let Some(raw) = text(parameters, "target") else {
+        add_error("target is required");
+        return Ok(BTreeMap::new());
+    };
+    let default_host = text(parameters, "defaultHost").unwrap_or_else(|| "smithy.local".into());
+    let target = match pr::parse_target(&raw, &default_host) {
+        Ok(t) => t,
+        Err(e) => {
+            add_error(format!("{}: {e:?}", e.code()));
+            return Ok(BTreeMap::new());
+        }
+    };
+    let source = text(parameters, "source").unwrap_or_else(|| "manual".into());
+    match pr::link(facade, &thread_id, std::slice::from_ref(&target), &source, now_millis())? {
+        Ok(linked) => {
+            let (seq, created) = linked.first().copied().unwrap_or((0, false));
+            Ok(out([
+                ("linkSeq", Value::I64(seq)),
+                ("created", Value::Bool(created)),
+                ("url", Value::string(target.url())),
+                ("hostKind", Value::string(target.host_kind)),
+            ]))
+        }
+        Err(refusal) => {
+            add_error(format!("{}: {refusal:?}", refusal.code()));
+            Ok(BTreeMap::new())
+        }
+    }
+}
+
+/// `KernelServices.list#MergeRequestLinks`: list linked MRs/PRs on a thread.
+fn list_merge_request_links(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if user_with(USE_PERMISSION).is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let Some(thread_id) = text(parameters, "threadId") else {
+        add_error("threadId is required");
+        return Ok(BTreeMap::new());
+    };
+    let (items, next) = pr::list(facade, &thread_id, &[], 0, pr::PAGE_MAX)?;
+    let list_json: Vec<serde_json::Value> = items
+        .iter()
+        .map(|l| {
+            serde_json::json!({
+                "linkSeq": l.link_seq,
+                "url": l.target.url(),
+                "displayKey": l.target.display_key(),
+                "hostKind": l.target.host_kind,
+                "state": l.state,
+                "watch": l.watch,
+            })
+        })
+        .collect();
+    Ok(out([
+        ("links", from_json(&serde_json::Value::Array(list_json))),
+        ("nextCursor", next.map_or(Value::Null, Value::I64)),
+    ]))
+}
+
+fn parse_switch_scope(raw: &str) -> Option<ops::SwitchScope> {
+    ops::SwitchScope::parse(raw)
+}
+
+/// `KernelServices.list#KillSwitches`: list active operational kill switches.
+fn list_kill_switches(_parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if user_with(USE_PERMISSION).is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let switches = ops::active(facade)?;
+    let generation = ops::generation(facade)?;
+    let rows: Vec<serde_json::Value> = switches
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "scope": s.scope.as_str(),
+                "scopeId": s.scope_id,
+                "reason": s.reason,
+                "setBy": s.set_by,
+                "incidentId": s.incident_id,
+            })
+        })
+        .collect();
+    Ok(out([
+        ("generation", Value::I64(generation)),
+        ("switches", from_json(&serde_json::Value::Array(rows))),
+    ]))
+}
+
+/// `KernelServices.set#KillSwitch`: set an operational kill switch (`AgentCodeAdmin`).
+fn set_kill_switch(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some(user_id) = user_with(ADMIN_PERMISSION) else {
+        return Ok(BTreeMap::new());
+    };
+    let scope_str = text(parameters, "scope").unwrap_or_default();
+    let Some(scope) = parse_switch_scope(&scope_str) else {
+        add_error("scope must be cell, project, provider, model, driver, route, or adapter");
+        return Ok(BTreeMap::new());
+    };
+    let id = text(parameters, "scopeId").unwrap_or_else(|| "*".into());
+    let reason = text(parameters, "reason").unwrap_or_else(|| "operator-set".into());
+    match ops::set_switch(facade, &ops::Actor::Operator(user_id), scope, &id, &reason, now_millis())? {
+        Ok(gen) => Ok(out([("generation", Value::I64(gen))])),
+        Err(refusal) => {
+            add_error(format!("kill switch refused: {refusal:?}"));
+            Ok(BTreeMap::new())
+        }
+    }
+}
+
+/// `KernelServices.clear#KillSwitch`: clear an operational kill switch (`AgentCodeAdmin`).
+fn clear_kill_switch(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some(user_id) = user_with(ADMIN_PERMISSION) else {
+        return Ok(BTreeMap::new());
+    };
+    let scope_str = text(parameters, "scope").unwrap_or_default();
+    let Some(scope) = parse_switch_scope(&scope_str) else {
+        add_error("scope must be cell, project, provider, model, driver, route, or adapter");
+        return Ok(BTreeMap::new());
+    };
+    let id = text(parameters, "scopeId").unwrap_or_else(|| "*".into());
+    match ops::clear_switch(facade, &ops::Actor::Operator(user_id), scope, &id, now_millis())? {
+        Ok(gen) => Ok(out([("generation", Value::I64(gen))])),
+        Err(refusal) => {
+            add_error(format!("clear kill switch refused: {refusal:?}"));
+            Ok(BTreeMap::new())
+        }
+    }
+}
+
+/// `KernelServices.get#RolloutStatus`: read blue/green or canary rollout status.
+fn get_rollout_status(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if user_with(USE_PERMISSION).is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let Some(rollout_id) = text(parameters, "rolloutId") else {
+        add_error("rolloutId is required");
+        return Ok(BTreeMap::new());
+    };
+    let Some(r) = rollout::load(facade, &rollout_id)? else {
+        add_error(format!("no rollout {rollout_id}"));
+        return Ok(BTreeMap::new());
+    };
+    let weight_bp = rollout::STEPS.get(r.step).map_or(0, |s| s.weight_bp);
+    Ok(out([(
+        "rollout",
+        from_json(&serde_json::json!({
+            "rolloutId": r.id,
+            "cell": r.cell,
+            "kind": format!("{:?}", r.kind),
+            "status": format!("{:?}", r.status),
+            "weightBp": weight_bp,
+            "stepIndex": r.step,
+        })),
+    )]))
+}
+
+/// `KernelServices.export#FocusCost`: export one UTC day of FOCUS 1.4 cost rows (`CO-FOCUS`).
+fn export_focus_cost(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if user_with(ADMIN_PERMISSION).is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let day_ms = text(parameters, "dayMillis")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or_else(now_millis);
+    let rows = cost_focus::export_day(facade, day_ms, &[])?;
+    let faults = cost_focus::validate(&rows);
+    Ok(out([
+        ("rows", from_json(&serde_json::Value::Array(rows))),
+        ("faults", from_json(&serde_json::json!(faults))),
+    ]))
+}
+
+/// `KernelServices.get#ClusterStatus`: read live Kubernetes node inventory, UIDs, heavy slots, and GPUs (`D100`).
+fn get_cluster_status(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    if user_with(ADMIN_PERMISSION).is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let context = text(parameters, "context");
+    let kube_cfg = match moqui_kube::KubeConfig::detect(context.as_deref()) {
+        Ok(c) => c,
+        Err(e) => {
+            add_error(format!("kube config: {e}"));
+            return Ok(BTreeMap::new());
+        }
+    };
+    let client = match moqui_kube::HttpKubeClient::new(kube_cfg) {
+        Ok(c) => c,
+        Err(e) => {
+            add_error(format!("kube client: {e}"));
+            return Ok(BTreeMap::new());
+        }
+    };
+    let nodes = match moqui_kube::KubeApi::list_nodes(&client) {
+        Ok(n) => n,
+        Err(e) => {
+            add_error(format!("kube list_nodes: {e}"));
+            return Ok(BTreeMap::new());
+        }
+    };
+    let items: Vec<serde_json::Value> = nodes
+        .iter()
+        .map(|n| {
+            serde_json::json!({
+                "name": n.name,
+                "uid": n.uid,
+                "ready": n.is_ready(),
+                "heavy": n.capacity.get("moqui.org/heavy"),
+                "gpus": n.allocatable_gpus(),
+            })
+        })
+        .collect();
+    Ok(out([("nodes", from_json(&serde_json::Value::Array(items)))]))
+}
+
+/// `KernelServices.bind#DurableRun`: internal service binding an `AgentRun` to a durable `ServiceJobRun` (`DE-CUTOVER`).
+fn bind_durable_run_service(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some(run_id) = text(parameters, "runId") else {
+        add_error("runId is required");
+        return Ok(BTreeMap::new());
+    };
+    let origin = text(parameters, "originCell").unwrap_or_else(|| "cell-local".into());
+    let service = text(parameters, "serviceName")
+        .unwrap_or_else(|| "org.moqui.code.AgentRunServices.run#AgentTurn".into());
+    let digest = text(parameters, "coordinatorDigest").unwrap_or_else(|| "sha256:v1".into());
+    let scope = text(parameters, "scope").unwrap_or_else(|| "cell".into());
+    let now = now_millis();
+    let request_key = text(parameters, "requestKey")
+        .unwrap_or_else(|| format!("{}:{run_id}", moqui_core::service::durable::utc_day(now)));
+    let params = json_param(parameters, "params");
+    match run::durable_bridge::bind_durable_run(
+        facade,
+        run::durable_bridge::DurableBindSpec {
+            origin_cell: &origin,
+            run_id: &run_id,
+            service_name: &service,
+            coordinator_digest: &digest,
+            scope: &scope,
+            request_key: &request_key,
+            params,
+            now_ms: now,
+        },
+    ) {
+        Ok(receipt) => Ok(out([
+            ("jobRunId", Value::string(receipt.job_run_id)),
+            ("epoch", Value::string(receipt.epoch)),
+        ])),
+        Err(err) => {
+            add_error(format!("bind durable run failed: {err:?}"));
+            Ok(BTreeMap::new())
+        }
+    }
+}
+
+/// `KernelServices.list#RepoForges`: list per-repo GitHub <-> Smithy migration stages (plan 17 SC-1).
+fn list_repo_forges(_parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if user_with(USE_PERMISSION).is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let repos = crate::egress::forge::list_repo_forges(facade)?;
+    let items: Vec<serde_json::Value> = repos.iter().map(crate::egress::forge::RepoForgePolicy::to_json).collect();
+    Ok(out([("repos", from_json(&serde_json::Value::Array(items)))]))
+}
+
+/// `KernelServices.migrate#RepoForge`: set, promote, or roll back one repo's forge stage (`AgentCodeAdmin`).
+fn migrate_repo_forge(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if user_with(ADMIN_PERMISSION).is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let Some(repo) = text(parameters, "repo") else {
+        add_error("repo is required");
+        return Ok(BTreeMap::new());
+    };
+    let action = text(parameters, "action").unwrap_or_else(|| "promote".into());
+    let router = crate::egress::forge::ForgeRouter::default();
+    for existing in crate::egress::forge::list_repo_forges(facade)? {
+        router.set_stage(&existing.repo, existing.stage, existing.mirror_url, existing.updated_ms);
+    }
+    let now = now_millis();
+    let res = match action.as_str() {
+        "set" => {
+            let stage_str = text(parameters, "stage").unwrap_or_else(|| "github".into());
+            crate::egress::forge::ForgeStage::parse(&stage_str)
+                .map(|stage| router.set_stage(&repo, stage, text(parameters, "mirrorUrl"), now))
+        }
+        "promote" => {
+            let lag = parameters
+                .get("mirrorLagCommits")
+                .and_then(|v| to_json(v).as_u64())
+                .unwrap_or(0);
+            let ci = parameters
+                .get("targetCiGreen")
+                .and_then(|v| to_json(v).as_bool())
+                .unwrap_or(true);
+            router.promote(
+                &repo,
+                &crate::egress::forge::MigrationPreflight {
+                    mirror_lag_commits: lag,
+                    target_ci_green: ci,
+                },
+                now,
+            )
+        }
+        "rollback" => router.rollback(&repo, now),
+        other => Err(format!("unknown migrate action: {other}")),
+    };
+    match res {
+        Ok(policy) => {
+            crate::egress::forge::save_repo_forge(facade, &policy)?;
+            Ok(out([("policy", from_json(&policy.to_json()))]))
+        }
+        Err(msg) => {
+            add_error(msg);
+            Ok(BTreeMap::new())
+        }
+    }
 }

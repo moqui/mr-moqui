@@ -44,6 +44,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="resultJson" type="text-very-long"/>
         <field name="changeSeq" type="number-integer"/>
         <field name="errorText" type="text-long"/>
+        <field name="commandHash" type="text-medium"><description>SHA-256 of the canonical command. A reused commandId
+            with another hash is refused (plan 14 §2.2 rule 3).</description></field>
     </entity>
 
     <entity entity-name="AgentCodeChange" package="moqui.agent.code" use="transactional" cache="never">
@@ -55,6 +57,111 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"><description>null = all</description></field>
         <field name="payloadJson" type="text-very-long"/>
         <field name="changeDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentCodeFeed" package="moqui.agent.code" use="configuration" cache="never">
+        <description>The feed generation (plans 14 §2.2). A client cursor from another generation gets a snapshot. An
+            owner move or a restore writes a new generation.</description>
+        <field name="feedId" type="id" is-pk="true"/>
+        <field name="generation" type="id"/>
+        <field name="rotatedDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentComputePool" package="moqui.agent.code" use="configuration" cache="never">
+        <description>One place that runs agent work behind the compute adapter contract (plan 15 §1.2). The row keeps
+            the last probe. Placement refuses a pool whose probe is stale or whose facts changed.</description>
+        <field name="poolId" type="id" is-pk="true"/>
+        <field name="hostKindEnumId" type="id"><description>AgentHostKind: AgwhLocal, AgwhSsh, AgwhKube, AgwhPod,
+            AgwhVm, AgwhKubeSandbox, AgwhApi</description></field>
+        <field name="machineId" type="text-medium"/>
+        <field name="tierEnumId" type="id"><description>AgentIsolationTier: AgtiT0 to AgtiT4</description></field>
+        <field name="capabilitiesJson" type="text-very-long"/>
+        <field name="capacityJson" type="text-long"/>
+        <field name="state" type="text-short"><description>ready, withdrawn, gone</description></field>
+        <field name="lastProbeAt" type="date-time"/>
+        <field name="qualificationId" type="text-medium"/>
+        <field name="factsDigest" type="text-medium"/>
+    </entity>
+
+    <entity entity-name="AgentCostRate" package="moqui.agent.code" use="configuration" cache="never">
+        <description>A price with an effective interval (plan 18 §2, §7). A priced row keeps the rateId it used, so a
+            later price change does not change an old cost. Kind tokens: the four rates are per million tokens of the
+            model named by scope.</description>
+        <field name="rateId" type="id" is-pk="true"/>
+        <field name="kind" type="text-short"><description>tokens, compute</description></field>
+        <field name="scope" type="text-medium"><description>The LlmModel modelId for kind tokens</description></field>
+        <field name="fromDate" type="date-time"/>
+        <field name="thruDate" type="date-time"/>
+        <field name="unit" type="text-short"><description>1M-tokens</description></field>
+        <field name="rateInput" type="currency-precise"/>
+        <field name="rateCachedInput" type="currency-precise"/>
+        <field name="rateCacheWrite" type="currency-precise"/>
+        <field name="rateOutput" type="currency-precise"/>
+        <field name="currencyUomId" type="id"/>
+        <field name="source" type="text-medium"><description>Where the price came from: a provider price page, a
+            contract or an admin</description></field>
+    </entity>
+
+    <entity entity-name="AgentRunCost" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The cost of one run, part by part (plan 18 §7). Each part has its amount and its basis: api (the
+            provider's usage at a pinned rate), estimate (some usage was estimated) or unknown (some call had no
+            rate).</description>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="conversationId" type="id"/>
+        <field name="projectId" type="id"/>
+        <field name="callCount" type="number-integer"/>
+        <field name="unknownCalls" type="number-integer"/>
+        <field name="inputTokens" type="number-integer"/>
+        <field name="cachedInputTokens" type="number-integer"/>
+        <field name="cacheWriteTokens" type="number-integer"/>
+        <field name="outputTokens" type="number-integer"/>
+        <field name="reasoningTokens" type="number-integer"/>
+        <field name="tokenAmount" type="currency-precise"/>
+        <field name="tokenBasis" type="text-short"><description>api, estimate, unknown</description></field>
+        <field name="computeAmount" type="currency-precise"/>
+        <field name="computeBasis" type="text-short"/>
+        <field name="currencyUomId" type="id"/>
+        <field name="status" type="text-short"><description>live, closed</description></field>
+        <field name="updatedDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentCostReservation" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A budget hold for one physical attempt of one effect (plan 18 §3.2). The key makes a retry of the
+            same attempt find its hold, not take a second one. IP-2.2 writes and settles these rows.</description>
+        <field name="originInstanceId" type="id" is-pk="true"/>
+        <field name="effectId" type="id" is-pk="true"/>
+        <field name="physicalAttemptSeq" type="number-integer" is-pk="true"/>
+        <field name="chargeKind" type="text-short" is-pk="true"><description>tokens, compute</description></field>
+        <field name="currencyUomId" type="id" is-pk="true"/>
+        <field name="budgetId" type="id"/>
+        <field name="runId" type="id"/>
+        <field name="heldAmount" type="currency-precise"/>
+        <field name="settledAmount" type="currency-precise"/>
+        <field name="rateId" type="id"/>
+        <field name="budgetIds" type="text-long"><description>Every budget the hold counts against, sorted, one per
+            line (plan 18 §5 rule 5).</description></field>
+        <field name="fenceGeneration" type="number-integer"><description>The dispatch fence the hold binds.</description></field>
+        <field name="status" type="text-short"><description>reserved, dispatched, unknown, settled or released (plan 18
+            §5 rule 12).</description></field>
+        <field name="proofRef" type="text-medium"><description>The final evidence: a provider usage record or proof of
+            no effect.</description></field>
+        <field name="createdDate" type="date-time"/>
+        <field name="settledDate" type="date-time"/>
+    </entity>
+    <entity entity-name="AgentBudget" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A spend limit for one user, group, project or run in one period (plan 18 §5). Held and settled
+            totals change only under the row lock, in the same transaction as the reservation.</description>
+        <field name="budgetId" type="id" is-pk="true"/>
+        <field name="scopeType" type="text-short"><description>user, group, project or run.</description></field>
+        <field name="scopeId" type="id"/>
+        <field name="currencyUomId" type="id"/>
+        <field name="limitAmount" type="currency-precise"/>
+        <field name="heldAmount" type="currency-precise"/>
+        <field name="settledAmount" type="currency-precise"/>
+        <field name="periodStartDate" type="date-time"/>
+        <field name="periodEndDate" type="date-time"/>
+        <field name="statusId" type="text-short"><description>open, or stopped after a charge over its bound.</description></field>
+        <index name="AGT_BUDGET_SCOPE"><index-field name="scopeType"/><index-field name="scopeId"/></index>
     </entity>
 
     <entity entity-name="AgentCodeEffect" package="moqui.agent.code" use="transactional" cache="never">
@@ -158,6 +265,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="removedDate" type="date-time"/>
         <field name="keepReason" type="text-medium"/>
         <field name="lastCheckedDate" type="date-time"/>
+        <field name="hostKindEnumId" type="id"><description>AgentHostKind of the pool that holds it (plan 15 §1.2)</description></field>
+        <field name="poolId" type="id"/>
+        <field name="taintJson" type="text-long"/>
+        <field name="taintVersion" type="number-integer"/>
+        <field name="sourceAclsJson" type="text-very-long"><description>Retained source ACLs: a list of reader sets. A reader must be on every one.</description></field>
+        <field name="writeSlotConversationId" type="id"/>
+        <field name="writeSlotGeneration" type="number-integer"/>
+        <field name="writeFence" type="number-integer"/>
     </entity>
 
     <entity entity-name="AgentCodeLaunch" package="moqui.agent.code" use="transactional" cache="never">
@@ -330,6 +445,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusId" type="id"/>
         <field name="deliveryStatusId" type="id"><description>pending, delivered, acknowledged, disposed</description></field>
         <field name="resultSummary" type="text-very-long"/>
+        <field name="terminalCause" type="text-short"><description>completed, failed, cancelled, lost. The first cause wins.</description></field>
+        <field name="handoffJson" type="text-very-long"><description>The handoff projection (plan 33 §5): typed fields only.</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="endedDate" type="date-time"/>
     </entity>
@@ -444,6 +561,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="coalesceWindowSeconds" type="number-integer"/>
         <field name="filtersJson" type="text-very-long"/>
         <field name="holdOffline" type="text-indicator"/>
+        <field name="signatureRequired" type="text-indicator"/>
+        <field name="tokenVersion" type="number-integer"/>
+        <field name="inputFieldsJson" type="text-very-long"><description>The enrolled input schema: the only body fields kept and rendered</description></field>
+        <field name="promptTemplate" type="text-very-long"><description>The pinned prompt; only {{field}} placeholders of enrolled fields render</description></field>
     </entity>
 
     <entity entity-name="AgentWebhookDelivery" package="moqui.agent.code" use="transactional" cache="never">
@@ -470,6 +591,43 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="firstDate" type="date-time"/>
         <field name="windowEndDate" type="date-time"/>
         <field name="lastDeliveryId" type="id"/>
+        <field name="slotKey" type="text-medium"><description>The occurrence a coalesced delivery joined</description></field>
+    </entity>
+
+    <entity entity-name="AgentScheduleOccurrence" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One claimed schedule slot (07 section 3.1). slotKey is the UTC due instant in milliseconds, manual:{requestId}
+            for Run now, or hook:{deliveryId}. The row is the launch deduplication boundary: one row, one launch.</description>
+        <field name="triggerId" type="id" is-pk="true"/>
+        <field name="slotKey" type="text-medium" is-pk="true"/>
+        <field name="scheduledDate" type="date-time"/>
+        <field name="statusId" type="text-short"><description>queued, running, succeeded, failed, skipped</description></field>
+        <field name="scheduleRevision" type="number-integer"/>
+        <field name="runAsUserId" type="id"/>
+        <field name="grantJson" type="text-very-long"><description>The bounded run grant: stored scope intersected with current rights</description></field>
+        <field name="runId" type="id"/>
+        <field name="reason" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="finishedDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentInboxEntry" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One attention item per recipient and committed event (08 section 1, notification inbox).</description>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="eventId" type="id" is-pk="true"/>
+        <field name="topic" type="text-medium"/>
+        <field name="kind" type="text-short"><description>completion, failure, approval, input, guest</description></field>
+        <field name="conversationId" type="id"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="readDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentPushSend" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One logical alert per user and event: a replayed effect finds the row and sends nothing.</description>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="eventId" type="id" is-pk="true"/>
+        <field name="subscriptionIds" type="text-long"><description>The devices whose agentPrefs allowed the alert</description></field>
+        <field name="payloadJson" type="text-long"/>
+        <field name="createdDate" type="date-time"/>
     </entity>
 
     <entity entity-name="AgentPreviewTab" package="moqui.agent.code" use="transactional" cache="never">
@@ -487,6 +645,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusText" type="text-long"/>
         <field name="createdDate" type="date-time"/>
         <field name="closedDate" type="date-time"/>
+        <field name="environmentId" type="id"/>
+        <field name="controlGeneration" type="number-integer"><description>Advances on owner or worker change; separate from the runner generation</description></field>
+        <field name="lastActiveDate" type="date-time"/>
     </entity>
 
     <entity entity-name="AgentBrowserProfile" package="moqui.agent.code" use="transactional" cache="never">
@@ -503,6 +664,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="tabId" type="id"/>
         <field name="runId" type="id"/>
         <field name="statusId" type="id"><description>running, succeeded, failed, interrupted</description></field>
+        <field name="requestId" type="text-medium"/>
+        <field name="ownerUserId" type="id"/>
         <field name="location" type="text-medium"/>
         <field name="startedDate" type="date-time"/>
         <field name="endedDate" type="date-time"/>
@@ -520,6 +683,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastTestDate" type="date-time"/>
         <field name="lastError" type="text-long"/>
         <field name="enabled" type="text-indicator"/>
+        <field name="scopesJson" type="text-long"/>
+        <field name="generation" type="number-integer"/>
+        <field name="statusId" type="id"><description>active, revoked</description></field>
+        <field name="inventoryJson" type="text-very-long"><description>The last inventory the enrolled host key signed (plan 08 §6): pins and devices.</description></field>
+        <field name="inventoryDate" type="date-time"/>
+        <field name="inventoryKeyId" type="id"/>
     </entity>
 
     <entity entity-name="AgentDeviceSession" package="moqui.agent.code" use="transactional" cache="never">
@@ -531,9 +700,52 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="conversationId" type="id"/>
         <field name="claimRunId" type="id"/>
         <field name="ownerEnumId" type="id"/>
-        <field name="statusId" type="id"/>
+        <field name="statusId" type="id"><description>opening, ready, closing, closed, cleanup_failed</description></field>
         <field name="openedDate" type="date-time"/>
         <field name="closedDate" type="date-time"/>
+        <field name="fenceToken" type="number-integer"/>
+        <field name="leaseExpireDate" type="date-time"/>
+        <field name="controlUserId" type="id"/>
+        <field name="backendRef" type="text-medium"><description>Pod UID or simulator UDID and deployment reference</description></field>
+        <field name="requestId" type="text-medium"/>
+    </entity>
+
+    <entity entity-name="AgentDeviceSlot" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One row per (deviceHostId, platform, deviceRef). The primary key serializes claims; liveSessionId allows one live lease. The last fence stays while the slot exists.</description>
+        <field name="deviceHostId" type="id" is-pk="true"/>
+        <field name="platform" type="text-medium" is-pk="true"/>
+        <field name="deviceRef" type="text-medium" is-pk="true"/>
+        <field name="liveSessionId" type="id"/>
+        <field name="fenceToken" type="number-integer"/>
+        <field name="quarantined" type="text-indicator"/>
+        <field name="lastChangeDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentDeviceRecording" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One screen recording of a device session (plan 08 §6): one running per session, 5 min and 100 MiB.</description>
+        <field name="recordingId" type="id" is-pk="true"/>
+        <field name="deviceSessionId" type="id"/>
+        <field name="fenceToken" type="number-integer"/>
+        <field name="ownerUserId" type="id"/>
+        <field name="requestId" type="text-medium"/>
+        <field name="statusId" type="id"><description>running, succeeded, limited, interrupted</description></field>
+        <field name="endReason" type="text-short"><description>stop, time, size, closed</description></field>
+        <field name="byteCount" type="number-integer"/>
+        <field name="artifactId" type="id"/>
+        <field name="startedDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <index name="AGDR_SESSION"><index-field name="deviceSessionId"/></index>
+    </entity>
+
+    <entity entity-name="AgentMcpAppContext" package="moqui.agent.code" use="transactional" cache="never">
+        <description>Model context text from one bound MCP App instance (plan 08 §5, IMP-037). One row per tool call.</description>
+        <field name="toolCallId" type="id" is-pk="true"/>
+        <field name="threadId" type="id"/>
+        <field name="serverId" type="id"/>
+        <field name="resourceUri" type="text-medium"/>
+        <field name="contextText" type="text-very-long"/>
+        <field name="approvalId" type="id"/>
+        <field name="updatedDate" type="date-time"/>
     </entity>
 
     <entity entity-name="AgentSecretSource" package="moqui.agent.code" use="transactional" cache="never">
@@ -543,6 +755,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="label" type="text-long"/>
         <field name="lastCheckDate" type="date-time"/>
         <field name="lastError" type="text-long"/>
+        <field name="ownerUserId" type="id"/>
+        <field name="vaultItemRef" type="text-medium"/>
     </entity>
 
     <entity entity-name="AgentSecretRequest" package="moqui.agent.code" use="transactional" cache="never">
@@ -559,6 +773,17 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fileExpireDate" type="date-time"/>
         <field name="pageUrl" type="text-medium"/>
         <field name="answeredDate" type="date-time"/>
+        <field name="label" type="text-medium"/>
+        <field name="reason" type="text-long"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="answeredByUserId" type="id"/>
+        <field name="secretRefHash" type="text-medium"><description>IP-4.4: the hash of the one-use reference; the reference itself is returned once.</description></field>
+        <field name="vaultItemRef" type="text-medium"><description>The broker's opaque item ID. Never a value.</description></field>
+        <field name="refExpireDate" type="date-time"/>
+        <field name="consumedDate" type="date-time"/>
+        <field name="consumerOperation" type="text-medium"/>
+        <field name="consumeReceipt" type="text-medium"/>
     </entity>
 
     <entity entity-name="AgentGuestShare" package="moqui.agent.code" use="transactional" cache="never">
@@ -571,6 +796,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="expireDate" type="date-time"/>
         <field name="endedDate" type="date-time"/>
         <field name="endReason" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
     </entity>
 
     <entity entity-name="AgentGuestMessage" package="moqui.agent.code" use="transactional" cache="never">
@@ -582,6 +808,30 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="receivedDate" type="date-time"/>
         <field name="decidedDate" type="date-time"/>
         <field name="runId" type="id"/>
+    </entity>
+
+    <entity entity-name="AgentImportReceipt" package="moqui.agent.code" use="transactional" cache="never">
+        <description>IP-4.7: one row per imported source item (plan 21 §12). The key is the source environment, kind and ID, so a
+            retry reuses the same destination and never writes twice.</description>
+        <field name="sourceEnvironmentKey" type="text-medium" is-pk="true"/>
+        <field name="sourceKind" type="text-short" is-pk="true"><description>v2_thread, v1_thread, codex_session, claude_session</description></field>
+        <field name="sourceId" type="text-medium" is-pk="true"/>
+        <field name="destinationId" type="id"/>
+        <field name="ownerUserId" type="id"/>
+        <field name="statusId" type="id"><description>committed, skipped</description></field>
+        <field name="reason" type="text-medium"/>
+        <field name="importedDate" type="date-time"/>
+        <field name="detailJson" type="text-very-long"/>
+    </entity>
+
+    <entity entity-name="AgentVoiceStream" package="moqui.agent.code" use="transactional" cache="never">
+        <field name="grantId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="conversationId" type="id"/>
+        <field name="language" type="text-short"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
     </entity>
 
     <entity entity-name="AgentVoiceModel" package="moqui.agent.code" use="transactional" cache="never">
@@ -653,6 +903,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="balanceEnumId" type="id"/>
         <field name="prSharingEnumId" type="id"/>
         <field name="viaEdgeNodeId" type="id"/>
+        <field name="scopesJson" type="text-long"><description>The enrolled RPC scope (plan 02 §3.4): read or delegate.</description></field>
+        <field name="generation" type="number-integer"><description>Moves on each enrollment and revocation; open streams and admissions bind to it.</description></field>
+        <field name="enabled" type="text-indicator"/>
     </entity>
 
     <entity entity-name="AgentLinkedThreadCache" package="moqui.agent.code" use="transactional" cache="never">
@@ -675,6 +928,58 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="purposeEnumId" type="id"><description>device-host, launch</description></field>
         <field name="lastTestDate" type="date-time"/>
         <field name="lastError" type="text-long"/>
+    </entity>
+
+    <!-- IP-4.2 (plan 08 §7, 02 §3.4): host keys, pairing enrollments, request nonces and forwarded receipts. -->
+    <entity entity-name="AgentHostKey" package="moqui.agent.code" use="transactional" cache="never">
+        <field name="hostKeyId" type="id" is-pk="true"/>
+        <field name="hostKindEnumId" type="id"><description>AghkLink or AghkDeviceHost</description></field>
+        <field name="hostId" type="id"/>
+        <field name="publicKey" type="text-medium"><description>Base64 of the raw 32-byte Ed25519 public key.</description></field>
+        <field name="keyHash" type="text-medium"/>
+        <field name="statusId" type="id"><description>AghkActive, AghkNext, AghkRevoked</description></field>
+        <field name="validFromDate" type="date-time"/>
+        <field name="validThruDate" type="date-time"/>
+        <field name="promoteByDate" type="date-time"><description>A next key: the 24 h promotion deadline.</description></field>
+        <field name="enrolledByUserId" type="id"/>
+        <field name="approvedByUserId" type="id"/>
+        <field name="revokedDate" type="date-time"/>
+        <index name="AGHK_HOST"><index-field name="hostKindEnumId"/><index-field name="hostId"/></index>
+    </entity>
+
+    <entity entity-name="AgentHostEnrollment" package="moqui.agent.code" use="transactional" cache="never">
+        <field name="enrollmentId" type="id" is-pk="true"/>
+        <field name="pairingCodeId" type="id"/>
+        <field name="hostKindEnumId" type="id"/>
+        <field name="hostLabel" type="text-long"/>
+        <field name="publicKey" type="text-medium"/>
+        <field name="keyHash" type="text-medium"/>
+        <field name="requestedScopesJson" type="text-long"/>
+        <field name="remoteEnvironmentId" type="id"/>
+        <field name="urlsJson" type="text-very-long"/>
+        <field name="statusId" type="id"><description>pending, approved, denied</description></field>
+        <field name="requestedByUserId" type="id"/>
+        <field name="decidedByUserId" type="id"/>
+        <field name="hostId" type="id"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="decidedDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentHostNonce" package="moqui.agent.code" use="transactional" cache="never">
+        <field name="hostKeyId" type="id" is-pk="true"/>
+        <field name="nonce" type="text-medium" is-pk="true"/>
+        <field name="seenDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentForwardReceipt" package="moqui.agent.code" use="transactional" cache="never">
+        <field name="hostKindEnumId" type="id" is-pk="true"/>
+        <field name="hostId" type="id" is-pk="true"/>
+        <field name="requestId" type="text-medium" is-pk="true"/>
+        <field name="rpc" type="text-medium"/>
+        <field name="requestHash" type="text-medium"/>
+        <field name="statusId" type="id"><description>admitted, completed</description></field>
+        <field name="resultJson" type="text-very-long"/>
+        <field name="createdDate" type="date-time"/>
     </entity>
 
     <entity entity-name="ClientPairingCode" package="moqui.security" use="transactional" cache="never">
@@ -755,5 +1060,524 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="targetText" type="text-medium"/>
         <field name="clientIp" type="text-medium"/>
         <field name="logDate" type="date-time"/>
+    </entity>
+
+    <!-- The resource limit catalog (plans/agent-code/34-Bottlenecks-Limits-Value.md sections 1 and 7, D74). Seed rows:
+        data/AgentCodeLimitData.xml. Checks: crates/moqui-code/src/limits.rs and scripts/check-limits.py. Writes stay on
+        operator identities: an agent cannot change a row. -->
+    <entity entity-name="ResourceLimit" package="moqui.agent.code" use="configuration" cache="never">
+        <description>One finite bound: a resource, a scope and a dimension. Zero is a hard zero. No row, no use.</description>
+        <field name="resourceType" type="id" is-pk="true"/>
+        <field name="scopeType" type="id" is-pk="true"/>
+        <field name="scopeId" type="id" is-pk="true"><description>A scope id, or * for every scope of the type.</description></field>
+        <field name="dimension" type="id" is-pk="true"/>
+        <field name="revision" type="number-integer"/>
+        <field name="settingKey" type="text-medium"/>
+        <field name="unit" type="id"/>
+        <field name="windowMs" type="number-integer"><description>0 for a concurrency bound; else the rate window.</description></field>
+        <field name="ownerRole" type="text-medium"/>
+        <field name="enforcementId" type="text-medium"/>
+        <field name="limitValue" type="number-integer"/>
+    </entity>
+    <entity entity-name="ResourceLimitChange" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The audit of each catalog change: who, why, the old and new value. Kept.</description>
+        <field name="changeId" type="id" is-pk="true"/>
+        <field name="resourceType" type="id"/>
+        <field name="scopeType" type="id"/>
+        <field name="scopeId" type="id"/>
+        <field name="dimension" type="id"/>
+        <field name="revision" type="number-integer"/>
+        <field name="oldValue" type="number-integer"/>
+        <field name="newValue" type="number-integer"/>
+        <field name="changedByUserId" type="id"/>
+        <field name="reason" type="text-long"/>
+        <field name="changeDate" type="date-time"/>
+    </entity>
+    <!-- K6a shared state (plan 06 sections 5 and 8; IP-3.1). -->
+    <entity entity-name="AgentStateLease" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A fencing lease on a board, board creation in a scope, or a spec ledger scope. The row stays after
+            release so the generation never goes back. Every write names the generation it holds.</description>
+        <field name="resourceKind" type="id" is-pk="true"/>
+        <field name="resourceId" type="text-medium" is-pk="true"/>
+        <field name="holderId" type="text-medium"><description>The authenticated writer: run:ID or user:ID. Null when free.</description></field>
+        <field name="generation" type="number-integer"/>
+        <field name="expireDate" type="date-time"/>
+        <index name="AGT_LEASE_HOLDER"><index-field name="holderId"/></index>
+    </entity>
+    <entity entity-name="AgentSpecScope" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The sequence counter of one spec ledger scope, locked for each append.</description>
+        <field name="scopeKind" type="id" is-pk="true"/>
+        <field name="scopeId" type="id" is-pk="true"/>
+        <field name="lastSequence" type="number-integer"/>
+    </entity>
+    <entity entity-name="AgentSpecEntry" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One immutable spec ledger entry: a rule, decision or constraint, or the retraction of one.
+            envelopeHash is SHA-256 of "moqui.code.spec.v1" LF canonical JSON of the immutable fields.</description>
+        <field name="specEntryId" type="id" is-pk="true"/>
+        <field name="specId" type="id"/>
+        <field name="kind" type="id"/>
+        <field name="scopeKind" type="id"/>
+        <field name="scopeId" type="id"/>
+        <field name="sequenceNum" type="number-integer"/>
+        <field name="supersedesSpecEntryId" type="id"/>
+        <field name="statusId" type="id"><description>AgseActive or AgseRetracted.</description></field>
+        <field name="bodyText" type="text-very-long"/>
+        <field name="bodyHash" type="text-medium"/>
+        <field name="shortText" type="text-medium"/>
+        <field name="pinned" type="text-indicator"/>
+        <field name="authorUserId" type="id"/>
+        <field name="authorRunId" type="id"/>
+        <field name="requestKey" type="text-medium"/>
+        <field name="sourceAclIds" type="text-long"><description>Sorted, comma separated.</description></field>
+        <field name="createdDate" type="date-time"/>
+        <field name="envelopeHash" type="text-medium"/>
+        <field name="signingKeyId" type="id"/>
+        <field name="signature" type="text-long"/>
+        <index name="AGT_SPEC_SEQ" unique="true"><index-field name="scopeKind"/><index-field name="scopeId"/><index-field name="sequenceNum"/></index>
+        <index name="AGT_SPEC_KEY"><index-field name="scopeKind"/><index-field name="scopeId"/><index-field name="requestKey"/></index>
+    </entity>
+    <entity entity-name="AgentSpecHead" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The current entry of one logical spec in a scope. Rebuildable from the ledger.</description>
+        <field name="scopeKind" type="id" is-pk="true"/>
+        <field name="scopeId" type="id" is-pk="true"/>
+        <field name="specId" type="id" is-pk="true"/>
+        <field name="specEntryId" type="id"/>
+        <field name="sourceAclIds" type="text-long"/>
+    </entity>
+    <entity entity-name="AgentMemoryDoc" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One bounded Markdown memory document of a scope (root, user or run). The revision's ACL set covers
+            its title and content. A live slug is unique in its scope.</description>
+        <field name="docId" type="id" is-pk="true"/>
+        <field name="scopeKind" type="id"/>
+        <field name="scopeId" type="id"/>
+        <field name="slug" type="text-medium"/>
+        <field name="title" type="text-medium"/>
+        <field name="summary" type="text-medium"/>
+        <field name="contentText" type="text-very-long"/>
+        <field name="contentHash" type="text-medium"/>
+        <field name="revision" type="number-integer"/>
+        <field name="createdByUserId" type="id"/>
+        <field name="updatedDate" type="date-time"/>
+        <field name="deletedDate" type="date-time"/>
+        <field name="sourceAclIds" type="text-long"/>
+        <index name="AGT_MEMORY_SCOPE"><index-field name="scopeKind"/><index-field name="scopeId"/><index-field name="slug"/></index>
+    </entity>
+    <entity entity-name="AgentMemoryIndex" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The index revision of one memory scope. Each save, rename and delete locks it and moves it on.</description>
+        <field name="scopeKind" type="id" is-pk="true"/>
+        <field name="scopeId" type="id" is-pk="true"/>
+        <field name="revision" type="number-integer"/>
+        <field name="updatedDate" type="date-time"/>
+    </entity>
+    <entity entity-name="AgentEventAnchor" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One anchor of the run event chains (plan 07 section 6.1): a Merkle root of the run heads at a cutoff,
+            linked to the anchor before by its manifest hash.</description>
+        <field name="anchorId" type="id" is-pk="true"/>
+        <field name="environmentId" type="id"/>
+        <field name="anchorSeq" type="number-integer"/>
+        <field name="previousAnchorHash" type="text-medium"/>
+        <field name="cutoffDate" type="date-time"/>
+        <field name="leafCount" type="number-integer"/>
+        <field name="rootHash" type="text-medium"/>
+        <field name="manifestJson" type="text-very-long"/>
+        <field name="manifestHash" type="text-medium"/>
+        <field name="keyId" type="id"/>
+        <field name="signature" type="text-long"/>
+        <field name="objectKey" type="text-medium"/>
+        <field name="statusId" type="id"><description>AgeaSealed (local), AgeaPublished (object store, signed).</description></field>
+        <field name="publishedDate" type="date-time"/>
+        <index name="AGT_ANCHOR_SEQ" unique="true"><index-field name="environmentId"/><index-field name="anchorSeq"/></index>
+    </entity>
+    <entity entity-name="AgentChannelGrant" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One version of the grant on an agent channel (plan 33 §2). An agent or the user proposes it; only the
+            channel owner commits it from the user interface, bound to grantHash and one command receipt.</description>
+        <field name="channelId" type="id" is-pk="true"/>
+        <field name="grantVersion" type="number-integer" is-pk="true"/>
+        <field name="grantHash" type="text-medium"><description>SHA-256 of the canonical members, operations, expiry and limits.</description></field>
+        <field name="grantJson" type="text-very-long"/>
+        <field name="state" type="text-short"><description>proposed, active, superseded, closed.</description></field>
+        <field name="proposedBy" type="text-medium"><description>user:ID or run:ID.</description></field>
+        <field name="decisionReceiptId" type="id"/>
+        <field name="decidedByUserId" type="id"/>
+        <field name="decidedDate" type="date-time"/>
+        <field name="launchReceiptId" type="id"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="operations" type="text-medium"><description>Sorted, comma separated, such as agent.send,agent.ask.</description></field>
+        <field name="messageBudget" type="number-integer"/>
+        <field name="usedMessages" type="number-integer"/>
+        <field name="reservedMessages" type="number-integer"/>
+        <field name="createdDate" type="date-time"/>
+        <index name="AGT_CHGRANT_RECEIPT"><index-field name="decisionReceiptId"/></index>
+    </entity>
+    <entity entity-name="AgentChannelMember" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One run on an agent channel. reachAcls is the sender's whole reachable data scope; acceptAcls is the
+            approved input scope; rootIds are the mounted roots a file reference can name.</description>
+        <field name="channelId" type="id" is-pk="true"/>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="conversationId" type="id"/>
+        <field name="role" type="text-short"><description>parent, child, peer.</description></field>
+        <field name="state" type="text-short"><description>active, finished, removed.</description></field>
+        <field name="grantVersion" type="number-integer"/>
+        <field name="workloadGen" type="number-integer"/>
+        <field name="reachAcls" type="text-long"/>
+        <field name="acceptAcls" type="text-long"/>
+        <field name="rootIds" type="text-long"/>
+        <field name="inputCursor" type="number-integer"/>
+        <index name="AGT_CHMEMBER_RUN"><index-field name="runId"/></index>
+    </entity>
+    <entity entity-name="AgentChannelDelivery" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One recipient of one channel message (the mailbox state model of plan 21 §4.10).</description>
+        <field name="channelId" type="id" is-pk="true"/>
+        <field name="messageId" type="id" is-pk="true"/>
+        <field name="recipientRunId" type="id" is-pk="true"/>
+        <field name="messageSeq" type="number-integer"/>
+        <field name="intent" type="text-short"><description>inform, wake, reply, handoff.</description></field>
+        <field name="recipientGen" type="number-integer"/>
+        <field name="state" type="text-short"><description>pending, claimed, acknowledged, delivered, disposed, restricted.</description></field>
+        <field name="reason" type="text-medium"/>
+        <field name="boundTurnId" type="text-medium"/>
+        <field name="providerOpKey" type="text-medium"/>
+        <field name="updatedDate" type="date-time"/>
+        <index name="AGT_CHDELIVERY_INBOX"><index-field name="recipientRunId"/><index-field name="state"/></index>
+    </entity>
+    <entity entity-name="AgentChannelAsk" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The one outcome of an agent ask, keyed by the ask message. The reply commits here with the reply message.</description>
+        <field name="askId" type="id" is-pk="true"/>
+        <field name="channelId" type="id"/>
+        <field name="askerRunId" type="id"/>
+        <field name="targetRunId" type="id"/>
+        <field name="deadlineDate" type="date-time"/>
+        <field name="state" type="text-short"><description>open, replied, timeout, closed.</description></field>
+        <field name="reason" type="text-medium"/>
+        <field name="replyMessageId" type="id"/>
+        <field name="consumed" type="text-indicator"/>
+        <index name="AGT_CHASK_ASKER"><index-field name="askerRunId"/><index-field name="state"/></index>
+    </entity>
+    <entity entity-name="AgentFileClaim" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A coordination claim on one canonical root-relative path. It gives no write authority.</description>
+        <field name="channelId" type="id" is-pk="true"/>
+        <field name="projectId" type="id" is-pk="true"/>
+        <field name="path" type="text-long" is-pk="true"/>
+        <field name="claimId" type="id"/>
+        <field name="holderRunId" type="id"/>
+        <field name="grantVersion" type="number-integer"/>
+        <field name="createdDate" type="date-time"/>
+        <index name="AGT_CLAIM_ID"><index-field name="claimId"/></index>
+    </entity>
+    <entity entity-name="AgentChannelFinding" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A withheld secret in a channel send. Only the HMAC of the matched value is kept.</description>
+        <field name="findingId" type="id" is-pk="true"/>
+        <field name="channelId" type="id"/>
+        <field name="senderRunId" type="id"/>
+        <field name="toolCallId" type="text-medium"/>
+        <field name="valueHmac" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+    </entity>
+    <entity entity-name="AgentKillSwitch" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A kill switch (plan 16 §1.3). Only the operator control plane and the incident service set or clear
+            it. Each change takes the next value of one global generation, so a permit sees any change.</description>
+        <field name="scopeKind" type="text-short" is-pk="true"><description>fleet, cell, project, driver, provider, model, tool, landingHold, egressLockdown.</description></field>
+        <field name="scopeId" type="text-medium" is-pk="true"><description>* for all.</description></field>
+        <field name="active" type="text-indicator"/>
+        <field name="reason" type="text-medium"/>
+        <field name="setBy" type="text-medium"/>
+        <field name="setDate" type="date-time"/>
+        <field name="clearedBy" type="text-medium"/>
+        <field name="clearedDate" type="date-time"/>
+        <field name="incidentId" type="id"/>
+        <field name="generation" type="number-integer"/>
+        <index name="AGT_SWITCH_GEN"><index-field name="generation"/></index>
+    </entity>
+    <entity entity-name="AgentRollout" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A blue/green or canary rollout (plan 16 §3, §4). One active rollout per cell. The salt keys the
+            cohort hash of project IDs.</description>
+        <field name="rolloutId" type="id" is-pk="true"/>
+        <field name="kind" type="text-short"><description>server, image or artifact.</description></field>
+        <field name="cellId" type="id"/>
+        <field name="salt" type="text-short"><description>128 bits as 32 hex characters.</description></field>
+        <field name="keyKind" type="text-short"/>
+        <field name="stepIndex" type="number-integer"><description>0-based index into the §4.3 step table.</description></field>
+        <field name="weightBp" type="number-integer"><description>Green weight in basis points.</description></field>
+        <field name="statusId" type="text-short"><description>active, held, aborted or promoted.</description></field>
+        <field name="startedBy" type="text-medium"/>
+        <field name="startedDate" type="date-time"/>
+        <field name="stepStartedDate" type="date-time"/>
+        <field name="fastPath" type="text-indicator"/>
+        <field name="releaseJobId" type="id"/>
+        <field name="stageGeneration" type="number-integer"/>
+        <field name="routeGeneration" type="number-integer"/>
+        <field name="incidentId" type="id"/>
+        <field name="lastUpdated" type="date-time"/>
+        <index name="AGT_ROLLOUT_CELL"><index-field name="cellId"/><index-field name="statusId"/></index>
+    </entity>
+    <entity entity-name="AgentRolloutTarget" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The pinned digest of one color of a rollout, and the stateless path prefixes under the canary.</description>
+        <field name="rolloutId" type="id" is-pk="true"/>
+        <field name="color" type="text-short" is-pk="true"/>
+        <field name="digest" type="text-long"><description>Image digests or an artifact version ID.</description></field>
+        <field name="routeMatch" type="text-long"><description>Path prefixes, one per line.</description></field>
+    </entity>
+    <entity entity-name="AgentRolloutCheck" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One metric comparison of one step evaluation (plan 16 §4.4).</description>
+        <field name="checkId" type="id" is-pk="true"/>
+        <field name="rolloutId" type="id"/>
+        <field name="stepIndex" type="number-integer"/>
+        <field name="metric" type="text-short"/>
+        <field name="blueValue" type="number-float"/>
+        <field name="greenValue" type="number-float"/>
+        <field name="outcome" type="text-short"><description>pass, insufficient or fail.</description></field>
+        <field name="sample" type="number-integer"/>
+        <field name="checkDate" type="date-time"/>
+        <index name="AGT_ROLLOUT_CHECK"><index-field name="rolloutId"/></index>
+    </entity>
+    <entity entity-name="AgentRolloutPin" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The color and digest a run keeps from admission to end (plan 16 §3.2, §4.1). Retries and restores
+            read it; a promotion does not change it.</description>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="rolloutId" type="id"/>
+        <field name="color" type="text-short"/>
+        <field name="digest" type="text-long"/>
+        <field name="stepIndex" type="number-integer"/>
+        <field name="pinDate" type="date-time"/>
+        <index name="AGT_ROLLOUT_PIN"><index-field name="rolloutId"/></index>
+    </entity>
+    <entity entity-name="AgentArtifactVersion" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One version of a data artifact the system may change (plan 16 §6.1): skill text, a prompt part,
+            a memory entry, a tool description or a routing row. Never code or policy.</description>
+        <field name="artifactId" type="text-medium" is-pk="true"/>
+        <field name="digest" type="text-medium" is-pk="true"/>
+        <field name="kind" type="text-short"/>
+        <field name="scope" type="text-medium"/>
+        <field name="body" type="text-very-long"/>
+        <field name="parentDigest" type="text-medium"/>
+        <field name="statusId" type="text-short"><description>candidate, active, rollback or retired.</description></field>
+        <field name="createdBy" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+    </entity>
+    <entity entity-name="AgentImprovementProposal" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A proposed artifact version (plan 16 §6.2). A person approves the exact candidate digest. Only the
+            fenced rollout job activates it.</description>
+        <field name="proposalId" type="id" is-pk="true"/>
+        <field name="artifactId" type="text-medium"/>
+        <field name="scope" type="text-medium"/>
+        <field name="candidateDigest" type="text-medium"/>
+        <field name="baseDigest" type="text-medium"/>
+        <field name="reason" type="text-medium"/>
+        <field name="statusId" type="text-short"><description>proposed, approved or activated.</description></field>
+        <field name="approvedBy" type="text-medium"/>
+        <field name="approvedDigest" type="text-medium"/>
+        <field name="approvedDate" type="date-time"/>
+        <field name="activatedDate" type="date-time"/>
+        <field name="createdDate" type="date-time"/>
+        <index name="AGT_PROPOSAL_SCOPE"><index-field name="scope"/></index>
+    </entity>
+    <entity entity-name="AgentEvalRun" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The immutable receipt of one eval comparison (plan 16 §6.3 rule 9), signed by the eval worker.
+            One per proposal.</description>
+        <field name="evalRunId" type="id" is-pk="true"/>
+        <field name="proposalId" type="id"/>
+        <field name="receiptJson" type="text-very-long"/>
+        <field name="signature" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <index name="AGT_EVAL_PROPOSAL" unique="true"><index-field name="proposalId"/></index>
+    </entity>
+    <entity entity-name="AgentLandingQueue" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One landing queue per target (plan 04 §3): the queue lock, the next sequence and the publish
+            fence. Projects that map to one host repository and ref share it.</description>
+        <field name="repositoryId" type="text-medium" is-pk="true"/>
+        <field name="targetRef" type="text-medium" is-pk="true"/>
+        <field name="nextSeq" type="number-integer"/>
+        <field name="publishFence" type="number-integer"/>
+        <field name="tipCommitId" type="text-medium"><description>The last commit this queue landed.</description></field>
+        <field name="lastUpdated" type="date-time"/>
+    </entity>
+    <entity entity-name="AgentLandingRequest" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One landing request (plan 04 §3). States AglrQueued, AglrBuilding, AglrVerifying,
+            AglrPublishing, AglrUnknown, AglrLanded, AglrRefused, AglrFailed and AglrCancelled.</description>
+        <field name="landingId" type="id" is-pk="true"/>
+        <field name="projectId" type="id"/>
+        <field name="conversationId" type="id"/>
+        <field name="workRootId" type="id"/>
+        <field name="requestedByUserId" type="id"/>
+        <field name="repositoryId" type="text-medium"/>
+        <field name="targetRef" type="text-medium"/>
+        <field name="queueSeq" type="number-integer"/>
+        <field name="requestKey" type="text-medium"/>
+        <field name="statusId" type="text-short"/>
+        <field name="checkpointId" type="id"/>
+        <field name="sourceWorktreeTreeHash" type="text-medium"/>
+        <field name="ownershipDigest" type="text-medium"/>
+        <field name="operationIdsJson" type="text-very-long"/>
+        <field name="attempt" type="number-integer"/>
+        <field name="predecessorLandingId" type="id"/>
+        <field name="batchId" type="id"/>
+        <field name="expectedBaseCommitId" type="text-medium"/>
+        <field name="policySourceCommitId" type="text-medium"/>
+        <field name="landingAttemptId" type="text-medium"/>
+        <field name="fenceGeneration" type="number-integer"/>
+        <field name="candidateRef" type="text-medium"/>
+        <field name="candidateCommitId" type="text-medium"/>
+        <field name="candidateTreeHash" type="text-medium"/>
+        <field name="checkSpecDigest" type="text-medium"/>
+        <field name="pipelineRunId" type="id"/>
+        <field name="receiptId" type="text-medium"/>
+        <field name="approvedDigest" type="text-medium"/>
+        <field name="approvedBy" type="id"/>
+        <field name="approvedDate" type="date-time"/>
+        <field name="publishFence" type="number-integer"/>
+        <field name="requestedDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <field name="reasonCode" type="text-short"/>
+        <field name="reasonJson" type="text-long"/>
+        <index name="AGT_LANDING_SEQ" unique="true"><index-field name="repositoryId"/><index-field name="targetRef"/><index-field name="queueSeq"/></index>
+        <index name="AGT_LANDING_KEY" unique="true"><index-field name="repositoryId"/><index-field name="targetRef"/><index-field name="requestKey"/></index>
+    </entity>
+    <entity entity-name="AgentLandingReservation" package="moqui.agent.code" use="transactional" cache="never">
+        <description>An operation id reserved by an open landing request on one target (plan 04 §3).</description>
+        <field name="repositoryId" type="text-medium" is-pk="true"/>
+        <field name="targetRef" type="text-medium" is-pk="true"/>
+        <field name="operationId" type="text-medium" is-pk="true"/>
+        <field name="landingId" type="id"/>
+    </entity>
+    <entity entity-name="AgentRestoreGate" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One check of a restored database (plan 23 §7.4). Effects and ingress stay closed until the latest
+            check is open: the deletion ledger verifies, deletions apply, holds are unknown and a fresh activation
+            arrives.</description>
+        <field name="restoreId" type="id" is-pk="true"/>
+        <field name="restorePointDate" type="date-time"/>
+        <field name="checkedDate" type="date-time"/>
+        <field name="statusId" type="text-short"><description>open or closed.</description></field>
+        <field name="reasonText" type="text-long"/>
+        <field name="ledgerSeq" type="number-integer"/>
+    </entity>
+    <entity entity-name="AgentBrokerRoute" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One broker credential route (plan 05 §4). It fixes tenant, cell, broker role, item, field, origin, operation set and approval mode. One active revision.</description>
+        <field name="routeId" type="id" is-pk="true"/>
+        <field name="tenantId" type="id"/>
+        <field name="cellId" type="id"/>
+        <field name="brokerRole" type="text-medium"/>
+        <field name="itemId" type="id"/>
+        <field name="fieldName" type="text-medium"/>
+        <field name="origin" type="text-medium"/>
+        <field name="operationsText" type="text-long"><description>Allowed operation IDs, one per line</description></field>
+        <field name="approvalEnumId" type="id"><description>machine, user</description></field>
+        <field name="revision" type="number-integer"/>
+        <field name="revocationSeq" type="number-integer"/>
+        <field name="enabled" type="text-indicator"/>
+    </entity>
+
+    <entity entity-name="AgentBrokerLease" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A signed vault lease for one broker instance (ask, approve, use, revoke). Keyed for retry by broker instance and request ID.</description>
+        <field name="leaseId" type="id" is-pk="true"/>
+        <field name="brokerInstanceId" type="id"/>
+        <field name="requestId" type="text-medium"/>
+        <field name="routeId" type="id"/>
+        <field name="operationId" type="text-medium"/>
+        <field name="revision" type="number-integer"/>
+        <field name="bindingDigest" type="text-medium"><description>SHA-256 over every resolved route field, the broker instance, the ephemeral key and the run binding</description></field>
+        <field name="ephemeralKey" type="text-medium"/>
+        <field name="userId" type="id"/>
+        <field name="runId" type="id"/>
+        <field name="runGeneration" type="number-integer"/>
+        <field name="statusId" type="id"><description>asked, approved, used, revoked</description></field>
+        <field name="expireDate" type="date-time"/>
+        <field name="approverId" type="id"/>
+        <field name="useCount" type="number-integer"/>
+        <field name="lastUseDate" type="date-time"/>
+        <field name="createdDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentSigningKey" package="moqui.agent.code" use="transactional" cache="never">
+        <description>Registered record signing keys (plan 06 §8.1, 07 §6.1). Public keys only; the sign key stays in the vault role. Retired keys verify history; revoked keys verify nothing.</description>
+        <field name="keyId" type="id" is-pk="true"/>
+        <field name="roleEnumId" type="id"><description>AgskRoomSpec or AgskAnchor</description></field>
+        <field name="domainsJson" type="text-long"/>
+        <field name="publicKey" type="text-medium"><description>Base64 of the raw 32-byte Ed25519 public key.</description></field>
+        <field name="statusId" type="id"><description>active, retired, revoked</description></field>
+        <field name="createdDate" type="date-time"/>
+        <field name="retiredDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentAuditStream" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The head of one application audit stream (plan 07 §6). An append locks this row, so appends are serial.</description>
+        <field name="streamId" type="id" is-pk="true"/>
+        <field name="lastSeq" type="number-integer"/>
+        <field name="lastHash" type="text-medium"/>
+    </entity>
+
+    <entity entity-name="AgentAuditEvent" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One application audit event, hash-chained in its stream (plan 07 §6, plan 16 §1.3 step 5). IDs, actors, reasons and generations only; no grant values, tokens or keys.</description>
+        <field name="streamId" type="id" is-pk="true"/>
+        <field name="auditSeq" type="number-integer" is-pk="true"/>
+        <field name="eventType" type="text-short"/>
+        <field name="payloadJson" type="text-long"/>
+        <field name="eventDate" type="date-time"/>
+        <field name="prevHash" type="text-medium"/>
+        <field name="eventHash" type="text-medium"/>
+    </entity>
+
+    <entity entity-name="AgentRunnerEventBatch" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A committed runner event batch (plan 07 §6 step 8): the frame range, its digest and the eventSeq range it was given. A gap receipt marks frames the runner could not supply (a stream.gap event). Kept for the life of the replayable run.</description>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="runnerGeneration" type="number-integer" is-pk="true"/>
+        <field name="sessionId" type="id" is-pk="true"/>
+        <field name="firstFrameId" type="number-integer" is-pk="true"/>
+        <field name="lastFrameId" type="number-integer"/>
+        <field name="frameCount" type="number-integer"/>
+        <field name="digest" type="text-medium"/>
+        <field name="firstEventSeq" type="number-integer"/>
+        <field name="lastEventSeq" type="number-integer"/>
+        <field name="kindEnumId" type="id"><description>frames or gap</description></field>
+        <field name="createdDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentCostAdjustment" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One reconciliation adjustment (plan 18 §6 step 6): the bill minus our sum for one check, billing scope, interval, currency and bill revision. A separate line; closed amounts do not change.</description>
+        <field name="adjustmentId" type="id" is-pk="true"/>
+        <field name="checkKind" type="text-short"><description>token, cloud or split</description></field>
+        <field name="billingScope" type="text-medium"><description>The API workspace (endpointId) or the cloud billing tag</description></field>
+        <field name="fromDate" type="date-time"/>
+        <field name="thruDate" type="date-time"/>
+        <field name="billRevision" type="text-medium"/>
+        <field name="currencyUomId" type="id"/>
+        <field name="amount" type="currency-precise"/>
+        <field name="ourAmount" type="currency-precise"/>
+        <field name="billedAmount" type="currency-precise"/>
+        <field name="reason" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="lastUpdatedDate" type="date-time"/>
+        <field name="supersededDate" type="date-time"><description>Set when a newer bill revision of the same key arrives.</description></field>
+        <index name="AGT_COST_ADJ_KEY" unique="true"><index-field name="checkKind"/><index-field name="billingScope"/><index-field name="fromDate"/><index-field name="currencyUomId"/><index-field name="billRevision"/></index>
+    </entity>
+
+    <entity entity-name="AgentRunCrash" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One crashed attempt of a run (plan 16 §1.4). Two distinct attempts quarantine the run.</description>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="attemptId" type="id" is-pk="true"/>
+        <field name="errorClass" type="text-short"/>
+        <field name="crashDate" type="date-time"/>
+    </entity>
+    <entity entity-name="AgentSecretExposure" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A late secret match in a retained record (plan 32 §5, SEC-08). The record stays quarantined until
+            the incident records recovery. Only the keyed HMAC of the value is kept.</description>
+        <field name="exposureId" type="id" is-pk="true"/>
+        <field name="sourceEntity" type="text-medium"/>
+        <field name="sourcePk" type="text-medium"/>
+        <field name="sourceField" type="text-short"/>
+        <field name="valueHmac" type="text-medium"/>
+        <field name="encoding" type="text-short"/>
+        <field name="state" type="text-short"><description>quarantined, resolved.</description></field>
+        <field name="incidentId" type="id"/>
+        <field name="detectedDate" type="date-time"/>
+        <field name="resolvedDate" type="date-time"/>
+        <index name="AGT_EXPOSURE_SRC"><index-field name="sourceEntity"/><index-field name="sourcePk"/></index>
+    </entity>
+    <entity entity-name="AgentCodeRepoForge" package="moqui.agent.code" use="transactional" cache="never">
+        <description>Per-repository GitHub &lt;-&gt; Smithy chunked migration stage (plan 17 SC-1). Unlisted repos default to smithy.</description>
+        <field name="repoKey" type="text-medium" is-pk="true"/>
+        <field name="stage" type="text-short"><description>github, dual_github_primary, dual_smithy_primary, smithy.</description></field>
+        <field name="mirrorUrl" type="text-medium"/>
+        <field name="updatedDate" type="date-time"/>
     </entity>
 </entities>

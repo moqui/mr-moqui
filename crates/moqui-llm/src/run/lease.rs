@@ -89,6 +89,10 @@ pub fn claim_generation(facade: &EntityFacade, run_id: &str, owner: &str, lease:
             if crate::text_of(&row, "externalHarnessId").is_some() {
                 return Ok(None);
             }
+            // a durable job owns a bound run; the legacy lease never claims it
+            if crate::text_of(&row, "durableJobRunId").is_some() {
+                return Ok(None);
+            }
             let holder = crate::text_of(&row, "leaseOwner");
             let renewal = holder.as_deref() == Some(owner);
             let lapsed = row
@@ -257,6 +261,7 @@ pub fn sweep(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Error> {
         Ok(facade
             .find(RUN)?
             .condition(Condition::is_null("externalHarnessId"))
+            .condition(Condition::is_null("durableJobRunId"))
             .condition(Condition::is_in(
                 "statusId",
                 vec![

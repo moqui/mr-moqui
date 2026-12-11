@@ -1,0 +1,89 @@
+{
+ "name": "shell-other-changes-move-only-the-cursor",
+ "reducer": "shell",
+ "steps": [
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "new",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 1
+    },
+    "snapshot": {
+     "sequence": 1,
+     "threads": [
+      {
+       "id": "t1",
+       "title": "A"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 2
+    },
+    "change": {
+     "sequence": 2,
+     "type": "run.updated",
+     "threadId": "t1",
+     "projectId": null,
+     "payload": {
+      "runId": "r1",
+      "threadId": "t1",
+      "status": "running"
+     }
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 3
+    },
+    "change": {
+     "sequence": 3,
+     "type": "project.upserted",
+     "threadId": null,
+     "projectId": null,
+     "payload": {
+      "id": "p1"
+     }
+    }
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "status": "live",
+   "generation": "g1",
+   "top": 3,
+   "floor": 1,
+   "seen": [
+    2,
+    3
+   ],
+   "threads": {
+    "t1": {
+     "id": "t1",
+     "title": "A"
+    }
+   },
+   "threadSeq": {
+    "t1": 0
+   },
+   "removed": []
+  },
+  "resume": {
+   "generation": "g1",
+   "afterSequence": 1
+  }
+ }
+}

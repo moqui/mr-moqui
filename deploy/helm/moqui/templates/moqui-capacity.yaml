@@ -1,0 +1,57 @@
+{{- if .Values.capacity.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: moqui-capacity
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    app.kubernetes.io/name: moqui-capacity
+spec:
+  replicas: {{ .Values.capacity.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: moqui-capacity
+  template:
+    metadata:
+      labels:
+        {{- include "moqui.labels" . | nindent 8 }}
+        app.kubernetes.io/name: moqui-capacity
+    spec:
+      serviceAccountName: moqui-capacity
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: capacity
+          image: {{ .Values.capacity.image }}
+          imagePullPolicy: {{ .Values.capacity.imagePullPolicy | default "IfNotPresent" }}
+          {{- if .Values.capacity.command }}
+          command:
+            {{- toYaml .Values.capacity.command | nindent 12 }}
+          {{- end }}
+          env:
+            - name: MOQUI_ENV
+              value: {{ .Values.env | quote }}
+            - name: MOQUI_CAPACITY_NAMESPACE
+              value: {{ .Values.namespaces.system | quote }}
+            - name: MOQUI_CAPACITY_LEASE
+              value: {{ .Values.capacity.leaseName | quote }}
+            - name: MOQUI_CAPACITY_POLL_SECS
+              value: {{ .Values.capacity.pollIntervalSeconds | quote }}
+            - name: MOQUI_CAPACITY_HEAVY_MEM_PCT
+              value: {{ .Values.capacity.heavyMemoryPercent | quote }}
+            - name: MOQUI_CAPACITY_HEAVY_CPU_PCT
+              value: {{ .Values.capacity.heavyCpuPercent | quote }}
+            - name: MOQUI_CONTROL_PLANE_URL
+              value: "http://mr-moqui.{{ .Values.namespaces.system }}.svc.cluster.local:{{ .Values.controlPlane.httpPort }}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.capacity.resources | nindent 12 }}
+{{- end }}

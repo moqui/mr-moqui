@@ -10,17 +10,57 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# The H4 pair (plan 02 §5.2): the command server of the `work` container and the shell shim of the `agent` container.
+# The sources are in src/exec, because the repository ignores every `bin` directory.
+[[bin]]
+name = "code-exec"
+path = "src/exec/code_exec_main.rs"
+
+[[bin]]
+name = "moqui-sh"
+path = "src/exec/moqui_sh_main.rs"
+
+# The PoC session Pod tool (deploy/poc): manifest, ensure and revoke through kubectl.
+[[bin]]
+name = "moqui-kube"
+path = "src/kube/moqui_kube_main.rs"
+
+# The real moqui-egress HTTP broker binary (plan 05, 32, D5, D77).
+[[bin]]
+name = "moqui-egress"
+path = "src/egress/egress_main.rs"
+
+# The real lab control-plane HTTP server for kind test-env verification (plan 01, 16, D101).
+[[bin]]
+name = "moqui-lab-control"
+path = "src/lab_control_main.rs"
+
 [dependencies]
 moqui-core = { workspace = true }
-moqui-lib = { workspace = true }
+moqui-kube = { workspace = true }
+moqui-lib = { workspace = true, features = ["sigv4"] }
 moqui-db = { workspace = true }
 getrandom = { workspace = true }
 inventory = { workspace = true }
 jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+rust_decimal = { workspace = true }
 sha2 = { workspace = true }
+base64 = { workspace = true }
+ed25519-dalek = { workspace = true }
+rusqlite = { workspace = true }
 tracing = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process", "net", "event"] }
+# SO_PEERCRED for code-exec: rustix reads a peer in another PID namespace (pid 0) as an error (DECISIONS 220).
+libc = "0.2"
+
+[dev-dependencies]
+moqui-core = { workspace = true, features = ["test-support"] }
+# CL-RESUME (src/ws_tests.rs) runs the client's sync engine (moqui_client::code) against the real Session.
+moqui-client = { path = "../moqui-client" }
 
 [lints]
 workspace = true

@@ -31,7 +31,7 @@ use crate::shell::{
     interaction_mode_enum, runtime_mode_enum, runtime_mode_rank, thread_for, CONVERSATION, CONVERSATION_USER, SURFACE,
     TAG,
 };
-use crate::support::{int_of, parse_iso, stamp, text_of};
+use crate::support::{int_of, millis_of, parse_iso, stamp, text_of};
 
 /// The longest tag (T3: 64, one line).
 pub const TAG_MAX: usize = 64;
@@ -232,6 +232,81 @@ fn one_line(text: &str) -> bool {
     !text.contains(['\n', '\r'])
 }
 
+/// The `workspaceStrategy` of a new thread (T3's shapes): `root {branch?}` works in the project root; `worktree
+/// {baseRef, branch?}` writes an `AgentWorkRoot` of kind worktree that the first run makes. `existing_worktree` and
+/// `startFromOrigin` come with the worktree package.
+fn workspace(
+    call: &Call<'_>,
+    row: &mut EntityValue,
+    thread_id: &str,
+    strategy: &serde_json::Value,
+) -> Result<(), CommandError> {
+    let text = |name: &str| {
+        strategy
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    match text("type").as_deref() {
+        Some("root") => {
+            if let Some(branch) = text("branch") {
+                row.set("branch", Value::string(branch));
+            }
+            Ok(())
+        }
+        Some("worktree") => {
+            if strategy.get("startFromOrigin").and_then(serde_json::Value::as_bool) == Some(true) {
+                return Err(CommandError::invalid("startFromOrigin is not supported yet"));
+            }
+            let project_id = text_of(row, "projectId")
+                .ok_or_else(|| CommandError::invalid("a worktree thread needs a projectId"))?;
+            let root = call
+                .facade
+                .find("moqui.agent.code.AgentProject")
+                .and_then(|find| find.eq("projectId", Value::string(&project_id)).disable_authz().one())
+                .map_err(|err| failed(&err))?
+                .and_then(|project| text_of(&project, "rootLocation"))
+                .map(std::path::PathBuf::from)
+                .filter(|root| crate::checkpoint::is_repo(root))
+                .ok_or_else(|| {
+                    CommandError::invalid(format!("the root of project {project_id} is not a Git work tree"))
+                })?;
+            let base_ref = text("baseRef").unwrap_or_else(|| "HEAD".into());
+            crate::worktree::resolve(&root, &base_ref).map_err(|err| CommandError::invalid(err.to_string()))?;
+            let branch = text("branch").unwrap_or_else(|| crate::worktree::default_branch(thread_id));
+            if !crate::worktree::valid_branch(&root, &branch) {
+                return Err(CommandError::invalid(format!("{branch} is not a valid branch name")));
+            }
+            let location = crate::worktree::location(&crate::worktree::directory(call.facade), &root, &branch);
+            let mut work_root = call
+                .facade
+                .make_value("moqui.agent.code.AgentWorkRoot")
+                .map_err(|err| failed(&err))?;
+            work_root
+                .set_sequenced_id_primary(call.facade)
+                .map_err(|err| failed(&err))?;
+            work_root.set("projectId", Value::string(&project_id));
+            work_root.set("conversationId", Value::string(thread_id));
+            work_root.set("kindEnumId", Value::string("AgwkWorktree"));
+            work_root.set("location", Value::string(location.to_string_lossy()));
+            work_root.set("branch", Value::string(&branch));
+            work_root.set("baseRef", Value::string(&base_ref));
+            work_root.set("createdDate", stamp(call.now));
+            work_root.create(call.facade).map_err(|err| failed(&err))?;
+            row.set(
+                "workRootId",
+                Value::string(text_of(&work_root, "workRootId").unwrap_or_default()),
+            );
+            row.set("branch", Value::string(branch));
+            Ok(())
+        }
+        Some("existing_worktree") => Err(CommandError::invalid("existing_worktree is not supported yet")),
+        _ => Err(CommandError::invalid("workspaceStrategy.type is root or worktree")),
+    }
+}
+
 fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let facade = call.facade;
     let mut row = facade.make_value(CONVERSATION).map_err(|err| failed(&err))?;
@@ -259,7 +334,8 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
             .find("moqui.agent.code.AgentProject")
             .and_then(|find| find.eq("projectId", Value::string(&project_id)).disable_authz().count())
             .map_err(|err| failed(&err))?;
-        if exists == 0 {
+        if exists == 0 || !may_work_in(call, &project_id)? {
+            // a project the user is not a member of is not there for the user
             return Err(CommandError::not_found(format!("there is no project {project_id}")));
         }
         row.set("projectId", Value::string(project_id));
@@ -300,6 +376,9 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     if let Some(branch) = call.text("branch") {
         row.set("branch", Value::string(branch));
     }
+    if let Some(strategy) = call.command.get("workspaceStrategy").filter(|value| !value.is_null()) {
+        workspace(call, &mut row, &thread_id, strategy)?;
+    }
     row.set("userId", Value::string(call.user_id));
     row.set("surfaceEnumId", Value::string(SURFACE));
     row.set("statusId", Value::string("AgcActive"));
@@ -314,6 +393,25 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     user.set("readThroughSeq", Value::I64(0));
     user.create(facade).map_err(|err| failed(&err))?;
     upserted(call, &thread_id)
+}
+
+/// Whether the user may start threads in the project: an `AgentProjectMember` row as owner or member (not viewer)
+/// that has not ended (agent-code 02 section 1.1: projects one is a member of).
+fn may_work_in(call: &Call<'_>, project_id: &str) -> Result<bool, CommandError> {
+    let member = call
+        .facade
+        .find("moqui.agent.code.AgentProjectMember")
+        .and_then(|find| {
+            find.eq("projectId", Value::string(project_id))
+                .eq("userId", Value::string(call.user_id))
+                .disable_authz()
+                .one()
+        })
+        .map_err(|err| failed(&err))?;
+    Ok(member.is_some_and(|member| {
+        text_of(&member, "roleEnumId").as_deref() != Some("AgpmViewer")
+            && millis_of(&member, "thruDate").is_none_or(|thru| thru > call.now)
+    }))
 }
 
 fn archive(call: &mut Call<'_>) -> Result<Outcome, CommandError> {

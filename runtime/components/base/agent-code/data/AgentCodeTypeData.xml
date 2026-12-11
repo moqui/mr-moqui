@@ -37,6 +37,22 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="AghdAcpRegistry" enumTypeId="AgentHarnessDriver" enumCode="acpRegistry" sequenceNum="12" description="ACP Registry"/>
     <moqui.basic.Enumeration enumId="AghdAcpLocal" enumTypeId="AgentHarnessDriver" enumCode="acp" sequenceNum="13" description="ACP (local)"/>
 
+    <moqui.basic.EnumerationType enumTypeId="AgentHostKind" description="Agent Compute Host Kind"/>
+    <moqui.basic.Enumeration enumId="AgwhLocal" enumTypeId="AgentHostKind" enumCode="local" sequenceNum="1" description="Process on this machine"/>
+    <moqui.basic.Enumeration enumId="AgwhSsh" enumTypeId="AgentHostKind" enumCode="ssh" sequenceNum="2" description="Linked host"/>
+    <moqui.basic.Enumeration enumId="AgwhKube" enumTypeId="AgentHostKind" enumCode="kube" sequenceNum="3" description="Kubernetes session pod"/>
+    <moqui.basic.Enumeration enumId="AgwhPod" enumTypeId="AgentHostKind" enumCode="pod" sequenceNum="4" description="Podman or Docker"/>
+    <moqui.basic.Enumeration enumId="AgwhVm" enumTypeId="AgentHostKind" enumCode="vm" sequenceNum="5" description="Desktop VM"/>
+    <moqui.basic.Enumeration enumId="AgwhKubeSandbox" enumTypeId="AgentHostKind" enumCode="kube-sandbox" sequenceNum="6" description="Kubernetes SandboxClaim"/>
+    <moqui.basic.Enumeration enumId="AgwhApi" enumTypeId="AgentHostKind" enumCode="api" sequenceNum="7" description="Hosted sandbox API"/>
+
+    <moqui.basic.EnumerationType enumTypeId="AgentIsolationTier" description="Agent Isolation Tier"/>
+    <moqui.basic.Enumeration enumId="AgtiT0" enumTypeId="AgentIsolationTier" enumCode="T0" sequenceNum="0" description="No sandbox: fixtures only, never placed"/>
+    <moqui.basic.Enumeration enumId="AgtiT1" enumTypeId="AgentIsolationTier" enumCode="T1" sequenceNum="1" description="Per-process OS sandbox"/>
+    <moqui.basic.Enumeration enumId="AgtiT2" enumTypeId="AgentIsolationTier" enumCode="T2" sequenceNum="2" description="Containers with user namespaces"/>
+    <moqui.basic.Enumeration enumId="AgtiT3" enumTypeId="AgentIsolationTier" enumCode="T3" sequenceNum="3" description="User-space kernel"/>
+    <moqui.basic.Enumeration enumId="AgtiT4" enumTypeId="AgentIsolationTier" enumCode="T4" sequenceNum="4" description="Hardware VM per session"/>
+
     <moqui.basic.EnumerationType enumTypeId="AgentRuntimeMode" description="Agent Runtime Mode"/>
     <moqui.basic.Enumeration enumId="AgrmReadOnly" enumTypeId="AgentRuntimeMode" enumCode="read-only" sequenceNum="1" description="Read only"/>
     <moqui.basic.Enumeration enumId="AgrmApproval" enumTypeId="AgentRuntimeMode" enumCode="approval-required" sequenceNum="2" description="Approval required"/>
@@ -52,6 +68,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="AgdmQueue" enumTypeId="AgentDispatchMode" enumCode="queue" sequenceNum="1" description="Queue"/>
     <moqui.basic.Enumeration enumId="AgdmSteer" enumTypeId="AgentDispatchMode" enumCode="steer" sequenceNum="2" description="Steer"/>
     <moqui.basic.Enumeration enumId="AgdmInterrupt" enumTypeId="AgentDispatchMode" enumCode="interrupt" sequenceNum="3" description="Interrupt"/>
+    <moqui.basic.Enumeration enumId="AgdmStart" enumTypeId="AgentDispatchMode" enumCode="start" sequenceNum="4" description="Start Immediately"/>
+    <moqui.basic.Enumeration enumId="AgdmDefer" enumTypeId="AgentDispatchMode" enumCode="defer" sequenceNum="5" description="Defer Start"/>
 
     <moqui.basic.EnumerationType enumTypeId="AgentConversationNotify" description="Agent Thread Notification"/>
     <moqui.basic.Enumeration enumId="AgcnDefault" enumTypeId="AgentConversationNotify" enumCode="default" sequenceNum="1" description="Default"/>
@@ -111,4 +129,52 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgceRunning" toStatusId="AgceDone" transitionName="Finish"/>
     <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgceRunning" toStatusId="AgceFailed" transitionName="Fail"/>
     <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgceFailed" toStatusId="AgceQueued" transitionName="Retry"/>
+
+    <!-- Harness runs (plans/agent-code/02-Orchestration.md section 5). The framework's AgentRun states stay as they
+         are; Agent Code adds its own states and transitions here (DECISIONS-FOR-REVIEW.md row 14). -->
+    <moqui.basic.StatusItem statusId="AgrQueued" statusTypeId="AgentRun" statusCode="queued" sequenceNum="20" description="Queued"/>
+    <moqui.basic.StatusItem statusId="AgrPrepared" statusTypeId="AgentRun" statusCode="prepared" sequenceNum="21" description="Prepared"/>
+    <moqui.basic.StatusItem statusId="AgrInterrupted" statusTypeId="AgentRun" statusCode="interrupted" sequenceNum="22" description="Interrupted"/>
+    <moqui.basic.StatusItem statusId="AgrLimited" statusTypeId="AgentRun" statusCode="limited" sequenceNum="23" description="Usage Limit" statusColor="warning"/>
+    <moqui.basic.StatusItem statusId="AgrRolledBack" statusTypeId="AgentRun" statusCode="rolled_back" sequenceNum="24" description="Rolled Back"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgrQueued" toStatusId="AgrSubmitted" transitionName="Dequeue"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgrQueued" toStatusId="AgrCanceled" transitionName="Cancel"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgrPrepared" toStatusId="AgrSubmitted" transitionName="Launch"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgrPrepared" toStatusId="AgrCanceled" transitionName="Cancel"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgrSubmitted" toStatusId="AgrQueued" transitionName="Requeue"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgrSubmitted" toStatusId="AgrInterrupted" transitionName="Interrupt"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgrWorking" toStatusId="AgrInterrupted" transitionName="Interrupt"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgrWorking" toStatusId="AgrLimited" transitionName="Usage Limit"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgrInputRequired" toStatusId="AgrInterrupted" transitionName="Interrupt"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgrCompleted" toStatusId="AgrRolledBack" transitionName="Roll Back"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgrInterrupted" toStatusId="AgrRolledBack" transitionName="Roll Back"/>
+
+    <moqui.basic.StatusType statusTypeId="AgentHarnessSession" description="Agent Harness Session"/>
+    <moqui.basic.StatusItem statusId="AghsStarting" statusTypeId="AgentHarnessSession" statusCode="starting" sequenceNum="1" description="Starting"/>
+    <moqui.basic.StatusItem statusId="AghsReady" statusTypeId="AgentHarnessSession" statusCode="ready" sequenceNum="2" description="Ready"/>
+    <moqui.basic.StatusItem statusId="AghsRunning" statusTypeId="AgentHarnessSession" statusCode="running" sequenceNum="3" description="Running"/>
+    <moqui.basic.StatusItem statusId="AghsWaiting" statusTypeId="AgentHarnessSession" statusCode="waiting" sequenceNum="4" description="Waiting"/>
+    <moqui.basic.StatusItem statusId="AghsStopped" statusTypeId="AgentHarnessSession" statusCode="stopped" sequenceNum="5" description="Stopped"/>
+    <moqui.basic.StatusItem statusId="AghsError" statusTypeId="AgentHarnessSession" statusCode="error" sequenceNum="6" description="Error" statusColor="negative"/>
+
+    <moqui.basic.StatusType statusTypeId="AgentHarnessThread" description="Agent Harness Thread"/>
+    <moqui.basic.StatusItem statusId="AghtNotLoaded" statusTypeId="AgentHarnessThread" statusCode="not_loaded" sequenceNum="1" description="Not Loaded"/>
+    <moqui.basic.StatusItem statusId="AghtIdle" statusTypeId="AgentHarnessThread" statusCode="idle" sequenceNum="2" description="Idle"/>
+    <moqui.basic.StatusItem statusId="AghtActive" statusTypeId="AgentHarnessThread" statusCode="active" sequenceNum="3" description="Active"/>
+    <moqui.basic.StatusItem statusId="AghtArchived" statusTypeId="AgentHarnessThread" statusCode="archived" sequenceNum="4" description="Archived"/>
+    <moqui.basic.StatusItem statusId="AghtClosed" statusTypeId="AgentHarnessThread" statusCode="closed" sequenceNum="5" description="Closed"/>
+    <moqui.basic.StatusItem statusId="AghtError" statusTypeId="AgentHarnessThread" statusCode="error" sequenceNum="6" description="Error" statusColor="negative"/>
+
+    <moqui.basic.EnumerationType enumTypeId="AgentRunAttemptReason" description="Agent Run Attempt Reason"/>
+    <moqui.basic.Enumeration enumId="AgraFirst" enumTypeId="AgentRunAttemptReason" enumCode="first" sequenceNum="1" description="First"/>
+    <moqui.basic.Enumeration enumId="AgraSteeringRestart" enumTypeId="AgentRunAttemptReason" enumCode="steering_restart" sequenceNum="2" description="Steering Restart"/>
+    <moqui.basic.Enumeration enumId="AgraRecovery" enumTypeId="AgentRunAttemptReason" enumCode="recovery" sequenceNum="3" description="Recovery"/>
+
+    <moqui.basic.Enumeration enumId="AgikSteer" enumTypeId="AgentInputKind" enumCode="steer" sequenceNum="20" description="Steer"/>
+    <!-- Scheduled tasks and the attention topics (plan 08 sections 1 and 9, IP-4.1) -->
+    <moqui.basic.Enumeration enumId="AgttCodeTask" enumTypeId="AgentTriggerType" enumCode="code_task" sequenceNum="3" description="Agent Code Task"/>
+    <moqui.security.user.NotificationTopic topic="AgentCode" description="Agent Code runs" receiveNotifications="Y" pushNotifications="Y" persistOnSend="Y" isPrivate="Y"/>
+    <moqui.security.user.NotificationTopic topic="AgentCodeApproval" description="Agent Code approvals" receiveNotifications="Y" pushNotifications="Y" persistOnSend="Y" isPrivate="Y"/>
+    <moqui.security.user.NotificationTopic topic="AgentCodeInput" description="Agent Code input requests" receiveNotifications="Y" pushNotifications="Y" persistOnSend="Y" isPrivate="Y"/>
+    <moqui.security.user.NotificationTopic topic="AgentCodeGuest" description="Agent Code guest messages" receiveNotifications="Y" pushNotifications="Y" persistOnSend="Y" isPrivate="Y"/>
 </entity-facade-xml>

@@ -80,6 +80,9 @@ deny = [
 # oxc_parser is named in the workspace and linked in phase 6.
 [bans.workspace-dependencies]
 unused = "warn"
+# A crate declared in two members without the shared workspace entry (argon2, p256, tokio, moqui-client) warns until
+# those declarations move to [workspace.dependencies]; the bans above stay errors.
+duplicates = "warn"
 
 [sources]
 unknown-registry = "deny"

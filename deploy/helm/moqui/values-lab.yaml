@@ -1,0 +1,76 @@
+# Lab overrides for the kind test environment (D90, D101).
+# Runs REAL binaries (moqui-lab-control, moqui-egress, moqui-capacity) and REAL PostgreSQL 18 in kind-moqui-lab!
+
+env: lab
+
+admission:
+  enabled: true
+
+gpu:
+  enabled: true
+  kataVfioRuntimeClass:
+    enabled: false
+
+labPostgres:
+  enabled: true
+  image: localhost/moqui-pg:lab
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+
+controlPlane:
+  enabled: true
+  slot: blue
+  replicas: 1
+  image: localhost/moqui-control:lab
+  imagePullPolicy: IfNotPresent
+  command: ["/usr/local/bin/moqui-lab-control"]
+  standInMode: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 192Mi
+
+egress:
+  enabled: true
+  replicas: 1
+  image: localhost/moqui-control:lab
+  imagePullPolicy: IfNotPresent
+  command: ["/usr/local/bin/moqui-egress"]
+  standInMode: false
+  fixtureProviders: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 192Mi
+
+capacity:
+  enabled: true
+  replicas: 1
+  image: localhost/moqui-control:lab
+  imagePullPolicy: IfNotPresent
+  command: ["/usr/local/bin/moqui-capacity"]
+  standInMode: false
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 150m
+      memory: 128Mi
+
+gateway:
+  enabled: false
+
+networkPolicy:
+  enabled: true

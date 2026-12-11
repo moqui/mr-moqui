@@ -1,0 +1,122 @@
+{
+ "name": "shell-repeats-and-late-commits",
+ "reducer": "shell",
+ "steps": [
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "new",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 0
+    },
+    "snapshot": {
+     "sequence": 0,
+     "threads": []
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 2
+    },
+    "change": {
+     "sequence": 2,
+     "type": "thread.upserted",
+     "threadId": "t1",
+     "projectId": null,
+     "payload": {
+      "id": "t1",
+      "title": "two"
+     }
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 2
+    },
+    "change": {
+     "sequence": 2,
+     "type": "thread.upserted",
+     "threadId": "t1",
+     "projectId": null,
+     "payload": {
+      "id": "t1",
+      "title": "two"
+     }
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 1
+    },
+    "change": {
+     "sequence": 1,
+     "type": "thread.upserted",
+     "threadId": "t1",
+     "projectId": null,
+     "payload": {
+      "id": "t1",
+      "title": "one"
+     }
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 1
+    },
+    "change": {
+     "sequence": 1,
+     "type": "thread.upserted",
+     "threadId": "t1",
+     "projectId": null,
+     "payload": {
+      "id": "t1",
+      "title": "one"
+     }
+    }
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "status": "live",
+   "generation": "g1",
+   "top": 2,
+   "floor": 0,
+   "seen": [
+    1,
+    2
+   ],
+   "threads": {
+    "t1": {
+     "id": "t1",
+     "title": "two"
+    }
+   },
+   "threadSeq": {
+    "t1": 2
+   },
+   "removed": []
+  },
+  "resume": {
+   "generation": "g1",
+   "afterSequence": 0
+  }
+ }
+}

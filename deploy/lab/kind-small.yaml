@@ -1,0 +1,13 @@
+# The small lab: one node that is control plane and worker, with the default kind CNI.
+# It runs the smoke test on a shared development host. deploy/lab/lab.sh up small
+# It proves the pins, the container provider and the cgroup setup. It proves no traffic, zone or fault case.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    labels: {topology.kubernetes.io/zone: lab-a}
+    kubeadmConfigPatches:
+      - |
+        kind: KubeletConfiguration
+        systemReserved: {cpu: 200m, memory: 256Mi}
+        evictionHard: {memory.available: 200Mi}

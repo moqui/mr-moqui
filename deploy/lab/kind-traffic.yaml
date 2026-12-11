@@ -1,0 +1,15 @@
+# The full traffic lab: one control plane and three workers in three lab zones.
+# Cilium replaces the default CNI and kube-proxy. Use it on a dedicated test host: deploy/lab/lab.sh up full
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  disableDefaultCNI: true
+  kubeProxyMode: none
+nodes:
+  - role: control-plane
+  - role: worker
+    labels: {topology.kubernetes.io/zone: lab-a}
+  - role: worker
+    labels: {topology.kubernetes.io/zone: lab-b}
+  - role: worker
+    labels: {topology.kubernetes.io/zone: lab-c}
