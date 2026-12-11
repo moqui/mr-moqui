@@ -44,57 +44,46 @@ object ExternalLinks {
   }
 
   /**
-   * Open [url] in an external app/browser without looping back into this app when this app is also
-   * registered as a handler for the URL.
+   * Open [url] in another app, never back in this one. When this app does not take the URL, Android picks as it always
+   * does (the user's default browser, or its own chooser). When it does (a host of MOQUI_ANDROID_LINK_HOSTS or a scheme
+   * of MOQUI_ANDROID_LINK_SCHEMES), the user's default handler opens it if that is another app, the only other handler
+   * if there is one, and otherwise a chooser that leaves this app out.
    */
   @JvmStatic
   fun openExternal(context: Context, url: String) {
     val uri = Uri.parse(url)
-    val base = Intent(Intent.ACTION_VIEW, uri)
+    val base = Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
     val pm = context.packageManager
     val resolved: List<ResolveInfo> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      pm.queryIntentActivities(
-        base,
-        PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
-      )
+      pm.queryIntentActivities(base, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
     } else {
       @Suppress("DEPRECATION")
       pm.queryIntentActivities(base, PackageManager.MATCH_DEFAULT_ONLY)
     }
-
     val selfPackage = context.packageName
-    val selfMatches = resolved.any { it.activityInfo?.packageName == selfPackage }
-    val seen = HashSet<String>()
-    val others = resolved.filter { info ->
-      val activity = info.activityInfo ?: return@filter false
-      if (activity.packageName == selfPackage) return@filter false
-      seen.add("${activity.packageName}/${activity.name}")
+    if (resolved.none { it.activityInfo?.packageName == selfPackage }) {
+      context.startActivity(base)
+      return
     }
-
-    when {
-      others.size == 1 -> {
-        val target = others[0].activityInfo
-        val direct = Intent(Intent.ACTION_VIEW, uri).apply {
-          component = ComponentName(target.packageName, target.name)
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(direct)
-      }
-      others.size > 1 || selfMatches -> {
-        val chooser = Intent.createChooser(base, null).apply {
-          putExtra(
-            Intent.EXTRA_EXCLUDE_COMPONENTS,
-            arrayOf(ComponentName(context, MainActivity::class.java))
-          )
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(chooser)
-      }
-      else -> {
-        base.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(base)
-      }
+    val others = resolved.mapNotNull { it.activityInfo }.filter { it.packageName != selfPackage }
+      .distinctBy { "${it.packageName}/${it.name}" }
+    // the user's default: a handler of the list when one is set, the system's resolver (not in the list) when none is
+    val preferred = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      pm.resolveActivity(base, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+    } else {
+      @Suppress("DEPRECATION")
+      pm.resolveActivity(base, PackageManager.MATCH_DEFAULT_ONLY)
+    }?.activityInfo?.let { info -> others.firstOrNull { it.packageName == info.packageName && it.name == info.name } }
+    val target = preferred ?: others.singleOrNull()
+    if (target != null) {
+      context.startActivity(Intent(base).apply { component = ComponentName(target.packageName, target.name) })
+      return
     }
+    val chooser = Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), null).apply {
+      putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, MainActivity::class.java)))
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(chooser)
   }
 
   /** Open Android's native ACTION_SEND chooser for plain text / URL, excluding MainActivity. */

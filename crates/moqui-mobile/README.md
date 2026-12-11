@@ -103,17 +103,22 @@ Do not change the Tauri `identifier`: the Kotlin package and the Rust glue use `
 
 ### Links to the app
 
-A build with `MOQUI_ANDROID_LINK_HOSTS` (for example `example.com,www.example.com`) and optional `MOQUI_ANDROID_LINK_SCHEMES` (for example `myapp`) takes links to those hosts or custom schemes:
+A build with `MOQUI_ANDROID_LINK_HOSTS` (for example `example.com,www.example.com`), `MOQUI_ANDROID_LINK_SCHEMES`
+(for example `myapp`), or both, takes links to those hosts and with those schemes:
 
-- Android offers the app for an http or https link to one of the hosts, or a link with one of the custom schemes ("Open with").
-- A shared text's first link matching those hosts or custom schemes opens as that link; any other shared text goes to the shell's Share to
+- Android offers the app for an http or https link to one of the hosts, and for a link with one of the schemes ("Open
+  with").
+- A shared text's first such link opens as that link; any other shared text goes to the shell's Share to
   ([Share and autofill](#share-and-autofill)).
 - The link goes to the server page, not to the browser. The page takes it with `moquiDesktop.links.on(fn)`: `fn`
   gets each link's URL, also the links that came before the page loaded (at most 4 are kept).
-- The page opens the link itself. For web links the app checks the scheme (http or https), the host (exactly one of the list),
-  the port and that the link has no user or password; for custom schemes it checks that the scheme is in the configured list.
-- Opening an external URL from the page (`open_url`) excludes the current package so a build claiming web hosts does not loop back to itself.
-- The bridge also exposes `moquiDesktop.share(text, title)` (Android share sheet) and `moquiDesktop.openLinkSettings()` (Android Open by default settings for this app).
+- The page opens the link itself. For a web link the app checks only the scheme (http or https), the host (exactly
+  one of the list), the port and that the link has no user or password; for a custom scheme, that it is one of the
+  list. Any app can claim a custom scheme, so the page treats the link as untrusted input.
+- `moquiDesktop.openExternal(url)` never opens a link back in the app: when the app takes the URL, the user's
+  default handler opens it if that is another app, or else a chooser without the app.
+- Either variable checks its names at build time: a scheme is 2 to 32 letters, digits, `+`, `.` or `-`, starts with a
+  letter, and is not http, https, file, content, javascript, data, intent, about, blob or `org.moqui.mobile`.
 
 Without these variables, the app has no such filter and takes no web or custom-scheme link.
 

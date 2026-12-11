@@ -16,6 +16,9 @@ class SharedLinksTest {
         assertEquals("https://ex.am/abc?si=x",
             SharedLinks.first("https://other.org/a then https://ex.am/abc?si=x.", hosts))
         assertEquals("http://EXAMPLE.com/a", SharedLinks.first("(http://EXAMPLE.com/a)", hosts))
+        // run on from a word and a colon, with or without custom schemes
+        assertEquals("https://example.com/x", SharedLinks.first("Link:https://example.com/x", hosts))
+        assertEquals("https://example.com/x", SharedLinks.first("Link:https://example.com/x", hosts, arrayOf("myapp")))
     }
 
     @Test

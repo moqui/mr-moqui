@@ -15,13 +15,20 @@ package org.moqui.mobile
 
 /** The link in a text shared to the app (MainActivity.shared): plain Kotlin, so a JVM test runs it. */
 object SharedLinks {
-  private val LINK = Regex("""[a-z][a-z0-9+.-]*:[^\s<>"']+""", RegexOption.IGNORE_CASE)
+  private val WEB_LINK = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+  private val SCHEME_LINK = Regex("""[a-z][a-z0-9+.-]*:[^\s<>"']+""", RegexOption.IGNORE_CASE)
   private const val LINK_MAX = 2048
 
-  /** The first http(s) link matching [hosts] or custom-scheme link matching [schemes] in [text], or null. */
+  /**
+   * The first http(s) link to one of [hosts], or link of one of the custom [schemes], in [text]; null when there is none.
+   * The web links are looked for on their own, so one run on from a word and a colon ("Link:https://...") is found.
+   */
   fun first(text: String, hosts: Array<String>, schemes: Array<String> = emptyArray()): String? {
     if (hosts.isEmpty() && schemes.isEmpty()) return null
-    for (match in LINK.findAll(text.take(16 * 1024))) {
+    val searched = text.take(16 * 1024)
+    val web = if (hosts.isEmpty()) emptySequence() else WEB_LINK.findAll(searched)
+    val custom = if (schemes.isEmpty()) emptySequence() else SCHEME_LINK.findAll(searched)
+    for (match in (web + custom).sortedBy { it.range.first }) {
       val link = match.value.trimEnd('.', ',', ')', ']', '!', '?', ';', ':')
       if (link.length > LINK_MAX) continue
       val scheme = link.substringBefore(':').lowercase()
