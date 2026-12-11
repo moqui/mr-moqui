@@ -198,9 +198,7 @@ fn exchange_code(
     if !moqui_lib::codec::constant_time_eq(challenge_of(verifier).as_bytes(), challenge.as_bytes()) {
         return Err(OAuthError::grant("the code_verifier does not match the code_challenge"));
     }
-    let refresh = moqui_core::user::random_string(48).map_err(|error| OAuthError::server(error.to_string()))?;
-    let refresh_hash =
-        moqui_core::user::single_use_hash(&refresh).map_err(|error| OAuthError::server(error.to_string()))?;
+    let (refresh, refresh_hash) = refresh_token(&grant_id)?;
     let (access, access_hash) = access_key(facade, &grant, settings)?;
     let issued = facade
         .transactions_for(GRANT)
@@ -234,6 +232,15 @@ fn exchange_code(
     })
 }
 
+/// A refresh token of `grant_id`: `<grantId>.<random>`, and its stored hash. The grant it names is found by the id, so
+/// any token of the grant but its current one, the one before it or older, is known as a reuse.
+fn refresh_token(grant_id: &str) -> Result<(String, String), OAuthError> {
+    let random = moqui_core::user::random_string(48).map_err(|error| OAuthError::server(error.to_string()))?;
+    let token = format!("{grant_id}.{random}");
+    let hash = moqui_core::user::single_use_hash(&token).map_err(|error| OAuthError::server(error.to_string()))?;
+    Ok((token, hash))
+}
+
 fn exchange_refresh(
     facade: &EntityFacade,
     settings: &Settings,
@@ -243,22 +250,29 @@ fn exchange_refresh(
     if refresh.is_empty() {
         return Err(OAuthError::request("refresh_token is required"));
     }
-    let hashed = moqui_core::user::single_use_hash(refresh).map_err(|error| OAuthError::server(error.to_string()))?;
-    let Some(grant) = read_grant(facade, "refreshHash", &hashed)? else {
-        // a refresh token used after its successor was issued: one of the two holders is not the client (OAuth 2.1
-        // §4.3.1), so the grant ends
-        if let Some(replaced) = read_grant(facade, "previousRefreshHash", &hashed)? {
-            revoke_grant(facade, &text_of(&replaced, "grantId").unwrap_or_default());
-            return Err(OAuthError::grant(
-                "the refresh token was used already; its grant is revoked",
-            ));
-        }
+    let Some((grant_id, _)) = refresh
+        .split_once('.')
+        .filter(|(id, rest)| !id.is_empty() && !rest.is_empty())
+    else {
         return Err(OAuthError::grant("the refresh token is not valid"));
     };
-    let grant_id = text_of(&grant, "grantId").unwrap_or_default();
+    let hashed = moqui_core::user::single_use_hash(refresh).map_err(|error| OAuthError::server(error.to_string()))?;
+    let Some(grant) = read_grant(facade, "grantId", grant_id)? else {
+        return Err(OAuthError::grant("the refresh token is not valid"));
+    };
     let at = now();
     if millis(&grant, "revokedDate").is_some() {
         return Err(OAuthError::grant("the grant is revoked"));
+    }
+    let current = text_of(&grant, "refreshHash").unwrap_or_default();
+    if !moqui_lib::codec::constant_time_eq(current.as_bytes(), hashed.as_bytes()) {
+        // a token of the grant that is not its current one: used after its successor was issued, so one of its holders
+        // is not the client (OAuth 2.1 §4.3.1); the grant ends. The grant id is random, so only a holder of one of its
+        // tokens can name it
+        revoke_grant(facade, grant_id);
+        return Err(OAuthError::grant(
+            "the refresh token was used already; its grant is revoked",
+        ));
     }
     if millis(&grant, "refreshExpireDate").is_none_or(|end| at > end) {
         return Err(OAuthError::grant("the grant has ended: connect again"));
@@ -266,32 +280,10 @@ fn exchange_refresh(
     if grant_client_id(facade, &grant)? != client_id {
         return Err(OAuthError::grant("the refresh token was issued to another client"));
     }
-    let next = moqui_core::user::random_string(48).map_err(|error| OAuthError::server(error.to_string()))?;
-    let next_hash = moqui_core::user::single_use_hash(&next).map_err(|error| OAuthError::server(error.to_string()))?;
+    let (next, next_hash) = refresh_token(grant_id)?;
     let (access, access_hash) = access_key(facade, &grant, settings)?;
-    // rotated only from the token presented: a second use racing this one finds it gone
-    let rotated = facade
-        .transactions_for(GRANT)
-        .and_then(|tx| {
-            tx.run(TransactionAttribute::ForceNew, None, || {
-                facade
-                    .find(GRANT)?
-                    .eq("grantId", Value::string(&grant_id))
-                    .eq("refreshHash", Value::string(&hashed))
-                    .condition(Condition::is_null("revokedDate"))
-                    .update_all([
-                        ("refreshHash".to_string(), Value::string(&next_hash)),
-                        ("previousRefreshHash".to_string(), Value::string(&hashed)),
-                        ("loginKey".to_string(), Value::string(&access_hash)),
-                        ("lastUsedDate".to_string(), stamp(at)),
-                    ])
-            })
-        })
-        .map_err(|error| OAuthError::server(format!("the grant could not be written: {error}")))?;
-    if rotated == 0 {
-        end_key(facade, &access_hash);
-        return Err(OAuthError::grant("the refresh token is not valid"));
-    }
+    let rotated = rotate(facade, grant_id, &hashed, &next_hash, &access_hash, at)?;
+    after_rotation(facade, grant_id, rotated, &access_hash)?;
     // the access token it replaces ends: the client has its successor
     if let Some(old) = text_of(&grant, "loginKey") {
         end_key(facade, &old);
@@ -304,9 +296,63 @@ fn exchange_refresh(
     })
 }
 
+/// Rotate the grant's refresh token from `presented` (a hash) to `next`, with its new access token: only from the token
+/// presented, so a second use racing this one finds it gone. Whether it rotated.
+pub(super) fn rotate(
+    facade: &EntityFacade,
+    grant_id: &str,
+    presented: &str,
+    next: &str,
+    access_hash: &str,
+    at: i64,
+) -> Result<bool, OAuthError> {
+    let rotated = facade
+        .transactions_for(GRANT)
+        .and_then(|tx| {
+            tx.run(TransactionAttribute::ForceNew, None, || {
+                facade
+                    .find(GRANT)?
+                    .eq("grantId", Value::string(grant_id))
+                    .eq("refreshHash", Value::string(presented))
+                    .condition(Condition::is_null("revokedDate"))
+                    .update_all([
+                        ("refreshHash".to_string(), Value::string(next)),
+                        ("loginKey".to_string(), Value::string(access_hash)),
+                        ("lastUsedDate".to_string(), stamp(at)),
+                    ])
+            })
+        })
+        .map_err(|error| OAuthError::server(format!("the grant could not be written: {error}")))?;
+    Ok(rotated > 0)
+}
+
+/// After [`rotate`]: one that did not rotate lost a race with another use of the same token, a reuse as any other, so
+/// the access token just made ends and the grant is revoked.
+pub(super) fn after_rotation(
+    facade: &EntityFacade,
+    grant_id: &str,
+    rotated: bool,
+    access_hash: &str,
+) -> Result<(), OAuthError> {
+    if rotated {
+        return Ok(());
+    }
+    end_key(facade, access_hash);
+    revoke_grant(facade, grant_id);
+    Err(OAuthError::grant(
+        "the refresh token was used already; its grant is revoked",
+    ))
+}
+
 /// A new access token of the grant's user, named for its client in the user's devices; the key and its hash.
 fn access_key(facade: &EntityFacade, grant: &EntityValue, settings: &Settings) -> Result<(String, String), OAuthError> {
     let user_id = text_of(grant, "userId").unwrap_or_default();
+    let grant_id = text_of(grant, "grantId").unwrap_or_default();
+    // an account disabled for good or past its end gets no token, and its grant ends
+    if !account_open(facade, &user_id) {
+        revoke_grant(facade, &grant_id);
+        return Err(OAuthError::grant("the account may not sign in; the grant is revoked"));
+    }
     let name = facade
         .find(CLIENT)
         .and_then(|find| {
@@ -320,10 +366,21 @@ fn access_key(facade: &EntityFacade, grant: &EntityValue, settings: &Settings) -
         .flatten()
         .map(|row| Client::of_row(&row).display_name())
         .unwrap_or_else(|| "An MCP client".to_string());
-    let key = moqui_core::user::make_mcp_key(&user_id, &format!("{name} (MCP)"), settings.access_minutes)
+    let key = moqui_core::user::make_mcp_key(&user_id, &grant_id, &format!("{name} (MCP)"), settings.access_minutes)
         .map_err(|error| OAuthError::server(format!("no access token was made: {error}")))?;
     let hash = moqui_core::user::hash_login_key(&key).map_err(|error| OAuthError::server(error.to_string()))?;
     Ok((key, hash))
+}
+
+/// Whether `user_id`'s account is open: known, not disabled for good, not past its end date.
+fn account_open(facade: &EntityFacade, user_id: &str) -> bool {
+    let username = facade
+        .find("moqui.security.UserAccount")
+        .and_then(|find| find.eq("userId", Value::string(user_id)).one())
+        .ok()
+        .flatten()
+        .and_then(|row| text_of(&row, "username"));
+    username.is_some_and(|username| moqui_core::user::account_open(&username).unwrap_or(false))
 }
 
 /// End a login key by its hash.
@@ -376,5 +433,15 @@ fn try_revoke(facade: &EntityFacade, grant_id: &str) -> Result<(), Error> {
     if let Some(key) = text_of(&grant, "loginKey") {
         end_key(facade, &key);
     }
+    // and every other key of the grant still open
+    facade
+        .find(LOGIN_KEY)?
+        .eq("userId", Value::string(text_of(&grant, "userId").unwrap_or_default()))
+        .eq(
+            "description",
+            Value::string(format!("{}{grant_id}", moqui_core::user::MCP_GRANT_MARK)),
+        )
+        .condition(Condition::greater("thruDate", stamp(now())))
+        .update_all([("thruDate".to_string(), stamp(now()))])?;
     Ok(())
 }

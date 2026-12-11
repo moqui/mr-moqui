@@ -603,11 +603,19 @@ fn node_from(
         .attribute("require-authentication")
         .filter(|mode| !mode.is_empty())
         .unwrap_or_else(|| parent_auth.to_string());
-    // as require-authentication: a resource's own, else its parent's
+    // as require-authentication: a resource's own, else its parent's; only the scopes a key is made for alone
+    // (`user::KEY_SCOPES`), so no REST file opts into another service's keys (an MCP access token, a presenter's)
     let scopes: Arc<[String]> = match node.attribute("key-scope").filter(|scopes| !scopes.trim().is_empty()) {
         Some(scopes) => scopes
             .split([' ', ','])
             .filter(|scope| !scope.is_empty())
+            .filter(|scope| {
+                let known = crate::user::KEY_SCOPES.contains(scope);
+                if !known {
+                    tracing::error!("the REST key-scope {scope} is not a scope a key is made for; it is left out");
+                }
+                known
+            })
             .map(str::to_string)
             .collect(),
         None => Arc::clone(parent_scopes),

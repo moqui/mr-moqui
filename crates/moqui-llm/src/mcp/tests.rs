@@ -48,7 +48,7 @@ pub(super) fn bed(extra: &str) -> Bed {
 }
 
 /// [`bed`] with more conf, the children of `moqui-conf`.
-fn bed_with(extra: &str, conf: &str) -> Bed {
+pub(super) fn bed_with(extra: &str, conf: &str) -> Bed {
     let conf = format!(
         r#"<moqui-conf><llm-facade><mcp server-enabled="true" request-state-key="{KEY}" approval-wait="1"
             tools-ttl-ms="120000" {extra}/></llm-facade>{conf}</moqui-conf>"#

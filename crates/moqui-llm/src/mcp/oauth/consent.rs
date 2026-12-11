@@ -21,7 +21,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 use serde_json::{json, Value as Json};
 
-use super::clients::uri_host;
+use super::clients::{client_key_hash, new_id, uri_host};
 use super::{
     authz_off, check_redirect, client_of, enabled, now, resource_url, stamp, Client, Settings, ASK, CLIENT, GRANT,
     READ_ONLY, SCOPE,
@@ -141,12 +141,15 @@ impl AuthorizeParams {
 pub enum Refusal {
     /// Before the client and its redirect URI are known good: shown on the page, never redirected.
     Page(String),
-    /// Sent back to the client's redirect URI with `error` and the request's `state`.
+    /// Sent back to the client's redirect URI with `error` and the request's `state`, when the client is `verified` (a
+    /// metadata document client, whose host stands behind it); a registered client's is shown on the page too, so no
+    /// one registers a client to use this server as a redirector.
     Redirect {
         redirect_uri: String,
         error: &'static str,
         description: String,
         state: String,
+        verified: bool,
     },
 }
 
@@ -220,6 +223,7 @@ pub fn check_authorize(
         error,
         description: description.to_string(),
         state: state.clone(),
+        verified: client.cimd,
     };
     if params.state.len() > MAX_STATE {
         return Err(back("invalid_request", "the state is too long"));
@@ -264,6 +268,7 @@ pub fn refusal_location(base: &str, refusal: &Refusal) -> Option<String> {
             error,
             description,
             state,
+            ..
         } => Some(with_query(
             redirect_uri,
             &[
@@ -354,8 +359,39 @@ fn request_params(parameters: &Parameters) -> Option<AuthorizeParams> {
         .map(|json| AuthorizeParams::from_json(&json))
 }
 
-/// `show#Authorize` (`GET /oauth/mcp/authorize`): check the request, sign the browser in when it is not (the request
-/// kept in the session meanwhile), and ask the user to let the client in.
+/// The longest authorization request kept in the session while the browser signs in.
+const MAX_PENDING: usize = 8 * 1024;
+/// How recent a sign-in a consent needs, as `require#RecentAuth` asks of every lasting credential.
+const RECENT_AUTH_MILLIS: i64 = 5 * 60_000;
+
+/// Whether the signed-in user may connect an MCP client: the MCP server's permissions.
+fn may_connect() -> bool {
+    let permitted = |permission: &str| moqui_core::user::has_permission(permission).unwrap_or(false);
+    permitted("McpServerUse") && permitted("AgentUse")
+}
+
+fn signed_in_user() -> Option<String> {
+    moqui_core::user::current_user_id()
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty())
+}
+
+/// Keep the request in the session and send the browser through the ordinary sign-in (its second factor and identity
+/// providers), back to the consent page.
+fn sign_in_first(params: &AuthorizeParams) {
+    let kept = params.to_json().to_string();
+    if kept.len() > MAX_PENDING {
+        send_page(400, "This connection cannot be made", "<p>The request is too long.</p>");
+        return;
+    }
+    moqui_core::user::session::set_session_attribute(PENDING, Some(&kept));
+    send_redirect(&format!("/Login?returnTo={}", url_encode(AUTHORIZE_PATH)));
+}
+
+/// `show#Authorize` (`GET /oauth/mcp/authorize`): sign the browser in when it is not (the request kept in the session
+/// meanwhile; nothing is checked or fetched for a browser nobody signed in to), then check the request and ask the user
+/// to let the client in.
 fn show_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(factory) = factory().filter(|factory| enabled(factory)) else {
         send_page(404, "Not found", "<p>OAuth is off on this server.</p>");
@@ -369,36 +405,45 @@ fn show_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
         );
         return Ok(BTreeMap::new());
     };
+    if signed_in_user().is_none() {
+        sign_in_first(&params);
+        return Ok(BTreeMap::new());
+    }
+    moqui_core::user::session::set_session_attribute(PENDING, None);
     let base = request_base(&factory);
     let settings = Settings::of(&factory);
     let checked = match check_authorize(facade, &base, &params, &settings) {
         Ok(checked) => checked,
         Err(refusal) => {
-            moqui_core::user::session::set_session_attribute(PENDING, None);
             refuse(&base, &refusal);
             return Ok(BTreeMap::new());
         }
     };
-    let signed_in = moqui_core::user::current_user_id()
-        .ok()
-        .flatten()
-        .is_some_and(|id| !id.is_empty());
-    if !signed_in {
-        // the ordinary sign-in (its second factor and identity providers), then back here with the request kept
-        moqui_core::user::session::set_session_attribute(PENDING, Some(&params.to_json().to_string()));
-        send_redirect(&format!("/Login?returnTo={}", url_encode(AUTHORIZE_PATH)));
-        return Ok(BTreeMap::new());
-    }
-    moqui_core::user::session::set_session_attribute(PENDING, None);
-    if !moqui_core::user::has_permission("McpServerUse").unwrap_or(false) {
+    if !may_connect() {
         send_page(
             403,
             "Not allowed",
-            "<p>Your account may not connect MCP clients: it needs the McpServerUse permission (the AGENT_MCP_USERS \
-             group). Ask an administrator.</p>",
+            "<p>Your account may not connect MCP clients: it needs the McpServerUse and AgentUse permissions (the \
+             AGENT_MCP_USERS group). Ask an administrator.</p>",
         );
         return Ok(BTreeMap::new());
     }
+    let reauth = (!moqui_core::user::recent_auth(RECENT_AUTH_MILLIS)).then_some(Reauth {
+        note: None,
+        code_wanted: false,
+    });
+    consent_page(&checked, &settings, reauth.as_ref())
+}
+
+/// What the consent page asks of a user whose sign-in is not recent: the password, and the code when it was asked.
+struct Reauth {
+    note: Option<String>,
+    code_wanted: bool,
+}
+
+/// The consent page: the client, where the browser goes back to, the user, the access levels, Allow and Deny; with
+/// `reauth`, the password (and code) to confirm who the user is, and a sign-out for an account with none here.
+fn consent_page(checked: &Authorize, settings: &Settings, reauth: Option<&Reauth>) -> Out {
     let username = moqui_core::user::current_username().ok().flatten().unwrap_or_default();
     let token = moqui_core::user::csrf_token().map_err(Error::from)?;
     let client = &checked.client;
@@ -418,44 +463,79 @@ fn show_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
             escape(&client.display_name())
         )
     };
+    let hidden = format!(
+        "{}<input type=\"hidden\" name=\"moquiSessionToken\" value=\"{}\">",
+        checked.params.hidden_fields(),
+        escape(&token)
+    );
+    let (confirm, sign_out, allow) = match reauth {
+        None => (String::new(), String::new(), "Allow"),
+        Some(reauth) => {
+            let note = reauth
+                .note
+                .as_deref()
+                .map(|note| format!("<p><strong>{}</strong></p>", escape(note)))
+                .unwrap_or_default();
+            let code = if reauth.code_wanted {
+                "<p><label>Code <input name=\"code\" autocomplete=\"one-time-code\" inputmode=\"numeric\"></label></p>"
+            } else {
+                ""
+            };
+            (
+                format!(
+                    "{note}<p>You signed in a while ago: enter your password to confirm it is you.</p>\
+                     <p><label>Password <input type=\"password\" name=\"password\" \
+                     autocomplete=\"current-password\"></label></p>{code}"
+                ),
+                format!(
+                    "<form method=\"post\" action=\"{CONFIRM_PATH}\">{hidden}<p>No password here (you sign in with \
+                     another provider)? <button type=\"submit\" name=\"decision\" value=\"signOut\">Sign out and \
+                     sign in again</button></p></form>"
+                ),
+                "Confirm and allow",
+            )
+        }
+    };
     let body = format!(
         "<p>{who} wants to use the tools of this Moqui server as <strong>{}</strong>, with your permissions.</p>\
          <p>After you decide, your browser goes back to <strong>{}</strong>. Continue only if you started this from \
          that app.</p>\
-         <form method=\"post\" action=\"{CONFIRM_PATH}\">{}\
-         <input type=\"hidden\" name=\"moquiSessionToken\" value=\"{}\">\
+         <form method=\"post\" action=\"{CONFIRM_PATH}\">{hidden}\
          <fieldset style=\"border:1px solid #ccc;padding:.6em 1em\"><legend>Access</legend>\
          <p><label><input type=\"radio\" name=\"access\" value=\"{ASK}\" checked> Ask before changes: it reads what \
          you can read; each change waits for your approval in Moqui</label></p>\
          <p><label><input type=\"radio\" name=\"access\" value=\"{READ_ONLY}\"> Read only: no tool that may change \
          anything</label></p></fieldset>\
-         <p>The connection lasts up to {} days; you can end it any time in your account's devices.</p>\
-         <p><button type=\"submit\" name=\"decision\" value=\"approve\">Allow</button> \
-         <button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></p></form>",
+         <p>The connection lasts up to {} days; you can end it any time in your account's devices.</p>{confirm}\
+         <p><button type=\"submit\" name=\"decision\" value=\"approve\">{allow}</button> \
+         <button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></p></form>{sign_out}",
         escape(&username),
         escape(&redirect_host),
-        checked.params.hidden_fields(),
-        escape(&token),
         settings.refresh_days,
     );
     send_page(200, "Connect an MCP client", &body);
     Ok(BTreeMap::new())
 }
 
-/// Show a refusal on the page, or send it back to the client.
+/// Show a refusal on the page, or, for a verified client, send it back to the client.
 fn refuse(base: &str, refusal: &Refusal) {
-    match (refusal, refusal_location(base, refusal)) {
-        (Refusal::Page(why), _) => send_page(
+    let shown = |why: &str, error: Option<&str>| {
+        let code = error
+            .map(|error| format!(" <code>{}</code>", escape(error)))
+            .unwrap_or_default();
+        send_page(
             400,
             "This connection cannot be made",
-            &format!("<p>{}</p>", escape(why)),
-        ),
-        (_, Some(location)) => send_redirect(&location),
-        (Refusal::Redirect { description, .. }, None) => send_page(
-            400,
-            "This connection cannot be made",
-            &format!("<p>{}</p>", escape(description)),
-        ),
+            &format!("<p>{}{code}</p>", escape(why)),
+        );
+    };
+    match refusal {
+        Refusal::Page(why) => shown(why, None),
+        Refusal::Redirect { verified: true, .. } => match refusal_location(base, refusal) {
+            Some(location) => send_redirect(&location),
+            None => shown("the request cannot be answered", None),
+        },
+        Refusal::Redirect { description, error, .. } => shown(description, Some(error)),
     }
 }
 
@@ -463,19 +543,16 @@ fn url_encode(text: &str) -> String {
     url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
 
-/// `decide#Authorize` (`POST /oauth/mcp/authorizeConfirm`, with the session's token): the user's answer. Allow makes a
-/// grant with a single-use code and sends the browser to the client with it; Deny sends `access_denied`.
+/// `decide#Authorize` (`POST /oauth/mcp/authorizeConfirm`, with the session's token): the user's answer. Allow, after
+/// a recent sign-in (or the password and code given here), makes a grant with a single-use code and sends the browser
+/// to the client with it; Deny sends `access_denied`; Sign out keeps the request and goes through the sign-in again.
 fn decide_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(factory) = factory().filter(|factory| enabled(factory)) else {
         send_page(404, "Not found", "<p>OAuth is off on this server.</p>");
         return Ok(BTreeMap::new());
     };
     let params = AuthorizeParams::from_parameters(parameters);
-    let Some(user_id) = moqui_core::user::current_user_id()
-        .ok()
-        .flatten()
-        .filter(|id| !id.is_empty())
-    else {
+    let Some(user_id) = signed_in_user() else {
         send_page(
             401,
             "Signed out",
@@ -483,6 +560,12 @@ fn decide_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
         );
         return Ok(BTreeMap::new());
     };
+    let decision = parameters.get("decision").map(to_plain_string).unwrap_or_default();
+    if decision == "signOut" {
+        moqui_core::user::logout().map_err(Error::from)?;
+        sign_in_first(&params);
+        return Ok(BTreeMap::new());
+    }
     let base = request_base(&factory);
     let settings = Settings::of(&factory);
     let checked = match check_authorize(facade, &base, &params, &settings) {
@@ -492,22 +575,52 @@ fn decide_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return Ok(BTreeMap::new());
         }
     };
-    let decision = parameters.get("decision").map(to_plain_string).unwrap_or_default();
-    let permitted = moqui_core::user::has_permission("McpServerUse").unwrap_or(false);
+    let permitted = may_connect();
     if decision != "approve" || !permitted {
         let description = if permitted {
             "the user denied the request"
         } else {
             "the user may not connect MCP clients"
         };
+        // the user's own answer on a page that named where it goes: sent back for any client, so it stops waiting
         let refusal = Refusal::Redirect {
             redirect_uri: checked.redirect_uri.clone(),
             error: "access_denied",
             description: description.to_string(),
             state: checked.params.state.clone(),
+            verified: true,
         };
         refuse(&base, &refusal);
         return Ok(BTreeMap::new());
+    }
+    // a lasting credential needs a recent sign-in, so a session taken over long after it signed in cannot make one
+    if !moqui_core::user::recent_auth(RECENT_AUTH_MILLIS) {
+        let password = parameters.get("password").map(to_plain_string).unwrap_or_default();
+        let code = parameters.get("code").map(to_plain_string).unwrap_or_default();
+        if password.is_empty() && code.trim().is_empty() {
+            let reauth = Reauth {
+                note: Some("Confirm it is you first.".to_string()),
+                code_wanted: false,
+            };
+            return consent_page(&checked, &settings, Some(&reauth));
+        }
+        match moqui_core::user::reauthenticate(&password, code.trim()) {
+            Ok(moqui_core::user::CodeLogin::LoggedIn) => {}
+            Ok(moqui_core::user::CodeLogin::CodeNeeded { text, .. }) => {
+                let reauth = Reauth {
+                    note: Some(text),
+                    code_wanted: true,
+                };
+                return consent_page(&checked, &settings, Some(&reauth));
+            }
+            Err(error) => {
+                let reauth = Reauth {
+                    note: Some(error.message().to_string()),
+                    code_wanted: false,
+                };
+                return consent_page(&checked, &settings, Some(&reauth));
+            }
+        }
     }
     let access = match parameters.get("access").map(to_plain_string).as_deref() {
         Some(READ_ONLY) => READ_ONLY,
@@ -539,7 +652,8 @@ pub fn issue_code(
     let code = moqui_core::user::random_string(43)?;
     let at = now();
     let mut grant = facade.make_value(GRANT)?;
-    grant.set_sequenced_id_primary(facade)?;
+    // random, as each refresh token begins with it: only a holder of one of the grant's tokens can name it
+    grant.set("grantId", Value::string(new_id()?));
     grant.set("clientId", client_row.get("clientId").cloned().unwrap_or(Value::Null));
     grant.set("userId", Value::string(user_id));
     grant.set("accessLevelEnumId", Value::string(access));
@@ -558,8 +672,16 @@ pub fn issue_code(
     Ok(code)
 }
 
-/// The row of a client: a registered one by its id, a metadata document one by its URL.
+/// The row of a client: a registered one by its id, a metadata document one by its URL's hash.
 fn client_row(facade: &EntityFacade, client: &Client) -> Result<Option<EntityValue>, Error> {
-    let field = if client.cimd { "clientIdUrl" } else { "clientId" };
-    facade.find(CLIENT)?.eq(field, Value::string(&client.client_id)).one()
+    if client.cimd {
+        return facade
+            .find(CLIENT)?
+            .eq("clientKeyHash", Value::string(client_key_hash(&client.client_id, true)))
+            .one();
+    }
+    facade
+        .find(CLIENT)?
+        .eq("clientId", Value::string(&client.client_id))
+        .one()
 }

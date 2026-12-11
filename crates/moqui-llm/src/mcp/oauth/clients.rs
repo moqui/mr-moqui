@@ -64,9 +64,10 @@ fn is_loopback(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "[::1]" | "localhost")
 }
 
-/// Why `uri` is not a redirect URI a client may have, if it is not: an absolute https URI, or http to a loopback host
-/// (`127.0.0.1`, `[::1]`, `localhost`), with no user info, fragment or white space; its host one of `hosts` when they
-/// are given.
+/// Why `uri` is not a redirect URI a client may have, if it is not: an absolute URI with no user info, fragment or
+/// white space, either to a loopback host (`127.0.0.1`, `[::1]`, `localhost`; http or https: Claude Code and other
+/// clients on the user's own computer), or https to one of `hosts` (`oauth-redirect-hosts`, `claude.ai` by default;
+/// none when it is empty).
 pub fn check_redirect(uri: &str, hosts: &[String]) -> Result<(), String> {
     if uri.is_empty() || uri.len() > MAX_URI || uri.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(format!("{uri:?} is not a redirect URI"));
@@ -76,14 +77,17 @@ pub fn check_redirect(uri: &str, hosts: &[String]) -> Result<(), String> {
             "{uri} is not an absolute http or https URI with a host and no user info or fragment"
         ));
     };
-    if scheme == "http" && !is_loopback(&host) {
+    if is_loopback(&host) {
+        return Ok(());
+    }
+    if scheme != "https" {
         return Err(format!(
             "{uri} must be https (http only to 127.0.0.1, [::1] or localhost)"
         ));
     }
-    if !hosts.is_empty() && !hosts.contains(&host) {
+    if !hosts.contains(&host) {
         return Err(format!(
-            "{uri} names {host}, which this server does not allow for OAuth clients"
+            "{uri} names {host}, which this server does not allow for OAuth clients (oauth-redirect-hosts)"
         ));
     }
     Ok(())
@@ -256,6 +260,24 @@ fn fetch_cimd(url: &str) -> Result<Json, String> {
 ///
 /// Why there is no such client.
 pub fn client_of(facade: &EntityFacade, client_id: &str, settings: &Settings) -> Result<Client, String> {
+    client_of_with(facade, client_id, settings, fetch_cimd)
+}
+
+/// The SHA-256 (hex) a client's row is unique by (`clientKeyHash`): of `cimd:` and a metadata document client's URL, or
+/// of `dcr:` and a registered client's id.
+pub(super) fn client_key_hash(client: &str, cimd: bool) -> String {
+    use sha2::Digest;
+    let kind = if cimd { "cimd" } else { "dcr" };
+    moqui_lib::codec::hex_encode(&sha2::Sha256::digest(format!("{kind}:{client}").as_bytes()))
+}
+
+/// [`client_of`] with the metadata document fetched by `fetch` (the tests' fixture).
+pub(super) fn client_of_with(
+    facade: &EntityFacade,
+    client_id: &str,
+    settings: &Settings,
+    fetch: impl FnOnce(&str) -> Result<Json, String>,
+) -> Result<Client, String> {
     let _authz = authz_off();
     if client_id.is_empty() || client_id.len() > MAX_URI {
         return Err("client_id is missing".to_string());
@@ -273,9 +295,14 @@ pub fn client_of(facade: &EntityFacade, client_id: &str, settings: &Settings) ->
             None => Err("no such client: register it first".to_string()),
         };
     }
+    let key_hash = client_key_hash(client_id, true);
     let row = facade
         .find(CLIENT)
-        .and_then(|find| find.eq("clientIdUrl", Value::string(client_id)).one())
+        .and_then(|find| {
+            find.eq("clientKeyHash", Value::string(&key_hash))
+                .use_cache(false)
+                .one()
+        })
         .map_err(|error| format!("the client could not be read: {error}"))?;
     let fresh = row
         .as_ref()
@@ -288,7 +315,10 @@ pub fn client_of(facade: &EntityFacade, client_id: &str, settings: &Settings) ->
     } else if settings.registration == Registration::Off {
         return Err("this server takes no new clients".to_string());
     }
-    let document = fetch_cimd(client_id)?;
+    // each fetch counts against the caller's tarpit (`oauth:mcp/metadata`), so no one makes this server fetch at will
+    check_cimd_url(client_id)?;
+    count_hit("oauth:mcp/metadata", "metadata document fetches").map_err(|error| error.description)?;
+    let document = fetch(client_id)?;
     let client = cimd_client(client_id, &document, &settings.redirect_hosts)?;
     if let Err(error) = keep_cimd(facade, row, &client, &document) {
         tracing::error!("the metadata document of the MCP OAuth client {client_id} was not kept: {error}");
@@ -296,18 +326,60 @@ pub fn client_of(facade: &EntityFacade, client_id: &str, settings: &Settings) ->
     Ok(client)
 }
 
-/// Keep a fetched metadata document on its client's row, made when there is none.
-fn keep_cimd(facade: &EntityFacade, row: Option<EntityValue>, client: &Client, document: &Json) -> Result<(), Error> {
+/// Keep a fetched metadata document on its client's row, made when there is none. Two first fetches at once both make
+/// a row: the unique `clientKeyHash` refuses the second, which then updates the row the first made.
+pub(super) fn keep_cimd(
+    facade: &EntityFacade,
+    row: Option<EntityValue>,
+    client: &Client,
+    document: &Json,
+) -> Result<(), Error> {
+    let key_hash = client_key_hash(&client.client_id, true);
+    // read again: another request may have kept it since this one looked
+    let row = match row {
+        Some(row) => Some(row),
+        None => facade
+            .find(CLIENT)?
+            .eq("clientKeyHash", Value::string(&key_hash))
+            .use_cache(false)
+            .one()?,
+    };
+    let made = row.is_none();
     let mut value = match row {
         Some(row) => row,
         None => {
             let mut value = facade.make_value(CLIENT)?;
             value.set("clientId", Value::string(new_id()?));
             value.set("clientIdUrl", Value::string(&client.client_id));
+            value.set("clientKeyHash", Value::string(&key_hash));
             value.set("createdDate", stamp(now()));
             value
         }
     };
+    fill_cimd(&mut value, client, document);
+    let tx = facade.transactions_for(CLIENT)?;
+    if !made {
+        return tx.run(TransactionAttribute::ForceNew, None, || value.update(facade));
+    }
+    if tx
+        .run(TransactionAttribute::ForceNew, None, || value.create(facade))
+        .is_ok()
+    {
+        return Ok(());
+    }
+    let Some(mut existing) = facade
+        .find(CLIENT)?
+        .eq("clientKeyHash", Value::string(&key_hash))
+        .use_cache(false)
+        .one()?
+    else {
+        return Err(Error::new("the client row could be neither made nor found"));
+    };
+    fill_cimd(&mut existing, client, document);
+    tx.run(TransactionAttribute::ForceNew, None, || existing.update(facade))
+}
+
+fn fill_cimd(value: &mut EntityValue, client: &Client, document: &Json) {
     value.set("clientName", Value::string(&client.name));
     value.set(
         "redirectUrisJson",
@@ -315,16 +387,13 @@ fn keep_cimd(facade: &EntityFacade, row: Option<EntityValue>, client: &Client, d
     );
     value.set("metadataJson", Value::string(document.to_string()));
     value.set("metadataFetched", stamp(now()));
-    if text_of(&value, "createdDate").is_none() {
+    if text_of(value, "createdDate").is_none() {
         value.set("createdDate", stamp(now()));
     }
-    facade
-        .transactions_for(CLIENT)?
-        .run(TransactionAttribute::ForceNew, None, || value.create_or_update(facade))
 }
 
 /// A new random id: 32 URL-safe characters.
-fn new_id() -> Result<String, Error> {
+pub(super) fn new_id() -> Result<String, Error> {
     moqui_core::user::random_string(32).map_err(Error::from)
 }
 
@@ -355,7 +424,7 @@ fn registered(factory: &ExecutionContextFactory, request: &HttpRequest) -> Resul
             "this server takes no registrations: a client is known by its metadata document (an https client_id)",
         ));
     }
-    count_registration(&request.client_ip)?;
+    moqui_core::user::with_client_ip(&request.client_ip, || count_hit("oauth:mcp/register", "registrations"))?;
     let content_type = request.header("content-type").unwrap_or_default();
     if !content_type
         .split(';')
@@ -409,6 +478,7 @@ fn create_client(
     let client_id = new_id()?;
     let mut row = facade.make_value(CLIENT)?;
     row.set("clientId", Value::string(&client_id));
+    row.set("clientKeyHash", Value::string(client_key_hash(&client_id, false)));
     row.set("clientName", Value::string(name));
     row.set("redirectUrisJson", Value::string(json!(redirect_uris).to_string()));
     row.set("createdDate", stamp(at));
@@ -420,39 +490,33 @@ fn create_client(
     Ok(client_id)
 }
 
-/// Count a registration against the client address's tarpit (nobody is signed in): 429 past it.
-fn count_registration(client_ip: &str) -> Result<(), OAuthError> {
+/// Count a request against the caller's AT_LLM tarpit (`artifact`, `oauth:mcp/register` or `oauth:mcp/metadata`): the
+/// signed-in user's, else the client address's (`with_client_ip`). 429 past it; refused too when it cannot be counted.
+fn count_hit(artifact: &str, what: &str) -> Result<(), OAuthError> {
     use moqui_core::context::{Authz, ErrorKind, Tarpit};
-    let counted = moqui_core::user::with_client_ip(client_ip, || {
-        ExecutionContext::with_current(|ec| {
-            let pushed = ec.push_checked(
-                "AT_LLM",
-                "oauth:mcp/register",
-                "view",
-                Authz::NotRequired,
-                Tarpit::Count,
-                None,
-            );
-            if pushed.is_ok() {
-                let _ = ec.pop();
-            }
-            pushed
-        })
-        .unwrap_or(Ok(()))
-    });
+    let Some(counted) = ExecutionContext::with_current(|ec| {
+        let pushed = ec.push_checked("AT_LLM", artifact, "view", Authz::NotRequired, Tarpit::Count, None);
+        if pushed.is_ok() {
+            let _ = ec.pop();
+        }
+        pushed
+    }) else {
+        tracing::error!("the MCP OAuth {what} could not be counted: no execution context");
+        return Err(OAuthError::server(format!("the {what} could not be counted")));
+    };
     match counted {
         Ok(()) => Ok(()),
         Err(error) if ErrorKind::of(&error) == ErrorKind::Tarpit => Err(OAuthError::new(
             429,
             "invalid_request",
             format!(
-                "too many registrations from this address; try again in {} seconds",
+                "too many {what} from here; try again in {} seconds",
                 error.retry_after().unwrap_or(60)
             ),
         )),
         Err(error) => {
-            tracing::error!("an MCP OAuth registration could not be counted: {error}");
-            Err(OAuthError::server("the registration could not be counted"))
+            tracing::error!("the MCP OAuth {what} could not be counted: {error}");
+            Err(OAuthError::server(format!("the {what} could not be counted")))
         }
     }
 }

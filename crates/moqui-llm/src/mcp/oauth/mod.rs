@@ -68,6 +68,7 @@ pub use token::{exchange, revoke_grant, token, Tokens};
 
 pub const CLIENT: &str = "moqui.agent.AgentMcpOAuthClient";
 pub const GRANT: &str = "moqui.agent.AgentMcpOAuthGrant";
+const LOGIN_KEY: &str = "moqui.security.UserLoginKey";
 /// The access levels of a grant (`AgentMcpOAuthAccess`).
 pub const READ_ONLY: &str = "AgoaRead";
 pub const ASK: &str = "AgoaAsk";
@@ -134,8 +135,10 @@ impl Settings {
             refresh_days: number("oauth-refresh-days", 30, 3650),
             code_seconds: number("oauth-code-seconds", 60, 600),
             registration,
+            // claude.ai when the conf names none at all; empty, none (loopback redirects alone)
             redirect_hosts: factory
-                .conf_setting(CONF, "oauth-redirect-hosts")
+                .conf_setting_if_set(CONF, "oauth-redirect-hosts")
+                .unwrap_or_else(|| DEFAULT_REDIRECT_HOSTS.to_string())
                 .split(',')
                 .map(|host| host.trim().to_ascii_lowercase())
                 .filter(|host| !host.is_empty())
@@ -146,7 +149,42 @@ impl Settings {
 
 /// Whether OAuth is served: the MCP server is on and so is its `oauth-enabled`.
 pub fn enabled(factory: &ExecutionContextFactory) -> bool {
-    super::enabled(factory) && factory.conf_flag(CONF, "oauth-enabled", false)
+    super::enabled(factory) && factory.conf_flag(CONF, "oauth-enabled", false) && !public_url_has_path(factory)
+}
+
+/// The redirect hosts when the conf names none (`oauth-redirect-hosts`).
+pub const DEFAULT_REDIRECT_HOSTS: &str = "claude.ai";
+
+/// Whether the MCP server's `public-url` has a path (`https://example.com/moqui`): OAuth is then off, logged once,
+/// since its metadata would be at path-inserted well-known URLs (RFC 8414 §3.1, RFC 9728 §3.1) this server does not
+/// route.
+fn public_url_has_path(factory: &ExecutionContextFactory) -> bool {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let has_path = crate::facade(factory)
+        .conf()
+        .mcp
+        .public_url
+        .as_deref()
+        .and_then(|url| url::Url::parse(url).ok())
+        .is_some_and(|url| !matches!(url.path(), "" | "/"));
+    if has_path && !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        tracing::error!(
+            "llm-facade/mcp@public-url has a path, so the MCP server's OAuth is off: its metadata would be at \
+             path-inserted well-known URLs this server does not route; serve Moqui at the root of its host"
+        );
+    }
+    has_path
+}
+
+/// Log, as the agent runtime starts, an OAuth that is on without the MCP server's `public-url`: its issuer and resource
+/// then come from each request's `Host` (and a believed proxy's headers), which production must not rely on.
+pub fn check_conf(factory: &ExecutionContextFactory) {
+    if enabled(factory) && crate::facade(factory).conf().mcp.public_url.is_none() {
+        tracing::error!(
+            "llm-facade/mcp@oauth-enabled is on with no llm-facade/mcp@public-url: the OAuth issuer and resource come \
+             from each request's Host; set public-url to the server's https base in production"
+        );
+    }
 }
 
 /// The MCP endpoint's URL, the resource of every token (RFC 8707).
@@ -390,6 +428,16 @@ pub fn clean(facade: &EntityFacade, at: i64) -> Result<(i64, i64), Error> {
             Ok(deleted) => grants += deleted,
             Err(error) => tracing::error!("ended MCP OAuth grants were not deleted: {error}"),
         }
+    }
+    // the access tokens a refresh or a revoke ended, kept a day so a device list read before still names their grant
+    match facade
+        .find(LOGIN_KEY)?
+        .eq("scope", Value::string(SCOPE))
+        .condition(Condition::less("thruDate", before.clone()))
+        .delete_all()
+    {
+        Ok(_) => {}
+        Err(error) => tracing::error!("ended MCP access tokens were not deleted: {error}"),
     }
     let mut clients = 0;
     let rows = facade.find(CLIENT)?.list()?;

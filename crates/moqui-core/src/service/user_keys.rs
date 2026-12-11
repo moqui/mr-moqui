@@ -723,6 +723,10 @@ fn get_device_keys(
             }
             let key = row.get("loginKey").map(to_plain_string);
             map.insert("current".to_string(), Value::Bool(key.is_some() && key == current));
+            // an MCP client's key names its grant, which signing it out revokes
+            if let Some(grant_id) = mcp_grant_of(row) {
+                map.insert("grantId".to_string(), Value::string(grant_id));
+            }
             let used = ["lastUsedDate", "fromDate"]
                 .iter()
                 .find_map(|field| row.get(field).and_then(crate::user::value_millis))
@@ -797,31 +801,77 @@ fn live_mcp_grants(facade: &EntityFacade, user_id: &str, now: i64) -> Result<Vec
             grant.get("refreshExpireDate").cloned().unwrap_or(Value::Null),
         );
         map.insert("current".to_string(), Value::Bool(false));
+        map.insert(
+            "grantId".to_string(),
+            grant.get("grantId").cloned().unwrap_or(Value::Null),
+        );
         let used = millis("lastUsedDate").or_else(|| millis("approvedDate")).unwrap_or(0);
         rows.push((used, Value::Map(map)));
     }
     Ok(rows)
 }
 
-/// End the user's MCP OAuth grants whose current access token is `key` (its hash): the client's refresh tokens stop.
-/// The number ended.
-fn revoke_mcp_grants(facade: &EntityFacade, user_id: &str, key: &str) -> Result<i64, LibError> {
-    let ended = facade
+/// The MCP OAuth grant a key row belongs to: its description names it ([`crate::user::MCP_GRANT_MARK`]).
+fn mcp_grant_of(row: &EntityValue) -> Option<String> {
+    if row.get("scope").map(to_plain_string).as_deref() != Some(crate::user::MCP_KEY_SCOPE) {
+        return None;
+    }
+    row.get("description")
+        .map(to_plain_string)
+        .and_then(|text| text.strip_prefix(crate::user::MCP_GRANT_MARK).map(str::to_string))
+        .filter(|id| !id.is_empty())
+}
+
+/// End the user's MCP OAuth grants of the device `key` (a key's stored hash), each by the grant its key row names, the
+/// grant whose current access token it is, and `grant_id` when the device row gave one, with every key of each: the
+/// client's refresh tokens stop. A key a refresh has since replaced still names its grant, so a device list read
+/// before the refresh still revokes it. The number of grants ended.
+fn revoke_mcp_grants(facade: &EntityFacade, user_id: &str, key: &str, grant_id: Option<&str>) -> Result<i64, LibError> {
+    let mut grant_ids: Vec<String> = grant_id.map(str::to_string).into_iter().collect();
+    let key_row = facade
+        .find(USER_LOGIN_KEY)?
+        .eq("loginKey", Value::string(key))
+        .eq("userId", Value::string(user_id))
+        .one()?;
+    grant_ids.extend(key_row.as_ref().and_then(mcp_grant_of));
+    for grant in facade
         .find(MCP_OAUTH_GRANT)?
         .eq("loginKey", Value::string(key))
         .eq("userId", Value::string(user_id))
-        .condition(moqui_db::sql::Condition::is_null("revokedDate"))
-        .update_all([
-            ("revokedDate".to_string(), crate::user::now_value()),
-            ("refreshHash".to_string(), Value::Null),
-            ("previousRefreshHash".to_string(), Value::Null),
-        ])?;
+        .list()?
+        .iter()
+    {
+        grant_ids.extend(grant.get("grantId").map(to_plain_string));
+    }
+    grant_ids.sort();
+    grant_ids.dedup();
+    let mut ended = 0;
+    for grant_id in grant_ids.iter().filter(|id| !id.is_empty()) {
+        // only the user's own grant
+        ended += facade
+            .find(MCP_OAUTH_GRANT)?
+            .eq("grantId", Value::string(grant_id))
+            .eq("userId", Value::string(user_id))
+            .condition(moqui_db::sql::Condition::is_null("revokedDate"))
+            .update_all([
+                ("revokedDate".to_string(), crate::user::now_value()),
+                ("refreshHash".to_string(), Value::Null),
+            ])?;
+        facade
+            .find(USER_LOGIN_KEY)?
+            .eq("userId", Value::string(user_id))
+            .eq(
+                "description",
+                Value::string(format!("{}{grant_id}", crate::user::MCP_GRANT_MARK)),
+            )
+            .update_all([("thruDate".to_string(), crate::user::now_value())])?;
+    }
     Ok(ended)
 }
 
 /// `revoke#UserDeviceKey`: sign one of the current user's devices out, by its `loginKey` (the stored hash). Its next
-/// request is refused, and its notification socket closes within a minute. An MCP client's key ends its grant too, so
-/// the client cannot refresh it.
+/// request is refused, and its notification socket closes within a minute. An MCP client's key ends its grant too (the
+/// one the key names, or the device row's `grantId`), so the client cannot refresh it.
 fn revoke_device_key(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -840,7 +890,7 @@ fn revoke_device_key(
         .eq("userId", Value::string(&user_id))
         .condition(moqui_db::sql::Condition::is_not_null("deviceName"))
         .update_all([("thruDate".to_string(), crate::user::now_value())])?;
-    let grants = revoke_mcp_grants(facade, &user_id, &key)?;
+    let grants = revoke_mcp_grants(facade, &user_id, &key, text(parameters, "grantId").as_deref())?;
     if updated == 0 && grants == 0 {
         add_error("you have no such device");
     } else {

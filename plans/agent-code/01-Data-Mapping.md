@@ -340,8 +340,8 @@ and gains a link, so one worktree shows in both apps.
 | `AgentLinkedThreadCache` | linkId, remoteConversationId | title, statusText, lastActivityDate, rowJson, cachedDate |
 | `AgentSshHost` | sshHostId | label, target, port, identitySecretRef, hostKeyPin, purposeEnumId (device-host, launch), lastTestDate, lastError |
 | `ClientPairingCode` (`moqui.security`) | pairingCodeId | codeHash, kindEnumId (CpcDevice, CpcLink, CpcApproval), userId, scopeText, accessEnumId, label, createdDate, expireDate, usedDate, usedByLoginKey, attempts |
-| `AgentMcpOAuthClient` (framework) | clientId | clientName, redirectUrisJson, clientIdUrl, metadataJson, metadataFetched, createdDate, lastUsedDate, registeredByAddress |
-| `AgentMcpOAuthGrant` (framework) | grantId | clientId, userId, accessLevelEnumId, scopeText, codeHash, codeChallenge, redirectUri, resource, codeExpireDate, codeUsedDate, loginKey, refreshHash, previousRefreshHash, refreshExpireDate, approvedDate, lastUsedDate, revokedDate |
+| `AgentMcpOAuthClient` (framework) | clientId | clientName, redirectUrisJson, clientIdUrl, clientKeyHash, metadataJson, metadataFetched, createdDate, lastUsedDate, registeredByAddress |
+| `AgentMcpOAuthGrant` (framework) | grantId | clientId, userId, accessLevelEnumId, scopeText, codeHash, codeChallenge, redirectUri, resource, codeExpireDate, codeUsedDate, loginKey, refreshHash, refreshExpireDate, approvedDate, lastUsedDate, revokedDate |
 | `AgentCodeSetting` | settingName | settingValue, lastUpdatedByUserId |
 | `AgentCodePolicy` | policyKey | policyValue, note |
 | `AgentCodeCleanupRun` | cleanupRunId | startedDate, endedDate, removedJson, keptJson, failedJson, unusedJson |

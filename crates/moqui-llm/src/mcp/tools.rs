@@ -381,7 +381,7 @@ pub fn list(factory: &Arc<ExecutionContextFactory>, caller: &Caller, params: &Js
     // a read-only OAuth grant sees no tool that may change data
     let tools: Vec<Json> = cached(&ctx)
         .iter()
-        .filter(|listed| !caller.read_only || !listed.may_write())
+        .filter(|listed| !caller.read_only || read_only_may_list(listed))
         .map(Listed::to_json)
         .collect();
     Ok(json!({"resultType": "complete", "tools": tools,
@@ -494,7 +494,7 @@ pub fn call(
     let Some(listed) = cached(&ctx).iter().find(|listed| listed.name == name).cloned() else {
         return Err(McpError::invalid_params(format!("Unknown tool: {name}")));
     };
-    if caller.read_only && listed.may_write() {
+    if caller.read_only && !read_only_may_call(&ctx, &listed, &arguments) {
         return Err(McpError::invalid_params(format!(
             "{name} may change data, and this connection was granted read-only access; connect again with \"Ask \
              before changes\" to use it"
@@ -564,6 +564,26 @@ fn fresh(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json, digest: &str, meta: &
     };
     let outcome = call_run.invoke(ctx, tool.as_ref(), &listed.tool_args(arguments), None);
     call_run.finish(ctx, listed, outcome, digest, &key, meta)
+}
+
+/// Whether a read-only OAuth grant sees `listed`: a tool that cannot write, and `run_tool`, the lazy way to the read
+/// services past `max-direct-tools`, which refuses a write by name ([`read_only_may_call`]).
+fn read_only_may_list(listed: &Listed) -> bool {
+    !listed.may_write() || listed.name == RUN_TOOL
+}
+
+/// Whether a read-only OAuth grant may make the call: a tool that cannot write, or `run_tool` naming a read service.
+fn read_only_may_call(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json) -> bool {
+    if !listed.may_write() {
+        return true;
+    }
+    if listed.name != RUN_TOOL {
+        return false;
+    }
+    let name = arguments.get("name").and_then(Json::as_str).unwrap_or_default();
+    Catalog::for_mcp(&ctx.facade, &ctx.caps, &ctx.policy, &ctx.agent.role_groups())
+        .get(name)
+        .is_some_and(|entry| entry.classification.is_read())
 }
 
 /// Whether the call is a write known before it runs that waits for its approval: a write service, or `run_tool` naming

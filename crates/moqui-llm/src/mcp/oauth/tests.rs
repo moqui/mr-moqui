@@ -25,6 +25,7 @@ use serde_json::{json, Value as Json};
 use super::*;
 use crate::mcp::tests::{bed, meta, ready, request, row, rpc, url_caps, Bed, USER};
 use crate::mcp::{Answer, HttpRequest, Origin};
+use moqui_lib::object::to_plain_string;
 
 const ON: &str = r#"oauth-enabled="true""#;
 const VERIFIER: &str = "a-verifier-of-at-least-forty-three-characters-0123456789";
@@ -203,32 +204,40 @@ fn the_metadata_names_the_endpoints_and_is_served_only_with_oauth_on() {
 }
 
 #[test]
-fn a_redirect_uri_is_https_or_loopback_http_to_an_allowed_host() {
-    for uri in [
-        REDIRECT,
-        "https://app.example.com/cb?x=1",
-        "http://127.0.0.1:33418/callback",
-        "http://[::1]:8080/cb",
-        "http://localhost:6274/oauth/callback",
+fn a_redirect_uri_is_loopback_or_https_to_an_allowed_host() {
+    let claude = vec!["claude.ai".to_string()];
+    for (uri, hosts) in [
+        (REDIRECT, &claude),
+        ("http://127.0.0.1:33418/callback", &claude),
+        ("http://[::1]:8080/cb", &claude),
+        ("http://localhost:6274/oauth/callback", &claude),
+        // loopback is always taken, whatever the hosts
+        ("http://127.0.0.1:1/cb", &Vec::new()),
+        ("https://localhost:8443/cb", &Vec::new()),
     ] {
-        assert_eq!(check_redirect(uri, &[]), Ok(()), "{uri}");
+        assert_eq!(check_redirect(uri, hosts), Ok(()), "{uri}");
     }
-    for uri in [
-        "http://app.example.com/cb",
-        "https://user:pw@app.example.com/cb",
-        "https://app.example.com/cb#frag",
-        "https://app.example.com/c b",
-        "cursor://callback",
-        "javascript:alert(1)",
-        "/relative",
-        "",
+    for (uri, hosts) in [
+        ("https://app.example.com/cb?x=1", &claude),
+        ("http://claude.ai/cb", &claude),
+        (REDIRECT, &Vec::new()),
+        ("https://user:pw@claude.ai/cb", &claude),
+        ("https://claude.ai/cb#frag", &claude),
+        ("https://claude.ai/c b", &claude),
+        ("cursor://callback", &claude),
+        ("javascript:alert(1)", &claude),
+        ("/relative", &claude),
+        ("", &claude),
     ] {
-        assert!(check_redirect(uri, &[]).is_err(), "{uri}");
+        assert!(check_redirect(uri, hosts).is_err(), "{uri}");
     }
-    let hosts = vec!["claude.ai".to_string()];
-    assert_eq!(check_redirect(REDIRECT, &hosts), Ok(()));
-    assert!(check_redirect("https://evil.example.com/cb", &hosts).is_err());
-    assert!(check_redirect("http://127.0.0.1:1/cb", &hosts).is_err());
+    let bed = bed(ON);
+    let _entered = bed.ctx.enter();
+    assert_eq!(
+        Settings::of(&bed.factory).redirect_hosts,
+        vec!["claude.ai".to_string()],
+        "claude.ai by default"
+    );
 }
 
 #[test]
@@ -295,20 +304,21 @@ fn registration_is_refused_when_off_or_metadata_documents_only() {
 fn a_metadata_document_client_names_itself_and_is_kept_a_day() {
     let url = "https://app.example.com/oauth/client.json";
     let document = json!({"client_id": url, "client_name": "Example", "redirect_uris": [REDIRECT]});
-    let client = cimd_client(url, &document, &[]).unwrap();
+    let claude = vec!["claude.ai".to_string()];
+    let client = cimd_client(url, &document, &claude).unwrap();
     assert!(client.cimd && client.name == "Example" && client.redirect_uris == vec![REDIRECT.to_string()]);
     let mut other = document.clone();
     other["client_id"] = json!("https://app.example.com/other.json");
     assert!(
-        cimd_client(url, &other, &[]).is_err(),
+        cimd_client(url, &other, &claude).is_err(),
         "its client_id must be its own URL"
     );
     let mut secret = document.clone();
     secret["token_endpoint_auth_method"] = json!("private_key_jwt");
-    assert!(cimd_client(url, &secret, &[]).is_err());
+    assert!(cimd_client(url, &secret, &claude).is_err());
     let mut redirect = document.clone();
     redirect["redirect_uris"] = json!(["http://app.example.com/cb"]);
-    assert!(cimd_client(url, &redirect, &[]).is_err());
+    assert!(cimd_client(url, &redirect, &claude).is_err());
     for refused in [
         "http://app.example.com/client.json",
         "https://app.example.com",
@@ -329,6 +339,7 @@ fn a_metadata_document_client_names_itself_and_is_kept_a_day() {
         &[
             ("clientId", "CIMD_1"),
             ("clientIdUrl", url),
+            ("clientKeyHash", &super::clients::client_key_hash(url, true)),
             ("clientName", "Example"),
             ("redirectUrisJson", &json!([REDIRECT]).to_string()),
             ("metadataFetched", &now),
@@ -342,6 +353,42 @@ fn a_metadata_document_client_names_itself_and_is_kept_a_day() {
     assert!(client_of(&bed.facade, "https://127.0.0.1/c.json", &settings).is_err());
     // a registered client's id is not a metadata document's row
     assert!(client_of(&bed.facade, "CIMD_1", &settings).is_err());
+}
+
+/// A metadata document is fetched (here by a fixture: the real fetch takes public https addresses only, so no
+/// loopback server can stand in for it) once a day, kept on one row by its URL's hash, and a second first fetch that
+/// lost a race updates the row the first made.
+#[test]
+fn a_metadata_document_is_kept_on_one_row_by_its_hash() {
+    let bed = bed(ON);
+    let _entered = bed.ctx.enter();
+    let url = "https://tool.example.com/client-metadata.json";
+    let document = json!({"client_id": url, "client_name": "Tool", "redirect_uris": ["http://127.0.0.1:9/cb"]});
+    let settings = Settings::of(&bed.factory);
+    let fetched = super::clients::client_of_with(&bed.facade, url, &settings, |asked| {
+        assert_eq!(asked, url);
+        Ok(document.clone())
+    })
+    .unwrap();
+    assert!(fetched.cimd && fetched.name == "Tool");
+    // fresh: from the row, not fetched again
+    let again = super::clients::client_of_with(&bed.facade, url, &settings, |_| panic!("fetched again")).unwrap();
+    assert_eq!(again, fetched);
+    // a second first fetch (it read no row before the first kept one): the unique hash sends it to the same row
+    let mut renamed = document.clone();
+    renamed["client_name"] = json!("Tool 2");
+    let client = cimd_client(url, &renamed, &settings.redirect_hosts).unwrap();
+    super::clients::keep_cimd(&bed.facade, None, &client, &renamed).unwrap();
+    let rows = bed
+        .facade
+        .find(CLIENT)
+        .unwrap()
+        .eq("clientIdUrl", Value::string(url))
+        .disable_authz()
+        .list()
+        .unwrap();
+    assert_eq!(rows.values().len(), 1, "one row");
+    assert_eq!(text_of(&rows.values()[0], "clientName").as_deref(), Some("Tool 2"));
 }
 
 #[test]
@@ -386,8 +433,13 @@ fn the_authorization_request_is_checked_before_and_after_the_redirect_uri() {
         let mut changed = params(&client);
         change(&mut changed);
         match check(&changed) {
-            Err(refusal @ Refusal::Redirect { error: got, .. }) => {
+            Err(
+                refusal @ Refusal::Redirect {
+                    error: got, verified, ..
+                },
+            ) => {
                 assert_eq!(got, error);
+                assert!(!verified, "a registered client's refusal is shown, not redirected");
                 let location = refusal_location(&base, &refusal).unwrap();
                 assert!(
                     location.starts_with(REDIRECT) && location.contains("state=st-1"),
@@ -684,4 +736,274 @@ fn the_upkeep_removes_unused_clients_and_ended_grants_after_a_day() {
     revoke_grant(&bed.facade, &text_of(&grant_row(&bed, &used), "grantId").unwrap());
     let (grants, clients) = clean(&bed.facade, now + 49 * 3_600_000).unwrap();
     assert_eq!((grants, clients), (1, 1));
+}
+
+#[test]
+fn any_refresh_token_of_a_grant_but_its_current_one_revokes_the_grant() {
+    let bed = bed(ON);
+    let _entered = bed.ctx.enter();
+    let (_, _) = ready(&bed);
+    let client = client_id(&bed);
+    let refresh = |token: &str| {
+        exchange_form(
+            &bed,
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", &client),
+                ("refresh_token", token),
+            ],
+        )
+    };
+    let code = consent(&bed, &client, ASK);
+    let first = exchange_form(&bed, &code_form(&client, &code, VERIFIER)).unwrap();
+    let grant_id = text_of(&grant_row(&bed, &client), "grantId").unwrap();
+    assert!(
+        first.refresh_token.starts_with(&format!("{grant_id}.")),
+        "the token names its grant"
+    );
+    let second = refresh(&first.refresh_token).unwrap();
+    let third = refresh(&second.refresh_token).unwrap();
+    // two generations back
+    assert_eq!(refresh(&first.refresh_token).unwrap_err().error, "invalid_grant");
+    assert_eq!(
+        refresh(&third.refresh_token).unwrap_err().error,
+        "invalid_grant",
+        "the grant is revoked"
+    );
+    // a made-up token of an unknown grant revokes nothing and is refused
+    assert_eq!(refresh("nogrant.abc").unwrap_err().error, "invalid_grant");
+    assert_eq!(refresh("nodot").unwrap_err().error, "invalid_grant");
+
+    // a second use racing the first: its rotation finds the token gone, and that is a reuse as any other
+    let code = consent(&bed, &client, ASK);
+    let tokens = exchange_form(&bed, &code_form(&client, &code, VERIFIER)).unwrap();
+    let (grant_id, _) = tokens.refresh_token.split_once('.').unwrap();
+    let presented = moqui_core::user::single_use_hash(&tokens.refresh_token).unwrap();
+    let now = moqui_core::user::now_millis();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    assert!(super::token::rotate(&bed.facade, grant_id, &presented, "next-1", "key-1", now).unwrap());
+    let lost = super::token::rotate(&bed.facade, grant_id, &presented, "next-2", "key-2", now).unwrap();
+    assert!(!lost, "the second rotation from the same token finds it gone");
+    let refused = super::token::after_rotation(&bed.facade, grant_id, lost, "key-2").unwrap_err();
+    assert_eq!(refused.error, "invalid_grant");
+    let grant = bed
+        .facade
+        .find(GRANT)
+        .unwrap()
+        .eq("grantId", Value::string(grant_id))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(grant.get("revokedDate").is_some_and(|value| !value.is_null()));
+}
+
+/// The device list's revoke, by the key it listed, after a refresh replaced that key: the grant still ends.
+#[test]
+fn a_device_revoke_by_a_key_a_refresh_replaced_still_ends_the_grant() {
+    let bed = bed(ON);
+    let _entered = bed.ctx.enter();
+    let (_, _) = ready(&bed);
+    let client = client_id(&bed);
+    let code = consent(&bed, &client, ASK);
+    let tokens = exchange_form(&bed, &code_form(&client, &code, VERIFIER)).unwrap();
+    let service = |name: &str, parameters: &[(&str, Value)]| {
+        moqui_core::user::internal_login_user(USER).unwrap();
+        let parameters: BTreeMap<String, Value> = parameters
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), value.clone()))
+            .collect();
+        let out = moqui_core::service::sync(&format!("org.moqui.impl.UserServices.{name}"), &parameters).unwrap();
+        let errors = ExecutionContext::with_current(|ec| {
+            let text = ec.message().errors().join("\n");
+            ec.message().clear_errors();
+            text
+        })
+        .unwrap_or_default();
+        moqui_core::user::logout().unwrap();
+        assert!(errors.is_empty(), "{name}: {errors}");
+        out
+    };
+    let listed = service("get#UserDeviceKeys", &[]);
+    let Some(Value::List(devices)) = listed.get("deviceList") else {
+        panic!("no device list: {listed:?}");
+    };
+    let device = devices
+        .iter()
+        .find_map(|device| match device {
+            Value::Map(map) if map.get("deviceName").map(to_plain_string).as_deref() == Some("Claude (MCP)") => {
+                Some(map.clone())
+            }
+            _ => None,
+        })
+        .expect("the connection is listed");
+    let grant_id = text_of(&grant_row(&bed, &client), "grantId").unwrap();
+    assert_eq!(
+        device.get("grantId").map(to_plain_string).as_deref(),
+        Some(grant_id.as_str())
+    );
+    // the client refreshes before the user clicks
+    let refreshed = exchange_form(
+        &bed,
+        &[
+            ("grant_type", "refresh_token"),
+            ("client_id", &client),
+            ("refresh_token", &tokens.refresh_token),
+        ],
+    )
+    .unwrap();
+    let listed_key = device.get("loginKey").cloned().unwrap();
+    service("revoke#UserDeviceKey", &[("loginKey", listed_key)]);
+    assert!(grant_row(&bed, &client)
+        .get("revokedDate")
+        .is_some_and(|value| !value.is_null()));
+    assert_eq!(
+        tools_list(&bed, &refreshed.access_token).0,
+        401,
+        "the newest access token ended too"
+    );
+    let again = exchange_form(
+        &bed,
+        &[
+            ("grant_type", "refresh_token"),
+            ("client_id", &client),
+            ("refresh_token", &refreshed.refresh_token),
+        ],
+    );
+    assert_eq!(again.unwrap_err().error, "invalid_grant");
+}
+
+#[test]
+fn registration_is_limited_per_address_and_refused_when_it_cannot_be_counted() {
+    let bed = crate::mcp::tests::bed_with(
+        ON,
+        r#"<artifact-execution-facade><artifact-execution type="AT_LLM" authz-enabled="true" tarpit-enabled="true"/>
+            </artifact-execution-facade>"#,
+    );
+    let _entered = bed.ctx.enter();
+    row(
+        &bed.facade,
+        "moqui.security.ArtifactGroup",
+        &[("artifactGroupId", "McpOAuthRegistrations")],
+    );
+    row(
+        &bed.facade,
+        "moqui.security.ArtifactGroupMember",
+        &[
+            ("artifactGroupId", "McpOAuthRegistrations"),
+            ("artifactName", "oauth:mcp/.*"),
+            ("nameIsPattern", "Y"),
+            ("artifactTypeEnumId", "AT_LLM"),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.security.ArtifactTarpit",
+        &[
+            ("userGroupId", "ALL_USERS"),
+            ("artifactGroupId", "McpOAuthRegistrations"),
+            ("maxHitsCount", "20"),
+            ("maxHitsDuration", "3600"),
+            ("tarpitDuration", "3600"),
+        ],
+    );
+    let metadata = json!({"client_name": "Claude", "redirect_uris": [REDIRECT]});
+    for n in 0..20 {
+        assert_eq!(register_client(&bed, &metadata).0, 201, "registration {n}");
+    }
+    // the hit past the limit locks the address (the tarpit's rule), so the next is refused
+    let past: Vec<u16> = (0..2).map(|_| register_client(&bed, &metadata).0).collect();
+    assert!(past.contains(&429), "past 20 in the hour: {past:?}");
+    // another address has its own count
+    let other = register(
+        &bed.factory,
+        &HttpRequest {
+            client_ip: "203.0.113.9".to_string(),
+            ..post(
+                "/oauth/mcp/register",
+                "application/json",
+                metadata.to_string().as_bytes(),
+            )
+        },
+    );
+    assert_eq!(other.status, 201);
+}
+
+#[test]
+fn a_refresh_for_an_account_that_may_not_sign_in_revokes_the_grant() {
+    let bed = bed(ON);
+    let _entered = bed.ctx.enter();
+    let (_, _) = ready(&bed);
+    let client = client_id(&bed);
+    let code = consent(&bed, &client, ASK);
+    let tokens = exchange_form(&bed, &code_form(&client, &code, VERIFIER)).unwrap();
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        bed.facade
+            .find("moqui.security.UserAccount")
+            .unwrap()
+            .eq("userId", Value::string(USER))
+            .update_all([("disabled".to_string(), Value::string("Y"))])
+            .unwrap();
+    }
+    let refused = exchange_form(
+        &bed,
+        &[
+            ("grant_type", "refresh_token"),
+            ("client_id", &client),
+            ("refresh_token", &tokens.refresh_token),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(refused.error, "invalid_grant");
+    assert!(grant_row(&bed, &client)
+        .get("revokedDate")
+        .is_some_and(|value| !value.is_null()));
+}
+
+#[test]
+fn a_read_only_grant_runs_read_services_through_run_tool_and_no_write() {
+    let bed = bed(&format!(r#"{ON} max-direct-tools="2""#));
+    let _entered = bed.ctx.enter();
+    let (_, _) = ready(&bed);
+    let client = client_id(&bed);
+    let code = consent(&bed, &client, READ_ONLY);
+    let tokens = exchange_form(&bed, &code_form(&client, &code, VERIFIER)).unwrap();
+    let (_, listed) = tools_list(&bed, &tokens.access_token);
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(names.contains(&"run_tool"), "{names:?}");
+    let run = |name: &str, parameters: Json| {
+        rpc(
+            &bed,
+            &tokens.access_token,
+            "tools/call",
+            json!({"name": "run_tool", "arguments": {"name": name, "parameters": parameters},
+                "_meta": meta(url_caps())}),
+        )
+        .1
+    };
+    let found = run("enum_find", json!({"enumTypeId": "McpType"}));
+    assert_eq!(found["result"]["isError"], false, "{found}");
+    let refused = run("enum_update", json!({"enumId": "MCP_E1", "description": "New"}));
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("read-only")),
+        "{refused}"
+    );
+}
+
+#[test]
+fn oauth_is_off_when_the_public_url_has_a_path() {
+    {
+        let rooted = bed(&format!(r#"{ON} public-url="https://erp.example.com""#));
+        assert!(enabled(&rooted.factory));
+    }
+    let pathed = bed(&format!(r#"{ON} public-url="https://erp.example.com/moqui""#));
+    assert!(!enabled(&pathed.factory));
 }

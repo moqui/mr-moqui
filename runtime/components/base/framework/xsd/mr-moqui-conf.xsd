@@ -1913,7 +1913,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="oauth-enabled" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
                     Serve OAuth 2.1 for the MCP server (docs/ai/MCP.md "OAuth"): the protected resource and authorization
                     server metadata, client registration, the consent page /oauth/mcp/authorize and the token endpoint;
-                    off (or with the server off) they answer 404. Read on each request.</xs:documentation></xs:annotation></xs:attribute>
+                    off (or with the server off) they answer 404. Read on each request. Set public-url in production (the
+                    issuer and resource are the request's Host without it); OAuth stays off when public-url has a path.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="oauth-access-minutes" type="xs:string" default="60"><xs:annotation><xs:documentation>
                     How long an access token (a UserLoginKey of scope mcp) lasts.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="oauth-refresh-days" type="xs:string" default="30"><xs:annotation><xs:documentation>
@@ -1926,9 +1927,10 @@ along with this software (see the LICENSE.md file). If not, see
                     cimd-only, metadata documents alone; off, neither (the clients registered before stay).</xs:documentation></xs:annotation>
                     <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="open"/><xs:enumeration value="cimd-only"/>
                         <xs:enumeration value="off"/></xs:restriction></xs:simpleType></xs:attribute>
-                <xs:attribute name="oauth-redirect-hosts" type="xs:string" default=""><xs:annotation><xs:documentation>
-                    The hosts, comma separated, a client's redirect URI may name (claude.ai); empty for any https host and
-                    http to loopback.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="oauth-redirect-hosts" type="xs:string" default="claude.ai"><xs:annotation><xs:documentation>
+                    The hosts, comma separated, a client's https redirect URI may name; empty for none. A redirect URI to
+                    loopback (127.0.0.1, [::1], localhost; Claude Code and other clients on the user's computer) is always
+                    taken.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:element name="gateway" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>The OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md), off by

@@ -70,7 +70,7 @@ pub use login::{
 };
 pub use login::{
     apply_header_keys_scoped, get_scoped_key, get_scoped_key_for, login_user_key_for, make_mcp_key, request_key_scopes,
-    scoped_login_is_not, LoginKeyKind, ACCESS_TOKEN_SCOPE, KEY_SCOPES, MCP_KEY_SCOPE,
+    scoped_login_is_not, LoginKeyKind, ACCESS_TOKEN_SCOPE, KEY_SCOPES, MCP_GRANT_MARK, MCP_KEY_SCOPE,
 };
 pub use login::{check_counted_code, count_failed_login, take_factor_code};
 pub use login::{last_auth_millis, last_strong_auth_millis, recent_auth, strong_recent_auth};

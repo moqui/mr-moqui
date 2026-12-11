@@ -349,10 +349,11 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactTarpit userGroupId="ALL_USERS" artifactGroupId="LlmEmbedCalls" maxHitsCount="120"
             maxHitsDuration="60" tarpitDuration="60"/>
 
-    <!-- AT_LLM also counts an OAuth client registration of the MCP server (oauth:mcp/register) by the client address,
-        as nobody is signed in -->
-    <moqui.security.ArtifactGroup artifactGroupId="McpOAuthRegistrations" description="MCP OAuth client registrations"/>
-    <moqui.security.ArtifactGroupMember artifactGroupId="McpOAuthRegistrations" artifactName="oauth:mcp/register"
+    <!-- AT_LLM also counts the MCP server's OAuth client registrations (oauth:mcp/register, by the client address, as
+        nobody is signed in) and its fetches of a client's metadata document (oauth:mcp/metadata, by the signed-in user),
+        each 20 an hour -->
+    <moqui.security.ArtifactGroup artifactGroupId="McpOAuthRegistrations" description="MCP OAuth registrations and metadata fetches"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="McpOAuthRegistrations" artifactName="oauth:mcp/.*" nameIsPattern="Y"
             artifactTypeEnumId="AT_LLM" inheritAuthz="N"/>
     <moqui.security.ArtifactTarpit userGroupId="ALL_USERS" artifactGroupId="McpOAuthRegistrations" maxHitsCount="20"
             maxHitsDuration="3600" tarpitDuration="3600"/>
