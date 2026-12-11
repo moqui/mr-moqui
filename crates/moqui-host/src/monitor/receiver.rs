@@ -1,16 +1,207 @@
 //! The OTLP/HTTP receiver (plans/archive/Monitoring.md, Ingest), and the steps it shares with the gRPC receiver
-//! (`grpc.rs`): the concurrency budget, ingest-key authentication with its rate limit, and the decode and enqueue
-//! as the key's owner. A refusal is an HTTP status and a message; gRPC maps it to a `tonic::Status`.
-use std::sync::Arc;
-use std::time::Duration;
+//! (`grpc.rs`): the concurrency budget, ingest-key authentication with its rate limit, targeted per-key load shedding
+//! (plans/proposals/Load-Shedding.md), and the decode and enqueue as the key's owner. A refusal carries an HTTP status,
+//! a message, and optional retry hints; gRPC maps it to a `tonic::Status`.
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::telemetry::ingest::{Decoded, Decoder, Signal};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use sha2::{Digest as _, Sha256};
 
-/// A refused request: the HTTP status and the message the sender sees.
-pub(crate) type Refusal = (u16, String);
+use crate::shed::{Decision, LoadShedder, ShedConfig, ShedMode, OVERLOAD_HEADER, OVERLOAD_VALUE};
+
+/// A refused request: the HTTP status, the message the sender sees, an optional `Retry-After` seconds hint, and whether
+/// targeted load shedding caused the refusal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Refusal {
+    pub(crate) status: u16,
+    pub(crate) message: String,
+    pub(crate) retry_after: Option<u64>,
+    pub(crate) load_shed: bool,
+}
+
+impl Refusal {
+    pub(crate) fn new(status: u16, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+            retry_after: None,
+            load_shed: false,
+        }
+    }
+
+    pub(crate) fn retryable(status: u16, message: impl Into<String>, retry_after: u64) -> Self {
+        Self {
+            status,
+            message: message.into(),
+            retry_after: Some(retry_after.max(1)),
+            load_shed: false,
+        }
+    }
+
+    pub(crate) fn shed(retry_after: u64) -> Self {
+        Self {
+            status: 503,
+            message: "telemetry receiver is overloaded; try again".into(),
+            retry_after: Some(retry_after.max(1)),
+            load_shed: true,
+        }
+    }
+}
+
+/// Refusal counts of the OTLP receiver, for `/metrics` and OTel gauges.
+#[derive(Default)]
+struct ReceiverCounts {
+    refused_busy: AtomicU64,
+    refused_rate: AtomicU64,
+    refused_queue_full: AtomicU64,
+}
+
+/// How long a `sha256(token) -> keyId` hint stays valid for pre-auth/pre-permit fast shedding. Hints are only ever
+/// used to reject an already-shed key without spending a permit or DB connection; admission always authenticates.
+const HINT_TTL: Duration = Duration::from_secs(30);
+const MAX_HINTS: usize = 4_096;
+
+struct ReceiverShed {
+    shedder: LoadShedder<String>,
+    hints: Mutex<HashMap<[u8; 32], (String, Instant)>>,
+}
+
+impl ReceiverShed {
+    fn new(config: ShedConfig) -> Self {
+        Self {
+            shedder: LoadShedder::new("receiver", config),
+            hints: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn remember_hint(&self, token_hash: [u8; 32], key_id: &str) {
+        let now = Instant::now();
+        let mut hints = moqui_lib::sync::lock(&self.hints);
+        if hints.len() >= MAX_HINTS && !hints.contains_key(&token_hash) {
+            hints.retain(|_, (_, expires)| *expires > now);
+            if hints.len() >= MAX_HINTS {
+                return;
+            }
+        }
+        hints.insert(token_hash, (key_id.to_string(), now + HINT_TTL));
+    }
+
+    fn lookup_hint(&self, token_hash: &[u8; 32]) -> Option<String> {
+        let now = Instant::now();
+        let hints = moqui_lib::sync::lock(&self.hints);
+        hints
+            .get(token_hash)
+            .filter(|(_, expires)| *expires > now)
+            .map(|(key_id, _)| key_id.clone())
+    }
+}
+
+fn token_hash(token: &str) -> [u8; 32] {
+    Sha256::digest(token.as_bytes()).into()
+}
+
+fn shed_config(factory: &ExecutionContextFactory) -> ShedConfig {
+    let mut cfg = ShedConfig::receiver_default();
+    let setting = |name: &str| factory.conf_setting("telemetry/receiver", name);
+    let mode_text = setting("shed-mode");
+    match ShedMode::parse(&mode_text) {
+        Some(mode) => cfg.mode = mode,
+        None => tracing::error!("telemetry/receiver shed-mode '{mode_text}' is not off, shadow or enforce; using off"),
+    }
+    let float = |name: &str, default: f64| {
+        let text = setting(name);
+        if text.is_empty() {
+            return default;
+        }
+        text.parse::<f64>().unwrap_or_else(|_| {
+            tracing::error!("telemetry/receiver {name} '{text}' is not a number; using {default}");
+            default
+        })
+    };
+    cfg.cpu_trip = float("shed-cpu-trip", cfg.cpu_trip);
+    cfg.cpu_release = float("shed-cpu-release", cfg.cpu_release);
+    cfg.secondary_trip = float("shed-queue-trip", cfg.secondary_trip);
+    cfg.secondary_release = float("shed-queue-release", cfg.secondary_release);
+    cfg.step_seconds = factory.conf_number("telemetry/receiver", "shed-step-seconds", cfg.step_seconds);
+    cfg.retry_after = factory.conf_number("telemetry/receiver", "shed-retry-after", cfg.retry_after);
+    cfg.normalized()
+}
+
+fn receiver_shed(factory: &ExecutionContextFactory) -> Arc<ReceiverShed> {
+    factory.extension(|factory| ReceiverShed::new(shed_config(factory)))
+}
+
+fn receiver_counts(factory: &ExecutionContextFactory) -> Arc<ReceiverCounts> {
+    factory.extension(|_| ReceiverCounts::default())
+}
+
+fn receiver_retry_after(factory: &ExecutionContextFactory) -> u64 {
+    factory
+        .conf_number::<u64>("telemetry/receiver", "shed-retry-after", 5)
+        .max(1)
+}
+
+/// Advance the receiver's load shedder with the latest CPU reading and the larger of telemetry queue fill and
+/// `concurrent-requests` permit saturation.
+/// Whether the receiver's shedder needs its tick: `shed-mode` is on, or it was on and is not yet turned off.
+pub(crate) fn shedding_on(factory: &ExecutionContextFactory) -> bool {
+    ShedMode::parse(&factory.conf_setting("telemetry/receiver", "shed-mode")).is_some_and(|mode| mode != ShedMode::Off)
+        || factory
+            .extension_if_present::<ReceiverShed>()
+            .is_some_and(|shed| shed.shedder.mode() != ShedMode::Off)
+}
+
+pub(crate) fn tick(factory: &ExecutionContextFactory, now: Instant, cpu_sample: Option<f64>) {
+    let shed = receiver_shed(factory);
+    let config = shed_config(factory);
+    shed.shedder.replace_config(config);
+    let queue_load = moqui_core::telemetry::for_factory(factory).queue_load();
+    let max_permits = factory
+        .conf_number::<usize>("telemetry/receiver", "concurrent-requests", 8)
+        .clamp(1, 4096);
+    let permit_load = factory
+        .extension_if_present::<tokio::sync::Semaphore>()
+        .map_or(0.0, |sem| {
+            let used = max_permits.saturating_sub(sem.available_permits());
+            (used as f64 / max_permits as f64).clamp(0.0, 1.0)
+        });
+    shed.shedder.tick(now, cpu_sample, Some(queue_load.max(permit_load)));
+}
+
+/// Record additional payload bytes (e.g., after gzip decompression) for an authorized key.
+pub(crate) fn record_bytes(factory: &ExecutionContextFactory, key: &str, bytes: u64) {
+    if let Some(shed) = factory.extension_if_present::<ReceiverShed>() {
+        shed.shedder.record_bytes(&key.to_string(), bytes);
+    }
+}
+
+/// `/metrics` names and values for the OTLP receiver's refusals and load shedding.
+pub(crate) fn metrics_values(factory: &ExecutionContextFactory) -> [(&'static str, u64); 7] {
+    let counts = factory.extension_if_present::<ReceiverCounts>();
+    let snap = factory
+        .extension_if_present::<ReceiverShed>()
+        .map_or_else(Default::default, |shed| shed.shedder.snapshot());
+    let get = |picker: fn(&ReceiverCounts) -> &AtomicU64| {
+        counts
+            .as_ref()
+            .map_or(0, |counts| picker(counts).load(Ordering::Relaxed))
+    };
+    [
+        ("receiver_shed", snap.shed_requests),
+        ("receiver_shed_shadow", snap.shadow_shed_requests),
+        ("receiver_shed_bytes", snap.shed_bytes),
+        ("receiver_shed_active_actors", snap.active_actors),
+        ("receiver_refused_busy", get(|c| &c.refused_busy)),
+        ("receiver_refused_rate", get(|c| &c.refused_rate)),
+        ("receiver_refused_queue_full", get(|c| &c.refused_queue_full)),
+    ]
+}
 
 /// The refusal while no exporter is installed.
 const NO_STORE: &str = "telemetry has no store on this server (search is not installed), so records are not taken";
@@ -47,15 +238,31 @@ pub(crate) fn admit(factory: &ExecutionContextFactory) -> Result<tokio::sync::Ow
         .conf_number::<usize>("telemetry/receiver", "concurrent-requests", 8)
         .clamp(1, 4096);
     let budget = factory.extension(|_| tokio::sync::Semaphore::new(maximum));
-    budget
-        .try_acquire_owned()
-        .map_err(|_| (503, "telemetry receiver is busy".to_string()))
+    budget.try_acquire_owned().map_err(|_| {
+        receiver_counts(factory)
+            .refused_busy
+            .fetch_add(1, Ordering::Relaxed);
+        Refusal::retryable(503, "telemetry receiver is busy", receiver_retry_after(factory))
+    })
 }
 
-/// Admit, then authenticate `token` and count it against its key's rate, before the body is read.
-pub(crate) async fn authorize(factory: &Arc<ExecutionContextFactory>, token: String) -> Result<Authorized, Refusal> {
+/// Fast-shed an already-shed key before taking a concurrency permit or reading the body, then admit, authenticate
+/// `token`, check load shedding and per-key rate limits.
+pub(crate) async fn authorize(
+    factory: &Arc<ExecutionContextFactory>,
+    token: String,
+    declared_bytes: u64,
+) -> Result<Authorized, Refusal> {
     if token.is_empty() {
-        return Err((401, "an ingest key is required".into()));
+        return Err(Refusal::new(401, "an ingest key is required"));
+    }
+    let hash = token_hash(&token);
+    let shed = receiver_shed(factory);
+    if let Some(hint_key) = shed.lookup_hint(&hash) {
+        if let Some(Decision::Shed { retry_after, .. }) = shed.shedder.pre_check_shed(&hint_key, declared_bytes) {
+            tracing::debug!(key = %hint_key, "telemetry receiver shed an ingest request before authentication");
+            return Err(Refusal::shed(retry_after));
+        }
     }
     let permit = admit(factory)?;
     let factory = Arc::clone(factory);
@@ -64,9 +271,32 @@ pub(crate) async fn authorize(factory: &Arc<ExecutionContextFactory>, token: Str
         let ec = factory.new_context();
         let _entered = ec.enter();
         let (key, source) = moqui_report::monitor::authenticate(&ec, &token).map_err(authentication_error)?;
+        shed.remember_hint(hash, &key);
+        match shed.shedder.check(&key, declared_bytes) {
+            Decision::Allow => {}
+            Decision::ShadowShed { cpu_ewma, secondary } => {
+                tracing::debug!(
+                    key = %key,
+                    cpu_ewma = format_args!("{cpu_ewma:.2}"),
+                    queue_load = format_args!("{secondary:.2}"),
+                    "telemetry receiver shadow load shed"
+                );
+            }
+            Decision::Shed { retry_after, .. } => {
+                tracing::debug!(key = %key, "telemetry receiver shed an ingest request");
+                return Err(Refusal::shed(retry_after));
+            }
+        }
         let max = factory.conf_number("telemetry/receiver", "requests-per-minute", 600_usize);
         if !factory.extension(|_| RateLimit::default()).allow(&key, max) {
-            return Err((429, "ingest key rate limit exceeded".to_string()));
+            receiver_counts(&factory)
+                .refused_rate
+                .fetch_add(1, Ordering::Relaxed);
+            return Err(Refusal::retryable(
+                429,
+                "ingest key rate limit exceeded",
+                receiver_retry_after(&factory),
+            ));
         }
         let username = moqui_core::user::current_username().ok().flatten().unwrap_or_default();
         Ok(Authorized {
@@ -77,19 +307,19 @@ pub(crate) async fn authorize(factory: &Arc<ExecutionContextFactory>, token: Str
         })
     })
     .await
-    .unwrap_or_else(|_| Err((503, "ingest authentication worker stopped".into())))
+    .unwrap_or_else(|_| Err(Refusal::retryable(503, "ingest authentication worker stopped", 5)))
 }
 
 /// Tell web protection of a refused ingest key as a failed sign-in of `client`, so a flood of made-up keys, each a
 /// permit and a database read, bans its client as wrong passwords do (SEC-TLS-17). A request with no key, a busy
-/// receiver and a rate limit are not failed sign-ins.
+/// receiver, load shedding and a rate limit are not failed sign-ins.
 pub(crate) fn note_refusal(
     guard: &crate::guard::Guard,
     client: std::net::IpAddr,
     token_given: bool,
     refusal: &Refusal,
 ) {
-    if token_given && refusal.0 == 401 {
+    if token_given && refusal.status == 401 {
         guard.record(client, crate::guard::Event::AuthFailure);
     }
 }
@@ -108,12 +338,12 @@ pub(crate) async fn run_as<T: Send + 'static>(
         // The owner, whom authentication logged in and checked, writes what the request carries.
         moqui_core::user::internal_login_user(&username).map_err(|error| {
             tracing::warn!(%error, "ingest owner could not be logged in");
-            (503, "ingest authorization is unavailable".to_string())
+            Refusal::retryable(503, "ingest authorization is unavailable", 5)
         })?;
         work(&factory, &ec)
     })
     .await
-    .unwrap_or_else(|_| Err((500, "ingest worker stopped".into())))
+    .unwrap_or_else(|_| Err(Refusal::new(500, "ingest worker stopped")))
 }
 
 /// The ingest source of a managed instance's key, `instance:<AppInstance id>` (moqui-instance `monitor::ingest_source`).
@@ -193,7 +423,7 @@ pub(crate) fn enqueue(
 ) -> Result<(u64, String), Refusal> {
     let telemetry = moqui_core::telemetry::for_factory(factory);
     if !telemetry.accepting() {
-        return Err((503, "telemetry is disabled".into()));
+        return Err(Refusal::new(503, "telemetry is disabled"));
     }
     // With no exporter (search is not installed) records would wait in the queue and never be stored: refused, so the
     // sender keeps them and says why, rather than a 200 for data that is lost.
@@ -204,13 +434,12 @@ pub(crate) fn enqueue(
                 "the telemetry receiver refuses records: search is not installed, so nothing would store them"
             );
         }
-        return Err((503, NO_STORE.into()));
+        return Err(Refusal::new(503, NO_STORE));
     }
-    let mut decoded =
-        decode(&factory.extension(|factory| {
-            Decoder::receiving(moqui_core::telemetry::for_factory(factory).resource().service_name)
-        }))
-        .map_err(|e| (400, e.to_string()))?;
+    let mut decoded = decode(&factory.extension(|factory| {
+        Decoder::receiving(moqui_core::telemetry::for_factory(factory).resource().service_name)
+    }))
+    .map_err(|e| Refusal::new(400, e.to_string()))?;
     let refused = refuse_claims(
         decoded.index,
         &mut decoded.documents,
@@ -230,9 +459,12 @@ pub(crate) fn enqueue(
     }
     telemetry.note_dropped(decoded.rejected);
     // The queue counts each record it cannot take.
-    telemetry
-        .try_ingest(decoded.index, decoded.documents)
-        .map_err(|_| (503, "telemetry queue is full".to_string()))?;
+    telemetry.try_ingest(decoded.index, decoded.documents).map_err(|_| {
+        receiver_counts(factory)
+            .refused_queue_full
+            .fetch_add(1, Ordering::Relaxed);
+        Refusal::retryable(503, "telemetry queue is full", receiver_retry_after(factory))
+    })?;
     Ok((decoded.rejected, decoded.message))
 }
 
@@ -256,20 +488,32 @@ pub(crate) fn gunzip(body: &[u8], limit: usize) -> Result<Vec<u8>, Refusal> {
     flate2::read::MultiGzDecoder::new(body)
         .take((limit as u64).saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|_| (400, "invalid gzip OTLP body".to_string()))?;
+        .map_err(|_| Refusal::new(400, "invalid gzip OTLP body"))?;
     if bytes.len() > limit {
-        return Err((413, "decompressed ingest body exceeds the configured limit".into()));
+        return Err(Refusal::new(413, "decompressed ingest body exceeds the configured limit"));
     }
     Ok(bytes)
 }
 
-fn refused(status: u16, message: impl Into<String>) -> axum::response::Response {
+fn refused(refusal: Refusal) -> axum::response::Response {
     use axum::response::IntoResponse;
-    (
-        axum::http::StatusCode::from_u16(status).unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR),
-        message.into(),
+    let mut response = (
+        axum::http::StatusCode::from_u16(refusal.status).unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR),
+        refusal.message,
     )
-        .into_response()
+        .into_response();
+    if let Some(seconds) = refusal.retry_after {
+        response
+            .headers_mut()
+            .insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from(seconds));
+    }
+    if refusal.load_shed {
+        response.headers_mut().insert(
+            axum::http::header::HeaderName::from_static(OVERLOAD_HEADER),
+            axum::http::HeaderValue::from_static(OVERLOAD_VALUE),
+        );
+    }
+    response
 }
 
 async fn ingest(
@@ -278,14 +522,14 @@ async fn ingest(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     if !receiver_enabled(&state.factory) {
-        return refused(404, "not found");
+        return refused(Refusal::new(404, "not found"));
     }
     // An owned copy: a borrow of the request (whose body is not Sync) must not live across an await.
     let headers = request.headers().clone();
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let encoding = header("content-encoding").unwrap_or_else(|| "identity".into());
     if !matches!(encoding.as_str(), "identity" | "gzip") {
-        return refused(415, "unsupported OTLP content encoding");
+        return refused(Refusal::new(415, "unsupported OTLP content encoding"));
     }
     let is_annotation = request.uri().path() == "/v1/annotations";
     // A deployment controller's report on a recovery action (plans/archive/Monitoring.md, Later: Recovery): the ingest
@@ -301,8 +545,14 @@ async fn ingest(
         content_type.split(';').next().unwrap_or("").trim(),
         "application/json" | "application/x-protobuf"
     ) {
-        return refused(415, "OTLP requires application/json or application/x-protobuf");
+        return refused(Refusal::new(
+            415,
+            "OTLP requires application/json or application/x-protobuf",
+        ));
     }
+    let declared_bytes = header("content-length")
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0);
     let token = header("api_key")
         .or_else(|| header("authorization").and_then(|v| v.strip_prefix("Bearer ").map(str::to_owned)))
         .unwrap_or_default();
@@ -317,13 +567,13 @@ async fn ingest(
                 .map(|peer| peer.0.ip())
         });
     let token_given = !token.is_empty();
-    let authorized = match authorize(&state.factory, token).await {
+    let authorized = match authorize(&state.factory, token, declared_bytes).await {
         Ok(authorized) => authorized,
         Err(refusal) => {
             if let Some(client) = client {
                 note_refusal(&state.guard, client, token_given, &refusal);
             }
-            return refused(refusal.0, refusal.1);
+            return refused(refusal);
         }
     };
     let limit = body_limit(&state.factory);
@@ -334,8 +584,8 @@ async fn ingest(
     .await
     {
         Ok(Ok(bytes)) => bytes,
-        Ok(Err(_)) => return refused(413, "ingest body exceeds the configured limit"),
-        Err(_) => return refused(408, "ingest body timed out"),
+        Ok(Err(_)) => return refused(Refusal::new(413, "ingest body exceeds the configured limit")),
+        Err(_) => return refused(Refusal::new(408, "ingest body timed out")),
     };
     let protobuf = content_type.starts_with("application/x-protobuf");
     let username = authorized.username.clone();
@@ -346,23 +596,27 @@ async fn ingest(
         } else {
             body.to_vec()
         };
+        let extra_bytes = (body.len() as u64).saturating_sub(declared_bytes);
+        if extra_bytes > 0 {
+            record_bytes(factory, &authorized.key, extra_bytes);
+        }
         if is_recovery {
             if !content_type.starts_with("application/json") {
-                return Err((415, "recovery reports require JSON".into()));
+                return Err(Refusal::new(415, "recovery reports require JSON"));
             }
-            let json: serde_json::Value =
-                serde_json::from_slice(&body).map_err(|_| (400, "invalid recovery report JSON".to_string()))?;
-            moqui_report::recovery::callback(ec, &json).map_err(|error| (400, error.to_string()))?;
+            let json: serde_json::Value = serde_json::from_slice(&body)
+                .map_err(|_| Refusal::new(400, "invalid recovery report JSON"))?;
+            moqui_report::recovery::callback(ec, &json).map_err(|error| Refusal::new(400, error.to_string()))?;
             return Ok((0, String::new()));
         }
         if is_annotation {
             if !content_type.starts_with("application/json") {
-                return Err((415, "annotations require JSON".into()));
+                return Err(Refusal::new(415, "annotations require JSON"));
             }
             let json: serde_json::Value =
-                serde_json::from_slice(&body).map_err(|_| (400, "invalid annotation JSON".to_string()))?;
+                serde_json::from_slice(&body).map_err(|_| Refusal::new(400, "invalid annotation JSON"))?;
             let Value::Map(parameters) = moqui_lib::json::from_json(&json) else {
-                return Err((400, "annotation requires an object".into()));
+                return Err(Refusal::new(400, "annotation requires an object"));
             };
             ec.shared_map()
                 .insert("monitor.ingest.source".into(), Value::string(&authorized.source));
@@ -373,7 +627,7 @@ async fn ingest(
                 method: "",
             };
             moqui_report::create_annotation(ec, &service, &parameters.into_iter().collect())
-                .map_err(|error| (400, error.to_string()))?;
+                .map_err(|error| Refusal::new(400, error.to_string()))?;
             return Ok((0, String::new()));
         }
         let answer = enqueue(factory, &authorized.source, |decoder| {
@@ -395,7 +649,7 @@ async fn ingest(
                 axum::Json(partial_json(signal, rejected, &message)).into_response()
             }
         }
-        Err((status, message)) => refused(status, message),
+        Err(refusal) => refused(refusal),
     }
 }
 
@@ -416,9 +670,9 @@ pub(crate) fn partial_json(signal: Signal, rejected: u64, message: &str) -> serd
 fn authentication_error(error: Error) -> Refusal {
     if moqui_core::context::ErrorKind::of(&error) == moqui_core::context::ErrorKind::Unavailable {
         tracing::warn!(%error, "ingest authorization is unavailable");
-        (503, "ingest authorization is unavailable".into())
+        Refusal::retryable(503, "ingest authorization is unavailable", 5)
     } else {
-        (401, "ingest key is invalid, expired, revoked or unauthorized".into())
+        Refusal::new(401, "ingest key is invalid, expired, revoked or unauthorized")
     }
 }
 

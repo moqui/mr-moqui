@@ -51,6 +51,7 @@
 # without these R8 may remove or rename ScreenSecurity.set and CalendarIntent.insert in a release build)
 -keep class org.moqui.mobile.ScreenSecurity { *; }
 -keep class org.moqui.mobile.CalendarIntent { *; }
+-keep class org.moqui.mobile.ExternalLinks { *; }
 # ... and live location from the phone (src/android.rs location_allow, location_start, location_stop,
 # location_forget_account; plans/archive/Location-Sharing.md §3.4)
 -keep class org.moqui.mobile.LocationShare { *; }

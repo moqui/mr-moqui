@@ -393,6 +393,15 @@
             storageScope: String(page.storageScope || ""),
             openInShell: (path) => ask("open_in_shell", { path: String(path || "") }),
             openExternal: (url) => ask("open_external", { url: String(url || "") }),
+            share: (opts) => {
+                const given = opts && typeof opts === "object" ? opts : {};
+                return ask("share_text", {
+                    title: given.title == null ? "" : String(given.title),
+                    text: given.text == null ? "" : String(given.text),
+                    url: given.url == null ? "" : String(given.url)
+                });
+            },
+            openLinkSettings: () => ask("open_link_settings"),
             // the orientation of the next fullscreen: "portrait", "landscape" (the default) or "auto" (the orientation
             // before). Ask it, and wait for it, before requestFullscreen; it holds until the fullscreen ends.
             fullscreenOrientation: (orientation) => ask("fullscreen_orientation", { orientation: String(orientation || "") }),
@@ -442,6 +451,15 @@
         setCounts: () => Promise.resolve(null),
         setPresence: () => Promise.resolve(null),
         openExternal: (url) => ask("open_external", { url: String(url || "") }),
+        share: (opts) => {
+            const given = opts && typeof opts === "object" ? opts : {};
+            return ask("share_text", {
+                title: given.title == null ? "" : String(given.title),
+                text: given.text == null ? "" : String(given.text),
+                url: given.url == null ? "" : String(given.url)
+            });
+        },
+        openLinkSettings: () => ask("open_link_settings"),
         state: () => shellAsk("client_state"),
         deviceName: String(window.__moquiDeviceName || ""),
         signIn: (given) => shellAsk("client_sign_in", { server: String(given.server || ""), username: String(given.username || ""),

@@ -182,7 +182,7 @@ fn text_types_name_html_print_or_its_older_name() {
         .render_mode("csv")
         .render()
         .unwrap();
-    assert_eq!(csv.body_text(), "in a list;last typed;fallback only;");
+    assert_eq!(csv.body_text(), "\u{FEFF}in a list;last typed;fallback only;");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

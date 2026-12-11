@@ -16,6 +16,9 @@ class SharedLinksTest {
         assertEquals("https://ex.am/abc?si=x",
             SharedLinks.first("https://other.org/a then https://ex.am/abc?si=x.", hosts))
         assertEquals("http://EXAMPLE.com/a", SharedLinks.first("(http://EXAMPLE.com/a)", hosts))
+        // run on from a word and a colon, with or without custom schemes
+        assertEquals("https://example.com/x", SharedLinks.first("Link:https://example.com/x", hosts))
+        assertEquals("https://example.com/x", SharedLinks.first("Link:https://example.com/x", hosts, arrayOf("myapp")))
     }
 
     @Test
@@ -27,5 +30,14 @@ class SharedLinksTest {
         assertNull(SharedLinks.first("https://example.com:8443/a", hosts))
         assertNull(SharedLinks.first("ftp://example.com/a", hosts))
         assertNull(SharedLinks.first("https://example.com/a", arrayOf()))
+    }
+
+    @Test
+    fun configuredCustomSchemesAreTaken() {
+        val schemes = arrayOf("myapp")
+        assertEquals("myapp:item:123", SharedLinks.first("Open myapp:item:123.", emptyArray(), schemes))
+        assertEquals("myapp://item/123", SharedLinks.first("Check myapp://item/123!", emptyArray(), schemes))
+        assertNull(SharedLinks.first("otherapp:item:123", emptyArray(), schemes))
+        assertNull(SharedLinks.first("myapp:", emptyArray(), schemes))
     }
 }

@@ -92,11 +92,13 @@ where
             let gone = moqui_lib::sync::lock(&waiting)
                 .as_ref()
                 .is_none_or(tokio::sync::oneshot::Sender::is_closed);
+            let waited = queued.elapsed();
+            counts.record_queue_wait(waited);
             if gone {
                 counts.counts.abandoned.fetch_add(1, Ordering::Relaxed);
                 return Ok(Outcome::Abandoned);
             }
-            if queue_timeout.is_some_and(|wait| queued.elapsed() > wait) {
+            if queue_timeout.is_some_and(|wait| waited > wait) {
                 counts.counts.queue_expired.fetch_add(1, Ordering::Relaxed);
                 return Ok(Outcome::Expired);
             }

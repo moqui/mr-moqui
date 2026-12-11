@@ -5,8 +5,8 @@ test("columnar frames retain ragged nulls and CSV protects spreadsheet formulas"
     const frame = { fields: [{ name: "name", type: "string", values: ['=SUM(A1)', 'a,"b'] },
         { name: "amount", type: "number", values: [-2] }] };
     assert.deepEqual(report.rows(frame), [['=SUM(A1)', -2], ['a,"b', null]]);
-    assert.equal(report.csv(frame), '"name","amount"\r\n"\'=SUM(A1)","-2"\r\n"a,""b",""');
-    assert.equal(report.csv({fields:[{name:'numeric',type:'number',values:['-0.3']},{name:'text',type:'string',values:['-2+CMD()']}]}), '"numeric","text"\r\n"-0.3","\'-2+CMD()"');
+    assert.equal(report.csv(frame), '\uFEFF"name","amount"\r\n"\'=SUM(A1)","-2"\r\n"a,""b",""');
+    assert.equal(report.csv({fields:[{name:'numeric',type:'number',values:['-0.3']},{name:'text',type:'string',values:['-2+CMD()']}]}), '\uFEFF"numeric","text"\r\n"-0.3","\'-2+CMD()"');
     assert.equal(report.format(null, {}), "—");
     assert.equal(report.format(null, { noValue: "Missing" }), "Missing");
 });

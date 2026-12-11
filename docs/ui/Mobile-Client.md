@@ -918,7 +918,7 @@ disappearing messages at their time as the desktop's does ([Desktop-Client](Desk
 
 ## Web requests and media of a server page
 
-A server page has four more members on `moquiDesktop` (`src/bridge.js`), checked in Rust and not in the page.
+A server page has six more members on `moquiDesktop` (`src/bridge.js`), checked in Rust and not in the page.
 
 - `webRequest({method, url, headers, body})` (the `web_request` command, `src/web.rs`): a request to the web through
   the app, for a page that relays a sandboxed script's requests to an API that sends no CORS headers. It answers
@@ -956,6 +956,11 @@ A server page has four more members on `moquiDesktop` (`src/bridge.js`), checked
 - `openExternal(url)` also opens another app's own scheme (letters, digits, `+` and `-`, as `notes-app:`), never the
   phone's files, scripts or intents. Its promise rejects when no app on the phone opens the link, so the page can
   offer another way.
+- `share({title, text, url})` opens Android's share sheet with the text and the URL (the URL once, when the text does
+  not have it already), without the app itself in the list; its promise rejects when all three are empty.
+- `openLinkSettings()` opens the app's "Open by default" settings (Android 12 and later; the app's details before),
+  where the user lets the app open the links of `MOQUI_ANDROID_LINK_HOSTS` ([Links to the
+  app](../../crates/moqui-mobile/README.md#links-to-the-app)).
 
 A page's fullscreen (a video's fullscreen button, or `requestFullscreen`) shows over the activity in landscape with the
 system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClient.kt`).
