@@ -337,7 +337,7 @@ impl Qwen4 {
                     kv_heads,
                     head_dim,
                     rope_dims,
-                    rope_theta,
+                    inv_freq: Attention::inv_freq(rope_dims, rope_theta, &placement.device)?,
                     eps,
                 })
             };
@@ -402,7 +402,7 @@ impl Qwen4 {
             });
             mixers.push(match &layer.mixer {
                 Mixer::Linear(net) => MixerState::Linear(net.state(&self.device)?),
-                Mixer::Full(_) => MixerState::Full(AttentionState::new(max_len)),
+                Mixer::Full(attn) => MixerState::Full(attn.state(max_len, &self.device)?),
             });
         }
         Ok(Qwen4State {

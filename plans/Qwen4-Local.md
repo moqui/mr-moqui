@@ -112,6 +112,17 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
    1/hc moved into `hc_combine`), `weighted_sum` (the experts' outputs) and `add_gated` (the shared expert's gate and
    add).
    - Decode is now 62.7 tok/s: the DeltaNet layers went 2.7 → 2.0 ms per token and the GPU experts 3.2 → 2.5 ms.
+   - The attention layers came next, the same day: `qk_norm_rope`, `kv_write` (into a cache preallocated for the
+     context) and `attention_gated` (an online softmax over the cache with the gate). That is about 11 launches a
+     layer where there were about 30.
+     - The attention layers went 1.6 → 0.8 ms per token. Decode is about 67 tok/s with 19 or 20 CPU layers, and
+       a 512-token prefill is 483 tok/s with 20.
+     - With the cache allocated up front, a 512-token prompt no longer fits beside 19 CPU layers. The planner, which
+       counts the cache, picks 20.
+   - The CPU check's first-step bound is now 0.8, set from our own noise. The same prompt fed whole or a token at a
+     time moves those log probabilities by up to 0.67 on the CPU: a near tie between a router's 8th and 9th experts
+     goes either way, and the layers after grow it. The fused attention's layer-by-layer differences from llama.cpp
+     are the size they were.
 
    For this split the floors are about 3 ms for the GPU and 4.8 ms for the CPU experts (285 MB at about 60 GB/s), so
    the ceiling is about 125 tok/s, against llama.cpp's 92 and our 58. The levers, larger than graphs:
