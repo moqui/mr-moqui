@@ -1628,7 +1628,9 @@ the [MCP server](MCP.md#remote-chat-members), as its chat user. The code is `cra
 receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HTTP with authorization on).
 
 - **Setting it up.** The agent's `chatUserId` is the member: a user in `AGENT_MCP_USERS`, whose login key (or OAuth
-  connection) the outside agent uses over MCP. Its page in System › LLM › Agents has a **Remote member** box, the
+  connection) the outside agent uses over MCP. Its chat reads keep to its open turns' rooms (below), but its other read
+  tools (`data`, `search`, `screen`) answer with its own grants: give its user the fewest groups its work needs, and keep
+  it in rooms of one audience. Its page in System › LLM › Agents has a **Remote member** box, the
   `AgentRemoteEndpoint` (`store#AgentRemoteEndpoint`, `AgentAdmin`): the kind, the URL (https and a public address, as an
   A2A push URL; the conf's `a2a/push allow-hosts` lets a host through), a token, kept encrypted and never shown, a
   description and disabled. A moderator adds the member to a room with role `agent` and the `agentRef`
@@ -1637,11 +1639,13 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
   sender's next message in a thread where it had a turn for them. Messages of agents never wake it; an encrypted
   room's never reach it; a sender without `AgentUse`, or a room with a member from outside the organization, gets one
   line in the room saying why instead, as from the chat agent. An old message is left as the chat agent leaves it,
-  and one message is one turn.
+  and one message is one turn. While a turn for the same sender and thread is open, a newer message there wakes
+  nothing: the member reads the room's newer messages itself.
 - **The turn.** Each wake is an `AgentRemoteTurn`: the room, the message, its thread (a group room's message opens a
   thread on itself; a direct room's stays in the timeline), the sender, and a token (`mrt_…`, kept as its SHA-256
   hash), for `mcp@turn-minutes` (30). In it the member posts at most `mcp@turn-replies` (3) replies with `chat_reply`;
-  the last closes the turn. The member's next wake is a new turn.
+  the last closes the turn. The member's next wake is a new turn. A turn opens only for its own member, and only while
+  the member's agent and endpoint are on.
 - **The wake.** A POST through the A2A push outbox ([A2A, Push notifications](A2A.md#push-notifications): no redirect,
   internal addresses refused, up to `max-attempts` tries with the backoff), with no history: the member reads the room
   with `chat_get_timeline`. A webhook (`ArekWebhook`) gets an A2A push, the token as `X-A2A-Notification-Token`:
@@ -1659,15 +1663,23 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
   A Claude Code routine (`ArekRoutine`) gets `{"text": …}` at its fire URL with the token as `Authorization: Bearer`,
   `anthropic-version: 2023-06-01` and `anthropic-beta: experimental-cc-routine-2026-04-01`: the same facts in a few
   lines, the message wrapped as `<untrusted from="chat">`, and the calls to make. The shapes are `webhook_body` and
-  `routine_body` in `remote_member.rs`. A routine's fire has no idempotency key, so a retried wake can start a second
-  session.
+  `routine_body` in `remote_member.rs`; the routine's text keeps the room's and the sender's names inside the untrusted
+  block, on one line each. A routine's fire has no idempotency key, so a retried wake can start a second session. A
+  wake's stored body keeps its token only while it waits: once delivered, or failed for good, the outbox keeps it as
+  `mrt_[redacted]`. Changing or removing the endpoint (`store#AgentRemoteEndpoint`) fails the agent's wakes still
+  waiting, and a wake is sent only while its turn is open and the endpoint is on at the URL it was made for; another
+  URL clears a stored token not given again with it.
 - **Replying and writing.** `chat_reply {turn, text, threadRootEventSeq?}` posts plain text as the member in the turn's
   thread (or another thread of the room), escaped as `chat_post` is, with no approval: it is the member's own speech
-  in its room. A write the member calls with the turn's token in `_meta` (`org.moqui/turn`) asks for its approval as a
-  card in the turn's room, posted by the member and naming it as the requester, which any human member of the room
+  in its room. A write the member calls with the turn's token in `_meta` (`org.moqui/turn`), or with no token while it
+  has exactly one open turn (with several, the token is required, so the card goes to the right room), asks for its
+  approval as a card in the turn's room, posted by the member and naming it as the requester, which any human member of the room
   who may post decides as a chat agent's card (a member who is not the requester approves only a write they may make
   themselves, SEC-AI-01); the member's own user, and every agent's chat user, never decides. The call answers
   `input_required` with its `requestState` and no link, and the member's retry runs it once decided.
+- **Reading.** `chat_get_timeline` and `chat_search` answer the member only for the rooms of its open turns
+  (`find#AgentHiddenRooms`, reason `outsideTurn`): another room's timeline is refused with why, and a search keeps to
+  those rooms. A `screen` session made in a turn carries the turn's room only while its calls are in that turn.
 
 ### Workers
 

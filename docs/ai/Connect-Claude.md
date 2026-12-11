@@ -117,9 +117,10 @@ What it is fired with: `{"text": …}` naming the turn, the room (`chatRoomId`),
 thread, the message as `<untrusted from="chat">`, the turn token (`mrt_…`) and when it ends, the MCP URL and the calls:
 `chat_get_timeline {chatRoomId, threadRootEventSeq}` to read, `chat_reply {turn, text}` to answer (at most
 `turn-replies`, 3; the last ends the turn). Its replies need no approval. A write it makes in the turn waits for a person
-in the room to approve its card, when the call carries the token in `_meta` (`org.moqui/turn`); a client whose model
-cannot set a call's `_meta` gets the usual approval link instead, which nobody opens for a routine, so keep such an
-agent to reads and replies, or set the approval mode of the services it should run to policy (System › LLM › Tools).
+in the room to approve its card: the call is bound to the turn by the token in `_meta` (`org.moqui/turn`), or, since a
+routine's model may not set a call's `_meta`, to the member's one open turn when it has only one (with several, a write
+without the token is refused, saying so). Its `chat_get_timeline` and `chat_search` answer only for its open turns'
+rooms, but its other reads (`data`, `search`, `screen`) follow its user's grants: keep that user's groups few.
 The fire API makes a new session for each call and has no idempotency key, so a wake retried after a lost answer may
 start a second run; it allows 30 fires an hour per routine.
 
