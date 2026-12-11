@@ -571,11 +571,30 @@ pub fn call(
         )));
     }
     // a first call in a remote member's turn: the token must open a live turn of the caller's (a retry goes on with the
-    // turn its first call had, kept on its conversation)
+    // turn its first call had, kept on its conversation). With no token, a remote member's call is bound to its one live
+    // turn, as if it named it (a client whose model cannot set _meta, as a routine's); with several, a write must name
+    // one, since its card would go to that turn's room
     let first = matches!(params.get("requestState"), None | Some(Json::Null));
     if first {
         match params.get("_meta").and_then(|meta| meta.get(META_TURN)) {
-            None | Some(Json::Null) => {}
+            None | Some(Json::Null) => {
+                let live = quietly(|| crate::remote_member::member_live_turns(&ctx.facade, &ctx.user.user_id))
+                    .map_err(|error| {
+                        tracing::error!("the turns of MCP caller {} could not be read: {error}", ctx.user.user_id);
+                        McpError::internal("the caller's turns could not be read")
+                    })?;
+                match live {
+                    Some(mut turns) if turns.len() == 1 => ctx.turn = turns.pop(),
+                    Some(turns) if turns.len() > 1 && !matches!(listed.runs, Runs::Reply) && listed.may_write_with(&arguments) => {
+                        return Err(McpError::invalid_params(format!(
+                            "you have {} open turns, in more than one chat thread: name the one this call is for with \
+                             _meta {META_TURN} (the turn token of its wake), so its approval goes to that room",
+                            turns.len()
+                        )))
+                    }
+                    _ => {}
+                }
+            }
             Some(Json::String(token)) => {
                 let turn = crate::remote_member::open_turn(&ctx.facade, token, &ctx.user.user_id)
                     .map_err(|why| McpError::invalid_params(format!("_meta {META_TURN}: {why}")))?;
@@ -658,7 +677,7 @@ fn fresh(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json, digest: &str, meta: &
         Err(busy) => return Ok(Called::Now(tool_result(&busy, true))),
     };
     let outcome = call_run.invoke(ctx, tool.as_ref(), &listed.tool_args(arguments), None);
-    call_run.finish(ctx, listed, outcome, digest, &key, meta)
+    call_run.finish(ctx, listed, outcome, digest, &key, meta, false)
 }
 
 /// Whether a read-only OAuth grant sees `listed`: a tool that cannot write, and `run_tool`, the lazy way to the read
@@ -849,11 +868,6 @@ impl CallRun {
                                     "There is no screen session {id} of yours; leave session out to start a new one."
                                 )));
                             };
-                            if let Some(turn) = &ctx.turn {
-                                let mut row = row.clone();
-                                tie_to_turn(&mut row, turn);
-                                row.update(facade)?;
-                            }
                             if let Some(active) = text_of(&row, "activeRunId") {
                                 match run::load_run(facade, &active)? {
                                     Some(other) if !other.state.is_terminal() => {
@@ -864,6 +878,20 @@ impl CallRun {
                                     }
                                     _ => run::clear_active(facade, id, &active)?,
                                 }
+                            }
+                            // the session's room is this call's turn's, or none: a turn it had before does not carry
+                            // over to a call made outside it (after the busy check, so a waiting card keeps its room)
+                            let tie = match &ctx.turn {
+                                Some(turn) => Some(turn_fields(Some(turn))),
+                                None if text_of(&row, "remoteTurnId").is_some() => Some(turn_fields(None)),
+                                None => None,
+                            };
+                            if let Some(fields) = tie {
+                                facade
+                                    .find(run::CONVERSATION)?
+                                    .eq("conversationId", Value::string(id))
+                                    .disable_authz()
+                                    .update_all(fields)?;
                             }
                             id.to_string()
                         }
@@ -877,8 +905,10 @@ impl CallRun {
                             row.set("title", Value::string(format!("MCP: {}", listed.name)));
                             row.set("lastMessageSeq", Value::I64(0));
                             row.set("createdDate", run::stamp(now));
-                            if let Some(turn) = &ctx.turn {
-                                tie_to_turn(&mut row, turn);
+                            if ctx.turn.is_some() {
+                                for (field, value) in turn_fields(ctx.turn.as_ref()) {
+                                    row.set(&field, value);
+                                }
                             }
                             row.create(facade)?;
                             text_of(&row, "conversationId").unwrap_or_default()
@@ -1043,6 +1073,7 @@ impl CallRun {
 
     /// What the call came to: a result ends the run with it stored; an approval pauses the run and answers
     /// `input_required`.
+    #[allow(clippy::too_many_arguments)]
     fn finish(
         self,
         ctx: &Ctx<'_>,
@@ -1051,6 +1082,7 @@ impl CallRun {
         digest: &str,
         key: &[u8],
         meta: &Meta,
+        retried: bool,
     ) -> Result<Called, McpError> {
         let fit = |text: &str| {
             Spill {
@@ -1094,7 +1126,7 @@ impl CallRun {
                     return Err(McpError::internal("the approval could not be read"));
                 };
                 // a call in a remote member's turn is decided by its card in the room: no link
-                let turn_room = turn_room(ctx, &self.run.conversation_id);
+                let turn_room = turn_room(ctx, &self.run.conversation_id, &self.run.run_id, retried);
                 if turn_room.is_none() && !meta.url_elicitation() {
                     self.cancel(ctx, "the MCP client takes no URL elicitations");
                     return Err(missing_url_elicitation());
@@ -1246,30 +1278,76 @@ impl CallRun {
     }
 }
 
-/// Tie a conversation of an MCP call to a remote member's turn: its room, its thread and the turn, so its approval's
-/// card goes to the room ([`crate::chat`]).
-fn tie_to_turn(row: &mut moqui_core::entity::EntityValue, turn: &crate::remote_member::Turn) {
-    row.set("chatRoomId", Value::string(&turn.room_id));
-    row.set("threadRootEventSeq", turn.thread_root.map_or(Value::Null, Value::I64));
-    row.set("remoteTurnId", Value::string(&turn.turn_id));
+/// The fields that tie a conversation of an MCP call to a remote member's turn (its room, its thread and the turn, so
+/// its approval's card goes to the room, [`crate::chat`]), or untie it with `None`.
+fn turn_fields(turn: Option<&crate::remote_member::Turn>) -> Vec<(String, Value)> {
+    vec![
+        (
+            "chatRoomId".to_string(),
+            turn.map_or(Value::Null, |turn| Value::string(&turn.room_id)),
+        ),
+        (
+            "threadRootEventSeq".to_string(),
+            turn.and_then(|turn| turn.thread_root).map_or(Value::Null, Value::I64),
+        ),
+        (
+            "remoteTurnId".to_string(),
+            turn.map_or(Value::Null, |turn| Value::string(&turn.turn_id)),
+        ),
+    ]
 }
 
-/// The room and thread of the turn a call's conversation is tied to ([`tie_to_turn`]), `None` for a call in no turn.
-fn turn_room(ctx: &Ctx<'_>, conversation_id: &str) -> Option<(String, Option<i64>)> {
+/// The room and thread of the turn a call is in: this call's turn on a first call; on a retry (`retried`), the turn its
+/// conversation is tied to, when that turn was open as the run began. `None` for a call in no turn.
+fn turn_room(ctx: &Ctx<'_>, conversation_id: &str, run_id: &str, retried: bool) -> Option<(String, Option<i64>)> {
     if let Some(turn) = &ctx.turn {
         return Some((turn.room_id.clone(), turn.thread_root));
     }
-    let row = quietly(|| {
-        ctx.facade
+    if !retried {
+        return None;
+    }
+    let found = quietly(|| -> Result<Option<(String, Option<i64>)>, moqui_lib::error::Error> {
+        let Some(conversation) = ctx
+            .facade
             .find(run::CONVERSATION)?
             .eq("conversationId", Value::string(conversation_id))
             .disable_authz()
-            .one()
+            .one()?
+        else {
+            return Ok(None);
+        };
+        let Some(turn_id) = text_of(&conversation, "remoteTurnId") else {
+            return Ok(None);
+        };
+        let turn = ctx
+            .facade
+            .find(crate::remote_member::TURN)?
+            .eq("turnId", Value::string(&turn_id))
+            .disable_authz()
+            .one()?;
+        let began = ctx
+            .facade
+            .find(run::RUN)?
+            .eq("runId", Value::string(run_id))
+            .disable_authz()
+            .one()?
+            .and_then(|row| row.get("submittedDate").and_then(crate::millis_of));
+        let (Some(turn), Some(began)) = (turn, began) else {
+            return Ok(None);
+        };
+        let at = |field: &str| turn.get(field).and_then(crate::millis_of);
+        let open = at("createdDate").is_some_and(|created| created <= began)
+            && at("expireDate").is_some_and(|expires| began < expires)
+            && at("closedDate").is_none_or(|closed| began < closed);
+        Ok(open
+            .then(|| text_of(&conversation, "chatRoomId"))
+            .flatten()
+            .map(|room| (room, crate::int_of(&conversation, "threadRootEventSeq"))))
+    });
+    found.unwrap_or_else(|error| {
+        tracing::error!("the turn of MCP call run {run_id} could not be read: {error}");
+        None
     })
-    .ok()
-    .flatten()?;
-    text_of(&row, "remoteTurnId")?;
-    Some((text_of(&row, "chatRoomId")?, crate::int_of(&row, "threadRootEventSeq")))
 }
 
 /// The `input_required` answer of a call waiting for `view`: the link the owner decides at (with the elicitation,
@@ -1481,7 +1559,7 @@ fn resume(
         ToolOutcome::Done(result) if ran_not => ToolOutcome::Failed(result.text),
         outcome => outcome,
     };
-    call_run.finish(ctx, listed, outcome, digest, key, meta)
+    call_run.finish(ctx, listed, outcome, digest, key, meta, true)
 }
 
 /// The stored answer of a call whose run ended: its result, else why it has none.

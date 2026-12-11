@@ -309,11 +309,16 @@ along with this software (see the LICENSE.md file). If not, see
             agent (ec.user.agentId: an MCP, A2A, chat or job run; docs/ai/Connect-Claude.md): an encrypted room, whose text
             the server does not have, and a room with a current member from outside the organization (EXTERNAL_USER, or a
             member with no user; a failed check counts as outside), whose messages are not sent to an agent's model, the
-            rule the chat agent follows (crates/moqui-llm/src/chat.rs). None when the context works for no agent.</description>
-        <in-parameters><parameter name="chatRoomIdList" type="List"/></in-parameters>
+            rule the chat agent follows (crates/moqui-llm/src/chat.rs). For a read (forRead, the default) by a remote chat
+            member's user (docs/ai/Assist.md "Remote members"), also every room but those of its open turns
+            (RemoteAgentServices.get#TurnRooms). None when the context works for no agent.</description>
+        <in-parameters>
+            <parameter name="chatRoomIdList" type="List"/>
+            <parameter name="forRead" type="Boolean" default="true"/>
+        </in-parameters>
         <out-parameters>
             <parameter name="hiddenRoomIdList" type="List"/>
-            <parameter name="reasonByRoom" type="Map"><description>encryptedRoom or externalMembers, by chatRoomId</description></parameter>
+            <parameter name="reasonByRoom" type="Map"><description>encryptedRoom, externalMembers or outsideTurn, by chatRoomId</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             hiddenRoomIdList = []; reasonByRoom = {}
@@ -330,6 +335,14 @@ along with this software (see the LICENSE.md file). If not, see
             // the check failed: every member counts as outside
             const external = out && out.externalUserIdList ? new Set(out.externalUserIdList) : new Set(userIds)
             for (const row of members) if (!row.userId || external.has(row.userId)) reasonByRoom[row.chatRoomId] = 'externalMembers'
+            // a remote member reads only the rooms of its open turns
+            if (forRead !== false) {
+                const turns = ec.service.sync().name('org.moqui.agent.RemoteAgentServices.get#TurnRooms').disableAuthz().call()
+                if (turns?.remoteMember) {
+                    const allowed = new Set(Array.from(turns.chatRoomIdList || []).map(String))
+                    for (const id of ids) if (!reasonByRoom[id] && !allowed.has(id)) reasonByRoom[id] = 'outsideTurn'
+                }
+            }
             hiddenRoomIdList = ids.filter((id) => reasonByRoom[id])
         ]]></script></actions>
     </service>
@@ -360,7 +373,7 @@ along with this software (see the LICENSE.md file). If not, see
                 return
             }
             if (ec.user.agentId && ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
-                    .parameter('chatRoomIdList', [chatRoomId]).call().hiddenRoomIdList?.length) {
+                    .parameters({chatRoomIdList: [chatRoomId], forRead: false}).call().hiddenRoomIdList?.length) {
                 reasonCode = 'externalMembers'
                 ec.message.addError(ec.l10n.localize('An agent does not post in a room with members from outside the organization'))
                 return
@@ -2409,6 +2422,7 @@ along with this software (see the LICENSE.md file). If not, see
                         .parameter('chatRoomIdList', [roomOut.room.chatRoomId]).call().reasonByRoom?.[roomOut.room.chatRoomId]
                 if (why) {
                     ec.message.addError(why === 'encryptedRoom' ? ec.l10n.localize('An agent does not read an encrypted room')
+                            : why === 'outsideTurn' ? ec.l10n.localize('A remote member reads only the rooms of its open turns, and has none in this room')
                             : ec.l10n.localize('An agent does not read a room with members from outside the organization'))
                     return
                 }
@@ -5498,9 +5512,16 @@ along with this software (see the LICENSE.md file). If not, see
             // those with members from outside the organization (find#AgentHiddenRooms)
             if (ec.user.agentId) {
                 includePublic = false
-                const hiddenIds = new Set(myRooms.length ? ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
-                        .parameter('chatRoomIdList', myRooms).call().hiddenRoomIdList || [] : [])
-                if (hiddenIds.size && chatRoomId) { reasonCode = 'agentHiddenRoom'; ec.message.addError(ec.l10n.localize('An agent does not read a room with members from outside the organization')); return }
+                const hidden = myRooms.length ? ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                        .parameter('chatRoomIdList', myRooms).call() : null
+                const hiddenIds = new Set(hidden?.hiddenRoomIdList || [])
+                if (hiddenIds.size && chatRoomId) {
+                    reasonCode = 'agentHiddenRoom'
+                    ec.message.addError(hidden?.reasonByRoom?.[chatRoomId] === 'outsideTurn'
+                            ? ec.l10n.localize('A remote member reads only the rooms of its open turns, and has none in this room')
+                            : ec.l10n.localize('An agent does not read a room with members from outside the organization'))
+                    return
+                }
                 myRooms = myRooms.filter((id) => !hiddenIds.has(id))
             }
             // the encrypted rooms (C7) are left out: the server has no text of them

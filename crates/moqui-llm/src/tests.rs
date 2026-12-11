@@ -1165,6 +1165,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::remote::test_mcp_server",
         "moqui_llm::remote::test_remote_agent",
         "moqui_llm::remote_member::deliver_chat_turn",
+        "moqui_llm::remote_member::get_turn_rooms",
         "moqui_llm::remote_member::store_remote_endpoint",
         "moqui_llm::trigger::delete_trigger_document",
         "moqui_llm::trigger::fire_agent_trigger",

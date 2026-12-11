@@ -117,9 +117,9 @@ along with this software (see the LICENSE.md file). If not, see
             ArekWebhook posts an A2A push shaped body with the token as X-A2A-Notification-Token; ArekRoutine posts
             {"text": ...} to a Claude Code routine's fire URL with the token as its Bearer credential. The url is checked
             as an A2A push URL is (https, no user info, a public address, unless the conf's a2a push allows the host). The
-            token is set only when given and never returned; a url moved to another origin clears a stored one not given
-            again (tokenCleared). A field left out keeps its value. remove Y unlinks and deletes the endpoint. The agent
-            needs a chat user (chatUserId).</description>
+            token is set only when given and never returned; another url clears a stored one not given again with it
+            (tokenCleared). A field left out keeps its value. remove Y unlinks and deletes the endpoint. A change or a
+            removal fails the agent's wakes still waiting in the push outbox. The agent needs a chat user (chatUserId).</description>
         <in-parameters>
             <parameter name="agentId" required="true"/>
             <parameter name="kindEnumId"/>
@@ -156,5 +156,16 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="threadRootEventSeq" type="Integer"/>
         </in-parameters>
         <out-parameters><parameter name="turnId"/></out-parameters>
+    </service>
+
+    <service verb="get" noun="TurnRooms" type="rust" location="moqui_llm::remote_member::get_turn_rooms"
+            allow-remote="false" transaction="ignore">
+        <description>Internal (ChatServices.find#AgentHiddenRooms): whether the current user is a remote chat member's
+            user (remoteMember), and the rooms of its open turns (chatRoomIdList), the only rooms its chat reads answer
+            for. The current user's own facts only.</description>
+        <out-parameters>
+            <parameter name="remoteMember" type="Boolean"/>
+            <parameter name="chatRoomIdList" type="List"/>
+        </out-parameters>
     </service>
 </services>

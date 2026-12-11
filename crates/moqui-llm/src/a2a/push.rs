@@ -1045,6 +1045,33 @@ fn deliver_one(
         return Ok(false);
     }
     let url = text_of(config, "url").unwrap_or_default();
+    // a remote chat member's wake: only while its turn is open and its endpoint is still on at this URL; its stored
+    // body keeps no live token once it is delivered or fails for good
+    let remote_turn = text_of(config, "remoteTurnId");
+    let redacted = || {
+        Value::string(crate::remote_member::redact_tokens(
+            &text_of(row, "payloadJson").unwrap_or_default(),
+        ))
+    };
+    if let Some(turn_id) = &remote_turn {
+        if !crate::remote_member::wake_still_wanted(facade, turn_id, &url) {
+            in_tx(facade, || {
+                facade
+                    .find(DELIVERY)?
+                    .eq("deliveryId", Value::string(&delivery_id))
+                    .disable_authz()
+                    .update_all([
+                        ("failedDate".to_string(), stamp(now_millis())),
+                        (
+                            "lastError".to_string(),
+                            Value::string("the turn ended, or the remote member's endpoint changed"),
+                        ),
+                        ("payloadJson".to_string(), redacted()),
+                    ])
+            })?;
+            return Ok(false);
+        }
+    }
     let open = scheme_host(&url).is_some_and(|(_, host)| allowed_host(factory, &host));
     let mut call = client(open)
         .post(&url)
@@ -1085,6 +1112,10 @@ fn deliver_one(
             "lastStatus".to_string(),
             status.map_or(Value::Null, |status| Value::I64(i64::from(status))),
         )];
+        let ends = error.is_none() || attempt >= max_attempts;
+        if ends && remote_turn.is_some() {
+            fields.push(("payloadJson".to_string(), redacted()));
+        }
         match &error {
             None => fields.push(("deliveredDate".to_string(), stamp(now_millis()))),
             Some(text) => {

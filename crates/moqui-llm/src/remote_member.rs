@@ -69,6 +69,7 @@ const ROUTINE_HEADERS: [(&str, &str); 2] = [
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     rust_service!(map, deliver_chat_turn)?;
     rust_service!(map, store_remote_endpoint)?;
+    rust_service!(map, get_turn_rooms)?;
     Ok(())
 }
 
@@ -169,22 +170,32 @@ pub fn routine_body(wake: &Wake) -> Json {
         ),
         None => format!("{{\"chatRoomId\": \"{}\"}}", wake.room_id),
     };
+    // the room's and the sender's names are written by people: inside the untrusted block, on one line each
+    let name = |text: &str| -> String {
+        crate::prompt::one_line(text, 80)
+            .chars()
+            .filter(|ch| !matches!(ch, '"' | '<' | '>' | '`'))
+            .collect()
+    };
+    let said = format!(
+        "Room: {}\nFrom: {}\n\n{}",
+        name(&wake.room_name),
+        name(&wake.sender_name),
+        wake.text
+    );
     let text = format!(
         "Moqui chat turn {turn_id}.\n\
-         Room: \"{room}\" (chatRoomId {room_id}{direct}).\n\
-         {sender} wrote message {seq}{thread}:\n{message}\n\n\
+         Room chatRoomId {room_id}{direct}: message {seq}{thread}, for you:\n{message}\n\n\
          Turn token: {token} (until {expires}).\n\
          On the Moqui MCP server ({mcp}), read the room with chat_get_timeline {read} and answer with chat_reply \
          {{\"turn\": \"{token}\", \"text\": \"...\"}}: at most {replies} replies, and the last ends the turn. A tool \
          call that changes data, made with _meta {{\"org.moqui/turn\": \"{token}\"}}, waits for a person in the room to \
          approve its card: call it again with the requestState it answers.",
         turn_id = wake.turn_id,
-        room = wake.room_name,
         room_id = wake.room_id,
         direct = if wake.direct { ", a direct room" } else { "" },
-        sender = wake.sender_name,
         seq = wake.event_seq,
-        message = crate::prompt::untrusted("chat", &wake.text),
+        message = crate::prompt::untrusted("chat", &said),
         token = wake.token,
         expires = crate::a2a::types::rfc3339(wake.expires_at),
         mcp = wake.mcp_url,
@@ -207,22 +218,234 @@ fn new_token() -> Result<String, Error> {
     ))
 }
 
-/// The remote member a user is: the agent whose chat user it is, not disabled, with a remote endpoint. Out its
-/// `agentId`.
+/// The remote member a user is: the agent whose chat user it is, not disabled, and its remote endpoint, there and not
+/// disabled.
+///
+/// # Errors
+///
+/// The rows cannot be read.
+fn member_of(facade: &EntityFacade, user_id: &str) -> Result<Option<(EntityValue, EntityValue)>, Error> {
+    let agents = facade
+        .find(AGENT)?
+        .eq("chatUserId", Value::string(user_id))
+        .disable_authz()
+        .list()?;
+    for agent in agents.values() {
+        if crate::flag_of(agent, "disabled") == Some(true) {
+            continue;
+        }
+        let Some(endpoint_id) = text_of(agent, "remoteEndpointId") else {
+            continue;
+        };
+        let endpoint = facade
+            .find(ENDPOINT)?
+            .eq("endpointId", Value::string(endpoint_id))
+            .disable_authz()
+            .one()?
+            .filter(|row| crate::flag_of(row, "disabled") != Some(true));
+        if let Some(endpoint) = endpoint {
+            return Ok(Some((agent.clone(), endpoint)));
+        }
+    }
+    Ok(None)
+}
+
+/// The agent of the remote member a user is ([`member_of`]): `None` for a user that is none, or whose agent or
+/// endpoint is disabled, so its `chat_reply` and its turns stop with them.
 ///
 /// # Errors
 ///
 /// The rows cannot be read.
 pub(crate) fn agent_of_member(facade: &EntityFacade, user_id: &str) -> Result<Option<String>, Error> {
+    Ok(member_of(facade, user_id)?.and_then(|(agent, _)| text_of(&agent, "agentId")))
+}
+
+/// A turn row as [`Turn`].
+fn turn_of_row(row: &EntityValue) -> Turn {
+    Turn {
+        turn_id: text_of(row, "turnId").unwrap_or_default(),
+        agent_id: text_of(row, "agentId").unwrap_or_default(),
+        room_id: text_of(row, "chatRoomId").unwrap_or_default(),
+        thread_root: int_of(row, "threadRootEventSeq"),
+        replied: int_of(row, "repliedCount").unwrap_or(0),
+    }
+}
+
+/// The live turns (not expired, not closed) of agent `agent_id`, oldest first.
+fn live_turns(facade: &EntityFacade, agent_id: &str) -> Result<Vec<Turn>, Error> {
     Ok(facade
-        .find(AGENT)?
-        .eq("chatUserId", Value::string(user_id))
+        .find(TURN)?
+        .eq("agentId", Value::string(agent_id))
+        .condition(moqui_db::sql::Condition::is_null("closedDate"))
+        .condition(moqui_db::sql::Condition::greater("expireDate", stamp(now_millis())))
+        .order_by("createdDate", false)
         .disable_authz()
         .list()?
         .values()
         .iter()
-        .filter(|row| crate::flag_of(row, "disabled") != Some(true) && text_of(row, "remoteEndpointId").is_some())
-        .find_map(|row| text_of(row, "agentId")))
+        .map(turn_of_row)
+        .collect())
+}
+
+/// The live turns of the remote member `user_id` is, `None` when it is none ([`member_of`]): what an MCP call of it
+/// with no turn token is bound to when there is one ([`crate::mcp::tools`]), and the rooms its chat reads keep to.
+///
+/// # Errors
+///
+/// The rows cannot be read.
+pub fn member_live_turns(facade: &EntityFacade, user_id: &str) -> Result<Option<Vec<Turn>>, Error> {
+    match agent_of_member(facade, user_id)? {
+        Some(agent_id) => Ok(Some(live_turns(facade, &agent_id)?)),
+        None => Ok(None),
+    }
+}
+
+/// `get#TurnRooms` (internal, for `ChatServices.find#AgentHiddenRooms`): whether the current user is a remote member
+/// (`remoteMember`), and the rooms of its live turns (`chatRoomIdList`), the only rooms its chat reads answer for.
+fn get_turn_rooms(_parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let user_id = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+    let turns = if user_id.is_empty() {
+        None
+    } else {
+        quietly(|| member_live_turns(facade, &user_id))?
+    };
+    let mut rooms: Vec<String> = turns.iter().flatten().map(|turn| turn.room_id.clone()).collect();
+    rooms.sort();
+    rooms.dedup();
+    Ok(BTreeMap::from([
+        ("remoteMember".to_string(), Value::Bool(turns.is_some())),
+        (
+            "chatRoomIdList".to_string(),
+            Value::List(rooms.into_iter().map(Value::string).collect()),
+        ),
+    ]))
+}
+
+/// Whether a wake waiting in the push outbox may still go ([`crate::a2a::push`] asks before each try): its turn is
+/// not closed or expired, and its agent's endpoint is there, not disabled, and still at `url`. An admin who removes,
+/// disables or moves the endpoint stops the wakes it had.
+pub(crate) fn wake_still_wanted(facade: &EntityFacade, turn_id: &str, url: &str) -> bool {
+    let check = || -> Result<bool, Error> {
+        let Some(turn) = facade
+            .find(TURN)?
+            .eq("turnId", Value::string(turn_id))
+            .disable_authz()
+            .one()?
+        else {
+            return Ok(false);
+        };
+        if turn.get("closedDate").is_some_and(|value| !is_empty(value))
+            || turn
+                .get("expireDate")
+                .and_then(millis_of)
+                .is_none_or(|at| at <= now_millis())
+        {
+            return Ok(false);
+        }
+        let agent_id = text_of(&turn, "agentId").unwrap_or_default();
+        let Some(agent) = facade
+            .find(AGENT)?
+            .eq("agentId", Value::string(&agent_id))
+            .disable_authz()
+            .one()?
+        else {
+            return Ok(false);
+        };
+        let Some(user_id) = text_of(&agent, "chatUserId") else {
+            return Ok(false);
+        };
+        Ok(member_of(facade, &user_id)?.is_some_and(|(member, endpoint)| {
+            text_of(&member, "agentId").as_deref() == Some(agent_id.as_str())
+                && text_of(&endpoint, "url").as_deref() == Some(url)
+        }))
+    };
+    match quietly(check) {
+        Ok(wanted) => wanted,
+        Err(error) => {
+            tracing::error!("whether the wake of turn {turn_id} may go could not be read: {error}");
+            false
+        }
+    }
+}
+
+/// `text` with every turn token in it replaced by `mrt_[redacted]`: a wake's stored body once it is delivered or
+/// failed for good, so the outbox keeps no live token.
+pub(crate) fn redact_tokens(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(TOKEN_PREFIX) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + TOKEN_PREFIX.len()..];
+        let length = after
+            .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'))
+            .unwrap_or(after.len());
+        out.push_str(TOKEN_PREFIX);
+        out.push_str(if length > 0 { "[redacted]" } else { "" });
+        rest = &after[length..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Fail the wakes of agent `agent_id` still waiting in the push outbox, their stored bodies redacted (its endpoint was
+/// changed or removed: they would go to what the admin left).
+fn fail_pending_wakes(facade: &EntityFacade, agent_id: &str, why: &str) -> Result<usize, Error> {
+    let turn_ids: Vec<Value> = facade
+        .find(TURN)?
+        .eq("agentId", Value::string(agent_id))
+        .condition(moqui_db::sql::Condition::greater(
+            "createdDate",
+            stamp(now_millis() - 8 * 86_400_000),
+        ))
+        .select_field("turnId")
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| text_of(row, "turnId").map(Value::string))
+        .collect();
+    if turn_ids.is_empty() {
+        return Ok(0);
+    }
+    let config_ids: Vec<Value> = facade
+        .find("moqui.agent.AgentPushConfig")?
+        .condition(moqui_db::sql::Condition::is_in("remoteTurnId", turn_ids))
+        .select_field("pushConfigId")
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| text_of(row, "pushConfigId").map(Value::string))
+        .collect();
+    if config_ids.is_empty() {
+        return Ok(0);
+    }
+    let waiting = facade
+        .find("moqui.agent.AgentPushDelivery")?
+        .condition(moqui_db::sql::Condition::is_in("pushConfigId", config_ids))
+        .condition(moqui_db::sql::Condition::is_null("deliveredDate"))
+        .condition(moqui_db::sql::Condition::is_null("failedDate"))
+        .disable_authz()
+        .list()?;
+    let mut failed = 0;
+    for row in waiting.values() {
+        let delivery_id = text_of(row, "deliveryId").unwrap_or_default();
+        failed += facade
+            .find("moqui.agent.AgentPushDelivery")?
+            .eq("deliveryId", Value::string(&delivery_id))
+            .condition(moqui_db::sql::Condition::is_null("deliveredDate"))
+            .condition(moqui_db::sql::Condition::is_null("failedDate"))
+            .disable_authz()
+            .update_all([
+                ("failedDate".to_string(), stamp(now_millis())),
+                ("lastError".to_string(), Value::string(why)),
+                (
+                    "payloadJson".to_string(),
+                    Value::string(redact_tokens(&text_of(row, "payloadJson").unwrap_or_default())),
+                ),
+            ])?;
+    }
+    Ok(usize::try_from(failed).unwrap_or(0))
 }
 
 /// What a message wakes: the member's agent and endpoint, the room, the message and its thread.
@@ -254,33 +477,13 @@ fn prepare(facade: &EntityFacade, room_id: &str, seq: i64, agent_user_id: &str) 
     {
         return Ok(None);
     }
-    let agent = facade
-        .find(AGENT)?
-        .eq("chatUserId", Value::string(agent_user_id))
-        .disable_authz()
-        .list()?
-        .values()
-        .iter()
-        .find(|row| crate::flag_of(row, "disabled") != Some(true) && text_of(row, "remoteEndpointId").is_some())
-        .cloned();
-    let Some(agent) = agent else {
-        tracing::info!("no agent with a remote endpoint has chat user {agent_user_id}, so room {room_id} wakes none");
+    let Some((agent, endpoint)) = member_of(facade, agent_user_id)? else {
+        tracing::info!(
+            "no agent with a remote endpoint that is on has chat user {agent_user_id}, so room {room_id} wakes none"
+        );
         return Ok(None);
     };
     let agent_id = text_of(&agent, "agentId").unwrap_or_default();
-    let endpoint = facade
-        .find(ENDPOINT)?
-        .eq(
-            "endpointId",
-            Value::string(text_of(&agent, "remoteEndpointId").unwrap_or_default()),
-        )
-        .disable_authz()
-        .one()?
-        .filter(|row| crate::flag_of(row, "disabled") != Some(true));
-    let Some(endpoint) = endpoint else {
-        tracing::info!("the remote endpoint of agent {agent_id} is missing or disabled, so it is not woken");
-        return Ok(None);
-    };
     let Some(room) = facade
         .find(ROOM)?
         .eq("chatRoomId", Value::string(room_id))
@@ -314,8 +517,19 @@ fn prepare(facade: &EntityFacade, room_id: &str, seq: i64, agent_user_id: &str) 
         Some(root) => earlier.eq("threadRootEventSeq", Value::I64(root)),
         None => earlier.condition(moqui_db::sql::Condition::is_null("threadRootEventSeq")),
     };
-    let in_thread = earlier.disable_authz().count()? > 0;
+    let earlier: Vec<EntityValue> = earlier.disable_authz().list()?.values().to_vec();
+    let in_thread = !earlier.is_empty();
     if !mentioned && !direct && !in_thread {
+        return Ok(None);
+    }
+    // a turn still open for this sender and thread is woken once: the member reads the room's newer messages itself
+    let now = now_millis();
+    let open = earlier.iter().any(|row| {
+        row.get("closedDate").is_none_or(is_empty)
+            && row.get("expireDate").and_then(millis_of).is_some_and(|at| at > now)
+    });
+    if open {
+        tracing::info!("chat message {room_id}::{seq} goes to the open turn of agent {agent_id}: no second wake");
         return Ok(None);
     }
     // one turn a message
@@ -547,13 +761,7 @@ pub fn open_turn(facade: &EntityFacade, token: &str, user_id: &str) -> Result<Tu
     {
         return Err("the turn expired; you are woken again for the next message for you".to_string());
     }
-    Ok(Turn {
-        turn_id: text_of(&row, "turnId").unwrap_or_default(),
-        agent_id,
-        room_id: text_of(&row, "chatRoomId").unwrap_or_default(),
-        thread_root: int_of(&row, "threadRootEventSeq"),
-        replied: int_of(&row, "repliedCount").unwrap_or(0),
-    })
+    Ok(turn_of_row(&row))
 }
 
 /// `chat_reply`: post `text` as the caller, a remote member, in its turn's room (the turn's thread, or another thread
@@ -608,10 +816,11 @@ pub fn reply(
     if turn.replied >= cap {
         return Err("the turn has no replies left".to_string());
     }
+    let closes = turn.replied + 1 >= cap;
     let counted = quietly(|| {
         in_tx(facade, || {
             let mut fields = vec![("repliedCount".to_string(), Value::I64(turn.replied + 1))];
-            if turn.replied + 1 >= cap {
+            if closes {
                 fields.push(("closedDate".to_string(), stamp(now_millis())));
             }
             facade
@@ -645,20 +854,7 @@ pub fn reply(
             })
         }
         Err(error) => {
-            // the place is given back: nothing was posted
-            let given_back = quietly(|| {
-                in_tx(facade, || {
-                    facade
-                        .find(TURN)?
-                        .eq("turnId", Value::string(&turn.turn_id))
-                        .disable_authz()
-                        .update_all([
-                            ("repliedCount".to_string(), Value::I64(turn.replied)),
-                            ("closedDate".to_string(), Value::Null),
-                        ])
-                })
-            });
-            if let Err(error) = given_back {
+            if let Err(error) = quietly(|| give_back(facade, &turn.turn_id, turn.replied, closes)) {
                 tracing::error!("turn {} could not give back a reply's place: {error}", turn.turn_id);
             }
             Err(format!("the reply was not posted: {error}"))
@@ -666,22 +862,35 @@ pub fn reply(
     }
 }
 
-/// The scheme and authority of a URL, lower case, to tell when an endpoint moved to another origin.
-fn origin_of(url: &str) -> Option<String> {
-    let (scheme, rest) = url.trim().split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    Some(format!(
-        "{}://{}",
-        scheme.to_ascii_lowercase(),
-        authority.to_ascii_lowercase()
-    ))
+/// Give back the place a reply took in its turn when nothing was posted: the count back to `replied` only while it is
+/// still this reply's (`replied + 1`: a reply counted meanwhile keeps its own), and the turn opened again only when this
+/// reply closed it. Out whether it was given back.
+///
+/// # Errors
+///
+/// The row cannot be written.
+pub(crate) fn give_back(facade: &EntityFacade, turn_id: &str, replied: i64, closed_here: bool) -> Result<bool, Error> {
+    in_tx(facade, || {
+        let mut fields = vec![("repliedCount".to_string(), Value::I64(replied))];
+        if closed_here {
+            fields.push(("closedDate".to_string(), Value::Null));
+        }
+        Ok(facade
+            .find(TURN)?
+            .eq("turnId", Value::string(turn_id))
+            .eq("repliedCount", Value::I64(replied + 1))
+            .disable_authz()
+            .update_all(fields)?
+            > 0)
+    })
 }
 
 /// `store#AgentRemoteEndpoint` (AgentAdmin): make agent `agentId` a remote member, or change or end it. The endpoint
 /// is the agent's (`remoteEndpointId`, a new one by the agent's id): `kindEnumId`, `url` (checked as an A2A push URL
-/// is), `token` (set only when given, never returned; a URL moved to another origin clears a stored one not given
-/// again, `tokenCleared`), `description` and `disabled`; a field left out keeps its value. `remove` Y unlinks the
-/// endpoint from the agent and deletes it. The agent must have a chat user (`chatUserId`).
+/// is), `token` (set only when given, never returned; another URL clears a stored one not given again with it,
+/// `tokenCleared`), `description` and `disabled`; a field left out keeps its value. `remove` Y unlinks the endpoint
+/// from the agent and deletes it. A change or removal fails the agent's wakes still waiting in the outbox. The agent
+/// must have a chat user (`chatUserId`).
 fn store_remote_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
         add_error("this needs the AgentAdmin permission");
@@ -716,6 +925,7 @@ fn store_remote_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out 
         if let Some(row) = existing {
             row.delete(facade)?;
         }
+        fail_pending_wakes(facade, &agent_id, "the remote member's endpoint was removed")?;
         return Ok(BTreeMap::from([("agentId".to_string(), Value::string(&agent_id))]));
     }
     if text_of(&agent, "chatUserId").is_none() {
@@ -753,9 +963,10 @@ fn store_remote_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out 
             return Ok(BTreeMap::new());
         }
     }
+    // any other URL keeps no stored token not given again with it: a token is for the endpoint it was made at
     let moved = existing
         .as_ref()
-        .is_some_and(|stored| text_of(stored, "url").and_then(|old| origin_of(&old)) != origin_of(&url));
+        .is_some_and(|stored| text_of(stored, "url").as_deref() != Some(url.as_str()));
     let mut cleared = false;
     match param(parameters, "token") {
         Some(token) => row.set("token", Value::string(token)),
@@ -773,6 +984,10 @@ fn store_remote_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out 
     if text_of(&agent, "remoteEndpointId").as_deref() != Some(endpoint_id.as_str()) {
         agent.set("remoteEndpointId", Value::string(&endpoint_id));
         agent.update(facade)?;
+    }
+    // what waits was made for the endpoint as it was
+    if existing.is_some() {
+        fail_pending_wakes(facade, &agent_id, "the remote member's endpoint was changed")?;
     }
     Ok(BTreeMap::from([
         ("agentId".to_string(), Value::string(&agent_id)),

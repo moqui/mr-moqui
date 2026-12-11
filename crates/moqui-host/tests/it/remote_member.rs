@@ -30,7 +30,7 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::object::{to_plain_string, Value};
 use serde_json::{json, Value as Json};
 
-use crate::common::{exchange, http_request, start_with_conf_properties};
+use crate::common::{exchange, http_request, merge_cookies, session_token, sign_in, start_with_conf_properties};
 
 const CONF: &str = r#"<llm-facade>
         <a2a><push allow-http="true" allow-hosts="127.0.0.1"/></a2a>
@@ -38,7 +38,10 @@ const CONF: &str = r#"<llm-facade>
     </llm-facade>"#;
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.security.UserAccount userId="RM_ANN" username="ann.rm" userFullName="Ann Remote"/>
+    <moqui.security.UserAccount userId="RM_ANN" username="ann.rm" userFullName="Ann Remote"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserAccount userId="RM_WRITER" username="writer.rm" userFullName="Wanda Writer"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
     <moqui.security.UserAccount userId="RM_CLAUDE" username="claude.rm" userFullName="Claude"/>
     <moqui.security.UserAccount userId="RM_ADMIN" username="admin.rm" userFullName="Admin Remote"/>
     <moqui.security.UserGroupMember userGroupId="ADMIN" userId="RM_ADMIN" fromDate="1265184000000"/>
@@ -48,6 +51,20 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <!-- the member is in AGENT_MCP_USERS and nothing else -->
     <moqui.security.UserGroupMember userGroupId="AGENT_MCP_USERS" userId="RM_CLAUDE" fromDate="1265184000000"/>
     <moqui.agent.AgentDefinition agentId="rm_claude" agentName="Claude" surfaces="chat" chatUserId="RM_CLAUDE"/>
+    <!-- a write the member may make, which wanda may make too and ann may not -->
+    <moqui.basic.EnumerationType enumTypeId="RM_TYPE" description="Before"/>
+    <moqui.agent.AgentToolExposure toolName="rm_update_enum_type" serviceName="update#moqui.basic.EnumerationType"
+        title="Change an enumeration type" exposeMcp="Y" exposeAssistant="N" lockVersion="1"/>
+    <moqui.security.ArtifactGroup artifactGroupId="RM_WRITES" description="Remote member test: the write"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="RM_WRITES" artifactName="update#moqui.basic.EnumerationType"
+        artifactTypeEnumId="AT_SERVICE"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="RM_WRITES" artifactName="moqui.basic.EnumerationType"
+        artifactTypeEnumId="AT_ENTITY"/>
+    <moqui.security.UserGroup userGroupId="RM_WRITERS" description="Remote member test: writers"/>
+    <moqui.security.UserGroupMember userGroupId="RM_WRITERS" userId="RM_CLAUDE" fromDate="1265184000000"/>
+    <moqui.security.UserGroupMember userGroupId="RM_WRITERS" userId="RM_WRITER" fromDate="1265184000000"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="RM_WRITES_WRITERS" userGroupId="RM_WRITERS" artifactGroupId="RM_WRITES"
+        authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
 </entity-facade-xml>"#;
 
 /// A webhook receiver on loopback: each request's body goes to the channel, answered 200.
@@ -284,4 +301,163 @@ fn a_remote_member_is_woken_and_replies_over_http_with_its_own_grants() {
         vec![("Yes: it finished at 02:10.".to_string(), Some(seq.to_string()))],
         "the reply, as the member, in the turn's thread"
     );
+    // a write with no token goes to its one open turn: a card in the room, which ann (who may not make the write
+    // herself, SEC-AI-01) cannot approve and wanda can; the member's retry then runs it once
+    as_user(&factory, "ann.rm", true, || {
+        call(
+            "org.moqui.chat.ChatServices.add#Member",
+            &[("chatRoomId", text(&room)), ("userId", text("RM_WRITER"))],
+        )
+    });
+    let arguments = json!({"enumTypeId": "RM_TYPE", "description": "After"});
+    let asked = rpc(
+        address,
+        &key,
+        "tools/call",
+        json!({"name": "rm_update_enum_type", "arguments": arguments}),
+    );
+    assert_eq!(asked["result"]["resultType"], "input_required", "{asked}");
+    let approval = &asked["result"]["_meta"]["org.moqui/approval"];
+    assert_eq!(approval["chatRoomId"], room.as_str(), "{asked}");
+    let approval_id = approval["approvalId"].as_str().unwrap().to_string();
+    let state = asked["result"]["requestState"].as_str().unwrap().to_string();
+    let card_seq = (0..100)
+        .find_map(|_| {
+            let found = as_user(&factory, "ann.rm", true, || {
+                factory
+                    .entity()
+                    .unwrap()
+                    .find("moqui.chat.ChatEvent")
+                    .unwrap()
+                    .eq("chatRoomId", text(&room))
+                    .eq("senderUserId", text("RM_CLAUDE"))
+                    .list()
+                    .unwrap()
+                    .values()
+                    .iter()
+                    .find(|row| {
+                        row.get("contentJson")
+                            .map(to_plain_string)
+                            .is_some_and(|content| content.contains(&approval_id))
+                    })
+                    .and_then(|row| row.get("eventSeq").map(to_plain_string))
+            });
+            if found.is_none() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            found
+        })
+        .expect("the approval card in the room");
+    let press = |username: &str| {
+        let cookie = sign_in(address, username, "moqui");
+        let (_, headers, html) = exchange(
+            address,
+            &http_request("GET", "/qapps", &[("Cookie", &cookie), ("Accept", "text/html")], ""),
+        );
+        let token = session_token(&html)
+            .or_else(|| crate::common::header(&headers, "moquiSessionToken"))
+            .expect("a session token");
+        let cookie = merge_cookies(&cookie, &headers);
+        let body = format!("chatRoomId={room}&eventSeq={card_seq}&decision=approve");
+        let (status, _, text) = exchange(
+            address,
+            &http_request(
+                "POST",
+                "/chatAssistCard",
+                &[
+                    ("Cookie", &cookie),
+                    ("Accept", "application/json"),
+                    ("Content-Type", "application/x-www-form-urlencoded"),
+                    ("X-CSRF-Token", &token),
+                ],
+                &body,
+            ),
+        );
+        (status, text)
+    };
+    let (status, refused) = press("ann.rm");
+    assert!(status != 200 && refused.contains("yourself"), "{status} {refused}");
+    let (status, approved) = press("writer.rm");
+    assert_eq!(status, 200, "{approved}");
+    let ran = rpc(
+        address,
+        &key,
+        "tools/call",
+        json!({"name": "rm_update_enum_type", "arguments": arguments, "requestState": state}),
+    );
+    assert_eq!(ran["result"]["isError"], false, "{ran}");
+    let description = as_user(&factory, "ann.rm", true, || {
+        factory
+            .entity()
+            .unwrap()
+            .find("moqui.basic.EnumerationType")
+            .unwrap()
+            .eq("enumTypeId", text("RM_TYPE"))
+            .one()
+            .unwrap()
+            .and_then(|row| row.get("description").map(to_plain_string))
+    });
+    assert_eq!(description.as_deref(), Some("After"));
+
+    // a screen session made in the turn is tied to its room; a call in it after the turn ended is not
+    let names = rpc(address, &key, "tools/list", json!({}))["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_string))
+        .collect::<Vec<_>>();
+    assert!(names.iter().any(|name| name == "screen"), "{names:?}");
+    let first = rpc(
+        address,
+        &key,
+        "tools/call",
+        json!({"name": "screen", "arguments": {"go": "/apps"}}),
+    );
+    let first_text = result_text(&first);
+    let session = first_text
+        .rsplit_once("session: ")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("a session: {first}"))
+        .to_string();
+    let tie = || {
+        as_user(&factory, "ann.rm", true, || {
+            factory
+                .entity()
+                .unwrap()
+                .find("moqui.agent.AgentConversation")
+                .unwrap()
+                .eq("conversationId", text(&session))
+                .one()
+                .unwrap()
+                .map(|row| {
+                    (
+                        row.get("chatRoomId").map(to_plain_string).filter(|id| !id.is_empty()),
+                        row.get("remoteTurnId").map(to_plain_string).filter(|id| !id.is_empty()),
+                    )
+                })
+        })
+    };
+    let (tied_room, tied_turn) = tie().expect("the session's conversation");
+    assert_eq!(tied_room.as_deref(), Some(room.as_str()));
+    assert!(tied_turn.is_some());
+    as_user(&factory, "ann.rm", true, || {
+        factory
+            .entity()
+            .unwrap()
+            .find("moqui.agent.AgentRemoteTurn")
+            .unwrap()
+            .eq("chatRoomId", text(&room))
+            .update_all([(
+                "expireDate".to_string(),
+                Value::Timestamp(jiff::Timestamp::now() - jiff::SignedDuration::from_secs(60)),
+            )])
+            .unwrap()
+    });
+    rpc(
+        address,
+        &key,
+        "tools/call",
+        json!({"name": "screen", "arguments": {"go": "/apps", "session": session}}),
+    );
+    assert_eq!(tie(), Some((None, None)), "no room after the turn ended");
 }
