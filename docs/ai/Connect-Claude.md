@@ -27,7 +27,7 @@ set to the server's https base when it is behind a proxy ([MCP, Turning it on](M
 always lists the read tools `screen`, `data`, `search`, `skill` and `discover`; an admin exposes more services as tools
 in System › LLM › Tools.
 
-The framework's seed adds a starter set of read tools, each run as the caller with the caller's grants:
+The framework's seed adds a starter set of tools, each run as the caller with the caller's grants:
 
 | Tool | Service | What it reads |
 | --- | --- | --- |
@@ -35,12 +35,14 @@ The framework's seed adds a starter set of read tools, each run as the caller wi
 | `chat_get_timeline` | `ChatServices.get#Timeline` | A page of one room's messages, a thread, or the pinned ones |
 | `chat_search` | `ChatServices.search#ChatEvents` | Messages matching a text in the caller's rooms |
 | `chat_unread_counts` | `ChatServices.get#UnreadCounts` | The caller's unread and mention counts by room |
+| `chat_post` | `ChatServices.send#TextMessage` | Posts plain text as the caller in one of the caller's rooms; a write, so each post waits for the caller's approval |
 | `report_run_query` | `ReportServices.run#Query` | One report engine query over a dataset the caller is granted, such as the telemetry datasets `otel_logs`, `otel_spans` and `otel_metrics` |
 
 An agent's chat read (`ec.user.agentId` set: an MCP or A2A call, a drawer, chat or job run) gets no encrypted room, whose
 text the server does not have, and no room with a member from outside the organization (`EXTERNAL_USER`), whose
 messages are not sent to an agent's model: `get#Timeline` refuses such a room and `search#ChatEvents` searches only the
-caller's other rooms (`ChatServices.find#AgentHiddenRooms`), the rule the chat agent follows when it is mentioned.
+caller's other rooms (`ChatServices.find#AgentHiddenRooms`), the rule the chat agent follows when it is mentioned. `chat_post`
+refuses the same rooms.
 
 ## Claude Code
 

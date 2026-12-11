@@ -334,6 +334,47 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <service verb="send" noun="TextMessage">
+        <description>A plain-text message from the current user, for an agent's tool (chat_post over MCP,
+            docs/ai/Connect-Claude.md; each post waits for the user's approval there): text is escaped, its blank-line
+            paragraphs and its lines kept, as the chat agent's replies are; threadRootEventSeq puts it in a thread and
+            replyToEventSeq quotes a message. send#Message does the rest, as the current user, a member of the room. Refused:
+            an encrypted room, whose messages the server cannot write, and for an agent a room with members from outside the
+            organization (find#AgentHiddenRooms).</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <!-- any: the script escapes every character of it, so "a < b" is text, not refused -->
+            <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="threadRootEventSeq" type="Integer"/>
+            <parameter name="replyToEventSeq" type="Integer"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="eventSeq" type="Integer"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const room = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).selectField('encrypted').one()
+            if (room && room.encrypted === 'Y') {
+                reasonCode = 'encryptedRoom'
+                ec.message.addError(ec.l10n.localize('An encrypted room takes messages from its members\' apps only'))
+                return
+            }
+            if (ec.user.agentId && ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                    .parameter('chatRoomIdList', [chatRoomId]).call().hiddenRoomIdList?.length) {
+                reasonCode = 'externalMembers'
+                ec.message.addError(ec.l10n.localize('An agent does not post in a room with members from outside the organization'))
+                return
+            }
+            const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+            const body = String(text).trim().split(/\n\s*\n/).filter((paragraph) => paragraph.trim())
+                    .map((paragraph) => '<p>' + paragraph.trim().split('\n').map(escape).join('<br>') + '</p>').join('')
+            if (!body) { ec.message.addError(ec.l10n.localize('A message needs some text')); return }
+            const out = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({chatRoomId: chatRoomId,
+                body: body, threadRootEventSeq: threadRootEventSeq, replyToEventSeq: replyToEventSeq}).call()
+            if (out) { eventSeq = out.eventSeq; reasonCode = out.reasonCode }
+        ]]></script></actions>
+    </service>
+
     <service verb="get" noun="RefusedUsers" allow-remote="false">
         <description>Internal (SEC-COM-01): of userIdList, the users the current user may not reach, whom the people
             search leaves out and create#Room, add#Member and a public room's mentions answer as users that do not exist:
