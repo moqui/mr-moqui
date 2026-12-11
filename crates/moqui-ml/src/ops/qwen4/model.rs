@@ -236,6 +236,8 @@ pub struct Placement {
     /// bandwidth a few threads use up, and waking more costs more than they add: here, beside a GPU, 67 tok/s on 6
     /// threads and 43 on all 24; on the CPU alone 64-65 ms a token on 6 and 68 on the 12 cores. A prompt uses all.
     pub decode_threads: usize,
+    /// Where the experts of the first `cpu_expert_layers` layers are held: a second GPU, or the CPU when `None`.
+    pub expert_device: Option<Device>,
 }
 
 /// A quarter of the logical CPUs, at least one: about where a decode step's expert products use up the memory's
@@ -252,6 +254,7 @@ impl Placement {
             cpu_expert_layers: usize::MAX,
             engram_cache: 0,
             decode_threads: default_decode_threads(),
+            expert_device: None,
         }
     }
 }
@@ -356,8 +359,14 @@ impl Qwen4 {
                     eps,
                 })
             };
-            let on_cpu = placement.device.is_cpu() || il < placement.cpu_expert_layers;
-            let at = if on_cpu { Device::Cpu } else { placement.device.clone() };
+            // The layers the main device has no room for hold their experts on the expert device (a second GPU), or
+            // on the CPU.
+            let at = match (placement.device.is_cpu(), il < placement.cpu_expert_layers) {
+                (true, _) => Device::Cpu,
+                (false, true) => placement.expert_device.clone().unwrap_or(Device::Cpu),
+                (false, false) => placement.device.clone(),
+            };
+            let on_cpu = at.is_cpu();
             let experts = Experts::Stacked {
                 gate: g.stacked(&p("ffn_gate_exps.weight"), &at)?,
                 up: g.stacked(&p("ffn_up_exps.weight"), &at)?,
@@ -466,9 +475,17 @@ impl Qwen4 {
         let kind = DeviceKind::parse(&config.device).map_err(|e| Error::Device(e.to_string()))?;
         let device = crate::device::device(crate::tensor::Engine::Candle, kind)?;
         let mut sizes = ModelSizes::read(body)?;
-        if !device.is_cuda() {
+        // A second GPU for the experts the device has no room for, where the config names one.
+        let expert_device = match &config.expert_device {
+            Some(name) if !device.is_cpu() => {
+                let kind = DeviceKind::parse(name).map_err(|e| Error::Device(e.to_string()))?;
+                Some(crate::device::device(crate::tensor::Engine::Candle, kind)?)
+            }
+            _ => None,
+        };
+        if !device.is_cuda() || expert_device.is_some() {
             // Only CUDA copies experts held on the CPU up for a prompt (the grouped GEMM); elsewhere they always run
-            // the prompt on the CPU.
+            // the prompt on the CPU, and on a second GPU they run it there.
             sizes.cpu_prompts.fill(true);
         }
         let plan = if device.is_cpu() {
@@ -479,16 +496,36 @@ impl Qwen4 {
                 device_experts: 0,
                 host_experts: sizes.experts.iter().sum(),
                 prompt_copy: 0,
+                expert_device: None,
             }
         } else {
             let free = crate::device::gpu_memory(&device).and_then(|m| m.available_bytes);
-            Plan::new(config, &sizes, free)?
+            let mut plan = Plan::new(config, &sizes, free)?;
+            if let Some(second) = &expert_device {
+                // The experts off the main device all go to the second; they and its working area must fit there.
+                let free = crate::device::gpu_memory(second)
+                    .and_then(|m| m.available_bytes)
+                    .unwrap_or(0);
+                let need = plan.host_experts + super::placement::RUNTIME + (512 << 20);
+                if need > free.saturating_sub(config.reserve) {
+                    return Err(Error::Device(format!(
+                        "the experts of {} layers need {:.1} GB of {}, which has {:.1} GB free",
+                        plan.cpu_expert_layers,
+                        need as f64 / (1u64 << 30) as f64,
+                        config.expert_device.as_deref().unwrap_or(""),
+                        free as f64 / (1u64 << 30) as f64
+                    )));
+                }
+                plan.expert_device = config.expert_device.clone();
+            }
+            plan
         };
         let placement = Placement {
             device,
             cpu_expert_layers: plan.cpu_expert_layers,
             engram_cache: config.engram_cache as usize,
             decode_threads: config.cpu_decode_threads.unwrap_or_else(default_decode_threads),
+            expert_device,
         };
         let mut model = Self::load_on(body, engram, &placement)?;
         model.prefill_chunk = config.prefill_chunk;

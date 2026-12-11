@@ -58,6 +58,9 @@ pub struct PlacementConfig {
     /// The threads a decode step's CPU work (the experts held there beside a GPU, or the whole step on a CPU alone)
     /// runs on; `None` for a quarter of the logical CPUs ([`super::model::default_decode_threads`]), 0 for all.
     pub cpu_decode_threads: Option<usize>,
+    /// A second GPU (`cuda:N`) for the experts the main device has no room for, in place of the CPU; `None` for the
+    /// CPU.
+    pub expert_device: Option<String>,
 }
 
 impl Default for PlacementConfig {
@@ -71,6 +74,7 @@ impl Default for PlacementConfig {
             cpu_expert_layers: None,
             engram_cache: 0,
             cpu_decode_threads: None,
+            expert_device: None,
         }
     }
 }
@@ -180,6 +184,8 @@ pub struct Plan {
     /// Room for one CPU layer's experts copied up for a prompt (0 when none stay on the CPU, or all that may run
     /// prompts there).
     pub prompt_copy: u64,
+    /// Where the experts the device has no room for are: a second GPU's name, or `None` for the CPU.
+    pub expert_device: Option<String>,
 }
 
 impl Plan {
@@ -243,6 +249,7 @@ impl Plan {
             device_experts,
             host_experts,
             prompt_copy: if cpu_layers > 0 { largest } else { 0 },
+            expert_device: None,
         })
     }
 
@@ -250,11 +257,12 @@ impl Plan {
     pub fn describe(&self) -> String {
         let gb = |b: u64| b as f64 / GIB as f64;
         format!(
-            "budget {:.1} GB: fixed {:.1} GB, experts {:.1} GB on the device ({} layers on the CPU, {:.1} GB in RAM), {:.1} GB to copy a CPU layer up for a prompt",
+            "budget {:.1} GB: fixed {:.1} GB, experts {:.1} GB on the device ({} layers on {}, {:.1} GB there), {:.1} GB to copy a CPU layer up for a prompt",
             gb(self.budget),
             gb(self.fixed),
             gb(self.device_experts),
             self.cpu_expert_layers,
+            self.expert_device.as_deref().unwrap_or("the CPU"),
             gb(self.host_experts),
             gb(self.prompt_copy)
         )

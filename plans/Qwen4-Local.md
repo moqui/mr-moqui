@@ -302,6 +302,21 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      back. The fork's `topk_softmax_reg_f32` keeps a lane's logits in registers and writes the ids and weights in one
      buffer. 10.8 us a call to 2.8, 40 fewer kernels a step, a step's kernels 6.56 ms to 6.18. Decode 73-75 tok/s to
      77-78 (llama.cpp's with 18 CPU layers: 92).
+   - *Two GPUs, 2026-12-11.* `PlacementConfig::expert_device` (`cuda:1`, the 5060 Ti in its x4 gen3 slot) holds the
+     experts the 5070 Ti has no room for, in place of the CPU.
+     - Each such layer routes on the main GPU and sends the input and its routes over together (one copy). The experts
+       run on the second GPU (MMQ for a prompt, the indexed products for a decode step), and the result comes back.
+     - The plan checks the second GPU has room. It reserves no copy room, since prompts run where the experts are.
+     - With 19 layers' experts there: decode 107-110 tok/s warm (97-98 on the first tokens), a 512-token prompt
+       2,130-2,160 tok/s warm (1,700 cold). llama.cpp splits this file across the two cards (`-ngl 99`) at 112.7 and
+       3,361.
+     - llama.cpp puts whole layers on each card, so the activations cross once a token. Ours cross twice a layer, 19
+       times a token, through the host. For a prompt that is about 8 MB a layer over the second card's x4 gen3 link.
+       Splitting by whole layers is the next step for prompts.
+     - Found on the way, in candle: moving a tensor between the two GPUs used a peer copy, which these cards (no peer
+       access) have the driver stage through the host. At a few megabytes it was not ordered on the destination's
+       stream, so a kernel there read the previous layer's buffer. The fork now moves tensors between GPUs through the
+       host; a test reproduces the failure without the fix.
 5. **Then the engine (§5).**
 
 ## 5. Decisions for the engine (the user, 2026-12-11)

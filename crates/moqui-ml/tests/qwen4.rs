@@ -281,6 +281,11 @@ fn agrees_on_cuda() {
             "MOQUI_QWEN4_DECODE_THREADS",
             moqui_ml::ops::qwen4::model::default_decode_threads(),
         ),
+        // MOQUI_QWEN4_EXPERT_CUDA: a second GPU for the experts of the first layers, in place of the CPU.
+        expert_device: std::env::var("MOQUI_QWEN4_EXPERT_CUDA")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map(|o| Device::from_candle(&candle_core::Device::new_cuda(o).unwrap())),
     };
     let started = std::time::Instant::now();
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
@@ -340,6 +345,11 @@ fn decode_on_cuda() {
             "MOQUI_QWEN4_DECODE_THREADS",
             moqui_ml::ops::qwen4::model::default_decode_threads(),
         ),
+        // MOQUI_QWEN4_EXPERT_CUDA: a second GPU for the experts of the first layers, in place of the CPU.
+        expert_device: std::env::var("MOQUI_QWEN4_EXPERT_CUDA")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map(|o| Device::from_candle(&candle_core::Device::new_cuda(o).unwrap())),
     };
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
     if std::env::var_os("MOQUI_QWEN4_COLD_ENGRAM").is_some() {
@@ -661,7 +671,7 @@ fn prefill_on_cpu() {
 /// Loads with the default placement on cuda:0 (`MOQUI_QWEN4_CUDA`) and runs a 512-token prompt and 64 tokens: the plan
 /// fits what the device has, and the device memory the weights, the state and the prompt took is shown.
 /// `MOQUI_QWEN4_CPU_EXPERT_LAYERS` overrides the plan's count of layers on the CPU, `MOQUI_QWEN4_PREFILL_CHUNK` the prompt's
-/// chunk (512).
+/// chunk (512); `MOQUI_QWEN4_EXPERT_CUDA` names a second GPU for those layers' experts.
 #[cfg(feature = "cuda")]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB), a CUDA GPU and about 20 GB of memory"]
@@ -677,6 +687,9 @@ fn default_placement_on_cuda() {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(512),
+        expert_device: std::env::var("MOQUI_QWEN4_EXPERT_CUDA")
+            .ok()
+            .map(|o| format!("cuda:{o}")),
         ..PlacementConfig::default()
     };
     let free = || {

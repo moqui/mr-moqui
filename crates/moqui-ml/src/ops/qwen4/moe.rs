@@ -119,6 +119,10 @@ impl Moe {
         #[cfg(feature = "cuda")]
         let rows = x.dim(0).op(OP, &[("x", x)])?;
         let routed = || -> Result<Tensor> {
+            #[cfg(feature = "cuda")]
+            if let Some(device) = self.experts_elsewhere(x) {
+                return self.routed_on(x, &device);
+            }
             Ok(match &self.experts {
                 #[cfg(feature = "cuda")]
                 Experts::Stacked { gate, up, down, on_cpu }
@@ -183,8 +187,47 @@ impl Moe {
         fused(OP, &operands, candle_nn::fused::add_gated(&r, &s, &xc, &v))
     }
 
+    /// The GPU that holds the experts, where it is not `x`'s: a second card with the layers the first has no room for.
+    #[cfg(feature = "cuda")]
+    fn experts_elsewhere(&self, x: &Tensor) -> Option<candle_core::Device> {
+        let Experts::Stacked {
+            gate: QMatMul::QTensor(gate),
+            on_cpu: false,
+            ..
+        } = &self.experts
+        else {
+            return None;
+        };
+        let held = gate.device();
+        let here = x.as_candle()?.device();
+        (held.is_cuda() && !held.same_device(here)).then(|| held.clone())
+    }
+
+    /// The routed experts on `device`, another GPU: routed on `x`'s, the input and its routes copied over together,
+    /// the experts run there (the grouped GEMM for a prompt, the indexed products for a few tokens), the result copied
+    /// back.
+    #[cfg(feature = "cuda")]
+    fn routed_on(&self, x: &Tensor, device: &candle_core::Device) -> Result<Tensor> {
+        let Experts::Stacked { gate, up, down, .. } = &self.experts else {
+            return Err(Error::op(OP, &[("x", x)], "experts on another GPU are stacked"));
+        };
+        let rows = x.dim(0).op(OP, &[("x", x)])?;
+        let (there, routes) = self.routed_to(x, device)?;
+        let out = if rows >= GROUPED_FROM {
+            grouped_forward([gate, up, down], false, &there, &routes)?
+        } else {
+            stacked_forward([gate, up, down], &there, &routes)?
+        };
+        out.to_device(&x.device()).op(OP, &[("routed", &out)])
+    }
+
     /// `x` routed on its device, then it and its routes copied to the host together: `(x, routes)` on the CPU.
     fn routed_to_host(&self, x: &Tensor) -> Result<(Tensor, Routes)> {
+        self.routed_to(x, &candle_core::Device::Cpu)
+    }
+
+    /// `x` routed on its device, then it and its routes copied to `target` together: `(x, routes)` there.
+    fn routed_to(&self, x: &Tensor, target: &candle_core::Device) -> Result<(Tensor, Routes)> {
         let routes = self.route(x, &self.router)?;
         let Some(xc) = x.as_candle() else {
             return Err(Error::op(
@@ -198,7 +241,7 @@ impl Moe {
         let k = self.top_k;
         let host = (|| {
             let ids = routes.ids.to_dtype(candle_core::DType::F32)?;
-            candle_core::Tensor::cat(&[xc, &ids, &routes.weights], 1)?.to_device(&candle_core::Device::Cpu)
+            candle_core::Tensor::cat(&[xc, &ids, &routes.weights], 1)?.to_device(target)
         })()
         .map_err(fail)?;
         let part = |from: usize, len: usize| host.narrow(1, from, len).and_then(|p| p.contiguous());
