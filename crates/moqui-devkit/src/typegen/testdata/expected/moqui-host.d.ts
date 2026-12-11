@@ -999,6 +999,9 @@ interface MoquiUserFacade {
     /** The id of the `UserLoginKey` this request's user signed in with, with `loginKeyKind` (its stored hash, as the device list names a device; never the key itself); null for any other login. For this request only. */
     readonly loginKeyId: string | null;
     getLoginKeyId(): string | null;
+    /** The agent this execution context works for: the `AgentDefinition` of the run (an MCP or A2A call, a drawer, chat or job run) whose tool called the service or rendered the screen, and the run's async work; null for a person's own request. */
+    readonly agentId: string | null;
+    getAgentId(): string | null;
     /** The `moqui.server.Visit` id of this session, null outside one. */
     readonly visitId: string | null;
     getVisitId(): string | null;
