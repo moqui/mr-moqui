@@ -26,8 +26,9 @@
 //! The convolution reads `(kernel - 1) * dilation` earlier rows (9), which [`PleState`] keeps between calls so that a
 //! prompt in pieces, or a token at a time, gives what the whole prompt does; it starts as zeros.
 
+use super::hyper::streams_norm;
 use crate::error::{OpContext, Result};
-use crate::ops::{linear::Linear, norm::rms_norm};
+use crate::ops::linear::Linear;
 use crate::tensor::{nn, DType, Device, Tensor, D};
 
 const OP: &str = "qwen4.ple";
@@ -74,9 +75,7 @@ impl Ple {
         let (t, hc, d) = hidden.dims3().op(OP, &[("hidden", hidden)])?;
         let streams = |x: &Tensor, w: &Tensor| -> Result<Tensor> {
             let x = x.reshape((t, hc, d)).op(OP, &[("x", x)])?;
-            rms_norm(&x, None, self.eps)?
-                .broadcast_mul(w)
-                .op(OP, &[("x", &x), ("weight", w)])
+            streams_norm(&x, w, self.eps)
         };
         let key = streams(&self.key.forward(emb)?, &self.norm_key)?;
         let query = streams(hidden, &self.norm_query)?;

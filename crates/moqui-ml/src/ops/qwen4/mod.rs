@@ -39,5 +39,25 @@ pub use moe::{Expert, Experts, Moe};
 pub use ngram::{NgramHash, NgramHistory};
 pub use ple::{Ple, PleState};
 
+use crate::error::{Error, OpContext, Result};
+use crate::tensor::Tensor;
+
+/// `t` as candle's tensor, for the fused operations of our candle fork, which the engine's other arm lacks.
+pub(crate) fn on_candle(op: &str, t: &Tensor) -> Result<candle_core::Tensor> {
+    t.as_candle()
+        .cloned()
+        .ok_or_else(|| Error::op(op, &[("input", t)], "needs candle's tensors"))
+}
+
+/// A fused operation's candle result as the engine's tensor, its error naming `op` and `operands`.
+pub(crate) fn fused(
+    op: &str,
+    operands: &[(&str, &Tensor)],
+    r: candle_core::Result<candle_core::Tensor>,
+) -> Result<Tensor> {
+    let t = r.map_err(|e| Error::op(op, operands, e))?;
+    Tensor::from_candle(t).op(op, operands)
+}
+
 #[cfg(test)]
 mod test_util;

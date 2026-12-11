@@ -92,8 +92,13 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      starting from a 0.001 difference in a router between 9-row and 1-row matmuls that the hyper-connection gates
      grow, so near ties go either way. `agrees` therefore asks for llama.cpp's token within 0.15 of our best on 80% of
      the steps, and within 1.0 on every step but its known ties.
-2. **Fused hyper-connection kernels**: the mix (the per-stream norm, the gate's sigmoid, the mean over streams) and
-   the write-back.
+2. **Fused hyper-connection kernels. Done 2026-12-11.** `candle_nn::hyper_connection` in the fork has `hc_norm` (the
+   per-stream norm, also used by PLE), `hc_mix` (the gate's sigmoid and the mean over the streams) and `hc_combine`
+   (the write-back). The two quantized projections stay on candle's matmul kernels.
+   - The mixes and write-backs went from about 2.6 to 1.6 ms per decoded token, and decode reached 50 to 55 tok/s.
+   - The CPU experts (10 ms of a token's 21) are now half of the decode.
+   - The CPU check's first-step top-5 difference has crept from 0.18 to 0.29 over steps 1 and 2 (its bound is 0.3)
+     as summation orders change.
 3. **CUDA graphs** for the GPU stretches between the layers with CPU experts.
 4. **Faster CPU experts**: an AVX-512 VNNI path for the indexed matmul, pinned host buffers for the copies, and the
    thread count.

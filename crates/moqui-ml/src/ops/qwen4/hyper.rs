@@ -28,8 +28,10 @@
 //! The final mixer before the output head is the same mix with no injection.
 
 use crate::error::{OpContext, Result};
-use crate::ops::{linear::Linear, norm::rms_norm};
-use crate::tensor::{nn, Tensor, D};
+use crate::ops::linear::Linear;
+use crate::tensor::{Tensor, D};
+
+use super::{fused, on_candle};
 
 const OP: &str = "qwen4.hyper";
 
@@ -60,9 +62,7 @@ impl HyperConnection {
     /// The streams `x`, `(T, hc, d)`, mixed into one.
     pub fn mix(&self, x: &Tensor) -> Result<Mix> {
         let (t, hc, d) = x.dims3().op(OP, &[("x", x)])?;
-        let xn = rms_norm(x, None, self.eps)?
-            .broadcast_mul(&self.norm)
-            .op(OP, &[("x", x), ("norm", &self.norm)])?;
+        let xn = streams_norm(x, &self.norm, self.eps)?;
         let flat = xn.reshape((t, hc * d)).op(OP, &[("xn", &xn)])?;
         let lo_inject = self
             .down_inject
@@ -82,11 +82,12 @@ impl HyperConnection {
             ),
         };
         let gate = self.up.forward(&lo)?;
-        let mixed = (|| {
-            let gated = (xn.clone() * nn::sigmoid(&gate.reshape((t, hc, d))?)?)?;
-            gated.mean(1)
-        })()
-        .op(OP, &[("xn", &xn), ("gate", &gate)])?;
+        let operands = [("xn", &xn), ("gate", &gate)];
+        let mixed = fused(
+            OP,
+            &operands,
+            candle_nn::hyper_connection::hc_mix(&on_candle(OP, &xn)?, &on_candle(OP, &gate)?),
+        )?;
         Ok(Mix { mixed, inject })
     }
 }
@@ -95,11 +96,19 @@ impl HyperConnection {
 /// with that stream's weight from `inject` `(T, hc)`.
 pub fn combine(residual: &Tensor, out: &Tensor, inject: &Tensor) -> Result<Tensor> {
     let operands = [("residual", residual), ("out", out), ("inject", inject)];
-    (|| {
-        let w = nn::sigmoid(inject)?.affine(2.0, 0.0)?.unsqueeze(2)?;
-        residual + out.unsqueeze(1)?.broadcast_mul(&w)?
-    })()
-    .op(OP, &operands)
+    let (r, o, i) = (on_candle(OP, residual)?, on_candle(OP, out)?, on_candle(OP, inject)?);
+    fused(OP, &operands, candle_nn::hyper_connection::hc_combine(&r, &o, &i, 1.0))
+}
+
+/// Each stream of `x` `(T, hc, d)` RMS-normalized on its own and scaled by its row of `w` `(hc, d)`.
+pub fn streams_norm(x: &Tensor, w: &Tensor, eps: f64) -> Result<Tensor> {
+    let operands = [("x", x), ("weight", w)];
+    let (xc, wc) = (on_candle(OP, x)?, on_candle(OP, w)?);
+    fused(
+        OP,
+        &operands,
+        candle_nn::hyper_connection::hc_norm(&xc, &wc, eps as f32),
+    )
 }
 
 #[cfg(test)]
