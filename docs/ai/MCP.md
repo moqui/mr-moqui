@@ -391,7 +391,8 @@ members](Assist.md#remote-members)): its wake names a turn and its token, and th
 
 - **Its writes are off unless its agent allows them** (`AgentRemoteEndpoint.allowWrites`, the **Allow writes** of the
   agent's Remote member box). Off, `tools/list` gives it what a read-only grant gets, and `chat_reply`: no `chat_post`,
-  `screen`, `present` or exposed write, and `run_tool` for a read service only; a call of any other tool is `-32602`
+  `present` or exposed write, `run_tool` for a read service only, and `screen` to read with (a press that would save is
+  refused before any approval or card is made: the MCP agent's write rule is not offered to it); a call of any other tool is `-32602`
   saying an administrator turns writes on. On, a write waits for a card in its turn's room (below), and an exposure's
   `mcpApprovalModeEnumId="AgamPolicy"` does not apply to it: its writes never run at once. A member whose endpoint is
   disabled or removed has none.

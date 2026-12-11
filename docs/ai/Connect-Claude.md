@@ -147,7 +147,7 @@ Remote member box has **Allow writes** on; then a write it makes in the turn wai
 direct room, the person it is with) to approve its card: the call is bound to the turn by the token in `_meta` (`org.moqui/turn`), or, since a
 routine's model may not set a call's `_meta`, to the member's one open turn when it has only one (with several, a write
 without the token is refused, saying so). Its `chat_get_timeline` and `chat_search` answer only for its open turns'
-rooms, but its other reads (`data`, `search`, and `screen` with writes on) follow its user's grants: keep that user's
+rooms, but its other reads (`data`, `search`, `screen`) follow its user's grants: keep that user's
 groups few.
 The fire API makes a new session for each call and has no idempotency key, so a routine's wake is sent again only when
 it cannot have started one: a connection that was never made, or a 429, 500 or 503 answer (not before its

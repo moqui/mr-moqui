@@ -479,12 +479,10 @@ pub fn list(
     count_hit("tools/list")?;
     let ctx = Ctx::new(factory, caller)?;
     // a read-only OAuth grant sees no tool that may change data, nor does a remote member whose agent does not allow
-    // writes, but for its own chat_reply
+    // writes, but for its own chat_reply and screen to read with
     let tools: Vec<Json> = cached(&ctx)
         .iter()
-        .filter(|listed| {
-            !ctx.reads_only() || read_only_may_list(listed) || (!caller.read_only && matches!(listed.runs, Runs::Reply))
-        })
+        .filter(|listed| !ctx.reads_only() || read_only_may_list(listed) || member_reads_with(&ctx, listed))
         .map(|listed| listed.to_json(meta.mcp_apps()))
         .collect();
     Ok(json!({"resultType": "complete", "tools": tools,
@@ -621,7 +619,7 @@ pub fn call(
              before changes\" to use it"
         )));
     }
-    if !ctx.writes_allowed && !matches!(listed.runs, Runs::Reply) && !read_only_may_call(&ctx, &listed, &arguments) {
+    if !ctx.writes_allowed && !member_reads_with(&ctx, &listed) && !read_only_may_call(&ctx, &listed, &arguments) {
         return Err(McpError::invalid_params(format!(
             "{name} may change data, and this agent's writes are not turned on; an administrator turns them on in \
              the agent's Remote member settings (Allow writes)"
@@ -805,6 +803,13 @@ fn writes(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json) -> bool {
     }
 }
 
+/// The tools a remote member whose agent does not allow writes has beside a read-only grant's: its own `chat_reply`,
+/// and `screen` to read with (its presses that would save are refused, [`approvals`]). Never for a read-only OAuth
+/// grant, which has neither.
+fn member_reads_with(ctx: &Ctx<'_>, listed: &Listed) -> bool {
+    ctx.remote_member && !ctx.caller.read_only && (matches!(listed.runs, Runs::Reply) || listed.name == SCREEN)
+}
+
 /// Whether a call of the catalog entry is a write that waits for its approval: every write of a remote member's
 /// (`remote_member`), whose writes never run at once.
 fn waits(entry: &Entry, remote_member: bool) -> bool {
@@ -888,11 +893,16 @@ fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, structure: Option<&s
 /// tool's held writes are judged as a WRITE), the conf's time to live.
 fn approvals(ctx: &Ctx<'_>, tool: &dyn AgentTool, can_ask: bool) -> Approvals<'static> {
     let spec = tool.spec();
-    let rule = if spec.classification.is_read() {
+    let mut rule = if spec.classification.is_read() {
         ctx.policy.rule_as(&spec.name, Classification::Write)
     } else {
         ctx.policy.rule_for(spec)
     };
+    // a remote member whose agent does not allow writes asks for none: a screen press that would save is refused
+    // before any approval or card is made, as is any other tool's write that got past the list
+    if !ctx.writes_allowed {
+        rule.offered = false;
+    }
     Approvals::new(rule.mode, can_ask)
         .with_write_rule(rule)
         .with_ttl_minutes(crate::facade(ctx.factory).conf().limits.approval_ttl_minutes)
