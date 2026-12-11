@@ -1601,8 +1601,16 @@ fn place_split(children: &[Node], side_width: u32, selected: bool, ctx: &Ctx<'_>
     ])]
 }
 
-/// Cards of a dashboard in rows, about 24 columns each.
+/// Cards of a dashboard in rows, about 24 columns each. A section is a grouping, not a card: the cards of a
+/// `section-iterate` take their own places in the rows beside the dashboard's other cards.
 fn place_dashboard(children: &[Node], ctx: &Ctx<'_>, width: u16) -> Vec<Piece> {
+    let flowed;
+    let children = if children.iter().any(|kid| matches!(kid, Node::Section { .. })) {
+        flowed = row_flow(children);
+        &flowed
+    } else {
+        children
+    };
     let per_row = usize::from((width / 25).max(1));
     let card_w = (width / u16::try_from(per_row).unwrap_or(1)).saturating_sub(1).max(10);
     let mut pieces = Vec::new();

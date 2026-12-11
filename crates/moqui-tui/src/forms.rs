@@ -617,8 +617,12 @@ impl Index {
                     }
                     self.add(c, at);
                 }
-                Node::NumberCard { id, value, url, .. } if !url.is_empty() => {
-                    self.add_link(LinkInfo::to(id, value, url), true);
+                Node::NumberCard {
+                    id, title, value, url, ..
+                } if !url.is_empty() => {
+                    // Named by its title, so a reader of the links can tell the cards apart; the value when untitled.
+                    let text = if title.is_empty() { value } else { title };
+                    self.add_link(LinkInfo::to(id, text, url), true);
                     self.push(id, FocusKind::Link, at);
                 }
                 Node::Image { id, alt, url } if !url.is_empty() => {

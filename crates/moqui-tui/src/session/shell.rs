@@ -413,15 +413,14 @@ impl Session {
             act,
         };
         let mut rows = Vec::new();
+        // A path typed or pasted whole over the prompt's own `/` (`//apps/system`) is the one path, not a
+        // protocol-relative address; the palette takes a path too, as its key line's Go to says.
+        let typed = palette.text.trim();
+        if typed.starts_with('/') {
+            let path = format!("/{}", typed.trim_start_matches('/'));
+            rows.push(row("Go to", &path, "", MenuAct::Url(path.clone())));
+        }
         if palette.go {
-            if palette.text.starts_with('/') {
-                rows.push(row(
-                    "Go to",
-                    &palette.text,
-                    "",
-                    MenuAct::Url(palette.text.trim().to_string()),
-                ));
-            }
             let links = self.drawer_rows().into_iter().filter(|link| !link.url.is_empty());
             for DrawerRow { title, url, .. } in links {
                 if hit(&title) {
