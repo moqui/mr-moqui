@@ -535,7 +535,13 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
     }
     if !matches!(
         rpc.method.as_str(),
-        "tools/list" | "tools/call" | "prompts/list" | "prompts/get"
+        "tools/list"
+            | "tools/call"
+            | "prompts/list"
+            | "prompts/get"
+            | "resources/list"
+            | "resources/templates/list"
+            | "resources/read"
     ) {
         return Answer::Reply(
             McpError::new(404, code::METHOD_NOT_FOUND, format!("Method not found: {}", rpc.method))
@@ -556,6 +562,9 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
         "tools/list" => now(super::tools::list(factory, &caller, &rpc.params)),
         "prompts/list" => now(super::prompts::list(factory, &caller, &rpc.params)),
         "prompts/get" => now(super::prompts::get(factory, &caller, &rpc.params)),
+        "resources/list" => now(super::resources::list(factory, &caller, &rpc.params)),
+        "resources/templates/list" => now(super::resources::templates(factory, &rpc.params)),
+        "resources/read" => now(super::resources::read(factory, &caller, &rpc.params)),
         _ => {
             let id = rpc.id.clone();
             match super::tools::call(factory, &caller, &rpc.params, &rpc.meta) {
@@ -582,7 +591,7 @@ pub fn instructions(factory: &ExecutionContextFactory) -> String {
     }
 }
 
-/// `server/discover`: the versions, the capabilities (tools and prompts) and the instructions, the same for every caller.
+/// `server/discover`: the versions, the capabilities (tools, prompts and resources) and the instructions, the same for every caller.
 pub fn discover(factory: &ExecutionContextFactory) -> Json {
     let mut result = Map::new();
     result.insert("resultType".to_string(), json!("complete"));
@@ -590,7 +599,10 @@ pub fn discover(factory: &ExecutionContextFactory) -> Json {
         "supportedVersions".to_string(),
         json!(super::supported_versions(factory)),
     );
-    result.insert("capabilities".to_string(), json!({"tools": {}, "prompts": {}}));
+    result.insert(
+        "capabilities".to_string(),
+        json!({"tools": {}, "prompts": {}, "resources": {}}),
+    );
     let instructions = instructions(factory);
     if !instructions.is_empty() {
         result.insert("instructions".to_string(), json!(instructions));

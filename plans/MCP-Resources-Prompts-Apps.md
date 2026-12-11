@@ -1,6 +1,7 @@
 # MCP prompts, resources and app panels
 
-Status 2026-12-11: MP1 built (prompts); MR1, MR2, MA1 and MA2 not started. The MCP server
+Status 2026-12-11: MP1 built (prompts), MR1 built (resources: skills, the Constitution, wiki pages); MR2, MA1 and MA2
+not started. The MCP server
 ([MCP](../docs/ai/MCP.md)) answers `server/discover`, `tools/list` and `tools/call` only. This plan adds the three
 other parts of the protocol Claude's clients use from a server: prompts (Claude Code's slash commands), resources
 (Claude Code's `@`-mentions, and what MCP Apps are made of) and MCP Apps (`ui://` panels claude.ai and Claude Desktop
@@ -84,7 +85,7 @@ key or OAuth 2.1, each caller with their own permissions.
 
 | Kind | URI template | Content | Check |
 |---|---|---|---|
-| Skill | `moqui://skill/{name}` (a section `{name}#{slug}`) | `text/markdown` | the caller's skill index |
+| Skill | `moqui://skill/{name}` (a section `moqui://skill/{name}/{slug}`: clients drop a fragment) | `text/markdown` | the caller's skill index |
 | Constitution | `moqui://constitution`, `moqui://constitution/{ruleId}` | `text/markdown` | a signed-in user; an organization's document to its members |
 | Wiki | `moqui://wiki/{spaceId}/{+pagePath}{?version}` | `text/markdown`, `lastModified` | `get#WikiPageAccess`, `restrictView`, the AI opt-out |
 | Drive | `moqui://drive/{driveId}/{+path}{?version}` | the preview: text, sheet rows as CSV, an image or PDF thumbnail as a PNG blob | `get#DriveAccess`, the path held inside the drive |

@@ -101,6 +101,8 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserGroupMember userGroupId="MCP_CALLERS" userId="MCP_ANN" fromDate="1265184000000"/>
     <moqui.security.UserGroupMember userGroupId="MCP_CALLERS" userId="MCP_BOB" fromDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupId="MCP_CALLERS" userPermissionId="AgentUse" fromDate="1265184000000"/>
+    <!-- ann is an MCP user as the seed's group makes one: the services MCP resources read through -->
+    <moqui.security.UserGroupMember userGroupId="AGENT_MCP_USERS" userId="MCP_ANN" fromDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupId="MCP_CALLERS" userPermissionId="McpServerUse" fromDate="1265184000000"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="MCP_TEST_CALLERS" userGroupId="MCP_CALLERS" artifactGroupId="MCP_TEST"
         authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
@@ -134,7 +136,11 @@ impl Caller {
             ("Mcp-Method".to_string(), method),
             ("Authorization".to_string(), auth),
         ];
-        if let Some(name) = body["params"]["name"].as_str() {
+        // tools/call and prompts/get by their name, resources/read by its uri
+        if let Some(name) = body["params"]["name"]
+            .as_str()
+            .or_else(|| body["params"]["uri"].as_str())
+        {
             headers.push(("Mcp-Name".to_string(), name.to_string()));
         }
         for (name, value) in extra {
@@ -178,6 +184,42 @@ impl Caller {
         );
         response["result"].clone()
     }
+}
+
+/// An open wiki space with a page, and a space whose view is restricted (ann has no WikiSpaceUser row), by bob.
+fn wiki_pages(factory: &Arc<ExecutionContextFactory>) {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::internal_login_user("bob.mcp").unwrap();
+    let _authz = context.disable_authz();
+    let call = |name: &str, parameters: Json| {
+        let parameters = moqui_lib::json::from_json(&parameters);
+        let moqui_lib::object::Value::Map(map) = parameters else {
+            unreachable!()
+        };
+        moqui_core::service::call::sync_checked(
+            name,
+            &map.into_iter().collect(),
+            &moqui_core::service::call::CallOptions::default(),
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    };
+    call(
+        "org.moqui.resource.WikiServices.create#WikiSpace",
+        json!({"wikiSpaceId": "MCPOPEN", "description": "Open"}),
+    );
+    call(
+        "org.moqui.resource.WikiServices.update#WikiPage",
+        json!({"wikiSpaceId": "MCPOPEN", "pageName": "Guide", "pageText": "# Guide\n\nRead the guide.\n"}),
+    );
+    call(
+        "org.moqui.resource.WikiServices.create#WikiSpace",
+        json!({"wikiSpaceId": "MCPSECRT", "description": "Secret", "restrictView": "Y"}),
+    );
+    call(
+        "org.moqui.resource.WikiServices.update#WikiPage",
+        json!({"wikiSpaceId": "MCPSECRT", "pageName": "Plans", "pageText": "# Plans\n\nSecret.\n"}),
+    );
 }
 
 fn login_key(factory: &Arc<ExecutionContextFactory>, username: &str) -> String {
@@ -354,6 +396,42 @@ fn the_mcp_server_over_http_on_postgres() {
         403,
         "prompts need the MCP permissions too"
     );
+
+    // resources with authorization on (MR1): a wiki page of an open space, not one of a space ann may not view
+    wiki_pages(&factory);
+    let read = |uri: &str| {
+        let (status, body) = ann.rpc("resources/read", json!({"uri": uri, "_meta": meta(json!({}))}));
+        assert_eq!(status, 200, "{uri}: {body}");
+        body
+    };
+    let page = read("moqui://wiki/MCPOPEN/Guide");
+    assert!(
+        page["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Read the guide."),
+        "{page}"
+    );
+    assert_eq!(page["result"]["contents"][0]["mimeType"], "text/markdown");
+    let secret = read("moqui://wiki/MCPSECRT/Plans");
+    assert_eq!(secret["error"]["code"].as_i64(), Some(-32602), "{secret}");
+    let (status, listed) = ann.rpc("resources/list", json!({"_meta": meta(json!({}))}));
+    assert_eq!(status, 200, "{listed}");
+    let uris: Vec<&str> = listed["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|resource| resource["uri"].as_str())
+        .collect();
+    assert!(
+        uris.contains(&"moqui://wiki/MCPOPEN/Guide") && !uris.iter().any(|uri| uri.contains("MCPSECRT")),
+        "{uris:?}"
+    );
+    assert!(uris.contains(&"moqui://skill/it-facts") && uris.contains(&"moqui://constitution"));
+    assert!(read("moqui://constitution")["result"]["contents"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("C01"));
     assert!(!names.iter().any(|name| name == "run_tool"), "{names:?}");
 
     // screen goes on in its session, which only its user may name

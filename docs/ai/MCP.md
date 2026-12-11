@@ -170,17 +170,17 @@ only). Before the request is used:
 | `Content-Type: application/json` | 415 |
 | `Accept`, when sent, takes `application/json` | 406 |
 | one request object (no batch, no response); a notification is 202 with no body | 400 `-32700`/`-32600` |
-| `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call` and `prompts/get`) `Mcp-Name` present and equal to the body (`Mcp-Name` may be `=?base64?…?=`) | 400 `-32020` HeaderMismatch |
+| `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call` and `prompts/get` the name, for `resources/read` the uri) `Mcp-Name` present and equal to the body (`Mcp-Name` may be `=?base64?…?=`) | 400 `-32020` HeaderMismatch |
 | `_meta` names `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` | 400 `-32602` |
 | a version the server takes (`protocol-version`) | 400 `-32022` with `{supported, requested}` |
-| a method it implements (`server/discover`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`) | 404 `-32601` |
+| a method it implements (`server/discover`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, `resources/list`, `resources/templates/list`, `resources/read`) | 404 `-32601` |
 
 Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`. The CORS preflight allows the
 `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers; robots.txt disallows `/mcp`.
 
 ## Discovery and the tools
 
-`server/discover` answers the supported versions, the capabilities (`{"tools": {}, "prompts": {}}`) and the connect-time instructions
+`server/discover` answers the supported versions, the capabilities (`{"tools": {}, "prompts": {}, "resources": {}}`) and the connect-time instructions
 (`framework/prompt/mcp.md`: the order to discover in, an absent field is null, paging, dates, writes), with `ttlMs` and
 `cacheScope: "public"`.
 
@@ -313,6 +313,31 @@ user's own message, where a learned skill's text is only ever given wrapped as u
   `mcp/tests.rs` and over HTTP in `crates/moqui-host/tests/it/mcp.rs`; planned in
   [MCP-Resources-Prompts-Apps](../../plans/MCP-Resources-Prompts-Apps.md).
 
+## Resources
+
+Resources are what a person attaches as context (Claude Code's `@moqui:<uri>`), named `moqui://<kind>/...`, the scheme
+the desktop and mobile apps take for deep links, and read as the caller:
+
+| Kind | URI | Content | Who may read it |
+| --- | --- | --- | --- |
+| Skill | `moqui://skill/{name}`, a section `moqui://skill/{name}/{section}` | `text/markdown`; a learned skill wrapped as untrusted, as the `skill` tool gives it | the skills the caller sees with the MCP agent on the `mcp` surface |
+| Constitution | `moqui://constitution`, a rule `moqui://constitution/{ruleId}` | `text/markdown`: the document that applies to the caller (their active organization's, else the global one) with the MCP agent's domain notes, in the caller's locale | every signed-in user |
+| Wiki page | `moqui://wiki/{spaceId}/{+pagePath}{?version}` | the page's own text, `text/markdown` for an md page (`text/html`, `text/plain` for other types), by `WikiServices.render#WikiPage` | the space's and the page's `restrictView` (`get#WikiPageAccess`) |
+
+- `resources/list` names the caller's skills, the Constitution and the 50 wiki pages last changed
+  (`WikiPageHistory.changeDateTime`) that the caller may view, 100 to a page, with `ttlMs` (`tools-ttl-ms`) and
+  `cacheScope: "private"`; `resources/templates/list` gives each kind's URI template (`cacheScope: "public"`).
+- `resources/read {uri}` answers `{contents: [{uri, mimeType, text | blob, annotations}]}`, cut to
+  `max-result-bytes`, `ttlMs: 0`. A URI is taken apart strictly (percent-decoded segments; no empty, `.` or `..`
+  segment, no encoded `/`, no control character, no fragment), and a resource the caller may not read answers as one
+  that is not there: `-32602` `Resource not found: <uri>`.
+- Resources are reads: a read-only OAuth grant uses them; the tarpit counts them (`mcp:resources/list`,
+  `mcp:resources/templates/list`, `mcp:resources/read`). A kind read through a service is bounded by the MCP agent's
+  role group as an exposed service is. The services they read through are granted to `AGENT_MCP_USERS` (artifact
+  group `AgentMcpResourceServices`), each checking the caller's own access.
+- Built in `crates/moqui-llm/src/mcp/resources/` (a module per kind); tested in `mcp/resources/tests.rs`,
+  `mcp/tests.rs` and over HTTP in `crates/moqui-host/tests/it/mcp.rs`.
+
 ## Remote chat members
 
 A caller that is the chat user of an agent with a remote endpoint is a remote chat member ([Assist, Remote
@@ -440,9 +465,9 @@ legacy one with sessions and event streams, the fence and sim refusals, the SSRF
 
 - JWT access tokens and tokens of another authorization server (an access token is a Moqui login key of the `mcp`
   scope), more access levels than read only and ask before changes, and a `public-url` with a path for OAuth.
-- `subscriptions/listen` and `listChanged` (the TTL is the freshness hint), resources, `completion/complete` for a
-  prompt's arguments, progress notifications and SSE answers. Resources and MCP Apps are planned in
-  [MCP-Resources-Prompts-Apps](../../plans/MCP-Resources-Prompts-Apps.md).
+- `subscriptions/listen`, `listChanged` and resource updates (the TTL is the freshness hint), `completion/complete`
+  for a prompt's arguments, progress notifications and SSE answers. Drive files and report panels as resources, and
+  MCP Apps, are planned in [MCP-Resources-Prompts-Apps](../../plans/MCP-Resources-Prompts-Apps.md).
 - The legacy `initialize` protocol (2025-11-25 and earlier) for older clients; such a client gets 400 HeaderMismatch or
   UnsupportedProtocolVersion and does not connect.
 - A client that cannot show a URL elicitation has no other way to have a write approved, unless it is a remote chat
