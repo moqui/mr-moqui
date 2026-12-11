@@ -192,6 +192,7 @@ fn alive(pid: u32, start: Option<u64>) -> bool {
     }
 }
 
+#[cfg(unix)]
 fn wait_gone(pid: u32, start: Option<u64>, grace: Duration) -> bool {
     let deadline = Instant::now() + grace;
     loop {
