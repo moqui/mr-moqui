@@ -18,6 +18,7 @@ spec:
         {{- include "moqui.labels" . | nindent 8 }}
         app.kubernetes.io/name: moqui-capacity
     spec:
+      priorityClassName: moqui-system-critical
       serviceAccountName: moqui-capacity
       securityContext:
         runAsNonRoot: true

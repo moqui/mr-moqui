@@ -114,6 +114,9 @@ verifier_checks() {
     admit "verifier Pod from the Job controller is admitted" "$v" '[]' "${jobctl[@]}"
     admit "verifier workload with GPU request (D100)" "$v" '[{"op":"add","path":"/spec/containers/0/resources/limits/nvidia.com~1gpu","value":"1"}]' "${jobctl[@]}"
     deny "GPU hostPath device mount is denied (D100)" moqui-runner-pods "$v" '[{"op":"add","path":"/spec/volumes/-","value":{"name":"gpu","hostPath":{"path":"/dev/nvidia0"}}}]' "${jobctl[@]}"
+    deny "RAM-backed Memory emptyDir on scratch volume is denied" moqui-runner-pods "$v" '[{"op":"add","path":"/spec/volumes/-","value":{"name":"big-tmpfs","emptyDir":{"medium":"Memory","sizeLimit":"256Mi"}}}]' "${jobctl[@]}"
+    expect="moqui.org/heavy: 1" deny "heavy Pod without moqui.org/heavy: 1 is denied" moqui-runner-pods "$v" '[{"op":"replace","path":"/metadata/labels/moqui.org~1role","value":"heavy"},{"op":"replace","path":"/spec/serviceAccountName","value":"code-heavy"}]' "${jobctl[@]}"
+    admit "heavy Pod with moqui.org/heavy: 1 is admitted" "$v" '[{"op":"replace","path":"/metadata/labels/moqui.org~1role","value":"heavy"},{"op":"replace","path":"/spec/serviceAccountName","value":"code-heavy"},{"op":"add","path":"/spec/containers/0/resources/limits/moqui.org~1heavy","value":"1"}]' "${jobctl[@]}"
     deny "Job Pod from MR Moqui" moqui-runner-pods "$v" '[]' "${creator[@]}"
     deny "Job role Pod with no owner Job" moqui-runner-pods "$v" '[{"op":"remove","path":"/metadata/ownerReferences"}]' "${creator[@]}"
     # The API server refuses host namespaces with hostUsers: false, so these variants also set hostUsers.

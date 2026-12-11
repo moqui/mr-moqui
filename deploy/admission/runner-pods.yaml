@@ -90,6 +90,17 @@ spec:
             s.serviceAccountToken.?audience.orValue('') in params.data.tokenAudiences.split(','))))
       message: "only PVC, generic ephemeral, emptyDir and approved Job token volumes are allowed"
     - expression: >-
+        object.spec.?volumes.orValue([]).all(v,
+          !has(v.emptyDir) ||
+          v.emptyDir.?medium.orValue('') != 'Memory' ||
+          v.name in ['launcher-bin', 'launch-secret', 'launch-socket'])
+      message: "RAM-backed Memory emptyDir is only allowed for bounded launcher volumes; use disk-backed emptyDir or ephemeral PVC for scratch/tmp"
+    - expression: >-
+        variables.role != 'heavy' ||
+        variables.containers.exists(c,
+          c.?resources.?limits.orValue({})[?'moqui.org/heavy'].orValue('') == '1')
+      message: "heavy Pods must claim moqui.org/heavy: 1 so Kubernetes serializes heavy builds per node"
+    - expression: >-
         variables.containers.all(c, c.?volumeMounts.orValue([]).all(m,
           !(m.name in variables.projected) || c.name in ['prepare', 'collect', 'launch-agent']))
       message: "only prepare, collect and launch-agent may mount a token projection"

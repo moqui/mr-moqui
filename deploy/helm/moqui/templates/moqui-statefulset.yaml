@@ -57,6 +57,7 @@ spec:
         app.kubernetes.io/name: mr-moqui
         moqui.org/slot: {{ .Values.controlPlane.slot | quote }}
     spec:
+      priorityClassName: moqui-system-critical
       serviceAccountName: mr-moqui
       terminationGracePeriodSeconds: {{ .Values.controlPlane.drainTimeoutSeconds }}
       securityContext:

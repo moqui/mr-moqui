@@ -88,6 +88,7 @@ pub fn build_session_pod(spec: &SessionPodSpec) -> Value {
             "shareProcessNamespace": false,
             "runtimeClassName": spec.runtime_class,
             "hostUsers": false,
+            "priorityClassName": "moqui-session",
             "restartPolicy": "Never",
             "nodeSelector": {
                 ready_label: "true"
@@ -281,6 +282,7 @@ pub fn build_runner_job(spec: &RunnerJobSpec) -> Value {
                     "tolerations": [
                         { "key": "moqui.org/agent", "operator": "Exists", "effect": "NoSchedule" }
                     ],
+                    "priorityClassName": "moqui-build-batch",
                     "securityContext": {
                         "fsGroup": 1003,
                         "fsGroupChangePolicy": "OnRootMismatch",

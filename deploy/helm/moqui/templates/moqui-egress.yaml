@@ -34,6 +34,7 @@ spec:
         {{- include "moqui.labels" . | nindent 8 }}
         app.kubernetes.io/name: moqui-egress
     spec:
+      priorityClassName: moqui-system-critical
       serviceAccountName: moqui-egress
       automountServiceAccountToken: false
       securityContext:

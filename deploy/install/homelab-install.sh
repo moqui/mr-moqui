@@ -107,20 +107,7 @@ K3S_KUBELET_ARGS=(
     "--kubelet-arg=pod-pids-limit=4096"
 )
 
-harden_host() {
-    local host="$1"
-    log "Applying host OOM/memory/tmpfs protections on $host (plan 17 §4)"
-    if $DRY_RUN; then
-        printf '[dry-run %s] deploy/install/harden-host-memory.sh apply\n' "$host"
-    elif is_local "$host"; then
-        "$root/deploy/install/harden-host-memory.sh" apply
-    else
-        ssh "$host" "bash -s -- apply" < "$root/deploy/install/harden-host-memory.sh"
-    fi
-}
-
 install_control_plane() {
-    harden_host "$HOST_CONTROL_PLANE"
     log "Installing control plane + MR Moqui + Smithy + PostgreSQL 18 on $HOST_CONTROL_PLANE"
     run_on "$HOST_CONTROL_PLANE" "
 if ! command -v k3s >/dev/null 2>&1; then
@@ -135,28 +122,34 @@ mkdir -p ~/.kube
 sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config
 sudo chown \"\$(id -u):\$(id -g)\" ~/.kube/config
 "
-    log "Applying admission policies and Helm release ($HELM_RELEASE -> $HELM_NAMESPACE)"
+    log "Applying admission policies, quotas, and Helm release ($HELM_RELEASE -> $HELM_NAMESPACE)"
     if $DRY_RUN; then
-        printf '[dry-run %s] apply deploy/admission/policies.yaml + helm upgrade --install %s deploy/helm/moqui -n %s\n' \
+        printf '[dry-run %s] apply deploy/admission/{base,nodes,runner-pods}.yaml + deploy/quota/agent-code-quotas.yaml + helm upgrade --install %s deploy/helm/moqui -n %s\n' \
             "$HOST_CONTROL_PLANE" "$HELM_RELEASE" "$HELM_NAMESPACE"
         printf '[dry-run %s] seed INITIAL_REPO_FORGES=%s via deploy/scripts/migrate-repo.sh\n' \
             "$HOST_CONTROL_PLANE" "$INITIAL_REPO_FORGES"
     else
         local tmp_dir="/tmp/moqui-deploy-$$"
         if is_local "$HOST_CONTROL_PLANE"; then
-            kubectl apply -f "$root/deploy/admission/policies.yaml"
             helm upgrade --install --force-conflicts "$HELM_RELEASE" "$root/deploy/helm/moqui" \
                 -n "$HELM_NAMESPACE" --create-namespace \
                 --set "controlPlane.image=$MOQUI_CONTROL_IMAGE"
+            kubectl apply -f "$root/deploy/admission/base.yaml" \
+                -f "$root/deploy/admission/nodes.yaml" \
+                -f "$root/deploy/admission/runner-pods.yaml" \
+                -f "$root/deploy/quota/agent-code-quotas.yaml"
         else
             ssh "$HOST_CONTROL_PLANE" "mkdir -p '$tmp_dir'"
-            tar -C "$root" -cf - deploy/helm/moqui deploy/admission deploy/scripts/migrate-repo.sh | \
+            tar -C "$root" -cf - deploy/helm/moqui deploy/admission deploy/quota deploy/scripts/migrate-repo.sh | \
                 ssh "$HOST_CONTROL_PLANE" "tar -C '$tmp_dir' -xf -"
             run_on "$HOST_CONTROL_PLANE" "
-kubectl apply -f '$tmp_dir/deploy/admission/policies.yaml'
 helm upgrade --install --force-conflicts '$HELM_RELEASE' '$tmp_dir/deploy/helm/moqui' \
     -n '$HELM_NAMESPACE' --create-namespace \
     --set 'controlPlane.image=$MOQUI_CONTROL_IMAGE'
+kubectl apply -f '$tmp_dir/deploy/admission/base.yaml' \
+    -f '$tmp_dir/deploy/admission/nodes.yaml' \
+    -f '$tmp_dir/deploy/admission/runner-pods.yaml' \
+    -f '$tmp_dir/deploy/quota/agent-code-quotas.yaml'
 rm -rf '$tmp_dir'
 "
         fi
@@ -165,7 +158,6 @@ rm -rf '$tmp_dir'
 }
 
 install_gpu_worker() {
-    harden_host "$HOST_GPU_WORKER"
     log "Installing GPU worker + CDI + NVIDIA device plugin on $HOST_GPU_WORKER (preserving existing OS & 580-LTS Pascal driver)"
     local k3s_token="DRY_RUN_TOKEN"
     if ! $DRY_RUN; then
@@ -209,7 +201,6 @@ kubectl apply -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.1
 }
 
 install_edge() {
-    harden_host "$HOST_EDGE"
     log "Installing side-by-side edge proxy on $HOST_EDGE (port ${EDGE_HTTPS_PORT})"
     run_on "$HOST_EDGE" "
 if ss -tlnp 2>/dev/null | grep -q ':${EDGE_HTTPS_PORT} '; then

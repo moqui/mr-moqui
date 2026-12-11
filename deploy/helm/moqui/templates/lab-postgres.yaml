@@ -35,6 +35,7 @@ spec:
         {{- include "moqui.labels" . | nindent 8 }}
         app.kubernetes.io/name: moqui-pg
     spec:
+      priorityClassName: moqui-system-critical
       automountServiceAccountToken: false
       containers:
         - name: postgres

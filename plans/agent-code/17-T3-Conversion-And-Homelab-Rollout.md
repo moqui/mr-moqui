@@ -113,7 +113,7 @@ Every repo has its own stage (`AgentCodeRepoForge`), movable in **either directi
 |---|---|---|---|
 | **M1** | `mr-moqui` | Per-repo `AgentCodeRepoForge` + gated `gh.*`/`smithy.*` in `moqui-egress` + `pr.rs` dual-host + `migrate-repo.sh` | Live `kind-moqui-lab` dual-forge test + promote/rollback round-trip |
 | **M2** | `mr-moqui` (`gpu-worker`) | Install CDI, build `deploy/lab/gpu-proof.sh`, update Talos Pascal pin | Real CUDA compute passes in a `D100`-admitted `nvidia.com/gpu: 1` K8s Pod |
-| **M3** | `mr-moqui` | `deploy/install/homelab-install.sh` + `harden-host-memory.sh` + `homelab.env.example` (preflight + per-host `control-plane`/`gpu-worker`/`edge`/`workstation` + uninstall) | Preflight + dry-run + `kind` validation pass; existing edge services untouched |
+| **M3** | `mr-moqui` | `deploy/install/homelab-install.sh` + `homelab.env.example` + K8s `PriorityClass` + `ValidatingAdmissionPolicy` (`emptyDir` cap, `moqui.org/heavy: 1`) | Preflight + dry-run + live `kind` admission checks pass; existing edge services untouched |
 | **M4** | `moqui/mr-code` | Create `moqui/mr-code` soft fork from `pingdotgg/t3code`, distinct app/bundle IDs, verify baseline Web/Desktop/Mobile builds | Clean `upstream` tracking + stock build & test suite green |
 | **M5** | `moqui/mr-code` | Implement `packages/moqui-bridge/` (Forge `GitHub ↔ Smithy`, `moqui-kube`/GPU compute, `moqui-egress`, self-hosted routes) | Integration tests against live `kind-moqui-lab` (`moqui-egress`, `mr-moqui`, GPU dispatch) pass |
 | **M6** | `moqui/mr-code` | Build & prove **Desktop app** (`apps/desktop`) + **Mobile APK** (`apps/mobile`) on Android | Packaged desktop bundle + installable Android APK verified end-to-end side-by-side with stock T3 Code |
@@ -132,26 +132,16 @@ Every repo has its own stage (`AgentCodeRepoForge`), movable in **either directi
 
 ---
 
-## 4. Host OOM & Memory-Exhaustion Prevention
+## 4. Kubernetes-Native Memory, Build Concurrency, and Eviction Protection
 
-### Why a Host Wedge Can Happen Without Host Guards
-Kubernetes Pod quotas (`deploy/quota/agent-code-quotas.yaml`), `exec/mod.rs` (`oom_score_adj=1000`), and `deploy/tofu/modules/talos-cell/main.tf` protect **containerized Pods**, but they do **not** stop bare-host build stampedes on in-place Linux worker nodes (for example 31 GiB RAM + 8 GiB zram):
-1. Concurrent bare-host builds (for example Android Gradle + NDK `clang++` at 16.5 GiB alongside `cargo check` / `clippy-driver`) run unconfined in `user-1000.slice` with no memory cap or lock.
-2. Fedora mounts `/tmp` and `/dev/shm` as `tmpfs` at 50% of RAM each (16 GiB + 16 GiB), so stale temp files silently consume gigabytes of RAM and push workloads into `/dev/zram0` swap thrashing.
-3. Without explicit kubelet memory reservations and systemd protections for `sshd`, `tailscaled`, and `t3code.service`, the kernel OOM-kills system Pods (`local-path-prov`) and stalls SSH/Tailscale/T3.
+### Why a Host OOM Wedge Cannot Happen Once Workloads Run in Kubernetes
+A bare-host build stampede (for example concurrent Android Gradle/NDK + `cargo` builds plus multi-GiB `/tmp` `tmpfs` files filling RAM and zram) only occurs when builds bypass Kubernetes. Under this plan, **all agent workspaces, heavy builds, and verifier runs execute inside Kubernetes Pods** governed by six Kubernetes-native controls:
 
-### 5-Layer Defense (Enforced in Code & Installer)
-
-| Layer | File | Hard Enforcement |
-|---|---|---|
-| **1. Protect reachability daemons** | `deploy/install/harden-host-memory.sh` | Systemd drop-ins set `OOMScoreAdjust=-900`, `MemoryMin=128M`, `CPUWeight=500`, `IOWeight=500` on `sshd` and `tailscaled`, plus `MemoryLow=512M`, `CPUWeight=500`, `IOWeight=500` on user `t3code.service`. |
-| **2. Serialize & hard-cap heavy host builds** | `deploy/scripts/moqui-build-run.sh` + `moqui-builds.slice` | `flock` allows only 1 heavy build at a time; redirects `TMPDIR` to disk-backed `/var/tmp/moqui-build-$UID`; sets `GRADLE_OPTS="-Xmx4g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false"` and `CARGO_BUILD_JOBS=$((nproc - 2))`; runs in `moqui-builds.slice` with `MemoryHigh=50%`, `MemoryMax=60%`, `MemorySwapMax=1G`, `CPUQuota`, `ManagedOOMMemoryPressure=kill`, and `choom -n +900`. |
-| **3. Cap RAM-backed `/tmp` + auto-sweep** | `deploy/install/harden-host-memory.sh` | Caps `/tmp` `tmpfs` at `size=2G` (`tmp.mount.d/10-moqui-size-cap.conf`), installs 6h `systemd-tmpfiles.d` + hourly user `moqui-tmp-clean.timer` for `/tmp` and `/dev/shm`, and sets `systemd-oomd` `SwapUsedLimit=60%` / `DefaultMemoryPressureDurationSec=15s`. |
-| **4. K3s kubelet memory reservations** | `deploy/install/homelab-install.sh` | Passes `--kubelet-arg` reservations matching `talos-cell`: `system-reserved=memory=4Gi,cpu=1000m`, `kube-reserved=memory=1Gi,cpu=500m`, `eviction-hard=memory.available<2Gi,nodefs.available<10%,imagefs.available<15%`, `eviction-soft=memory.available<4Gi` (`30s`), and `pod-pids-limit=4096`. |
-| **5. Guaranteed-QoS K8s Pods for builds/agents** | `deploy/quota/agent-code-quotas.yaml`, `crates/moqui-code/src/exec/mod.rs` | `maxLimitRequestRatio: 1` (zero overcommit), bounded `emptyDir` `sizeLimit`, and `oom_score_adj=1000` on every agent tool spawn. |
-
-### Immediate Activation & Verification
-- **User-level (no sudo, active immediately):** `deploy/install/harden-host-memory.sh apply-user`
-- **System-level (sudo, automatic in `homelab-install.sh install`):** `deploy/install/harden-host-memory.sh apply`
-- **Wrap heavy local builds:** `deploy/scripts/moqui-build-run.sh -- cargo test ...` or `deploy/scripts/moqui-build-run.sh -- ./gradlew assembleDebug ...`
-- **Audit live host health:** `deploy/install/harden-host-memory.sh status` and `deploy/install/homelab-install.sh preflight`
+| Control | Kubernetes Mechanism | File | What It Guarantees |
+|---|---|---|---|
+| **1. Serialize heavy builds per node** | `moqui.org/heavy: "1"` extended resource advertised by `moqui-capacity` + required by `ValidatingAdmissionPolicy` on `role=heavy` Pods | `crates/moqui-kube/src/capacity.rs`, `crates/moqui-kube/src/manifests.rs`, `deploy/admission/runner-pods.yaml` | Kubernetes scheduler never places two heavy builds (Gradle/NDK + Cargo) on the same node at once. |
+| **2. Zero memory overcommit (Guaranteed QoS)** | `ResourceQuota` + `LimitRange` (`maxLimitRequestRatio: 1`) + `ValidatingAdmissionPolicy` memory limit check | `deploy/quota/agent-code-quotas.yaml`, `deploy/admission/runner-pods.yaml`, `crates/moqui-kube/src/manifests.rs` | Every container has `requests == limits` for CPU, memory, and `ephemeral-storage`; a runaway build is OOM-killed inside its own Pod cgroup. |
+| **3. Forbid RAM-backed `tmpfs` (`emptyDir: Memory`) on build/scratch volumes** | `ValidatingAdmissionPolicy` denies `medium: Memory` on every `emptyDir` except the 3 tiny launcher volumes (`launcher-bin`, `launch-secret`, `launch-socket`) | `deploy/admission/runner-pods.yaml`, `deploy/admission/check.sh` | Build `/tmp` uses disk-backed `ephemeral` PVCs or disk `emptyDir` (counted against `ephemeral-storage`, never RAM `tmpfs`), and Kubernetes deletes Pod volumes automatically on Pod completion. |
+| **4. Eviction priority ordering** | `PriorityClass` hierarchy: `moqui-system-critical` (`1000000`) > `moqui-session` (`10000`) > `moqui-build-batch` (`1000`, `preemptionPolicy: Never`) | `deploy/helm/moqui/templates/priorityclasses.yaml`, `crates/moqui-kube/src/manifests.rs` | Under memory pressure, kubelet always evicts heavy batch builds first — never `mr-moqui`, `moqui-egress`, `moqui-capacity`, Postgres, or storage providers. |
+| **5. Kubelet node reservations, `NoSwap`, and early eviction** | `systemReserved` (`4Gi`), `kubeReserved` (`1Gi`), `evictionSoft` (`4Gi` / 30s), `evictionHard` (`2Gi` / `nodefs<10%`), `podPidsLimit=4096`, `NoSwap` | `deploy/install/homelab-install.sh`, `deploy/tofu/modules/talos-cell/main.tf` | Kubelet reserves RAM/CPU for the host OS (SSH, Tailscale) and evicts Pods while 2–4 GiB of RAM is still free, with zero Pod swap thrashing. |
+| **6. Node pressure taint + inner OOM targeting** | `moqui-capacity` applies `moqui.org/agent-unavailable:NoSchedule` on `MemoryPressure`/`DiskPressure`/`PIDPressure`; `code-exec` sets `oom_score_adj=1000` on every tool spawn | `crates/moqui-kube/src/capacity.rs`, `crates/moqui-code/src/exec/mod.rs` | Pressured nodes stop receiving new Pods immediately, and tool spawns inside `work` die before anything else. |
