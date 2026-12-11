@@ -43,6 +43,34 @@
         Object.defineProperty(window, "__moquiShellNonce", { configurable: false, writable: false,
             value: (nonce) => { if (shellNonce === null) { shellNonce = String(nonce); nonceArrived(); } } });
     }
+    // A Tauri channel the host sends to (tauri::ipc::Channel): its wire form for a command's argument, each message to
+    // onMessage in the order sent (each comes as {message, index}, the end as {end, index}), ended() resolving at the end
+    let speechStreams = 0;
+    const orderedChannel = (onMessage) => {
+        const internals = window.__TAURI_INTERNALS__;
+        const held = {};
+        let next = 0;
+        let ended = false;
+        let onEnd = null;
+        const endedPromise = new Promise((resolve) => { onEnd = resolve; });
+        const id = internals.transformCallback((raw) => {
+            if (!raw || typeof raw.index !== "number") return;
+            held[raw.index] = raw;
+            while (Object.prototype.hasOwnProperty.call(held, next)) {
+                const one = held[next];
+                delete held[next];
+                next += 1;
+                if (one.end) { ended = true; onEnd(); return; }
+                onMessage(one.message);
+            }
+        });
+        return {
+            wire: "__CHANNEL__:" + id,
+            // the end may come after the command's answer: a moment's wait for it, then on
+            ended: () => (ended ? Promise.resolve() : Promise.race([endedPromise, new Promise((resolve) => setTimeout(resolve, 500))])),
+            close: () => { if (internals.unregisterCallback) internals.unregisterCallback(id); }
+        };
+    };
     const shellAsk = (cmd, args) => (shell
         ? nonceReady.then(() => ask(cmd, Object.assign({}, args || {}, { nonce: shellNonce })))
         : ask(cmd, args));
@@ -374,7 +402,17 @@
             cancel: (id) => shellAsk("speech_models", { action: "cancel", id: String(id || "") }),
             remove: (id) => shellAsk("speech_models", { action: "remove", id: String(id || "") }),
             transcribe: (audio, language) => shellAsk("speech_transcribe", { audio: String(audio || ""), language: language ? String(language) : null }),
-            speak: (text, voice) => shellAsk("speech_speak", { text: String(text || ""), voice: voice ? String(voice) : null })
+            speak: (text, voice) => shellAsk("speech_speak", { text: String(text || ""), voice: voice ? String(voice) : null }),
+            // a text read aloud as it is made: each piece of audio (16-bit 24 kHz mono samples in base64) to onAudio as it
+            // comes; {done (resolves once it has all come, with {model, millis, firstMillis, stopped}), stop}
+            speakStream: (text, voice, onAudio) => {
+                const id = ++speechStreams;
+                const channel = orderedChannel((message) => { try { onAudio(message); } catch (err) { console.error(err); } });
+                const done = shellAsk("speech_speak_stream", { text: String(text || ""), voice: voice ? String(voice) : null, id, onAudio: channel.wire })
+                    .then((answer) => channel.ended().then(() => answer))
+                    .finally(() => channel.close());
+                return { done, stop: () => shellAsk("speech_speak_stop", { id }).catch(() => {}) };
+            }
         })
     }));
 })();
