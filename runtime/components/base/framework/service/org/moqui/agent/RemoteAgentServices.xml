@@ -127,6 +127,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="token"/>
             <parameter name="description"/>
             <parameter name="disabled"/>
+            <parameter name="allowWrites"><description>Y lets the member ask for writes, each decided by a moderator of the
+                room; empty or N, it reads and replies only</description></parameter>
             <parameter name="remove"/>
         </in-parameters>
         <out-parameters>

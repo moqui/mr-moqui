@@ -355,15 +355,10 @@ impl Drop for RestoreOrigin {
 }
 
 /// Whether the caller is a remote chat member's user (an outside agent's, not a person of the organization), who reads
-/// no wiki space but its turns' rooms', no drive and no report; when it cannot be told, it is taken as one.
+/// no wiki space but its turns' rooms', no drive and no report; when it cannot be told, it is taken as one
+/// ([`Ctx`]'s `remote_member`).
 pub(super) fn remote_member(ctx: &Ctx<'_>) -> bool {
-    crate::run::quietly(|| crate::remote_member::was_member(&ctx.facade, &ctx.user.user_id)).unwrap_or_else(|error| {
-        tracing::error!(
-            "whether MCP caller {} is a remote chat member could not be read: {error}",
-            ctx.user.user_id
-        );
-        true
-    })
+    ctx.remote_member
 }
 
 /// Whether `caller` may read wiki space `space` by the agent rule (a room's space, a remote member), for tests.

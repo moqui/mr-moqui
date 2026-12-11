@@ -142,11 +142,13 @@ members](Assist.md#remote-members); [MCP, Remote chat members](MCP.md#remote-cha
 What it is fired with: `{"text": …}` naming the turn, the room (`chatRoomId`), who wrote which message and in which
 thread, the message as `<untrusted from="chat">`, the turn token (`mrt_…`) and when it ends, the MCP URL and the calls:
 `chat_get_timeline {chatRoomId, threadRootEventSeq}` to read, `chat_reply {turn, text}` to answer (at most
-`turn-replies`, 3; the last ends the turn). Its replies need no approval. A write it makes in the turn waits for a person
-in the room to approve its card: the call is bound to the turn by the token in `_meta` (`org.moqui/turn`), or, since a
+`turn-replies`, 3; the last ends the turn). Its replies need no approval. It reads and replies only, unless the agent's
+Remote member box has **Allow writes** on; then a write it makes in the turn waits for a moderator of the room (in a
+direct room, the person it is with) to approve its card: the call is bound to the turn by the token in `_meta` (`org.moqui/turn`), or, since a
 routine's model may not set a call's `_meta`, to the member's one open turn when it has only one (with several, a write
 without the token is refused, saying so). Its `chat_get_timeline` and `chat_search` answer only for its open turns'
-rooms, but its other reads (`data`, `search`, `screen`) follow its user's grants: keep that user's groups few.
+rooms, but its other reads (`data`, `search`, and `screen` with writes on) follow its user's grants: keep that user's
+groups few.
 The fire API makes a new session for each call and has no idempotency key, so a routine's wake is sent again only when
 it cannot have started one: a connection that was never made, or a 429, 500 or 503 answer (not before its
 `Retry-After`). A timeout, a connection lost after the request went out or any other answer fails the wake for good

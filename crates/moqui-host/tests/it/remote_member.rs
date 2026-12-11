@@ -188,6 +188,7 @@ fn a_remote_member_is_woken_and_replies_over_http_with_its_own_grants() {
                 ("kindEnumId", text("ArekWebhook")),
                 ("url", text(&hook_url)),
                 ("token", text("rm-hook-secret")),
+                ("allowWrites", text("Y")),
             ],
         )
     });
@@ -301,12 +302,16 @@ fn a_remote_member_is_woken_and_replies_over_http_with_its_own_grants() {
         vec![("Yes: it finished at 02:10.".to_string(), Some(seq.to_string()))],
         "the reply, as the member, in the turn's thread"
     );
-    // a write with no token goes to its one open turn: a card in the room, which ann (who may not make the write
-    // herself, SEC-AI-01) cannot approve and wanda can; the member's retry then runs it once
+    // a write with no token goes to its one open turn: a card in the room, which ann (the room's owner, who may not
+    // make the write herself, SEC-AI-01) cannot approve and wanda, a moderator, can; the member's retry then runs it once
     as_user(&factory, "ann.rm", true, || {
         call(
             "org.moqui.chat.ChatServices.add#Member",
-            &[("chatRoomId", text(&room)), ("userId", text("RM_WRITER"))],
+            &[
+                ("chatRoomId", text(&room)),
+                ("userId", text("RM_WRITER")),
+                ("roleEnumId", text("moderator")),
+            ],
         )
     });
     let arguments = json!({"enumTypeId": "RM_TYPE", "description": "After"});

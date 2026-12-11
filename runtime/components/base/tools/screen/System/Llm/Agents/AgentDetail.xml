@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="." parameter-map="{agentId: agentId}"/>
         <error-response url="."/></transition>
     <transition name="storeRemoteEndpoint"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint"
-            in-map="{agentId: agentId, kindEnumId: kindEnumId, url: url, token: token, description: description, disabled: disabled}"/>
+            in-map="{agentId: agentId, kindEnumId: kindEnumId, url: url, token: token, description: description, disabled: disabled, allowWrites: allowWrites}"/>
         <default-response url="." parameter-map="{agentId: agentId}"/>
         <error-response url="."/></transition>
     <transition name="removeRemoteEndpoint"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint"
@@ -67,7 +67,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="endpointId" from="agent.remoteEndpointId"/></entity-find-one>
         </if>
         <!-- the token is never shown: the form gets the other fields alone -->
-        <set field="endpointForm" from="endpoint ? {kindEnumId: endpoint.kindEnumId, url: endpoint.url, description: endpoint.description, disabled: endpoint.disabled} : {}"/>
+        <set field="endpointForm" from="endpoint ? {kindEnumId: endpoint.kindEnumId, url: endpoint.url, description: endpoint.description, disabled: endpoint.disabled, allowWrites: endpoint.allowWrites} : {}"/>
         <set field="endpointTokenSet" from="endpoint?.token ? 'set' : 'none'"/>
         <!-- a Claude Code routine reaches /mcp by a .mcp.json committed in its repository, its key in the routine's cloud
             environment (docs/ai/Connect-Claude.md, A Claude Code routine as a room member): the setup to copy -->
@@ -181,6 +181,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="token"><default-field title="Token" tooltip="Kept encrypted and never shown; leave empty to keep the one set (${endpointTokenSet})"><password size="40"/></default-field></field>
                     <field name="description"><default-field><text-area rows="2" cols="80"/></default-field></field>
                     <field name="disabled"><default-field title="Disabled"><drop-down allow-empty="true"><option key="Y" text="Yes"/><option key="N" text="No"/></drop-down></default-field></field>
+                    <field name="allowWrites"><default-field title="Allow writes" tooltip="Off: the outside agent reads and replies only. On: it may also ask to post elsewhere, save through screens and run exposed writes, each a card in the room that a moderator or owner of the room approves (in a direct room, the person it is with)">
+                        <drop-down allow-empty="true"><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                 </form-single>
                 <section name="RoutineSetupSection" condition="routineSetup"><widgets>

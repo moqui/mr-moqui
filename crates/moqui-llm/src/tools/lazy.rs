@@ -931,13 +931,23 @@ fn run_service(
     if let Err(error) = set_write_rule(ctx, entry) {
         return error.outcome();
     }
-    ctx.approvals.mcp_policy = (ctx.surface == crate::prompt::Surface::Mcp
-        && exposure.mcp_approval == super::ApprovalMode::Policy)
-        .then(|| format!("AgentToolExposure {}", exposure.tool_name));
     let facade = match facade() {
         Ok(facade) => facade,
         Err(error) => return error.outcome(),
     };
+    // a remote member's write never runs at once: it is an outside agent's, and a moderator of its room decides it
+    let remote_member = ctx.surface == crate::prompt::Surface::Mcp
+        && crate::remote_member::was_member(&facade, &ctx.user.user_id).unwrap_or_else(|error| {
+            tracing::error!(
+                "whether {} is a remote chat member could not be read: {error}",
+                ctx.user.user_id
+            );
+            true
+        });
+    ctx.approvals.mcp_policy = (ctx.surface == crate::prompt::Surface::Mcp
+        && exposure.mcp_approval == super::ApprovalMode::Policy
+        && !remote_member)
+        .then(|| format!("AgentToolExposure {}", exposure.tool_name));
     let request = approval_request(&facade, entry, exposure, &checked);
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),

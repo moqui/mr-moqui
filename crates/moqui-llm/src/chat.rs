@@ -1309,10 +1309,11 @@ fn post_answer(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Json)
 // ---- decisions from the room ----
 
 /// The approval `approval_id` when `user_id` may decide it from its chat room (answered question 12): the approval's
-/// run is a chat run, or a remote member's MCP call in its turn, which is decided as a chat run's (any other MCP run's
-/// card in a room is its requester's alone), the user may post in its room, and the user is no agent (no agent member
-/// of the room, nor the chat or run-as user of any agent, so never the remote member itself) and not external
-/// (`EXTERNAL_USER`). `None` otherwise, so the caller answers as for none.
+/// run is a chat run, or a remote member's MCP call in its turn (any other MCP run's card in a room is its requester's
+/// alone), the user may post in its room, and the user is no agent (no agent member of the room, nor the chat or
+/// run-as user of any agent, so never the remote member itself) and not external (`EXTERNAL_USER`). A remote member's
+/// write, an outside agent's, is decided by a moderator or owner of the room only, or in a direct room (which has
+/// none) by the person it is with. `None` otherwise, so the caller answers as for none.
 ///
 /// # Errors
 ///
@@ -1348,8 +1349,20 @@ pub(crate) fn room_approval(
         "get#RoomAccess",
         &json!({"chatRoomId": room.room_id, "userId": user_id}),
     )?;
-    let can_post = access.get("canPost").map(to_plain_string).as_deref() == Some("true");
-    Ok(can_post.then_some(view))
+    let flag = |key: &str| access.get(key).map(to_plain_string).as_deref() == Some("true");
+    if room.turn {
+        let direct = access
+            .get("room")
+            .and_then(|room| match room {
+                Value::Map(map) => map.get("roomTypeEnumId").map(to_plain_string),
+                _ => None,
+            })
+            .as_deref()
+            == Some("CrtDirect");
+        let decides = flag("canModerate") || (direct && flag("canPost"));
+        return Ok(decides.then_some(view));
+    }
+    Ok(flag("canPost").then_some(view))
 }
 
 /// `decide#ChatCard`: the current user's press of a button on an agent's card in a room (`content.assist`): approve or

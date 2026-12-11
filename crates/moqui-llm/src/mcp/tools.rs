@@ -88,6 +88,11 @@ pub struct Ctx<'a> {
     pub caps: ClientCaps,
     /// The remote member's turn a call is made in (`_meta` `org.moqui/turn`).
     pub turn: Option<crate::remote_member::Turn>,
+    /// The caller is a remote chat member's user (an outside agent's), or was: its reads keep to its turns' rooms.
+    pub remote_member: bool,
+    /// For a remote member, whether its agent allows writes ([`crate::remote_member::member_writes`]); `true` for any
+    /// other caller.
+    pub writes_allowed: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -139,6 +144,15 @@ impl<'a> Ctx<'a> {
         if crate::presenter::controls(factory) {
             caps = caps.with([caps::PRESENT]);
         }
+        // a remote member's user, and whether its agent allows writes; when it cannot be told, a member without them
+        let member =
+            quietly(|| crate::remote_member::member_writes(&facade, &caller.user_id)).unwrap_or_else(|error| {
+                tracing::error!(
+                    "whether MCP caller {} is a remote chat member could not be read: {error}",
+                    caller.user_id
+                );
+                Some(false)
+            });
         Ok(Self {
             factory,
             facade,
@@ -151,7 +165,14 @@ impl<'a> Ctx<'a> {
             policy,
             caps,
             turn: None,
+            remote_member: member.is_some(),
+            writes_allowed: member.unwrap_or(true),
         })
+    }
+
+    /// Whether the caller reads only: a read-only OAuth grant, or a remote member whose agent does not allow writes.
+    fn reads_only(&self) -> bool {
+        self.caller.read_only || !self.writes_allowed
     }
 
     fn result_cap(&self) -> usize {
@@ -390,7 +411,7 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             if description.is_empty() {
                 description = format!("Runs {} as the user.", entry.service_name().unwrap_or(&entry.name));
             }
-            if waits(entry) {
+            if waits(entry, ctx.remote_member) {
                 description.push_str(" It waits for the user's approval in Moqui before it changes anything.");
             } else if !entry.classification.is_read() {
                 description.push_str(" It runs at once, and Moqui audits it.");
@@ -457,10 +478,13 @@ pub fn list(
     }
     count_hit("tools/list")?;
     let ctx = Ctx::new(factory, caller)?;
-    // a read-only OAuth grant sees no tool that may change data
+    // a read-only OAuth grant sees no tool that may change data, nor does a remote member whose agent does not allow
+    // writes, but for its own chat_reply
     let tools: Vec<Json> = cached(&ctx)
         .iter()
-        .filter(|listed| !caller.read_only || read_only_may_list(listed))
+        .filter(|listed| {
+            !ctx.reads_only() || read_only_may_list(listed) || (!caller.read_only && matches!(listed.runs, Runs::Reply))
+        })
         .map(|listed| listed.to_json(meta.mcp_apps()))
         .collect();
     Ok(json!({"resultType": "complete", "tools": tools,
@@ -490,7 +514,12 @@ fn structured(ctx: &Ctx<'_>, name: &str, result: &tools::ToolResult, fitted: &st
     if name == SCREEN {
         let data = result.data.as_ref()?;
         let path = data.get("path").and_then(Json::as_str).unwrap_or_default();
-        let mut url = format!("{}{path}", ctx.caller.base_url.trim_end_matches('/'));
+        // a page of this server: a path from its root (never `//host` or a relative one), each segment encoded
+        let mut url = format!(
+            "{}/{}",
+            ctx.caller.base_url.trim_end_matches('/'),
+            super::resources::encode_path(path)
+        );
         if let Some(parameters) = data
             .get("parameters")
             .and_then(Json::as_object)
@@ -509,6 +538,7 @@ fn structured(ctx: &Ctx<'_>, name: &str, result: &tools::ToolResult, fitted: &st
             url.push('?');
             url.push_str(&query.join("&"));
         }
+        let url = (path.starts_with('/') && !path.starts_with("//")).then_some(url);
         return Some(json!({"ok": data.get("ok"), "title": data.get("title"), "path": path,
             "parameters": data.get("parameters"), "url": url, "text": fitted}));
     }
@@ -589,6 +619,12 @@ pub fn call(
         return Err(McpError::invalid_params(format!(
             "{name} may change data, and this connection was granted read-only access; connect again with \"Ask \
              before changes\" to use it"
+        )));
+    }
+    if !ctx.writes_allowed && !matches!(listed.runs, Runs::Reply) && !read_only_may_call(&ctx, &listed, &arguments) {
+        return Err(McpError::invalid_params(format!(
+            "{name} may change data, and this agent's writes are not turned on; an administrator turns them on in \
+             the agent's Remote member settings (Allow writes)"
         )));
     }
     // a present press runs the screen tool: never for a caller the policy, role group or host does not offer it
@@ -758,23 +794,25 @@ pub(super) fn entry_reads(entry: &Entry) -> bool {
 /// one, whose exposure's MCP approval mode is not policy (a `screen` press is known only once the screen holds it).
 fn writes(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json) -> bool {
     match &listed.runs {
-        Runs::Service(entry) => waits(entry),
+        Runs::Service(entry) => waits(entry, ctx.remote_member),
         Runs::Tool(tool) if tool.spec().name == RUN_TOOL => {
             let name = arguments.get("name").and_then(Json::as_str).unwrap_or_default();
             Catalog::for_mcp(&ctx.facade, &ctx.caps, &ctx.policy, &ctx.agent.role_groups())
                 .get(name)
-                .is_some_and(waits)
+                .is_some_and(|entry| waits(entry, ctx.remote_member))
         }
         Runs::Tool(_) | Runs::Reply => false,
     }
 }
 
-/// Whether a call of the catalog entry is a write that waits for its approval.
-fn waits(entry: &Entry) -> bool {
+/// Whether a call of the catalog entry is a write that waits for its approval: every write of a remote member's
+/// (`remote_member`), whose writes never run at once.
+fn waits(entry: &Entry, remote_member: bool) -> bool {
     !entry.classification.is_read()
-        && entry
-            .exposure()
-            .is_none_or(|exposure| exposure.mcp_approval != tools::ApprovalMode::Policy)
+        && (remote_member
+            || entry
+                .exposure()
+                .is_none_or(|exposure| exposure.mcp_approval != tools::ApprovalMode::Policy))
 }
 
 /// The error of a write for a client that does not take URL elicitations.

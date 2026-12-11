@@ -272,6 +272,7 @@ fn bed_with(attempts: u32) -> Bed {
             ("kindEnumId", "ArekWebhook"),
             ("url", &url),
             ("token", HOOK_TOKEN),
+            ("allowWrites", "Y"),
         ],
     );
     row(
@@ -838,8 +839,10 @@ fn a_write_in_the_turn_is_a_room_card_a_person_decides_then_the_retry_runs_it() 
         ),
         Err(DecideError::NotFound)
     );
-    // an outsider added to the room does not decide it, nor does someone not in it (a member who may not make the write
+    // an outsider added to the room does not decide it, nor does someone not in it, nor olaf, a member of the room who
+    // is no moderator: an outside agent's write is a moderator's to decide (a member who may not make the write
     // themselves, SEC-AI-01, is checked with authorization on in crates/moqui-host/tests/it/remote_member.rs)
+    assert_eq!(decide("olaf"), Err(DecideError::NotFound));
     login("erin");
     call(
         "org.moqui.chat.ChatServices.add#Member",
@@ -885,6 +888,63 @@ fn a_write_in_the_turn_is_a_room_card_a_person_decides_then_the_retry_runs_it() 
     let replayed = write(json!({}), json!({"requestState": state}));
     assert_eq!(replayed["result"]["content"], ran["result"]["content"], "{replayed}");
     assert_eq!(description().as_deref(), Some("Moved on"));
+}
+
+#[test]
+fn a_member_whose_agent_does_not_allow_writes_reads_and_replies_only() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.agent.AgentRemoteEndpoint")
+            .unwrap()
+            .eq("endpointId", text("CLAUDE"))
+            .update_all([("allowWrites".to_string(), text("N"))])
+            .unwrap();
+    }
+    let room = room_with(&["olaf"]);
+    send(&bed, "erin", &room, &mention("rename MCP_E1"));
+    let (_, body) = next_wake(&bed);
+    let token = body["statusUpdate"]["metadata"]["org.moqui/chatTurn"]["turn"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let key = login_key(MEMBER);
+    let names: Vec<String> = rpc(&bed, &key, "tools/list", json!({}), json!({}), json!({}))["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_string))
+        .collect();
+    assert!(names.contains(&"chat_reply".to_string()), "it replies: {names:?}");
+    assert!(names.contains(&"search".to_string()), "it reads: {names:?}");
+    assert!(
+        !names.contains(&"enum_update".to_string()),
+        "no write is listed: {names:?}"
+    );
+    let refused = rpc(
+        &bed,
+        &key,
+        "tools/call",
+        json!({"name": "enum_update", "arguments": {"enumId": "MCP_E1", "description": "No"}}),
+        json!({}),
+        json!({"org.moqui/turn": token}),
+    );
+    assert_eq!(
+        refused["error"]["code"].as_i64(),
+        Some(crate::mcp::code::INVALID_PARAMS),
+        "{refused}"
+    );
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Allow writes"),
+        "{refused}"
+    );
+    let replied = reply_call(&bed, &key, json!({"turn": token, "text": "I can only read here."}));
+    assert_eq!(replied["result"]["isError"], false, "{replied}");
 }
 
 /// The token of the wake a mention of the member in `room` gave it.
