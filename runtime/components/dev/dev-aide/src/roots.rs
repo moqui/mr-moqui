@@ -57,10 +57,13 @@ pub struct Root {
     pub path: PathBuf,
     pub kind: RootKind,
     pub components: Vec<RootComponent>,
-    /// No component in it is the site's.
+    /// No component in it is the site's, and it is not developed here.
     pub upstream: bool,
     /// Settings or the conf made it read only.
     pub read_only: bool,
+    /// Settings marks it as developed here: what this instance works on (an app or the framework in place), so its
+    /// components are changed in place, as a site component's are, without being the site.
+    pub developed: bool,
     /// The publish branch of Settings (question 15), as a name or pattern.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub publish_branch: Option<String>,
@@ -107,6 +110,25 @@ impl Root {
     #[must_use]
     pub fn is_site_path(&self, relative: &str) -> bool {
         self.component_of(relative).is_some_and(|component| component.site)
+    }
+
+    /// Whether a path relative to this root is this instance's own work: in a site component, or anywhere in a root
+    /// developed here. An edit of it is no fork.
+    #[must_use]
+    pub fn is_own_path(&self, relative: &str) -> bool {
+        self.developed || self.is_site_path(relative)
+    }
+
+    /// The side of a path relative to this root: `site`, `developed` or `upstream`.
+    #[must_use]
+    pub fn side_of(&self, relative: &str) -> &'static str {
+        if self.is_site_path(relative) {
+            "site"
+        } else if self.developed {
+            "developed"
+        } else {
+            "upstream"
+        }
     }
 }
 
@@ -177,6 +199,7 @@ pub fn roots(factory: &ExecutionContextFactory, settings: &Settings, facade: Opt
     }
     let mut labels: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut read_only: BTreeMap<PathBuf, bool> = BTreeMap::new();
+    let mut developed: BTreeMap<PathBuf, bool> = BTreeMap::new();
     let mut publish: BTreeMap<PathBuf, (Option<String>, bool)> = BTreeMap::new();
     let mut hosted: BTreeMap<PathBuf, serde_json::Value> = BTreeMap::new();
     // a worktree root's main tree and conversation (21.8)
@@ -223,6 +246,7 @@ pub fn roots(factory: &ExecutionContextFactory, settings: &Settings, facade: Opt
                     labels.insert(path.clone(), text("label"));
                 }
                 read_only.insert(path.clone(), text("readOnly") == "Y");
+                developed.insert(path.clone(), text("developed") == "Y");
                 let branch = Some(text("publishBranch")).filter(|branch| !branch.is_empty());
                 if !text("hostedServerId").is_empty() {
                     let repository: serde_json::Value =
@@ -288,12 +312,14 @@ pub fn roots(factory: &ExecutionContextFactory, settings: &Settings, facade: Opt
                 };
                 hosted
             });
+            let developed = developed.remove(&path).unwrap_or(false);
             Root {
                 label: labels.remove(&path).unwrap_or_else(|| base.clone()),
                 id,
-                upstream: !components.iter().any(|component| component.site),
+                upstream: !developed && !components.iter().any(|component| component.site),
                 components,
                 read_only: read_only.remove(&path).unwrap_or(false),
+                developed,
                 publish_branch,
                 publish_branch_required,
                 hosted,
@@ -317,6 +343,7 @@ pub fn roots(factory: &ExecutionContextFactory, settings: &Settings, facade: Opt
             root.worktree_user_id = user;
             root.components = main.components.clone();
             root.upstream = main.upstream;
+            root.developed = main.developed;
             root.read_only = root.read_only || main.read_only;
         }
     }

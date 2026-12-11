@@ -40,6 +40,7 @@ fn root(components: &Json) -> Root {
             .collect(),
         upstream: false,
         read_only: false,
+        developed: false,
         publish_branch: None,
         publish_branch_required: false,
         hosted: None,

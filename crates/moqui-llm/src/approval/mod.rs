@@ -711,6 +711,34 @@ pub fn executed_in_run(ctx: &TurnContext<'_>, target_name: &str) -> bool {
     .is_ok_and(|none| !none)
 }
 
+/// The arguments of the run's executed approvals of `target_name`, oldest first: what each grant was for, when the
+/// target alone does not say (the dev tools' `terminal` open, whose session is made when the user approves it). Empty
+/// with no run, and when the rows cannot be read.
+#[must_use]
+pub fn executed_args_in_run(ctx: &TurnContext<'_>, target_name: &str) -> Vec<Json> {
+    let Some(run) = ctx.run else {
+        return Vec::new();
+    };
+    let Some((_, facade)) = factory_and_facade() else {
+        return Vec::new();
+    };
+    quietly(|| -> Result<Vec<Json>, Error> {
+        Ok(facade
+            .find(APPROVAL)?
+            .eq("runId", Value::string(&run.run_id))
+            .eq("targetName", Value::string(target_name))
+            .eq("statusId", Value::string(ApprovalStatus::Executed.status_id()))
+            .order_by("approvalId", false)
+            .disable_authz()
+            .list()?
+            .values()
+            .iter()
+            .filter_map(|row| text_of(row, "argumentsJson").and_then(|text| serde_json::from_str(&text).ok()))
+            .collect())
+    })
+    .unwrap_or_default()
+}
+
 /// The newest approval of the call being made (its resume reads it).
 ///
 /// # Errors

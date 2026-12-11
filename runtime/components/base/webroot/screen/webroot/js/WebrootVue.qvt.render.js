@@ -1196,7 +1196,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-assist-card": { hash: "90f0809c", make: function (Vue) {
+        "m-assist-card": { hash: "ad276fd9", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent, renderList: _renderList, Fragment: _Fragment, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -1355,9 +1355,16 @@
                                   }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "error", "error-message"])
                                 ]))
                               : _createCommentVNode("", true),
-                            (_ctx.rejecting)
+                            (_ctx.actionError)
                               ? (_openBlock(), _createElementBlock("div", {
                                   key: 8,
+                                  class: "text-caption text-negative q-mt-xs",
+                                  "data-assist-action-error": ""
+                                }, _toDisplayString(_ctx.actionError), 1))
+                              : _createCommentVNode("", true),
+                            (_ctx.rejecting)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 9,
                                   class: "q-mt-xs"
                                 }, [
                                   _createVNode(_component_q_input, {
@@ -1412,7 +1419,7 @@
                                         dense: "",
                                         color: "primary",
                                         label: _ctx.approveLabel,
-                                        loading: _ctx.busy,
+                                        loading: _ctx.busy || _ctx.acting,
                                         "data-assist-action": "approve",
                                         onClick: _ctx.approve
                                       }, null, 8, ["label", "loading", "onClick"]),

@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
             // the roots that may take the docs: the site's first, then the others, read-only ones left out
             rootOptions = (rootsInfo.roots || []).filter((root) => !root.readOnly)
                 .sort((a, b) => (a.upstream === b.upstream ? String(a.label).localeCompare(String(b.label)) : a.upstream ? 1 : -1))
-                .map((root) => ({ id: root.id, label: root.label + (root.upstream ? ' (upstream)' : '') }))
+                .map((root) => ({ id: root.id, label: root.label + (root.developed ? ' (developed here)' : root.upstream ? ' (upstream)' : '') }))
             componentOptions = ec.factory.getComponentInfoList().map((component) => ({ name: component.name }))
                 .sort((a, b) => String(a.name).localeCompare(String(b.name)))
             defaultRoot = rootOptions.length ? rootOptions[0].id : ''

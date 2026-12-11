@@ -256,7 +256,8 @@ apps session cannot be driven.
   (scope visible, scrollback or last, as text or escape sequences); `send#TerminalInput` (text as typed, a line end
   is Enter, several lines one paste to a program that asked for bracketed paste; then named keys such as `Enter`,
   `Up`, `C-c`, `M-x`, in the program's cursor mode; at most 64 KiB); `wait#TerminalSession` (until a status, a pattern
-  on the screen, a prompt mark, quiet output or the end; 300 s at most, 4 at once for a user); `find#TerminalEvents`
+  on the screen, a prompt mark since the wait began or since the last input a program sent, so a quick command
+  that ended before its wait still counts, quiet output or the end; 300 s at most, 4 at once for a user); `find#TerminalEvents`
   (the last 256 events: title, directory, status, prompt, a command's end with its status, bell, notification,
   attach, detach, end). The checks are an attach's (above), and input from a program never renews your HTTP session.
   Over REST they are `/rest/s1/moqui/terminal` (`key-scope="terminal"`, so a key made for the terminal alone opens
@@ -271,6 +272,9 @@ apps session cannot be driven.
 - **An agent** drives them with the dev tools' `terminal` tool ([Assist](../ai/Assist.md#development-tools)): its first
   read of or keystroke into a session in a run is an approval that names the session, after which the run reads and
   types there until it ends; ending a session asks every time. What a screen shows reaches the model as untrusted data.
+  It may ask to open a shell (a host profile, in a Dev AIDE root): the card's Approve opens it from your page, as New
+  does here, so the checks below are yours, and the run then drives it with no second approval. The session is in
+  your list like any other.
 
 ## Who may open what, and from where
 

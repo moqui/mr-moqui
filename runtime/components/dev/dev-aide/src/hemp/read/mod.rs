@@ -533,13 +533,14 @@ fn get_components(
     let context = Context::of(ec, Tier::View)?;
     let mut all = sets(&context);
     let default_site = context.settings.default_site().map(str::to_string);
-    all.sort_by_key(|set| (Some(&set.component) != default_site.as_ref(), !set.site, !set.indexed));
+    all.sort_by_key(|set| (Some(&set.component) != default_site.as_ref(), !set.own, !set.indexed));
     let rows: Vec<Json> = all
         .iter()
         .map(|set| {
             let reason = read_only_reason(&context, set);
             json!({
                 "component": set.component, "rootId": set.root_id, "path": set.relative(""), "site": set.site,
+                "developed": set.own && !set.site,
                 "hasHemp": set.has_hemp, "indexed": set.indexed, "readOnly": reason.is_some(),
                 "readOnlyReason": reason.unwrap_or_default(),
                 "label": if set.indexed { set.component.clone() } else { format!("{} ({})", set.component, set.root_id) },
@@ -587,7 +588,7 @@ impl TreeWalk<'_, '_> {
             "parent": parent.map(|(story, _)| story.to_string()).unwrap_or_default(),
             "activityId": parent.map(|(_, row)| row.id.clone()).unwrap_or_default(),
             "activity": parent.map(|(_, row)| row.text.clone()).unwrap_or_default(),
-            "upstream": set.is_some_and(|set| !set.site),
+            "upstream": set.is_some_and(|set| !set.own),
             "missing": in_scope && outline.is_none(),
             "notLoaded": !in_scope,
             "repeated": repeated,

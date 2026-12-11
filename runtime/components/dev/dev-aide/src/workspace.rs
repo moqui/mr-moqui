@@ -188,7 +188,7 @@ impl Context {
         }
         // where the path leads: a symlink in a site component to an upstream one is the upstream one
         let real = self.resolve(root, relative)?.real;
-        if root.is_site_path(relative) && root.is_site_path(&real) {
+        if root.is_own_path(relative) && root.is_own_path(&real) {
             return Ok(());
         }
         let what = root
@@ -395,7 +395,7 @@ fn get_overview(
     let mut unpublished = 0_usize;
     for root in &context.roots {
         let mut row = serde_json::json!({
-            "rootId": root.id, "label": root.label, "kind": root.kind, "upstream": root.upstream,
+            "rootId": root.id, "label": root.label, "kind": root.kind, "upstream": root.upstream, "developed": root.developed,
             "path": root.path.display().to_string(),
             "components": root.components.iter().map(|component| component.name.as_str()).collect::<Vec<_>>().join(", "),
         });
@@ -666,8 +666,8 @@ fn hemp_problems(
             || context
                 .roots
                 .iter()
-                .flat_map(|root| root.components.iter())
-                .any(|component| component.name == name && component.site)
+                .flat_map(|root| root.components.iter().map(move |component| (root, component)))
+                .any(|(root, component)| component.name == name && (component.site || root.developed))
     };
     let scope = moqui_devkit::hemp::check::Scope { writable: &writable };
     moqui_devkit::hemp::check::save_problems(
@@ -800,7 +800,7 @@ fn after_write(
                 .map(moqui_devkit::hemp::check::broken_link_problem),
         );
     }
-    if !root.is_site_path(&resolved.relative) {
+    if !root.is_own_path(&resolved.relative) {
         // an edit of an upstream file while the lock is off is a fork; the check says so (D17)
         problems.push(moqui_devkit::Problem {
             path: resolved.path.display().to_string(),
@@ -1666,8 +1666,10 @@ fn store_root(
             row.set(field, Value::string(text(parameters, field).trim()));
         }
     }
-    for field in ["readOnly", "publishBranchRequired"] {
-        if parameters.contains_key(field) {
+    // a form showing the boxes sends none for one left unticked (flagsShown): off; another caller's flag not sent is kept
+    let shown = flag(parameters, "flagsShown");
+    for field in ["readOnly", "developed", "publishBranchRequired"] {
+        if shown || parameters.contains_key(field) {
             row.set(field, Value::string(if flag(parameters, field) { "Y" } else { "N" }));
         }
     }
@@ -1991,6 +1993,7 @@ mod tests {
             components: Vec::new(),
             upstream: true,
             read_only: false,
+            developed: false,
             publish_branch: None,
             publish_branch_required: false,
             hosted: None,
@@ -2050,6 +2053,7 @@ mod tests {
             components: Vec::new(),
             upstream: true,
             read_only: false,
+            developed: false,
             publish_branch: None,
             publish_branch_required: false,
             hosted: None,

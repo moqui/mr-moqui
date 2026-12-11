@@ -661,6 +661,40 @@ test("Turns allowed: the General choice is posted as kind turns, Default as empt
     }
 });
 
+test("an Approve that acts in the page first: the terminal open opens the shell here and approves with its sessionId; a refusal shows and decides nothing", async () => {
+    const approve = assist.components["m-assist-card"].methods.approve;
+    const before = { decide: assist.decide, terminal: moqui.terminal };
+    const decided = [];
+    const opened = [];
+    const args = { action: "open", profileName: "bash", directory: "/w/mr-moqui", title: "" };
+    const vm = () => ({ card: { approvalId: "AP1", targetName: "terminal-open", arguments: args }, editing: false, customArgs: null, acting: false, actionError: "" });
+    try {
+        assist.decide = (card, decision, extra) => { decided.push([card.approvalId, decision, extra && extra.arguments]); return Promise.resolve(); };
+        moqui.terminal = { open: (kind, options) => { opened.push([kind, options.profileName, options.directory]); return Promise.resolve("S9"); } };
+        const card = vm();
+        await approve.call(card);
+        assert.deepEqual(opened, [["host", "bash", "/w/mr-moqui"]]);
+        assert.deepEqual(decided, [["AP1", "approve", Object.assign({}, args, { sessionId: "S9" })]]);
+        assert.equal(card.acting, false);
+        // the terminal refuses it from here: the card says why, and nothing is decided
+        decided.length = 0;
+        moqui.terminal = { open: () => Promise.reject({ errors: "This terminal is not available here." }) };
+        const refused = vm();
+        await approve.call(refused);
+        assert.deepEqual(decided, []);
+        assert.equal(refused.actionError, "This terminal is not available here.");
+        // a page with no terminal
+        moqui.terminal = undefined;
+        const none = vm();
+        await approve.call(none);
+        assert.deepEqual(decided, []);
+        assert.equal(none.actionError, assist.labels.terminalUnavailable);
+    } finally {
+        assist.decide = before.decide;
+        moqui.terminal = before.terminal;
+    }
+});
+
 test("the shell's hooks: the palette's Ask row and record rows, the form answers, late registration, the components", () => {
     const sources = [{ group: "Records", label: "Records", prefix: null }];
     const input = { labels: { askAssist: "Ask Assist" }, ask: true, screens: [], actions: [], savedFinds: [],

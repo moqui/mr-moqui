@@ -19,6 +19,11 @@ A site extends the apps it uses; it does not edit them.
 An edit to an upstream component is a fork that every upgrade fights. Put the change in the site component as an
 extension; `check` reports an in-place edit of an upstream file while the lock is on, and `propose_edit` refuses it.
 
+A component whose `artifact` side is `developed` is the opposite case: its root is marked "Developed here" in Dev AIDE
+Settings, because the app (or the framework) is what this instance builds. Change it in place, as its own developers
+do, with its specs beside it; an extension of it in the site component would be the fork there. A change it needs in
+another, upstream component is still an extension, unless that root is developed here too.
+
 ## Entities
 Add a field with `extend-entity` in the site component's entity file (`entity/<Site>Entities.xml`):
 ```

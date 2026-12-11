@@ -457,7 +457,8 @@ fn file_of(context: &Context, location: &str) -> Option<RootFile> {
     let (root, relative) = roots::locate(&context.roots, &path)?;
     Some(RootFile {
         root_id: root.id.clone(),
-        site: root.is_site_path(&relative),
+        // edited in place: a site component's, or a root developed here
+        site: root.is_own_path(&relative),
         relative,
     })
 }
@@ -720,7 +721,7 @@ fn create_subscreen(
     let directory = parent
         .strip_suffix(".xml")
         .ok_or_else(|| LibError::new("the parent is a screen file"))?;
-    let upstream = !root.is_site_path(&parent);
+    let upstream = !root.is_own_path(&parent);
     // an upstream parent's new screen is the site's, mounted by its screen-extend of the parent
     let site_target = if upstream {
         let location =

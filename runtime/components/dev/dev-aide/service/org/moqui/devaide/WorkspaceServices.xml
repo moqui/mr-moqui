@@ -362,8 +362,13 @@ along with this software (see the LICENSE.md file). If not, see
             flag and publish branch. The full tier.</description>
         <in-parameters>
             <parameter name="location" required="true"/><parameter name="label"/>
-            <parameter name="readOnly" type="Boolean"/><parameter name="publishBranch"/>
+            <parameter name="readOnly" type="Boolean"/>
+            <parameter name="developed" type="Boolean"><description>The root holds what this instance develops (an app or
+                the framework): its components are changed in place, as a site component's, and are not upstream</description></parameter>
+            <parameter name="publishBranch"/>
             <parameter name="publishBranchRequired" type="Boolean"/>
+            <parameter name="flagsShown" type="Boolean"><description>The form shows every flag (readOnly, developed,
+                publishBranchRequired): one not sent was left unticked, and is off. Without it, a flag not sent is kept.</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="rootId"/></out-parameters>
     </service>

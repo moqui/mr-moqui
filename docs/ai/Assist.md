@@ -1461,7 +1461,12 @@ shells read, typed into, waited on and ended through the framework's driving ser
 a session in a run is an EXTERNAL approval naming the session, which then covers that session for the rest of the run
 (an executed approval of target `terminal:<sessionId>`, `approval::executed_in_run`); ending one is a DESTRUCTIVE
 approval each time, which the dev agent's policy row for `terminal` allows (it pins the tool, so the dev agent has it
-as a tool of its own; another agent needs a row with `allowDestructive` to end one); over MCP each write call is a run of its own, so each asks; a screen is untrusted data;
+as a tool of its own; another agent needs a row with `allowDestructive` to end one); `open` asks for a new host shell
+(a profile, a directory in a Dev AIDE root) with an EXTERNAL approval of target `terminal-open` whose Approve, in the
+drawer, opens the shell from the user's page (`moqui.assist.approvalActions`, the Terminal app's open, so its origin
+and sign-in checks are that request's) and approves with the new `sessionId`; the tool checks that session is the
+user's host shell of the profile asked and drives it for the rest of the run with no second approval
+(`approval::executed_args_in_run`), and an open approved where no page could open it does nothing; over MCP each write call is a run of its own, so each asks; a screen is untrusted data;
 [Terminal](../ui/Terminal.md#driving-a-session)). A conversation with a worktree of a root (the Workspace's
 Sessions tab) has its file and git tools rooted in the worktree in place of that root.
 

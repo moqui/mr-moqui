@@ -258,6 +258,9 @@ pub(crate) struct Session {
     pub(crate) origin: super::Origin,
     /// Its last events, numbered (plans/archive/Terminal-Fancy2.md §4.3).
     events: Mutex<Events>,
+    /// The number of its last event when a program last sent it input (`send_keys`), `u64::MAX` before any: a wait for
+    /// a prompt counts the prompt marks after it, so a command that ends before the wait begins is not missed.
+    sent_after: AtomicU64,
     /// The users the owner shared it with, and whether each may type (§4.4, D3).
     shares: Mutex<std::collections::BTreeMap<String, bool>>,
     /// Its recording now (§4.5).
@@ -571,6 +574,12 @@ impl Session {
         lock(&self.events).after(after)
     }
 
+    /// The number of its last event when a program last sent it input, `u64::MAX` before any.
+    #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
+    pub fn sent_after(&self) -> u64 {
+        self.sent_after.load(Ordering::SeqCst)
+    }
+
     fn event(&self, kind: &'static str, text: impl Into<String>, status: Option<i64>) {
         lock(&self.events).push(now_millis(), kind, text, status);
     }
@@ -643,6 +652,7 @@ pub(crate) fn spawn(registry: &Arc<Registry>, spec: Spec, program: Program) -> A
         typed: std::sync::atomic::AtomicBool::new(false),
         origin: spec.origin.clone(),
         events: Mutex::new(Events::default()),
+        sent_after: AtomicU64::new(u64::MAX),
         shares: Mutex::new(std::collections::BTreeMap::new()),
         recording: Mutex::new(None),
         thread: std::sync::OnceLock::new(),
@@ -1237,6 +1247,11 @@ impl Pump {
                         .try_send(bytes)
                         .map_err(|_| "the session's program is not reading its input".to_string())
                 });
+                if sent.is_ok() {
+                    // the pump has taken every event of the output before this input
+                    let last = self.session.last_event();
+                    self.session.sent_after.store(last, Ordering::SeqCst);
+                }
                 let _ = reply.send(sent.map(|()| self.count));
             }
             Command::End { .. } | Command::Release => {}

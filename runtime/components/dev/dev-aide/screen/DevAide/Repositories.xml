@@ -93,7 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
         <form-list name="RepositoryList" list="repositories" skip-form="true">
             <!-- the row's own path (an absolute directory) is not Workspace's path (a file in the root): the empty value leaves it out -->
             <field name="label"><default-field title="Root">
-                <link url="workspace" text="${label}${upstream ? '' : ' (site)'}" parameter-map="{rootId: rootId, path: ''}" link-type="anchor"/></default-field></field>
+                <link url="workspace" text="${label}${developed ? ' (developed here)' : upstream ? '' : ' (site)'}" parameter-map="{rootId: rootId, path: ''}" link-type="anchor"/></default-field></field>
             <field name="kind"><default-field title="Kind"><display text="${kind == 'git' ? 'git' : kind == 'hosted' ? 'hosted' : 'plain'}"/></default-field></field>
             <field name="components"><default-field title="Components"><display/></default-field></field>
             <field name="branch"><default-field title="Branch"><display text="${branch || ''}${tracking ? ' → ' + tracking : ''}"/></default-field></field>

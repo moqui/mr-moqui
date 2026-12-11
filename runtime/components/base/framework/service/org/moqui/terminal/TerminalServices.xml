@@ -205,7 +205,8 @@ along with this software (see the LICENSE.md file). If not, see
             authenticate="anonymous-all" allow-remote="true" transaction="ignore">
         <description>Wait until the session's status is one of status (comma separated: idle, working, done, blocked,
             error, ended), its screen's last rows match pattern (a regular expression; ^ and $ match at each line's ends), its shell marks a prompt
-            (OSC 133 A, after the wait began), its output is quiet for quietMs, or it ended; at most timeoutSeconds
+            (OSC 133 A, after the wait began or after the last input a program sent, so a command that ended
+            before the wait counts), its output is quiet for quietMs, or it ended; at most timeoutSeconds
             (300). An ended session ends any wait. A user has at most 4 waits at once. Answers matched (status, pattern,
             prompt, quiet, ended; empty with timedOut true when the time ran out) and the screen's last ten lines.</description>
         <in-parameters>

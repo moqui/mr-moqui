@@ -14,7 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Dev AIDE Settings (plans/archive/design-dev-aide.md 16): the site components (whose files the extend tier writes; the rest is
     upstream), "Allow editing upstream components" for a full-tier user (D17), the roots with their labels, read only
-    flags and publish branches (question 15), the editor's settings and keys (5.1, DEV_AIDE_EDITOR), roots of other
+    flags, which are developed here (the app or framework this instance works on, changed in place) and publish
+    branches (question 15), the editor's settings and keys (5.1, DEV_AIDE_EDITOR), roots of other
     directories, git init of a plain root, network git on a shared dev server (an admin's), the task apps added here
     (14: a title and a project's and a task's path on this server; removed by who added one or the full tier), and the group servers
     (21.2): Connect signs in at the server as an installed app
@@ -265,9 +266,12 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box id="DevAideRootsBox"><box-header title="Roots"/><box-body-nopad>
             <form-list name="RootSettings" list="roots" transition="storeRoot">
                 <field name="location"><default-field><hidden default-value="${path}"/></default-field></field>
-                <field name="id"><default-field title="Root"><display text="${label} (${kind == 'git' ? 'git' : 'Not a git repository'}${upstream ? ', upstream' : ''})"/></default-field></field>
+                <!-- the row's boxes are all here: a box left unticked is not sent, and is off -->
+                <field name="flagsShown"><default-field><hidden default-value="Y"/></default-field></field>
+                <field name="id"><default-field title="Root"><display text="${label} (${kind == 'git' ? 'git' : 'Not a git repository'}${developed ? ', developed here' : upstream ? ', upstream' : ''})"/></default-field></field>
                 <field name="label"><default-field title="Label"><text-line size="16"/></default-field></field>
                 <field name="readOnly"><default-field title="Read only"><check><option key="true" text=" "/></check></default-field></field>
+                <field name="developed"><default-field title="Developed here" tooltip="The app or framework this instance works on: its components are changed in place, not extended from the site component"><check><option key="true" text=" "/></check></default-field></field>
                 <field name="publishBranch"><default-field title="Publish branch"><text-line size="18"/></default-field></field>
                 <field name="publishBranchRequired"><default-field title="Required"><check><option key="true" text=" "/></check></default-field></field>
                 <field name="submitButton"><default-field title=""><submit text="Save"/></default-field></field>

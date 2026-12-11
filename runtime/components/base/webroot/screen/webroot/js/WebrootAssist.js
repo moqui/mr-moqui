@@ -71,7 +71,7 @@
             send: "Send", stop: "Stop", close: "Close", undock: "Undock", placeholder: "Ask {name} — / for commands, @ for records", approve: "Approve",
             editInScreen: "Edit in screen", acceptAll: "Accept all", reviewInEditor: "Review", reject: "Reject", rejectWith: "Reject with feedback", feedback: "What should {name} do instead?",
             preview: "Preview effects", previewNote: "a slower simulation", risk: "Risk", riskFrom: "says skill", previewHidden: "(hidden)", arguments: "Arguments",
-            editArguments: "Edit arguments", approveEdited: "Approve as edited", queued: "Queued", sending: "Sending", notSent: "Not sent",
+            editArguments: "Edit arguments", approveEdited: "Approve as edited", terminalUnavailable: "The terminal is not available on this page", queued: "Queued", sending: "Sending", notSent: "Not sent",
             retry: "Retry", followHere: "Follow here", followingElsewhere: "Following in another tab", followOn: "Follow on this page",
             skip: "Skip", handoff: "{name} filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
             letAssistSave: "Let {name} save it", returnEdited: "{name} saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "{name} saves its values",
@@ -1555,6 +1555,17 @@
     // An approval kind's own card body (plans/archive/design-dev-aide.md 13.3): a component name by targetKind, given the card; it
     // may emit "arguments" with the edited arguments that Approve then sends (the dev-aide registers "file").
     assist.approvalRenderers = {};
+    // What an approval's Approve does in the page before it decides, by the approval's targetName: given the card and
+    // its arguments (as edited), a promise of the arguments to approve with. The dev tools' terminal "open" opens the
+    // shell from this page (the terminal's checks are this request's) and approves with its sessionId.
+    assist.approvalActions = {
+        "terminal-open": (card, args) => {
+            const terminal = moqui.terminal;
+            if (!terminal || !terminal.open) return Promise.reject(new Error(assist.labels.terminalUnavailable));
+            return terminal.open("host", { profileName: args.profileName, directory: args.directory, title: args.title })
+                .then((sessionId) => Object.assign({}, args, { sessionId }));
+        },
+    };
     // Actions on the code blocks of an answer (plans/archive/design-dev-aide.md 13.4): { key, label, icon, run(code, language) },
     // registered by a page such as the dev-aide's Workspace (Insert at cursor, Replace selection, Propose as change).
     assist.codeActions = {
@@ -4030,7 +4041,8 @@
     components["m-assist-card"] = {
         name: "mAssistCard",
         props: { kind: String, card: Object },
-        data() { return { rejecting: false, feedback: "", editing: false, argsText: "", argsError: "", picked: [], values: {}, free: "", customArgs: null, confirmReturn: false }; },
+        data() { return { rejecting: false, feedback: "", editing: false, argsText: "", argsError: "", picked: [], values: {}, free: "", customArgs: null, confirmReturn: false,
+            acting: false, actionError: "" }; },
         computed: {
             labels() { return labelsOf(this); },
             busy() { const b = st().busy; return !!(b["approval:" + this.card.approvalId] || b["question:" + this.card.questionId]); },
@@ -4056,11 +4068,23 @@
         },
         methods: {
             approve() {
+                let args = null;
                 if (this.editing) {
-                    let args = null;
                     try { args = JSON.parse(this.argsText); } catch (err) { this.argsError = String(err.message || err); return; }
-                    assist.decide(this.card, "approve", { arguments: args });
-                } else if (this.customArgs) assist.decide(this.card, "approve", { arguments: this.customArgs });
+                } else if (this.customArgs) args = this.customArgs;
+                // an approval whose Approve acts in the page first (a terminal open): it answers the arguments to approve with
+                const action = assist.approvalActions[this.card.targetName];
+                if (action) {
+                    let given = args || this.card.arguments || (this.card.tool && this.card.tool.arguments) || {};
+                    if (typeof given === "string") { try { given = JSON.parse(given); } catch (err) { given = {}; } }
+                    this.actionError = "";
+                    this.acting = true;
+                    return Promise.resolve().then(() => action(this.card, given))
+                        .then((out) => assist.decide(this.card, "approve", { arguments: out }))
+                        .catch((err) => { this.actionError = String((err && (err.message || err.errors)) || err); })
+                        .finally(() => { this.acting = false; });
+                }
+                if (args) assist.decide(this.card, "approve", { arguments: args });
                 else assist.decide(this.card, "approve");
             },
             edit() { assist.decide(this.card, "edit"); },
@@ -4117,12 +4141,13 @@
                             '<div v-for="(row, index) in previewRows" :key="index">{{row.action}} {{row.entity}} {{row.key}}: <span v-for="field in row.fields || []" :key="field.field">{{field.field}} {{field.before}} → {{field.after}}; </span></div></div>' +
                         '<div v-if="card.preview && card.preview.ok === false" class="text-caption text-negative q-mt-xs">{{card.preview.error || card.preview.message}}</div>' +
                         '<div v-if="editing" class="q-mt-xs"><q-input v-model="argsText" type="textarea" autogrow dense outlined :label="labels.arguments" :error="!!argsError" :error-message="argsError" data-assist-args></q-input></div>' +
+                        '<div v-if="actionError" class="text-caption text-negative q-mt-xs" data-assist-action-error>{{actionError}}</div>' +
                         '<div v-if="rejecting" class="q-mt-xs"><q-input v-model="feedback" type="textarea" autogrow dense outlined autofocus :label="labels.feedback" data-assist-feedback></q-input>' +
                             '<div v-if="(card.alternatives || []).length" class="q-mt-xs"><q-chip v-for="alt in card.alternatives" :key="alt" dense clickable size="sm" @click="useAlternative(alt)">{{alt}}</q-chip></div></div>' +
                     '</q-card-section>' +
                     '<q-card-actions v-if="pending" align="left" class="q-pt-none q-px-sm q-pb-sm q-gutter-xs">' +
                         '<template v-if="!rejecting">' +
-                            '<q-btn unelevated no-caps dense color="primary" :label="approveLabel" :loading="busy" data-assist-action="approve" @click="approve"></q-btn>' +
+                            '<q-btn unelevated no-caps dense color="primary" :label="approveLabel" :loading="busy || acting" data-assist-action="approve" @click="approve"></q-btn>' +
                             '<q-btn v-if="card.canEdit" unelevated no-caps dense class="m-btn-tonal" :label="editLabel" :disable="busy" data-assist-action="edit" @click="edit"></q-btn>' +
                             '<q-btn v-if="editableArgs && !editing" flat no-caps dense :label="labels.editArguments" data-assist-action="edit-arguments" @click="startEdit"></q-btn>' +
                             '<q-btn flat no-caps dense color="negative" :label="labels.reject" :disable="busy" data-assist-action="reject" @click="startReject"></q-btn>' +

@@ -56,7 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="kind"><default-field title="Kind"><display/></default-field></field>
                 <field name="shortName"><default-field title="Name">
                     <link url="../Browse" text="${shortName}" parameter-map="{artifactId: id}" link-type="anchor"/></default-field></field>
-                <field name="component"><default-field title="Component"><display text="${component}${upstream ? '' : ' · site'}"/></default-field></field>
+                <field name="component"><default-field title="Component"><display text="${component}${developed ? ' · developed here' : upstream ? '' : ' · site'}"/></default-field></field>
                 <field name="summary"><default-field title="Summary"><display/></default-field></field>
             </form-list>
         </widgets></section>
