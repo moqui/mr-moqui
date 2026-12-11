@@ -99,7 +99,21 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
    - The CPU experts (10 ms of a token's 21) are now half of the decode.
    - The CPU check's first-step top-5 difference has crept from 0.18 to 0.29 over steps 1 and 2 (its bound is 0.3)
      as summation orders change.
-3. **CUDA graphs** for the GPU stretches between the layers with CPU experts.
+3. **CUDA graphs, measured 2026-12-11 and deferred.** After steps 1 and 2 a decoded token (19 layers' experts on the
+   CPU, 17 ms) is about 2,400 kernels:
+   - the GPU's kernels take 6.9 ms, of which the dense Q8_0 projections are 3.0 ms (412 matvecs reading about
+     1.85 GB, about 68% of the card's bandwidth);
+   - the CPU experts take 8.7 ms, with the GPU idle meanwhile;
+   - launch gaps are about 1.6 ms, the most graphs could recover. Getting it needs fixed-shape attention (a fixed
+     cache with a mask), the positions and rotary angles on the device, and stable addresses for inputs and outputs.
+
+   For this split the floors are about 3 ms for the GPU and 4.8 ms for the CPU experts (285 MB at about 60 GB/s), so
+   the ceiling is about 125 tok/s, against llama.cpp's 92 and our 58. The levers, larger than graphs:
+   - an AVX-512 VNNI kernel for the CPU experts (bigger work chunks for rayon made no difference: the pass is bound by
+     memory);
+   - fewer, larger GPU kernels for what remains (the convolution before the delta rule, attention's rotary and gate,
+     the routing);
+   - the second GPU for the experts the CPU holds now.
 4. **Faster CPU experts.**
    - *Prompts, done 2026-12-11.* A call of 32 tokens or more runs every layer's experts through candle-nn's grouped
      `moe_gemm_gguf`: each expert's rows read once for all the tokens that chose it, on f16 tensor cores. Layers whose
