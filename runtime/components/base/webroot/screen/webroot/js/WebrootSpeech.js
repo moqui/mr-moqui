@@ -35,17 +35,19 @@
     // the loudest sample of a recording with no word in it: -40 dBFS, which room noise stays under and speech is far over
     const QUIET_PEAK = 0.01;
 
-    // what the server offers (configure): its gateway's speech, and whether the browser's API may stand in
-    const settings = { server: false, browserDictation: false };
+    // what the server offers (configure): its gateway's speech, and whether the browser's API may stand in; and Assist's
+    // own reading aloud (offer: the drawer's POST speak, by the session, where the page has no device model or gateway)
+    const settings = { server: false, browserDictation: false, assistSpeak: false };
     // a kind the server refused this session (not bound, no alias, no permission): not asked again until configure
     const refused = {};
 
-    // The order of choice, given what is there: {device, server, browser, browserAllowed} (each a boolean); "device",
-    // "server", "browser" or null.
+    // The order of choice, given what is there: {device, server, assist, browser, browserAllowed} (each a boolean);
+    // "device", "server", "assist", "browser" or null.
     const choose = (have) => {
         if (!have) return null;
         if (have.device) return "device";
         if (have.server) return "server";
+        if (have.assist) return "assist";
         if (have.browserAllowed && have.browser) return "browser";
         return null;
     };
@@ -71,7 +73,8 @@
         : !!(root.speechSynthesis && root.SpeechSynthesisUtterance));
     // how a kind would be done now: "device", "server", "browser" or null
     const how = (kind) => deviceHas(kind).then((device) => choose({
-        device, server: settings.server && !refused[kind], browser: browserHas(kind), browserAllowed: settings.browserDictation
+        device, server: settings.server && !refused[kind], assist: kind === "speak" && settings.assistSpeak && !refused.assistSpeak,
+        browser: browserHas(kind), browserAllowed: settings.browserDictation
     }));
 
     // ---- audio ----
@@ -197,6 +200,61 @@
         return new root.Blob([wav16(samples.length > fits ? samples.subarray(0, fits) : samples, 16000)], { type: "audio/wav" });
     }, () => blob);
 
+    // ---- Assist's reading aloud: the drawer's POST speak, as the signed-in user (its session and token) ----
+    // its audio, streamed: raw 16-bit mono PCM at this rate, played as it comes
+    const STREAM_RATE = 24000;
+    // the longest piece one streamed reading asks for (the server takes 2,000 characters): the first words play as soon as
+    // the model makes them, so a piece is only how far ahead the model reads
+    const STREAM_PIECE_CHARS = 1500;
+    // the response of the speak call for text: streamed (stream: raw PCM as it is made) or a whole WAV
+    const assistSpeech = (text, voice, language, stream, signal) => {
+        const form = new root.FormData();
+        form.append("text", text);
+        if (voice) form.append("voice", voice);
+        if (language) form.append("language", language);
+        if (stream) form.append("stream", "true");
+        const headers = moqui.sessionToken ? { "X-CSRF-Token": moqui.sessionToken } : {};
+        return root.fetch("/assist/speak", { method: "POST", body: form, headers, credentials: "same-origin", signal }).then((response) => {
+            if (response.ok) return response;
+            // not bound or not this user's: the next reading goes past it
+            if ([401, 403, 404, 501].indexOf(response.status) >= 0) refused.assistSpeak = true;
+            return response.json().then((json) => json && json.errors, () => null).then((said) => {
+                throw Object.assign(new Error(said || ("Assist's reading answered " + response.status)), { status: response.status });
+            });
+        });
+    };
+    const assistSpeak = (text, voice, language) => assistSpeech(text, voice, language, false).then((response) => response.arrayBuffer());
+    // A response's bytes as they come, as samples in -1..1 to onSamples: 16-bit little-endian, a byte split between two
+    // chunks carried to the next. Resolves when the response ends, or its reader (given to onReader) is cancelled.
+    const readPcm = (response, onSamples, onReader) => {
+        const reader = response.body.getReader();
+        if (onReader) onReader(reader);
+        let carry = null;
+        const pump = () => reader.read().then(({ done, value }) => {
+            if (done) return;
+            let bytes = value;
+            if (carry) {
+                const joined = new Uint8Array(carry.length + bytes.length);
+                joined.set(carry);
+                joined.set(bytes, carry.length);
+                bytes = joined;
+                carry = null;
+            }
+            if (bytes.length % 2) {
+                carry = bytes.slice(bytes.length - 1);
+                bytes = bytes.subarray(0, bytes.length - 1);
+            }
+            if (bytes.length) {
+                const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                const samples = new Float32Array(bytes.length / 2);
+                for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
+                if (onSamples(samples) === false) { reader.cancel().catch(() => {}); return; }
+            }
+            return pump();
+        });
+        return pump();
+    };
+
     // ---- dictation ----
     // A recording's text: {text, via}. The browser's API takes no recording (listen is its way); with neither a model
     // nor the server it rejects.
@@ -255,7 +313,8 @@
         // the audio of piece i as a WAV's bytes
         const make = (via, piece) => (via === "device"
             ? Promise.resolve(host().speak(piece, opts.voice || null)).then((answer) => bytesOf(answer && answer.audio).buffer)
-            : serverSpeak(piece, opts.voice || null));
+            : via === "assist" ? assistSpeak(piece, opts.voice || null, opts.language || null)
+                : serverSpeak(piece, opts.voice || null));
         const play = (buffer) => new Promise((resolve, reject) => {
             if (stopped) { resolve(); return; }
             if (!context) context = new (root.AudioContext || root.webkitAudioContext)();
@@ -275,10 +334,63 @@
             utterance.onerror = () => resolve();
             root.speechSynthesis.speak(utterance);
         });
+        // Assist's reading, streamed: each piece's samples scheduled one after the other as they come, the next piece asked
+        // for once the last one's audio has all come; stop cancels what is asked and what is scheduled
+        const streamed = () => {
+            context = new (root.AudioContext || root.webkitAudioContext)();
+            const live = new Set();
+            const asking = new Set();
+            const reading = new Set();
+            let at = 0;
+            let woken = null;
+            const stopStream = handle.stop;
+            handle.stop = () => {
+                stopStream();
+                asking.forEach((controller) => controller.abort());
+                reading.forEach((reader) => reader.cancel().catch(() => {}));
+                live.forEach((playing) => { try { playing.stop(); } catch (err) { /* ended */ } });
+                if (woken) woken();
+            };
+            const schedule = (samples) => {
+                if (stopped) return false;
+                const buffer = context.createBuffer(1, samples.length, STREAM_RATE);
+                buffer.copyToChannel(samples, 0);
+                const playing = context.createBufferSource();
+                playing.buffer = buffer;
+                playing.connect(context.destination);
+                // a little lead so the first samples are not cut, then each right after the last
+                at = Math.max(at, context.currentTime + 0.05);
+                playing.start(at);
+                at += buffer.duration;
+                live.add(playing);
+                playing.onended = () => live.delete(playing);
+                return true;
+            };
+            const one = (piece) => {
+                const controller = new root.AbortController();
+                asking.add(controller);
+                return assistSpeech(piece, opts.voice || null, opts.language || null, true, controller.signal)
+                    .then((response) => {
+                        let mine = null;
+                        return readPcm(response, schedule, (reader) => { mine = reader; reading.add(reader); })
+                            .finally(() => reading.delete(mine));
+                    })
+                    .finally(() => asking.delete(controller));
+            };
+            const step = (i) => (stopped || i >= streamList.length ? Promise.resolve() : one(streamList[i]).then(() => step(i + 1)));
+            const streamList = pieces(text, STREAM_PIECE_CHARS);
+            // until the last of the audio has played, or the reading is stopped
+            return step(0).then(() => new Promise((resolve) => {
+                woken = resolve;
+                const left = stopped ? 0 : at - context.currentTime;
+                root.setTimeout(resolve, Math.max(0, left * 1000));
+            }), (err) => { if (!stopped) throw err; });
+        };
         handle.done = how("speak").then((via) => {
             handle.via = via;
             if (!via) throw new Error("No reading aloud is set up here");
             if (via === "browser") return browser();
+            if (via === "assist" && root.ReadableStream) return streamed();
             // each piece made while the one before plays; one made ahead and never played (a piece before it failed, or
             // the reading stopped) is not an unhandled rejection
             const ahead = (promise) => { promise.catch(() => {}); return promise; };
@@ -306,9 +418,14 @@
         settings.browserDictation = given.browserDictation === true;
         Object.keys(refused).forEach((kind) => delete refused[kind]);
     };
+    // What Assist offers this user (its bootstrap's features): reading aloud through the drawer's speak call.
+    const offer = (features) => {
+        settings.assistSpeak = !!(features && features.speak === true);
+        delete refused.assistSpeak;
+    };
 
     moqui.speech = Object.freeze({
-        choose, how, configure, transcribe, listen, speak, stop, pieces, wav16, pcm16, base64Of, toPcm16k, silence, prepare,
+        choose, how, configure, offer, transcribe, listen, speak, stop, pieces, wav16, pcm16, base64Of, toPcm16k, silence, prepare,
         // the longest recording transcribe takes: a page's dictation stops there
         maxDictationMs: MAX_DICTATION_MS,
         // the device's models and their changes (the shell's Speech dialog): a download is the person's choice

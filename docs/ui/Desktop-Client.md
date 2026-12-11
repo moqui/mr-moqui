@@ -328,7 +328,10 @@ the app's executable and the sidecar ([Built-In-Models, The helper process](../a
 - **Where it is used:** Chat's composer has Dictate (its text goes into the composer, never sent by itself) and a
   message's menu Read aloud, where the page has `moqui.speech`; the Assist drawer's dictation takes this device's model
   first where the page has one (asked again as the drawer opens and at each Dictate, so a model downloaded meanwhile
-  serves it), and each of Assist's answers has Read aloud (its Markdown read as sentences, without code).
+  serves it), and each of Assist's answers has Read aloud (its Markdown read as sentences, without code). In a
+  browser, with none of these, Assist's answers are read through the drawer's `speak` call, streamed
+  ([Assist](../ai/Assist.md), `POST speak`): `moqui.speech`'s `assist` way, after the gateway and before the browser's
+  own.
 
 ## The server's sync contracts
 

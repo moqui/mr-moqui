@@ -135,6 +135,111 @@ test("a recording for a server's speech to text is a 16 kHz WAV, cut to fit, and
     assert.equal(await speech.prepare(odd, 0), odd, "what the browser cannot decode is sent as it is");
 });
 
+test("Assist's reading aloud, where the page has no device model or gateway: the drawer's speak call, with the session's token", async () => {
+    delete window.moquiDesktop;
+    speech.configure({ gateway: false, browserDictation: false });
+    await speech.models();
+    assert.equal(await speech.how("speak"), null, "nothing offered");
+    speech.offer({ speak: true });
+    assert.equal(await speech.how("speak"), "assist");
+    assert.equal(await speech.how("transcribe"), null, "Assist sends its own dictation; only reading goes this way");
+    speech.configure({ gateway: true });
+    speech.offer({ speak: true });
+    assert.equal(await speech.how("speak"), "server", "the gateway comes first");
+    speech.configure({ gateway: false });
+    speech.offer({ speak: true });
+
+    // the page's audio stands in: buffers at the rate asked for, each start time kept
+    const RealContext = window.AudioContext;
+    const scheduled = [];
+    window.AudioContext = function () {
+        const context = {
+            currentTime: 0,
+            createBuffer: (channels, length, rate) => ({ length, rate, duration: length / rate, samples: null,
+                copyToChannel(samples) { this.samples = Array.from(samples); } }),
+            createBufferSource: () => {
+                const source = { connect() {}, stop() { source.stopped = true; },
+                    start(at) {
+                        scheduled.push({ at, buffer: source.buffer, source });
+                        // played at once, but while a reading is held (still playing when it is stopped)
+                        if (!hold) setTimeout(() => source.onended && source.onended(), 0);
+                    } };
+                return source;
+            },
+            destination: {},
+            close: () => Promise.resolve()
+        };
+        return context;
+    };
+    // the server's audio: 16-bit samples 1000, -1000, ... in chunks that split a sample between them
+    const pcm = (count) => {
+        const bytes = new Uint8Array(count * 2);
+        const view = new DataView(bytes.buffer);
+        for (let i = 0; i < count; i++) view.setInt16(i * 2, i % 2 ? -1000 : 1000, true);
+        return bytes;
+    };
+    const streamOf = (bytes, sizes, hold) => new ReadableStream({
+        start(controller) {
+            let at = 0;
+            for (const size of sizes) { controller.enqueue(bytes.slice(at, at + size)); at += size; }
+            if (at < bytes.length) controller.enqueue(bytes.slice(at));
+            if (!hold) controller.close();
+        }
+    });
+    const savedFetch = window.fetch;
+    const posted = [];
+    let status = 200;
+    let hold = false;
+    window.fetch = (path, init) => {
+        posted.push({ path: String(path), init });
+        if (status !== 200) return Promise.resolve(new Response(JSON.stringify({ errors: "no speak model" }), { status }));
+        return Promise.resolve(new Response(streamOf(pcm(2400), [3, 1001, 2], hold), { status: 200, headers: { "Content-Type": "audio/pcm;rate=24000" } }));
+    };
+    const savedToken = moqui.sessionToken;
+    moqui.sessionToken = "token-1";
+    try {
+        const reading = speech.speak("One sentence. And another.", { language: "en", voice: "ryan" });
+        await reading.done;
+        assert.equal(reading.via, "assist");
+        assert.equal(posted[0].path, "/assist/speak");
+        assert.equal(posted[0].init.method, "POST");
+        assert.equal(posted[0].init.headers["X-CSRF-Token"], "token-1");
+        const form = posted[0].init.body;
+        assert.deepEqual([form.get("text"), form.get("voice"), form.get("language"), form.get("stream")],
+            ["One sentence. And another.", "ryan", "en", "true"], "one piece, streamed");
+        // every sample played, in order, each chunk at 24 kHz right after the last
+        const samples = scheduled.flatMap((one) => one.buffer.samples);
+        assert.equal(samples.length, 2400);
+        assert.ok(samples.every((sample, i) => Math.abs(sample - (i % 2 ? -1000 : 1000) / 32768) < 1e-9), "the samples as sent");
+        assert.ok(scheduled.every((one) => one.buffer.rate === 24000));
+        for (let i = 1; i < scheduled.length; i++) {
+            assert.ok(Math.abs(scheduled[i].at - (scheduled[i - 1].at + scheduled[i - 1].buffer.duration)) < 1e-9, "back to back");
+        }
+        // stopped while the audio still comes: the request is cancelled and what was scheduled stops
+        scheduled.length = 0;
+        hold = true;
+        const held = speech.speak("A reading that is stopped.");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        held.stop();
+        await held.done;
+        const last = posted[posted.length - 1].init.signal;
+        assert.ok(last && last.aborted, "the request is cancelled");
+        assert.ok(scheduled.length > 0 && scheduled.every((one) => one.source.stopped), "what was scheduled is stopped");
+        hold = false;
+        // not bound (501): the reading fails with the server's words, and the next one is not offered this way
+        status = 501;
+        await assert.rejects(() => speech.speak("Again.").done, /no speak model/);
+        assert.equal(await speech.how("speak"), null);
+        speech.offer({ speak: true });
+        assert.equal(await speech.how("speak"), "assist", "a new bootstrap offers it again");
+    } finally {
+        window.fetch = savedFetch;
+        window.AudioContext = RealContext;
+        moqui.sessionToken = savedToken;
+        speech.offer({});
+    }
+});
+
 test("a long text is read a piece at a time, each made on the device while the one before plays", async () => {
     assert.deepEqual(speech.pieces("One. Two!  Three?", 8), ["One.", "Two!", "Three?"]);
     assert.deepEqual(speech.pieces("One. Two. Three.", 100), ["One. Two. Three."]);

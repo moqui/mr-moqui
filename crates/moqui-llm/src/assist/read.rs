@@ -164,6 +164,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
         .map(|(agent, _)| agent.agent_id.clone());
     let conf = llm.conf();
     let transcribe = registry.bindings.contains_key("transcribe") && registry.resolve_feature("transcribe").is_ok();
+    let speak = registry.bindings.contains_key(crate::speak::FEATURE)
+        && registry.resolve_feature(crate::speak::FEATURE).is_ok();
     let username = moqui_core::user::current_username().ok().flatten();
     let locale = moqui_core::user::locale().ok().flatten();
     Ok(json!({
@@ -188,6 +190,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             // dictation through the model bound to transcribe; else the browser's speech API only when the admin allows it
             "transcribe": transcribe,
             "browserDictation": !transcribe && conf.assist.browser_dictation,
+            // reading answers aloud through the model bound to speak (POST speak)
+            "speak": speak,
             "textActions": registry.resolve(&crate::registry::Want {
                 feature: Some("text-action"),
                 tier: Some(crate::conf::Tier::Fast),

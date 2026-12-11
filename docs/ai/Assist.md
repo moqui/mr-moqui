@@ -240,7 +240,7 @@ What the drawer needs before anything else.
   "defaultAgentId": "assist",
   "tiers": ["fast", "balanced", "thorough"],
   "features": {"enabled": true, "screenFollow": true, "preview": true, "canvas": true, "canvasExternal": false,
-               "attachments": true, "transcribe": false, "browserDictation": false, "textActions": true,
+               "attachments": true, "transcribe": false, "browserDictation": false, "speak": false, "textActions": true,
                "saveSkill": true, "memory": true, "admin": true, "audit": false},
   "limits": {"maxMessageChars": 64000, "maxForms": 20, "maxFormValues": 100, "maxValueChars": 4000,
              "approvalTtlMinutes": 30, "maxSteps": 100, "maxRunSeconds": 1800, "maxAttachmentBytes": 10485760,
@@ -269,6 +269,8 @@ What the drawer needs before anything else.
 - 13.14: `features.transcribe` is true when a model is bound to the `transcribe` feature (dictation records audio and
   posts `transcribe`); `browserDictation` when none is and the conf allows the browser's speech API
   (`llm-facade assist browser-dictation="true"`: it sends the audio to the browser's vendor, so it is off by default);
+  `speak` when a model is bound to the `speak` feature (an answer's Read aloud posts `speak`, where the page has no
+  speech of its own: the desktop shell's model or gateway);
   `languages` (`[{code, name}]`, the languages a Translate may target, the user's first);
   `textActions` when a model can take the `text-action` feature (its binding, else the fast tier); `saveSkill` is the
   user's `AgentSkillAuthor`. The attachment, audio and text action limits are the conf's `assist` element.
@@ -687,6 +689,15 @@ the caller's own rows only; anything of another user's is 404.
   `AssistModelCalls` group: 60 a minute; 429 `tarpit`), the endpoint's address passes the private-network check, and
   it is an `LlmCall` (source `api`, its use estimated: the endpoint reports none). 501 `not_available` when no model is
   bound: the drawer then uses the browser's speech API only with `features.browserDictation`.
+- **`POST speak`**: `text` (at most 2,000 characters), `voice` (one of the model's, else its default), `language`
+  (optional, `en` or `en-US`) and `stream` (`true`). The model bound to the `speak` feature reads the text (`speak`,
+  [Built-In-Models](Built-In-Models.md)), and the answer is the audio itself: with `stream`, raw 16-bit mono PCM at
+  24 kHz (`audio/pcm;rate=24000`) sent as the model makes it (`SpeechServices.stream#Speech`), so the page plays the
+  first words within a fraction of a second (0.2 to 0.3 s for Qwen3-TTS 0.6B on an M1 Pro's CPU); else a whole 24 kHz
+  WAV. The drawer reads an answer a piece of up to 1,500 characters at a time, asking for the next once the last has
+  all come (`moqui.speech`'s `assist` way, which the bootstrap's `features.speak` offers). A model call as any other:
+  the `api` quota, one hit of the AT_LLM tarpit (`assist:speak`) and an `LlmCall`. 501 `not_available` with no model
+  bound, 400 `invalid` for an empty or too long text; a refusal that comes before any audio is JSON.
 - **`POST textAction`**: `action` (`rewrite`, `shorten`, `translate`, `grammar`), `text` (plain text, at most
   `limits.maxTextActionChars`), `language` (the target of translate, a code of `features.languages`; the user's language by default; any other value
   is 400), `field` (the

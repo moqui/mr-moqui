@@ -1733,6 +1733,8 @@
             return assist.call("bootstrap").then((json) => {
                 S().bootstrap = json;
                 const features = json.features || {};
+                // reading aloud through the drawer's speak call where this user has it (moqui.speech's assist way)
+                if (moqui.speech && moqui.speech.offer) moqui.speech.offer(features);
                 S().available = features.enabled !== false && Array.isArray(json.agents) && json.agents.length > 0;
                 if (!S().available) return;
                 // an agent picked already (the picker, a page action) stays; else the page's (its startPath), else the default
@@ -3556,8 +3558,12 @@
         data() { return { openSteps: {}, pinned: true, editing: null, editText: "", reading: null }; },
         computed: {
             labels() { return labelsOf(this); },
-            // reading an answer aloud where the page has moqui.speech (the apps' shell, plans/archive/Machine-Learning.md §2.10)
-            canRead() { return !!(moqui.speech && moqui.speech.speak); },
+            // reading an answer aloud where the page has moqui.speech and a way to read: the desktop shell's own speech (its
+            // model or the server's gateway, plans/archive/Machine-Learning.md §2.10), else the drawer's speak call
+            canRead() {
+                return !!(moqui.speech && moqui.speech.speak)
+                    && (!!(root.moquiDesktop && root.moquiDesktop.speech) || assist.features().speak === true);
+            },
             convo() { return st().convo; },
             rows() { return assist.threadRows(this.convo); },
             prompts() { return st().prompts.list; },
