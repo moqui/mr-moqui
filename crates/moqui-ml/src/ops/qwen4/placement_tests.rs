@@ -21,6 +21,7 @@ fn sizes() -> ModelSizes {
         experts: vec![GIB; 4],
         kv_per_token: 0,
         state: 0,
+        cpu_prompts: vec![false; 4],
     }
 }
 
@@ -40,7 +41,7 @@ fn experts_fill_the_budget_from_the_last_layer_with_room_to_copy_one_up() {
     assert_eq!(plan.device_experts, 2 * GIB);
     assert_eq!(plan.prompt_copy, GIB);
     // Everything fits: no layer on the CPU and nothing to copy.
-    let plan = Plan::new(&config(6 * GIB), &sizes(), None).unwrap();
+    let plan = Plan::new(&config(6 * GIB + RUNTIME), &sizes(), None).unwrap();
     assert_eq!((plan.cpu_expert_layers, plan.prompt_copy), (0, 0));
 }
 
@@ -55,7 +56,7 @@ fn the_free_memory_less_the_reserve_is_the_budget_and_an_override_wins() {
     assert_eq!(plan.budget, 4 * GIB);
     let fixed = PlacementConfig {
         cpu_expert_layers: Some(3),
-        ..config(6 * GIB)
+        ..config(6 * GIB + RUNTIME)
     };
     assert_eq!(Plan::new(&fixed, &sizes(), None).unwrap().cpu_expert_layers, 3);
 }
@@ -63,5 +64,24 @@ fn the_free_memory_less_the_reserve_is_the_budget_and_an_override_wins() {
 #[test]
 fn too_small_a_device_says_how_much_it_needs() {
     let err = Plan::new(&config(GIB), &sizes(), None).unwrap_err().to_string();
-    assert!(err.contains("need 2.0 GB"), "{err}");
+    // 2 GB of dense weights and the run's own quarter.
+    assert!(err.contains("need 2.2 GB"), "{err}");
+}
+
+#[test]
+fn layers_that_run_prompts_on_the_cpu_need_no_room_to_be_copied_up() {
+    // The budget of the first test: without the copy room, a third layer's experts fit on the device.
+    let all = ModelSizes {
+        cpu_prompts: vec![true; 4],
+        ..sizes()
+    };
+    let plan = Plan::new(&config(GIB * 11 / 2), &all, None).unwrap();
+    assert_eq!((plan.cpu_expert_layers, plan.prompt_copy), (1, 0));
+    // One layer that would be copied up: room for it again.
+    let one = ModelSizes {
+        cpu_prompts: vec![true, false, true, true],
+        ..sizes()
+    };
+    let plan = Plan::new(&config(GIB * 11 / 2), &one, None).unwrap();
+    assert_eq!((plan.cpu_expert_layers, plan.prompt_copy), (2, GIB));
 }

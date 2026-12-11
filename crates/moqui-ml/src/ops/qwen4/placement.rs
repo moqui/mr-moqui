@@ -33,6 +33,10 @@ const GIB: u64 = 1 << 30;
 /// projections' outputs, the experts' per-choice rows, attention's scores), calibrated on the reference box.
 pub const WORK_PER_TOKEN: u64 = 384 << 10;
 
+/// Device memory the run takes beyond the weights, the cache and the working area: the kernels' modules and the
+/// libraries' workspaces, loaded at first use (0.20-0.23 GiB measured on the reference box after a prompt).
+pub const RUNTIME: u64 = GIB / 4;
+
 /// How a load is placed. Every field has a default meant for one GPU of 16 GB.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacementConfig {
@@ -83,6 +87,10 @@ pub struct ModelSizes {
     pub kv_per_token: u64,
     /// The recurrent and convolution states of one sequence.
     pub state: u64,
+    /// Per layer, whether its experts, held on the CPU, run a prompt's tokens there rather than being copied up to the
+    /// device: where our candle fork has the CPU kernel for their dtypes (and on a device with no grouped expert GEMM,
+    /// always). Those layers need no room on the device to be copied into.
+    pub cpu_prompts: Vec<bool>,
 }
 
 impl ModelSizes {
@@ -108,7 +116,9 @@ impl ModelSizes {
             experts: vec![0; layers],
             kv_per_token: 0,
             state: 0,
+            cpu_prompts: vec![false; layers],
         };
+        let mut dtypes: Vec<[Option<GgmlDType>; 3]> = vec![[None; 3]; layers];
         for (name, info) in &content.tensor_infos {
             let elems = info.shape.elem_count() as u64;
             let stored = elems / info.ggml_dtype.block_size() as u64 * info.ggml_dtype.type_size() as u64;
@@ -122,11 +132,24 @@ impl ModelSizes {
                 continue;
             }
             match (layer, name.contains("_exps.")) {
-                (Some(l), true) => sizes.experts[l] += stored,
+                (Some(l), true) => {
+                    sizes.experts[l] += stored;
+                    let which = ["ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"]
+                        .iter()
+                        .position(|w| name.contains(w));
+                    if let Some(w) = which {
+                        dtypes[l][w] = Some(info.ggml_dtype);
+                    }
+                }
                 _ => {
                     let dequantized = matches!(info.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16);
                     sizes.dense += if dequantized { elems * 4 } else { stored };
                 }
+            }
+        }
+        for (cpu, d) in sizes.cpu_prompts.iter_mut().zip(&dtypes) {
+            if let [Some(g), Some(u), Some(dn)] = *d {
+                *cpu = candle_core::quantized::QTensor::moe_swiglu_cpu_prompt_kernel(g, u, dn);
             }
         }
         let attention = layers as u64 / meta("full_attention_interval").unwrap_or(4);
@@ -147,13 +170,15 @@ pub struct Plan {
     pub cpu_expert_layers: usize,
     /// The budget on the device.
     pub budget: u64,
-    /// Dense weights, the attention cache for the context, the state and the working area.
+    /// Dense weights, the attention cache for the context, the state, the working area and the run's own
+    /// ([`RUNTIME`]).
     pub fixed: u64,
     /// The experts on the device.
     pub device_experts: u64,
     /// The experts on the CPU (in RAM).
     pub host_experts: u64,
-    /// Room for one CPU layer's experts copied up for a prompt (0 when none stay on the CPU).
+    /// Room for one CPU layer's experts copied up for a prompt (0 when none stay on the CPU, or all that may run
+    /// prompts there).
     pub prompt_copy: u64,
 }
 
@@ -174,7 +199,8 @@ impl Plan {
         let fixed = sizes.dense
             + sizes.kv_per_token * config.context as u64
             + sizes.state
-            + WORK_PER_TOKEN * config.prefill_chunk as u64;
+            + WORK_PER_TOKEN * config.prefill_chunk as u64
+            + RUNTIME;
         if fixed > budget {
             return Err(Error::Device(format!(
                 "Qwen4's dense weights, cache and working area need {:.1} GB of the device, which has {:.1} GB for it",
@@ -182,7 +208,15 @@ impl Plan {
                 budget as f64 / GIB as f64
             )));
         }
-        let largest = sizes.experts.iter().copied().max().unwrap_or(0);
+        // Room to copy up the largest layer that could be on the CPU and does not run prompts there.
+        let largest = sizes
+            .experts
+            .iter()
+            .zip(&sizes.cpu_prompts)
+            .filter(|(_, &cpu)| !cpu)
+            .map(|(&e, _)| e)
+            .max()
+            .unwrap_or(0);
         let cpu_layers = match config.cpu_expert_layers {
             Some(n) => n.min(layers),
             None => {

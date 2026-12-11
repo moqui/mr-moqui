@@ -139,13 +139,20 @@ impl Moe {
                 stacked_forward([gate, up, down], x, &routes)?
             }
             experts => {
-                // One copy of the input to the host, routed there by the CPU's copy of the router.
-                let host = x.to_device(&Device::Cpu).op(OP, &[("x", x)])?;
-                let logits = match &self.router_host {
-                    Some(router) => router.forward(&host)?,
-                    None => self.logits(&host, &self.router)?,
+                let (host, routes) = if x.device().is_cuda() {
+                    // Routed on the GPU, which holds the router (its f32 product on the host cost a decode step 50 us
+                    // a layer); then the input and its routes to the host in one copy.
+                    self.routed_to_host(x)?
+                } else {
+                    // One copy of the input to the host, routed there by the CPU's copy of the router.
+                    let host = x.to_device(&Device::Cpu).op(OP, &[("x", x)])?;
+                    let logits = match &self.router_host {
+                        Some(router) => router.forward(&host)?,
+                        None => self.logits(&host, &self.router)?,
+                    };
+                    let routes = self.top_k(&logits)?;
+                    (host, routes)
                 };
-                let routes = self.top_k(&logits)?;
                 let out = match experts {
                     Experts::Split(experts) => split_forward(experts, &host, &routes)?,
                     Experts::Stacked { gate, up, down, .. } => fused_cpu_forward([gate, up, down], &host, &routes)?,
@@ -164,8 +171,48 @@ impl Moe {
         fused(OP, &operands, candle_nn::fused::add_gated(&r, &s, &xc, &v))
     }
 
+    /// `x` routed on its device, then it and its routes copied to the host together: `(x, routes)` on the CPU.
+    fn routed_to_host(&self, x: &Tensor) -> Result<(Tensor, Routes)> {
+        let routes = self.route(x, &self.router)?;
+        let Some(xc) = x.as_candle() else {
+            return Err(Error::op(
+                OP,
+                &[("x", x)],
+                "routing on the device needs candle's tensors",
+            ));
+        };
+        let fail = |e: candle_core::Error| Error::op(OP, &[("x", x)], e);
+        let (_, d) = xc.dims2().map_err(fail)?;
+        let k = self.top_k;
+        let host = (|| {
+            let ids = routes.ids.to_dtype(candle_core::DType::F32)?;
+            candle_core::Tensor::cat(&[xc, &ids, &routes.weights], 1)?.to_device(&candle_core::Device::Cpu)
+        })()
+        .map_err(fail)?;
+        let part = |from: usize, len: usize| host.narrow(1, from, len).and_then(|p| p.contiguous());
+        let routes = Routes {
+            ids: part(d, k)
+                .and_then(|i| i.to_dtype(candle_core::DType::U32))
+                .map_err(fail)?,
+            weights: part(d + k, k).map_err(fail)?,
+        };
+        Ok((
+            Tensor::from_candle(part(0, d).map_err(fail)?).op(OP, &[("x", x)])?,
+            routes,
+        ))
+    }
+
     /// The router's logits for `x`, `router` `(experts, d)` on `x`'s device.
     fn logits(&self, x: &Tensor, router: &Tensor) -> Result<Tensor> {
+        if let (true, Some(xc), Some(rc)) = (
+            x.device().is_cpu() && router.device().is_cpu(),
+            x.as_candle(),
+            router.as_candle(),
+        ) {
+            if xc.dim(0).is_ok_and(|t| t < GROUPED_FROM) {
+                return host_logits(xc, rc).op(OP, &[("x", x)]);
+            }
+        }
         x.matmul(&router.t().op(OP, &[("router", router)])?).op(OP, &[("x", x)])
     }
 
@@ -181,6 +228,56 @@ impl Moe {
             .map_err(|e| Error::op(OP, &[("logits", logits)], e))?;
         Ok(Routes { ids, weights })
     }
+}
+
+/// A decode step's router logits on the CPU, `(T, experts)` for `x` `(T, d)` and `router` `(experts, d)`: the router's rows
+/// shared out over the pool. One row's product through the matmul runs on one thread, at a fraction of the memory's
+/// speed for the router's 2 MB (f32, as stored).
+fn host_logits(x: &candle_core::Tensor, router: &candle_core::Tensor) -> candle_core::Result<Tensor> {
+    use rayon::prelude::*;
+    let (t, d) = x.dims2()?;
+    let (experts, rd) = router.dims2()?;
+    if rd != d {
+        candle_core::bail!("router {:?} for x {:?}", router.shape(), x.shape())
+    }
+    let xs = x.flatten_all()?.to_vec1::<f32>()?;
+    let router = router.contiguous()?;
+    let (storage, layout) = router.storage_and_layout();
+    let candle_core::Storage::Cpu(cpu) = &*storage else {
+        candle_core::bail!("the router is not on the CPU")
+    };
+    let w = &cpu.as_slice::<f32>()?[layout.start_offset()..layout.start_offset() + experts * d];
+    let mut out = vec![0f32; t * experts];
+    // A task a block of the router's rows, for every token.
+    const ROWS: usize = 16;
+    let mut by_row = vec![0f32; experts * t];
+    by_row.par_chunks_mut(ROWS * t).enumerate().for_each(|(block, dst)| {
+        for (i, dst) in dst.chunks_mut(t).enumerate() {
+            let row = &w[(block * ROWS + i) * d..(block * ROWS + i + 1) * d];
+            for (o, xr) in dst.iter_mut().zip(xs.chunks_exact(d)) {
+                *o = dot(row, xr);
+            }
+        }
+    });
+    for (e, logits) in by_row.chunks_exact(t).enumerate() {
+        for (ti, &v) in logits.iter().enumerate() {
+            out[ti * experts + e] = v;
+        }
+    }
+    Tensor::from_candle(candle_core::Tensor::from_vec(out, (t, experts), x.device())?)
+        .map_err(|e| candle_core::Error::Msg(e.to_string()))
+}
+
+/// A dot product in eight running sums, which the compiler keeps in vector registers.
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let mut acc = [0f32; 8];
+    let ((ac, ar), (bc, br)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
+    for (x, y) in ac.iter().zip(bc) {
+        for i in 0..8 {
+            acc[i] += x[i] * y[i];
+        }
+    }
+    acc.iter().sum::<f32>() + ar.iter().zip(br).map(|(x, y)| x * y).sum::<f32>()
 }
 
 /// Each chosen expert once, on the rows of the tokens that chose it, summed by their weights: `(T, d)` on the CPU.

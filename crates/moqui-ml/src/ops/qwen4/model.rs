@@ -465,7 +465,12 @@ impl Qwen4 {
         use moqui_ml_meta::device::DeviceKind;
         let kind = DeviceKind::parse(&config.device).map_err(|e| Error::Device(e.to_string()))?;
         let device = crate::device::device(crate::tensor::Engine::Candle, kind)?;
-        let sizes = ModelSizes::read(body)?;
+        let mut sizes = ModelSizes::read(body)?;
+        if !device.is_cuda() {
+            // Only CUDA copies experts held on the CPU up for a prompt (the grouped GEMM); elsewhere they always run
+            // the prompt on the CPU.
+            sizes.cpu_prompts.fill(true);
+        }
         let plan = if device.is_cpu() {
             Plan {
                 cpu_expert_layers: sizes.experts.len(),

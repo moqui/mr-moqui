@@ -659,7 +659,9 @@ fn prefill_on_cpu() {
 }
 
 /// Loads with the default placement on cuda:0 (`MOQUI_QWEN4_CUDA`) and runs a 512-token prompt and 64 tokens: the plan
-/// fits what the device has.
+/// fits what the device has, and the device memory the weights, the state and the prompt took is shown.
+/// `MOQUI_QWEN4_CPU_EXPERT_LAYERS` overrides the plan's count of layers on the CPU, `MOQUI_QWEN4_PREFILL_CHUNK` the prompt's
+/// chunk (512).
 #[cfg(feature = "cuda")]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB), a CUDA GPU and about 20 GB of memory"]
@@ -668,10 +670,31 @@ fn default_placement_on_cuda() {
     let ordinal = std::env::var("MOQUI_QWEN4_CUDA").unwrap_or("0".into());
     let config = PlacementConfig {
         device: format!("cuda:{ordinal}"),
+        cpu_expert_layers: std::env::var("MOQUI_QWEN4_CPU_EXPERT_LAYERS")
+            .ok()
+            .and_then(|v| v.parse().ok()),
+        prefill_chunk: std::env::var("MOQUI_QWEN4_PREFILL_CHUNK")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(512),
         ..PlacementConfig::default()
     };
+    let free = || {
+        let dev = candle_core::Device::new_cuda(ordinal.parse().unwrap()).unwrap();
+        dev.synchronize().unwrap();
+        let (free, _) = dev
+            .as_cuda_device()
+            .unwrap()
+            .cuda_stream()
+            .context()
+            .mem_get_info()
+            .unwrap();
+        free as f64 / (1u64 << 30) as f64
+    };
+    let before = free();
     let (model, plan) = Qwen4::load_with(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &config).unwrap();
     println!("plan: {}", plan.describe());
+    let loaded = free();
     let prompt: Vec<u32> = REFERENCE
         .iter()
         .flat_map(|r| r.prompt.iter().copied())
@@ -679,9 +702,16 @@ fn default_placement_on_cuda() {
         .take(512)
         .collect();
     let mut state = model.state(config.context).unwrap();
+    let with_state = free();
     let started = std::time::Instant::now();
     let mut logits = model.forward(&prompt, &mut state).unwrap();
     let prefill = started.elapsed().as_secs_f32();
+    println!(
+        "device memory: {before:.2} GiB free before the load; the weights took {:.2}, the state {:.2}, the prompt {:.2}",
+        before - loaded,
+        loaded - with_state,
+        with_state - free()
+    );
     let started = std::time::Instant::now();
     for _ in 0..64 {
         let next = logits

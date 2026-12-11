@@ -206,6 +206,25 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        tasks, and glibc's trim thresholds.
      - Left for decode: about 2.8 GB of weights a token, read at about 42 GB/s. llama.cpp manages about 47; the gap is
        the serial stretches between parallel ops.
+   - *The copy room and decode, 2026-12-11.*
+     - The plan reserved room to copy a CPU layer up for a prompt. Removing it where the CPU kernel applies
+       (`ModelSizes::cpu_prompts`) made the default placement run out of memory. The room had been covering a leak:
+       the convolution and delta-rule states were views of their op's whole output buffer, so each delta-rule layer
+       held a prompt's outputs (1.26 GiB after a 512-token prompt, 2.4 MiB a token). The fork now gives a state its
+       own buffer.
+     - A prompt now leaves 0.20 GiB behind: the kernels' modules and the libraries' workspaces, which the plan counts
+       as `RUNTIME`. The default placement keeps 19 layers' experts on the CPU instead of 20, with 1.4 GB spare at the
+       prompt's peak. The test now shows the device memory the weights, state and prompt take.
+     - CPU decode went from 64-68 ms a token to 61, level with llama.cpp's 60:
+       - the router logits for a decode step run on the pool (the f32 product of one row ran on one thread);
+       - the delta rule runs a head a task;
+       - the convolution's one-token path and its state rows lost a value-by-value closure;
+       - expert tasks are sized by bytes.
+     - Against the ~44 ms the weights take to read, what remains is spread across every op: about 5 ms in the
+       delta-rule layers, 6 in the MoE layers, 1.6 in the mixes. Closing it would take overlapping one op's weight
+       stream with the next one's start.
+     - Beside the GPU, layers whose experts are on the CPU route on the GPU and bring the input and its routes to the
+       host in one copy. Decode is 73-75 tok/s after warm-up (72 before).
 5. **Then the engine (§5).**
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
