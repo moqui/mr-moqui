@@ -10,7 +10,7 @@ and the client's retry runs it once. The MCP client can never approve. The desig
 
 The code: `crates/moqui-llm/src/mcp/` (`mod.rs` the codes, conf and identity, `server.rs` the transport, its checks,
 `server/discover` and the public documents, `tools.rs` `tools/list` and `tools/call` over the tool registry and the run
-model, `state.rs` the `requestState`) and the host adapter `crates/moqui-host/src/llm/mcp.rs`. Tests:
+model, `state.rs` the `requestState`, `oauth/` [OAuth](#oauth)) and the host adapter `crates/moqui-host/src/llm/mcp.rs`. Tests:
 `crates/moqui-llm/src/mcp/tests.rs` (the state, the header checks, discover, the tool list, reads, a write through
 its approval on the in-memory database) and `crates/moqui-host/tests/it/mcp.rs` (over HTTP on embedded Postgres, the
 owner deciding in a browser session, and the official SDK's smoke script, below). The shapes were checked against the
@@ -61,10 +61,79 @@ permissions is 403 (`-31403`). When an `LlmApiClient` row with the `mcp` scope n
 user's must not be disabled and, with `allowedAgents` set, allow the MCP agent (403 otherwise); a credential no row with
 the `mcp` scope names (none, or rows for the gateway or A2A only, as a developer's key with a gateway row) is
 bounded by its user's permissions alone. A refused login counts for web protection. `server/discover` needs no
-credentials.
+credentials. A refused Bearer token's 401 adds `error="invalid_token"` (RFC 6750), and with [OAuth](#oauth) on every
+401 names `resource_metadata="<base>/.well-known/oauth-protected-resource/mcp"` (RFC 9728), which is how a client
+such as claude.ai finds where to sign in.
 
-OAuth comes later: Moqui as the OAuth 2.1 authorization server, with general JWT validation (plan 11, answered question
-10). The seam is `llm::mcp::www_authenticate`, where a 401 will name its protected resource metadata.
+## OAuth
+
+With `oauth-enabled`, Moqui is the OAuth 2.1 authorization server of its own `/mcp`, so a client that signs each person
+in (claude.ai's custom connectors, and so Claude Duet and Cowork; [Connect-Claude](Connect-Claude.md#claudeai-custom-connectors))
+connects with that person's account and permissions. The code is `crates/moqui-llm/src/mcp/oauth/` (`clients.rs`, `consent.rs`, `token.rs`), tested in
+`mcp/oauth/tests.rs` and over HTTP by the proof spec `framework/test/proofs/V10OAuth.spec.js`
+([V10](../security/proofs/V10-OAuth-and-OIDC.md)).
+
+```xml
+<mcp server-enabled="true" oauth-enabled="false" oauth-access-minutes="60" oauth-refresh-days="30"
+        oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts=""/>
+```
+
+- `oauth-enabled` (`moqui_conf__llm_facade__mcp__oauth_enabled=true`) serves it, read on each request; off, or with the
+  server off, every route below answers 404.
+- `oauth-access-minutes`: an access token's life. `oauth-refresh-days`: a grant's hard end, counted from the code's
+  exchange and not moved by a refresh; the person connects again after it. `oauth-code-seconds`: how long a code waits
+  for its exchange (at most 600).
+- `oauth-registration`: `open` takes registered clients and Client ID Metadata Documents, `cimd-only` metadata documents
+  alone, `off` no new client.
+- `oauth-redirect-hosts`: the hosts, comma separated, a client's redirect URI may name (`claude.ai`); empty for any https
+  host and http to loopback.
+- The base of every URL below is `public-url`, else the request's, as for the documents; behind a proxy set `public-url`,
+  so the issuer and the resource are the same on every request.
+
+The routes:
+
+| Route | What |
+| --- | --- |
+| `GET /.well-known/oauth-protected-resource`, `.../mcp` | RFC 9728: `resource` `<base>/mcp`, `authorization_servers` `[<base>]`, `scopes_supported` `["mcp"]`, `bearer_methods_supported` `["header"]` |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414: the issuer `<base>`, the endpoints, `response_types_supported` `["code"]`, the code and refresh grants, `code_challenge_methods_supported` `["S256"]`, `token_endpoint_auth_methods_supported` `["none"]`, `client_id_metadata_document_supported` (not with registration off), `registration_endpoint` (with registration open), `authorization_response_iss_parameter_supported` |
+| `POST /oauth/mcp/register` | RFC 7591: a public client (`token_endpoint_auth_method` `none`) with up to 10 exact redirect URIs, each https or http to `127.0.0.1`, `[::1]` or `localhost`, no user info or fragment, to an allowed host; `client_name` cut to 100 characters. 201 with the `client_id`. Counted against the client address's tarpit (`oauth:mcp/register`, 20 an hour) |
+| `GET /oauth/mcp/authorize` | The consent page (the webroot screen `oauth/mcp`), below |
+| `POST /oauth/mcp/token` | Form encoded, over TLS or loopback: `authorization_code` (`client_id`, `code`, `redirect_uri`, `code_verifier`, `resource`) or `refresh_token` (`client_id`, `refresh_token`); answers `{access_token, token_type: "Bearer", expires_in, refresh_token, scope: "mcp"}`, `Cache-Control: no-store`, or an RFC 6749 error (`invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, `invalid_target`, `invalid_scope`) |
+
+A `client_id` that is an https URL with a path is a Client ID Metadata Document: fetched with no redirect, 64 KiB and
+5 seconds at most, to a public address only; its `client_id` must be its own URL, it must be a public client, and its
+redirect URIs follow the rules above. It is kept on an `AgentMcpOAuthClient` row and fetched again after a day.
+
+**The flow.** The client reads the 401's `resource_metadata`, then the authorization server metadata, registers (or
+names its metadata document), and opens `/oauth/mcp/authorize` with `response_type=code`, its `client_id`, an exact
+`redirect_uri`, an S256 `code_challenge` (required), `state`, and `resource` (RFC 8707: when sent, the server's
+`/mcp`). An unknown client or a redirect URI it did not register is shown on the page and never redirected to; the
+other refusals go back to the redirect URI with `error`, `state` and `iss`. With nobody signed in the browser goes
+through `/Login` (its second factor and identity providers apply) and comes back. The page, never framed, names the
+client (a registered client's name is its own word, marked not verified; a metadata document client's host stands
+behind it), the host the browser goes back to and the user, and offers the access level:
+
+- **Ask before changes** (`AgoaAsk`, the default): the reads run; each write waits for the person's approval in Moqui,
+  through a link in the chat ([Calls and approvals](#calls-and-approvals)).
+- **Read only** (`AgoaRead`): no tool that may change data (a write service, `run_tool`, `screen`) is listed, and one
+  called by name is refused.
+
+Allow (a POST with the session's token) stores an `AgentMcpOAuthGrant` with a single-use code, stored hashed, bound to
+the client, the challenge, the redirect URI and the resource, and redirects with `code`, `state` and `iss`; Deny
+redirects with `error=access_denied`. A user without `McpServerUse` is told so and cannot allow.
+
+**Tokens.** The code, with its verifier, gives an access token, a `UserLoginKey` of the user with the scope `mcp`
+(`user::make_mcp_key`), named `<client> (MCP)` in the user's devices, and a refresh token, random and stored hashed. A
+code used twice revokes its grant and ends its access token. A refresh rotates the refresh token and ends the access
+token it replaces; the replaced refresh token presented again revokes the grant. Only the MCP server's login takes a
+key of the `mcp` scope (A2A, the gateway, the REST API, the web and the sockets refuse it), and only while its grant is
+live and OAuth is on; then the grant's access level goes with each call.
+
+**Revocation.** A person ends a connection in their account's devices (`revoke#UserDeviceKey`): the key ends and so
+does its grant, so the client cannot refresh. A live grant whose access token ran out between refreshes is still listed
+there. An admin lists the clients and grants in System › LLM › MCP OAuth (`AgentAdmin`), revokes a grant or deletes a
+client with its grants. The job `clean_McpOAuth_hourly` removes grants that ended a day ago and clients no grant uses a
+day after they were made or last used.
 
 ## The transport
 
@@ -281,7 +350,8 @@ legacy one with sessions and event streams, the fence and sim refusals, the SSRF
 
 ## Not yet
 
-- OAuth 2.1 (Moqui as the authorization server, protected resource metadata, JWT validation).
+- JWT access tokens and tokens of another authorization server (an access token is a Moqui login key of the `mcp`
+  scope), more access levels than read only and ask before changes, and a recent sign-in for consent.
 - `subscriptions/listen` and `listChanged` (the TTL is the freshness hint), resources and prompts, progress
   notifications and SSE answers.
 - The legacy `initialize` protocol (2025-11-25 and earlier) for older clients; such a client gets 400 HeaderMismatch or

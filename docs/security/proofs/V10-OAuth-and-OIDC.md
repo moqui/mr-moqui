@@ -22,26 +22,26 @@ table, and what a status claims, is in the [index](README.md).
 
 | Requirement | L | Topic | Status | Evidence | Proof |
 | --- | --- | --- | --- | --- | --- |
-| v5.0.0-10.3.1 | 2 | Resource server checks a token's audience | N/A | not an OAuth resource server: `/mcp`, `/a2a`, `/llm/v1` take Moqui login keys and app passwords as `Bearer` (`moqui-llm/src/a2a/mod.rs` `log_in`, `gateway.rs`), no OAuth access token; MCP OAuth not built (`mcp/mod.rs` `www_authenticate`) | PASS: mr-pass PublicIdentity "completing the factor issues a client and site scoped credential" |
-| v5.0.0-10.3.2 | 2 | Access decided by the token's delegation claims | N/A | as 10.3.1 | PASS: to write: black-box |
-| v5.0.0-10.3.3 | 2 | User taken from claims that never move | N/A | as 10.3.1 | PASS: to write: in-process |
-| v5.0.0-10.3.4 | 2 | Token's sign-in strength or age checked | N/A | as 10.3.1 | PASS: mr-mantle SmithyGitAccess "an account with no password to give again signs in again instead" |
+| v5.0.0-10.3.1 | 2 | Resource server checks a token's audience | Framework | the MCP server's access token is an opaque `UserLoginKey` of the scope `mcp`, which only `/mcp`'s login takes (`a2a::log_in` with the scope; `user/login.rs` `check_login_key`: every other login refuses a scoped key), and only while its grant is live (`mcp/oauth/mod.rs` `grant_of_key`); a `resource` other than `<base>/mcp` is refused at the authorization and token endpoints (`check_authorize`, `exchange`) | FW: `V10OAuth` "v5.0.0-10.3.1: an access token is taken at /mcp alone ..."; moqui-llm `mcp::oauth::tests::an_mcp_key_signs_in_at_mcp_alone_and_a_read_only_grant_sees_no_writes`; PASS: mr-pass PublicIdentity "completing the factor issues a client and site scoped credential" |
+| v5.0.0-10.3.2 | 2 | Access decided by the token's delegation claims | Framework | the grant's access level (`AgentMcpOAuthGrant.accessLevelEnumId`) goes with each call: read only lists no tool that may change data and refuses one by name (`mcp/tools.rs` `list`, `call`); the user's own permissions bound the rest (`mcp/server.rs` `authenticate`) | FW: moqui-llm `mcp::oauth::tests::an_mcp_key_signs_in_at_mcp_alone_and_a_read_only_grant_sees_no_writes`; PASS: to write: black-box |
+| v5.0.0-10.3.3 | 2 | User taken from claims that never move | Framework | the access token's user is its `UserLoginKey.userId`, the account's id, set by the token endpoint from the grant (`mcp/oauth/token.rs` `access_key`) | FW: as 10.3.1; PASS: to write: in-process |
+| v5.0.0-10.3.4 | 2 | Token's sign-in strength or age checked | Gap | the MCP access token carries no sign-in time or strength: consent needs a signed-in session, not a recent or strong sign-in ([Attack-Surface-AI](../Attack-Surface-AI.md#open-questions)); each write is still approved by the user in a browser session | PASS: mr-mantle SmithyGitAccess "an account with no password to give again signs in again instead" |
 
 ## V10.4 OAuth Authorization Server
 
 | Requirement | L | Topic | Status | Evidence | Proof |
 | --- | --- | --- | --- | --- | --- |
-| v5.0.0-10.4.1 | 1 | Redirect URIs matched exactly to registered ones | N/A | mr-moqui is not an OAuth authorization server (see the notes below) | - |
-| v5.0.0-10.4.2 | 1 | Code used once; reuse revokes its tokens | N/A | mr-moqui is not an OAuth authorization server (see the notes below) | - |
-| v5.0.0-10.4.3 | 1 | Authorization code lives at most ten minutes | N/A | mr-moqui is not an OAuth authorization server (see the notes below) | - |
-| v5.0.0-10.4.4 | 1 | Each client limited to its needed grants | N/A | mr-moqui is not an OAuth authorization server (see the notes below) | - |
-| v5.0.0-10.4.5 | 1 | Refresh token replay prevented for public clients | N/A | mr-moqui is not an OAuth authorization server (see the notes below) | - |
-| v5.0.0-10.4.6 | 2 | PKCE required, S256 only, verifier checked | N/A | mr-moqui is not an OAuth authorization server (see the notes below) | - |
-| v5.0.0-10.4.7 | 2 | Open client registration vetted and consented | N/A | no client registration: the handoff knows only the configured redirect URIs | - |
-| v5.0.0-10.4.8 | 2 | Refresh tokens have a hard expiry | N/A | mr-moqui is not an OAuth authorization server (see the notes below) | - |
-| v5.0.0-10.4.9 | 2 | Users can revoke refresh and reference tokens | N/A | mr-moqui is not an OAuth authorization server (see the notes below) | - |
-| v5.0.0-10.4.10 | 2 | Confidential clients authenticate on back-channel calls | N/A | the handoff's clients are public installed apps (PKCE, no secret) | PASS: SsoHandoff "SSO handoff uses the registered callback ..." (wrong secret) |
-| v5.0.0-10.4.11 | 2 | Clients given only the scopes they need | N/A | no scopes: the handoff's clients are mr-moqui's own apps and a device key acts as the account (likely; see NOTES) | PASS: PublicIdentity "completing the factor issues a client and site scoped credential" |
+| v5.0.0-10.4.1 | 1 | Redirect URIs matched exactly to registered ones | Framework | MCP OAuth: a client's redirect URIs are kept as exact strings at registration (https, or http to loopback, no user info or fragment; `oauth-redirect-hosts`) and the request's must equal one, else a page, never a redirect (`mcp/oauth/clients.rs` `check_redirect`, `consent.rs` `check_authorize`); the token endpoint compares a sent one again. The app handoff: see the notes | FW: `V10OAuth` "v5.0.0-10.4.1: an authorization request whose redirect URI is not exactly the client's ..."; moqui-llm `mcp::oauth::tests::the_authorization_request_is_checked_before_and_after_the_redirect_uri` |
+| v5.0.0-10.4.2 | 1 | Code used once; reuse revokes its tokens | Framework | MCP OAuth: a code is taken by one conditional update before any other check; a second use revokes its grant and ends its access token (`mcp/oauth/token.rs` `exchange_code`, `revoke_grant`). The app handoff: notes | FW: `V10OAuth` "v5.0.0-10.4.2: a code is used once ..."; moqui-llm `mcp::oauth::tests::a_code_is_used_once_with_its_verifier_and_a_reuse_revokes_the_grant` |
+| v5.0.0-10.4.3 | 1 | Authorization code lives at most ten minutes | Framework | MCP OAuth: `oauth-code-seconds`, 60 by default, at most 600 (`mcp/oauth/mod.rs` `Settings::of`); the app handoff's 60 s (notes) | moqui-llm `mcp::oauth::tests::a_code_is_used_once_with_its_verifier_and_a_reuse_revokes_the_grant`; to write: in-process (the cap) |
+| v5.0.0-10.4.4 | 1 | Each client limited to its needed grants | Framework | MCP OAuth: the code flow with PKCE and the refresh grant only (`response_type=code`; `grant_type` `authorization_code` or `refresh_token`, else `unsupported_grant_type`); a registration may name no other grant (`mcp/oauth/clients.rs` `check_public`, `token.rs` `exchange`) | FW: `V10OAuth` "v5.0.0-10.4.4: the authorization server takes only the code flow ..." |
+| v5.0.0-10.4.5 | 1 | Refresh token replay prevented for public clients | Framework | MCP OAuth: a refresh token rotates on each use (a compare-and-set on its hash), and the one it replaced, presented again, revokes the grant and ends its access token (`mcp/oauth/token.rs` `exchange_refresh`) | FW: `V10OAuth` "v5.0.0-10.4.5: a refresh token rotates ..."; moqui-llm `mcp::oauth::tests::a_refresh_token_rotates_and_a_reuse_revokes_the_grant` |
+| v5.0.0-10.4.6 | 2 | PKCE required, S256 only, verifier checked | Framework | MCP OAuth: an S256 `code_challenge` is required at authorization, `plain` refused, and the verifier compared in constant time at the token endpoint (`mcp/oauth/consent.rs` `check_authorize`, `token.rs` `exchange_code`). The app handoff: notes | FW: `V10OAuth` "v5.0.0-10.4.6: PKCE with S256 is required ..." |
+| v5.0.0-10.4.7 | 2 | Open client registration vetted and consented | Framework | MCP OAuth: registration (`oauth-registration` `open`; `cimd-only` or `off` take none) takes public clients only, with exact https or loopback redirect URIs to allowed hosts, counted against the client address's tarpit; the consent page marks a registered client's name as not verified and names the host the browser goes back to (`mcp/oauth/clients.rs` `registered`, `consent.rs` `show_authorize`) | FW: `V10OAuth` "v5.0.0-10.4.7: an open registration takes only public clients ..."; moqui-llm `mcp::oauth::tests::registration_takes_public_clients_with_checked_redirect_uris` |
+| v5.0.0-10.4.8 | 2 | Refresh tokens have a hard expiry | Framework | MCP OAuth: a grant's refresh tokens end `oauth-refresh-days` (30) after the code's exchange, and a refresh does not move it (`mcp/oauth/token.rs` `exchange_code`, `exchange_refresh`) | FW: moqui-llm `mcp::oauth::tests::a_refresh_token_rotates_and_a_reuse_revokes_the_grant` |
+| v5.0.0-10.4.9 | 2 | Users can revoke refresh and reference tokens | Framework | MCP OAuth: each connection is a device of its user (`<client> (MCP)`), listed while its grant lives and signed out by the user, which revokes the grant (`service/user_keys.rs` `get_device_keys`, `revoke_device_key`); an admin revokes in System › LLM › MCP OAuth. The app handoff: notes | FW: `V10OAuth` "v5.0.0-10.4.9: the user ends a client's connection ..." |
+| v5.0.0-10.4.10 | 2 | Confidential clients authenticate on back-channel calls | N/A | no confidential clients: the MCP server's OAuth clients and the handoff's are public (PKCE, no secret; a registration with another `token_endpoint_auth_method` is refused) | PASS: SsoHandoff "SSO handoff uses the registered callback ..." (wrong secret) |
+| v5.0.0-10.4.11 | 2 | Clients given only the scopes they need | Framework | MCP OAuth grants the one scope `mcp` (another is `invalid_scope`), whose key opens `/mcp` alone, at the access level the user chose; the handoff's device key acts as the account (notes) | FW: `V10OAuth` "v5.0.0-10.3.1: an access token is taken at /mcp alone ..." |
 
 ## V10.5 OIDC Client
 
@@ -64,15 +64,17 @@ table, and what a status claims, is in the [index](README.md).
 
 | Requirement | L | Topic | Status | Evidence | Proof |
 | --- | --- | --- | --- | --- | --- |
-| v5.0.0-10.7.1 | 2 | User consents to each authorization | N/A | mr-moqui is not an OAuth authorization server (see the notes below) | - |
-| v5.0.0-10.7.2 | 2 | Consent prompt explains access, client and lifetime | N/A | mr-moqui is not an OAuth authorization server (see the notes below) | - |
-| v5.0.0-10.7.3 | 2 | User reviews and withdraws granted consents | N/A | mr-moqui is not an OAuth authorization server (see the notes below) | - |
+| v5.0.0-10.7.1 | 2 | User consents to each authorization | Framework | MCP OAuth: every authorization asks on `/oauth/mcp/authorize`, and a code is given only on the user's POST with the session token; no consent is remembered (`mcp/oauth/consent.rs` `show_authorize`, `decide_authorize`). The app handoff: notes | FW: `V10OAuth` "v5.0.0-10.7.1: a code is given only on the user's own POST ..." |
+| v5.0.0-10.7.2 | 2 | Consent prompt explains access, client and lifetime | Framework | MCP OAuth: the page names the client (a registered one's name as not verified, a metadata document's host), the host the browser goes back to, the user, the two access levels and the connection's length; never framed (`mcp/oauth/consent.rs` `show_authorize`) | FW: `V10OAuth` "v5.0.0-10.7.2: the consent page names the client ..." |
+| v5.0.0-10.7.3 | 2 | User reviews and withdraws granted consents | Framework | MCP OAuth: the user's devices list each connection with revoke (as 10.4.9); the access level changes by connecting again | FW: `V10OAuth` "v5.0.0-10.4.9: the user ends a client's connection ..." |
 
 ## Notes
 
-No part of mr-moqui is an OAuth authorization server or an OpenID provider, and none is an OAuth
-resource server: `/mcp`, `/a2a` and `/llm/v1` take mr-moqui's own login keys and app passwords. So sections 10.4
-and 10.7 do not apply. Two handoffs are like an authorization server without speaking OAuth: the installed app's
+With `llm-facade/mcp@oauth-enabled` (off by default) the MCP server is an OAuth 2.1 authorization server and resource
+server for its own `/mcp` ([MCP, OAuth](../../ai/MCP.md#oauth), `crates/moqui-llm/src/mcp/oauth/`), and sections
+10.3, 10.4 and 10.7 are graded against it; its proofs need it on and skip otherwise. It is not an OpenID provider, and
+`/a2a` and `/llm/v1` take mr-moqui's own login keys and app passwords. Two handoffs are like an authorization server
+without speaking OAuth: the installed app's
 sign-in (`crates/moqui-core/src/service/sso_app.rs`, a code with PKCE to a redirect address after a consent page,
 ending in a device key) and the PASS authority's provider handoff and delegations. Read against these sections they
 show the following; the device key's renewal and lifetime are session matters, graded under [V7](V7-Session-Management.md).

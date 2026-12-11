@@ -1,8 +1,8 @@
 # Connecting Claude
 
 How Claude reaches a Moqui server: Claude Code and the Claude API over the [MCP server](MCP.md), each as a Moqui user
-with that user's permissions, and every write approved by a person in Moqui. claude.ai's connectors (and so Claude Duet
-and Cowork) sign in with OAuth, which the MCP server does not have yet ([MCP, Not yet](MCP.md#not-yet)).
+with that user's permissions, and every write approved by a person in Moqui. claude.ai's custom connectors (and so
+Claude Duet and Cowork) sign each person in with OAuth ([below](#claudeai-custom-connectors)).
 
 ## An account for each agent
 
@@ -57,6 +57,29 @@ so the key stays in each developer's environment.
   with the key's authority and are not approved, so keep it to trusted developers.
 - **In a cloud session** the network goes through a proxy with an allowlist: add the Moqui host to it, and give the key
   as the environment's secret. ssh is not available there.
+
+## claude.ai custom connectors
+
+A connector on claude.ai is each person's own: they sign in to Moqui as themselves, and Claude works with their
+permissions. The same connector serves Claude Duet and Cowork.
+
+1. Turn on the server and its OAuth: `moqui_conf__llm_facade__mcp__server_enabled=true` and
+   `moqui_conf__llm_facade__mcp__oauth_enabled=true`, with `public-url` set to the server's https base. To take only
+   claude.ai as a client, set `moqui_conf__llm_facade__mcp__oauth_redirect_hosts=claude.ai` (Claude's callback is
+   `https://claude.ai/api/mcp/auth_callback`) ([MCP, OAuth](MCP.md#oauth)).
+2. Add each person who will connect to `AGENT_MCP_USERS`.
+3. claude.ai connects from `160.79.104.0/21`: a server behind a firewall must let that range reach `/mcp`, `/oauth/mcp/`
+   and `/.well-known/`. The person's browser reaches the consent page as it reaches Moqui.
+4. In claude.ai, **Settings › Connectors › Add custom connector**, with the server's `/mcp` URL
+   (`https://moqui.example.com/mcp`); an organization's owner adds it for everyone in the organization's settings. Leave
+   the OAuth client fields empty: Claude registers itself.
+5. On Connect, Claude opens Moqui's consent page: the person signs in (with their second factor or identity provider, as
+   always), sees Claude named with where it sends them back to, and picks the access level, **Ask before changes** or
+   **Read only**.
+
+With Ask before changes a write comes as a link in the chat; the person opens it, approves or rejects it in Moqui, and
+Claude's retry runs it once. The connection shows in the person's devices as `Claude (MCP)`, where signing it out ends
+it; it lasts `oauth-refresh-days` (30), after which the person connects again.
 
 ## The Claude API and the Agent SDK
 
