@@ -1054,7 +1054,15 @@ fn deliver_one(
         ))
     };
     if let Some(turn_id) = &remote_turn {
-        if !crate::remote_member::wake_still_wanted(facade, turn_id, &url) {
+        let wanted = match crate::remote_member::wake_still_wanted(facade, turn_id, &url) {
+            Ok(wanted) => wanted,
+            // a read that failed leaves the wake for its next try
+            Err(error) => {
+                tracing::error!("whether the wake of turn {turn_id} may go could not be read: {error}");
+                return Ok(false);
+            }
+        };
+        if !wanted {
             in_tx(facade, || {
                 facade
                     .find(DELIVERY)?
@@ -1069,6 +1077,7 @@ fn deliver_one(
                         ("payloadJson".to_string(), redacted()),
                     ])
             })?;
+            crate::remote_member::close_turn(facade, turn_id)?;
             return Ok(false);
         }
     }
@@ -1134,6 +1143,12 @@ fn deliver_one(
             .disable_authz()
             .update_all(fields)
     })?;
+    // a remote member's wake that failed for good closes its turn: the next message for the member is a new turn
+    if let (Some(turn_id), Some(_)) = (&remote_turn, &error) {
+        if attempt >= max_attempts {
+            crate::remote_member::close_turn(facade, turn_id)?;
+        }
+    }
     match error {
         None => Ok(true),
         Some(text) => {

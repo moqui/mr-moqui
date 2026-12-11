@@ -1489,7 +1489,9 @@ along with this software (see the LICENSE.md file). If not, see
             filter: unread (unread messages or mentions), mentions, direct, rooms (private and public), records; searchText
             matches the name and topic. includeJoinable adds the public rooms the user has not joined (isMember false).
             unreadTotal and mentionTotal add up the listed rooms. An external user (EXTERNAL_USER) gets no record room and no
-            joinable room.</description>
+            joinable room. For an agent's read (ec.user.agentId) a room find#AgentHiddenRooms hides (encrypted, with
+            outside members, or for a remote member outside its open turns) is listed by name with no last message
+            text (lastMessage.snippet null, agentHidden true).</description>
         <in-parameters>
             <parameter name="userId"/>
             <parameter name="filter"/>
@@ -1545,6 +1547,9 @@ along with this software (see the LICENSE.md file). If not, see
                 if (recordId) find = find.condition('recordId', recordId)
                 for (const row of find.orderBy('-lastEventDate').limit(200).list()) rooms.push(row)
             }
+            // an agent's read: the rooms its reads leave out keep their names but show no message text
+            const agentHidden = new Set(ec.user.agentId && rooms.length ? ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                    .parameter('chatRoomIdList', rooms.map((row) => row.chatRoomId)).call()?.hiddenRoomIdList || [] : [])
             // a last message past its time, not yet deleted (phase 16): nothing of it shows (one query on the expireDate index)
             const pastDue = new Set()
             if (rooms.length) for (const row of ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', 'in', rooms.map((row) => row.chatRoomId))
@@ -1610,8 +1615,8 @@ along with this software (see the LICENSE.md file). If not, see
                     lastMessage: row.lastMessageSeq != null && !pastDue.has(row.chatRoomId + ':' + Number(row.lastMessageSeq)) ? {eventSeq: Number(row.lastMessageSeq), senderUserId: row.lastMessageUserId ?? null,
                         senderName: row.lastMessageUserId ? names[row.lastMessageUserId] || row.lastMessageUserId
                             : (actorNames[row.lastMessageActorId]?.name ?? null),
-                        sentDate: toMillis(row.lastMessageDate), snippet: hidden.has(row.lastMessageUserId) ? null : row.lastMessageSnippet ?? null, redacted: row.encrypted !== 'Y' && row.lastMessageSnippet == null, encrypted: row.encrypted === 'Y', hidden: hidden.has(row.lastMessageUserId) || null} : null,
-                    encrypted: row.encrypted === 'Y', filtered: filtered,
+                        sentDate: toMillis(row.lastMessageDate), snippet: hidden.has(row.lastMessageUserId) || agentHidden.has(row.chatRoomId) ? null : row.lastMessageSnippet ?? null, redacted: row.encrypted !== 'Y' && row.lastMessageSnippet == null, encrypted: row.encrypted === 'Y', hidden: hidden.has(row.lastMessageUserId) || null} : null,
+                    encrypted: row.encrypted === 'Y', filtered: filtered, agentHidden: agentHidden.has(row.chatRoomId) || null,
                     messageTimerSeconds: row.messageTimerSeconds != null ? Number(row.messageTimerSeconds) : null,
                     otherUserIdList: others, otherUserId: others.length === 1 ? others[0] : null, presence: null,
                     bridged: !!bridgeMap[row.chatRoomId], notConnected: (bridgeMap[row.chatRoomId] || []).some((bridge) => !bridge.connected),

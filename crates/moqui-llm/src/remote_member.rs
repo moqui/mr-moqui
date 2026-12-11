@@ -300,20 +300,70 @@ pub fn member_live_turns(facade: &EntityFacade, user_id: &str) -> Result<Option<
     }
 }
 
+/// Whether `user_id` is, or was, a remote member's user: the chat user of an agent that names a remote endpoint (a
+/// removed one stays named, disabled), or that had a turn, whether or not the agent or the endpoint is on now.
+///
+/// # Errors
+///
+/// The rows cannot be read.
+pub(crate) fn was_member(facade: &EntityFacade, user_id: &str) -> Result<bool, Error> {
+    let agents = facade
+        .find(AGENT)?
+        .eq("chatUserId", Value::string(user_id))
+        .disable_authz()
+        .list()?;
+    for agent in agents.values() {
+        if text_of(agent, "remoteEndpointId").is_some() {
+            return Ok(true);
+        }
+        let agent_id = text_of(agent, "agentId").unwrap_or_default();
+        if facade
+            .find(TURN)?
+            .eq("agentId", Value::string(agent_id))
+            .disable_authz()
+            .count()?
+            > 0
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Close turn `turn_id` when it is open: its wake failed for good, or a newer turn of its thread took its place.
+///
+/// # Errors
+///
+/// The row cannot be written.
+pub(crate) fn close_turn(facade: &EntityFacade, turn_id: &str) -> Result<(), Error> {
+    in_tx(facade, || {
+        facade
+            .find(TURN)?
+            .eq("turnId", Value::string(turn_id))
+            .condition(moqui_db::sql::Condition::is_null("closedDate"))
+            .disable_authz()
+            .update_all([("closedDate".to_string(), stamp(now_millis()))])
+            .map(|_| ())
+    })
+}
+
 /// `get#TurnRooms` (internal, for `ChatServices.find#AgentHiddenRooms`): whether the current user is a remote member
 /// (`remoteMember`), and the rooms of its live turns (`chatRoomIdList`), the only rooms its chat reads answer for.
 fn get_turn_rooms(_parameters: &Parameters, facade: &EntityFacade) -> Out {
     let user_id = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
-    let turns = if user_id.is_empty() {
-        None
+    // a member whose agent or endpoint is off, or whose endpoint was removed, is still kept to its open turns' rooms:
+    // it has none
+    let member = !user_id.is_empty() && quietly(|| was_member(facade, &user_id))?;
+    let turns = if member {
+        quietly(|| member_live_turns(facade, &user_id))?.unwrap_or_default()
     } else {
-        quietly(|| member_live_turns(facade, &user_id))?
+        Vec::new()
     };
-    let mut rooms: Vec<String> = turns.iter().flatten().map(|turn| turn.room_id.clone()).collect();
+    let mut rooms: Vec<String> = turns.iter().map(|turn| turn.room_id.clone()).collect();
     rooms.sort();
     rooms.dedup();
     Ok(BTreeMap::from([
-        ("remoteMember".to_string(), Value::Bool(turns.is_some())),
+        ("remoteMember".to_string(), Value::Bool(member)),
         (
             "chatRoomIdList".to_string(),
             Value::List(rooms.into_iter().map(Value::string).collect()),
@@ -324,7 +374,11 @@ fn get_turn_rooms(_parameters: &Parameters, facade: &EntityFacade) -> Out {
 /// Whether a wake waiting in the push outbox may still go ([`crate::a2a::push`] asks before each try): its turn is
 /// not closed or expired, and its agent's endpoint is there, not disabled, and still at `url`. An admin who removes,
 /// disables or moves the endpoint stops the wakes it had.
-pub(crate) fn wake_still_wanted(facade: &EntityFacade, turn_id: &str, url: &str) -> bool {
+///
+/// # Errors
+///
+/// The rows cannot be read: the wake is left for its next try, not failed.
+pub(crate) fn wake_still_wanted(facade: &EntityFacade, turn_id: &str, url: &str) -> Result<bool, Error> {
     let check = || -> Result<bool, Error> {
         let Some(turn) = facade
             .find(TURN)?
@@ -359,13 +413,7 @@ pub(crate) fn wake_still_wanted(facade: &EntityFacade, turn_id: &str, url: &str)
                 && text_of(&endpoint, "url").as_deref() == Some(url)
         }))
     };
-    match quietly(check) {
-        Ok(wanted) => wanted,
-        Err(error) => {
-            tracing::error!("whether the wake of turn {turn_id} may go could not be read: {error}");
-            false
-        }
-    }
+    quietly(check)
 }
 
 /// `text` with every turn token in it replaced by `mrt_[redacted]`: a wake's stored body once it is delivered or
@@ -407,16 +455,19 @@ fn fail_pending_wakes(facade: &EntityFacade, agent_id: &str, why: &str) -> Resul
     if turn_ids.is_empty() {
         return Ok(0);
     }
-    let config_ids: Vec<Value> = facade
+    let configs = facade
         .find("moqui.agent.AgentPushConfig")?
         .condition(moqui_db::sql::Condition::is_in("remoteTurnId", turn_ids))
         .select_field("pushConfigId")
+        .select_field("remoteTurnId")
         .disable_authz()
-        .list()?
+        .list()?;
+    let turn_of: std::collections::HashMap<String, String> = configs
         .values()
         .iter()
-        .filter_map(|row| text_of(row, "pushConfigId").map(Value::string))
+        .filter_map(|row| Some((text_of(row, "pushConfigId")?, text_of(row, "remoteTurnId")?)))
         .collect();
+    let config_ids: Vec<Value> = turn_of.keys().map(Value::string).collect();
     if config_ids.is_empty() {
         return Ok(0);
     }
@@ -444,6 +495,10 @@ fn fail_pending_wakes(facade: &EntityFacade, agent_id: &str, why: &str) -> Resul
                     Value::string(redact_tokens(&text_of(row, "payloadJson").unwrap_or_default())),
                 ),
             ])?;
+        // a turn whose wake failed is closed: the next message for the member is a new turn
+        if let Some(turn_id) = text_of(row, "pushConfigId").and_then(|id| turn_of.get(&id)) {
+            close_turn(facade, turn_id)?;
+        }
     }
     Ok(usize::try_from(failed).unwrap_or(0))
 }
@@ -522,14 +577,17 @@ fn prepare(facade: &EntityFacade, room_id: &str, seq: i64, agent_user_id: &str) 
     if !mentioned && !direct && !in_thread {
         return Ok(None);
     }
-    // a turn still open for this sender and thread is woken once: the member reads the room's newer messages itself
+    // a turn still open and unanswered for this sender and thread (its wake waiting or delivered, nothing replied yet)
+    // takes this message too: the member reads the room's newer messages itself. Once it replied, or its wake failed
+    // (which closes it), the message is a new turn, and the older one is closed as it is made
     let now = now_millis();
-    let open = earlier.iter().any(|row| {
+    let unanswered = earlier.iter().any(|row| {
         row.get("closedDate").is_none_or(is_empty)
             && row.get("expireDate").and_then(millis_of).is_some_and(|at| at > now)
+            && int_of(row, "repliedCount").unwrap_or(0) == 0
     });
-    if open {
-        tracing::info!("chat message {room_id}::{seq} goes to the open turn of agent {agent_id}: no second wake");
+    if unanswered {
+        tracing::info!("chat message {room_id}::{seq} goes to the unanswered turn of agent {agent_id}: no second wake");
         return Ok(None);
     }
     // one turn a message
@@ -625,6 +683,21 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let expires = now + turn_minutes(&factory) * 60_000;
     let turn_id = quietly(|| {
         in_tx(facade, || {
+            // the sender's older open turn in this thread is done: one open turn a thread, so a call with no token
+            // binds to the newest
+            let mut older = facade
+                .find(TURN)?
+                .eq("agentId", Value::string(&prepared.agent_id))
+                .eq("chatRoomId", Value::string(&room_id))
+                .eq("senderUserId", Value::string(&prepared.sender))
+                .condition(moqui_db::sql::Condition::is_null("closedDate"));
+            older = match prepared.thread_root {
+                Some(root) => older.eq("threadRootEventSeq", Value::I64(root)),
+                None => older.condition(moqui_db::sql::Condition::is_null("threadRootEventSeq")),
+            };
+            older
+                .disable_authz()
+                .update_all([("closedDate".to_string(), stamp(now))])?;
             let mut row = facade.make_value(TURN)?;
             row.set_sequenced_id_primary(facade)?;
             for (field, value) in [
@@ -702,6 +775,9 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 "remote agent {} was not woken for {room_id}::{seq}: {error}",
                 prepared.agent_id
             );
+            if let Err(error) = quietly(|| close_turn(facade, &turn_id)) {
+                tracing::error!("turn {turn_id}, whose wake was not queued, could not be closed: {error}");
+            }
             return Ok(BTreeMap::new());
         }
     };
@@ -752,7 +828,10 @@ pub fn open_turn(facade: &EntityFacade, token: &str, user_id: &str) -> Result<Tu
         return Err(refused());
     }
     if row.get("closedDate").is_some_and(|value| !is_empty(value)) {
-        return Err("the turn is closed: its replies were all used".to_string());
+        return Err(
+            "the turn is closed: its replies were used, a newer turn of its thread took its place, or its wake failed"
+                .to_string(),
+        );
     }
     if row
         .get("expireDate")
@@ -888,9 +967,10 @@ pub(crate) fn give_back(facade: &EntityFacade, turn_id: &str, replied: i64, clos
 /// `store#AgentRemoteEndpoint` (AgentAdmin): make agent `agentId` a remote member, or change or end it. The endpoint
 /// is the agent's (`remoteEndpointId`, a new one by the agent's id): `kindEnumId`, `url` (checked as an A2A push URL
 /// is), `token` (set only when given, never returned; another URL clears a stored one not given again with it,
-/// `tokenCleared`), `description` and `disabled`; a field left out keeps its value. `remove` Y unlinks the endpoint
-/// from the agent and deletes it. A change or removal fails the agent's wakes still waiting in the outbox. The agent
-/// must have a chat user (`chatUserId`).
+/// `tokenCleared`), `description` and `disabled`; a field left out keeps its value. `remove` Y disables the endpoint and
+/// forgets its token, keeping it named by the agent so its user stays kept to its (no) open turns' rooms. A change of
+/// the kind, URL, token or disabled, or a removal, fails the agent's wakes still waiting in the outbox. The agent must
+/// have a chat user (`chatUserId`).
 fn store_remote_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
         add_error("this needs the AgentAdmin permission");
@@ -919,11 +999,13 @@ fn store_remote_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out 
         .eq("endpointId", Value::string(&endpoint_id))
         .for_update(true)
         .one()?;
+    // removed: the endpoint stays named by the agent, disabled and with no token, so its user is still known as a
+    // remote member's and its chat reads stay kept to open turns (it has none); revoke its login key or OAuth grant too
     if param(parameters, "remove").as_deref() == Some("Y") {
-        agent.set("remoteEndpointId", Value::Null);
-        agent.update(facade)?;
-        if let Some(row) = existing {
-            row.delete(facade)?;
+        if let Some(mut row) = existing {
+            row.set("disabled", Value::string("Y"));
+            row.set("token", Value::Null);
+            row.update(facade)?;
         }
         fail_pending_wakes(facade, &agent_id, "the remote member's endpoint was removed")?;
         return Ok(BTreeMap::from([("agentId".to_string(), Value::string(&agent_id))]));
@@ -985,8 +1067,16 @@ fn store_remote_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out 
         agent.set("remoteEndpointId", Value::string(&endpoint_id));
         agent.update(facade)?;
     }
-    // what waits was made for the endpoint as it was
-    if existing.is_some() {
+    // what waits was made for the endpoint as it was: a change of where or how it goes, or its disabling, fails it
+    let changed = existing.as_ref().is_some_and(|stored| {
+        ["kindEnumId", "url", "disabled"]
+            .iter()
+            .any(|field| text_of(stored, field) != text_of(&row, field))
+            || param(parameters, "token")
+                .is_some_and(|token| text_of(stored, "token").as_deref() != Some(token.as_str()))
+            || cleared
+    });
+    if changed {
         fail_pending_wakes(facade, &agent_id, "the remote member's endpoint was changed")?;
     }
     Ok(BTreeMap::from([

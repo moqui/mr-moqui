@@ -147,8 +147,9 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </box-body></container-box>
             <container-box id="RemoteMemberBox"><box-header title="Remote member"/><box-toolbar>
-                <link url="removeRemoteEndpoint" text="Remove" icon="sym_o_link_off" btn-type="danger" condition="endpoint != null"
-                        confirmation="Stop waking the outside agent of ${agentId}? Its chat member stays in its rooms and is woken no more."/>
+                <link url="removeRemoteEndpoint" text="Remove" icon="sym_o_link_off" btn-type="danger"
+                        condition="endpoint != null &amp;&amp; endpoint.disabled != 'Y'"
+                        confirmation="Stop waking the outside agent of ${agentId}? Its endpoint is disabled and its token forgotten; its chat member stays in its rooms, reads none of them, and is woken no more. Revoke the member's login key or MCP connection too."/>
             </box-toolbar><box-body>
                 <label text="An outside agent (a Claude Code routine, or an agent woken by a webhook) that is this agent's chat member: a message for it wakes it here, and it reads the room and replies over MCP as the chat member. It needs the Chat member above, in AGENT_MCP_USERS." type="p" style="text-grey-8"/>
                 <form-single name="EditRemoteEndpoint" map="endpointForm" transition="storeRemoteEndpoint">

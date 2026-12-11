@@ -274,6 +274,7 @@ fn bed_with(attempts: u32) -> Bed {
     for (tool, service) in [
         ("chat_get_timeline", "org.moqui.chat.ChatServices.get#Timeline"),
         ("chat_search", "org.moqui.chat.ChatServices.search#ChatEvents"),
+        ("chat_find_rooms", "org.moqui.chat.ChatServices.find#Rooms"),
     ] {
         row(
             &facade,
@@ -676,6 +677,20 @@ fn a_mention_wakes_the_member_and_its_replies_post_in_the_turn() {
     let expired = reply_call(&bed, &member_key, json!({"turn": second, "text": "late"}));
     assert_eq!(expired["result"]["isError"], true, "{expired}");
     assert!(tool_text(&expired).contains("expired"), "{expired}");
+    // with no open turn, a write is an ordinary MCP write: a client without URL elicitations cannot make it
+    let write = rpc(
+        &bed,
+        &member_key,
+        "tools/call",
+        json!({"name": "enum_update", "arguments": {"enumId": "MCP_E1", "description": "No turn"}}),
+        json!({}),
+        json!({}),
+    );
+    assert_eq!(
+        write["error"]["code"].as_i64(),
+        Some(crate::mcp::code::MISSING_CLIENT_CAPABILITY),
+        "{write}"
+    );
 }
 
 #[test]
@@ -716,6 +731,22 @@ fn no_wake_for_an_agent_a_sender_without_agent_use_or_a_room_with_an_outsider() 
     assert!(messages_of(&bed, &outside, MEMBER)
         .iter()
         .any(|(_, _, text, _)| text.contains("outside the organization")));
+    // any agent's room list (erin's MCP client): the room with an outsider by name, with no message text
+    send(&bed, "erin", &room, "<p>plain words here</p>");
+    send(&bed, "erin", &outside, "<p>secret words there</p>");
+    let erin_key = login_key("erin");
+    let listed = rpc(
+        &bed,
+        &erin_key,
+        "tools/call",
+        json!({"name": "chat_find_rooms", "arguments": {}}),
+        json!({}),
+        json!({}),
+    );
+    let rooms = tool_text(&listed);
+    assert!(rooms.contains("plain words here"), "{rooms}");
+    assert!(!rooms.contains("secret words there"), "{rooms}");
+    assert!(rooms.contains(&outside), "still listed: {rooms}");
 }
 
 #[test]
@@ -863,7 +894,7 @@ fn a_call_with_no_token_is_bound_to_the_one_open_turn_and_reads_keep_to_its_room
     let _entered = bed.ctx.enter();
     let room = room_with(&["olaf"]);
     let other = room_with(&["olaf"]);
-    wake_in(&bed, &room, "what is the zebra count?");
+    let first = wake_in(&bed, &room, "what is the zebra count?");
     let seq = {
         let _authz = bed.ctx.disable_authz();
         crate::int_of(
@@ -878,7 +909,7 @@ fn a_call_with_no_token_is_bound_to_the_one_open_turn_and_reads_keep_to_its_room
         )
         .unwrap()
     };
-    // a message to the open turn's thread wakes nothing more: the member reads the room itself
+    // a message to the unanswered turn's thread wakes nothing more: the member reads the room itself
     login("erin");
     call(
         "org.moqui.chat.ChatServices.send#Message",
@@ -915,6 +946,38 @@ fn a_call_with_no_token_is_bound_to_the_one_open_turn_and_reads_keep_to_its_room
     assert!(
         !found_text.contains("zebra elsewhere"),
         "only the turn's rooms: {found_text}"
+    );
+    // its room list names both rooms, with the other room's message text left out
+    let listed = tool_text(&read("chat_find_rooms", json!({})));
+    assert!(listed.contains("zebra count"), "{listed}");
+    assert!(!listed.contains("zebra elsewhere"), "{listed}");
+    assert!(listed.contains(&other), "still listed: {listed}");
+
+    // once the member answered, a follow-up in the thread is a new turn, and the answered one is closed
+    let answered = reply_call(&bed, &key, json!({"turn": first, "text": "About forty."}));
+    assert_eq!(answered["result"]["isError"], false, "{answered}");
+    login("erin");
+    call(
+        "org.moqui.chat.ChatServices.send#Message",
+        &[
+            ("chatRoomId", text(&room)),
+            ("body", text("<p>and next year?</p>")),
+            ("threadRootEventSeq", Value::I64(seq)),
+        ],
+    );
+    drain(&bed);
+    let (_, follow) = next_wake(&bed);
+    assert!(
+        follow["statusUpdate"]["status"]["message"]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("next year"),
+        "{follow}"
+    );
+    assert_eq!(turns(&bed, &room), 2);
+    assert!(
+        super::open_turn(&bed.facade, &first, MEMBER).is_err(),
+        "the answered turn was closed"
     );
 
     // a write with no token goes to the one open turn's room
@@ -1120,8 +1183,110 @@ fn a_changed_endpoint_stops_its_waiting_wakes_and_no_stored_body_keeps_a_token()
         "{last:?}"
     );
     assert!(last[2].2.contains("mrt_[redacted]"), "{last:?}");
-    // and a disabled endpoint's member is no member: no chat_reply, no turn
+    // and a disabled endpoint's member is no member: no chat_reply, no turn, and its chat reads answer for no room
     assert_eq!(super::agent_of_member(&bed.facade, MEMBER).unwrap(), None);
+    let key = login_key(MEMBER);
+    let timeline = |key: &str| {
+        rpc(
+            &bed,
+            key,
+            "tools/call",
+            json!({"name": "chat_get_timeline", "arguments": {"chatRoomId": third}}),
+            json!({}),
+            json!({}),
+        )
+    };
+    let refused = timeline(&key);
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert!(tool_text(&refused).contains("open turns"), "{refused}");
+    // removed, its endpoint stays named, disabled, with no token: the member still reads no room
+    login("ada");
+    call(
+        "org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint",
+        &[("agentId", text("claude")), ("remove", text("Y"))],
+    );
+    {
+        let _authz = bed.ctx.disable_authz();
+        let endpoint = bed
+            .facade
+            .find("moqui.agent.AgentRemoteEndpoint")
+            .unwrap()
+            .eq("endpointId", text("CLAUDE"))
+            .one()
+            .unwrap()
+            .expect("kept");
+        assert_eq!(crate::text_of(&endpoint, "disabled").as_deref(), Some("Y"));
+        assert_eq!(crate::text_of(&endpoint, "token"), None);
+    }
+    let still = timeline(&key);
+    assert_eq!(still["result"]["isError"], true, "{still}");
+}
+
+#[test]
+fn a_failed_wake_closes_its_turn_so_the_next_message_wakes_again() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let url = {
+        let _authz = bed.ctx.disable_authz();
+        let row = bed
+            .facade
+            .find("moqui.agent.AgentRemoteEndpoint")
+            .unwrap()
+            .eq("endpointId", text("CLAUDE"))
+            .one()
+            .unwrap()
+            .unwrap();
+        let url = crate::text_of(&row, "url").unwrap();
+        bed.facade
+            .find("moqui.agent.AgentRemoteEndpoint")
+            .unwrap()
+            .eq("endpointId", text("CLAUDE"))
+            .update_all([("url".to_string(), text("http://127.0.0.1:9/hook"))])
+            .unwrap();
+        url
+    };
+    let room = room_with(&["olaf"]);
+    let seq = send(&bed, "erin", &room, &mention("are you there?"));
+    no_wake(&bed);
+    let failed = deliveries(&bed);
+    assert!(failed[0].1.is_some(), "failed for good: {failed:?}");
+    {
+        let _authz = bed.ctx.disable_authz();
+        let turn = bed
+            .facade
+            .find(super::TURN)
+            .unwrap()
+            .eq("chatRoomId", text(&room))
+            .one()
+            .unwrap()
+            .unwrap();
+        assert!(crate::text_of(&turn, "closedDate").is_some(), "its turn is closed");
+        bed.facade
+            .find("moqui.agent.AgentRemoteEndpoint")
+            .unwrap()
+            .eq("endpointId", text("CLAUDE"))
+            .update_all([("url".to_string(), text(&url))])
+            .unwrap();
+    }
+    // the sender's next message in that thread wakes the member
+    login("erin");
+    call(
+        "org.moqui.chat.ChatServices.send#Message",
+        &[
+            ("chatRoomId", text(&room)),
+            ("body", text("<p>hello?</p>")),
+            ("threadRootEventSeq", Value::I64(seq)),
+        ],
+    );
+    drain(&bed);
+    let (_, body) = next_wake(&bed);
+    assert!(
+        body["statusUpdate"]["status"]["message"]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("hello?"),
+        "{body}"
+    );
 }
 
 #[test]
