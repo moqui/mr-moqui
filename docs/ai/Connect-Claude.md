@@ -10,7 +10,8 @@ Connect an agent as its own user, not as a person's login:
 
 - Make a user for the agent and the job (`claude-ops`, `claude-dev`), and give it only the groups that job needs: a login
   key carries all of its user's authority.
-- Add the user to `AGENT_MCP_USERS`, which grants `McpServerUse` and `AgentUse`. A person who connects their own Claude
+- Add the user to `AGENT_MCP_USERS`, which grants `McpServerUse` and `AgentUse`, and the chat services the chat tools
+  call (each still checks the room). A person who connects their own Claude
   Code needs the same group.
 - Make a login key for it: `POST /rest/login` as that user with `createLoginKey=true` and a `deviceName` (`Claude
   Code`) answers a `loginKey`, which then shows in the user's device list, where signing it out ends it. An
