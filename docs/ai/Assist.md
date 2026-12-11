@@ -179,7 +179,10 @@ enumeration, so the UserAccount screens offer it). The demo user `john.doe` call
   text's ways with a name: any case and punctuation, accents, the words joined by any space, hyphen or period, a
   doubled last letter ("Pipp"), and one letter off in a word of five or more letters. A word that only begins with the
   name ("Pipeline", "Pip's") and the name later in a sentence do not wake. Once a user has a name only it wakes their
-  assistant ("Assist, …" does not); with none, "Assist" does (`name::wake_name`).
+  assistant ("Assist, …" does not); with none, "Assist" does (`name::wake_name`). The desktop app's shell listens for
+  it on the device ([Desktop-Client](../ui/Desktop-Client.md), "Assist in the shell"): the same rules in
+  `moqui.speech.addressed` (`js/WebrootSpeech.js`, its spec's cases the server's), only the request leaving the
+  computer.
 
 ## Turns and the window
 
