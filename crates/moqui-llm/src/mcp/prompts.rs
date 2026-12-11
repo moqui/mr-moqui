@@ -147,6 +147,14 @@ fn fill(body: &str, given: &BTreeMap<String, String>, cap: usize) -> (String, Ve
         let Some(close) = after.find("}}") else {
             break !push(&mut out, &rest[open..]);
         };
+        // an earlier {{ that never closed: its text stays, and the last {{ before this }} is the opening
+        if let Some(inner) = after[..close].rfind("{{") {
+            if !push(&mut out, &rest[open..open + 2 + inner]) {
+                break true;
+            }
+            rest = &after[inner..];
+            continue;
+        }
         let name = after[..close].trim();
         let pushed = match given.get(name) {
             Some(value) => {
@@ -279,6 +287,9 @@ mod fill_tests {
         assert_eq!(text, "Order O-1 {{note}}, rush; {{unknown}} and {{ open");
         assert_eq!(used, vec!["orderId".to_string(), "note".to_string()]);
         assert!(!cut);
+        // an unclosed {{ before a placeholder does not swallow it
+        let (text, used, _) = fill("Use {{ for x. Order {{orderId}}.", &given, 1000);
+        assert_eq!((text.as_str(), used.len()), ("Use {{ for x. Order O-1 {{note}}.", 1));
     }
 
     #[test]

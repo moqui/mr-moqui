@@ -1835,3 +1835,65 @@ fn a_resource_is_cut_to_max_result_bytes() {
         text.len()
     );
 }
+
+#[test]
+fn a_rooms_wiki_space_follows_the_agent_chat_rule_and_a_remote_member_reads_no_other() {
+    let bed = bed("");
+    let _entered = bed.ctx.enter();
+    let _ = ready(&bed);
+    for (room, encrypted, space) in [("R_ENC", "Y", "SP_ENC"), ("R_OK", "N", "SP_OK")] {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatRoom",
+            &[
+                ("chatRoomId", room),
+                ("roomName", room),
+                ("encrypted", encrypted),
+                ("wikiSpaceId", space),
+            ],
+        );
+    }
+    let caller = |user: &str| super::Caller {
+        user_id: user.to_string(),
+        username: user.to_string(),
+        base_url: "https://moqui.example.com".to_string(),
+        read_only: false,
+    };
+    // signed in as the caller, as authenticate leaves a request
+    let readable = |user: &str, space: &str| {
+        moqui_core::user::internal_login_user(user).unwrap();
+        let readable = super::resources::wiki_space_for_agent(&bed.factory, &caller(user), space);
+        moqui_core::user::logout().unwrap();
+        readable
+    };
+    // a person: a room's space but an encrypted room's, and a space of no room
+    assert!(readable(USER, "SP_OK"));
+    assert!(!readable(USER, "SP_ENC"), "an encrypted room's boards");
+    assert!(readable(USER, "SP_PLAIN"));
+    // a remote member (an agent whose chat user it is names an endpoint): no space of no room, no room outside its turns
+    row(
+        &bed.facade,
+        "moqui.agent.AgentRemoteEndpoint",
+        &[
+            ("endpointId", "EP1"),
+            ("kindEnumId", "ArekWebhook"),
+            ("url", "https://hooks.example.com/x"),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.agent.AgentDefinition",
+        &[
+            ("agentId", "remote1"),
+            ("agentName", "Remote"),
+            ("surfaces", "chat"),
+            ("chatUserId", OTHER),
+            ("remoteEndpointId", "EP1"),
+        ],
+    );
+    assert!(
+        !readable(OTHER, "SP_PLAIN"),
+        "a remote member reads no space of no room"
+    );
+    assert!(!readable(OTHER, "SP_OK"), "nor a room outside its open turns");
+}

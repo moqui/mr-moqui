@@ -37,11 +37,23 @@ pub(super) fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
     index(ctx)
         .skills
         .iter()
-        .map(|skill| Listed {
+        .map(|skill| {
+            // a learned skill's title and description are model-written: said so, on one line each
+            let learned = skill.provenance == Provenance::Learned;
+            let mark = |text: &str| {
+                if learned {
+                    format!("(learned, not reviewed) {}", crate::prompt::one_line(text, 160))
+                } else {
+                    text.to_string()
+                }
+            };
+            (skill, mark(&skill.title), mark(&skill.description))
+        })
+        .map(|(skill, title, description)| Listed {
             uri: format!("moqui://skill/{}", encode(&skill.name)),
             name: skill.name.clone(),
-            title: skill.title.clone(),
-            description: skill.description.clone(),
+            title,
+            description,
             mime_type: "text/markdown".to_string(),
             last_modified: None,
         })

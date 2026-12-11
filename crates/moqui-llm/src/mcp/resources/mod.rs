@@ -43,7 +43,7 @@ use serde_json::{json, Map, Value as Json};
 use super::server::McpError;
 use super::tools::{count_hit, Ctx};
 use super::Caller;
-use moqui_core::context::ExecutionContextFactory;
+use moqui_core::context::{AgentOrigin, ExecutionContext, ExecutionContextFactory};
 
 /// The scheme every resource of this server is named in.
 pub const SCHEME: &str = "moqui://";
@@ -175,8 +175,11 @@ fn decode(text: &str) -> Option<String> {
     let mut at = 0;
     while at < bytes.len() {
         if bytes[at] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(at + 1..at + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
+            let hex = bytes.get(at + 1..at + 3)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
             at += 3;
         } else {
             out.push(bytes[at]);
@@ -248,6 +251,9 @@ impl Kind {
                 to you, with its notes; moqui://constitution is the whole", "mimeType": "text/markdown"}),
             ],
             Kind::Wiki => vec![
+                json!({"uriTemplate": "moqui://wiki/{spaceId}", "name": "wiki-space-root",
+                "title": "A wiki space's root page", "description": "The root page of a wiki space you may view",
+                "mimeType": "text/markdown"}),
                 json!({"uriTemplate": "moqui://wiki/{spaceId}/{+pagePath}{?version}", "name": "wiki-page",
                 "title": "A wiki page", "description": "A wiki page's own text (Markdown for an md page) in a space \
                 you may view; version names an older one", "mimeType": "text/markdown"}),
@@ -298,7 +304,15 @@ pub(super) fn role_permits(ctx: &Ctx<'_>, service: &str) -> bool {
     if groups.is_empty() {
         return true;
     }
-    match moqui_core::user::group_permits(&groups, "AT_SERVICE", service, "view") {
+    // the service's own action, as the catalog checks an exposed service's
+    let action = match moqui_core::service::call::ToolService::of(service) {
+        Ok(found) => found.authz_action().to_string(),
+        Err(error) => {
+            tracing::error!("the service {service} of an MCP resource is not usable: {error}");
+            return false;
+        }
+    };
+    match moqui_core::user::group_permits(&groups, "AT_SERVICE", service, &action) {
         Ok(permits) => permits,
         Err(error) => {
             tracing::error!(
@@ -307,6 +321,33 @@ pub(super) fn role_permits(ctx: &Ctx<'_>, service: &str) -> bool {
             false
         }
     }
+}
+
+/// `work` under the MCP agent's origin, as a `tools/call` runs (`ec.user.agentId`): the chat rules of an agent's reads
+/// (`find#AgentHiddenRooms`) hold for a room's wiki space as for its timeline.
+fn as_agent<T>(ctx: &Ctx<'_>, work: impl FnOnce() -> T) -> T {
+    let before = ExecutionContext::with_current(|ec| {
+        let before = ec.agent_origin();
+        ec.set_agent_origin(Some(AgentOrigin {
+            mesh_session: None,
+            floor_scope: None,
+            agent_id: ctx.agent.agent_id.clone(),
+            run_id: None,
+            withheld: None,
+        }));
+        before
+    })
+    .flatten();
+    let done = work();
+    ExecutionContext::with_current(|ec| ec.set_agent_origin(before));
+    done
+}
+
+/// Whether `caller` may read wiki space `space` by the agent rule (a room's space, a remote member), for tests.
+#[cfg(test)]
+pub(crate) fn wiki_space_for_agent(factory: &Arc<ExecutionContextFactory>, caller: &Caller, space: &str) -> bool {
+    let ctx = Ctx::new(factory, caller).expect("the MCP agent");
+    as_agent(&ctx, || wiki::agent_may_read_space(&ctx, space))
 }
 
 /// The caller's listed resources, from the cache while it is fresh.
@@ -325,7 +366,7 @@ fn listed_all(ctx: &Ctx<'_>) -> Arc<[Listed]> {
 pub fn list(factory: &Arc<ExecutionContextFactory>, caller: &Caller, params: &Json) -> Result<Json, McpError> {
     count_hit("resources/list")?;
     let ctx = Ctx::new(factory, caller)?;
-    let all = listed_all(&ctx);
+    let all = as_agent(&ctx, || listed_all(&ctx));
     let (page, next) = super::lists::page(&all, params, PAGE)?;
     let mut result = json!({"resultType": "complete",
         "resources": page.iter().map(Listed::to_json).collect::<Vec<_>>(),
@@ -374,7 +415,7 @@ pub fn read(factory: &Arc<ExecutionContextFactory>, caller: &Caller, params: &Js
     let parsed = MoquiUri::parse(uri).ok_or_else(|| not_found(uri))?;
     let kind = Kind::of(&parsed.kind).ok_or_else(|| not_found(uri))?;
     let ctx = Ctx::new(factory, caller)?;
-    let read = kind.read(&ctx, &parsed).ok_or_else(|| not_found(uri))?;
+    let read = as_agent(&ctx, || kind.read(&ctx, &parsed)).ok_or_else(|| not_found(uri))?;
     let cap = usize::try_from(crate::facade(factory).conf().mcp.max_result_bytes).unwrap_or(usize::MAX);
     let mut content = match read.content {
         Content::Text { mime_type, mut text } => {
@@ -389,7 +430,8 @@ pub fn read(factory: &Arc<ExecutionContextFactory>, caller: &Caller, params: &Js
             json!({"uri": uri, "mimeType": mime_type, "text": text})
         }
         Content::Blob { mime_type, bytes } => {
-            if bytes.len() > cap {
+            // the cap is on what is sent: base64, four bytes for three
+            if bytes.len().div_ceil(3).saturating_mul(4) > cap {
                 return Err(McpError::invalid_params(format!(
                     "the resource {uri} is larger than this server's max-result-bytes"
                 )));

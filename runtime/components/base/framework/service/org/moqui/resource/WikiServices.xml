@@ -628,6 +628,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="extraPathNameList" type="List"/>
             <parameter name="versionName"/>
             <parameter name="baseLinkUrl"><description>What a markdown page's relative links resolve against: a path of this server (/apps/...); a URL with a scheme or a host, or with a backslash, is ignored</description></parameter>
+            <parameter name="textOnly" type="Boolean" default="false"><description>The page's own text and type alone
+                (pageText, wikiType, exists): nothing is rendered and no script page runs (an MCP resource's read)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="pageHtml"/>
@@ -657,6 +659,7 @@ along with this software (see the LICENSE.md file). If not, see
             const type = ec.service.sync().name('org.moqui.resource.WikiServices.check#WikiPageType')
                     .parameters({location: ref.location, classify: true}).call()
             wikiType = type.wikiType
+            if (textOnly) return
             const anyHtml = space?.allowAnyHtml === 'Y'
             const asText = () => { renderedAs = 'text'; return `<pre class="wiki-page-text">${WebUtilities.encodeHtml(text)}</pre>` }
             // a script page runs only in a space that allows them and keeps its pages in its own place in the database

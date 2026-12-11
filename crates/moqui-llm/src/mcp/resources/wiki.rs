@@ -12,12 +12,20 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Wiki pages as resources: `moqui://wiki/{spaceId}/{+pagePath}{?version}`, a page's own text (an md page's Markdown,
-//! an html page's HTML, any other type as text) as `WikiServices.render#WikiPage` gives it to the caller, which checks
-//! that they may view it (the space's and the page's `restrictView`); an older version by `version`. Listed: the 50
-//! pages last changed (`WikiPageHistory.changeDateTime`) that the caller may view (`get#WikiPageAccess`).
+//! Wiki pages as resources: `moqui://wiki/{spaceId}/{+pagePath}{?version}` (a space's root page `moqui://wiki/{spaceId}`),
+//! a page's own text (an md page's Markdown, an html page's HTML, any other type as text) as `WikiServices.render#WikiPage`
+//! gives it with `textOnly` (nothing rendered, no script page run) to the caller, which checks that they may view it
+//! (the space's and the page's `restrictView`); an older version by `version`.
+//!
+//! A space that is a chat room's (its boards) follows the rule of an agent's chat reads: no encrypted room, no room with
+//! members from outside the organization, and for a remote member only its open turns' rooms
+//! (`ChatServices.find#AgentHiddenRooms`, by the agent origin the read runs under). A remote member reads no other
+//! space: it is an outside agent's user, not a person of the organization.
+//!
+//! Listed: the 50 pages last changed (`WikiPageHistory.changeDateTime`) that the caller may view, a space's access asked
+//! once (`get#WikiPageAccess`) and a page's own only when it restricts its view.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use moqui_lib::object::Value;
 
@@ -28,17 +36,24 @@ use moqui_core::service::call::{sync_checked, CallOptions};
 
 const RENDER: &str = "org.moqui.resource.WikiServices.render#WikiPage";
 const ACCESS: &str = "org.moqui.resource.WikiServices.get#WikiPageAccess";
+const HIDDEN: &str = "org.moqui.chat.ChatServices.find#AgentHiddenRooms";
 /// The most pages listed.
 const LISTED: usize = 50;
 /// The most recent changes looked at to find them.
-const LOOKED_AT: usize = 400;
+const LOOKED_AT: i64 = 400;
 
-fn call(name: &str, parameters: &[(&str, Value)]) -> Option<BTreeMap<String, Value>> {
+/// `name` called as the caller; with `internal`, with authorization off, for a service that answers for the current user
+/// alone (`get#WikiPageAccess` with no `userId`, `find#AgentHiddenRooms`) and so is not granted to MCP users.
+fn call(name: &str, parameters: &[(&str, Value)], internal: bool) -> Option<BTreeMap<String, Value>> {
     let parameters: BTreeMap<String, Value> = parameters
         .iter()
         .map(|(key, value)| ((*key).to_string(), value.clone()))
         .collect();
-    match sync_checked(name, &parameters, &CallOptions::default()) {
+    let options = CallOptions {
+        disable_authz: internal,
+        ..CallOptions::default()
+    };
+    match sync_checked(name, &parameters, &options) {
         Ok(out) => Some(out),
         Err(error) => {
             tracing::debug!("{name} refused or failed for an MCP resource: {error}");
@@ -52,10 +67,88 @@ fn truthy(value: &Value) -> bool {
     matches!(value, Value::Bool(true)) || matches!(moqui_lib::object::to_plain_string(value).as_str(), "true" | "Y")
 }
 
-fn may_view(wiki_page_id: &str) -> bool {
-    call(ACCESS, &[("wikiPageId", Value::string(wiki_page_id))])
-        .and_then(|out| out.get("canView").map(truthy))
-        .unwrap_or(false)
+/// What the caller may see of a space: whether it views it, and whether it is an agent's to read (a room's space the
+/// chat rule hides, or any space for a remote member but its turns' rooms).
+struct Spaces<'a, 'c> {
+    ctx: &'a Ctx<'c>,
+    remote_member: bool,
+    known: HashMap<String, bool>,
+}
+
+impl<'a, 'c> Spaces<'a, 'c> {
+    fn new(ctx: &'a Ctx<'c>) -> Self {
+        let remote_member =
+            crate::run::quietly(|| crate::remote_member::was_member(&ctx.facade, &ctx.user.user_id)).unwrap_or(true);
+        Self {
+            ctx,
+            remote_member,
+            known: HashMap::new(),
+        }
+    }
+
+    /// Whether the space is the caller's to read here (its access and the agent rule), asked once.
+    fn readable(&mut self, space: &str) -> bool {
+        if let Some(known) = self.known.get(space) {
+            return *known;
+        }
+        let readable = self.agent_may_read(space)
+            && call(ACCESS, &[("wikiSpaceId", Value::string(space))], true)
+                .and_then(|out| out.get("canView").map(truthy))
+                .unwrap_or(false);
+        self.known.insert(space.to_string(), readable);
+        readable
+    }
+
+    fn agent_may_read(&self, space: &str) -> bool {
+        let room = crate::run::quietly(|| {
+            self.ctx
+                .facade
+                .find("moqui.chat.ChatRoom")?
+                .eq("wikiSpaceId", Value::string(space))
+                .select_field("chatRoomId")
+                .disable_authz()
+                .one()
+        });
+        let room = match room {
+            Ok(room) => room.and_then(|room| text_of(&room, "chatRoomId")),
+            Err(error) => {
+                tracing::error!("whether wiki space {space} is a room's could not be read: {error}");
+                return false;
+            }
+        };
+        let Some(room) = room else {
+            // a space of no room: a person's, never a remote member's
+            return !self.remote_member;
+        };
+        call(
+            HIDDEN,
+            &[
+                ("chatRoomIdList", Value::List(vec![Value::string(&room)])),
+                ("forRead", Value::Bool(true)),
+            ],
+            true,
+        )
+        .is_some_and(|out| match out.get("hiddenRoomIdList") {
+            Some(Value::List(hidden)) => hidden.is_empty(),
+            _ => true,
+        })
+    }
+}
+
+/// [`Spaces::agent_may_read`] for one space.
+#[cfg(test)]
+pub(super) fn agent_may_read_space(ctx: &Ctx<'_>, space: &str) -> bool {
+    Spaces::new(ctx).agent_may_read(space)
+}
+
+/// The URI of a page.
+fn uri_of(space: &str, path: &str) -> String {
+    let mut uri = format!("moqui://wiki/{}", encode(space));
+    if !path.is_empty() {
+        uri.push('/');
+        uri.push_str(&encode_path(path));
+    }
+    uri
 }
 
 pub(super) fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
@@ -68,7 +161,7 @@ pub(super) fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             .select_field("wikiPageId")
             .select_field("changeDateTime")
             .order_by("changeDateTime", true)
-            .limit(LOOKED_AT as i64)
+            .limit(LOOKED_AT)
             .disable_authz()
             .list()
     });
@@ -79,6 +172,7 @@ pub(super) fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             return Vec::new();
         }
     };
+    let mut spaces = Spaces::new(ctx);
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     for change in recent.values() {
@@ -101,13 +195,19 @@ pub(super) fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
         let Ok(Some(page)) = page else {
             continue;
         };
-        let (Some(space), path) = (
-            text_of(&page, "wikiSpaceId"),
-            text_of(&page, "pagePath").unwrap_or_default(),
-        ) else {
+        let Some(space) = text_of(&page, "wikiSpaceId") else {
             continue;
         };
-        if !may_view(&page_id) {
+        let path = text_of(&page, "pagePath").unwrap_or_default();
+        if !spaces.readable(&space) {
+            continue;
+        }
+        // a page that restricts its own view is asked about itself
+        if text_of(&page, "restrictView").as_deref() == Some("Y")
+            && !call(ACCESS, &[("wikiPageId", Value::string(&page_id))], true)
+                .and_then(|out| out.get("canView").map(truthy))
+                .unwrap_or(false)
+        {
             continue;
         }
         let name = path
@@ -116,13 +216,8 @@ pub(super) fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             .filter(|name| !name.is_empty())
             .unwrap_or(&space)
             .to_string();
-        let mut uri = format!("moqui://wiki/{}", encode(&space));
-        if !path.is_empty() {
-            uri.push('/');
-            uri.push_str(&encode_path(&path));
-        }
         out.push(Listed {
-            uri,
+            uri: uri_of(&space, &path),
             name,
             title: if path.is_empty() {
                 space.clone()
@@ -142,24 +237,25 @@ pub(super) fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
 
 pub(super) fn read(ctx: &Ctx<'_>, uri: &MoquiUri) -> Option<Read> {
     let (space, path) = uri.segments.split_first()?;
-    if !role_permits(ctx, RENDER) {
+    if !role_permits(ctx, RENDER) || !Spaces::new(ctx).agent_may_read(space) {
         return None;
     }
     let path = path.join("/");
     let mut parameters = vec![
         ("wikiSpaceId", Value::string(space)),
         ("pagePath", Value::string(&path)),
+        ("textOnly", Value::Bool(true)),
     ];
     if let Some(version) = uri.param("version") {
         parameters.push(("versionName", Value::string(version)));
     }
-    let out = call(RENDER, &parameters)?;
+    let out = call(RENDER, &parameters, false)?;
     if !out.get("exists").is_some_and(truthy) {
         return None;
     }
     let text = out.get("pageText").map(moqui_lib::object::to_plain_string)?;
     let mime_type = match out.get("wikiType").map(moqui_lib::object::to_plain_string).as_deref() {
-        Some("md") => "text/markdown",
+        Some("md" | "markdown") => "text/markdown",
         Some("html") => "text/html",
         _ => "text/plain",
     };
@@ -168,6 +264,37 @@ pub(super) fn read(ctx: &Ctx<'_>, uri: &MoquiUri) -> Option<Read> {
             mime_type: mime_type.to_string(),
             text,
         },
-        last_modified: None,
+        last_modified: last_changed(ctx, space, &path),
     })
+}
+
+/// When the page last changed, by its history.
+fn last_changed(ctx: &Ctx<'_>, space: &str, path: &str) -> Option<String> {
+    let page = crate::run::quietly(|| {
+        ctx.facade
+            .find("moqui.resource.wiki.WikiPage")?
+            .eq("wikiSpaceId", Value::string(space))
+            .eq("pagePath", Value::string(path))
+            .disable_authz()
+            .one()
+    })
+    .ok()
+    .flatten()?;
+    let page_id = text_of(&page, "wikiPageId")?;
+    let latest = crate::run::quietly(|| {
+        ctx.facade
+            .find("moqui.resource.wiki.WikiPageHistory")?
+            .eq("wikiPageId", Value::string(&page_id))
+            .order_by("changeDateTime", true)
+            .limit(1)
+            .disable_authz()
+            .list()
+    })
+    .ok()?;
+    latest
+        .values()
+        .first()
+        .and_then(|row| row.get("changeDateTime"))
+        .and_then(millis_of)
+        .map(crate::a2a::types::rfc3339)
 }
