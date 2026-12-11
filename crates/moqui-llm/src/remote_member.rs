@@ -414,26 +414,37 @@ fn get_turn_rooms(_parameters: &Parameters, facade: &EntityFacade) -> Out {
     ]))
 }
 
-/// Whether a wake waiting in the push outbox may still go ([`crate::a2a::push`] asks before each try): its turn is
-/// not closed or expired, and its agent's endpoint is there, not disabled, and still at `url`. An admin who removes,
-/// disables or moves the endpoint stops the wakes it had.
+/// Whether a routine's fire that failed may be sent again. Claude Code's fire API has no idempotency key: a fire the API
+/// got starts a session whether or not its answer comes back, so only a fire it never got (no connection) or one it
+/// refused in a way that started nothing (429, 500, 503, as its reference has them for a retry) is sent again; a
+/// timeout or a connection lost after the request went out is not, so one message never starts two sessions.
+pub(crate) fn routine_may_retry(status: Option<u16>, never_sent: bool) -> bool {
+    match status {
+        Some(status) => matches!(status, 429 | 500 | 503),
+        None => never_sent,
+    }
+}
+
+/// Whether a wake waiting in the push outbox may still go ([`crate::a2a::push`] asks before each try), and then how its
+/// member is woken: its turn is not closed or expired, and its agent's endpoint is there, not disabled, and still at
+/// `url`. An admin who removes, disables or moves the endpoint stops the wakes it had. `None`: it may not go.
 ///
 /// # Errors
 ///
 /// The rows cannot be read: the wake is left for its next try, not failed.
-pub(crate) fn wake_still_wanted(facade: &EntityFacade, turn_id: &str, url: &str) -> Result<bool, Error> {
+pub(crate) fn wake_still_wanted(facade: &EntityFacade, turn_id: &str, url: &str) -> Result<Option<Kind>, Error> {
     #[cfg(test)]
     if moqui_lib::sync::lock(&FAILING_CHECKS).iter().any(|id| id == turn_id) {
         return Err(Error::new("the turn could not be read (a test)"));
     }
-    let check = || -> Result<bool, Error> {
+    let check = || -> Result<Option<Kind>, Error> {
         let Some(turn) = facade
             .find(TURN)?
             .eq("turnId", Value::string(turn_id))
             .disable_authz()
             .one()?
         else {
-            return Ok(false);
+            return Ok(None);
         };
         if turn.get("closedDate").is_some_and(|value| !is_empty(value))
             || turn
@@ -441,7 +452,7 @@ pub(crate) fn wake_still_wanted(facade: &EntityFacade, turn_id: &str, url: &str)
                 .and_then(millis_of)
                 .is_none_or(|at| at <= now_millis())
         {
-            return Ok(false);
+            return Ok(None);
         }
         let agent_id = text_of(&turn, "agentId").unwrap_or_default();
         let Some(agent) = facade
@@ -450,14 +461,16 @@ pub(crate) fn wake_still_wanted(facade: &EntityFacade, turn_id: &str, url: &str)
             .disable_authz()
             .one()?
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(user_id) = text_of(&agent, "chatUserId") else {
-            return Ok(false);
+            return Ok(None);
         };
-        Ok(member_of(facade, &user_id)?.is_some_and(|(member, endpoint)| {
-            text_of(&member, "agentId").as_deref() == Some(agent_id.as_str())
-                && text_of(&endpoint, "url").as_deref() == Some(url)
+        Ok(member_of(facade, &user_id)?.and_then(|(member, endpoint)| {
+            (text_of(&member, "agentId").as_deref() == Some(agent_id.as_str())
+                && text_of(&endpoint, "url").as_deref() == Some(url))
+            .then(|| text_of(&endpoint, "kindEnumId").and_then(|kind| Kind::parse(&kind)))
+            .flatten()
         }))
     };
     quietly(check)
