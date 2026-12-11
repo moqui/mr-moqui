@@ -132,3 +132,29 @@ Every repo has its own stage (`AgentCodeRepoForge`), movable in **either directi
   - **Repos:** `deploy/scripts/migrate-repo.sh rollback <owner/repo>` moves any repo back toward `github` without losing commits or PR/MR history.
   - **Hosts:** `deploy/install/homelab-install.sh uninstall --host <host>` cleanly removes a single host without affecting others; `gary` is never touched unless `--host gary` is explicitly passed.
 - **What stays out of `mr-moqui`:** No further React→QVue rewrite of T3 Code inside `mr-moqui`. `mr-moqui` remains focused on the Rust control plane (`moqui-kube`, `moqui-git`/Smithy, `moqui-egress`, `moqui-llm`, `deploy/`).
+
+---
+
+## 4. Host OOM & Memory-Exhaustion Prevention
+
+### Why a Host Wedge Can Happen Without Host Guards
+Kubernetes Pod quotas (`deploy/quota/agent-code-quotas.yaml`), `exec/mod.rs` (`oom_score_adj=1000`), and `deploy/tofu/modules/talos-cell/main.tf` protect **containerized Pods**, but they do **not** stop bare-host build stampedes on in-place Linux nodes (`reddesktop` 31 GiB RAM + 8 GiB zram):
+1. Concurrent bare-host builds (for example Android Gradle + NDK `clang++` at 16.5 GiB alongside `cargo check` / `clippy-driver`) run unconfined in `user-1000.slice` with no memory cap or lock.
+2. Fedora mounts `/tmp` and `/dev/shm` as `tmpfs` at 50% of RAM each (16 GiB + 16 GiB), so stale temp files silently consume gigabytes of RAM and push workloads into `/dev/zram0` swap thrashing.
+3. Without explicit kubelet memory reservations and systemd protections for `sshd`, `tailscaled`, and `t3code.service`, the kernel OOM-kills system Pods (`local-path-prov`) and stalls SSH/Tailscale/T3.
+
+### 5-Layer Defense (Enforced in Code & Installer)
+
+| Layer | File | Hard Enforcement |
+|---|---|---|
+| **1. Protect reachability daemons** | `deploy/install/harden-host-memory.sh` | Systemd drop-ins set `OOMScoreAdjust=-900`, `MemoryMin=128M`, `CPUWeight=500`, `IOWeight=500` on `sshd` and `tailscaled`, plus `MemoryLow=512M`, `CPUWeight=500`, `IOWeight=500` on user `t3code.service`. |
+| **2. Serialize & hard-cap heavy host builds** | `deploy/scripts/moqui-build-run.sh` + `moqui-builds.slice` | `flock` allows only 1 heavy build at a time; redirects `TMPDIR` to disk-backed `/var/tmp/moqui-build-$UID`; sets `GRADLE_OPTS="-Xmx4g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false"` and `CARGO_BUILD_JOBS=$((nproc - 2))`; runs in `moqui-builds.slice` with `MemoryHigh=50%`, `MemoryMax=60%`, `MemorySwapMax=1G`, `CPUQuota`, `ManagedOOMMemoryPressure=kill`, and `choom -n +900`. |
+| **3. Cap RAM-backed `/tmp` + auto-sweep** | `deploy/install/harden-host-memory.sh` | Caps `/tmp` `tmpfs` at `size=2G` (`tmp.mount.d/10-moqui-size-cap.conf`), installs 6h `systemd-tmpfiles.d` + hourly user `moqui-tmp-clean.timer` for `/tmp` and `/dev/shm`, and sets `systemd-oomd` `SwapUsedLimit=60%` / `DefaultMemoryPressureDurationSec=15s`. |
+| **4. K3s kubelet memory reservations** | `deploy/install/homelab-install.sh` | Passes `--kubelet-arg` reservations matching `talos-cell`: `system-reserved=memory=4Gi,cpu=1000m`, `kube-reserved=memory=1Gi,cpu=500m`, `eviction-hard=memory.available<2Gi,nodefs.available<10%,imagefs.available<15%`, `eviction-soft=memory.available<4Gi` (`30s`), and `pod-pids-limit=4096`. |
+| **5. Guaranteed-QoS K8s Pods for builds/agents** | `deploy/quota/agent-code-quotas.yaml`, `crates/moqui-code/src/exec/mod.rs` | `maxLimitRequestRatio: 1` (zero overcommit), bounded `emptyDir` `sizeLimit`, and `oom_score_adj=1000` on every agent tool spawn. |
+
+### Immediate Activation & Verification
+- **User-level (no sudo, active immediately):** `deploy/install/harden-host-memory.sh apply-user`
+- **System-level (sudo, automatic in `homelab-install.sh install`):** `deploy/install/harden-host-memory.sh apply`
+- **Wrap heavy local builds:** `deploy/scripts/moqui-build-run.sh -- cargo test ...` or `deploy/scripts/moqui-build-run.sh -- ./gradlew assembleDebug ...`
+- **Audit live host health:** `deploy/install/harden-host-memory.sh status` and `deploy/install/homelab-install.sh preflight`

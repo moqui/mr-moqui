@@ -60,6 +60,9 @@ set -u
 echo "hostname: $(hostname)"
 echo "os: $(. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-unknown}" || uname -srm)"
 echo "cpu/ram: $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo ?) CPUs, $(free -h 2>/dev/null | awk "/^Mem:/{print \$2 \" total, \" \$7 \" avail\"}" || echo n/a)"
+echo "swap: $(free -h 2>/dev/null | awk "/^Swap:/{print \$3 \" used / \" \$2 \" total\"}" || echo n/a)"
+echo "tmpfs: $(df -h /tmp /dev/shm 2>/dev/null | awk "NR>1{printf \"%s=%s/%s \", \$6, \$3, \$2}" || echo n/a)"
+echo "oomd: $(systemctl is-active systemd-oomd 2>/dev/null || echo inactive)"
 echo "disk(/): $(df -h / 2>/dev/null | awk "NR==2{print \$4 \" free / \" \$2 \" (\" \$5 \" used)\"}")"
 if command -v nvidia-smi >/dev/null 2>&1; then
     echo "gpus: $(nvidia-smi -L 2>&1 | tr "\n" ";" )"
@@ -90,14 +93,42 @@ cmd_preflight() {
     log "Preflight complete (zero changes made)."
 }
 
+K3S_SYSTEM_RESERVED_MEM="${K3S_SYSTEM_RESERVED_MEM:-4Gi}"
+K3S_KUBE_RESERVED_MEM="${K3S_KUBE_RESERVED_MEM:-1Gi}"
+K3S_EVICTION_HARD_MEM="${K3S_EVICTION_HARD_MEM:-2Gi}"
+K3S_EVICTION_SOFT_MEM="${K3S_EVICTION_SOFT_MEM:-4Gi}"
+
+K3S_KUBELET_ARGS=(
+    "--kubelet-arg=system-reserved=memory=${K3S_SYSTEM_RESERVED_MEM},cpu=1000m"
+    "--kubelet-arg=kube-reserved=memory=${K3S_KUBE_RESERVED_MEM},cpu=500m"
+    "--kubelet-arg=eviction-hard=memory.available<${K3S_EVICTION_HARD_MEM},nodefs.available<10%,imagefs.available<15%"
+    "--kubelet-arg=eviction-soft=memory.available<${K3S_EVICTION_SOFT_MEM}"
+    "--kubelet-arg=eviction-soft-grace-period=memory.available=30s"
+    "--kubelet-arg=pod-pids-limit=4096"
+)
+
+harden_host() {
+    local host="$1"
+    log "Applying host OOM/memory/tmpfs protections on $host (plan 17 §4)"
+    if $DRY_RUN; then
+        printf '[dry-run %s] deploy/install/harden-host-memory.sh apply\n' "$host"
+    elif is_local "$host"; then
+        "$root/deploy/install/harden-host-memory.sh" apply
+    else
+        ssh "$host" "bash -s -- apply" < "$root/deploy/install/harden-host-memory.sh"
+    fi
+}
+
 install_spongebob() {
+    harden_host "$HOST_CONTROL_PLANE"
     log "Installing control plane + MR Moqui + Smithy + PostgreSQL 18 on $HOST_CONTROL_PLANE"
     run_on "$HOST_CONTROL_PLANE" "
 if ! command -v k3s >/dev/null 2>&1; then
     curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION='${K3S_VERSION}' sh -s - server \
         --write-kubeconfig-mode 644 \
         --disable traefik \
-        --node-label moqui.org/pool=system
+        --node-label moqui.org/pool=system \
+        ${K3S_KUBELET_ARGS[*]}
 fi
 sudo k3s kubectl wait --for=condition=Ready node --all --timeout=120s
 mkdir -p ~/.kube
@@ -134,6 +165,7 @@ rm -rf '$tmp_dir'
 }
 
 install_reddesktop() {
+    harden_host "$HOST_GPU_WORKER"
     log "Installing GPU worker + CDI + NVIDIA device plugin on $HOST_GPU_WORKER (preserving existing OS & 580-LTS Pascal driver)"
     local k3s_token="DRY_RUN_TOKEN"
     if ! $DRY_RUN; then
@@ -158,7 +190,8 @@ if ! command -v k3s >/dev/null 2>&1; then
         sh -s - agent \
         --node-label moqui.org/pool=homelab \
         --node-label moqui.org/heavy=true \
-        --node-label nvidia.com/gpu.present=true
+        --node-label nvidia.com/gpu.present=true \
+        ${K3S_KUBELET_ARGS[*]}
 fi
 "
     log "Applying NVIDIA device plugin DaemonSet on control plane (D100 general-purpose GPUs)"
@@ -176,6 +209,7 @@ kubectl apply -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.1
 }
 
 install_gary() {
+    harden_host "$HOST_EDGE"
     log "Installing Chisel-safe side-by-side edge proxy on $HOST_EDGE (port ${EDGE_HTTPS_PORT})"
     run_on "$HOST_EDGE" "
 if ss -tlnp 2>/dev/null | grep -q ':${EDGE_HTTPS_PORT} '; then
