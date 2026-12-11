@@ -315,10 +315,21 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        routes copied over and back each such layer. Prompt 2,160, decode 105-107. The split replaced it.
      - The prompt gap is not the copies: the two cards run one after the other, 6.1 ms a layer on the 5060 Ti and 4.1
        on the 5070 Ti, against llama.cpp's 3.4 and 2.0. On the 5070 Ti per call, from nsys:
-       - the delta-rule kernel: 0.53 ms against llama.cpp's `gdn_single` 0.14 (about 17 of our 90 ms);
+       - the delta-rule kernel: 0.53 ms against llama.cpp's `gdn_single` 0.14 (about 17 of our 90 ms); done below;
        - prompt attention: 0.6 ms against its flash attention's 0.08;
        - MMQ: 23.5 calls a layer against 12, 2.1 ms a layer against 1.3.
        These are the single-GPU prompt items.
+     - *The delta-rule kernel, 2026-12-11.* It ran a block per value head (32 blocks) with three block-wide sums a
+       token: 847 us for 512 tokens alone on the 5070 Ti.
+       - Each state column evolves on its own, so it now runs a block per 32 columns (128 blocks), 8 threads a column
+         holding 16 rows each, with q and k read four at a time from padded shared memory.
+       - The tokens are staged 16 at a time in two buffers in turn, the next chunk's loads in flight while the
+         current one runs. The output norm and gate run after, in a small kernel: 181 + 9 us. Tried on the way: 4
+         threads a column 238, 16 threads 303, unbuffered staging 206.
+       - A decode step keeps the one-launch kernel (4.3 us against 3.7 + 1.9); with the new pair, decode lost 1%.
+       - A 512-token prompt: split 2,430 to 2,705-2,750 tok/s, one GPU 1,380 to 1,450-1,545; decode unchanged.
+       - Still 1.3x llama.cpp's MMA version. The rest is about 4 FP32 ops a state element a token; the chunked
+         tensor-core form would remove most of them.
      - Found on the way, in candle: moving a tensor between the two GPUs used a peer copy, which these cards (no peer
        access) have the driver stage through the host. At a few megabytes it was not ordered on the destination's
        stream, so a kernel there read the previous layer's buffer. The fork now moves tensors between GPUs through the
