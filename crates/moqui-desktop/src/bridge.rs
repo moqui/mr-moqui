@@ -158,6 +158,8 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             moqui_client_tauri::packages_addresses,
             moqui_client_tauri::speech_transcribe,
             moqui_client_tauri::speech_speak,
+            moqui_client_tauri::speech_speak_stream,
+            moqui_client_tauri::speech_speak_stop,
             moqui_client_tauri::speech_models,
             crate::tools::viewer::viewer_state,
             crate::tools::viewer::viewer_sign_in,

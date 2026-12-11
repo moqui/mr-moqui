@@ -883,6 +883,104 @@ test("a dictation for the server is sent as the WAV moqui.speech makes of it, an
     }
 });
 
+test("listening for the name: a turn not addressed is dropped, the name alone waits for the request, the answer is read, then a follow-up needs no name", async () => {
+    const saved = { state: assist.state, speech: moqui.speech, send: assist.send, openDrawer: assist.openDrawer, shown: assist.shown,
+        threadRows: assist.threadRows, language: assist.language };
+    const sent = [];
+    const spoken = [];
+    let opened = 0;
+    let onTurn = null;
+    let stopped = 0;
+    const heard = [];
+    try {
+        assist.state = Object.assign({}, saved.state, { listen: { on: false, state: "off", followUntil: 0 }, deviceDictation: true,
+            dictation: { recording: false, busy: false }, error: "",
+            bootstrap: { agents: [{ agentId: "assist", name: "Pip" }], features: {} } });
+        assist.send = (text) => { sent.push(text); return Promise.resolve(null); };
+        assist.openDrawer = () => { opened += 1; };
+        assist.shown = () => opened > 0;
+        assist.language = () => "en-US";
+        moqui.speech = {
+            hear: (options) => { onTurn = options.onTurn; return Promise.resolve({ stop: () => { stopped += 1; } }); },
+            transcribeSamples: (samples, options) => Promise.resolve(heard.shift()),
+            addressed: (text, name) => {
+                const m = new RegExp("^(?:hey\\s+)?" + name + "\\b[,.:]?\\s*", "i").exec(text);
+                return m ? text.slice(m[0].length) : null;
+            },
+            speak: (text) => { spoken.push(text); return { done: Promise.resolve() }; }
+        };
+        assert.equal(assist.listenAvailable(), true, "this device transcribes");
+        assert.equal(assist.wakeName(), "Pip", "the user's name for Assist");
+        assert.equal(await assist.startListening(), true);
+        assert.deepEqual([assist.state.listen.on, assist.state.listen.state], [true, "waiting"]);
+        const turn = async (text) => { heard.push(text); await onTurn(new Float32Array(16000)); };
+        // not addressed: dropped, never sent, the drawer not opened
+        await turn("the weather is nice today");
+        assert.deepEqual([sent, opened, assist.state.listen.state], [[], 0, "waiting"]);
+        // the name alone: the drawer opens and the next words are the request, without the name
+        await turn("Hey Pip");
+        assert.deepEqual([opened, assist.state.listen.state], [1, "following"]);
+        await turn("show me today's orders");
+        assert.deepEqual(sent, ["show me today's orders"]);
+        // the run ends: its answer is read aloud, then a follow-up needs no name
+        assist.threadRows = () => [{ kind: "user", text: "show me today's orders" }, { kind: "text", runId: "R9", text: "**Three** orders ship today." }];
+        assist.answered("R9");
+        assert.deepEqual(spoken, ["Three orders ship today."], "read as plain text");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.equal(assist.state.listen.state, "following");
+        await turn("and tomorrow?");
+        assert.deepEqual(sent, ["show me today's orders", "and tomorrow?"]);
+        // a request with the name is sent at once, the name taken off
+        await turn("Pip, open the Acme account");
+        assert.equal(sent[2], "open the Acme account");
+        assist.threadRows = () => [{ kind: "text", runId: "R10", text: "Acme is open." }, { kind: "text", runId: "R11", text: "Typed, not heard." }];
+        assist.answered("R10");
+        assert.deepEqual(spoken.slice(1), ["Acme is open."]);
+        // a run not asked by voice (one typed meanwhile) is not read
+        assist.answered("R11");
+        assert.equal(spoken.length, 2);
+        // the name heard before the turn ends: shown at once; a turn whose start is not the name shows nothing new
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assist.state.listen.state = "waiting";
+        assist.state.listen.followUntil = 0;
+        assist.heardSpeech();
+        heard.push("Pip, show me the");
+        await assist.heardSoFar(new Float32Array(16000));
+        assert.equal(assist.state.listen.state, "named");
+        assist.heardNothing();
+        assert.equal(assist.state.listen.state, "waiting", "a cough after all");
+        assist.heardSpeech();
+        heard.push("the weather is");
+        await assist.heardSoFar(new Float32Array(16000));
+        assert.equal(assist.state.listen.state, "waiting");
+        // a result that comes after its turn ended changes nothing
+        assist.heardSpeech();
+        heard.push("Pip, late");
+        const late = assist.heardSoFar(new Float32Array(16000));
+        assist.heardSpeech();
+        await late;
+        assert.equal(assist.state.listen.state, "waiting");
+        // in the follow-up window speech shows at once, and the turn is the request however long it went on
+        assist.followUp();
+        assist.heardSpeech();
+        assert.equal(assist.state.listen.state, "hearing");
+        assist.state.listen.followUntil = Date.now() - 1;
+        await turn("and the next day?");
+        assert.equal(sent[sent.length - 1], "and the next day?");
+        assist.stopListening();
+        assert.deepEqual([stopped, assist.state.listen.on, assist.state.listen.state], [1, false, "off"]);
+        // without this device's speech to text there is no listening
+        assist.state.deviceDictation = false;
+        assert.equal(assist.listenAvailable(), false);
+    } finally {
+        clearTimeout(assist.followTimer);
+        Object.assign(assist, { state: saved.state, send: saved.send, openDrawer: saved.openDrawer, shown: saved.shown,
+            threadRows: saved.threadRows, language: saved.language });
+        moqui.speech = saved.speech;
+        assist.listenAnswer = null;
+    }
+});
+
 test("reading an answer aloud: its markdown as sentences, without code, images, links' targets or marks", () => {
     assert.equal(assist.speakableText("## Orders\n\nYou have **3 open** orders, see [the list](/apps/x).\n\n```js\nconst a = 1;\n```\n" +
         "- First _one_\n- snake_case_name\n\n---\n![chart](/x.png)\n1. Done"), "Orders. You have 3 open orders, see the list. First one. snake_case_name. Done.");

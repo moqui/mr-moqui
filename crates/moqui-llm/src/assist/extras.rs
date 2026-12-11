@@ -225,6 +225,116 @@ pub(super) fn transcribe(caller: &Caller, params: &Params) -> Answer {
     Ok(json!({"text": text}))
 }
 
+/// The longest text one `speak` reads: a piece of an answer (the page reads a long one a sentence or so at a time).
+const MAX_SPEAK_CHARS: usize = 2_000;
+
+/// `POST speak`: `text` (at most [`MAX_SPEAK_CHARS`]) read aloud by the model bound to the `speak` feature, in `voice`
+/// (one of the model's, else its default) and `language` when given, sent as the response itself. With `stream`
+/// (`true`) it is raw 16-bit mono PCM at 24 kHz (`audio/pcm;rate=24000`) sent as the model makes it, through
+/// `SpeechServices.stream#Speech`, so the page plays the first words within a fraction of a second; else a whole WAV at
+/// 24 kHz. A model call as any other: the user's `api` quota, a hit of the AT_LLM tarpit (`assist:speak`) and an
+/// `LlmCall` ([`crate::speak::speak`]). 501 `not_available` when no model is bound.
+pub(super) fn speak(caller: &Caller, params: &Params) -> Answer {
+    let llm = crate::facade(&caller.factory);
+    let registry = quietly(|| llm.registry(&caller.facade));
+    if !registry.bindings.contains_key(crate::speak::FEATURE) {
+        return Err(DrawerError::not_available(
+            "speak",
+            "a model bound to the speak feature",
+        ));
+    }
+    let text = params.text("text").unwrap_or_default();
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(DrawerError::invalid("text is required"));
+    }
+    if text.chars().count() > MAX_SPEAK_CHARS {
+        return Err(DrawerError::invalid(format!(
+            "the text is over {MAX_SPEAK_CHARS} characters: read it a piece at a time"
+        )));
+    }
+    let voice = params.text("voice");
+    let language = params
+        .text("language")
+        .filter(|language| language.len() <= 8 && language.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-'));
+    count_hit("speak")?;
+    if params.text("stream").is_some_and(|stream| stream == "true") {
+        return speak_stream(caller, text, voice.as_deref(), language.as_deref());
+    }
+    let request = moqui_core::llm_hooks::SpeakRequest {
+        text,
+        voice: voice.as_deref().filter(|voice| !voice.trim().is_empty()),
+        language: language.as_deref(),
+        format: moqui_core::llm_hooks::SpeechFormat::Wav,
+        user_id: Some(&caller.user_id),
+        purpose: "assist:speak",
+        feature: crate::speak::FEATURE,
+        ..moqui_core::llm_hooks::SpeakRequest::default()
+    };
+    let mut audio = Vec::new();
+    let spoken = crate::speak::speak(&caller.factory, &request, &mut |bytes| {
+        audio.extend_from_slice(bytes);
+        true
+    })
+    .map_err(|error| {
+        let (status, code) = match error.code {
+            "invalid" => (400, "invalid"),
+            "notBuiltIn" | "notConfigured" => (501, "not_available"),
+            "quota" => (429, "quota"),
+            "refused" => (403, "forbidden"),
+            "timeout" => (504, "timeout"),
+            _ => (502, "failed"),
+        };
+        DrawerError {
+            status,
+            code,
+            message: error.message,
+            retry_after: None,
+        }
+    })?;
+    moqui_core::web::send_bytes_with_headers(
+        200,
+        vec![
+            ("Content-Type".to_string(), spoken.media_type),
+            ("Cache-Control".to_string(), "no-store".to_string()),
+        ],
+        audio,
+    );
+    Ok(Json::Null)
+}
+
+/// `text` streamed as it is made by `stream#Speech`, which sends the response itself: the audio, or the refusal's JSON
+/// (`{errorCode, errors}`) when one comes before any audio.
+fn speak_stream(caller: &Caller, text: &str, voice: Option<&str>, language: Option<&str>) -> Answer {
+    let mut parameters = std::collections::BTreeMap::new();
+    for (name, value) in [
+        ("text", Some(text)),
+        ("voice", voice.filter(|voice| !voice.trim().is_empty())),
+        ("language", language),
+        ("format", Some("pcm")),
+        ("userId", Some(caller.user_id.as_str())),
+        ("purpose", Some("assist:speak")),
+    ] {
+        if let Some(value) = value {
+            parameters.insert(name.to_string(), Value::string(value));
+        }
+    }
+    parameters.insert("rate".to_string(), Value::string(crate::local::TTS_RATE.to_string()));
+    moqui_core::service::call::sync_checked(
+        "org.moqui.call.SpeechServices.stream#Speech",
+        &parameters,
+        &moqui_core::service::call::CallOptions::default(),
+    )
+    .map_err(|error| {
+        DrawerError::new(
+            503,
+            "unavailable",
+            format!("the speech could not start: {}", error.message()),
+        )
+    })?;
+    Ok(Json::Null)
+}
+
 /// Count one of the drawer's own model calls (`assist:<call>`: dictation, a text action) against the user's AT_LLM
 /// tarpit, as a run (`agent:<id>`) and a gateway request (`gateway:<alias>`) are.
 fn count_hit(call: &str) -> Result<(), DrawerError> {

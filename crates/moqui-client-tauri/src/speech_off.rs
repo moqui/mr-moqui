@@ -56,6 +56,34 @@ pub async fn speech_speak(
     Err(NOT_BUILT.to_string())
 }
 
+/// # Errors
+///
+/// Always: no speech on the device in this build.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn speech_speak_stream(
+    _app: AppHandle,
+    _webview: Webview,
+    _nonce: Option<String>,
+    _text: String,
+    _voice: Option<String>,
+    _id: u64,
+    _on_audio: tauri::ipc::Channel<String>,
+) -> Result<Value, String> {
+    Err(NOT_BUILT.to_string())
+}
+
+/// Nothing to stop in this build.
+#[tauri::command]
+pub async fn speech_speak_stop(
+    _app: AppHandle,
+    _webview: Webview,
+    _nonce: Option<String>,
+    _id: u64,
+) -> Result<(), String> {
+    Ok(())
+}
+
 /// No models: `built` false.
 #[tauri::command]
 pub async fn speech_models(

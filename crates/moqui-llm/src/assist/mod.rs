@@ -100,6 +100,7 @@ pub const CALLS: &[&str] = &[
     "attachments",
     "attachment",
     "transcribe",
+    "speak",
     "textAction",
     "memories",
     "memory",
@@ -422,6 +423,7 @@ pub fn call(name: &str, params: &Params) -> Answer {
         "attachments" => files::attachments(&caller, params),
         "attachment" => files::download(&caller, params).map(|()| Json::Null),
         "transcribe" => extras::transcribe(&caller, params),
+        "speak" => extras::speak(&caller, params),
         "textAction" => extras::text_action(&caller, params),
         "memories" => extras::memories(&caller, params),
         "memory" => extras::memory_call(&caller, params),
@@ -466,8 +468,8 @@ pub fn send(answer: &Answer) {
 fn call_drawer(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Result<BTreeMap<String, Value>, Error> {
     let name = parameters.get("call").map(to_plain_string).unwrap_or_default();
     let answer = call(name.trim(), &Params::new(moqui_core::web::parameters()));
-    // a download sent its file itself
-    if name.trim() == "attachment" && answer.is_ok() {
+    // a download, and speech read aloud, sent their bytes themselves
+    if matches!(name.trim(), "attachment" | "speak") && answer.is_ok() {
         return Ok(BTreeMap::new());
     }
     if let Err(error) = &answer {

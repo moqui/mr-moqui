@@ -27,7 +27,7 @@
 //!   own, with the node's in process).
 //! - [`packages`]: the offline map packages' commands (plans/archive/Maps-Offline.md §2.4); their files are the schemes'.
 //! - [`speech`]: dictation and reading aloud on the device (plans/archive/Machine-Learning.md §2.10, M9): the shell's
-//!   `speech_transcribe`, `speech_speak` and `speech_models`, on `moqui_client::speech` with the `speech` feature, and
+//!   `speech_transcribe`, `speech_speak` (and `speech_speak_stream`, `speech_speak_stop`) and `speech_models`, on `moqui_client::speech` with the `speech` feature, and
 //!   answering that the build has none without it.
 //! - [`vault`]: the page's vault, the module run natively for it (`moquiDesktop.vault`, plans/archive/Vault-Instances.md V5).
 //! - [`mesh`]: the account's mesh radio (plans/archive/Chat-Mesh.md §4.7): the shell's setting, link and status, and
@@ -75,7 +75,7 @@ pub use packages::{
     packages_addresses, packages_cancel, packages_delete, packages_download, packages_list, packages_status,
 };
 pub use sockets::{socket_close, socket_open, socket_send};
-pub use speech::{speech_models, speech_speak, speech_transcribe};
+pub use speech::{speech_models, speech_speak, speech_speak_stop, speech_speak_stream, speech_transcribe};
 pub use vault::{vault_call, vault_memory};
 
 /// The scheme of the shell, and its origin (`http://<scheme>.localhost` on CEF and on Android's WebView).

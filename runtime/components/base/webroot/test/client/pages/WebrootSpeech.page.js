@@ -135,6 +135,252 @@ test("a recording for a server's speech to text is a 16 kHz WAV, cut to fit, and
     assert.equal(await speech.prepare(odd, 0), odd, "what the browser cannot decode is sent as it is");
 });
 
+test("Assist's reading aloud, where the page has no device model or gateway: the drawer's speak call, with the session's token", async () => {
+    delete window.moquiDesktop;
+    speech.configure({ gateway: false, browserDictation: false });
+    await speech.models();
+    assert.equal(await speech.how("speak"), null, "nothing offered");
+    speech.offer({ speak: true });
+    assert.equal(await speech.how("speak"), "assist");
+    assert.equal(await speech.how("transcribe"), null, "Assist sends its own dictation; only reading goes this way");
+    speech.configure({ gateway: true });
+    speech.offer({ speak: true });
+    assert.equal(await speech.how("speak"), "server", "the gateway comes first");
+    speech.configure({ gateway: false });
+    speech.offer({ speak: true });
+
+    // the page's audio stands in: buffers at the rate asked for, each start time kept
+    const RealContext = window.AudioContext;
+    const scheduled = [];
+    window.AudioContext = function () {
+        const context = {
+            currentTime: 0,
+            createBuffer: (channels, length, rate) => ({ length, rate, duration: length / rate, samples: null,
+                copyToChannel(samples) { this.samples = Array.from(samples); } }),
+            createBufferSource: () => {
+                const source = { connect() {}, stop() { source.stopped = true; },
+                    start(at) {
+                        scheduled.push({ at, buffer: source.buffer, source });
+                        // played at once, but while a reading is held (still playing when it is stopped)
+                        if (!hold) setTimeout(() => source.onended && source.onended(), 0);
+                    } };
+                return source;
+            },
+            destination: {},
+            close: () => Promise.resolve()
+        };
+        return context;
+    };
+    // the server's audio: 16-bit samples 1000, -1000, ... in chunks that split a sample between them
+    const pcm = (count) => {
+        const bytes = new Uint8Array(count * 2);
+        const view = new DataView(bytes.buffer);
+        for (let i = 0; i < count; i++) view.setInt16(i * 2, i % 2 ? -1000 : 1000, true);
+        return bytes;
+    };
+    const streamOf = (bytes, sizes, hold) => new ReadableStream({
+        start(controller) {
+            let at = 0;
+            for (const size of sizes) { controller.enqueue(bytes.slice(at, at + size)); at += size; }
+            if (at < bytes.length) controller.enqueue(bytes.slice(at));
+            if (!hold) controller.close();
+        }
+    });
+    const savedFetch = window.fetch;
+    const posted = [];
+    let status = 200;
+    let hold = false;
+    window.fetch = (path, init) => {
+        posted.push({ path: String(path), init });
+        if (status !== 200) return Promise.resolve(new Response(JSON.stringify({ errors: "no speak model" }), { status }));
+        return Promise.resolve(new Response(streamOf(pcm(2400), [3, 1001, 2], hold), { status: 200, headers: { "Content-Type": "audio/pcm;rate=24000" } }));
+    };
+    const savedToken = moqui.sessionToken;
+    moqui.sessionToken = "token-1";
+    try {
+        const reading = speech.speak("One sentence. And another.", { language: "en", voice: "ryan" });
+        await reading.done;
+        assert.equal(reading.via, "assist");
+        assert.equal(posted[0].path, "/assist/speak");
+        assert.equal(posted[0].init.method, "POST");
+        assert.equal(posted[0].init.headers["X-CSRF-Token"], "token-1");
+        const form = posted[0].init.body;
+        assert.deepEqual([form.get("text"), form.get("voice"), form.get("language"), form.get("stream")],
+            ["One sentence. And another.", "ryan", "en", "true"], "one piece, streamed");
+        // every sample played, in order, each chunk at 24 kHz right after the last
+        const samples = scheduled.flatMap((one) => one.buffer.samples);
+        assert.equal(samples.length, 2400);
+        assert.ok(samples.every((sample, i) => Math.abs(sample - (i % 2 ? -1000 : 1000) / 32768) < 1e-9), "the samples as sent");
+        assert.ok(scheduled.every((one) => one.buffer.rate === 24000));
+        for (let i = 1; i < scheduled.length; i++) {
+            assert.ok(Math.abs(scheduled[i].at - (scheduled[i - 1].at + scheduled[i - 1].buffer.duration)) < 1e-9, "back to back");
+        }
+        // stopped while the audio still comes: the request is cancelled and what was scheduled stops
+        scheduled.length = 0;
+        hold = true;
+        const held = speech.speak("A reading that is stopped.");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        held.stop();
+        await held.done;
+        const last = posted[posted.length - 1].init.signal;
+        assert.ok(last && last.aborted, "the request is cancelled");
+        assert.ok(scheduled.length > 0 && scheduled.every((one) => one.source.stopped), "what was scheduled is stopped");
+        hold = false;
+        // not bound (501): the reading fails with the server's words, and the next one is not offered this way
+        status = 501;
+        await assert.rejects(() => speech.speak("Again.").done, /no speak model/);
+        assert.equal(await speech.how("speak"), null);
+        speech.offer({ speak: true });
+        assert.equal(await speech.how("speak"), "assist", "a new bootstrap offers it again");
+    } finally {
+        window.fetch = savedFetch;
+        window.AudioContext = RealContext;
+        moqui.sessionToken = savedToken;
+        speech.offer({});
+    }
+});
+
+test("this device's reading, streamed: the host's audio played as it comes, and stopped on the host", async () => {
+    const RealContext = window.AudioContext;
+    const scheduled = [];
+    window.AudioContext = function () {
+        return {
+            currentTime: 0,
+            createBuffer: (channels, length, rate) => ({ length, rate, duration: length / rate, samples: null,
+                copyToChannel(samples) { this.samples = Array.from(samples); } }),
+            createBufferSource: () => {
+                const source = { connect() {}, stop() { source.stopped = true; },
+                    start(at) { scheduled.push({ at, buffer: source.buffer }); setTimeout(() => source.onended && source.onended(), 0); } };
+                return source;
+            },
+            destination: {},
+            close: () => Promise.resolve()
+        };
+    };
+    // 16-bit samples 500, -500, ... in base64, as the host sends each piece of audio
+    const piece = (count) => {
+        const bytes = new Uint8Array(count * 2);
+        const view = new DataView(bytes.buffer);
+        for (let i = 0; i < count; i++) view.setInt16(i * 2, i % 2 ? -500 : 500, true);
+        return speech.base64Of(bytes);
+    };
+    const streamed = [];
+    let stops = 0;
+    let hold = null;
+    window.moquiDesktop = { speech: Object.assign({}, device, {
+        speakStream: (text, voice, onAudio) => {
+            streamed.push([text, voice]);
+            const done = new Promise((resolve) => {
+                onAudio(piece(240));
+                onAudio(piece(480));
+                if (hold) hold = resolve; else setTimeout(() => resolve({ model: "tts" }), 0);
+            });
+            return { done, stop: () => { stops += 1; if (typeof hold === "function") hold({ stopped: true }); } };
+        }
+    }) };
+    deviceModels = [model("tts", "tts", "present")];
+    await speech.models();
+    try {
+        const reading = speech.speak("Read on the device.", { voice: "ryan" });
+        await reading.done;
+        assert.equal(reading.via, "device");
+        assert.deepEqual(streamed, [["Read on the device.", "ryan"]]);
+        const samples = scheduled.flatMap((one) => one.buffer.samples);
+        assert.equal(samples.length, 720, "both pieces played");
+        assert.ok(Math.abs(samples[0] - 500 / 32768) < 1e-9 && Math.abs(samples[1] + 500 / 32768) < 1e-9);
+        assert.ok(scheduled.every((one) => one.buffer.rate === 24000));
+        // stopped while the host still reads: the host is told
+        hold = true;
+        const held = speech.speak("Stopped on the device.");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        held.stop();
+        await held.done;
+        assert.equal(stops, 1, "the host's reading stopped");
+    } finally {
+        window.AudioContext = RealContext;
+        window.moquiDesktop = { speech: device };
+    }
+});
+
+test("the name heard: the server's name::addressed rules (crates/moqui-llm/src/name_tests.rs), on the device", () => {
+    const a = speech.addressed;
+    assert.equal(a("Pip, open the orders", "Pip"), "open the orders");
+    assert.equal(a("pip open the orders", "Pip"), "open the orders");
+    assert.equal(a("Hey Pip: what's due today?", "Pip"), "what's due today?");
+    assert.equal(a("Okay, hey, Pip. Show me Acme.", "Pip"), "Show me Acme.");
+    assert.equal(a("  PIP!  ", "Pip"), "", "the name alone");
+    assert.equal(a("Pip", "Pip"), "");
+    assert.equal(a("Pip\u2026 who called?", "Pip"), "who called?");
+    assert.equal(a("Pip - who called?", "Pip"), "who called?");
+    assert.equal(a("Pipp, open the orders", "Pip"), "open the orders", "a doubled last letter");
+    assert.equal(a("Pip, hello", "Pipp"), "hello");
+    assert.equal(a("Jose, hello", "Jos\u00e9"), "hello", "accents");
+    assert.equal(a("JOS\u00c9 hello", "Jose\u0301"), "hello", "a decomposed name");
+    assert.equal(a("Mister-Pip, hello", "Mister Pip"), "hello", "words joined by a hyphen");
+    assert.equal(a("mister pip hello", "Mister Pip"), "hello");
+    assert.equal(a("Dr Pip, hello", "Dr. Pip"), "hello", "a period in the name");
+    assert.equal(a("Jarvus, lights", "Jarvis"), "lights", "one letter changed in a long word");
+    assert.equal(a("Jarvi, lights", "Jarvis"), "lights", "one letter dropped");
+    assert.equal(a("O\u2019Neil, hello", "O'Neil"), "hello", "the typographic apostrophe");
+    for (const heard of ["Pipeline review is done", "Pip's report is late", "Pip-line", "Pip2 go", "I will ask Pip later",
+        "Pop, open the orders", "Tip: save often", "hey hey hey Pip", "", "hey"]) {
+        assert.equal(a(heard, "Pip"), null, JSON.stringify(heard));
+    }
+    assert.equal(a("Jarvus, lights", "Jarvis2"), null);
+    assert.equal(a("Jervus, lights", "Jarvis"), null, "two letters changed");
+    assert.equal(a("Mister, hello", "Mister Pip"), null, "only part of the name");
+    assert.equal(a("Pip, hello", ""), null, "no name");
+    assert.equal(a("Assist, open the orders", "Assist"), "open the orders");
+    assert.equal(a("Assist, open the orders", "Pip"), null);
+    assert.equal(a("Assistance is on the way", "Assist"), null);
+});
+
+test("the listening gate: a turn opens at speech with what came just before, ends at a second's pause, and is dropped when too short", () => {
+    const turns = [];
+    const gate = speech.gateOf((turn) => turns.push(turn));
+    const frame = (level) => new Float32Array(320).fill(level);
+    const feed = (level, frames) => { for (let i = 0; i < frames; i++) gate.feed(frame(level)); };
+    // quiet (-60 dB), then 0.5 s of speech (-20 dB), a pause of 800 ms that does not end it, more speech, then the second's pause
+    feed(0.001, 50);
+    feed(0.1, 25);
+    feed(0.001, 40);
+    assert.equal(turns.length, 0, "800 ms is a pause within the turn");
+    feed(0.1, 10);
+    feed(0.001, 50);
+    assert.equal(turns.length, 1);
+    assert.equal(turns[0].length, (15 + 25 + 40 + 10 + 50) * 320, "300 ms before it, the speech, its pause and the end");
+    assert.ok(Math.abs(turns[0][0] - 0.001) < 1e-6 && Math.abs(turns[0][15 * 320] - 0.1) < 1e-6, "the pre-roll, then the speech");
+    // a cough: 200 ms of speech is not a turn
+    feed(0.1, 10);
+    feed(0.001, 50);
+    assert.equal(turns.length, 1, "too short");
+    // speech that goes on is cut at 15 s
+    feed(0.1, 760);
+    assert.equal(turns.length, 2);
+    assert.equal(turns[1].length, 750 * 320, "at the longest turn");
+    // reset drops what was open
+    feed(0.1, 20);
+    gate.reset();
+    feed(0.001, 60);
+    assert.equal(turns.length, 2);
+});
+
+test("the gate tells as it goes: speech starting, the turn so far at one and two seconds, and a turn too short", () => {
+    const told = [];
+    const gate = speech.gateOf((turn) => told.push(["turn", turn.length / 320]), {
+        onOpen: () => told.push(["open"]), onProgress: (samples) => told.push(["so far", samples.length / 320]), onDrop: () => told.push(["drop"])
+    });
+    const feed = (level, frames) => { for (let i = 0; i < frames; i++) gate.feed(new Float32Array(320).fill(level)); };
+    feed(0.001, 20);
+    feed(0.1, 120);
+    feed(0.001, 50);
+    assert.deepEqual(told, [["open"], ["so far", 50], ["so far", 100], ["turn", 15 + 120 + 50]], "the pre-roll counts in the turn's time");
+    told.length = 0;
+    feed(0.1, 5);
+    feed(0.001, 50);
+    assert.deepEqual(told, [["open"], ["drop"]], "a cough");
+});
+
 test("a long text is read a piece at a time, each made on the device while the one before plays", async () => {
     assert.deepEqual(speech.pieces("One. Two!  Three?", 8), ["One.", "Two!", "Three?"]);
     assert.deepEqual(speech.pieces("One. Two. Three.", 100), ["One. Two. Three."]);

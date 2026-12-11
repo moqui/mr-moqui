@@ -528,19 +528,15 @@ fn the_tiny_model_lists_its_voices_and_speaks_frames_of_a_hop() {
             "{err}"
         );
     }
+    // a code with a region (a page's locale) is the model's language; one the model does not speak, or an inherited
+    // property, is told from the text (auto) rather than refused
     drop(session);
-    let session = engine
-        .open(&base, "test", json!({"language": "constructor"}))
-        .expect("opens");
-    let err = session
-        .call(Request::Speak {
-            text: "x".to_string(),
-            voice: None,
-            rate: None,
-        })
-        .expect_err("not a language");
-    assert!(err.to_string().contains("no language 'constructor'"), "{err}");
-    drop(session);
+    for language in ["en-US", "EN", "ar", "constructor", "__proto__"] {
+        let spoken = engine
+            .open(&base, "test", json!({"seed": 3, "max_frames": 2, "language": language}))
+            .expect("opens");
+        assert_eq!(speak(&spoken, "Hello", None).0.len(), 2, "{language}");
+    }
     let session = engine
         .open(&base, "test", json!({"max_text_tokens": 3}))
         .expect("opens");

@@ -316,6 +316,34 @@ fn a_text_is_spoken_on_the_device_in_a_voice_of_the_models() {
     assert!(speech.speak("   ", None).is_err());
     assert!(speech.speak(&"a".repeat(MAX_SPEAK_CHARS + 1), None).is_err());
 
+    // as it is made: each frame given as it comes, the answer's pcm empty; a false stops the model there
+    let mut frames = Vec::new();
+    let streamed = speech
+        .speak_frames("Hello there, reader", Some("serena"), &mut |frame| {
+            frames.push(frame.len());
+            true
+        })
+        .expect("spoken");
+    assert_eq!(
+        (frames.len(), frames.iter().sum::<usize>()),
+        (3, 3 * 1920),
+        "a frame a word, each as it came"
+    );
+    assert!(streamed.pcm.is_empty() && streamed.first_millis.is_some());
+    let mut given = 0;
+    let _ = speech.speak_frames("one two three four five", None, &mut |_| {
+        given += 1;
+        given < 2
+    });
+    assert_eq!(given, 2, "nothing given after the stop");
+    // the page's audio as it is made: 16-bit little-endian samples in base64
+    let piece = pcm16_le_base64(&[0.5, -1.0, 2.0]);
+    assert_eq!(pcm16_base64(&piece).unwrap().len(), 3);
+    assert_eq!(
+        pcm16_le(&base64_bytes(&piece)),
+        vec![16384.0 / 32768.0, -32767.0 / 32768.0, 32767.0 / 32768.0]
+    );
+
     let wav = wav16(&spoken.pcm, SPEAK_RATE);
     assert_eq!(&wav[0..4], b"RIFF");
     assert_eq!(&wav[8..16], b"WAVEfmt ");
@@ -925,4 +953,9 @@ fn the_phone_holds_one_model_within_a_share_of_its_memory() {
         0,
         "no limit beyond the free memory when not known"
     );
+}
+
+fn base64_bytes(text: &str) -> Vec<u8> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.decode(text).unwrap()
 }

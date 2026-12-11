@@ -1294,7 +1294,7 @@ module.exports = {
             // load opens once
             shareBox: { open: false, id: null, text: '', subject: '', files: [], note: false, sent: false }, sharesTaken: {},
             // the palette (m-shell-palette reads these of its $root, as of m-qapps-root's)
-            paletteOpen: false, assistOn: false,
+            paletteOpen: false,
             // the server's screens opened in app windows, for the palette's Recent and Saved finds (readRecent)
             recentScreens: readRecent(), recentReadAt: 0,
             // another person's request to verify, asked here (askVerify): the flow asked now and those answered
@@ -1577,6 +1577,9 @@ module.exports = {
         viewTitle() { return this.view ? t(VIEW_TITLES[this.view]) : ''; },
         // the server holds calls (its clientConfig's calls) and the call store is here, as m-qapps-root has them
         callsOn() { return !!(moqui.call && this.userId && this.config && this.config.calls); },
+        // Assist, as m-qapps-root has it: the user may use it (the config's assist) and its bootstrap says it is there
+        assistOn() { return !!(moqui.assist && this.userId && moqui.assist.state.available); },
+        assistCanvasShown() { return !!(this.assistOn && moqui.assist.canvasShown && moqui.assist.canvasShown()); },
         // the offline map packages of this app (moquiDesktop.packages, plans/archive/Maps-Offline.md §2.5), for an account with the
         // server's Maps app (its shellData's apps, which the store keeps for offline use): one without it sees no Maps
         // entry, and the offline screen saves no place for it
@@ -2526,6 +2529,8 @@ module.exports = {
         // calls: the pushes of the user's calls and the calls going on (WebrootCall.js), as m-qapps-root starts them
         try { if (this.callsOn) moqui.call.start(this); } catch (err) { console.error('Calls did not start', err); }
         try { this.tellDialAccount(); } catch (err) { console.error('The dial account was not told', err); }
+        // Assist, as m-qapps-root starts it (it asks its bootstrap through the account's proxy)
+        try { if (moqui.assist && this.config && this.config.assist) moqui.assist.start(this); } catch (err) { console.error('Assist did not start', err); }
         // the phone APK's host tells the page through moqui.sim.told (the chat page's, which dispatches it as a moqui-sim-told
         // event); before that is there, this one dispatches it
         if (!moqui.sim) moqui.sim = {};
@@ -2588,6 +2593,7 @@ module.exports = {
                   const _component_q_toolbar_title = _resolveComponent("q-toolbar-title")
                   const _component_q_chip = _resolveComponent("q-chip")
                   const _component_q_badge = _resolveComponent("q-badge")
+                  const _component_m_assist_button = _resolveComponent("m-assist-button")
                   const _component_q_item_label = _resolveComponent("q-item-label")
                   const _component_q_icon = _resolveComponent("q-icon")
                   const _component_q_item_section = _resolveComponent("q-item-section")
@@ -2611,6 +2617,8 @@ module.exports = {
                   const _component_q_checkbox = _resolveComponent("q-checkbox")
                   const _component_m_shell_palette = _resolveComponent("m-shell-palette")
                   const _component_m_call_dock = _resolveComponent("m-call-dock")
+                  const _component_m_shell_assist = _resolveComponent("m-shell-assist")
+                  const _component_m_assist_canvas = _resolveComponent("m-assist-canvas")
                   const _component_q_page = _resolveComponent("q-page")
                   const _component_q_page_container = _resolveComponent("q-page-container")
                   const _component_q_layout = _resolveComponent("q-layout")
@@ -2820,6 +2828,9 @@ module.exports = {
                                   _: 2
                                 }, 1032, ["icon", "aria-label", "onClick"]))
                               }), 128)),
+                              (_ctx.assistOn)
+                                ? (_openBlock(), _createBlock(_component_m_assist_button, { key: 6 }))
+                                : _createCommentVNode("", true),
                               _createVNode(_component_q_btn, {
                                 flat: "",
                                 "no-caps": "",
@@ -4706,11 +4717,17 @@ module.exports = {
                             _createTextVNode(_toDisplayString(_ctx.simCallText), 1)
                           ], 40, ["onClick", "onKeyup"]))
                         : _createCommentVNode("", true),
+                      (_ctx.assistOn)
+                        ? (_openBlock(), _createBlock(_component_m_shell_assist, { key: 2 }))
+                        : _createCommentVNode("", true),
                       _createVNode(_component_q_page_container, null, {
                         default: _withCtx(() => [
+                          (_ctx.assistOn)
+                            ? (_openBlock(), _createBlock(_component_m_assist_canvas, { key: 0 }))
+                            : _createCommentVNode("", true),
                           (_ctx.view)
-                            ? (_openBlock(), _createBlock(_component_q_page, {
-                                key: 0,
+                            ? _withDirectives((_openBlock(), _createBlock(_component_q_page, {
+                                key: 1,
                                 class: "m-shell-view"
                               }, {
                                 default: _withCtx(() => [
@@ -4722,9 +4739,11 @@ module.exports = {
                                     : _createCommentVNode("", true)
                                 ]),
                                 _: 1
-                              }))
-                            : (_openBlock(), _createBlock(_component_q_page, {
-                                key: 1,
+                              }, 512)), [
+                                [_vShow, !_ctx.assistCanvasShown]
+                              ])
+                            : _withDirectives((_openBlock(), _createBlock(_component_q_page, {
+                                key: 2,
                                 class: "m-shell-home"
                               }, {
                                 default: _withCtx(() => [
@@ -4752,7 +4771,9 @@ module.exports = {
                                       : _createCommentVNode("", true)
                                 ]),
                                 _: 1
-                              }))
+                              }, 512)), [
+                                [_vShow, !_ctx.assistCanvasShown]
+                              ])
                         ]),
                         _: 1
                       })

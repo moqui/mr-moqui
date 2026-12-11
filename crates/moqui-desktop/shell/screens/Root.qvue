@@ -52,6 +52,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-badge v-if="item.count" floating rounded color="red">{{item.count > 99 ? '99+' : item.count}}</q-badge>
                 <q-tooltip>{{item.label}}</q-tooltip>
             </q-btn>
+            <!-- Assist (WebrootAssist.js), as on the web, for a user who may use it: here it has this computer's speech
+                (dictation, reading aloud, listening for its name) -->
+            <m-assist-button v-if="assistOn"></m-assist-button>
             <q-btn flat no-caps class="q-ml-sm" icon="sym_o_account_circle" :label="$q.screen.lt.sm ? undefined : userName" :aria-label="userName">
                 <q-menu anchor="bottom right" self="top right">
                     <q-list class="m-shell-account-menu">
@@ -406,11 +409,14 @@ along with this software (see the LICENSE.md file). If not, see
     <div v-if="simCall" class="m-shell-sim-call fixed-bottom-left q-ma-md q-px-md q-py-sm bg-positive text-white rounded-borders cursor-pointer"
             style="z-index: 3000" role="button" tabindex="0" @click="openSimCall" @keyup.enter="openSimCall">
         <q-icon name="sym_o_call" class="q-mr-xs"></q-icon>{{simCallText}}</div>
+    <m-shell-assist v-if="assistOn"></m-shell-assist>
     <q-page-container>
-        <q-page v-if="view" class="m-shell-view">
+        <!-- an Assist canvas takes the page while the drawer stays docked; the page stays mounted under it -->
+        <m-assist-canvas v-if="assistOn"></m-assist-canvas>
+        <q-page v-if="view" v-show="!assistCanvasShown" class="m-shell-view">
             <component v-if="viewComponent" ref="view" :is="viewComponent" :key="view"></component>
         </q-page>
-        <q-page v-else class="m-shell-home">
+        <q-page v-else v-show="!assistCanvasShown" class="m-shell-home">
             <div v-if="!startPath" class="m-shell-chat">
                 <component v-if="chatPanel" :is="chatPanel" home @room="homeRoom = $event"></component>
                 <div v-else class="q-pa-md m-muted">{{t('Chat is not available on this server.')}}</div>
@@ -526,7 +532,7 @@ module.exports = {
             // load opens once
             shareBox: { open: false, id: null, text: '', subject: '', files: [], note: false, sent: false }, sharesTaken: {},
             // the palette (m-shell-palette reads these of its $root, as of m-qapps-root's)
-            paletteOpen: false, assistOn: false,
+            paletteOpen: false,
             // the server's screens opened in app windows, for the palette's Recent and Saved finds (readRecent)
             recentScreens: readRecent(), recentReadAt: 0,
             // another person's request to verify, asked here (askVerify): the flow asked now and those answered
@@ -809,6 +815,9 @@ module.exports = {
         viewTitle() { return this.view ? t(VIEW_TITLES[this.view]) : ''; },
         // the server holds calls (its clientConfig's calls) and the call store is here, as m-qapps-root has them
         callsOn() { return !!(moqui.call && this.userId && this.config && this.config.calls); },
+        // Assist, as m-qapps-root has it: the user may use it (the config's assist) and its bootstrap says it is there
+        assistOn() { return !!(moqui.assist && this.userId && moqui.assist.state.available); },
+        assistCanvasShown() { return !!(this.assistOn && moqui.assist.canvasShown && moqui.assist.canvasShown()); },
         // the offline map packages of this app (moquiDesktop.packages, plans/archive/Maps-Offline.md §2.5), for an account with the
         // server's Maps app (its shellData's apps, which the store keeps for offline use): one without it sees no Maps
         // entry, and the offline screen saves no place for it
@@ -1758,6 +1767,8 @@ module.exports = {
         // calls: the pushes of the user's calls and the calls going on (WebrootCall.js), as m-qapps-root starts them
         try { if (this.callsOn) moqui.call.start(this); } catch (err) { console.error('Calls did not start', err); }
         try { this.tellDialAccount(); } catch (err) { console.error('The dial account was not told', err); }
+        // Assist, as m-qapps-root starts it (it asks its bootstrap through the account's proxy)
+        try { if (moqui.assist && this.config && this.config.assist) moqui.assist.start(this); } catch (err) { console.error('Assist did not start', err); }
         // the phone APK's host tells the page through moqui.sim.told (the chat page's, which dispatches it as a moqui-sim-told
         // event); before that is there, this one dispatches it
         if (!moqui.sim) moqui.sim = {};

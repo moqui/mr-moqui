@@ -63,6 +63,8 @@
     const MAX_CHIPS = 5;
     // how often the drawer asks the device again for its speech to text model (a download in the shell's Speech dialog)
     const DEVICE_RECHECK_MS = 5000;
+    // After a reading, or the name alone, this long the next turn is taken without the name (a follow-up).
+    const FOLLOW_MS = 8000;
 
     const assist = {
         labels: { assist: "Assist", askAssist: "Ask {name}", newConversation: "New conversation", history: "History", tasks: "Tasks",
@@ -91,6 +93,9 @@
             attach: "Attach a file", remove: "Remove", attachTooMany: "At most {n} files", attachTooBig: "{name} is larger than {size}",
             attachType: "{name}: this kind of file cannot be attached", attachFailed: "{name} was not attached", uploading: "Uploading",
             waitUploads: "Wait for the files to upload", dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
+            listen: "Listen for {name}", stopListening: "Stop listening", listeningFor: "Listening for \u201c{name}\u201d", listenGoOn: "Listening: go on",
+            listenHeard: "Heard something\u2026", listenSpeaking: "Speaking\u2026", listenFailed: "The microphone could not be opened to listen",
+            listenNamed: "Heard \u201c{name}\u201d: go on", listenHearing: "Hearing you\u2026",
             dictationFailed: "The dictation did not work", readAloud: "Read aloud", stopReading: "Stop reading", readFailed: "The answer could not be read aloud", edit: "Edit", cancel: "Cancel", save: "Save", canceled: "Canceled",
             contextUsed: "Context used", estimated: "estimated", suggested: "Suggested", download: "Download as Markdown",
             summarizeEarlier: "Summarize earlier messages", summarizeNext: "Earlier messages will be summarized with your next message.",
@@ -1599,6 +1604,8 @@
         // 13.14: the files of the draft, the suggested prompts and response actions of the page, dictation, the panes' lists, the
         // skill editor, and the features a call the server does not have (501, 404) turned off
         attachments: [], prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
+        // listening for the assistant's name on this device (on, and its state: waiting, transcribing, following, speaking)
+        listen: { on: false, state: "off", followUntil: 0 },
         // a web page the desktop app handed over (plans/archive/Autofill-Tools.md §3.11): {url, title, text}, sent with the next turn
         webContext: null,
         memoryPane: { memories: [], lessons: [], loading: false, error: "" }, skillsPane: { list: [], loading: false, error: "" }, skillEditor: null,
@@ -1746,6 +1753,8 @@
             return assist.call("bootstrap").then((json) => {
                 S().bootstrap = json;
                 const features = json.features || {};
+                // reading aloud through the drawer's speak call where this user has it (moqui.speech's assist way)
+                if (moqui.speech && moqui.speech.offer) moqui.speech.offer(features);
                 S().available = features.enabled !== false && Array.isArray(json.agents) && json.agents.length > 0;
                 if (!S().available) return;
                 // an agent picked already (the picker, a page action) stays; else the page's (its startPath), else the default
@@ -2431,7 +2440,12 @@
                 if (effect.kind === "gap") { if (!fromCatchUp) assist.catchUp(effect.runId); }
                 else if (effect.kind === "follow") assist.enqueueFollow(effect.runId, effect.event);
                 else if (effect.kind === "refresh") assist.refresh();
-                else if (effect.kind === "ended") { assist.refreshTasks(); assist.refresh(); }
+                else if (effect.kind === "ended") {
+                    assist.refreshTasks();
+                    assist.refresh();
+                    // the run's text came before its end (the stream's order, and the catch-up's), so it is read now
+                    assist.answered(effect.runId);
+                }
                 else if (effect.kind === "paused") assist.refreshTasks();
                 else if (effect.kind === "canvas") assist.showCanvas();
             });
@@ -2860,6 +2874,125 @@
             });
         },
         removeAttachment(key) { S().attachments = S().attachments.filter((one) => one.key !== key); },
+        // ---- listening for the assistant's name on this device (plans/archive/Machine-Learning.md §2.10): each turn heard is
+        // transcribed by this device's model and dropped unless it is addressed to the name (moqui.speech.addressed); the
+        // request after the name is sent as a turn, the name alone opens the drawer for the next words, and while listening
+        // the answer is read aloud, after which a follow-up needs no name for FOLLOW_MS ----
+        // whether this page can listen: this device's own speech to text (the desktop app's shell), never the server's
+        listenAvailable() { return !!(moqui.speech && moqui.speech.hear && moqui.speech.transcribeSamples && S().deviceDictation); },
+        // the name listened for: the user's name for the assist agent, else "Assist" (the server's name::wake_name)
+        wakeName() {
+            const agents = (S().bootstrap && S().bootstrap.agents) || [];
+            const own = agents.find((agent) => agent.agentId === "assist");
+            return (own && own.name) || "Assist";
+        },
+        toggleListening() { if (S().listen.on) assist.stopListening(); else assist.startListening(); },
+        startListening() {
+            if (S().listen.on || !assist.listenAvailable()) return Promise.resolve(false);
+            Object.assign(S().listen, { on: true, state: "waiting", followUntil: 0 });
+            return moqui.speech.hear({ onTurn: (samples) => assist.heardTurn(samples), onSpeech: () => assist.heardSpeech(),
+                onProgress: (samples) => assist.heardSoFar(samples), onDrop: () => assist.heardNothing() }).then((hearing) => {
+                if (!S().listen.on) { hearing.stop(); return false; }
+                assist.hearing = hearing;
+                return true;
+            }, (err) => {
+                Object.assign(S().listen, { on: false, state: "off" });
+                S().error = assist.labels.listenFailed;
+                console.info("Assist listening: no microphone", err);
+                return false;
+            });
+        },
+        stopListening() {
+            if (assist.hearing) assist.hearing.stop();
+            assist.hearing = null;
+            clearTimeout(assist.followTimer);
+            Object.assign(S().listen, { on: false, state: "off", followUntil: 0 });
+            assist.listenAnswer = null;
+        },
+        // the follow-up window: the next turn needs no name until it ends
+        followUp() {
+            S().listen.followUntil = Date.now() + FOLLOW_MS;
+            S().listen.state = "following";
+            clearTimeout(assist.followTimer);
+            assist.followTimer = setTimeout(() => {
+                if (S().listen.on && S().listen.state === "following") S().listen.state = "waiting";
+            }, FOLLOW_MS);
+        },
+        // Speech started: a turn of its own (what is heard of it so far is checked for the name); in the follow-up window the
+        // next words are the request, so it shows at once.
+        heardSpeech() {
+            const listen = S().listen;
+            assist.turnSeq = (assist.turnSeq || 0) + 1;
+            assist.turnNamed = false;
+            if (listen.on && listen.state === "following" && Date.now() < listen.followUntil) listen.state = "hearing";
+        },
+        // What a turn has said so far (a second, two): when it begins with the name, the name shows as heard before the turn
+        // ends; the request is still taken from the whole turn, at its end.
+        heardSoFar(samples) {
+            const listen = S().listen;
+            if (!listen.on || listen.state !== "waiting" || assist.turnNamed || assist.soFarBusy || S().dictation.recording) return;
+            const seq = assist.turnSeq;
+            assist.soFarBusy = true;
+            const language = assist.language().split(/[-_]/)[0].toLowerCase() || null;
+            return moqui.speech.transcribeSamples(samples, { language }).then((text) => {
+                if (seq !== assist.turnSeq || !listen.on || listen.state !== "waiting") return;
+                if (moqui.speech.addressed(String(text || "").trim(), assist.wakeName()) === null) return;
+                assist.turnNamed = true;
+                listen.state = "named";
+            }, () => {}).finally(() => { assist.soFarBusy = false; });
+        },
+        // A turn too short to be one (a cough): what it showed goes back.
+        heardNothing() {
+            const listen = S().listen;
+            if (!listen.on) return;
+            if (listen.state === "named") listen.state = "waiting";
+            else if (listen.state === "hearing") listen.state = Date.now() < listen.followUntil ? "following" : "waiting";
+        },
+        // A turn heard: its text on this device, then the request in it, if it is one (else it is dropped, never shown or sent).
+        heardTurn(samples) {
+            const listen = S().listen;
+            if (!listen.on || assist.listenBusy || S().dictation.recording) return;
+            assist.listenBusy = true;
+            // a turn that started in the follow-up window was in it (its "hearing" state), however long it went on
+            const was = listen.state === "hearing" ? "following" : listen.state;
+            const followed = listen.state === "hearing" || Date.now() < listen.followUntil;
+            listen.state = "transcribing";
+            const language = assist.language().split(/[-_]/)[0].toLowerCase() || null;
+            return moqui.speech.transcribeSamples(samples, { language }).then((text) => {
+                const request = assist.requestOf(text, followed);
+                if (request === null) { listen.state = was === "following" && Date.now() < listen.followUntil ? "following" : "waiting"; return; }
+                if (!assist.shown()) assist.openDrawer(true);
+                if (!request) { assist.followUp(); return; }
+                listen.followUntil = 0;
+                listen.state = "waiting";
+                clearTimeout(assist.followTimer);
+                assist.listenAnswer = { askedAt: Date.now() };
+                assist.send(request);
+            }, () => { listen.state = was === "following" && Date.now() < listen.followUntil ? "following" : "waiting"; })
+                .finally(() => { assist.listenBusy = false; });
+        },
+        // The request in a turn's text: after the name, or the whole of it in the follow-up window; "" for the name alone,
+        // null when it is not for the assistant.
+        requestOf(text, following) {
+            const heard = String(text || "").trim();
+            if (!heard) return null;
+            const named = moqui.speech.addressed(heard, assist.wakeName());
+            if (named !== null) return named.trim();
+            return following ? heard : null;
+        },
+        // A run ended: while listening, the answer to a request heard is read aloud, then a follow-up may come.
+        answered(runId) {
+            const asked = assist.listenAnswer;
+            if (!asked || !S().listen.on) return;
+            assist.listenAnswer = null;
+            const rows = assist.threadRows(S().convo).filter((row) => row.kind === "text" && row.runId === runId && row.text);
+            const text = assist.speakableText(rows.map((row) => row.text).join("\n\n"));
+            if (!text || !moqui.speech || !moqui.speech.speak) { assist.followUp(); return; }
+            S().listen.state = "speaking";
+            const reading = moqui.speech.speak(text, { language: assist.language() || undefined });
+            reading.done.catch((err) => console.info("Assist listening: the answer was not read", err))
+                .finally(() => { if (S().listen.on) assist.followUp(); });
+        },
         // how this browser dictates now (dictationMode with what it has); a transcribe the server refused is off, and so is all
         // dictation on a screen opted out of AI (data-ai-opt-out="screen", design-people PE-21)
         dictationNow() {
@@ -3234,11 +3367,13 @@
     components["m-assist-button"] = {
         name: "mAssistButton",
         // open: the drawer open or the float shown, whichever form is current
-        computed: { labels() { return labelsOf(this); }, count() { return st().taskCount; }, open() { return assist.shown(); } },
+        computed: { labels() { return labelsOf(this); }, count() { return st().taskCount; }, open() { return assist.shown(); },
+            listening() { return st().listen.on; }, listenTitle() { return this.labels.listeningFor.replace("{name}", assist.wakeName()); } },
         methods: { toggle() { assist.toggle(false); } },
         template:
             '<q-btn flat round dense id="m-assist-button" icon="sym_o_auto_awesome" :class="{\'text-primary\': open}" :aria-label="labels.assist" :aria-expanded="open ? \'true\' : \'false\'" @click="toggle">' +
                 '<q-badge v-if="count" floating rounded color="negative" data-assist-badge>{{count > 99 ? \'99+\' : count}}</q-badge>' +
+                '<q-badge v-else-if="listening" floating rounded color="positive" data-assist-listening :aria-label="listenTitle"><q-icon name="sym_o_hearing" size="10px"></q-icon></q-badge>' +
                 '<q-tooltip>{{labels.assist}} ({{$root.paletteKeyHint ? $root.paletteKeyHint.replace(\'K\', \'J\') : \'Ctrl J\'}})</q-tooltip>' +
             '</q-btn>'
     };
@@ -3569,8 +3704,12 @@
         data() { return { openSteps: {}, pinned: true, editing: null, editText: "", reading: null }; },
         computed: {
             labels() { return labelsOf(this); },
-            // reading an answer aloud where the page has moqui.speech (the apps' shell, plans/archive/Machine-Learning.md §2.10)
-            canRead() { return !!(moqui.speech && moqui.speech.speak); },
+            // reading an answer aloud where the page has moqui.speech and a way to read: the desktop shell's own speech (its
+            // model or the server's gateway, plans/archive/Machine-Learning.md §2.10), else the drawer's speak call
+            canRead() {
+                return !!(moqui.speech && moqui.speech.speak)
+                    && (!!(root.moquiDesktop && root.moquiDesktop.speech) || assist.features().speak === true);
+            },
             convo() { return st().convo; },
             rows() { return assist.threadRows(this.convo); },
             prompts() { return st().prompts.list; },
@@ -4062,6 +4201,18 @@
             accept() { return (assist.limits().attachmentTypes || []).join(","); },
             uploading() { return st().attachments.some((file) => file.status === "uploading"); },
             dictation() { return assist.dictationNow(); },
+            // listening for the name, where this device transcribes (the desktop app's shell)
+            listenOn() { this.dictation; return assist.listenAvailable(); },
+            listenLabel() { return this.labels.listen.replace("{name}", assist.wakeName()); },
+            listenText() {
+                const state = st().listen.state;
+                if (state === "transcribing") return this.labels.listenHeard;
+                if (state === "named") return this.labels.listenNamed.replace("{name}", assist.wakeName());
+                if (state === "hearing") return this.labels.listenHearing;
+                if (state === "following") return this.labels.listenGoOn;
+                if (state === "speaking") return this.labels.listenSpeaking;
+                return this.labels.listeningFor.replace("{name}", assist.wakeName());
+            },
             // the suggested prompts above the composer once the thread has rows (the empty state shows them before)
             prompts() { return st().convo.items.length || st().convo.notes.length ? st().prompts.list.slice(0, 4) : []; },
             commandHint() { return /^\/[a-z]*$/.test(this.draft) ? this.labels.help + (assist.isAdmin() ? " " + this.labels.adminHelp : "") : ""; }
@@ -4144,7 +4295,8 @@
                 event.preventDefault();
                 assist.addFiles(data.files);
             },
-            toggleDictation() { assist.toggleDictation(); }
+            toggleDictation() { assist.toggleDictation(); },
+            toggleListening() { assist.toggleListening(); }
         },
         template:
             '<div class="m-assist-composer q-pa-sm" id="m-assist-composer" @dragover="onDragOver" @drop="onDrop" @paste="onPaste">' +
@@ -4162,6 +4314,8 @@
                     '<q-chip dense square removable size="sm" icon="sym_o_public" :title="s.webContext.url" :remove-aria-label="labels.remove" @remove="s.webContext = null">' +
                         '{{s.webContext.title || s.webContext.url}}</q-chip></div>' +
                 '<div v-if="commandHint" class="text-caption m-muted q-mb-xs">{{commandHint}}</div>' +
+                '<div v-if="s.listen.on" class="text-caption text-positive q-mb-xs row items-center no-gutter" id="m-assist-listening" role="status" :data-listen="s.listen.state">' +
+                    '<q-icon name="sym_o_graphic_eq" class="q-mr-xs"></q-icon>{{listenText}}</div>' +
                 '<q-list v-if="mention && mentionRows.length" dense bordered class="m-assist-mentions q-mb-xs" id="m-assist-mentions">' +
                     '<q-item v-for="(row, index) in mentionRows" :key="row.key || (row.recordEntity + row.recordId)" clickable dense :active="index === selected" @click="pick(row)">' +
                         '<q-item-section><q-item-label lines="1">{{row.title}}</q-item-label><q-item-label v-if="row.subtitle" caption lines="1">{{row.subtitle}}</q-item-label></q-item-section></q-item>' +
@@ -4172,6 +4326,9 @@
                     '<q-btn v-if="dictation" flat round dense :icon="s.dictation.recording ? \'sym_o_stop_circle\' : \'sym_o_mic\'" :color="s.dictation.recording ? \'negative\' : undefined"' +
                         ' :loading="s.dictation.busy" id="m-assist-dictate" :data-assist-dictation="dictation" :data-recording="s.dictation.recording ? \'true\' : undefined"' +
                         ' :aria-label="s.dictation.recording ? labels.stopDictation : labels.dictate" @click="toggleDictation"><q-tooltip>{{s.dictation.recording ? labels.stopDictation : labels.dictate}}</q-tooltip></q-btn>' +
+                    '<q-btn v-if="listenOn" flat round dense :icon="s.listen.on ? \'sym_o_hearing\' : \'sym_o_hearing_disabled\'" :color="s.listen.on ? \'positive\' : undefined"' +
+                        ' id="m-assist-listen" :data-listen="s.listen.state" :aria-pressed="s.listen.on ? \'true\' : \'false\'" :aria-label="s.listen.on ? labels.stopListening : listenLabel" @click="toggleListening">' +
+                        '<q-tooltip>{{s.listen.on ? labels.stopListening : listenLabel}}</q-tooltip></q-btn>' +
                     '<q-input v-model="draft" type="textarea" autogrow dense outlined class="col m-assist-input" input-class="m-assist-textarea" :placeholder="labels.placeholder" for="m-assist-input" name="assistText" @keydown="onKey" @update:model-value="onInput"></q-input>' +
                     '<q-btn v-if="running" unelevated round dense color="negative" icon="sym_o_stop" id="m-assist-stop" :aria-label="labels.stop" @click="stop"><q-tooltip>{{labels.stop}}</q-tooltip></q-btn>' +
                     '<q-btn unelevated round dense color="primary" icon="sym_o_send" id="m-assist-send" :aria-label="labels.send" :disable="!draft.trim() || uploading" @click="send"></q-btn>' +

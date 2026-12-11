@@ -972,11 +972,12 @@
               ], 42, ["onKeydown", "onKeyup"]))
             }
         } },
-        "m-assist-button": { hash: "aab4ba2b", make: function (Vue) {
+        "m-assist-button": { hash: "e021c73c", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createVNode: _createVNode, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_badge = _resolveComponent("q-badge")
+              const _component_q_icon = _resolveComponent("q-icon")
               const _component_q_tooltip = _resolveComponent("q-tooltip")
               const _component_q_btn = _resolveComponent("q-btn")
 
@@ -1005,7 +1006,24 @@
                         ]),
                         _: 1
                       }))
-                    : _createCommentVNode("", true),
+                    : (_ctx.listening)
+                      ? (_openBlock(), _createBlock(_component_q_badge, {
+                          key: 1,
+                          floating: "",
+                          rounded: "",
+                          color: "positive",
+                          "data-assist-listening": "",
+                          "aria-label": _ctx.listenTitle
+                        }, {
+                          default: _withCtx(() => [
+                            _createVNode(_component_q_icon, {
+                              name: "sym_o_hearing",
+                              size: "10px"
+                            })
+                          ]),
+                          _: 1
+                        }, 8, ["aria-label"]))
+                      : _createCommentVNode("", true),
                   _createVNode(_component_q_tooltip, null, {
                     default: _withCtx(() => [
                       _createTextVNode(_toDisplayString(_ctx.labels.assist) + " (" + _toDisplayString(_ctx.$root.paletteKeyHint ? _ctx.$root.paletteKeyHint.replace('K', 'J') : 'Ctrl J') + ")", 1)
@@ -1777,12 +1795,13 @@
               ]))
             }
         } },
-        "m-assist-composer": { hash: "e629f427", make: function (Vue) {
+        "m-assist-composer": { hash: "531fda2d", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, createVNode: _createVNode } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_chip = _resolveComponent("q-chip")
               const _component_q_spinner = _resolveComponent("q-spinner")
+              const _component_q_icon = _resolveComponent("q-icon")
               const _component_q_item_label = _resolveComponent("q-item-label")
               const _component_q_item_section = _resolveComponent("q-item-section")
               const _component_q_item = _resolveComponent("q-item")
@@ -1897,9 +1916,24 @@
                       class: "text-caption m-muted q-mb-xs"
                     }, _toDisplayString(_ctx.commandHint), 1))
                   : _createCommentVNode("", true),
+                (_ctx.s.listen.on)
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 5,
+                      class: "text-caption text-positive q-mb-xs row items-center no-gutter",
+                      id: "m-assist-listening",
+                      role: "status",
+                      "data-listen": _ctx.s.listen.state
+                    }, [
+                      _createVNode(_component_q_icon, {
+                        name: "sym_o_graphic_eq",
+                        class: "q-mr-xs"
+                      }),
+                      _createTextVNode(_toDisplayString(_ctx.listenText), 1)
+                    ], 8, ["data-listen"]))
+                  : _createCommentVNode("", true),
                 (_ctx.mention && _ctx.mentionRows.length)
                   ? (_openBlock(), _createBlock(_component_q_list, {
-                      key: 5,
+                      key: 6,
                       dense: "",
                       bordered: "",
                       class: "m-assist-mentions q-mb-xs",
@@ -2005,6 +2039,31 @@
                         _: 1
                       }, 8, ["icon", "color", "loading", "data-assist-dictation", "data-recording", "aria-label", "onClick"]))
                     : _createCommentVNode("", true),
+                  (_ctx.listenOn)
+                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                        key: 2,
+                        flat: "",
+                        round: "",
+                        dense: "",
+                        icon: _ctx.s.listen.on ? 'sym_o_hearing' : 'sym_o_hearing_disabled',
+                        color: _ctx.s.listen.on ? 'positive' : undefined,
+                        id: "m-assist-listen",
+                        "data-listen": _ctx.s.listen.state,
+                        "aria-pressed": _ctx.s.listen.on ? 'true' : 'false',
+                        "aria-label": _ctx.s.listen.on ? _ctx.labels.stopListening : _ctx.listenLabel,
+                        onClick: _ctx.toggleListening
+                      }, {
+                        default: _withCtx(() => [
+                          _createVNode(_component_q_tooltip, null, {
+                            default: _withCtx(() => [
+                              _createTextVNode(_toDisplayString(_ctx.s.listen.on ? _ctx.labels.stopListening : _ctx.listenLabel), 1)
+                            ]),
+                            _: 1
+                          })
+                        ]),
+                        _: 1
+                      }, 8, ["icon", "color", "data-listen", "aria-pressed", "aria-label", "onClick"]))
+                    : _createCommentVNode("", true),
                   _createVNode(_component_q_input, {
                     modelValue: _ctx.draft,
                     "onUpdate:modelValue": [$event => ((_ctx.draft) = $event), _ctx.onInput],
@@ -2021,7 +2080,7 @@
                   }, null, 8, ["modelValue", "onUpdate:modelValue", "placeholder", "onKeydown"]),
                   (_ctx.running)
                     ? (_openBlock(), _createBlock(_component_q_btn, {
-                        key: 2,
+                        key: 3,
                         unelevated: "",
                         round: "",
                         dense: "",
