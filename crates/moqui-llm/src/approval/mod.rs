@@ -1054,6 +1054,18 @@ pub(crate) fn lesson_gate_open(factory: &ExecutionContextFactory, facade: &Entit
     }
 }
 
+/// An approved write its tool will not run after all (the presenter it was for is paused, or no longer the
+/// requester's to direct): Failed with why, so the approval is never run later.
+pub fn not_run(ctx: &mut TurnContext<'_>, approval_id: &str, why: &str) {
+    settle(
+        ctx,
+        approval_id,
+        &[ApprovalStatus::Approved],
+        ApprovalStatus::Failed,
+        &json!({"notRun": why}),
+    );
+}
+
 /// Record a conflict found before an approved write ran: the record changed since the snapshot, so nothing ran.
 pub fn conflict(ctx: &mut TurnContext<'_>, approval_id: &str, conflicts: &Json) {
     settle(

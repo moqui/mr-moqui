@@ -1771,6 +1771,34 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   `point`, `back`, `forward`, `find`, `size` (only when the host allowed it). Its page text comes back as
   `<untrusted from="record">` for this server's pages and `from="web"` for others. Writes go through the `screen` tool
   as the requester, held for approval as any chat run's are.
+- **From an MCP client** ([MCP](MCP.md#discovery-and-the-tools)): the `present` tool lets a person's own agent (Claude
+  Code, a claude.ai connector) work the presenter with no run of the profile's (`crates/moqui-llm/src/tools/present.rs`,
+  the host's side `crates/moqui-host/src/presenter/control.rs`). `start` (`callSessionId`, `profileId`, else the
+  caller's only profile) is `start#PresenterSession` as the caller, so only an admitted host of the call starts one,
+  with the same refusals; it also makes the caller's hold: a request of the session, running while the client directs it
+  (the queue waits, the panel shows it, a host cancels it there), whose `agentRunId` is `mcp:<presenterRequestId>`. The
+  `browser` tool's provider finds the session by that key, so its checks hold unchanged (the requester, its request
+  still running, live or paused, `agentMayResize`, the node of its browser): a hold let go never drives the browser
+  beside the next request. Each later call finds the hold again and checks that the caller still directs the session (a
+  host, or a director still in the call), else lets it go; a hold with no call for `calls/presenter@mcp-hold-minutes`
+  (5) is let go by the minute check, so a client that went away does not hold the queue. A caller who directs a live
+  session whose queue is empty (started from the panel, or whose hold a pause cancelled) takes a new hold, with the
+  session's row locked as the queue claims its next request; a hold a host cancelled in the panel is not taken again by
+  that user for `mcp-hold-minutes`. `look`, `go`, `find`, a `do` on a `ref` and `size` are the `browser` tool's `read`,
+  `open`, `find`, `act` and `size` in the content tab, whose account only reads. A `do` with `press` (and `set`), on a
+  live presenter only, runs through the `screen` tool as the caller on the content tab's screen (a page of this server's
+  origin; refused when the MCP agent is not offered `screen`): a write is held by the transition gate and approved by
+  the MCP client's link; the presenter's chat user posts its card in the call's room too, where only the requester
+  decides it. The approved write runs only if the caller still holds a live presenter when the client retries: a pause,
+  a host's cancel, a revoked director, or a press that waited longer than `mcp-hold-minutes` for its approval (its hold
+  lapsed meanwhile) leaves it unrun, and its approval is marked failed, so no later hold runs it. Once it runs, or a
+  press moves the screen, the content tab opens where the screen went. `stop` is a host's `end#PresenterSession` of
+  their session, whoever holds it (an AgentAdmin's only of a `session` named); a director's `stop` lets go of their
+  hold. The tool is listed when the presenter is on and a browser worker is connected to the node. In a cluster the
+  browser's commands reach its worker only from the session's node: an MCP client's requests must be routed to one node
+  (sticky sessions), and on another node `present` says so. Known gaps: the panel's act log shows the profile's runs
+  only, not an MCP client's acts; the press is bounded by the MCP agent's role group and the caller's own permissions,
+  not by the profile's role group (which bounds the profile's own runs).
 - **After the first release** ([Future-Plans](../../plans/Future-Plans.md#assist-presenter)): a host's takeover, external
   sites with submit cards, screenshots and image input, voice, unattended runs, the desktop app's browser, tab audio,
   placement on the call's media node, sharp capture and a warm pool.

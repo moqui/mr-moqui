@@ -151,7 +151,7 @@ fn host_of(facade: &EntityFacade, call: &EntityValue, user_id: &str) -> Result<b
 }
 
 /// Whether `user_id` may control `session`: a host of its call, or an AgentAdmin.
-fn controls(facade: &EntityFacade, session: &EntityValue, user_id: &str) -> Result<bool, LibError> {
+pub(crate) fn controls(facade: &EntityFacade, session: &EntityValue, user_id: &str) -> Result<bool, LibError> {
     if moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
         return Ok(true);
     }
@@ -167,13 +167,13 @@ fn controls(facade: &EntityFacade, session: &EntityValue, user_id: &str) -> Resu
 }
 
 /// Whether `user_id` may pick the profile: `AgentUse`, and its own permission when it names one.
-fn may_use(profile: &EntityValue, user_id: &str) -> bool {
+pub(crate) fn may_use(profile: &EntityValue, user_id: &str) -> bool {
     let permitted = |permission: &str| moqui_core::user::user_has_permission(user_id, permission).unwrap_or(false);
     let own = text(profile, "usePermissionId");
     permitted("AgentUse") && (own.is_empty() || permitted(&own))
 }
 
-fn presenter_profile(profile: &EntityValue) -> bool {
+pub(crate) fn presenter_profile(profile: &EntityValue) -> bool {
     text(profile, "disabled") != "Y"
         && text(profile, "surfaces")
             .split(',')
@@ -458,29 +458,125 @@ fn open_requests(facade: &EntityFacade, session_id: &str) -> Result<Vec<EntityVa
         .to_vec())
 }
 
-/// End a request with `status`; a running one's run is cancelled.
-fn settle_request(
+/// End a request with `status`; a running one's run is cancelled: the run as the request names it once this is
+/// written, so a run tied since the request was read is cancelled too (a tie after this changes nothing, and its
+/// starter cancels that run).
+pub(crate) fn settle_request(
     facade: &EntityFacade,
     request: &EntityValue,
     status: &str,
     outcome: Option<&str>,
 ) -> Result<(), LibError> {
-    let run_id = text(request, "agentRunId");
-    if text(request, "statusId") == "AgpqRunning" && status == "AgpqCancelled" && !run_id.is_empty() {
-        if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {
-            if let Err(err) = moqui_llm::run::cancel_run(&factory, &run_id, None) {
-                tracing::debug!("Assist presenter: run {run_id} was not cancelled: {err}");
-            }
-        }
-    }
     let mut row = request.clone();
     row.set("statusId", Value::string(status));
     row.set("endDate", now());
     if let Some(outcome) = outcome {
         row.set("outcome", Value::string(moqui_llm::tools::format::cut(outcome, 250)));
     }
-    row.update(facade)
+    row.update(facade)?;
+    if text(request, "statusId") == "AgpqRunning" && status == "AgpqCancelled" {
+        let run_id = one(
+            facade,
+            REQUEST,
+            "presenterRequestId",
+            &text(request, "presenterRequestId"),
+        )?
+        .map(|now| text(&now, "agentRunId"))
+        .unwrap_or_default();
+        if !run_id.is_empty() && !run_id.starts_with(super::control::KEY_PREFIX) {
+            if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {
+                if let Err(err) = moqui_llm::run::cancel_run(&factory, &run_id, None) {
+                    tracing::debug!("Assist presenter: run {run_id} was not cancelled: {err}");
+                }
+            }
+        }
+    }
+    Ok(())
 }
+
+/// The minute check's part (`super::call`): a request of the session still Running whose run is gone, or ended more
+/// than `ENDED_UNSEEN_MILLIS` ago (a node that stopped, a settle that failed; one that ended just now is the
+/// observer's, with its outcome and usage), is settled, so it does not hold the queue until the session ends. A claim
+/// with no run yet is left for `STUCK_CLAIM_MINUTES`; an MCP client's hold is the lease's ([`super::control`]).
+pub(crate) fn settle_orphaned(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    session_id: &str,
+) -> Result<(), LibError> {
+    let running: Vec<EntityValue> = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        facade
+            .find(REQUEST)?
+            .eq("presenterSessionId", Value::string(session_id))
+            .eq("statusId", Value::string("AgpqRunning"))
+            .use_cache(false)
+            .list()?
+            .values()
+            .to_vec()
+    };
+    let mut settled = false;
+    for request in running {
+        let run_id = text(&request, "agentRunId");
+        if run_id.starts_with(super::control::KEY_PREFIX) {
+            continue;
+        }
+        let status = if run_id.is_empty() {
+            let started = request
+                .get("startDate")
+                .filter(|value| !value.is_null())
+                .and_then(moqui_core::user::value_millis);
+            let stuck = started.is_some_and(|at| moqui_core::user::now_millis() - at >= STUCK_CLAIM_MINUTES * 60_000);
+            stuck.then_some("AgpqFailed")
+        } else {
+            let run = one(facade, "moqui.agent.AgentRun", "runId", &run_id)?;
+            match run {
+                None => Some("AgpqFailed"),
+                Some(run) => {
+                    let state = moqui_llm::run::RunState::from_status_id(&text(&run, "statusId"));
+                    // one that ended just now is the observer's to settle, with its outcome and its usage
+                    let ended_since = run
+                        .get("endedDate")
+                        .filter(|value| !value.is_null())
+                        .and_then(moqui_core::user::value_millis)
+                        .map(|at| moqui_core::user::now_millis() - at);
+                    let unseen = ended_since.is_none_or(|millis| millis >= ENDED_UNSEEN_MILLIS);
+                    match state {
+                        Some(state) if state.is_terminal() && unseen => {
+                            Some(if state == moqui_llm::run::RunState::Completed {
+                                "AgpqDone"
+                            } else {
+                                "AgpqFailed"
+                            })
+                        }
+                        _ => None,
+                    }
+                }
+            }
+        };
+        if let Some(status) = status {
+            let request_id = text(&request, "presenterRequestId");
+            settled |= running_update(
+                facade,
+                &request_id,
+                &[
+                    ("statusId", Value::string(status)),
+                    ("endDate", now()),
+                    ("outcome", Value::string("its run ended unseen")),
+                ],
+            )?;
+        }
+    }
+    if settled {
+        start_next(factory, facade, session_id);
+    }
+    Ok(())
+}
+
+/// How long a claimed request may wait for its run to be made before the minute check fails it.
+const STUCK_CLAIM_MINUTES: i64 = 2;
+
+/// How long after its run ended a request still Running is taken as unseen by the observer.
+const ENDED_UNSEEN_MILLIS: i64 = 60_000;
 
 /// Cancel the session's running request, if one runs.
 pub(crate) fn cancel_running(facade: &EntityFacade, session_id: &str) -> Result<(), LibError> {
@@ -851,7 +947,8 @@ where
     Ok(Some(value))
 }
 
-/// `request#Presenter`: a request of a host or a director to a live session, queued; the queue's first starts now.
+/// `request#Presenter`: a request of a host or a director to a live session, queued; the queue moves once the call
+/// commits. Its `statusId` out is the status at queueing (AgpqQueued), not whether it has started.
 fn request_presenter(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let id = param(parameters, "presenterSessionId");
     let request_text = param(parameters, "requestText");
@@ -892,38 +989,132 @@ fn request_presenter(parameters: &Parameters, facade: &EntityFacade) -> Out {
     ]))
 }
 
-/// The queue of a session moves on, at the node of its browser ([`super::route`]).
+/// The queue of a session moves on, at the node of its browser ([`super::route`]), once the caller's transaction
+/// commits: the claim locks the session's row in a transaction of its own, which would wait on a caller that holds it
+/// (or a key share on it, an insert of a request), and would not see the caller's requests before they commit.
 pub(crate) fn start_next(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, session_id: &str) {
-    super::route::next(factory, facade, session_id);
+    match facade.transactions_for(SESSION) {
+        Ok(tx) if tx.in_transaction() => {
+            let factory_after = Arc::clone(factory);
+            let session = session_id.to_string();
+            let moved = tx.on_commit(move || {
+                let moved = in_context(&factory_after, |facade| {
+                    super::route::next(&factory_after, facade, &session);
+                    Ok(())
+                });
+                if let Err(err) = moved {
+                    tracing::error!("Assist presenter {session}: the queue could not move on: {err}");
+                }
+            });
+            if let Err(err) = moved {
+                tracing::error!("Assist presenter {session_id}: the queue will not move on: {err}");
+            }
+        }
+        _ => super::route::next(factory, facade, session_id),
+    }
+}
+
+/// How a claimed request's run starts in a test: a stand-in for the presenter's run, answering its run id and state.
+#[cfg(test)]
+pub(crate) type Starter = fn(
+    &Arc<ExecutionContextFactory>,
+    &moqui_llm::presenter::PresenterRun,
+) -> Result<(String, moqui_llm::run::RunState), String>;
+
+/// A request's run, made and not yet submitted: its id, its state as made (a run refused at its start, as over a
+/// quota, is already ended), and what [`moqui_llm::presenter::submit`] takes (none for a test's stand-in).
+struct MadeRun {
+    run_id: String,
+    state: moqui_llm::run::RunState,
+    started: Option<moqui_llm::run::Started>,
+}
+
+fn start_run(
+    factory: &Arc<ExecutionContextFactory>,
+    run: &moqui_llm::presenter::PresenterRun,
+) -> Result<MadeRun, String> {
+    #[cfg(test)]
+    if let Some(start) = TEST_START.with(std::cell::Cell::get) {
+        return start(factory, run).map(|(run_id, state)| MadeRun {
+            run_id,
+            state,
+            started: None,
+        });
+    }
+    moqui_llm::presenter::start(factory, run)
+        .map(|started| MadeRun {
+            run_id: started.run_id.clone(),
+            state: started.state,
+            started: Some(started),
+        })
+        .map_err(|err| err.to_string())
+}
+
+/// Submit a run tied to its request.
+fn submit_run(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, made: &MadeRun) -> Result<(), String> {
+    #[cfg(test)]
+    if made.started.is_none() {
+        // a stand-in's submit: what its request names as its run at that moment, for the test to read
+        let tied = one(facade, REQUEST, "agentRunId", &made.run_id)
+            .ok()
+            .flatten()
+            .map(|request| text(&request, "presenterRequestId"));
+        TEST_SUBMITTED.with(|submitted| submitted.borrow_mut().push((made.run_id.clone(), tied)));
+        return Ok(());
+    }
+    // the facade is the stand-in's only
+    let _ = facade;
+    match &made.started {
+        Some(started) => moqui_llm::presenter::submit(factory, started).map_err(|err| err.to_string()),
+        None => Ok(()),
+    }
+}
+
+/// Cancel a request's run that will not go on (failure tolerant: logged).
+fn cancel_run_of(factory: &Arc<ExecutionContextFactory>, session_id: &str, run_id: &str) {
+    if let Err(err) = moqui_llm::run::cancel_run(factory, run_id, None) {
+        tracing::warn!("Assist presenter {session_id}: run {run_id} was not cancelled: {err}");
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's stand-in for a request's run, on its thread.
+    pub(crate) static TEST_START: std::cell::Cell<Option<Starter>> = const { std::cell::Cell::new(None) };
+    /// The stand-in runs submitted, each with the request that named it as its run then.
+    pub(crate) static TEST_SUBMITTED: std::cell::RefCell<Vec<(String, Option<String>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Start the first queued request of a live session when none runs, on this node, its owner (failure tolerant: a
-/// request that cannot start fails and the next is tried).
+/// request that cannot start fails and the next is tried). The request is claimed Running with the session's row
+/// locked, as an MCP client's hold is taken ([`super::control::take_hold`]), so the two never both run; its run is made
+/// after that commits, tied to the request only while it is still Running (a host's cancel meanwhile cancels the run),
+/// and only then submitted, so the run's end always finds its request. Whatever fails after the claim fails the request,
+/// unless it was settled meanwhile, and cancels a run made for it.
 pub(crate) fn start_next_here(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, session_id: &str) {
     loop {
-        let started = (|| -> Result<bool, LibError> {
-            let Some(session) = one(facade, SESSION, "presenterSessionId", session_id)? else {
-                return Ok(false);
-            };
-            if text(&session, "statusId") != "AgpnLive" {
-                return Ok(false);
+        let claimed = match claim_next(facade, session_id) {
+            Ok(Some(claimed)) => claimed,
+            Ok(None) => return,
+            Err(err) => {
+                tracing::error!("Assist presenter {session_id}: the queue could not move on: {err}");
+                return;
             }
-            let open = open_requests(facade, session_id)?;
-            if open.iter().any(|request| text(request, "statusId") == "AgpqRunning") {
-                return Ok(false);
-            }
-            let Some(next) = open.into_iter().next() else {
-                return Ok(false);
-            };
+        };
+        let (session, next) = claimed;
+        let request_id = text(&next, "presenterRequestId");
+        let started = (|| -> Result<MadeRun, String> {
             let call = one(
                 facade,
                 "moqui.call.CallSession",
                 "callSessionId",
                 &text(&session, "callSessionId"),
-            )?;
+            )
+            .map_err(|err| err.to_string())?;
             let room_id = call.as_ref().map(|call| text(call, "chatRoomId")).unwrap_or_default();
             let run = moqui_llm::presenter::PresenterRun {
-                request_id: text(&next, "presenterRequestId"),
+                request_id: request_id.clone(),
                 requester: text(&next, "requestedByUserId"),
                 agent_id: text(&session, "agentId"),
                 room_id,
@@ -932,41 +1123,111 @@ pub(crate) fn start_next_here(factory: &Arc<ExecutionContextFactory>, facade: &E
                 url: text(&session, "currentUrl"),
                 title: text(&session, "currentTitle"),
                 size: text(&session, "size"),
-                earlier: earlier_outcomes(facade, session_id)?,
+                earlier: earlier_outcomes(facade, session_id).map_err(|err| err.to_string())?,
             };
-            let mut row = next.clone();
-            match moqui_llm::presenter::start(factory, &run) {
-                Ok(started) => {
-                    row.set("statusId", Value::string("AgpqRunning"));
-                    row.set("agentRunId", Value::string(&started.run_id));
-                    row.set("startDate", now());
-                    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-                    row.update(facade)?;
-                    let mut session = session.clone();
-                    session.set("lastRequestDate", now());
-                    session.update(facade)?;
-                    Ok(false)
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "Assist presenter {session_id}: request {} did not start: {err}",
-                        run.request_id
-                    );
-                    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-                    settle_request(facade, &next, "AgpqFailed", Some(&format!("did not start: {err}")))?;
-                    Ok(true)
-                }
-            }
+            start_run(factory, &run)
         })();
-        match started {
-            Ok(true) => continue,
-            Ok(false) => return,
+        let tied = started.and_then(|made| {
+            let tied = match running_update(facade, &request_id, &[("agentRunId", Value::string(&made.run_id))]) {
+                Ok(tied) => tied,
+                Err(err) => {
+                    cancel_run_of(factory, session_id, &made.run_id);
+                    return Err(err.to_string());
+                }
+            };
+            if !tied {
+                // settled while it started (a host's cancel): its run does not go on
+                cancel_run_of(factory, session_id, &made.run_id);
+                return Ok(());
+            }
+            if made.state.is_terminal() {
+                // refused as it was made (a quota): the request fails now, not when no end ever comes
+                return Err(format!("its run ended as it was made ({})", made.state.status_id()));
+            }
+            if let Err(err) = submit_run(factory, facade, &made) {
+                cancel_run_of(factory, session_id, &made.run_id);
+                return Err(err);
+            }
+            Ok(())
+        });
+        match tied {
+            Ok(()) => return,
             Err(err) => {
-                tracing::error!("Assist presenter {session_id}: the queue could not move on: {err}");
-                return;
+                tracing::warn!("Assist presenter {session_id}: request {request_id} did not start: {err}");
+                let outcome = cut_outcome(&format!("did not start: {err}"));
+                let failed = running_update(
+                    facade,
+                    &request_id,
+                    &[
+                        ("statusId", Value::string("AgpqFailed")),
+                        ("endDate", now()),
+                        ("outcome", Value::string(outcome)),
+                    ],
+                );
+                if let Err(err) = failed {
+                    tracing::error!("Assist presenter {session_id}: request {request_id} was not failed: {err}");
+                    return;
+                }
             }
         }
     }
+}
+
+fn cut_outcome(outcome: &str) -> String {
+    moqui_llm::tools::format::cut(outcome, 250)
+}
+
+/// Set `fields` of the request while it is still Running: whether it was.
+fn running_update(facade: &EntityFacade, request_id: &str, fields: &[(&str, Value)]) -> Result<bool, LibError> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let changed = facade
+        .find(REQUEST)?
+        .eq("presenterRequestId", Value::string(request_id))
+        .eq("statusId", Value::string("AgpqRunning"))
+        .update_all(
+            fields
+                .iter()
+                .map(|(field, value)| ((*field).to_string(), value.clone())),
+        )?;
+    Ok(changed > 0)
+}
+
+/// The session and its first queued request, claimed Running in a transaction of its own with the session's row
+/// locked, when the session is live and no request runs.
+pub(crate) fn claim_next(
+    facade: &EntityFacade,
+    session_id: &str,
+) -> Result<Option<(EntityValue, EntityValue)>, LibError> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    facade
+        .transactions_for(SESSION)?
+        .run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
+            let Some(mut session) = facade
+                .find(SESSION)?
+                .eq("presenterSessionId", Value::string(session_id))
+                .for_update(true)
+                .use_cache(false)
+                .one()?
+            else {
+                return Ok(None);
+            };
+            if text(&session, "statusId") != "AgpnLive" {
+                return Ok(None);
+            }
+            let open = open_requests(facade, session_id)?;
+            if open.iter().any(|request| text(request, "statusId") == "AgpqRunning") {
+                return Ok(None);
+            }
+            let Some(mut next) = open.into_iter().next() else {
+                return Ok(None);
+            };
+            next.set("statusId", Value::string("AgpqRunning"));
+            next.set("startDate", now());
+            next.update(facade)?;
+            session.set("lastRequestDate", now());
+            session.update(facade)?;
+            Ok(Some((session, next)))
+        })
 }
 
 fn earlier_outcomes(facade: &EntityFacade, session_id: &str) -> Result<Vec<String>, LibError> {
@@ -1193,6 +1454,8 @@ fn sign_in_presenter(parameters: &Parameters, facade: &EntityFacade) -> Out {
 
 /// The content tab's size after a `size` command.
 pub(crate) fn note_size(facade: &EntityFacade, session_id: &str, size: &str) {
+    // the provider runs under a read tool's fence: the size is the presenter's own row
+    let _lifted = moqui_core::entity::fence::lift();
     let updated = (|| -> Result<(), LibError> {
         if let Some(mut row) = one(facade, SESSION, "presenterSessionId", session_id)? {
             row.set("size", Value::string(size));
@@ -1305,6 +1568,41 @@ impl moqui_llm::presenter::PresenterHooks for Hooks {
                 false
             }
         }
+    }
+
+    fn controls(&self, _factory: &Arc<ExecutionContextFactory>) -> bool {
+        super::control::available()
+    }
+
+    fn control_start(
+        &self,
+        factory: &Arc<ExecutionContextFactory>,
+        start: &moqui_llm::presenter::ControlStart,
+    ) -> Result<moqui_llm::presenter::Control, String> {
+        super::control::start(factory, start)
+    }
+
+    fn control(
+        &self,
+        factory: &Arc<ExecutionContextFactory>,
+        user_id: &str,
+        session: Option<&str>,
+        take: bool,
+    ) -> Result<moqui_llm::presenter::Control, String> {
+        super::control::control(factory, user_id, session, take)
+    }
+
+    fn control_stop(
+        &self,
+        factory: &Arc<ExecutionContextFactory>,
+        user_id: &str,
+        session: Option<&str>,
+    ) -> Result<String, String> {
+        super::control::stop(factory, user_id, session)
+    }
+
+    fn card_sender(&self, facade: &EntityFacade, room_id: &str) -> Option<String> {
+        super::control::card_sender(facade, room_id)
     }
 
     fn observe(&self, factory: &Arc<ExecutionContextFactory>, batch: &RunEvents) {

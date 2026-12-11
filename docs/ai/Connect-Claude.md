@@ -84,6 +84,16 @@ With Ask before changes a write comes as a link in the chat; the person opens it
 Claude's retry runs it once. The connection shows in the person's devices as `Claude (MCP)`, where signing it out ends
 it; it lasts `oauth-refresh-days` (30), after which the person connects again.
 
+## Presenting a screen in a call
+
+When the Assist presenter is on ([Assist, Presenter in a call](Assist.md#presenter-in-a-call)), the server lists a
+`present` tool: Claude works a browser the people in a call watch as a screen share. The agent's user must be a host
+of the call to start it (`present` with `action: start` and the call's `callSessionId`), then `look`, `go`, `find` and
+`do` show the apps to the call; `stop` ends it. The browser only reads; a button pressed to save (`do` with `press`)
+waits for approval as any write does, through the link and as a card in the call's room. In a cluster, route the MCP
+requests to one node (sticky sessions): the presenter's browser is worked from its session's node. A **Read only**
+connection has no `present`: it starts a presenter and presses buttons.
+
 ## The Claude API and the Agent SDK
 
 The Messages API's MCP connector takes the server's URL and the login key as `authorization_token`; the Agent SDK takes
