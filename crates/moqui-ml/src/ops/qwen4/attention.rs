@@ -21,15 +21,20 @@
 //!   `IMROPE` of a text token: its three positions are equal, so the sections do not matter).
 //! - The output of each head is multiplied by `sigmoid(gate)` before the output projection.
 //!
+//! After the projections it is three fused calls of `candle_nn::fused` (our candle fork): the norms and rotation
+//! (`qk_norm_rope`), the keys and values written into a cache sized for the context (`kv_write`), and causal attention
+//! with the gate (`attention_gated`).
+//!
 //! The model's sparse attention (QSA: an indexer picks at most 2048 cached tokens for each query) is left out: up to
-//! that many tokens it keeps them all, so dense attention is exact there, which is all the spike's comparisons need.
+//! that many tokens it keeps them all, so dense attention is exact there.
 
-use crate::error::{OpContext, Result};
-use crate::ops::attention::{scaled_dot_product_attention, Causal, SdpaOptions};
-use crate::ops::kv_cache::KVCache;
-use crate::ops::rope::{rope, rope_cos_sin, CosSinLayout, RopeStyle};
-use crate::ops::{linear::Linear, norm::rms_norm};
-use crate::tensor::{nn, DType, Tensor};
+use candle_nn::fused::AttentionShape;
+
+use crate::error::{Error, OpContext, Result};
+use crate::ops::linear::Linear;
+use crate::tensor::{DType, Device, Tensor};
+
+use super::{fused, on_candle};
 
 const OP: &str = "qwen4.attention";
 
@@ -51,77 +56,78 @@ pub struct Attention {
     pub head_dim: usize,
     /// The rotated dims at the start of each head (64).
     pub rope_dims: usize,
-    pub rope_theta: f64,
+    /// The rotation's inverse frequencies, `theta^(-2i / rope_dims)` for each pair, `(rope_dims / 2,)` on the device.
+    pub inv_freq: Tensor,
     pub eps: f64,
 }
 
-/// The keys and values so far, `(1, kv_heads, positions, head_dim)`.
+/// The keys and values so far: a cache `(2, kv_heads, capacity, head_dim)` (keys, then values) and the positions
+/// filled.
 #[derive(Debug, Clone)]
 pub struct AttentionState {
-    pub cache: KVCache,
-}
-
-impl AttentionState {
-    /// An empty cache of at most `max_len` positions.
-    pub fn new(max_len: usize) -> Self {
-        AttentionState {
-            cache: KVCache::new(2, max_len),
-        }
-    }
+    pub cache: Tensor,
+    pub len: usize,
 }
 
 impl Attention {
+    /// The inverse frequencies of a rotation over `rope_dims` with `theta`, in f32 as Hugging Face computes them.
+    pub fn inv_freq(rope_dims: usize, theta: f64, device: &Device) -> Result<Tensor> {
+        let inv: Vec<f32> = (0..rope_dims / 2)
+            .map(|i| (1.0 / theta.powf((2 * i) as f64 / rope_dims as f64)) as f32)
+            .collect();
+        Tensor::from_vec(inv, rope_dims / 2, device).op(OP, &[])
+    }
+
+    /// An empty cache of `capacity` positions on `device`.
+    pub fn state(&self, capacity: usize, device: &Device) -> Result<AttentionState> {
+        let cache = Tensor::zeros((2, self.kv_heads, capacity, self.head_dim), DType::F32, device).op(OP, &[])?;
+        Ok(AttentionState { cache, len: 0 })
+    }
+
     /// The layer's output for `x` `(T, d)`, whose tokens follow the state's.
     pub fn forward(&self, x: &Tensor, state: &mut AttentionState) -> Result<Tensor> {
         let (t, _) = x.dims2().op(OP, &[("x", x)])?;
-        let (h, hk, dh) = (self.heads, self.kv_heads, self.head_dim);
+        let (hk, dh) = (self.kv_heads, self.head_dim);
+        let capacity = state.cache.dim(2).op(OP, &[("cache", &state.cache)])?;
+        if state.len + t > capacity {
+            return Err(Error::Invalid {
+                op: OP.to_string(),
+                message: format!("{} tokens after {} fill the context of {capacity}", t, state.len),
+            });
+        }
         let qg = self.q.forward(x)?;
         let k = self.k.forward(x)?;
         let v = self.v.forward(x)?;
-        // (1, heads, T, head_dim), as the rope and attention take them.
-        let heads_first = |x: Tensor| x.transpose(0, 1)?.unsqueeze(0)?.contiguous();
-        let (q, gate, k, v) = (|| {
-            let qg = qg.reshape((t, h, 2 * dh))?;
-            Ok::<_, crate::tensor::Error>((
-                qg.narrow(2, 0, dh)?,
-                qg.narrow(2, dh, dh)?.contiguous()?,
-                k.reshape((t, hk, dh))?,
-                v.reshape((t, hk, dh))?,
-            ))
-        })()
-        .op(OP, &[("q", &qg), ("k", &k), ("v", &v)])?;
-        let q = rms_norm(&q, Some(&self.q_norm), self.eps)?;
-        let k = rms_norm(&k, Some(&self.k_norm), self.eps)?;
-        let start = state.cache.len() as u32;
-        let positions: Vec<u32> = (start..start + t as u32).collect();
-        let (cos, sin) = rope_cos_sin(&positions, self.rope_dims, self.rope_theta, DType::F32, &x.device())?;
-        let q = rope(
-            &heads_first(q).op(OP, &[])?,
-            &cos,
-            &sin,
-            RopeStyle::Half,
-            CosSinLayout::Pairs,
-        )?;
-        let k = rope(
-            &heads_first(k).op(OP, &[])?,
-            &cos,
-            &sin,
-            RopeStyle::Half,
-            CosSinLayout::Pairs,
-        )?;
-        let v = heads_first(v).op(OP, &[])?;
-        let (keys, values) = state.cache.append(&k, &v)?;
-        let opts = SdpaOptions {
-            attn_mask: None,
-            causal: Causal::BottomRight,
-            scale: Some(1.0 / (dh as f64).sqrt()),
+        let operands = [("q", &qg), ("k", &k), ("v", &v)];
+        let fail = |e: candle_core::Error| Error::op(OP, &operands, e);
+        let shape = AttentionShape {
+            heads: self.heads,
+            kv_heads: hk,
+            head_dim: dh,
+            rot: self.rope_dims,
         };
-        let attn = scaled_dot_product_attention(&q, &keys, &values, &opts)?;
-        let gated = (|| {
-            let attn = attn.squeeze(0)?.transpose(0, 1)?; // (T, heads, head_dim)
-            (attn * nn::sigmoid(&gate)?)?.reshape((t, h * dh))
-        })()
-        .op(OP, &[("attn", &attn), ("gate", &gate)])?;
-        self.o.forward(&gated)
+        let (qgc, kc) = (on_candle(OP, &qg)?, on_candle(OP, &k)?);
+        let (q, k) = candle_nn::fused::qk_norm_rope(
+            &qgc,
+            &kc,
+            &on_candle(OP, &self.q_norm)?,
+            &on_candle(OP, &self.k_norm)?,
+            &on_candle(OP, &self.inv_freq)?,
+            shape,
+            state.len,
+            self.eps as f32,
+        )
+        .map_err(fail)?;
+        let v = on_candle(OP, &v)?.reshape((t, hk, dh)).map_err(fail)?;
+        let cache = on_candle(OP, &state.cache)?;
+        candle_nn::fused::kv_write(&cache, &k, &v, state.len).map_err(fail)?;
+        let scale = 1.0 / (dh as f32).sqrt();
+        let attn = fused(
+            OP,
+            &operands,
+            candle_nn::fused::attention_gated(&q, &cache, &qgc, state.len, scale),
+        )?;
+        state.len += t;
+        self.o.forward(&attn)
     }
 }
