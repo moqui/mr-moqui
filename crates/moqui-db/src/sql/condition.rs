@@ -824,15 +824,17 @@ impl<'a> Writer<'a> {
 
     /// Java's `FtsSql.appendIfRewritten`: a `LIKE` or `NOT LIKE` on a `text-fts` field of a plain entity is a full-text
     /// search that every word of three or more characters must match, with a `LOWER(column) LIKE` per word so a stemmed
-    /// match alone is not enough. A prefix-only pattern (`foo%`), a pattern with no such word, and a group with no
-    /// `fts-style` stay SQL `LIKE`; false then, with nothing written. The predicate is in parentheses, where Java appends
-    /// the `AND`s bare. Unlike Java, a view alias (no `fts` column here) stays `LIKE`, and there is no `FtsSql.disable`:
-    /// with no `_tsv` column the find fails, as the table check logged its DDL failure.
+    /// match alone is not enough. A prefix-only pattern (`foo%`), a pattern with no such word, a pattern that still
+    /// contains a Han character after its wildcards are stripped (Latin mixed in stays too, so the Han is not dropped),
+    /// and a group with no `fts-style` stay SQL `LIKE`; false then, with nothing written. The English stemmer and the
+    /// existing index are left as they are. The predicate is in parentheses, where Java appends the `AND`s bare. Unlike
+    /// Java, a view alias (no `fts` column here) stays `LIKE`, and there is no `FtsSql.disable`: with no `_tsv` column
+    /// the find fails, as the table check logged its DDL failure.
     fn fts_like(&mut self, column: &Column, value: &Value, not: bool) -> Result<bool, Error> {
         let (Some(tsv), Value::String(pattern)) = (&column.fts, value) else {
             return Ok(false);
         };
-        if fts_prefix_only(pattern) {
+        if fts_prefix_only(pattern) || fts_has_han(pattern) {
             return Ok(false);
         }
         let words = fts_words(pattern);
@@ -977,6 +979,21 @@ impl<'a> Writer<'a> {
         }
         Ok(())
     }
+}
+
+/// True when `pattern` without its `%` and `_` wildcards still contains a Han character. A mixed pattern stays
+/// SQL `LIKE` as well: rewriting would search only the Latin words and hide rows the `LIKE` would find.
+fn fts_has_han(pattern: &str) -> bool {
+    pattern.chars().filter(|ch| *ch != '%' && *ch != '_').any(is_han)
+}
+
+/// Unified ideographs, extension A, the compatibility block, and the supplementary-plane extensions. Kana and
+/// hangul are not Han.
+fn is_han(ch: char) -> bool {
+    matches!(
+        u32::from(ch),
+        0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2EBEF | 0x2F800..=0x2FA1F | 0x30000..=0x3134F
+    )
 }
 
 /// Java's `FtsSql.prefixOnly`: `foo%` with no other wildcard, which stays SQL `LIKE`.
