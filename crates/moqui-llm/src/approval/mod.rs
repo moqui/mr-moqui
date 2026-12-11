@@ -1434,6 +1434,11 @@ fn decide_in(
     decider: &Decider,
     decision: &Decision,
 ) -> Result<Decided, DecideError> {
+    // an agent's chat user decides nothing: a remote member's write in its turn is its own run's, which a person in
+    // the room decides (crate::remote_member)
+    if crate::chat::is_chat_user(facade, &decider.user_id)? {
+        return Err(DecideError::NotFound);
+    }
     let view = match load_for_owner(facade, approval_id, &decider.user_id)? {
         Some(view) => view,
         // answered question 12: a chat run's card is decided by any human who may post in its room, never an agent; an

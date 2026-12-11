@@ -1,0 +1,782 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Remote chat members (docs/ai/Assist.md "Remote members"): an outside agent (a Claude Code routine, or any agent woken
+//! by an https webhook) that is a room member of its own. Its `AgentDefinition` has a `chatUserId`, the member, and a
+//! `remoteEndpointId`, where it is woken (`AgentRemoteEndpoint`); the member's `agentRef` is
+//! `org.moqui.agent.RemoteAgentServices.deliver#ChatTurn`, so `send#Message` hands it each message of the room.
+//!
+//! [`deliver_chat_turn`] wakes it for the messages the chat agent of this server would answer ([`crate::chat`]): a
+//! mention, any message of a direct room with it, and the sender's next message in a thread where it already had a
+//! turn for them; never a message of an agent, never in an encrypted room, and not in a room with a member from outside
+//! the organization nor for a sender without `AgentUse` (one line in the room says why, as the chat agent's does). It
+//! records a turn (`AgentRemoteTurn`, its token kept as a hash) and posts the wake through the A2A push outbox
+//! ([`crate::a2a::push::enqueue`]: the URL's checks, no redirect, internal addresses refused, retries), with the room,
+//! the sender, the message, its thread and the MCP URL, and no history: the member reads the room with
+//! `chat_get_timeline` as its chat user.
+//!
+//! Over MCP, as its chat user, the member answers with `chat_reply` ([`reply`]: the turn's token, at most
+//! `mcp@turn-replies` posts, the last closing the turn), its own speech, so no approval; and a write it calls with the
+//! turn's token in `_meta` (`org.moqui/turn`) asks for its approval as a card in the turn's room, which a person there
+//! decides (`crate::mcp::tools`, [`crate::chat::room_approval`]); the member's own user never decides one.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use base64::Engine;
+use moqui_lib::error::Error;
+use moqui_lib::object::{is_empty, to_plain_string, Value};
+use serde_json::{json, Value as Json};
+
+use crate::chat::{self, RoomMessage};
+use crate::run::{in_tx, now_millis, quietly, stamp};
+use crate::{int_of, millis_of, text_of};
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::llm_hooks::RustServiceFn;
+use moqui_core::rust_service;
+
+const AGENT: &str = "moqui.agent.AgentDefinition";
+const ENDPOINT: &str = "moqui.agent.AgentRemoteEndpoint";
+pub(crate) const TURN: &str = "moqui.agent.AgentRemoteTurn";
+const ROOM: &str = "moqui.chat.ChatRoom";
+const EVENT: &str = "moqui.chat.ChatEvent";
+/// The conf element of the turn's settings.
+const CONF: &str = "llm-facade/mcp";
+/// The prefix of a turn's token, so a log or a scanner tells it apart.
+const TOKEN_PREFIX: &str = "mrt_";
+/// The longest reply text.
+const REPLY_MAX_CHARS: usize = 20_000;
+/// The longest message text a wake carries (a routine takes at most 65,536 characters in all).
+const WAKE_TEXT_CHARS: usize = 8_000;
+/// The Claude Code routine fire API's headers (the routine's own token goes as `Authorization: Bearer`).
+const ROUTINE_HEADERS: [(&str, &str); 2] = [
+    ("anthropic-version", "2023-06-01"),
+    ("anthropic-beta", "experimental-cc-routine-2026-04-01"),
+];
+
+pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
+    rust_service!(map, deliver_chat_turn)?;
+    rust_service!(map, store_remote_endpoint)?;
+    Ok(())
+}
+
+type Parameters = BTreeMap<String, Value>;
+type Out = Result<BTreeMap<String, Value>, Error>;
+
+fn param(parameters: &Parameters, key: &str) -> Option<String> {
+    parameters
+        .get(key)
+        .filter(|value| !is_empty(value))
+        .map(|value| to_plain_string(value).trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+fn add_error(text: impl Into<String>) {
+    let text = text.into();
+    ExecutionContext::with_current(|ctx| ctx.message().add_error(text));
+}
+
+/// The turn's settings: its minutes and the replies it takes, read live.
+fn turn_minutes(factory: &ExecutionContextFactory) -> i64 {
+    factory.conf_number(CONF, "turn-minutes", 30_i64).clamp(1, 24 * 60)
+}
+
+fn turn_replies(factory: &ExecutionContextFactory) -> i64 {
+    factory.conf_number(CONF, "turn-replies", 3_i64).clamp(1, 100)
+}
+
+/// How a remote member is woken (`AgentRemoteEndpoint.kindEnumId`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// `ArekWebhook`: an A2A push shaped JSON body, the token as `X-A2A-Notification-Token`.
+    Webhook,
+    /// `ArekRoutine`: a Claude Code routine's fire URL, `{"text": ...}`, the token as its Bearer credential.
+    Routine,
+}
+
+impl Kind {
+    pub fn parse(enum_id: &str) -> Option<Self> {
+        match enum_id {
+            "ArekWebhook" => Some(Self::Webhook),
+            "ArekRoutine" => Some(Self::Routine),
+            _ => None,
+        }
+    }
+}
+
+/// What a wake tells the member: the turn and its token, the room, who wrote what, and where the MCP server is.
+#[derive(Clone, Debug, Default)]
+pub struct Wake {
+    pub turn_id: String,
+    pub token: String,
+    pub expires_at: i64,
+    pub replies: i64,
+    pub room_id: String,
+    pub room_name: String,
+    pub direct: bool,
+    pub event_seq: i64,
+    pub thread_root: Option<i64>,
+    pub sender_name: String,
+    pub text: String,
+    pub mcp_url: String,
+}
+
+/// The body a webhook gets: an A2A push (a `StreamResponse` with a `statusUpdate`, docs/ai/A2A.md "Push
+/// notifications") of the turn as a task waiting for its answer, the message as the status's, and the rest under
+/// `metadata["org.moqui/chatTurn"]`. Change the shape here, and in docs/ai/Assist.md "Remote members".
+pub fn webhook_body(wake: &Wake) -> Json {
+    let message = crate::a2a::types::message(
+        &format!("chat-{}-{}", wake.room_id, wake.event_seq),
+        &wake.room_id,
+        &wake.turn_id,
+        false,
+        vec![crate::a2a::types::text_part(&wake.text)],
+    );
+    let status = crate::a2a::types::status("TASK_STATE_INPUT_REQUIRED", Some(message), Some(now_millis()));
+    let mut update = crate::a2a::types::status_update(&wake.turn_id, &wake.room_id, status);
+    update["statusUpdate"]["metadata"] = json!({"org.moqui/chatTurn": {
+        "turn": wake.token, "turnId": wake.turn_id, "expiresAt": crate::a2a::types::rfc3339(wake.expires_at),
+        "replies": wake.replies, "chatRoomId": wake.room_id, "roomName": wake.room_name, "direct": wake.direct,
+        "eventSeq": wake.event_seq, "threadRootEventSeq": wake.thread_root, "senderName": wake.sender_name,
+        "mcpUrl": wake.mcp_url}});
+    update
+}
+
+/// The body a Claude Code routine gets: `{"text": ...}`, which the routine's run reads as its fire payload (untrusted
+/// data its own saved prompt tells it how to use): the turn, the room, the message wrapped as untrusted, and the tools
+/// to call. Change the shape here, and in docs/ai/Connect-Claude.md.
+pub fn routine_body(wake: &Wake) -> Json {
+    let thread = match wake.thread_root {
+        Some(root) => format!(", in the thread of message {root}"),
+        None => String::new(),
+    };
+    let read = match wake.thread_root {
+        Some(root) => format!(
+            "{{\"chatRoomId\": \"{}\", \"threadRootEventSeq\": {root}}}",
+            wake.room_id
+        ),
+        None => format!("{{\"chatRoomId\": \"{}\"}}", wake.room_id),
+    };
+    let text = format!(
+        "Moqui chat turn {turn_id}.\n\
+         Room: \"{room}\" (chatRoomId {room_id}{direct}).\n\
+         {sender} wrote message {seq}{thread}:\n{message}\n\n\
+         Turn token: {token} (until {expires}).\n\
+         On the Moqui MCP server ({mcp}), read the room with chat_get_timeline {read} and answer with chat_reply \
+         {{\"turn\": \"{token}\", \"text\": \"...\"}}: at most {replies} replies, and the last ends the turn. A tool \
+         call that changes data, made with _meta {{\"org.moqui/turn\": \"{token}\"}}, waits for a person in the room to \
+         approve its card: call it again with the requestState it answers.",
+        turn_id = wake.turn_id,
+        room = wake.room_name,
+        room_id = wake.room_id,
+        direct = if wake.direct { ", a direct room" } else { "" },
+        sender = wake.sender_name,
+        seq = wake.event_seq,
+        message = crate::prompt::untrusted("chat", &wake.text),
+        token = wake.token,
+        expires = crate::a2a::types::rfc3339(wake.expires_at),
+        mcp = wake.mcp_url,
+        replies = wake.replies,
+    );
+    json!({"text": text})
+}
+
+/// The hash a turn's token is kept and found by.
+fn token_hash(token: &str) -> String {
+    moqui_lib::sigv4::sha256_hex(token.trim().as_bytes())
+}
+
+fn new_token() -> Result<String, Error> {
+    let mut bytes = [0_u8; 32];
+    getrandom::fill(&mut bytes).map_err(|error| Error::new(format!("random source failed: {error}")))?;
+    Ok(format!(
+        "{TOKEN_PREFIX}{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    ))
+}
+
+/// The remote member a user is: the agent whose chat user it is, not disabled, with a remote endpoint. Out its
+/// `agentId`.
+///
+/// # Errors
+///
+/// The rows cannot be read.
+pub(crate) fn agent_of_member(facade: &EntityFacade, user_id: &str) -> Result<Option<String>, Error> {
+    Ok(facade
+        .find(AGENT)?
+        .eq("chatUserId", Value::string(user_id))
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter(|row| crate::flag_of(row, "disabled") != Some(true) && text_of(row, "remoteEndpointId").is_some())
+        .find_map(|row| text_of(row, "agentId")))
+}
+
+/// What a message wakes: the member's agent and endpoint, the room, the message and its thread.
+struct Prepared {
+    agent_id: String,
+    endpoint: EntityValue,
+    sender: String,
+    room_name: String,
+    direct: bool,
+    thread_root: Option<i64>,
+    message: RoomMessage,
+}
+
+/// Whether message `seq` is for the remote member `agent_user_id`, by the chat agent's rules ([`crate::chat`]).
+fn prepare(facade: &EntityFacade, room_id: &str, seq: i64, agent_user_id: &str) -> Result<Option<Prepared>, Error> {
+    let Some(message) = chat::room_message(facade, room_id, seq)? else {
+        return Ok(None);
+    };
+    if message.sender.is_empty() || message.sender == agent_user_id {
+        return Ok(None);
+    }
+    if chat::member_role(facade, room_id, agent_user_id)?.as_deref() != Some("CmrAgent") {
+        tracing::info!("chat user {agent_user_id} is no agent member of room {room_id}, so it is not woken");
+        return Ok(None);
+    }
+    // agents never wake each other
+    if chat::member_role(facade, room_id, &message.sender)?.as_deref() == Some("CmrAgent")
+        || chat::is_agent_user(facade, &message.sender)?
+    {
+        return Ok(None);
+    }
+    let agent = facade
+        .find(AGENT)?
+        .eq("chatUserId", Value::string(agent_user_id))
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .find(|row| crate::flag_of(row, "disabled") != Some(true) && text_of(row, "remoteEndpointId").is_some())
+        .cloned();
+    let Some(agent) = agent else {
+        tracing::info!("no agent with a remote endpoint has chat user {agent_user_id}, so room {room_id} wakes none");
+        return Ok(None);
+    };
+    let agent_id = text_of(&agent, "agentId").unwrap_or_default();
+    let endpoint = facade
+        .find(ENDPOINT)?
+        .eq(
+            "endpointId",
+            Value::string(text_of(&agent, "remoteEndpointId").unwrap_or_default()),
+        )
+        .disable_authz()
+        .one()?
+        .filter(|row| crate::flag_of(row, "disabled") != Some(true));
+    let Some(endpoint) = endpoint else {
+        tracing::info!("the remote endpoint of agent {agent_id} is missing or disabled, so it is not woken");
+        return Ok(None);
+    };
+    let Some(room) = facade
+        .find(ROOM)?
+        .eq("chatRoomId", Value::string(room_id))
+        .disable_authz()
+        .one()?
+    else {
+        return Ok(None);
+    };
+    // the server has no text of an encrypted room, and an agent reads none
+    if text_of(&room, "encrypted").as_deref() == Some("Y") {
+        return Ok(None);
+    }
+    let direct = text_of(&room, "roomTypeEnumId").as_deref() == Some("CrtDirect");
+    let thread_root = match (direct, message.thread_root) {
+        (true, root) => root,
+        (false, Some(root)) => Some(root),
+        (false, None) => Some(seq),
+    };
+    let mentioned = message
+        .content
+        .get("mentions")
+        .and_then(Json::as_array)
+        .is_some_and(|mentions| mentions.iter().any(|id| id.as_str() == Some(agent_user_id)));
+    // the sender's next message in a thread where the member had a turn for them
+    let mut earlier = facade
+        .find(TURN)?
+        .eq("agentId", Value::string(&agent_id))
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("senderUserId", Value::string(&message.sender));
+    earlier = match thread_root {
+        Some(root) => earlier.eq("threadRootEventSeq", Value::I64(root)),
+        None => earlier.condition(moqui_db::sql::Condition::is_null("threadRootEventSeq")),
+    };
+    let in_thread = earlier.disable_authz().count()? > 0;
+    if !mentioned && !direct && !in_thread {
+        return Ok(None);
+    }
+    // one turn a message
+    if facade
+        .find(TURN)?
+        .eq("agentId", Value::string(&agent_id))
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("eventSeq", Value::I64(seq))
+        .disable_authz()
+        .count()?
+        > 0
+    {
+        return Ok(None);
+    }
+    if !chat::answerable(facade, room_id, seq, &message, agent_user_id, None)? {
+        tracing::info!(
+            "chat message {room_id}::{seq} is older than what agent {agent_id} may be woken for, so it is left"
+        );
+        return Ok(None);
+    }
+    Ok(Some(Prepared {
+        agent_id,
+        endpoint,
+        sender: message.sender.clone(),
+        room_name: text_of(&room, "roomName").unwrap_or_else(|| "a direct conversation".to_string()),
+        direct,
+        thread_root,
+        message,
+    }))
+}
+
+/// `deliver#ChatTurn`: the remote member `agentUserId` got message `eventSeq` of room `chatRoomId`: when the message is
+/// for it, a turn and its wake at the member's endpoint. Out `turnId`, nothing when the message was not for it.
+fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let (Some(room_id), Some(agent_user_id)) = (param(parameters, "chatRoomId"), param(parameters, "agentUserId"))
+    else {
+        add_error("deliver#ChatTurn needs chatRoomId and agentUserId");
+        return Ok(BTreeMap::new());
+    };
+    let Some(seq) = param(parameters, "eventSeq").and_then(|text| text.parse::<i64>().ok()) else {
+        add_error("deliver#ChatTurn needs the eventSeq of the message");
+        return Ok(BTreeMap::new());
+    };
+    let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
+        return Ok(BTreeMap::new());
+    };
+    if !crate::facade(&factory).enabled() {
+        return Ok(BTreeMap::new());
+    }
+    let Some(prepared) = quietly(|| prepare(facade, &room_id, seq, &agent_user_id))? else {
+        return Ok(BTreeMap::new());
+    };
+    let say = |text: &str| chat::post_line(&room_id, &agent_user_id, prepared.thread_root, text);
+    if !crate::mcp::enabled(&factory) {
+        tracing::error!(
+            "remote agent {} was not woken in room {room_id}: it replies over the MCP server, which is off",
+            prepared.agent_id
+        );
+        return Ok(BTreeMap::new());
+    }
+    let sender_name = chat::display_name(facade, &prepared.sender);
+    // the turn is for the sender: they must be allowed to use the agents
+    if !moqui_core::user::user_has_permission(&prepared.sender, "AgentUse").unwrap_or(false) {
+        say(&format!(
+            "{sender_name} may not use the agents here (the AgentUse permission), so I was not asked."
+        ));
+        return Ok(BTreeMap::new());
+    }
+    // nor is an outside agent handed a room an external user is in, as the chat agent acts in none
+    match quietly(|| chat::external_members(facade, &room_id)) {
+        Ok(false) => {}
+        Ok(true) => {
+            say("This room has members from outside the organization, so I do not act here.");
+            return Ok(BTreeMap::new());
+        }
+        Err(error) => {
+            tracing::error!("remote agent {agent_user_id} was not woken in room {room_id}: its members: {error}");
+            return Ok(BTreeMap::new());
+        }
+    }
+    let kind = text_of(&prepared.endpoint, "kindEnumId")
+        .as_deref()
+        .and_then(Kind::parse);
+    let (Some(kind), Some(url)) = (kind, text_of(&prepared.endpoint, "url")) else {
+        tracing::error!(
+            "the remote endpoint of agent {} has no kind or URL, so it was not woken",
+            prepared.agent_id
+        );
+        return Ok(BTreeMap::new());
+    };
+    let token = new_token()?;
+    let now = now_millis();
+    let expires = now + turn_minutes(&factory) * 60_000;
+    let turn_id = quietly(|| {
+        in_tx(facade, || {
+            let mut row = facade.make_value(TURN)?;
+            row.set_sequenced_id_primary(facade)?;
+            for (field, value) in [
+                ("agentId", Value::string(&prepared.agent_id)),
+                ("chatRoomId", Value::string(&room_id)),
+                ("eventSeq", Value::I64(seq)),
+                (
+                    "threadRootEventSeq",
+                    prepared.thread_root.map_or(Value::Null, Value::I64),
+                ),
+                ("senderUserId", Value::string(&prepared.sender)),
+                ("tokenHash", Value::string(token_hash(&token))),
+                ("createdDate", stamp(now)),
+                ("expireDate", stamp(expires)),
+                ("repliedCount", Value::I64(0)),
+            ] {
+                row.set(field, value);
+            }
+            row.create(facade)?;
+            Ok(text_of(&row, "turnId").unwrap_or_default())
+        })
+    })?;
+    let mut text = prepared.message.body_text.trim().to_string();
+    if text.is_empty() {
+        text = "(a message with no text)".to_string();
+    }
+    if text.chars().count() > WAKE_TEXT_CHARS {
+        text = format!("{}…", text.chars().take(WAKE_TEXT_CHARS).collect::<String>());
+    }
+    let wake = Wake {
+        turn_id: turn_id.clone(),
+        token,
+        expires_at: expires,
+        replies: turn_replies(&factory),
+        room_id: room_id.clone(),
+        room_name: prepared.room_name.clone(),
+        direct: prepared.direct,
+        event_seq: seq,
+        thread_root: prepared.thread_root,
+        sender_name,
+        text,
+        mcp_url: format!(
+            "{}/mcp",
+            crate::mcp::base_url(&factory, &crate::mcp::Origin::default()).trim_end_matches('/')
+        ),
+    };
+    let secret = text_of(&prepared.endpoint, "token");
+    let (payload, outgoing_token, authentication, headers): (
+        Json,
+        Option<&str>,
+        Option<(&str, &str)>,
+        &[(&str, &str)],
+    ) = match kind {
+        Kind::Webhook => (webhook_body(&wake), secret.as_deref(), None, &[]),
+        Kind::Routine => (
+            routine_body(&wake),
+            None,
+            secret.as_deref().map(|secret| ("Bearer", secret)),
+            &ROUTINE_HEADERS,
+        ),
+    };
+    let outgoing = crate::a2a::push::Outgoing {
+        url: &url,
+        token: outgoing_token,
+        authentication,
+        headers,
+        payload: &payload,
+        remote_turn_id: &turn_id,
+    };
+    let config_id = match quietly(|| crate::a2a::push::enqueue(&factory, facade, &outgoing)) {
+        Ok(config_id) => config_id,
+        Err(error) => {
+            tracing::error!(
+                "remote agent {} was not woken for {room_id}::{seq}: {error}",
+                prepared.agent_id
+            );
+            return Ok(BTreeMap::new());
+        }
+    };
+    // now, on this worker; a failure is retried by the push thread
+    if let Err(error) = quietly(|| crate::a2a::push::send_now(&factory, facade, &config_id)) {
+        tracing::error!("the wake of turn {turn_id} could not be sent now: {error}");
+    }
+    Ok(BTreeMap::from([("turnId".to_string(), Value::string(turn_id))]))
+}
+
+/// A live turn of a remote member.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Turn {
+    pub turn_id: String,
+    pub agent_id: String,
+    pub room_id: String,
+    pub thread_root: Option<i64>,
+    pub replied: i64,
+}
+
+/// The turn of `token` when `user_id` may act in it: not expired or closed, and `user_id` the chat user of its agent,
+/// a remote member still. `Err` is the refusal, worded for the caller, the same for a token that is not one.
+///
+/// # Errors
+///
+/// Why the token does not open a turn of the caller's.
+pub fn open_turn(facade: &EntityFacade, token: &str, user_id: &str) -> Result<Turn, String> {
+    let refused = || "the turn is not one of yours, or it ended".to_string();
+    let token = token.trim();
+    if !token.starts_with(TOKEN_PREFIX) || token.len() > 200 {
+        return Err(refused());
+    }
+    let row = quietly(|| {
+        facade
+            .find(TURN)?
+            .eq("tokenHash", Value::string(token_hash(token)))
+            .disable_authz()
+            .one()
+    })
+    .map_err(|error| {
+        tracing::error!("a remote member's turn could not be read: {error}");
+        "the turn could not be read".to_string()
+    })?
+    .ok_or_else(refused)?;
+    let agent_id = text_of(&row, "agentId").unwrap_or_default();
+    let member = quietly(|| agent_of_member(facade, user_id)).ok().flatten();
+    if member.as_deref() != Some(agent_id.as_str()) {
+        return Err(refused());
+    }
+    if row.get("closedDate").is_some_and(|value| !is_empty(value)) {
+        return Err("the turn is closed: its replies were all used".to_string());
+    }
+    if row
+        .get("expireDate")
+        .and_then(millis_of)
+        .is_none_or(|at| at <= now_millis())
+    {
+        return Err("the turn expired; you are woken again for the next message for you".to_string());
+    }
+    Ok(Turn {
+        turn_id: text_of(&row, "turnId").unwrap_or_default(),
+        agent_id,
+        room_id: text_of(&row, "chatRoomId").unwrap_or_default(),
+        thread_root: int_of(&row, "threadRootEventSeq"),
+        replied: int_of(&row, "repliedCount").unwrap_or(0),
+    })
+}
+
+/// `chat_reply`: post `text` as the caller, a remote member, in its turn's room (the turn's thread, or another thread
+/// of the room by `threadRootEventSeq`), counted toward the turn's replies; the last closes the turn. Plain text,
+/// escaped as `send#TextMessage` escapes it, which posts it (refusing an encrypted room and a room with outside
+/// members). Out the text the caller reads.
+///
+/// # Errors
+///
+/// The refusal, worded for the caller: a turn that is not theirs or ended, no text, no replies left, a thread that is
+/// not a message of the room, a post the room refused.
+pub fn reply(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    user_id: &str,
+    args: &Json,
+) -> Result<String, String> {
+    let token = args.get("turn").and_then(Json::as_str).unwrap_or_default();
+    let text = args.get("text").and_then(Json::as_str).unwrap_or_default().trim();
+    if text.is_empty() {
+        return Err("chat_reply needs text".to_string());
+    }
+    if text.chars().count() > REPLY_MAX_CHARS {
+        return Err(format!("a reply is at most {REPLY_MAX_CHARS} characters"));
+    }
+    let turn = open_turn(facade, token, user_id)?;
+    let thread_root = match args.get("threadRootEventSeq") {
+        None | Some(Json::Null) => turn.thread_root,
+        Some(seq) => {
+            let seq = seq
+                .as_i64()
+                .or_else(|| seq.as_str().and_then(|text| text.trim().parse().ok()))
+                .ok_or("threadRootEventSeq is a message's eventSeq")?;
+            let found = quietly(|| {
+                facade
+                    .find(EVENT)?
+                    .eq("chatRoomId", Value::string(&turn.room_id))
+                    .eq("eventSeq", Value::I64(seq))
+                    .eq("eventTypeEnumId", Value::string("CetMessage"))
+                    .disable_authz()
+                    .count()
+            })
+            .unwrap_or(0);
+            if found == 0 {
+                return Err(format!("there is no message {seq} in the turn's room"));
+            }
+            Some(seq)
+        }
+    };
+    // count it first, conditionally, so two replies at once take two of the turn's places
+    let cap = turn_replies(factory);
+    let counted = quietly(|| {
+        in_tx(facade, || {
+            let mut fields = vec![("repliedCount".to_string(), Value::I64(turn.replied + 1))];
+            if turn.replied + 1 >= cap {
+                fields.push(("closedDate".to_string(), stamp(now_millis())));
+            }
+            facade
+                .find(TURN)?
+                .eq("turnId", Value::string(&turn.turn_id))
+                .eq("repliedCount", Value::I64(turn.replied))
+                .condition(moqui_db::sql::Condition::is_null("closedDate"))
+                .disable_authz()
+                .update_all(fields)
+        })
+    })
+    .map_err(|error| {
+        tracing::error!("turn {} could not be counted: {error}", turn.turn_id);
+        "the reply could not be counted".to_string()
+    })?;
+    if counted == 0 || turn.replied >= cap {
+        return Err("the turn has no replies left, or another reply took its place: call again".to_string());
+    }
+    let posted = chat::chat_call(
+        "send#TextMessage",
+        &json!({"chatRoomId": turn.room_id, "text": text, "threadRootEventSeq": thread_root}),
+    );
+    match posted {
+        Ok(out) => {
+            let seq = out.get("eventSeq").map(to_plain_string).unwrap_or_default();
+            let left = cap - turn.replied - 1;
+            Ok(if left > 0 {
+                format!("Posted as message {seq}. This turn takes {left} more replies.")
+            } else {
+                format!("Posted as message {seq}. That was the turn's last reply; it is closed.")
+            })
+        }
+        Err(error) => {
+            // the place is given back: nothing was posted
+            let given_back = quietly(|| {
+                in_tx(facade, || {
+                    facade
+                        .find(TURN)?
+                        .eq("turnId", Value::string(&turn.turn_id))
+                        .disable_authz()
+                        .update_all([
+                            ("repliedCount".to_string(), Value::I64(turn.replied)),
+                            ("closedDate".to_string(), Value::Null),
+                        ])
+                })
+            });
+            if let Err(error) = given_back {
+                tracing::error!("turn {} could not give back a reply's place: {error}", turn.turn_id);
+            }
+            Err(format!("the reply was not posted: {error}"))
+        }
+    }
+}
+
+/// The scheme and authority of a URL, lower case, to tell when an endpoint moved to another origin.
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    Some(format!(
+        "{}://{}",
+        scheme.to_ascii_lowercase(),
+        authority.to_ascii_lowercase()
+    ))
+}
+
+/// `store#AgentRemoteEndpoint` (AgentAdmin): make agent `agentId` a remote member, or change or end it. The endpoint
+/// is the agent's (`remoteEndpointId`, a new one by the agent's id): `kindEnumId`, `url` (checked as an A2A push URL
+/// is), `token` (set only when given, never returned; a URL moved to another origin clears a stored one not given
+/// again, `tokenCleared`), `description` and `disabled`; a field left out keeps its value. `remove` Y unlinks the
+/// endpoint from the agent and deletes it. The agent must have a chat user (`chatUserId`).
+fn store_remote_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
+        add_error("this needs the AgentAdmin permission");
+        return Ok(BTreeMap::new());
+    }
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(agent_id) = param(parameters, "agentId") else {
+        add_error("agentId is required");
+        return Ok(BTreeMap::new());
+    };
+    let Some(mut agent) = facade
+        .find(AGENT)?
+        .eq("agentId", Value::string(&agent_id))
+        .for_update(true)
+        .one()?
+    else {
+        add_error(format!("there is no agent {agent_id}"));
+        return Ok(BTreeMap::new());
+    };
+    let endpoint_id = text_of(&agent, "remoteEndpointId").unwrap_or_else(|| agent_id.clone());
+    let existing = facade
+        .find(ENDPOINT)?
+        .eq("endpointId", Value::string(&endpoint_id))
+        .for_update(true)
+        .one()?;
+    if param(parameters, "remove").as_deref() == Some("Y") {
+        agent.set("remoteEndpointId", Value::Null);
+        agent.update(facade)?;
+        if let Some(row) = existing {
+            row.delete(facade)?;
+        }
+        return Ok(BTreeMap::from([("agentId".to_string(), Value::string(&agent_id))]));
+    }
+    if text_of(&agent, "chatUserId").is_none() {
+        add_error("a remote member is an agent's chat user: set the agent's Chat member (chatUserId) first");
+        return Ok(BTreeMap::new());
+    }
+    let mut row = match existing.clone() {
+        Some(row) => row,
+        None => {
+            let mut row = facade.make_value(ENDPOINT)?;
+            row.set("endpointId", Value::string(&endpoint_id));
+            row
+        }
+    };
+    for field in ["kindEnumId", "url", "description", "disabled"] {
+        if parameters.contains_key(field) {
+            row.set(field, param(parameters, field).map_or(Value::Null, Value::string));
+        }
+    }
+    if text_of(&row, "kindEnumId").as_deref().and_then(Kind::parse).is_none() {
+        add_error("kindEnumId is ArekWebhook or ArekRoutine");
+        return Ok(BTreeMap::new());
+    }
+    let Some(url) = text_of(&row, "url") else {
+        add_error("url is required");
+        return Ok(BTreeMap::new());
+    };
+    if let Err(error) = crate::a2a::push::check_url(&factory, &url) {
+        add_error(format!("url: {}", error.message));
+        return Ok(BTreeMap::new());
+    }
+    if let Some(disabled) = text_of(&row, "disabled") {
+        if disabled != "Y" && disabled != "N" {
+            add_error("disabled is Y or N");
+            return Ok(BTreeMap::new());
+        }
+    }
+    let moved = existing
+        .as_ref()
+        .is_some_and(|stored| text_of(stored, "url").and_then(|old| origin_of(&old)) != origin_of(&url));
+    let mut cleared = false;
+    match param(parameters, "token") {
+        Some(token) => row.set("token", Value::string(token)),
+        None if moved && text_of(&row, "token").is_some() => {
+            row.set("token", Value::Null);
+            cleared = true;
+        }
+        None => {}
+    }
+    if existing.is_some() {
+        row.update(facade)?;
+    } else {
+        row.create(facade)?;
+    }
+    if text_of(&agent, "remoteEndpointId").as_deref() != Some(endpoint_id.as_str()) {
+        agent.set("remoteEndpointId", Value::string(&endpoint_id));
+        agent.update(facade)?;
+    }
+    Ok(BTreeMap::from([
+        ("agentId".to_string(), Value::string(&agent_id)),
+        ("endpointId".to_string(), Value::string(&endpoint_id)),
+        ("tokenCleared".to_string(), Value::Bool(cleared)),
+    ]))
+}
+
+#[cfg(test)]
+#[path = "remote_member_tests.rs"]
+mod tests;

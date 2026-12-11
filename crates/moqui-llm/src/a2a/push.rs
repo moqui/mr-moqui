@@ -159,6 +159,21 @@ fn config_json(row: &EntityValue) -> Json {
     config
 }
 
+/// The headers a config sends beside its authentication (`authenticationJson`'s `headers`, encrypted): a remote chat
+/// member's wake ([`enqueue`]), never an A2A client's config.
+fn extra_headers(row: &EntityValue) -> Vec<(String, String)> {
+    text_of(row, "authenticationJson")
+        .and_then(|text| serde_json::from_str::<Json>(&text).ok())
+        .and_then(|stored| stored.get("headers").and_then(Json::as_object).cloned())
+        .map(|headers| {
+            headers
+                .into_iter()
+                .filter_map(|(name, value)| value.as_str().map(|value| (name, value.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// A config's authentication and the base URL its links are made with (`authenticationJson`, encrypted).
 fn settings(row: &EntityValue) -> (Option<(String, Option<String>)>, Option<String>) {
     let stored = text_of(row, "authenticationJson")
@@ -257,6 +272,96 @@ pub(crate) fn create(ctx: &Ctx<'_>, task: &TaskRow, push: &PushIn) -> Result<Jso
     })
     .map_err(failed)?;
     stored.map_err(Failure::A2a)
+}
+
+/// A post that is no task's update: a remote chat member's wake (docs/ai/Assist.md "Remote members"). It goes through
+/// the outbox as a task's notification does (the URL's checks, no redirect, an internal address refused at connect
+/// time, the retries), as a config of its own with one notification.
+pub(crate) struct Outgoing<'a> {
+    pub url: &'a str,
+    /// Sent as `X-A2A-Notification-Token`.
+    pub token: Option<&'a str>,
+    /// Sent as `Authorization: <scheme> <credentials>`.
+    pub authentication: Option<(&'a str, &'a str)>,
+    /// Other headers.
+    pub headers: &'a [(&'a str, &'a str)],
+    pub payload: &'a Json,
+    /// The turn it wakes (`AgentPushConfig.remoteTurnId`).
+    pub remote_turn_id: &'a str,
+}
+
+/// Put `outgoing` in the outbox: a config of no task and its one notification, due now. Out: the config's id, for
+/// [`send_now`].
+///
+/// # Errors
+///
+/// A URL that does not pass [`check_url`], or rows that cannot be written.
+pub(crate) fn enqueue(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    outgoing: &Outgoing<'_>,
+) -> Result<String, Error> {
+    check_url(factory, outgoing.url).map_err(|error| Error::new(error.message))?;
+    in_tx(facade, || {
+        let config_id = new_id()?;
+        let mut settings = json!({});
+        if let Some((scheme, credentials)) = outgoing.authentication {
+            settings["scheme"] = json!(scheme);
+            settings["credentials"] = json!(credentials);
+        }
+        if !outgoing.headers.is_empty() {
+            settings["headers"] = Json::Object(
+                outgoing
+                    .headers
+                    .iter()
+                    .map(|(name, value)| ((*name).to_string(), json!(value)))
+                    .collect(),
+            );
+        }
+        let mut config = facade.make_value(CONFIG)?;
+        config.set("pushConfigId", Value::string(&config_id));
+        config.set("url", Value::string(outgoing.url));
+        config.set("token", outgoing.token.map_or(Value::Null, Value::string));
+        config.set("authenticationJson", Value::string(settings.to_string()));
+        config.set("remoteTurnId", Value::string(outgoing.remote_turn_id));
+        config.set("createdDate", stamp(now_millis()));
+        config.create(facade)?;
+        let mut row = facade.make_value(DELIVERY)?;
+        row.set_sequenced_id_primary(facade)?;
+        row.set("pushConfigId", Value::string(&config_id));
+        row.set("eventSeq", Value::I64(0));
+        row.set("payloadJson", Value::string(outgoing.payload.to_string()));
+        row.set("attemptCount", Value::I64(0));
+        row.set("nextAttemptDate", stamp(now_millis()));
+        row.create(facade)?;
+        Ok(config_id)
+    })
+}
+
+/// Send the head notification of `config_id` now, on this thread, when it is due and this node claims it (a failure
+/// waits for the push thread's retries). Out: whether it got through.
+///
+/// # Errors
+///
+/// The rows cannot be read or written.
+pub(crate) fn send_now(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    config_id: &str,
+) -> Result<bool, Error> {
+    let Some(config) = facade
+        .find(CONFIG)?
+        .eq("pushConfigId", Value::string(config_id))
+        .disable_authz()
+        .one()?
+    else {
+        return Ok(false);
+    };
+    let Some(row) = head_of(facade, config_id, now_millis())? else {
+        return Ok(false);
+    };
+    let conf = crate::facade(factory).conf().a2a.push.clone();
+    deliver_one(factory, facade, &config, &row, &conf)
 }
 
 /// `CreateTaskPushNotificationConfig`.
@@ -401,10 +506,11 @@ struct Pusher {
     state: Mutex<PushState>,
 }
 
-/// Start the push thread of this node, once, while the A2A server is on: a [`tick`] every second until the factory
-/// goes. A round that fails is logged and the next one tries again.
+/// Start the push thread of this node, once, while the A2A server is on, or the MCP server, whose remote chat members
+/// are woken through the outbox ([`enqueue`]): a [`tick`] every second until the factory goes. A round that fails is
+/// logged and the next one tries again.
 pub fn start(factory: &Arc<ExecutionContextFactory>) {
-    if !super::enabled(factory) || factory.entity().is_none() {
+    if !(super::enabled(factory) || crate::mcp::enabled(factory)) || factory.entity().is_none() {
         return;
     }
     if factory
@@ -950,6 +1056,9 @@ fn deliver_one(
     }
     if let (Some((scheme, Some(credentials))), _) = settings(config) {
         call = call.header("Authorization", format!("{scheme} {credentials}"));
+    }
+    for (name, value) in extra_headers(config) {
+        call = call.header(&name, value);
     }
     let mut traced = moqui_core::outbound::ClientCall::start("POST", &url);
     for (name, value) in traced.headers() {

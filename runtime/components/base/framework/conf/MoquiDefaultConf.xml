@@ -93,7 +93,8 @@
         what one user may send in a day. changes-keep-days: how long a user's change log is kept for a client to read.
         edit-window-minutes: how long after sending a message may be edited. link-previews false makes none;
         link-preview-service: a service that fetches a link's page in place of the server. agent-entry-services: the
-        services a message to an agent goes to, comma separated. held-overdue-days: a held message due longer is failed
+        services a message to an agent goes to, comma separated (handle#ChatMessage for an agent of this server,
+        deliver#ChatTurn for a remote member, docs/ai/Assist.md "Remote members"). held-overdue-days: a held message due longer is failed
         (deviceAway); schedule-user-per-run: the most messages of one sender a run of the schedule job sends.
         groupme-node-max: the GroupMe push connections one node holds; groupme-self-service false keeps users from
         connecting their own GroupMe; imessage-self-service false keeps users from connecting their own Mac's iMessage
@@ -133,7 +134,8 @@
             device-auto-expire-days="30" spam-purge-days="0" attachment-root="dbresource://chat"
             attachment-max-bytes="26214400" attachment-daily-bytes="1073741824" changes-keep-days="30"
             edit-window-minutes="1440" link-previews="true" link-preview-service=""
-            agent-entry-services="org.moqui.agent.AgentServices.handle#ChatMessage" held-overdue-days="7"
+            agent-entry-services="org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn"
+            held-overdue-days="7"
             schedule-user-per-run="20" groupme-node-max="50" groupme-self-service="true" imessage-self-service="true" sim-sync="true" sim-send-wait-hours="72"
             jmp-self-service="true" jmp-client-node-max="50" view-once-days="14"
             expiry-round-limit="2000" contact-service="" otp-keywords="" calendar-uid-domain="chat.moqui">
@@ -1240,12 +1242,16 @@
             oauth-registration is open (registration and metadata document clients), cimd-only (metadata documents only)
             or off (no new clients); oauth-redirect-hosts, comma separated, are the hosts a client's https redirect URI may
             name (claude.ai; empty for none), beside loopback (127.0.0.1, [::1], localhost), which is always taken. OAuth
-            needs public-url in production (its issuer and resource), and is off when public-url has a path. -->
+            needs public-url in production (its issuer and resource), and is off when public-url has a path.
+            turn-minutes and turn-replies bound a remote chat member's turn (docs/ai/Assist.md "Remote members"): how long
+            after the message that woke it the member may reply and ask for approvals in its room, and how many replies
+            (chat_reply) it may post in it. -->
         <mcp server-enabled="false" protocol-version="2026-07-28" tools-ttl-ms="300000" call-timeout="60"
                 client-enabled="true" max-result-bytes="1000000" agent="mcp" public-url=""
                 trust-forwarded-headers="false" request-state-key="" approval-wait="20"
                 max-direct-tools="40" oauth-enabled="false" oauth-access-minutes="60" oauth-refresh-days="30"
-                oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai"/>
+                oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai" turn-minutes="30"
+                turn-replies="3"/>
         <!-- the OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md): each alias names a model or a feature; callers
             use a login key or app password that an LlmApiClient with the gateway scope names
         <gateway enabled="true" require-client="true" timeout="300">

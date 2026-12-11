@@ -2055,7 +2055,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="addedUserIdList" type="List"/></out-parameters>
         <actions><script><![CDATA[
             const ROLES = {owner: 'CmrOwner', moderator: 'CmrModerator', member: 'CmrMember', agent: 'CmrAgent'}
-            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage')
+            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn')
                     .split(',').map((name) => name.trim()).filter((name) => name)
             addedUserIdList = []
             const me = ec.user.userId
@@ -2267,7 +2267,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (role === 'CmrAgent' && !ec.entity.find('moqui.agent.AgentDefinition').condition('chatUserId', userId).disableAuthz().count()) {
                 ec.message.addError(`User ${userId} is no agent's chat user`); return }
             // an agent member's messages go only to an agent entry service, never to a service a moderator names (SEC-COM-07)
-            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage')
+            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn')
                     .split(',').map((name) => name.trim()).filter((name) => name)
             if (agentRef && !AGENT_REFS.includes(String(agentRef))) { ec.message.addError(`${agentRef} is not an agent's entry service`); return }
             if (row.roleEnumId === 'CmrOwner' && role !== 'CmrOwner') {
@@ -5609,7 +5609,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!agentRef) { ec.logger.info(`Chat agent ${agentUserId} of room ${chatRoomId} has no agentRef; no agent runs in the framework`); return }
             // the service a member row names runs only when the conf names it too: a row written another way (a script,
             // a command over a mesh) never picks the service a message runs (plans/archive/Chat-Mesh.md §4.6)
-            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage')
+            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn')
                     .split(',').map((name) => name.trim()).filter((name) => name)
             if (!AGENT_REFS.includes(String(agentRef))) {
                 reasonCode = 'notEntryService'
