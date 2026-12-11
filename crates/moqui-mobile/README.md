@@ -103,17 +103,19 @@ Do not change the Tauri `identifier`: the Kotlin package and the Rust glue use `
 
 ### Links to the app
 
-A build with `MOQUI_ANDROID_LINK_HOSTS` (for example `example.com,www.example.com`) takes web links to those hosts:
+A build with `MOQUI_ANDROID_LINK_HOSTS` (for example `example.com,www.example.com`) and optional `MOQUI_ANDROID_LINK_SCHEMES` (for example `myapp`) takes links to those hosts or custom schemes:
 
-- Android offers the app for an http or https link to one of them ("Open with").
-- A shared text's first link to one of the hosts opens as that link; any other shared text goes to the shell's Share to
+- Android offers the app for an http or https link to one of the hosts, or a link with one of the custom schemes ("Open with").
+- A shared text's first link matching those hosts or custom schemes opens as that link; any other shared text goes to the shell's Share to
   ([Share and autofill](#share-and-autofill)).
 - The link goes to the server page, not to the browser. The page takes it with `moquiDesktop.links.on(fn)`: `fn`
   gets each link's URL, also the links that came before the page loaded (at most 4 are kept).
-- The page opens the link itself. The app checks only the scheme (http or https), the host (exactly one of the list),
-  the port and that the link has no user or password.
+- The page opens the link itself. For web links the app checks the scheme (http or https), the host (exactly one of the list),
+  the port and that the link has no user or password; for custom schemes it checks that the scheme is in the configured list.
+- Opening an external URL from the page (`open_url`) excludes the current package so a build claiming web hosts does not loop back to itself.
+- The bridge also exposes `moquiDesktop.share(text, title)` (Android share sheet) and `moquiDesktop.openLinkSettings()` (Android Open by default settings for this app).
 
-Without the variable, the app has no such filter and takes no web link.
+Without these variables, the app has no such filter and takes no web or custom-scheme link.
 
 ### Share and autofill
 

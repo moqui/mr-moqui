@@ -54,6 +54,8 @@
     "allow-push-check-fix",
     "allow-push-test",
     "allow-open-external",
+    "allow-share-text",
+    "allow-open-link-settings",
     "allow-call-state",
     "allow-call-status",
     "allow-screen-start",

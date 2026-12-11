@@ -28,4 +28,13 @@ class SharedLinksTest {
         assertNull(SharedLinks.first("ftp://example.com/a", hosts))
         assertNull(SharedLinks.first("https://example.com/a", arrayOf()))
     }
+
+    @Test
+    fun configuredCustomSchemesAreTaken() {
+        val schemes = arrayOf("myapp")
+        assertEquals("myapp:item:123", SharedLinks.first("Open myapp:item:123.", emptyArray(), schemes))
+        assertEquals("myapp://item/123", SharedLinks.first("Check myapp://item/123!", emptyArray(), schemes))
+        assertNull(SharedLinks.first("otherapp:item:123", emptyArray(), schemes))
+        assertNull(SharedLinks.first("myapp:", emptyArray(), schemes))
+    }
 }

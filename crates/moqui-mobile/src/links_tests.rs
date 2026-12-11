@@ -18,23 +18,30 @@ fn the_hosts_are_host_names_apart_by_commas() {
 }
 
 #[test]
-fn only_a_link_to_a_host_of_the_build_is_the_pages() {
+fn only_a_link_to_a_host_or_scheme_of_the_build_is_the_pages() {
     let hosts = hosts_of("example.com,www.example.com");
-    assert!(is_page_link(&url("https://www.example.com/watch?v=abc&t=42"), &hosts));
-    assert!(is_page_link(&url("http://EXAMPLE.com/a"), &hosts));
-    assert!(is_page_link(&url("https://example.com:443/a"), &hosts));
-    assert!(!is_page_link(&url("https://sub.example.com/a"), &hosts));
-    assert!(!is_page_link(&url("https://example.com.other.org/a"), &hosts));
-    assert!(!is_page_link(&url("https://user:pw@example.com/a"), &hosts));
-    assert!(!is_page_link(&url("https://example.com:8443/a"), &hosts));
-    assert!(!is_page_link(&url("javascript:alert(1)"), &hosts));
-    assert!(!is_page_link(&url("org.moqui.mobile:/sso?code=1"), &hosts));
+    let schemes = schemes_of("myapp, http, org.moqui.mobile, BAD!");
+    assert_eq!(schemes, vec!["myapp"]);
+    assert!(is_page_link(&url("https://www.example.com/watch?v=abc&t=42"), &hosts, &schemes));
+    assert!(is_page_link(&url("http://EXAMPLE.com/a"), &hosts, &schemes));
+    assert!(is_page_link(&url("https://example.com:443/a"), &hosts, &schemes));
+    assert!(is_page_link(&url("myapp:item:123"), &hosts, &schemes));
+    assert!(is_page_link(&url("myapp://item/123"), &hosts, &schemes));
+    assert!(!is_page_link(&url("otherapp:item:123"), &hosts, &schemes));
+    assert!(!is_page_link(&url("https://sub.example.com/a"), &hosts, &schemes));
+    assert!(!is_page_link(&url("https://example.com.other.org/a"), &hosts, &schemes));
+    assert!(!is_page_link(&url("https://user:pw@example.com/a"), &hosts, &schemes));
+    assert!(!is_page_link(&url("https://example.com:8443/a"), &hosts, &schemes));
+    assert!(!is_page_link(&url("javascript:alert(1)"), &hosts, &schemes));
+    assert!(!is_page_link(&url("org.moqui.mobile:/sso?code=1"), &hosts, &schemes));
     assert!(!is_page_link(
         &url(&format!("https://example.com/{}", "a".repeat(LINK_MAX))),
-        &hosts
+        &hosts,
+        &schemes
     ));
-    // a build with no hosts takes none
-    assert!(!is_page_link(&url("https://example.com/a"), &[]));
+    // a build with no hosts or schemes takes none
+    assert!(!is_page_link(&url("https://example.com/a"), &[], &[]));
+    assert!(!is_page_link(&url("myapp:item:123"), &[], &[]));
 }
 
 #[test]
@@ -42,11 +49,11 @@ fn the_links_are_kept_for_the_page_until_it_is_done_with_them() {
     let hosts = hosts_of("example.com");
     let all = kept(&[]);
     kept(&all);
-    assert!(!keep(&url("https://other.org/a"), &hosts));
-    assert!(keep(&url("https://example.com/1"), &hosts));
+    assert!(!keep(&url("https://other.org/a"), &hosts, &[]));
+    assert!(keep(&url("https://example.com/1"), &hosts, &[]));
     // the same link again is kept once, as the newest
-    assert!(keep(&url("https://example.com/2"), &hosts));
-    assert!(keep(&url("https://example.com/1"), &hosts));
+    assert!(keep(&url("https://example.com/2"), &hosts, &[]));
+    assert!(keep(&url("https://example.com/1"), &hosts, &[]));
     let both = kept(&[]);
     assert_eq!(both, vec!["https://example.com/2", "https://example.com/1"]);
     // a page that loaded again before it was done takes them again
@@ -56,7 +63,7 @@ fn the_links_are_kept_for_the_page_until_it_is_done_with_them() {
     assert!(kept(&both).is_empty());
     // at most KEPT_MAX: the oldest goes
     for n in 0..KEPT_MAX + 2 {
-        keep(&url(&format!("https://example.com/{n}")), &hosts);
+        keep(&url(&format!("https://example.com/{n}")), &hosts, &[]);
     }
     let last = kept(&[]);
     assert_eq!(last.len(), KEPT_MAX);

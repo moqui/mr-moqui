@@ -15,16 +15,22 @@ package org.moqui.mobile
 
 /** The link in a text shared to the app (MainActivity.shared): plain Kotlin, so a JVM test runs it. */
 object SharedLinks {
-  private val LINK = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+  private val LINK = Regex("""[a-z][a-z0-9+.-]*:[^\s<>"']+""", RegexOption.IGNORE_CASE)
   private const val LINK_MAX = 2048
 
-  /** The first http or https link in [text] whose host is one of [hosts] (exactly), or null. */
-  fun first(text: String, hosts: Array<String>): String? {
+  /** The first http(s) link matching [hosts] or custom-scheme link matching [schemes] in [text], or null. */
+  fun first(text: String, hosts: Array<String>, schemes: Array<String> = emptyArray()): String? {
+    if (hosts.isEmpty() && schemes.isEmpty()) return null
     for (match in LINK.findAll(text.take(16 * 1024))) {
       val link = match.value.trimEnd('.', ',', ')', ']', '!', '?', ';', ':')
       if (link.length > LINK_MAX) continue
-      val host = hostOf(link) ?: continue
-      if (hosts.any { it.equals(host, ignoreCase = true) }) return link
+      val scheme = link.substringBefore(':').lowercase()
+      if (scheme == "http" || scheme == "https") {
+        val host = hostOf(link) ?: continue
+        if (hosts.any { it.equals(host, ignoreCase = true) }) return link
+      } else if (schemes.any { it.equals(scheme, ignoreCase = true) } && link.length > scheme.length + 1) {
+        return link
+      }
     }
     return null
   }
