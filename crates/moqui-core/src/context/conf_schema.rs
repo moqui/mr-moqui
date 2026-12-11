@@ -353,8 +353,17 @@ pub static CATALOG: &[Unit] = &[
         keyed("ai-task", &["name"], LLM),
         // the MCP and A2A servers' and the gateway's switches, which their routes read on each request
         // (plans/archive/Runtime-Config.md §3.8, RC9); the rest of each is read when the agent runtime is built
+        // OAuth for it, read on each request to its routes and its consent page
         single("mcp", LLM)
-            .attrs(&[("server-enabled", ROUTES)])
+            .attrs(&[
+                ("server-enabled", ROUTES),
+                ("oauth-enabled", Class::Live),
+                ("oauth-access-minutes", Class::Live),
+                ("oauth-refresh-days", Class::Live),
+                ("oauth-code-seconds", Class::Live),
+                ("oauth-registration", Class::Live),
+                ("oauth-redirect-hosts", Class::Live),
+            ])
             .secrets(&[("request-state-key", Secret::Kept)]),
         single("a2a", LLM).attrs(&[("enabled", ROUTES), ("allow-origins", Class::Live)]),
         // read by clean#AgentData each time it runs
