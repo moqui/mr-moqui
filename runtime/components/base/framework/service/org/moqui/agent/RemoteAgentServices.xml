@@ -15,7 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The admin services of the A2A and MCP clients (plans/archive/LLM-A2A-Assist.md 4.15, 4.16, 4.18; System > LLM > Remote;
     docs/ai/A2A.md and docs/ai/MCP.md): the remote agents agents may delegate to and the MCP servers whose tools they may call.
     The bodies are Rust (crates/moqui-core/src/llm/remote.rs). Each needs AgentAdmin. A credential is set by its kind and
-    secret and never returned. -->
+    secret and never returned. Remote chat members (docs/ai/Assist.md "Remote members", crates/moqui-llm/src/remote_member.rs):
+    where one is woken (store#AgentRemoteEndpoint) and its entry point (deliver#ChatTurn). -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <service verb="store" noun="AgentRemoteA2a" type="rust" location="moqui_llm::remote::store_remote_agent">
@@ -107,6 +108,64 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="message"/>
             <parameter name="protocol"/>
             <parameter name="toolList" type="List"/>
+        </out-parameters>
+    </service>
+
+    <service verb="store" noun="AgentRemoteEndpoint" type="rust" location="moqui_llm::remote_member::store_remote_endpoint">
+        <description>Make an agent a remote chat member, or change or end it (docs/ai/Assist.md "Remote members"): its
+            endpoint (AgentDefinition.remoteEndpointId, a new one by the agent's id) is where it is woken. kindEnumId
+            ArekWebhook posts an A2A push shaped body with the token as X-A2A-Notification-Token; ArekRoutine posts
+            {"text": ...} to a Claude Code routine's fire URL with the token as its Bearer credential. The url is checked
+            as an A2A push URL is (https, no user info, a public address, unless the conf's a2a push allows the host). The
+            token is set only when given and never returned; another url clears a stored one not given again with it
+            (tokenCleared). A field left out keeps its value. remove Y unlinks and deletes the endpoint. A change or a
+            removal fails the agent's wakes still waiting in the push outbox. The agent needs a chat user (chatUserId).</description>
+        <in-parameters>
+            <parameter name="agentId" required="true"/>
+            <parameter name="kindEnumId"/>
+            <parameter name="url"/>
+            <parameter name="token"/>
+            <parameter name="description"/>
+            <parameter name="disabled"/>
+            <parameter name="remove"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="agentId"/>
+            <parameter name="endpointId"/>
+            <parameter name="tokenCleared" type="Boolean"/>
+        </out-parameters>
+    </service>
+
+    <service verb="deliver" noun="ChatTurn" type="rust" location="moqui_llm::remote_member::deliver_chat_turn"
+            authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+        <description>The agentRef of a remote chat member (chat@agent-entry-services; ChatServices.deliver#AgentMessage
+            calls it for each message of the room): the message is read from the room, and one the chat agent would
+            answer (a mention of the member, any message of a direct room with it, the sender's next message in a thread
+            where it had a turn for them; never a message of an agent, never in an encrypted room) records a turn
+            (AgentRemoteTurn) and wakes the member at its endpoint through the A2A push outbox, with the room, the
+            sender, the message, its thread, the turn's token and the MCP URL. A sender without AgentUse, or a room with
+            a member from outside the organization, gets one line in the room instead. It trusts none of its parameters
+            but the room, the message's eventSeq and the member; not callable remotely.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="eventSeq" type="Integer" required="true"/>
+            <parameter name="agentUserId" required="true"/>
+            <parameter name="senderUserId"/>
+            <parameter name="body" allow-html="any"/>
+            <parameter name="bodyText" allow-html="any"/>
+            <parameter name="threadRootEventSeq" type="Integer"/>
+        </in-parameters>
+        <out-parameters><parameter name="turnId"/></out-parameters>
+    </service>
+
+    <service verb="get" noun="TurnRooms" type="rust" location="moqui_llm::remote_member::get_turn_rooms"
+            allow-remote="false" transaction="ignore">
+        <description>Internal (ChatServices.find#AgentHiddenRooms): whether the current user is a remote chat member's
+            user (remoteMember), and the rooms of its open turns (chatRoomIdList), the only rooms its chat reads answer
+            for. The current user's own facts only.</description>
+        <out-parameters>
+            <parameter name="remoteMember" type="Boolean"/>
+            <parameter name="chatRoomIdList" type="List"/>
         </out-parameters>
     </service>
 </services>

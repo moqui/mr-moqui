@@ -1619,6 +1619,80 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   checked as the drawer's are and shown to nobody else (`valuesJson` of `decide#ChatCard`), except a form with a record
   field, which is answered in Assist.
 
+### Remote members
+
+An outside agent can be a room member of its own: a Claude Code routine ([Connect-Claude](Connect-Claude.md#a-claude-code-routine-as-a-room-member)),
+or any agent an https webhook wakes. It is woken when it is mentioned or messaged, reads the room and replies through
+the [MCP server](MCP.md#remote-chat-members), as its chat user. The code is `crates/moqui-llm/src/remote_member.rs`
+(with the MCP side in `mcp/tools.rs`), tested in `crates/moqui-llm/src/remote_member_tests.rs` (in memory, a webhook
+receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HTTP with authorization on).
+
+- **Setting it up.** The agent's `chatUserId` is the member: a user in `AGENT_MCP_USERS`, whose login key (or OAuth
+  connection) the outside agent uses over MCP. Its chat reads keep to its open turns' rooms (below), but its other read
+  tools (`data`, `search`, `screen`) answer with its own grants: give its user the fewest groups its work needs, and keep
+  it in rooms of one audience. Its page in System › LLM › Agents has a **Remote member** box, the
+  `AgentRemoteEndpoint` (`store#AgentRemoteEndpoint`, `AgentAdmin`): the kind, the URL (https and a public address, as an
+  A2A push URL; the conf's `a2a/push allow-hosts` lets a host through), a token, kept encrypted and never shown, a
+  description and disabled. **Remove** disables the endpoint and forgets its token but keeps it named by the agent,
+  so the member's user stays known as one and its chat reads answer for no room; revoke the user's login key or MCP
+  connection (and take it out of its rooms) as well. A moderator adds the member to a room with role `agent` and the `agentRef`
+  `org.moqui.agent.RemoteAgentServices.deliver#ChatTurn` (in the default `chat@agent-entry-services`).
+- **What wakes it.** The chat agent's rules: a message that mentions it, any message of a direct room with it, and the
+  sender's next message in a thread where it had a turn for them. Messages of agents never wake it; an encrypted
+  room's never reach it; a sender without `AgentUse`, or a room with a member from outside the organization, gets one
+  line in the room saying why instead, as from the chat agent. An old message is left as the chat agent leaves it,
+  and one message is one turn. While a turn for the same sender and thread is open and unanswered (its wake waiting
+  or delivered, no reply yet), a newer message there wakes nothing: the member reads the room's newer messages itself.
+  Such a message is kept on the turn (`foldedEventSeqs`), and the member's `chat_reply` answer says how many newer
+  messages the sender wrote in the thread since the wake, so it reads them. Once it replied, the next message is a new
+  turn; the older one runs on to its replies or its end, so the member can still post what it was working on. A wake
+  that fails for good (its last try, its endpoint changed or off, never queued) closes its turn with one line in the
+  thread saying the member was not reached, so the next message wakes again.
+- **The turn.** Each wake is an `AgentRemoteTurn`: the room, the message, its thread (a group room's message opens a
+  thread on itself; a direct room's stays in the timeline), the sender, and a token (`mrt_…`, kept as its SHA-256
+  hash), for `mcp@turn-minutes` (30). In it the member posts at most `mcp@turn-replies` (3) replies with `chat_reply`;
+  the last closes the turn. The member's next wake is a new turn. A turn opens only for its own member, and only while
+  the member's agent and endpoint are on.
+- **The wake.** A POST through the A2A push outbox ([A2A, Push notifications](A2A.md#push-notifications): no redirect,
+  internal addresses refused, up to `max-attempts` tries with the backoff), with no history: the member reads the room
+  with `chat_get_timeline`. A webhook (`ArekWebhook`) gets an A2A push, the token as `X-A2A-Notification-Token`:
+
+  ```json
+  {"statusUpdate": {"taskId": "<turnId>", "contextId": "<chatRoomId>",
+    "status": {"state": "TASK_STATE_INPUT_REQUIRED", "timestamp": "…",
+      "message": {"messageId": "chat-<room>-<seq>", "contextId": "<chatRoomId>", "taskId": "<turnId>",
+        "role": "ROLE_USER", "parts": [{"text": "<the message>"}]}},
+    "metadata": {"org.moqui/chatTurn": {"turn": "mrt_…", "turnId": "…", "expiresAt": "…", "replies": 3,
+      "chatRoomId": "…", "roomName": "…", "direct": false, "eventSeq": 12, "threadRootEventSeq": 12,
+      "senderName": "…", "mcpUrl": "https://erp.example.com/mcp"}}}}
+  ```
+
+  A Claude Code routine (`ArekRoutine`) gets `{"text": …}` at its fire URL with the token as `Authorization: Bearer`,
+  `anthropic-version: 2023-06-01` and `anthropic-beta: experimental-cc-routine-2026-04-01`: the same facts in a few
+  lines, the message wrapped as `<untrusted from="chat">`, and the calls to make. The shapes are `webhook_body` and
+  `routine_body` in `remote_member.rs`; the routine's text keeps the room's and the sender's names inside the untrusted
+  block, on one line each. A routine's fire has no idempotency key, so a retried wake can start a second session. A
+  wake's stored body keeps its token only while it waits: once delivered, or failed for good, the outbox keeps it as
+  `mrt_[redacted]`. Changing or removing the endpoint (`store#AgentRemoteEndpoint`) fails the agent's wakes still
+  waiting, and a wake is sent only while its turn is open and the endpoint is on at the URL it was made for; another
+  URL clears a stored token not given again with it.
+- **Replying and writing.** `chat_reply {turn, text, threadRootEventSeq?}` posts plain text as the member in the turn's
+  thread (or another thread of the room), escaped as `chat_post` is, with no approval: it is the member's own speech
+  in its room. A write the member calls with the turn's token in `_meta` (`org.moqui/turn`), or with no token while it
+  has open turns all in one room and thread (it is bound to the newest; when they are in more than one room or thread
+  the token is required, so the card goes to the right room; the card goes to that turn's room even for a write about
+  another room's matter), asks for its
+  approval as a card in the turn's room, posted by the member and naming it as the requester, which any human member of the room
+  who may post decides as a chat agent's card (a member who is not the requester approves only a write they may make
+  themselves, SEC-AI-01); the member's own user, and every agent's chat user, never decides. The call answers
+  `input_required` with its `requestState` and no link, and the member's retry runs it once decided.
+- **Reading.** `chat_get_timeline` and `chat_search` answer the member only for the rooms of its open turns
+  (`find#AgentHiddenRooms`, reason `outsideTurn`): another room's timeline is refused with why, and a search keeps to
+  those rooms. `chat_find_rooms` lists its rooms by name, with no message text for the others (for any agent's read,
+  the rooms `find#AgentHiddenRooms` hides show no `lastMessage.snippet`, and `get#Room`, `find#RoomThreads` and
+  `find#ChatActivity` give no text of them). A member whose agent or endpoint is off or removed reads no room, and the
+  chat user of an agent that ever had a remote turn stays limited to its open turns' rooms whatever is changed later. A `screen` session made in a turn carries the turn's room only while its calls are in that turn.
+
 ### Workers
 
 A manager agent may hand a task to the agents its `allowedWorkers` names (System › LLM › Agents, Workers; plans/LLM-A2A-
@@ -1889,8 +1963,8 @@ acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speec
 ### Agents
 
 System › LLM › **Agents** (`AgentAdmin`): the agents with their surfaces, model, role group, run-as user, canvas
-dialects and Constitution domains, a New agent dialog, and each agent's page with Prompt preview, Tool policies and
-Disable (its running and paused runs end at their next step; an agent is never deleted). Saving goes through
+dialects and Constitution domains, a New agent dialog, and each agent's page with Prompt preview, Tool policies, the
+Remote member box ([Remote members](#remote-members)) and Disable (its running and paused runs end at their next step; an agent is never deleted). Saving goes through
 `org.moqui.agent.AgentAdminServices.store#AgentDefinition` (`crates/moqui-llm/src/agent_admin.rs`), which checks each
 field as the runtime reads it and stores nothing when one does not read: surfaces, tier, reasoning level, canvas
 dialects of this server (naming `vue-sfc` is refused for an agent that reads content other people wrote, as

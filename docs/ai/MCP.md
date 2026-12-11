@@ -25,7 +25,7 @@ The server is off by default; while it is off `/mcp` and its documents answer 40
 <llm-facade>
     <mcp server-enabled="false" protocol-version="2026-07-28" tools-ttl-ms="300000" agent="mcp"
             public-url="" trust-forwarded-headers="false" request-state-key=""
-            approval-wait="20" max-direct-tools="40"/>
+            approval-wait="20" max-direct-tools="40" turn-minutes="30" turn-replies="3"/>
 </llm-facade>
 ```
 
@@ -50,6 +50,8 @@ The server is off by default; while it is off `/mcp` and its documents answer 40
 - `tools-ttl-ms` is the freshness hint of `tools/list` and `server/discover`, and how long the server keeps a caller's
   built tool list (what a call runs is checked again as it runs).
 - `call-timeout` and `client-enabled` are the MCP client's (13.12).
+- `turn-minutes` and `turn-replies` bound a remote chat member's turn ([Remote chat members](#remote-chat-members)), read
+  on each call.
 
 ## Authentication
 
@@ -287,6 +289,34 @@ elicitation. It is still a run of the `mcp` surface, and its approval is recorde
 `AgentToolExposure <toolName>`. With `AgamNever` the tool is not offered over MCP. The other checks stay: `exposeMcp`,
 the caller's permissions, the MCP role group, the agent's classification ceiling and `allowDestructive`.
 
+## Remote chat members
+
+A caller that is the chat user of an agent with a remote endpoint is a remote chat member ([Assist, Remote
+members](Assist.md#remote-members)): its wake names a turn and its token, and two things change for it.
+
+- **Its chat reads** (`chat_get_timeline`, `chat_search`) answer only for the rooms of its open turns, and
+  `chat_find_rooms` shows no message text of its other rooms; its other reads follow its own grants.
+- **`chat_reply`** is listed for it, and for no one else: `{turn, text, threadRootEventSeq?}` posts `text` as the
+  caller in the turn's room, in the turn's thread unless `threadRootEventSeq` names another message of the room, plain
+  text escaped as `chat_post` is (`send#TextMessage`, which refuses an encrypted room and a room with an outside member).
+  It is the member's own speech in a room it belongs to, so it is no run and asks no approval: a dedicated kind of
+  listed tool (`Runs::Reply` in `tools.rs`), not a registry tool, so no policy or exposure offers it to anyone else. It
+  checks the token's hash, that the turn has not expired or closed, and that its agent's chat user is the caller; each
+  post counts toward `turn-replies` (taken before the post, given back when the post fails), and the last closes the
+  turn. Its answer says how many newer messages the sender wrote in the thread since the wake. A refusal is an `isError` result saying why. A read-only OAuth grant has no `chat_reply`.
+- **A call in the turn**: a `tools/call` whose `params._meta` has `"org.moqui/turn": "<token>"` must name a live turn
+  of the caller's (else `-32602`). With no token, a member's first call is bound to its newest open turn when all its open turns are
+  in one room and thread (a client whose model cannot set `_meta`), so a write's card goes to that room whatever room
+  the write is about; when they are in more than one room or thread a write must name one (`-32602` says so), and with
+  none it is an ordinary call (a client without URL elicitations cannot write). A write it makes has its run's conversation tied to the turn's room and thread
+  (`AgentConversation.remoteTurnId`), so its approval is a card in the room, posted by the member, which any human
+  member who may post decides as a chat agent's card ([Assist, Chat agent members](Assist.md#chat-agent-members)); the
+  member itself never decides one, nor does any agent's chat user. It needs no URL elicitation: it answers
+  `input_required` with its `requestState`, no `inputRequests`, and `_meta["org.moqui/approval"]` with the room
+  (`chatRoomId`, `threadRootEventSeq`) and a message; the retry with that state (the token need not go with it) waits
+  and runs it once decided, as any write's. Another MCP run's card in a room (a `present` press) stays its requester's
+  alone.
+
 ## The documents
 
 All public, cacheable for an hour, readable from any origin, 404 while the server is off:
@@ -390,7 +420,8 @@ legacy one with sessions and event streams, the fence and sim refusals, the SSRF
   notifications and SSE answers.
 - The legacy `initialize` protocol (2025-11-25 and earlier) for older clients; such a client gets 400 HeaderMismatch or
   UnsupportedProtocolVersion and does not connect.
-- A client that cannot show a URL elicitation has no other way to have a write approved.
+- A client that cannot show a URL elicitation has no other way to have a write approved, unless it is a remote chat
+  member writing in its turn.
 - In the client: OAuth sign-in for `perUserAuth` (each user's token is set as a row for now), form elicitations, a
   legacy server's requests in its streams (such a call fails), resources and prompts of remote servers.
 - The conformance scenarios that need the suite's reference tools (`tools-call-*`, `input-required-result-*`,

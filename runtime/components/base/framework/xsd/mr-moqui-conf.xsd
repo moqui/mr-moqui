@@ -1917,6 +1917,12 @@ along with this software (see the LICENSE.md file). If not, see
                     issuer and resource are the request's Host without it); OAuth stays off when public-url has a path.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="oauth-access-minutes" type="xs:string" default="60"><xs:annotation><xs:documentation>
                     How long an access token (a UserLoginKey of scope mcp) lasts.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="turn-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>
+                    How long a remote chat member's turn lasts from the message that woke it: it replies (chat_reply) and
+                    asks for approvals in its room until then (docs/ai/Assist.md "Remote members"). Read on each
+                    call.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="turn-replies" type="xs:string" default="3"><xs:annotation><xs:documentation>
+                    The replies a remote chat member may post in one turn; the last closes it.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="oauth-refresh-days" type="xs:string" default="30"><xs:annotation><xs:documentation>
                     How long a grant's refresh tokens last from the code's exchange: the grant's hard end, not moved by a
                     refresh.</xs:documentation></xs:annotation></xs:attribute>
@@ -2664,7 +2670,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="edit-window-minutes" type="non-neg-int-expandable" default="1440"/>
             <xs:attribute name="link-previews" type="boolean-expandable" default="true"/>
             <xs:attribute name="link-preview-service" type="xs:string"/>
-            <xs:attribute name="agent-entry-services" type="xs:string" default="org.moqui.agent.AgentServices.handle#ChatMessage"/>
+            <xs:attribute name="agent-entry-services" type="xs:string" default="org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn"/>
             <xs:attribute name="held-overdue-days" type="non-neg-int-expandable" default="7"/>
             <xs:attribute name="schedule-user-per-run" type="non-neg-int-expandable" default="20"/>
             <xs:attribute name="groupme-node-max" type="non-neg-int-expandable" default="50"/>

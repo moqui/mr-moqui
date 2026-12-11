@@ -23,6 +23,14 @@
 //!
 //! `present` (the presenter in a call, [`crate::tools::present`]) is listed when this node can work one.
 //!
+//! `chat_reply` is listed only for a remote chat member, a caller that is the chat user of an agent with a remote
+//! endpoint ([`crate::remote_member`]): the member's answer in the turn its wake gave it. It is the member's own speech
+//! in a room it belongs to, so it is no run and asks no approval; it is not offered as a tool of the registry either,
+//! so no policy or exposure can hand it to anyone else, and it counts against the turn's replies. A call carrying the
+//! turn's token in `_meta` (`org.moqui/turn`) is bound to the turn: its write's conversation names the turn's room, so
+//! its approval is a card there that a person in the room decides as a chat agent's ([`crate::chat::room_approval`]),
+//! and it answers `input_required` with its `requestState` and no URL elicitation; the retry runs it once decided.
+//!
 //! A call of a read tool runs with no run, under the read fence, as the caller. A call that may write (a write
 //! service, `run_tool`, `screen` or a `present` press, whose press of a saving button is held) is a run of the `mcp`
 //! surface: a conversation (for `screen` the one its `session` argument names, so a screen session goes on across
@@ -59,6 +67,10 @@ const READ_TOOLS: [&str; 5] = ["data", "discover", "screen", "search", "skill"];
 const LAZY_TOOLS: [&str; 3] = ["describe_tools", "find_tools", "run_tool"];
 const RUN_TOOL: &str = "run_tool";
 const SCREEN: &str = "screen";
+/// A remote member's answer in its turn ([`crate::remote_member::reply`]).
+pub const CHAT_REPLY: &str = "chat_reply";
+/// The `_meta` key of a call made in a remote member's turn: the turn's token.
+pub const META_TURN: &str = "org.moqui/turn";
 const PRESENT: &str = crate::tools::present::NAME;
 /// The argument of `screen` that names its session.
 const SESSION: &str = "session";
@@ -74,6 +86,8 @@ pub struct Ctx<'a> {
     pub agent: AgentDef,
     pub policy: ToolPolicy,
     pub caps: ClientCaps,
+    /// The remote member's turn a call is made in (`_meta` `org.moqui/turn`).
+    pub turn: Option<crate::remote_member::Turn>,
 }
 
 impl<'a> Ctx<'a> {
@@ -136,6 +150,7 @@ impl<'a> Ctx<'a> {
             agent,
             policy,
             caps,
+            turn: None,
         })
     }
 
@@ -151,6 +166,8 @@ pub enum Runs {
     Tool(Arc<dyn AgentTool>),
     /// An exposed service, through `run_tool`.
     Service(Box<Entry>),
+    /// `chat_reply`, a remote member's answer in its turn: no run.
+    Reply,
 }
 
 /// One tool of `tools/list`.
@@ -175,6 +192,7 @@ impl Listed {
                 .iter()
                 .find(|tool| tool.spec().name == RUN_TOOL)
                 .cloned(),
+            Runs::Reply => None,
         }
     }
 
@@ -183,6 +201,7 @@ impl Listed {
         match &self.runs {
             Runs::Tool(tool) => tool.spec().may_pause || !tool.spec().classification.is_read(),
             Runs::Service(entry) => !entry.classification.is_read(),
+            Runs::Reply => true,
         }
     }
 
@@ -203,7 +222,7 @@ impl Listed {
                 }
                 args
             }
-            Runs::Tool(_) => arguments.clone(),
+            Runs::Tool(_) | Runs::Reply => arguments.clone(),
         }
     }
 
@@ -317,6 +336,15 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             })
             .map(|offered| of_tool(Arc::clone(&offered.tool))),
     );
+    // a remote chat member's answer in its turn, for that member alone
+    match quietly(|| crate::remote_member::agent_of_member(&ctx.facade, &ctx.user.user_id)) {
+        Ok(Some(_)) => out.push(reply_listed()),
+        Ok(None) => {}
+        Err(error) => tracing::error!(
+            "whether MCP caller {} is a remote chat member could not be read: {error}",
+            ctx.user.user_id
+        ),
+    }
     let catalog = Catalog::for_mcp(&ctx.facade, &ctx.caps, &ctx.policy, &ctx.agent.role_groups());
     let services: Vec<&Entry> = catalog
         .entries
@@ -372,6 +400,26 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
     }
     out.sort_by(|left, right| left.name.cmp(&right.name));
     out
+}
+
+/// `chat_reply` as listed.
+fn reply_listed() -> Listed {
+    Listed {
+        name: CHAT_REPLY.to_string(),
+        title: "Reply in the chat room".to_string(),
+        description: "Post your answer in the chat room of the turn you were woken for, as your chat user: plain text \
+            (blank lines part paragraphs), in the turn's thread unless threadRootEventSeq names another message of the \
+            room. A turn takes a few replies; the last closes it. Read the room first with chat_get_timeline."
+            .to_string(),
+        schema: json!({"type": "object", "additionalProperties": false, "required": ["turn", "text"], "properties": {
+            "turn": {"type": "string", "description": "The turn token your wake gave you"},
+            "text": {"type": "string", "description": "Your reply, plain text"},
+            "threadRootEventSeq": {"type": "integer",
+                "description": "Post in the thread of this message of the room instead of the turn's"}}}),
+        classification: Classification::Write,
+        runs: Runs::Reply,
+        lock_version: None,
+    }
 }
 
 /// `tools/list`: every tool in one page, private to the caller, fresh for the conf's `tools-ttl-ms`.
@@ -502,7 +550,7 @@ pub fn call(
     };
     // counted before anything is built, every name under the method's one count
     count_hit("tools/call")?;
-    let ctx = Ctx::new(factory, caller)?;
+    let mut ctx = Ctx::new(factory, caller)?;
     let list = cached(&ctx);
     let Some(listed) = list.iter().find(|listed| listed.name == name).cloned() else {
         return Err(McpError::invalid_params(format!("Unknown tool: {name}")));
@@ -522,6 +570,49 @@ pub fn call(
             true,
         )));
     }
+    // a first call in a remote member's turn: the token must open a live turn of the caller's (a retry goes on with the
+    // turn its first call had, kept on its conversation). With no token, a remote member's call is bound to its newest
+    // live turn when all its live turns are in one room and thread (a client whose model cannot set _meta, as a
+    // routine's); when they are in more than one, a write must name one, since its card goes to that turn's room
+    let first = matches!(params.get("requestState"), None | Some(Json::Null));
+    if first {
+        match params.get("_meta").and_then(|meta| meta.get(META_TURN)) {
+            None | Some(Json::Null) => {
+                let live = quietly(|| crate::remote_member::member_live_turns(&ctx.facade, &ctx.user.user_id))
+                    .map_err(|error| {
+                        tracing::error!(
+                            "the turns of MCP caller {} could not be read: {error}",
+                            ctx.user.user_id
+                        );
+                        McpError::internal("the caller's turns could not be read")
+                    })?;
+                if let Some(mut turns) = live.filter(|turns| !turns.is_empty()) {
+                    let one_thread = turns
+                        .iter()
+                        .all(|turn| turn.room_id == turns[0].room_id && turn.thread_root == turns[0].thread_root);
+                    if one_thread {
+                        ctx.turn = turns.pop();
+                    } else if !matches!(listed.runs, Runs::Reply) && listed.may_write_with(&arguments) {
+                        return Err(McpError::invalid_params(format!(
+                            "you have {} open turns, in more than one chat room or thread: name the one this call is \
+                             for with _meta {META_TURN} (the turn token of its wake), so its approval goes to that room",
+                            turns.len()
+                        )));
+                    }
+                }
+            }
+            Some(Json::String(token)) => {
+                let turn = crate::remote_member::open_turn(&ctx.facade, token, &ctx.user.user_id)
+                    .map_err(|why| McpError::invalid_params(format!("_meta {META_TURN}: {why}")))?;
+                ctx.turn = Some(turn);
+            }
+            Some(_) => {
+                return Err(McpError::invalid_params(format!(
+                    "_meta {META_TURN} is the turn token of your wake"
+                )))
+            }
+        }
+    }
     let digest = state::digest(name, &arguments);
     let origin = ExecutionContext::with_current(|ec| {
         let before = ec.agent_origin();
@@ -536,6 +627,12 @@ pub fn call(
     })
     .flatten();
     let called = match params.get("requestState") {
+        _ if matches!(listed.runs, Runs::Reply) => Ok(Called::Now(
+            match crate::remote_member::reply(ctx.factory, &ctx.facade, &ctx.user.user_id, &arguments) {
+                Ok(text) => tool_result(&text, false),
+                Err(why) => tool_result(&why, true),
+            },
+        )),
         Some(Json::String(text)) => retry(
             &ctx,
             &listed,
@@ -562,8 +659,9 @@ fn fresh(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json, digest: &str, meta: &
     if !listed.may_write_with(arguments) {
         return Ok(Called::Now(direct(ctx, tool.as_ref(), &listed.tool_args(arguments))));
     }
-    // a write is approved by its owner through a link: a client that cannot show one cannot make it
-    if !meta.url_elicitation() && writes(ctx, listed, arguments) {
+    // a write is approved by its owner through a link: a client that cannot show one cannot make it (one in a remote
+    // member's turn is approved by a card in the room instead)
+    if ctx.turn.is_none() && !meta.url_elicitation() && writes(ctx, listed, arguments) {
         return Err(missing_url_elicitation());
     }
     let key = match state::keys(ctx.factory) {
@@ -585,7 +683,7 @@ fn fresh(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json, digest: &str, meta: &
         Err(busy) => return Ok(Called::Now(tool_result(&busy, true))),
     };
     let outcome = call_run.invoke(ctx, tool.as_ref(), &listed.tool_args(arguments), None);
-    call_run.finish(ctx, listed, outcome, digest, &key, meta)
+    call_run.finish(ctx, listed, outcome, digest, &key, meta, false)
 }
 
 /// Whether a read-only OAuth grant sees `listed`: a tool that cannot write, and `run_tool`, the lazy way to the read
@@ -629,7 +727,7 @@ fn writes(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json) -> bool {
                 .get(name)
                 .is_some_and(waits)
         }
-        Runs::Tool(_) => false,
+        Runs::Tool(_) | Runs::Reply => false,
     }
 }
 
@@ -787,6 +885,20 @@ impl CallRun {
                                     _ => run::clear_active(facade, id, &active)?,
                                 }
                             }
+                            // the session's room is this call's turn's, or none: a turn it had before does not carry
+                            // over to a call made outside it (after the busy check, so a waiting card keeps its room)
+                            let tie = match &ctx.turn {
+                                Some(turn) => Some(turn_fields(Some(turn))),
+                                None if text_of(&row, "remoteTurnId").is_some() => Some(turn_fields(None)),
+                                None => None,
+                            };
+                            if let Some(fields) = tie {
+                                facade
+                                    .find(run::CONVERSATION)?
+                                    .eq("conversationId", Value::string(id))
+                                    .disable_authz()
+                                    .update_all(fields)?;
+                            }
                             id.to_string()
                         }
                         None => {
@@ -799,6 +911,11 @@ impl CallRun {
                             row.set("title", Value::string(format!("MCP: {}", listed.name)));
                             row.set("lastMessageSeq", Value::I64(0));
                             row.set("createdDate", run::stamp(now));
+                            if ctx.turn.is_some() {
+                                for (field, value) in turn_fields(ctx.turn.as_ref()) {
+                                    row.set(&field, value);
+                                }
+                            }
                             row.create(facade)?;
                             text_of(&row, "conversationId").unwrap_or_default()
                         }
@@ -962,6 +1079,7 @@ impl CallRun {
 
     /// What the call came to: a result ends the run with it stored; an approval pauses the run and answers
     /// `input_required`.
+    #[allow(clippy::too_many_arguments)]
     fn finish(
         self,
         ctx: &Ctx<'_>,
@@ -970,6 +1088,7 @@ impl CallRun {
         digest: &str,
         key: &[u8],
         meta: &Meta,
+        retried: bool,
     ) -> Result<Called, McpError> {
         let fit = |text: &str| {
             Spill {
@@ -1012,12 +1131,24 @@ impl CallRun {
                     self.cancel(ctx, "the approval could not be read");
                     return Err(McpError::internal("the approval could not be read"));
                 };
-                if !meta.url_elicitation() {
+                // a call in a remote member's turn is decided by its card in the room: no link
+                let turn_room = turn_room(ctx, &self.run.conversation_id, &self.run.run_id, retried);
+                if turn_room.is_none() && !meta.url_elicitation() {
                     self.cancel(ctx, "the MCP client takes no URL elicitations");
                     return Err(missing_url_elicitation());
                 }
                 self.pause(ctx, pause)?;
-                Ok(Called::Now(input_required(ctx, &view, listed, digest, key, true)?))
+                let mut answer = input_required(ctx, &view, listed, digest, key, turn_room.is_none())?;
+                if let Some((room_id, thread_root)) = turn_room {
+                    let approval = &mut answer["_meta"]["org.moqui/approval"];
+                    approval["chatRoomId"] = json!(room_id);
+                    approval["threadRootEventSeq"] = json!(thread_root);
+                    approval["message"] = json!(
+                        "This waits for a person in the chat room to approve its card. Call again with the same \
+                         arguments and this requestState: the call goes on once it is decided."
+                    );
+                }
+                Ok(Called::Now(answer))
             }
             ToolOutcome::Pause(_) => {
                 self.cancel(ctx, "the tool asked for input the MCP server cannot ask for");
@@ -1151,6 +1282,78 @@ impl CallRun {
         }
         run::engine(ctx.factory).forget(&self.run.run_id);
     }
+}
+
+/// The fields that tie a conversation of an MCP call to a remote member's turn (its room, its thread and the turn, so
+/// its approval's card goes to the room, [`crate::chat`]), or untie it with `None`.
+fn turn_fields(turn: Option<&crate::remote_member::Turn>) -> Vec<(String, Value)> {
+    vec![
+        (
+            "chatRoomId".to_string(),
+            turn.map_or(Value::Null, |turn| Value::string(&turn.room_id)),
+        ),
+        (
+            "threadRootEventSeq".to_string(),
+            turn.and_then(|turn| turn.thread_root).map_or(Value::Null, Value::I64),
+        ),
+        (
+            "remoteTurnId".to_string(),
+            turn.map_or(Value::Null, |turn| Value::string(&turn.turn_id)),
+        ),
+    ]
+}
+
+/// The room and thread of the turn a call is in: this call's turn on a first call; on a retry (`retried`), the turn its
+/// conversation is tied to, when that turn was open as the run began. `None` for a call in no turn.
+fn turn_room(ctx: &Ctx<'_>, conversation_id: &str, run_id: &str, retried: bool) -> Option<(String, Option<i64>)> {
+    if let Some(turn) = &ctx.turn {
+        return Some((turn.room_id.clone(), turn.thread_root));
+    }
+    if !retried {
+        return None;
+    }
+    let found = quietly(|| -> Result<Option<(String, Option<i64>)>, moqui_lib::error::Error> {
+        let Some(conversation) = ctx
+            .facade
+            .find(run::CONVERSATION)?
+            .eq("conversationId", Value::string(conversation_id))
+            .disable_authz()
+            .one()?
+        else {
+            return Ok(None);
+        };
+        let Some(turn_id) = text_of(&conversation, "remoteTurnId") else {
+            return Ok(None);
+        };
+        let turn = ctx
+            .facade
+            .find(crate::remote_member::TURN)?
+            .eq("turnId", Value::string(&turn_id))
+            .disable_authz()
+            .one()?;
+        let began = ctx
+            .facade
+            .find(run::RUN)?
+            .eq("runId", Value::string(run_id))
+            .disable_authz()
+            .one()?
+            .and_then(|row| row.get("submittedDate").and_then(crate::millis_of));
+        let (Some(turn), Some(began)) = (turn, began) else {
+            return Ok(None);
+        };
+        let at = |field: &str| turn.get(field).and_then(crate::millis_of);
+        let open = at("createdDate").is_some_and(|created| created <= began)
+            && at("expireDate").is_some_and(|expires| began < expires)
+            && at("closedDate").is_none_or(|closed| began < closed);
+        Ok(open
+            .then(|| text_of(&conversation, "chatRoomId"))
+            .flatten()
+            .map(|room| (room, crate::int_of(&conversation, "threadRootEventSeq"))))
+    });
+    found.unwrap_or_else(|error| {
+        tracing::error!("the turn of MCP call run {run_id} could not be read: {error}");
+        None
+    })
 }
 
 /// The `input_required` answer of a call waiting for `view`: the link the owner decides at (with the elicitation,
@@ -1362,7 +1565,7 @@ fn resume(
         ToolOutcome::Done(result) if ran_not => ToolOutcome::Failed(result.text),
         outcome => outcome,
     };
-    call_run.finish(ctx, listed, outcome, digest, key, meta)
+    call_run.finish(ctx, listed, outcome, digest, key, meta, true)
 }
 
 /// The stored answer of a call whose run ended: its result, else why it has none.

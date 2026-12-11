@@ -30,7 +30,9 @@
 //! (`update#AssistCard`, pushed as an update); the answer goes into the thread of the triggering message (in a direct
 //! room, the timeline) as the agent, with the run named so a client shows "View run". Steps stay out of the room. An
 //! MCP client's press on a presenter it directs (the `present` tool) has its approval card in the call's room as well,
-//! posted by the presenter's chat user; nothing else of that run is, and only its requester decides it.
+//! posted by the presenter's chat user; nothing else of that run is, and only its requester decides it. A remote member's
+//! write in its turn ([`crate::remote_member`]) has its card in the turn's room, posted by the member, and is decided
+//! as a chat run's card; the member never decides it.
 //!
 //! Who decides a room's approval card (answered question 12): any human user who may post in the room, through the
 //! card's button ([`decide_chat_card`], `chatAssistCard` in webroot.xml), with the decision rules of
@@ -127,7 +129,7 @@ fn out(entries: impl IntoIterator<Item = (&'static str, Value)>) -> BTreeMap<Str
 }
 
 /// Call a chat service with `parameters`; its error messages are taken back out and returned as the error.
-fn chat_call(verb_noun: &str, parameters: &Json) -> Result<BTreeMap<String, Value>, Error> {
+pub(crate) fn chat_call(verb_noun: &str, parameters: &Json) -> Result<BTreeMap<String, Value>, Error> {
     let name = format!("{CHAT}.{verb_noun}");
     let parameters: BTreeMap<String, Value> = match moqui_lib::json::from_json(parameters) {
         Value::Map(map) => map.into_iter().collect(),
@@ -147,16 +149,16 @@ fn chat_call(verb_noun: &str, parameters: &Json) -> Result<BTreeMap<String, Valu
 
 /// A room message as stored.
 #[derive(Clone, Debug)]
-struct RoomMessage {
-    sender: String,
-    body_text: String,
-    content: Json,
-    thread_root: Option<i64>,
+pub(crate) struct RoomMessage {
+    pub(crate) sender: String,
+    pub(crate) body_text: String,
+    pub(crate) content: Json,
+    pub(crate) thread_root: Option<i64>,
     /// When it was sent, epoch milliseconds.
-    sent: Option<i64>,
+    pub(crate) sent: Option<i64>,
 }
 
-fn room_message(facade: &EntityFacade, room_id: &str, seq: i64) -> Result<Option<RoomMessage>, Error> {
+pub(crate) fn room_message(facade: &EntityFacade, room_id: &str, seq: i64) -> Result<Option<RoomMessage>, Error> {
     let Some(row) = facade
         .find(EVENT)?
         .eq("chatRoomId", Value::string(room_id))
@@ -187,7 +189,7 @@ const STALE_MILLIS: i64 = 5 * 60_000;
 /// conversation it would go on began, not one at or before the last message that conversation answered, and, when
 /// older than a few minutes, only the sender's newest message of the room. So handing the agent an old message (its
 /// entry point takes any) starts no fresh run on it.
-fn answerable(
+pub(crate) fn answerable(
     facade: &EntityFacade,
     room_id: &str,
     seq: i64,
@@ -271,7 +273,7 @@ pub(crate) fn may_answer(
 }
 
 /// The role of a user's current membership of a room (`None` when not a member, or left a room that is not direct).
-fn member_role(facade: &EntityFacade, room_id: &str, user_id: &str) -> Result<Option<String>, Error> {
+pub(crate) fn member_role(facade: &EntityFacade, room_id: &str, user_id: &str) -> Result<Option<String>, Error> {
     Ok(facade
         .find(MEMBER)?
         .eq("chatRoomId", Value::string(room_id))
@@ -298,6 +300,21 @@ pub(crate) fn external_members(facade: &EntityFacade, room_id: &str) -> Result<b
             None => true,
         });
     Ok(external)
+}
+
+/// Whether `user_id` is the chat user of an agent (a member of rooms, a remote member's MCP caller too): it never
+/// decides an approval, not even of a run that is its own (a remote member's write).
+///
+/// # Errors
+///
+/// The rows cannot be read.
+pub(crate) fn is_chat_user(facade: &EntityFacade, user_id: &str) -> Result<bool, Error> {
+    Ok(facade
+        .find(AGENT)?
+        .eq("chatUserId", Value::string(user_id))
+        .disable_authz()
+        .count()?
+        > 0)
 }
 
 /// Whether `user_id` is an agent: the chat or run-as user of an agent. A room's `CmrAgent` membership alone proves
@@ -770,6 +787,8 @@ struct Room {
     agent_user_id: String,
     /// A user's room with the node (chat commands' `assist`): a run that takes long says it is working.
     node: bool,
+    /// An MCP call of a remote member in its turn ([`crate::remote_member`]): its card is decided as a chat run's.
+    turn: bool,
 }
 
 /// Whether `room_id` is a user's room with the node (plans/archive/Chat-Mesh.md §4.5), where a run of `assist` answers
@@ -793,15 +812,26 @@ fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
     let Some(room_id) = text_of(&conversation, "chatRoomId") else {
         return Ok(None);
     };
-    // an MCP client's press on a presenter it directs (the present tool): its card is posted by the presenter's chat
-    // user, in the call's room, beside the client's link
     if run.surface == Surface::Mcp {
+        // a remote member's write in its turn: its card is posted by the member, the call's own user, in the turn's room
+        if text_of(&conversation, "remoteTurnId").is_some() {
+            return Ok(Some(Room {
+                room_id,
+                thread_root: int_of(&conversation, "threadRootEventSeq"),
+                agent_user_id: run.user_id.clone(),
+                node: false,
+                turn: true,
+            }));
+        }
+        // an MCP client's press on a presenter it directs (the present tool): its card is posted by the presenter's
+        // chat user, in the call's room, beside the client's link
         return Ok(
             crate::presenter::card_sender(facade, &room_id).map(|agent_user_id| Room {
                 room_id,
                 thread_root: int_of(&conversation, "threadRootEventSeq"),
                 agent_user_id,
                 node: false,
+                turn: false,
             }),
         );
     }
@@ -811,6 +841,7 @@ fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
             thread_root: None,
             agent_user_id: NODE_USER_ID.to_string(),
             node: true,
+            turn: false,
         }));
     }
     let agent_user_id = facade
@@ -827,6 +858,7 @@ fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
         thread_root: int_of(&conversation, "threadRootEventSeq"),
         agent_user_id,
         node: false,
+        turn: false,
     }))
 }
 
@@ -1277,8 +1309,9 @@ fn post_answer(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Json)
 // ---- decisions from the room ----
 
 /// The approval `approval_id` when `user_id` may decide it from its chat room (answered question 12): the approval's
-/// run is a chat run (an MCP run's card in a room is its requester's alone), the user may post in its room, and the
-/// user is no agent (no agent member of the room, nor the chat or run-as user of any agent) and not external
+/// run is a chat run, or a remote member's MCP call in its turn, which is decided as a chat run's (any other MCP run's
+/// card in a room is its requester's alone), the user may post in its room, and the user is no agent (no agent member
+/// of the room, nor the chat or run-as user of any agent, so never the remote member itself) and not external
 /// (`EXTERNAL_USER`). `None` otherwise, so the caller answers as for none.
 ///
 /// # Errors
@@ -1295,14 +1328,15 @@ pub(crate) fn room_approval(
     let Some(run) = run::load_run(facade, &view.run_id)? else {
         return Ok(None);
     };
-    // an MCP client's write (a press on a presenter it directs) is its requester's to decide: the card tells the call,
-    // and the requester may decide it there, which load_for_owner answers before this
-    if run.surface == Surface::Mcp && run.user_id != user_id {
-        return Ok(None);
-    }
     let Some(room) = room_of(facade, &run)? else {
         return Ok(None);
     };
+    // an MCP client's write (a press on a presenter it directs) is its requester's to decide: the card tells the call,
+    // and the requester may decide it there, which load_for_owner answers before this; a remote member's write in its
+    // turn is the room's to decide, as its chat agent's would be
+    if run.surface == Surface::Mcp && !room.turn && run.user_id != user_id {
+        return Ok(None);
+    }
     if is_agent_user(facade, user_id)? || member_role(facade, &room.room_id, user_id)?.as_deref() == Some("CmrAgent") {
         return Ok(None);
     }

@@ -363,6 +363,9 @@ pub static CATALOG: &[Unit] = &[
                 ("oauth-code-seconds", Class::Live),
                 ("oauth-registration", Class::Live),
                 ("oauth-redirect-hosts", Class::Live),
+                // a remote chat member's turn, read as each turn starts and each call checks it
+                ("turn-minutes", Class::Live),
+                ("turn-replies", Class::Live),
             ])
             .secrets(&[("request-state-key", Secret::Kept)]),
         single("a2a", LLM).attrs(&[("enabled", ROUTES), ("allow-origins", Class::Live)]),
