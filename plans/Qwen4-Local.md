@@ -146,6 +146,18 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
   similar models is then Rust work too.
 - **The engram stays on disk,** with a RAM cache in front of it (1 to 2 GB to start). It is kept only if the hits
   and the speed are worth what it costs (§4).
+  - *Measured 2026-12-11.* `RowCache` is a set-associative cache of rows as stored, 72 bytes each: 1 GB holds about
+    13 million rows, where 1 GB of page cache holds about 260 thousand. On about 130 thousand tokens each of the repo's
+    prose, Rust and JS:
+    - hit rates were about 45% for prose and 66% for code, and level off at 256 MB;
+    - even all three corpora together touch only 2.4 million rows;
+    - the rest are first-time n-grams, which no size of cache removes.
+  - A miss the page cache also lacks is a random NVMe read of about 52 us. A token's 16 rows read one after another
+    cost 840 us cold. Read on 16 reader threads (missed rows deduplicated), that is 123 us cold and 12 us warm.
+  - The rows are now read while layer 0 runs and collected for the PLE layer. Decode is 63.6 to 63.9 tok/s warm, cold
+    and cold with a 256 MB cache alike, and the embedding span is 0.03 ms (it was up to 1.7 ms).
+  - So the row cache is an option (`Placement::engram_cache`), off by default. It may pay where the disk is slower
+    than layer 0 or the RAM is short (to be measured on the M1 Pro).
 - **Placement is set by config options,** tuned on the reference box (two 16 GB GPUs) and meant for other machines:
   8 GB GPUs, and an M1 Pro with 32 GB (about 24 GB for Metal).
 

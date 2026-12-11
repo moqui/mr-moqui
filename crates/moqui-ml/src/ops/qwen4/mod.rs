@@ -29,6 +29,7 @@ pub mod model;
 pub mod moe;
 pub mod ngram;
 pub mod ple;
+pub mod row_cache;
 
 pub use attention::{Attention, AttentionState};
 pub use delta_net::{DeltaState, GatedDeltaNet};
@@ -38,6 +39,7 @@ pub use model::{Placement, Qwen4, Qwen4State};
 pub use moe::{Expert, Experts, Moe};
 pub use ngram::{NgramHash, NgramHistory};
 pub use ple::{Ple, PleState};
+pub use row_cache::{CacheStats, RowCache};
 
 use crate::error::{Error, OpContext, Result};
 use crate::tensor::Tensor;

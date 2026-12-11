@@ -16,8 +16,9 @@
 //! 11.5 GB at IQ4_NL), read a row at a time from its file and never loaded whole.
 //!
 //! Each token reads 16 rows ([`super::ngram`]), so a step reads a few kilobytes. The rows are read with positioned reads
-//! of the file (the page cache keeps the hot ones), dequantized on the host by candle's block types and moved to the
-//! device asked for. Basalt reads them the same way (O_DIRECT, with its own row cache); llama.cpp maps the file.
+//! of the file, through a RAM cache of rows when one is set ([`RowCache`]), dequantized on the host by candle's block
+//! types and moved to the device asked for. Basalt reads them the same way (O_DIRECT, with its own row cache);
+//! llama.cpp maps the file.
 
 use std::borrow::Cow;
 use std::fs::File;
@@ -26,6 +27,7 @@ use std::path::{Path, PathBuf};
 use candle_core::quantized::gguf_file::Content;
 use candle_core::quantized::{GgmlDType, QStorage, QTensor};
 
+use super::row_cache::{copy_repeats, first_of_each, CacheStats, RowCache};
 use crate::error::{Error, Result};
 use crate::tensor::{Device, Tensor};
 
@@ -43,6 +45,10 @@ pub struct EngramTable {
     /// Values per row (128).
     row_elems: usize,
     rows: u64,
+    /// The rows read lately, when a cache is set.
+    cache: Option<RowCache>,
+    /// The threads that read several rows at once.
+    readers: std::sync::OnceLock<rayon::ThreadPool>,
 }
 
 impl EngramTable {
@@ -104,7 +110,20 @@ impl EngramTable {
             dtype,
             row_elems,
             rows,
+            cache: None,
+            readers: std::sync::OnceLock::new(),
         })
+    }
+
+    /// The table with a RAM cache of about `capacity` bytes in front of its file (none for 0).
+    pub fn with_cache(mut self, capacity: usize) -> Self {
+        self.cache = RowCache::new(capacity, self.row_bytes());
+        self
+    }
+
+    /// The cache's hits and misses, when it has one.
+    pub fn cache_stats(&self) -> Option<CacheStats> {
+        self.cache.as_ref().map(RowCache::stats)
     }
 
     /// Values per row.
@@ -130,17 +149,21 @@ impl EngramTable {
     pub fn gather(&self, ids: &[u64], device: &Device) -> Result<Tensor> {
         let row_bytes = self.row_bytes();
         let mut bytes = vec![0u8; ids.len() * row_bytes];
-        for (&id, buf) in ids.iter().zip(bytes.chunks_exact_mut(row_bytes)) {
-            if id >= self.rows {
-                return Err(Error::Invalid {
-                    op: "engram.gather".to_string(),
-                    message: format!("row {id} of a table of {} rows", self.rows),
-                });
-            }
-            read_exact_at(&self.file, buf, self.data_offset + id * row_bytes as u64).map_err(|source| Error::Io {
-                path: self.path.clone(),
-                source,
-            })?;
+        if let Some(&id) = ids.iter().find(|&&id| id >= self.rows) {
+            return Err(Error::Invalid {
+                op: "engram.gather".to_string(),
+                message: format!("row {id} of a table of {} rows", self.rows),
+            });
+        }
+        let missing = match &self.cache {
+            Some(cache) => cache.lookup(ids, &mut bytes),
+            None => (0..ids.len()).collect(),
+        };
+        let (unique, repeats) = first_of_each(ids, &missing);
+        self.read_rows(ids, &unique, &mut bytes)?;
+        copy_repeats(&mut bytes, row_bytes, &repeats);
+        if let Some(cache) = &self.cache {
+            cache.insert(ids, &bytes, &unique);
         }
         let fail = |e: candle_core::Error| Error::format(&self.path, e);
         let storage = QStorage::from_data(Cow::Owned(bytes), &candle_core::Device::Cpu, self.dtype).map_err(fail)?;
@@ -149,7 +172,51 @@ impl EngramTable {
             .map_err(|e| Error::format(&self.path, e))?;
         rows.to_device(device).map_err(|e| Error::format(&self.path, e))
     }
+
+    /// Reads the rows at `positions` of `ids` into their places in `out`, several at once: a row the page cache does
+    /// not hold is a random read of the disk (about 50 us on NVMe), and one token's 16 of them one after another cost
+    /// as much as a layer.
+    fn read_rows(&self, ids: &[u64], positions: &[usize], out: &mut [u8]) -> Result<()> {
+        let row_bytes = self.row_bytes();
+        let read = |id: u64, buf: &mut [u8]| {
+            read_exact_at(&self.file, buf, self.data_offset + id * row_bytes as u64).map_err(|source| Error::Io {
+                path: self.path.clone(),
+                source,
+            })
+        };
+        let mut slots: Vec<(u64, &mut [u8])> = Vec::with_capacity(positions.len());
+        let mut wanted = positions.iter().peekable();
+        for (i, buf) in out.chunks_exact_mut(row_bytes).enumerate() {
+            if wanted.peek() == Some(&&i) {
+                wanted.next();
+                slots.push((ids[i], buf));
+            }
+        }
+        if slots.len() < 2 {
+            return slots.into_iter().try_for_each(|(id, buf)| read(id, buf));
+        }
+        use rayon::prelude::*;
+        self.readers()?
+            .install(|| slots.par_iter_mut().try_for_each(|(id, buf)| read(*id, buf)))
+    }
+
+    /// The table's own pool of reader threads (made at the first read of several rows), apart from the compute pool so
+    /// that reads waiting on the disk never hold back a matmul's threads.
+    pub(crate) fn readers(&self) -> Result<&rayon::ThreadPool> {
+        if let Some(pool) = self.readers.get() {
+            return Ok(pool);
+        }
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(READERS)
+            .thread_name(|i| format!("engram-read-{i}"))
+            .build()
+            .map_err(|e| Error::format(&self.path, format!("the engram's reader threads: {e}")))?;
+        Ok(self.readers.get_or_init(|| pool))
+    }
 }
+
+/// The most threads reading rows at once.
+const READERS: usize = 16;
 
 #[cfg(unix)]
 fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {

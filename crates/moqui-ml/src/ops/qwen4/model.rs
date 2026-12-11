@@ -223,6 +223,8 @@ pub struct Placement {
     pub device: Device,
     /// The layers, from the first, whose routed experts stay on the CPU (all of them when `device` is the CPU).
     pub cpu_expert_layers: usize,
+    /// Bytes of RAM for the engram's row cache; 0 for none (the rows then come from the file, through the page cache).
+    pub engram_cache: usize,
 }
 
 impl Placement {
@@ -231,6 +233,7 @@ impl Placement {
         Placement {
             device: Device::Cpu,
             cpu_expert_layers: usize::MAX,
+            engram_cache: 0,
         }
     }
 }
@@ -373,7 +376,7 @@ impl Qwen4 {
         }
         Ok(Qwen4 {
             embed: EngramTable::open_tensor(body, "token_embd.weight")?,
-            engram: EngramTable::open(engram)?,
+            engram: EngramTable::open(engram)?.with_cache(placement.engram_cache),
             hash,
             head_hc: g.hyper("output", hc, d, low_rank, eps)?,
             output: g.linear("output.weight")?,
@@ -424,30 +427,50 @@ impl Qwen4 {
         let mut res =
             (|| emb.unsqueeze(1)?.broadcast_as((t, self.hc, self.d))?.contiguous())().op(OP, &[("embed", &emb)])?;
         let rows = state.history.rows(&self.hash, tokens);
-        let ngram = self.engram.gather(&rows, &self.device)?;
-        let ngram = ngram.reshape((t, ())).op(OP, &[("engram", &ngram)])?;
         trace("hc_init", &res);
-        trace("ple_embd", &ngram);
-        for (il, layer) in self.layers.iter().enumerate() {
-            if let (Some(ple), Some(ple_state)) = (&layer.ple, state.ple[il].as_mut()) {
-                res = ple.forward(&res, &ngram, ple_state)?;
-                trace(&format!("ple_out-{il}"), &res);
+        // The engram's rows are read on its reader threads while the layers before the PLE layer run (a row the page
+        // cache does not hold is a disk read), and collected when that layer needs them.
+        let (sent, received) = std::sync::mpsc::channel();
+        let mut ngram: Option<Tensor> = None;
+        self.engram.readers()?.in_place_scope(|scope| -> Result<()> {
+            scope.spawn(|_| {
+                let _ = sent.send(self.engram.gather(&rows, &Device::Cpu));
+            });
+            for (il, layer) in self.layers.iter().enumerate() {
+                if let (Some(ple), Some(ple_state)) = (&layer.ple, state.ple[il].as_mut()) {
+                    let embedded = match &ngram {
+                        Some(n) => n.clone(),
+                        None => {
+                            let host = received
+                                .recv()
+                                .map_err(|_| Error::op(OP, &[], "the engram's reader stopped"))??;
+                            let n =
+                                (|| host.to_device(&self.device)?.reshape((t, ())))().op(OP, &[("engram", &host)])?;
+                            trace("ple_embd", &n);
+                            ngram = Some(n.clone());
+                            n
+                        }
+                    };
+                    res = ple.forward(&res, &embedded, ple_state)?;
+                    trace(&format!("ple_out-{il}"), &res);
+                }
+                let mix = layer.mixer_hc.mix(&res)?;
+                trace(&format!("hc_mixed-{il}"), &mix.mixed);
+                let (out, name) = match (&layer.mixer, &mut state.mixers[il]) {
+                    (Mixer::Linear(net), MixerState::Linear(s)) => (net.forward(&mix.mixed, s)?, "linear_attn_out"),
+                    (Mixer::Full(attn), MixerState::Full(s)) => (attn.forward(&mix.mixed, s)?, "attn_output"),
+                    _ => return Err(Error::op(OP, &[], format!("layer {il}'s state is not its mixer's"))),
+                };
+                trace(&format!("{name}-{il}"), &out);
+                res = combine(&res, &out, inject(&mix.inject, il)?)?;
+                let mix = layer.ffn_hc.mix(&res)?;
+                let out = layer.moe.forward(&mix.mixed)?;
+                trace(&format!("ffn_out-{il}"), &out);
+                res = combine(&res, &out, inject(&mix.inject, il)?)?;
+                trace(&format!("l_last-{il}"), &res);
             }
-            let mix = layer.mixer_hc.mix(&res)?;
-            trace(&format!("hc_mixed-{il}"), &mix.mixed);
-            let (out, name) = match (&layer.mixer, &mut state.mixers[il]) {
-                (Mixer::Linear(net), MixerState::Linear(s)) => (net.forward(&mix.mixed, s)?, "linear_attn_out"),
-                (Mixer::Full(attn), MixerState::Full(s)) => (attn.forward(&mix.mixed, s)?, "attn_output"),
-                _ => return Err(Error::op(OP, &[], format!("layer {il}'s state is not its mixer's"))),
-            };
-            trace(&format!("{name}-{il}"), &out);
-            res = combine(&res, &out, inject(&mix.inject, il)?)?;
-            let mix = layer.ffn_hc.mix(&res)?;
-            let out = layer.moe.forward(&mix.mixed)?;
-            trace(&format!("ffn_out-{il}"), &out);
-            res = combine(&res, &out, inject(&mix.inject, il)?)?;
-            trace(&format!("l_last-{il}"), &res);
-        }
+            Ok(())
+        })?;
         let last = res.narrow(0, t - 1, 1).op(OP, &[("res", &res)])?;
         let mixed = self.head_hc.mix(&last)?.mixed;
         trace("result_norm", &mixed);

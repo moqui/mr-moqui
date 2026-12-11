@@ -275,6 +275,7 @@ fn agrees_on_cuda() {
     let placement = Placement {
         device: device.clone(),
         cpu_expert_layers: cpu_layers,
+        engram_cache: env("MOQUI_QWEN4_ENGRAM_CACHE_MB", 0) << 20,
     };
     let started = std::time::Instant::now();
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
@@ -325,8 +326,21 @@ fn decode_on_cuda() {
     let placement = Placement {
         device: device.clone(),
         cpu_expert_layers: env("MOQUI_QWEN4_CPU_EXPERT_LAYERS", 18),
+        engram_cache: env("MOQUI_QWEN4_ENGRAM_CACHE_MB", 0) << 20,
     };
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
+    if std::env::var_os("MOQUI_QWEN4_COLD_ENGRAM").is_some() {
+        // The engram out of the page cache, as on a machine whose RAM went to other things.
+        let code = format!(
+            "import os; fd = os.open({:?}, os.O_RDONLY); os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)",
+            shard("UD-Q4_K_XL", 2).display().to_string()
+        );
+        assert!(std::process::Command::new("python3")
+            .args(["-I", "-c", &code])
+            .status()
+            .unwrap()
+            .success());
+    }
     let n = env("MOQUI_QWEN4_TOKENS", 32);
     let prefill = env("MOQUI_QWEN4_PREFILL", 0);
     if prefill > 0 {
@@ -367,6 +381,9 @@ fn decode_on_cuda() {
     }
     let decode = started.elapsed().as_secs_f32();
     println!("decode {n} tokens {decode:.2}s ({:.1} tok/s)", n as f32 / decode);
+    if let Some(stats) = model.engram.cache_stats() {
+        println!("engram cache: hit rate {:.1}%", stats.hit_rate() * 100.0);
+    }
 
     // Where the time goes: synchronized at each traced point, summed by the kind of span it ends; for a prompt when
     // MOQUI_QWEN4_PREFILL is set, and for each decoded token.
@@ -424,4 +441,111 @@ fn decode_on_cuda() {
         }
         show("decode", &total, n as f64);
     }
+}
+
+/// The engram cache's hit rates on real text (plans/Qwen4-Local.md §5): `MOQUI_QWEN4_CORPORA` names a JSON object of
+/// token id lists (llama.cpp's tokens of prose, code, ...); each list's rows go through caches of several sizes, and
+/// the rates are printed for the whole list and for its second half (a warm cache).
+#[test]
+#[ignore = "needs the Qwen4 GGUF's metadata and a corpus of token ids"]
+fn engram_cache_hit_rates() {
+    use moqui_ml::ops::qwen4::RowCache;
+    let Ok(path) = std::env::var("MOQUI_QWEN4_CORPORA") else {
+        panic!("set MOQUI_QWEN4_CORPORA");
+    };
+    let corpora: std::collections::BTreeMap<String, Vec<u32>> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let content = Content::read(&mut std::fs::File::open(shard("UD-Q4_K_XL", 1)).unwrap()).unwrap();
+    let hash = hash(&content);
+    let row_bytes = 72;
+    let mut all: Vec<u32> = Vec::new();
+    for tokens in corpora.values() {
+        all.extend(tokens);
+    }
+    let mut streams: Vec<(String, Vec<u32>)> = corpora.into_iter().collect();
+    streams.push(("all, one after another".to_string(), all));
+    for (name, tokens) in &streams {
+        let rows = NgramHistory::new().rows(&hash, tokens);
+        let distinct: std::collections::HashSet<u64> = rows.iter().copied().collect();
+        println!(
+            "{name}: {} tokens, {} row reads, {} distinct rows",
+            tokens.len(),
+            rows.len(),
+            distinct.len()
+        );
+        for mb in [64usize, 256, 1024, 2048] {
+            let cache = RowCache::new(mb << 20, row_bytes).unwrap();
+            let half = rows.len() / 2;
+            let mut buf = vec![0u8; 16 * row_bytes];
+            for chunk in rows[..half].chunks(16) {
+                cache
+                    .fetch(chunk, &mut buf[..chunk.len() * row_bytes], |_, _| Ok::<(), ()>(()))
+                    .unwrap();
+            }
+            let first = cache.stats();
+            for chunk in rows[half..].chunks(16) {
+                cache
+                    .fetch(chunk, &mut buf[..chunk.len() * row_bytes], |_, _| Ok::<(), ()>(()))
+                    .unwrap();
+            }
+            let end = cache.stats();
+            let warm = (end.hits - first.hits) as f64 / ((end.hits + end.misses) - (first.hits + first.misses)) as f64;
+            println!(
+                "  {mb:>5} MB ({:>9} rows): hit rate {:.1}% overall, {:.1}% in the second half",
+                cache.capacity_rows(),
+                end.hit_rate() * 100.0,
+                warm * 100.0
+            );
+        }
+    }
+}
+
+/// What reading a token's engram rows costs (plans/Qwen4-Local.md §5): the first 4000 tokens of the prose corpus
+/// (`MOQUI_QWEN4_CORPORA`), each token's 16 rows gathered on the CPU, with the engram file dropped from the page cache
+/// first (Linux, `posix_fadvise`), without a row cache and with one of 256 MB; printed per token.
+#[test]
+#[ignore = "needs the Qwen4 GGUFs and a corpus of token ids"]
+fn engram_read_times() {
+    let Ok(path) = std::env::var("MOQUI_QWEN4_CORPORA") else {
+        panic!("set MOQUI_QWEN4_CORPORA");
+    };
+    let corpora: std::collections::BTreeMap<String, Vec<u32>> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let tokens: Vec<u32> = corpora["prose"].iter().copied().take(4000).collect();
+    let content = Content::read(&mut std::fs::File::open(shard("UD-Q4_K_XL", 1)).unwrap()).unwrap();
+    let hash = hash(&content);
+    let engram = shard("UD-Q4_K_XL", 2);
+    let drop_page_cache = || {
+        let code = format!(
+            "import os; fd = os.open({:?}, os.O_RDONLY); os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)",
+            engram.display().to_string()
+        );
+        assert!(std::process::Command::new("python3")
+            .args(["-I", "-c", &code])
+            .status()
+            .unwrap()
+            .success());
+    };
+    let run = |table: &EngramTable, what: &str| {
+        let mut history = NgramHistory::new();
+        let started = std::time::Instant::now();
+        for &t in &tokens {
+            let rows = history.rows(&hash, &[t]);
+            table.gather(&rows, &Device::Cpu).unwrap();
+        }
+        let per = started.elapsed().as_secs_f64() * 1e6 / tokens.len() as f64;
+        let stats = table
+            .cache_stats()
+            .map(|s| format!(", hit rate {:.1}%", s.hit_rate() * 100.0))
+            .unwrap_or_default();
+        println!("{what}: {per:.1} us/token{stats}");
+    };
+    drop_page_cache();
+    let plain = EngramTable::open(&engram).unwrap();
+    run(&plain, "no row cache, page cache cold");
+    run(&plain, "no row cache, the same tokens again");
+    drop_page_cache();
+    let cached = EngramTable::open(&engram).unwrap().with_cache(256 << 20);
+    run(&cached, "256 MB row cache, page cache cold");
+    run(&cached, "256 MB row cache, the same tokens again");
 }
