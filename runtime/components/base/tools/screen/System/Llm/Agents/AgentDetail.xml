@@ -15,7 +15,9 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- One agent: what it is and serves, its model, what bounds it (its role group, which its authority is the user's
     intersected with, the tool policies and the budgets), the account its jobs, triggers and chat replies act as, its
     canvas dialects and Constitution domains. Saved through store#AgentDefinition with the stamp it was read at. A
-    shipped agent (isSystem) can be changed; loading the seed again puts its shipped values back. -->
+    shipped agent (isSystem) can be changed; loading the seed again puts its shipped values back. Remote member: where an
+    outside agent whose chat member this agent's is gets woken (store#AgentRemoteEndpoint, docs/ai/Assist.md "Remote
+    members"); its token is written here and never shown. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Agent" default-menu-index="2" default-menu-include="false">
 
@@ -26,6 +28,14 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/></transition>
     <transition name="setDisabled"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentDefinition"
             in-map="{agentId: agentId, disabled: disabled, lastUpdatedStamp: lastUpdatedStamp}"/>
+        <default-response url="." parameter-map="{agentId: agentId}"/>
+        <error-response url="."/></transition>
+    <transition name="storeRemoteEndpoint"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint"
+            in-map="{agentId: agentId, kindEnumId: kindEnumId, url: url, token: token, description: description, disabled: disabled}"/>
+        <default-response url="." parameter-map="{agentId: agentId}"/>
+        <error-response url="."/></transition>
+    <transition name="removeRemoteEndpoint"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint"
+            in-map="{agentId: agentId, remove: 'Y'}"/>
         <default-response url="." parameter-map="{agentId: agentId}"/>
         <error-response url="."/></transition>
     <transition-include name="getUserList" location="component://tools/template/UserChoiceTransitions.xml"/>
@@ -52,6 +62,13 @@ along with this software (see the LICENSE.md file). If not, see
     <actions>
         <entity-find-one entity-name="moqui.agent.AgentDefinition" value-field="agent"/>
         <set field="recordFound" from="agent != null"/>
+        <if condition="agent?.remoteEndpointId">
+            <entity-find-one entity-name="moqui.agent.AgentRemoteEndpoint" value-field="endpoint">
+                <field-map field-name="endpointId" from="agent.remoteEndpointId"/></entity-find-one>
+        </if>
+        <!-- the token is never shown: the form gets the other fields alone -->
+        <set field="endpointForm" from="endpoint ? {kindEnumId: endpoint.kindEnumId, url: endpoint.url, description: endpoint.description, disabled: endpoint.disabled} : {}"/>
+        <set field="endpointTokenSet" from="endpoint?.token ? 'set' : 'none'"/>
     </actions>
     <widgets>
         <section name="NotFoundSection" condition="!recordFound"><widgets>
@@ -127,6 +144,24 @@ along with this software (see the LICENSE.md file). If not, see
                         <field-ref name="a2aSkillsJson"/>
                         <field-ref name="submitButton"/>
                     </field-layout>
+                </form-single>
+            </box-body></container-box>
+            <container-box id="RemoteMemberBox"><box-header title="Remote member"/><box-toolbar>
+                <link url="removeRemoteEndpoint" text="Remove" icon="sym_o_link_off" btn-type="danger" condition="endpoint != null"
+                        confirmation="Stop waking the outside agent of ${agentId}? Its chat member stays in its rooms and is woken no more."/>
+            </box-toolbar><box-body>
+                <label text="An outside agent (a Claude Code routine, or an agent woken by a webhook) that is this agent's chat member: a message for it wakes it here, and it reads the room and replies over MCP as the chat member. It needs the Chat member above, in AGENT_MCP_USERS." type="p" style="text-grey-8"/>
+                <form-single name="EditRemoteEndpoint" map="endpointForm" transition="storeRemoteEndpoint">
+                    <field name="agentId" from="agentId"><default-field><hidden/></default-field></field>
+                    <field name="kindEnumId"><default-field title="Kind" tooltip="Webhook: an A2A push shaped JSON body, the token as X-A2A-Notification-Token. Claude Code routine: the routine's fire URL, the token as its Bearer credential.">
+                        <drop-down><entity-options key="${enumId}" text="${description}"><entity-find entity-name="moqui.basic.Enumeration">
+                            <econdition field-name="enumTypeId" value="AgentRemoteEndpointKind"/><order-by field-name="sequenceNum"/></entity-find></entity-options>
+                        </drop-down></default-field></field>
+                    <field name="url"><default-field title="URL" tooltip="https and a public address"><text-line size="80"/></default-field></field>
+                    <field name="token"><default-field title="Token" tooltip="Kept encrypted and never shown; leave empty to keep the one set (${endpointTokenSet})"><password size="40"/></default-field></field>
+                    <field name="description"><default-field><text-area rows="2" cols="80"/></default-field></field>
+                    <field name="disabled"><default-field title="Disabled"><drop-down allow-empty="true"><option key="Y" text="Yes"/><option key="N" text="No"/></drop-down></default-field></field>
+                    <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                 </form-single>
             </box-body></container-box>
         </widgets></section>
