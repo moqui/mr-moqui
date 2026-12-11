@@ -307,7 +307,7 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org\.moqui\.chat\.ChatServices\.(find#Rooms|get#Timeline|search#ChatEvents|get#UnreadCounts|send#TextMessage)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="AgentMcpChatServicesALL" userGroupId="AGENT_MCP_USERS" artifactGroupId="AgentMcpChatServices"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
-    <!-- The services MCP resources read through (plans/MCP-Resources-Prompts-Apps.md, docs/ai/MCP.md Resources), for the MCP
+    <!-- The services MCP resources read through (plans/archive/MCP-Resources-Prompts-Apps.md, docs/ai/MCP.md Resources), for the MCP
         users: each checks the caller's own access (a wiki space's and page's restrictView, a drive's members and shares).
         Report definitions are read through ReportServices only by those the Dashboards app lets read them -->
     <moqui.security.ArtifactGroup artifactGroupId="AgentMcpResourceServices" description="Services of MCP resources"/>

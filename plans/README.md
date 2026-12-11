@@ -31,9 +31,10 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   [artifact authoring](ui-review-dev-aide-authoring.md), including the guided terminal editors.
 
 **Phase 13: LLM, A2A and Assist**
-- [MCP-Resources-Prompts-Apps.md](MCP-Resources-Prompts-Apps.md): the MCP server's prompts (procedure skills as
-  Claude Code slash commands), resources (`moqui://` skills, Constitution, wiki pages, drive files and report panels)
-  and MCP Apps (`ui://` report chart and record card panels in claude.ai); planned 2026-12-11, phases MP1 to MA2.
+- The MCP server's prompts (procedure skills as Claude Code slash commands), resources (`moqui://` skills, the
+  Constitution, wiki pages, drive files and report panels) and MCP Apps (the `ui://` report chart and record card) are
+  built: [MCP-Resources-Prompts-Apps](archive/MCP-Resources-Prompts-Apps.md) (MP1 to MA2, Dec 11, 2026) is archived,
+  its live checks in [Testing-Needed](Testing-Needed.md).
 - [agent-code/](agent-code/README.md): the features and UI of T3 Code (a coding-agent workbench) on the agent runtime
   (design, Nov 22, 2026, not built): T3's threads, runs, turn items, projects, worktrees, checkpoints, providers and
   scheduled tasks mapped onto `AgentConversation`, `AgentRun` and the other agent entities; provider adapters for

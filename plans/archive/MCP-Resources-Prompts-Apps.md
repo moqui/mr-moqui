@@ -1,16 +1,18 @@
 # MCP prompts, resources and app panels
 
-Status 2026-12-11: MP1 built (prompts), MR1 and MR2 built (resources: skills, the Constitution, wiki pages, drive files,
-report definitions and panels); MA1 built (the apps capability, `uiResourceUri`, `structuredContent`, the report
-chart panel; the tools cache holds a tool's panel and `tools/list` adds it by the capability, so the cache needs
-no key of it); MA2 built (the record card beside `screen`: the page as the text the model read, rather than its
-fields, so it shows nothing the model did not and the render's `ai-opt-out` masking holds). Review changes: no
+Status: built 2026-12-11 and archived. MP1 (prompts), MR1 and MR2 (resources: skills, the Constitution, wiki pages,
+drive files, report definitions and panels), MA1 (the apps capability, `uiResourceUri`, `structuredContent`, the
+report chart panel; the tools cache holds a tool's panel and `tools/list` adds it by the capability, so the cache needs
+no key of it) and MA2 (the record card beside `screen`: the page as the text the model read, rather than its fields,
+so it shows nothing the model did not and the render's `ai-opt-out` masking holds). Review changes: no
 `_meta.ui.domain` (the panel reaches nothing, and a host may refuse a domain that differs from the URL typed), panels
-only on read tools, the page exempt from `max-result-bytes`. The MCP server
-([MCP](../docs/ai/MCP.md)) answers `server/discover`, `tools/list` and `tools/call` only. This plan adds the three
+only on read tools, the page exempt from `max-result-bytes`. What is left to check live (the `@`-mention of resources
+and a Claude client's reads in Claude Code, the panels in claude.ai and Claude Desktop) is in
+[Testing-Needed](../Testing-Needed.md); the server as built is [MCP](../../docs/ai/MCP.md). Before this plan the MCP
+server answered `server/discover`, `tools/list` and `tools/call` only. This plan adds the three
 other parts of the protocol Claude's clients use from a server: prompts (Claude Code's slash commands), resources
 (Claude Code's `@`-mentions, and what MCP Apps are made of) and MCP Apps (`ui://` panels claude.ai and Claude Desktop
-render beside a tool's answer). The connections are those of [Connect-Claude](../docs/ai/Connect-Claude.md): a login
+render beside a tool's answer). The connections are those of [Connect-Claude](../../docs/ai/Connect-Claude.md): a login
 key or OAuth 2.1, each caller with their own permissions.
 
 ## 1. Where it starts
@@ -127,11 +129,11 @@ Each phase: its focused tests, `cargo test -p moqui-llm --lib`, `cargo test -p m
 it touches, `cargo lint` and `cargo lint-min`; a fresh review of its commits until what is left is minor. At the end:
 `cargo test --workspace --no-fail-fast` and `./moq test-framework`. Live: on a development server, `curl` and headless
 Claude Code (`/mcp__moqui__<skill>`); the `@`-mention of resources by hand in Claude Code; the panels in claude.ai and
-Claude Desktop with the other checks that need a public server ([Testing-Needed](Testing-Needed.md#a-public-server-claudeai-and-claude-code-routines)).
+Claude Desktop with the other checks that need a public server ([Testing-Needed](../Testing-Needed.md#a-public-server-claudeai-and-claude-code-routines)).
 
 ## 5. Not in this plan
 
 `subscriptions/listen`, `listChanged` and resource updates (Claude uses neither); `completion/complete` for prompt
 arguments; resources and prompts of remote servers in the MCP client; screens and records as resources (the `screen`
 and `data` tools read them); panels beyond the two of D9; Moqui as an MCP Apps host (Agent Code's
-[06 §4](agent-code/06-Terminal-Preview-Devices.md)).
+[06 §4](../agent-code/06-Terminal-Preview-Devices.md)).

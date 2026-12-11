@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! MCP prompts (plans/MCP-Resources-Prompts-Apps.md D1, D2): the procedure skills the caller's audience sees, as
+//! MCP prompts (plans/archive/MCP-Resources-Prompts-Apps.md D1, D2): the procedure skills the caller's audience sees, as
 //! Claude Code shows them, slash commands.
 //!
 //! - **`prompts/list`** offers each skill of kind `procedure` that the caller sees with the MCP agent on the `mcp`

@@ -191,7 +191,7 @@ impl Caller {
     }
 }
 
-/// MCP resources over HTTP with authorization on (plans/MCP-Resources-Prompts-Apps.md MR1, MR2): wiki pages, drive
+/// MCP resources over HTTP with authorization on (plans/archive/MCP-Resources-Prompts-Apps.md MR1, MR2): wiki pages, drive
 /// files and report definitions read through their services as the caller, and refused alike when not theirs.
 #[test]
 fn the_mcp_resources_over_http() {
@@ -555,7 +555,7 @@ fn the_mcp_server_over_http_on_postgres() {
         assert!(names.iter().any(|known| known == name), "{name} in {names:?}");
     }
 
-    // prompts: the caller's procedure skills, with authorization on (plans/MCP-Resources-Prompts-Apps.md MP1)
+    // prompts: the caller's procedure skills, with authorization on (plans/archive/MCP-Resources-Prompts-Apps.md MP1)
     let (status, prompts) = ann.rpc("prompts/list", json!({"_meta": meta(json!({}))}));
     assert_eq!(status, 200, "{prompts}");
     let prompt_names: Vec<&str> = prompts["result"]["prompts"]

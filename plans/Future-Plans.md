@@ -482,8 +482,8 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
   `a2a/card.rs`, the JWKS code of `moqui-host/src/sso.rs`); tenants in the HTTP+JSON paths (medium, `a2a/`).
 - **MCP server**: OAuth 2.1 with Moqui as the authorization server, protected resource metadata and JWT validation
   (large: `mcp/mod.rs`, new host routes); `subscriptions/listen` and `listChanged`, progress notifications, SSE answers
-  (medium each, `mcp/server.rs`; resources, prompts and MCP Apps are planned in
-  [MCP-Resources-Prompts-Apps](MCP-Resources-Prompts-Apps.md)); the legacy `initialize` protocol (2025-11-25 and earlier)
+  (medium each, `mcp/server.rs`; resources, prompts and MCP Apps are built,
+  [MCP-Resources-Prompts-Apps](archive/MCP-Resources-Prompts-Apps.md)); the legacy `initialize` protocol (2025-11-25 and earlier)
   for older clients (medium); an approval path for a client that cannot show a URL elicitation, which today cannot have
   a write approved (needs a design, `mcp/tools.rs`).
 - **Remote clients**: a long remote A2A task as a `RemoteTask` pause resumed by the remote's push, where a delegation

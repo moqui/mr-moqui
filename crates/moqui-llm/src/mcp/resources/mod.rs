@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! MCP resources (plans/MCP-Resources-Prompts-Apps.md D3 to D6): what a person attaches as context, named
+//! MCP resources (plans/archive/MCP-Resources-Prompts-Apps.md D3 to D6): what a person attaches as context, named
 //! `moqui://<kind>/...` (the scheme the apps take for deep links) and read as the caller.
 //!
 //! - **`resources/list`** names what a person would attach ([`Kind::listed`] of each kind), 100 to a page, the

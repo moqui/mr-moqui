@@ -300,7 +300,7 @@ user's own message, where a learned skill's text is only ever given wrapped as u
 
 - `prompts/list` gives each as `{name, title, description, arguments}`, 100 to a page (`nextCursor`), with `ttlMs`
   (`tools-ttl-ms`) and `cacheScope: "private"`. A skill's `arguments` come from its front matter
-  ([Assist, Skills](Assist.md#skills)): a map of name to what it is, a name ending in `?` optional.
+  ([skill authoring, Front matter](../../runtime/components/base/framework/skill/skill-authoring.md#front-matter)): a map of name to what it is, a name ending in `?` optional.
 - `prompts/get {name, arguments}` reads the skill again (never the list's cache) and answers one `user` message:
   `Moqui procedure <name> (version <n>): <title>`, then the body with each `{{name}}` filled by its argument in one
   linear pass (a value that holds `{{other}}` stays as it is), then `With:` and the arguments the body did not use.
@@ -311,7 +311,7 @@ user's own message, where a learned skill's text is only ever given wrapped as u
   `mcp:prompts/get`). Their use is not recorded as a skill's use (`AgentSkillUse` is a run's).
 - Built in `crates/moqui-llm/src/mcp/prompts.rs` (the cache and paging in `mcp/lists.rs`); tested in
   `mcp/tests.rs` and over HTTP in `crates/moqui-host/tests/it/mcp.rs`; planned in
-  [MCP-Resources-Prompts-Apps](../../plans/MCP-Resources-Prompts-Apps.md).
+  [MCP-Resources-Prompts-Apps](../../plans/archive/MCP-Resources-Prompts-Apps.md).
 
 ## Resources
 
