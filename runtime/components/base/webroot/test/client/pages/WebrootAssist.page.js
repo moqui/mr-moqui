@@ -905,6 +905,34 @@ test("listening for the name: a turn not addressed is dropped, the name alone wa
         // a run not asked by voice (one typed meanwhile) is not read
         assist.answered("R11");
         assert.equal(spoken.length, 2);
+        // the name heard before the turn ends: shown at once; a turn whose start is not the name shows nothing new
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assist.state.listen.state = "waiting";
+        assist.state.listen.followUntil = 0;
+        assist.heardSpeech();
+        heard.push("Pip, show me the");
+        await assist.heardSoFar(new Float32Array(16000));
+        assert.equal(assist.state.listen.state, "named");
+        assist.heardNothing();
+        assert.equal(assist.state.listen.state, "waiting", "a cough after all");
+        assist.heardSpeech();
+        heard.push("the weather is");
+        await assist.heardSoFar(new Float32Array(16000));
+        assert.equal(assist.state.listen.state, "waiting");
+        // a result that comes after its turn ended changes nothing
+        assist.heardSpeech();
+        heard.push("Pip, late");
+        const late = assist.heardSoFar(new Float32Array(16000));
+        assist.heardSpeech();
+        await late;
+        assert.equal(assist.state.listen.state, "waiting");
+        // in the follow-up window speech shows at once, and the turn is the request however long it went on
+        assist.followUp();
+        assist.heardSpeech();
+        assert.equal(assist.state.listen.state, "hearing");
+        assist.state.listen.followUntil = Date.now() - 1;
+        await turn("and the next day?");
+        assert.equal(sent[sent.length - 1], "and the next day?");
         assist.stopListening();
         assert.deepEqual([stopped, assist.state.listen.on, assist.state.listen.state], [1, false, "off"]);
         // without this device's speech to text there is no listening

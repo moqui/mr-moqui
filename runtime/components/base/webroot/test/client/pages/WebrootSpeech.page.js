@@ -365,6 +365,22 @@ test("the listening gate: a turn opens at speech with what came just before, end
     assert.equal(turns.length, 2);
 });
 
+test("the gate tells as it goes: speech starting, the turn so far at one and two seconds, and a turn too short", () => {
+    const told = [];
+    const gate = speech.gateOf((turn) => told.push(["turn", turn.length / 320]), {
+        onOpen: () => told.push(["open"]), onProgress: (samples) => told.push(["so far", samples.length / 320]), onDrop: () => told.push(["drop"])
+    });
+    const feed = (level, frames) => { for (let i = 0; i < frames; i++) gate.feed(new Float32Array(320).fill(level)); };
+    feed(0.001, 20);
+    feed(0.1, 120);
+    feed(0.001, 50);
+    assert.deepEqual(told, [["open"], ["so far", 50], ["so far", 100], ["turn", 15 + 120 + 50]], "the pre-roll counts in the turn's time");
+    told.length = 0;
+    feed(0.1, 5);
+    feed(0.001, 50);
+    assert.deepEqual(told, [["open"], ["drop"]], "a cough");
+});
+
 test("a long text is read a piece at a time, each made on the device while the one before plays", async () => {
     assert.deepEqual(speech.pieces("One. Two!  Three?", 8), ["One.", "Two!", "Three?"]);
     assert.deepEqual(speech.pieces("One. Two. Three.", 100), ["One. Two. Three."]);

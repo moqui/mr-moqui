@@ -95,6 +95,7 @@
             waitUploads: "Wait for the files to upload", dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
             listen: "Listen for {name}", stopListening: "Stop listening", listeningFor: "Listening for \u201c{name}\u201d", listenGoOn: "Listening: go on",
             listenHeard: "Heard something\u2026", listenSpeaking: "Speaking\u2026", listenFailed: "The microphone could not be opened to listen",
+            listenNamed: "Heard \u201c{name}\u201d: go on", listenHearing: "Hearing you\u2026",
             dictationFailed: "The dictation did not work", readAloud: "Read aloud", stopReading: "Stop reading", readFailed: "The answer could not be read aloud", edit: "Edit", cancel: "Cancel", save: "Save", canceled: "Canceled",
             contextUsed: "Context used", estimated: "estimated", suggested: "Suggested", download: "Download as Markdown",
             summarizeEarlier: "Summarize earlier messages", summarizeNext: "Earlier messages will be summarized with your next message.",
@@ -2876,7 +2877,8 @@
         startListening() {
             if (S().listen.on || !assist.listenAvailable()) return Promise.resolve(false);
             Object.assign(S().listen, { on: true, state: "waiting", followUntil: 0 });
-            return moqui.speech.hear({ onTurn: (samples) => assist.heardTurn(samples) }).then((hearing) => {
+            return moqui.speech.hear({ onTurn: (samples) => assist.heardTurn(samples), onSpeech: () => assist.heardSpeech(),
+                onProgress: (samples) => assist.heardSoFar(samples), onDrop: () => assist.heardNothing() }).then((hearing) => {
                 if (!S().listen.on) { hearing.stop(); return false; }
                 assist.hearing = hearing;
                 return true;
@@ -2903,16 +2905,48 @@
                 if (S().listen.on && S().listen.state === "following") S().listen.state = "waiting";
             }, FOLLOW_MS);
         },
+        // Speech started: a turn of its own (what is heard of it so far is checked for the name); in the follow-up window the
+        // next words are the request, so it shows at once.
+        heardSpeech() {
+            const listen = S().listen;
+            assist.turnSeq = (assist.turnSeq || 0) + 1;
+            assist.turnNamed = false;
+            if (listen.on && listen.state === "following" && Date.now() < listen.followUntil) listen.state = "hearing";
+        },
+        // What a turn has said so far (a second, two): when it begins with the name, the name shows as heard before the turn
+        // ends; the request is still taken from the whole turn, at its end.
+        heardSoFar(samples) {
+            const listen = S().listen;
+            if (!listen.on || listen.state !== "waiting" || assist.turnNamed || assist.soFarBusy || S().dictation.recording) return;
+            const seq = assist.turnSeq;
+            assist.soFarBusy = true;
+            const language = assist.language().split(/[-_]/)[0].toLowerCase() || null;
+            return moqui.speech.transcribeSamples(samples, { language }).then((text) => {
+                if (seq !== assist.turnSeq || !listen.on || listen.state !== "waiting") return;
+                if (moqui.speech.addressed(String(text || "").trim(), assist.wakeName()) === null) return;
+                assist.turnNamed = true;
+                listen.state = "named";
+            }, () => {}).finally(() => { assist.soFarBusy = false; });
+        },
+        // A turn too short to be one (a cough): what it showed goes back.
+        heardNothing() {
+            const listen = S().listen;
+            if (!listen.on) return;
+            if (listen.state === "named") listen.state = "waiting";
+            else if (listen.state === "hearing") listen.state = Date.now() < listen.followUntil ? "following" : "waiting";
+        },
         // A turn heard: its text on this device, then the request in it, if it is one (else it is dropped, never shown or sent).
         heardTurn(samples) {
             const listen = S().listen;
             if (!listen.on || assist.listenBusy || S().dictation.recording) return;
             assist.listenBusy = true;
-            const was = listen.state;
+            // a turn that started in the follow-up window was in it (its "hearing" state), however long it went on
+            const was = listen.state === "hearing" ? "following" : listen.state;
+            const followed = listen.state === "hearing" || Date.now() < listen.followUntil;
             listen.state = "transcribing";
             const language = assist.language().split(/[-_]/)[0].toLowerCase() || null;
             return moqui.speech.transcribeSamples(samples, { language }).then((text) => {
-                const request = assist.requestOf(text, Date.now() < listen.followUntil);
+                const request = assist.requestOf(text, followed);
                 if (request === null) { listen.state = was === "following" && Date.now() < listen.followUntil ? "following" : "waiting"; return; }
                 if (!assist.shown()) assist.openDrawer(true);
                 if (!request) { assist.followUp(); return; }
@@ -4146,6 +4180,8 @@
             listenText() {
                 const state = st().listen.state;
                 if (state === "transcribing") return this.labels.listenHeard;
+                if (state === "named") return this.labels.listenNamed.replace("{name}", assist.wakeName());
+                if (state === "hearing") return this.labels.listenHearing;
                 if (state === "following") return this.labels.listenGoOn;
                 if (state === "speaking") return this.labels.listenSpeaking;
                 return this.labels.listeningFor.replace("{name}", assist.wakeName());

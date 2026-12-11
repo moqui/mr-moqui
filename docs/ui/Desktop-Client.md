@@ -345,7 +345,9 @@ the app's executable and the sidecar ([Built-In-Models, The helper process](../a
   before it, 15 s at most), each transcribed here and dropped unless it begins with the user's name for Assist
   (`moqui.speech.addressed`, the server's `name::addressed` rules). The request after the name is sent as a turn and
   its answer read aloud; the name alone opens the drawer for the next words; after a reading a follow-up needs no name
-  for 8 s. Nothing is heard while something is read aloud and for 0.4 s after (with the browser's echo cancellation),
+  for 8 s. The name shows as heard before the turn ends: the turn so far is transcribed at 1 s and 2 s (once it has
+  300 ms of speech), and one that begins with the name says "Heard “Pip”: go on"; the request is still taken from the
+  whole turn. Nothing is heard while something is read aloud and for 0.4 s after (with the browser's echo cancellation),
   and while it listens the composer says so and the header's button has an ear. Off by default, and off again at a
   reload. Not in a browser: there every turn would go to the server to be heard.
 

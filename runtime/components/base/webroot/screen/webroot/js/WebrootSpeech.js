@@ -374,9 +374,16 @@
         return rms > 0 ? 20 * Math.log10(rms) : -Infinity;
     };
     // The gate over 20 ms frames: a frame at the speech level opens it (with the frames just before it, so a soft first
-    // sound is not cut off), a pause or the longest turn closes it, and a turn with enough speech goes to onTurn.
+    // sound is not cut off), a pause or the longest turn closes it, and a turn with enough speech goes to onTurn. Its
+    // options' callbacks hear it as it goes: onOpen as speech starts, onProgress(samples) with the turn so far at each of
+    // progressMs (so a name at its start can be heard before the turn ends), onDrop when a turn closes too short.
     const gateOf = (onTurn, options) => {
-        const o = Object.assign({}, GATE, options || {});
+        const o = Object.assign({ progressMs: [1000, 2000] }, GATE, options || {});
+        const joined = (list) => {
+            const turn = new Float32Array(list.length * FRAME_SAMPLES);
+            list.forEach((frame, i) => turn.set(frame, i * FRAME_SAMPLES));
+            return turn;
+        };
         const per = (ms) => Math.round(ms / 20);
         const before = [];
         let frames = [];
@@ -388,10 +395,8 @@
             const enough = speech >= per(o.minSpeechMs);
             const taken = frames;
             reset();
-            if (!enough) return;
-            const turn = new Float32Array(taken.length * FRAME_SAMPLES);
-            taken.forEach((frame, i) => turn.set(frame, i * FRAME_SAMPLES));
-            onTurn(turn);
+            if (!enough) { if (o.onDrop) o.onDrop(); return; }
+            onTurn(joined(taken));
         };
         const feed = (frame) => {
             const loud = levelDb(frame) >= o.speechDb;
@@ -401,14 +406,18 @@
                 frames = before.splice(0);
                 speech = 0;
                 quiet = 0;
+                if (o.onOpen) o.onOpen();
             }
             frames.push(frame);
             if (loud) { speech += 1; quiet = 0; } else quiet += 1;
+            // the turn so far, once it has as much speech as a turn needs
+            if (o.onProgress && o.progressMs.indexOf(frames.length * 20) >= 0 && speech >= per(o.minSpeechMs)) o.onProgress(joined(frames));
             if (quiet >= per(o.pauseMs) || frames.length >= per(o.longestMs)) close();
         };
         return { feed, reset };
     };
-    // Listen on the microphone for turns of speech ({onTurn(samples), onError}): each turn 16 kHz mono samples, to onTurn.
+    // Listen on the microphone for turns of speech ({onTurn(samples), onSpeech, onProgress(samples), onDrop}): each turn
+    // 16 kHz mono samples, to onTurn; onSpeech as one starts, onProgress with it so far, onDrop when it was too short.
     // Nothing is heard while something is read aloud and just after (its echo): the listening's first pass at not hearing
     // itself, with the browser's echo cancellation as well. Resolves to {pause, resume, stop}.
     const hear = (options) => {
@@ -420,7 +429,9 @@
                 try { context = new Context({ sampleRate: HEAR_RATE }); } catch (err) { context = new Context(); }
                 const source = context.createMediaStreamSource(stream);
                 const node = context.createScriptProcessor(1024, 1, 1);
-                const gate = gateOf((turn) => { if (!state.paused) opts.onTurn(turn); }, opts.gate);
+                const heard = (callback) => (...args) => { if (callback && !state.paused) callback(...args); };
+                const gate = gateOf((turn) => { if (!state.paused) opts.onTurn(turn); },
+                    Object.assign({}, opts.gate, { onOpen: heard(opts.onSpeech), onProgress: heard(opts.onProgress), onDrop: heard(opts.onDrop) }));
                 const state = { paused: false, stopped: false };
                 // the context's samples at 16 kHz (where the browser would not take that rate), cut in 20 ms frames
                 const step = context.sampleRate / HEAR_RATE;
