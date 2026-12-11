@@ -2460,7 +2460,7 @@ module.exports = {
         signOutDevice(device) {
             if (device.current) { this.devicesOpen = false; this.signOut(); return; }
             this.$q.dialog({ title: t('Sign out'), message: fill(t('Sign {name} out? It needs to sign in again.'), { name: device.deviceName }), cancel: true })
-                .onOk(() => moqui.request('/qapps/revokeClientDevice', { method: 'POST', params: { loginKey: device.loginKey } })
+                .onOk(() => moqui.request('/qapps/revokeClientDevice', { method: 'POST', params: { loginKey: device.loginKey, ...(device.grantId ? { grantId: device.grantId } : {}) } })
                     .then(() => { this.devices = this.devices.filter((other) => other.loginKey !== device.loginKey); }, (err) => this.failed(err && err.status ? t('Not signed out') : err)));
         },
         // in the user's zone, as the chat screens show times (moqui.chat.dateTime; COM-UI-007)

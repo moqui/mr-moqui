@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The MCP server's OAuth consent (docs/ai/MCP.md "OAuth"; org.moqui.agent.McpOAuthServices): authorize, the
+    client's authorization request, which signs the browser in first when it is not and shows the consent page; and
+    authorizeConfirm, the user's answer, a POST with the session's token: Allow (with the password and code when the
+    sign-in is not recent), Deny, a code sent for the confirmation, or a sign-out and sign-in again.
+    The services send the pages and redirects; no page here is ever framed. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        require-authentication="false" track-artifact-hit="false" default-menu-include="false">
+
+    <!-- a link any client starts: nothing is granted here, only asked -->
+    <transition name="authorize" read-only="true" require-session-token="false">
+        <parameter name="response_type"/><parameter name="client_id"/><parameter name="redirect_uri"/>
+        <parameter name="code_challenge"/><parameter name="code_challenge_method"/><parameter name="state"/>
+        <parameter name="resource"/><parameter name="scope"/>
+        <actions>
+            <service-call name="org.moqui.agent.McpOAuthServices.show#Authorize" in-map="context"/>
+        </actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="authorizeConfirm" method="post">
+        <parameter name="response_type"/><parameter name="client_id"/><parameter name="redirect_uri"/>
+        <parameter name="code_challenge"/><parameter name="code_challenge_method"/><parameter name="state"/>
+        <parameter name="resource"/><parameter name="scope"/><parameter name="decision"/><parameter name="access"/>
+        <!-- a sign-in that is not recent is confirmed here, as /ReAuth/password does: the password and the code -->
+        <parameter name="password"/><parameter name="code"/><parameter name="sendFactor"/>
+        <actions>
+            <service-call name="org.moqui.agent.McpOAuthServices.decide#Authorize" in-map="context"/>
+        </actions>
+        <default-response type="none"/>
+    </transition>
+
+    <widgets/>
+</screen>

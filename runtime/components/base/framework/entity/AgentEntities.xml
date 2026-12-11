@@ -993,6 +993,65 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
 
+    <!-- ========== The MCP server's OAuth 2.1 authorization server (docs/ai/MCP.md "OAuth") ========== -->
+
+    <entity entity-name="AgentMcpOAuthClient" package="moqui.agent" use="transactional" cache="never">
+        <description>An OAuth client of the MCP server: one a client registered (RFC 7591, POST /oauth/mcp/register), or
+            the cached Client ID Metadata Document of one whose client_id is an https URL (clientIdUrl, fetched again
+            after a day). Public clients only: no secret. One with no grant is removed a day after it was made or last
+            used (clean#McpOAuth).</description>
+        <field name="clientId" type="id" is-pk="true"/>
+        <field name="clientName" type="text-medium"><description>As the client gave it, cut to 100 characters; not
+            verified for a registered client</description></field>
+        <field name="redirectUrisJson" type="text-very-long"><description>A JSON array of the exact redirect URIs</description></field>
+        <field name="clientIdUrl" type="text-long"><description>The https URL a metadata document client is known
+            by: its client_id</description></field>
+        <field name="clientKeyHash" type="text-medium"><description>The SHA-256 (hex) of cimd: and the clientIdUrl, or
+            of dcr: and the clientId: one row per client, unique where the URL itself is too long to index</description></field>
+        <field name="metadataJson" type="text-very-long"><description>The metadata document as fetched</description></field>
+        <field name="metadataFetched" type="date-time"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="lastUsedDate" type="date-time"/>
+        <field name="registeredByAddress" type="text-medium"/>
+        <index name="AGT_MCP_OAC_KEY" unique="true"><index-field name="clientKeyHash"/></index>
+    </entity>
+
+    <entity entity-name="AgentMcpOAuthGrant" package="moqui.agent" use="transactional" cache="never">
+        <description>A user's consent to an OAuth client of the MCP server (GET /oauth/mcp/authorize): its single-use code
+            (stored hashed, PKCE S256 codeChallenge, redirectUri and resource), then the refresh token (hashed, rotated on
+            each use; it names its grant, so any but the current one presented revokes the grant) and the current access
+            token, a UserLoginKey of the user with scope mcp (loginKey, its hash; each such key's description names its
+            grant, mcp-grant:grantId). Revoking it (revokedDate) ends both.</description>
+        <field name="grantId" type="id" is-pk="true"><description>Random, as a refresh token begins with it</description></field>
+        <field name="clientId" type="id"/>
+        <field name="userId" type="id"/>
+        <field name="accessLevelEnumId" type="id"><description>AgoaRead (no tool that may change data is listed or
+            runs) or AgoaAsk (writes wait for the user's approval, as any MCP write)</description></field>
+        <field name="scopeText" type="text-long"/>
+        <field name="codeHash" type="text-medium"/>
+        <field name="codeChallenge" type="text-medium"><description>S256: base64url of the SHA-256 of the client's
+            verifier</description></field>
+        <field name="redirectUri" type="text-long"/>
+        <field name="resource" type="text-long"><description>The resource (RFC 8707) the client named, the MCP
+            endpoint's URL, or empty</description></field>
+        <field name="codeExpireDate" type="date-time"/>
+        <field name="codeUsedDate" type="date-time"/>
+        <field name="loginKey" type="text-medium"><description>The hash of the current access token's UserLoginKey</description></field>
+        <field name="refreshHash" type="text-medium"/>
+        <field name="refreshExpireDate" type="date-time"><description>Set once, when the code is exchanged: the
+            grant's hard end (oauth-refresh-days)</description></field>
+        <field name="approvedDate" type="date-time"/>
+        <field name="lastUsedDate" type="date-time"/>
+        <field name="revokedDate" type="date-time"/>
+        <relationship type="one" related="moqui.agent.AgentMcpOAuthClient" short-alias="client"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one" title="AccessLevel" related="moqui.basic.Enumeration" short-alias="accessLevel">
+            <key-map field-name="accessLevelEnumId"/></relationship>
+        <index name="AGT_MCP_OAG_CODE"><index-field name="codeHash"/></index>
+        <index name="AGT_MCP_OAG_KEY"><index-field name="loginKey"/></index>
+        <index name="AGT_MCP_OAG_REFR"><index-field name="refreshHash"/></index>
+    </entity>
+
     <!-- ========== Audit ========== -->
 
     <entity entity-name="AgentAuditLog" package="moqui.agent" use="transactional" cache="never">

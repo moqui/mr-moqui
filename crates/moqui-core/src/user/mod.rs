@@ -43,12 +43,12 @@ pub(crate) use authz::{
     RegisteredAuthz, StackAuthz,
 };
 pub use authz::{group_permits, permitted_own};
-#[cfg(test)]
-pub(crate) use factor::totp_code_now;
+#[cfg(any(test, feature = "test-support"))]
+pub use factor::totp_code_now;
 pub use factor::{
-    login_with_code, random_code, random_string, reauth_email_code_offered, reauthenticate, second_factor_required,
-    send_login_code, send_reauth_code, send_reauth_email_code, single_use_hash, totp_code_step, totp_code_valid,
-    totp_secret, totp_uri, CodeLogin, SendableFactor,
+    login_with_code, random_code, random_string, reauth_email_code_offered, reauth_sendable_factors, reauthenticate,
+    second_factor_required, send_login_code, send_reauth_code, send_reauth_email_code, single_use_hash, totp_code_step,
+    totp_code_valid, totp_secret, totp_uri, CodeLogin, SendableFactor,
 };
 pub(crate) use factor::{CODE_NOT_VALID, FACTOR_INFO, SEND_CODE, VALIDATE_CODE};
 pub(crate) use filter::apply_view_filters;
@@ -69,8 +69,8 @@ pub use login::{
     new_app_password, note_header_login, now_value, renew_device_key, revoke_login_key, with_client_ip,
 };
 pub use login::{
-    apply_header_keys_scoped, get_scoped_key, get_scoped_key_for, login_user_key_for, request_key_scopes,
-    scoped_login_is_not, LoginKeyKind, ACCESS_TOKEN_SCOPE, KEY_SCOPES,
+    apply_header_keys_scoped, get_scoped_key, get_scoped_key_for, login_user_key_for, make_mcp_key, request_key_scopes,
+    scoped_login_is_not, LoginKeyKind, ACCESS_TOKEN_SCOPE, KEY_SCOPES, MCP_GRANT_MARK, MCP_KEY_SCOPE,
 };
 pub use login::{check_counted_code, count_failed_login, take_factor_code};
 pub use login::{last_auth_millis, last_strong_auth_millis, recent_auth, strong_recent_auth};

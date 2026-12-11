@@ -265,7 +265,7 @@ and gains a link, so one worktree shows in both apps.
 | pairing code (12 chars, 5 min) and pairing link `/pair#token=` | `ClientPairingCode` (package `moqui.security`) | **New** |
 | connect device approval code (K7QM-2XFD) | `ClientPairingCode` kind device-approval | **New** |
 | desktop bootstrap (24 h) | in-process node: none needed (the host holds the node's session) | **Calc** |
-| MCP OAuth client, grant, access level | `AgentMcpOAuthClient`, `AgentMcpOAuthGrant` | **New** |
+| MCP OAuth client, grant, access level | `AgentMcpOAuthClient`, `AgentMcpOAuthGrant` (package `moqui.agent`, in the framework) | Framework |
 | peer link (environmentId, label, urls, access, linkedAt, expiresAt, lastReachedAt, lastError, status) | `AgentEnvironmentLink` | **New** |
 | link fencing (linkOrigin) | `AgentConversation.linkId` | **Ext** |
 | linked thread cache (25 newest settled threads) | client store; server cache `AgentLinkedThreadCache` | client / **New** |
@@ -340,8 +340,8 @@ and gains a link, so one worktree shows in both apps.
 | `AgentLinkedThreadCache` | linkId, remoteConversationId | title, statusText, lastActivityDate, rowJson, cachedDate |
 | `AgentSshHost` | sshHostId | label, target, port, identitySecretRef, hostKeyPin, purposeEnumId (device-host, launch), lastTestDate, lastError |
 | `ClientPairingCode` (`moqui.security`) | pairingCodeId | codeHash, kindEnumId (CpcDevice, CpcLink, CpcApproval), userId, scopeText, accessEnumId, label, createdDate, expireDate, usedDate, usedByLoginKey, attempts |
-| `AgentMcpOAuthClient` | clientId | clientName, redirectUrisJson, createdDate, registeredByAddress |
-| `AgentMcpOAuthGrant` | grantId | clientId, userId, accessEnumId, scopeText, codeHash, codeExpireDate, loginKey, approvedDate, revokedDate |
+| `AgentMcpOAuthClient` (framework) | clientId | clientName, redirectUrisJson, clientIdUrl, clientKeyHash, metadataJson, metadataFetched, createdDate, lastUsedDate, registeredByAddress |
+| `AgentMcpOAuthGrant` (framework) | grantId | clientId, userId, accessLevelEnumId, scopeText, codeHash, codeChallenge, redirectUri, resource, codeExpireDate, codeUsedDate, loginKey, refreshHash, refreshExpireDate, approvedDate, lastUsedDate, revokedDate |
 | `AgentCodeSetting` | settingName | settingValue, lastUpdatedByUserId |
 | `AgentCodePolicy` | policyKey | policyValue, note |
 | `AgentCodeCleanupRun` | cleanupRunId | startedDate, endedDate, removedJson, keptJson, failedJson, unusedJson |

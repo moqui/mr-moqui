@@ -145,6 +145,40 @@ pub(crate) fn request_own_origins(factory: &ExecutionContextFactory, request: &s
     own_origins(factory, site)
 }
 
+/// What the URLs a page of the current request advertises are made from, as the host gives them to its own routes:
+/// whether it came over https (a believed proxy's included), whether its peer is a proxy the conf believes, its `Host`,
+/// and a believed proxy's `X-Forwarded-Proto`, `-Host` and `-Port` (none from any other peer). The MCP server's consent
+/// page names the same issuer and resource as its metadata documents by them. `None` outside a web request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RequestOrigin {
+    pub https: bool,
+    pub believed: bool,
+    pub host: Option<String>,
+    pub forwarded_proto: Option<String>,
+    pub forwarded_host: Option<String>,
+    pub forwarded_port: Option<String>,
+}
+
+/// [`RequestOrigin`] of the current web request.
+pub fn current_request_origin(factory: &ExecutionContextFactory) -> Option<RequestOrigin> {
+    let request = super::current_request()?;
+    let addressing = factory.extension(super::address::ClientAddressing::of_factory);
+    let peer = request.peer_ip.trim().parse::<std::net::IpAddr>().ok();
+    let believed = peer.is_some_and(|peer| addressing.believes(peer));
+    let client = (!addressing.header().is_empty())
+        .then(|| request.header(addressing.header()))
+        .flatten();
+    let forwarded = |name: &str| peer.and_then(|peer| addressing.forwarded_value(peer, client, request.header(name)));
+    Some(RequestOrigin {
+        https: request.https,
+        believed,
+        host: request.header("host").map(str::to_string),
+        forwarded_proto: forwarded("x-forwarded-proto"),
+        forwarded_host: forwarded("x-forwarded-host"),
+        forwarded_port: forwarded("x-forwarded-port"),
+    })
+}
+
 /// Whether a request from `origin` may go on, as Java's `WebUtilities.webSocketOriginAllowed` but with the whole
 /// origin compared: no Origin (not a browser); an `allow-origins` of `*`; one of `own` (scheme, host and port); an
 /// `allow-origins` entry with a scheme, matched the same way (`https://app.example:8443`, its port defaulted); or a

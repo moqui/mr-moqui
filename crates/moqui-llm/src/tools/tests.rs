@@ -242,6 +242,7 @@ fn approving(name: &str, classification: Classification) -> ToolSpec {
                 Property::optional("hold", "boolean", ""),
                 Property::optional("panic", "boolean", ""),
                 Property::optional("member", "boolean", ""),
+                Property::optional("pageAction", "boolean", ""),
             ]),
             classification,
         )
@@ -283,6 +284,12 @@ pub(crate) fn approval_call(ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcom
             proposed: key.clone(),
         }],
         preview: PreviewMode::None,
+        // a card whose Approve acts in the page first (the dev tools' terminal open)
+        snapshot: if args.get("pageAction").and_then(Json::as_bool).unwrap_or(false) {
+            json!({"pageAction": true})
+        } else {
+            Json::Null
+        },
         handoff: handoff.then(|| HandoffTarget {
             path: "/apps/test".to_string(),
             form: "TestForm".to_string(),

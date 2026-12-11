@@ -768,3 +768,28 @@ fn a_renewed_device_is_listed_once_and_its_old_key_ends_with_the_new_one() {
         "each key the sign-out's key replaced ended"
     );
 }
+
+/// A key made for one service alone is not a device's: an MCP access token is not renewed as one, and it names its
+/// grant (`MCP_GRANT_MARK`), which its device row carries.
+#[test]
+fn an_mcp_access_token_is_not_renewed_as_a_device_and_names_its_grant() {
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    crate::service::load_definitions().unwrap();
+    {
+        let _authz = context.disable_authz();
+        let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
+        row.set("userId", Value::string("keys.mcp"));
+        row.set("username", Value::string("keys.mcp"));
+        row.create(&facade).unwrap();
+    }
+    let key = crate::user::make_mcp_key("keys.mcp", "GRANT_1", "Claude (MCP)", 60).unwrap();
+    crate::user::internal_login_user("keys.mcp").unwrap();
+    assert_eq!(crate::user::renew_device_key(&key).unwrap(), None);
+    crate::user::logout().unwrap();
+    let listed = call_as("keys.mcp", "get#UserDeviceKeys", &[]).0;
+    let devices = maps(&listed, "deviceList");
+    assert_eq!(devices.len(), 1, "{devices:?}");
+    assert_eq!(devices[0]["deviceName"], "Claude (MCP)");
+    assert_eq!(devices[0]["grantId"], "GRANT_1");
+}
