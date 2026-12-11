@@ -647,7 +647,8 @@
              listener's own port. Both are read on each request, so they switch while the server runs (System > Conf >
              Services and ports); off, the paths answer as the server answers a path it does not know. -->
         <receiver enabled="true" grpc-enabled="false" body-limit="4194304" requests-per-minute="600"
-                concurrent-requests="8"/>
+                concurrent-requests="8" shed-mode="off" shed-cpu-trip="0.85" shed-cpu-release="0.65"
+                shed-queue-trip="0.80" shed-queue-release="0.50" shed-step-seconds="7" shed-retry-after="5"/>
     </telemetry>
     <!-- Artifact telemetry defaults: screen/service/LLM spans+metrics; content metrics; entity frames off. SQL client
          spans are written inside a trace, so a scheduler poll or a data load writes none; so are transaction spans
@@ -889,6 +890,9 @@
                         max-uploads-per-client="16"
                         request-timeout="300"/>
                 <overload queue-timeout="10" retry-after="5"/>
+                <load-shedding mode="off" cpu-trip="0.85" cpu-release="0.65" cpu-alpha="0.35"
+                        queue-wait-trip-ms="2000" queue-wait-release-ms="500"
+                        step-seconds="7" retry-after="5" max-tracked="100000"/>
 
                 <rate-limit name="all" requests="50" seconds="1" burst="500"/>
                 <!-- the password and code checks (a re-authentication's password, SEC-WEB-81; a second factor's code at /rest/verifyOtp, and its sending, too:

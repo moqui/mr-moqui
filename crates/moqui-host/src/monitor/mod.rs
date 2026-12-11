@@ -37,7 +37,13 @@ pub(crate) fn install(factory: &Arc<ExecutionContextFactory>) {
 #[cfg(all(feature = "axum", feature = "telemetry"))]
 mod receiver;
 #[cfg(all(feature = "axum", feature = "telemetry"))]
-pub(crate) use receiver::routes;
+pub(crate) use receiver::{metrics_values as receiver_metrics_values, routes, tick as tick_receiver};
+#[cfg(all(feature = "axum", not(feature = "telemetry")))]
+pub(crate) fn tick_receiver(_: &ExecutionContextFactory, _: std::time::Instant, _: Option<f64>) {}
+#[cfg(all(feature = "axum", not(feature = "telemetry")))]
+pub(crate) fn receiver_metrics_values(_: &ExecutionContextFactory) -> [(&'static str, u64); 0] {
+    []
+}
 #[cfg(feature = "grpc")]
 pub(crate) mod grpc;
 
@@ -58,7 +64,9 @@ pub(crate) fn register_guard_gauges(factory: &Arc<ExecutionContextFactory>, guar
     *moqui_lib::sync::lock(&slot.guard) = Arc::downgrade(guard);
     moqui_core::telemetry::register_runtime_gauges(factory);
     if !slot.registered.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        observe_guard(&moqui_core::telemetry::for_factory(factory), &slot, guard);
+        let telemetry = moqui_core::telemetry::for_factory(factory);
+        observe_guard(&telemetry, &slot, guard);
+        observe_receiver(&telemetry, factory);
     }
 }
 
@@ -71,7 +79,31 @@ fn observe_guard(telemetry: &moqui_core::telemetry::Telemetry, slot: &Arc<Servin
             Some(guard.values()[index].1 as f64)
         });
     }
+    let weak = Arc::downgrade(slot);
+    telemetry.observe_gauge("moqui.cpu.ewma", move || {
+        let guard = moqui_lib::sync::lock(&weak.upgrade()?.guard).upgrade()?;
+        Some(guard.shed_snapshot().cpu_ewma)
+    });
+    let weak = Arc::downgrade(slot);
+    telemetry.observe_gauge("moqui.request.queue_wait_ms_ewma", move || {
+        let guard = moqui_lib::sync::lock(&weak.upgrade()?.guard).upgrade()?;
+        Some(guard.shed_snapshot().secondary_ewma)
+    });
 }
+
+#[cfg(all(feature = "axum", feature = "telemetry"))]
+fn observe_receiver(telemetry: &moqui_core::telemetry::Telemetry, factory: &Arc<ExecutionContextFactory>) {
+    for (index, (name, _)) in receiver_metrics_values(factory).into_iter().enumerate() {
+        let weak = Arc::downgrade(factory);
+        telemetry.observe_gauge(&guard_gauge_name(name), move || {
+            let factory = weak.upgrade()?;
+            Some(receiver_metrics_values(&factory)[index].1 as f64)
+        });
+    }
+}
+
+#[cfg(all(feature = "axum", not(feature = "telemetry")))]
+fn observe_receiver(_: &moqui_core::telemetry::Telemetry, _: &Arc<ExecutionContextFactory>) {}
 
 #[cfg(feature = "axum")]
 /// `edge_denied` is `moqui.edge.denied`.

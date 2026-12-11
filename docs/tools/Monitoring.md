@@ -193,6 +193,12 @@ The dedicated port uses TLS when the HTTPS listener has certificates, otherwise 
   sends, and belongs to a user who must keep the `MONITOR_INGEST` permission. Keys expire (90 days by default) and
   can be revoked. They cannot sign in.
 - Limits per `telemetry/receiver`: body size (4 MiB), requests per minute per key (600) and concurrent requests (8).
+  Optional per-key adaptive load shedding (`shed-mode="off|shadow|enforce"`, `shed-cpu-trip`, `shed-cpu-release`,
+  `shed-queue-trip`, `shed-queue-release`, `shed-step-seconds`, `shed-retry-after`) protects CPU and the telemetry
+  queue by turning away surging keys with 503 (`UNAVAILABLE` on gRPC), `Retry-After`, and `X-Moqui-Overload: load-shed`
+  before reading bodies or holding concurrency permits (`plans/proposals/Load-Shedding.md`). Receiver refusal and shed
+  counters (`receiver_shed`, `receiver_shed_shadow`, `receiver_shed_bytes`, `receiver_shed_active_actors`,
+  `receiver_refused_busy`, `receiver_refused_rate`, `receiver_refused_queue_full`) appear on `/metrics`.
   A server with no store for telemetry (search is not installed, or did not start) answers 503 with the reason, and
   logs a warning once, rather than taking records it would never write. Redaction runs before indexing, with one rule
   for sensitive names (`context/identity.rs`) for parameters, URL queries and attributes.

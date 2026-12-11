@@ -23,6 +23,12 @@ const REMOTE_QUEUE_BATCHES: usize = 64;
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 /// Queued batches of one signal are merged into a request up to this many records.
 const MERGE_RECORDS: usize = 2048;
+/// Maximum retries on transient collector overload (`429` / `503`), honoring `Retry-After`.
+const DEFAULT_MAX_RETRIES: u32 = 2;
+/// Upper bound on any single `Retry-After` pause so a misbehaving server cannot park the remote exporter forever.
+const DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(15);
+/// Fallback pause when a `429` or `503` omits `Retry-After`.
+const DEFAULT_FALLBACK_RETRY_AFTER: Duration = Duration::from_secs(1);
 
 /// The OTLP/HTTP encoding, named as `OTEL_EXPORTER_OTLP_PROTOCOL` names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +58,9 @@ pub struct OtlpExporter {
     gzip: bool,
     client: moqui_lib::http::RestClient,
     conversion_errors: AtomicU64,
+    max_retries: u32,
+    max_retry_after: Duration,
+    fallback_retry_after: Duration,
 }
 
 impl OtlpExporter {
@@ -67,8 +76,19 @@ impl OtlpExporter {
             gzip: true,
             client: moqui_lib::http::RestClient::new().connect_timeout(Duration::from_secs(2)),
             conversion_errors: AtomicU64::new(0),
+            max_retries: DEFAULT_MAX_RETRIES,
+            max_retry_after: DEFAULT_MAX_RETRY_AFTER,
+            fallback_retry_after: DEFAULT_FALLBACK_RETRY_AFTER,
         }
         .with_protocol(Protocol::Protobuf))
+    }
+
+    #[cfg(test)]
+    fn with_retry_limits(mut self, max_retries: u32, max_retry_after: Duration, fallback_retry_after: Duration) -> Self {
+        self.max_retries = max_retries;
+        self.max_retry_after = max_retry_after;
+        self.fallback_retry_after = fallback_retry_after;
+        self
     }
 
     /// Protobuf needs the `telemetry` feature (the generated OTLP messages); without it this stays JSON.
@@ -135,16 +155,37 @@ impl Exporter for OtlpExporter {
         } else {
             body
         };
-        let response = self.client.open(moqui_lib::http::OpenRequest {
-            method: moqui_lib::http::Method::Post,
-            url: format!("{}{}", self.endpoint, encoded.path),
-            headers,
-            body: Some(body.into()),
-            timeout: Some(Duration::from_secs(5)),
-        })?;
-        if !(200..300).contains(&response.status) {
+        let url = format!("{}{}", self.endpoint, encoded.path);
+        let mut attempt = 0u32;
+        let response = loop {
+            let response = self.client.open(moqui_lib::http::OpenRequest {
+                method: moqui_lib::http::Method::Post,
+                url: url.clone(),
+                headers: headers.clone(),
+                body: Some(body.clone().into()),
+                timeout: Some(Duration::from_secs(5)),
+            })?;
+            if (200..300).contains(&response.status) {
+                break response;
+            }
+            // Transient overload (`429` / `503`): honor `Retry-After` and back off rather than dropping the batch
+            // immediately and hammering an overloaded collector (plans/proposals/Load-Shedding.md).
+            if matches!(response.status, 429 | 503) && attempt < self.max_retries {
+                let wait = retry_after_delay(&response.headers, self.fallback_retry_after, self.max_retry_after);
+                attempt += 1;
+                tracing::debug!(
+                    status = response.status,
+                    attempt,
+                    wait_ms = wait.as_millis() as u64,
+                    "OTLP collector asked to back off; retrying batch"
+                );
+                if !wait.is_zero() {
+                    std::thread::sleep(wait);
+                }
+                continue;
+            }
             return Err(Error::new(format!("OTLP export returned HTTP {}", response.status)));
-        }
+        };
         let response_type = response
             .headers
             .iter()
@@ -157,6 +198,17 @@ impl Exporter for OtlpExporter {
         let rejected = rejected(index, &response_type, &reply) as usize;
         Ok(documents.len().saturating_sub(lost.saturating_add(rejected)))
     }
+}
+
+/// Parse an integer-seconds `Retry-After` header, clamped to `max_wait`, falling back to `fallback` when absent or
+/// unparseable.
+fn retry_after_delay(headers: &[(String, String)], fallback: Duration, max_wait: Duration) -> Duration {
+    let parsed = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
+        .and_then(|(_, value)| value.trim().parse::<u64>().ok())
+        .map(Duration::from_secs);
+    parsed.unwrap_or(fallback).min(max_wait)
 }
 
 /// Local persistence and optional external export fail independently. Local success is the
@@ -1229,5 +1281,46 @@ mod tests {
         assert_eq!(counters.remote_dropped, 2000);
         assert_eq!(counters.remote_exported, 0);
         assert!(!exporter.wait_remote(Duration::from_millis(10)));
+    }
+
+    #[test]
+    fn otlp_exporter_retries_503_and_429_with_retry_after_and_does_not_retry_400() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(AtomicUsize::new(0));
+        let seen_server = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            let replies = [
+                "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy",
+                "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 4\r\nConnection: close\r\n\r\nwait",
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad",
+            ];
+            for reply in replies {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                seen_server.fetch_add(1, Ordering::Relaxed);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        let exporter = OtlpExporter::new(&url, Vec::new())
+            .unwrap()
+            .with_protocol(Protocol::Json)
+            .without_compression()
+            .with_retry_limits(2, Duration::from_secs(5), Duration::from_millis(10));
+        let batch = vec![span("0000000000000001", "demo", "moqui")];
+        assert_eq!(exporter.export("otel_spans", batch.clone()).unwrap(), 1);
+        assert_eq!(seen.load(Ordering::Relaxed), 3);
+
+        // Non-retryable 400 fails immediately without consuming retries.
+        let err = exporter.export("otel_spans", batch).unwrap_err();
+        assert!(err.message().contains("400"), "{}", err.message());
+        assert_eq!(seen.load(Ordering::Relaxed), 4);
     }
 }

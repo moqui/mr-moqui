@@ -11,10 +11,17 @@ fn receiver_refusals_are_the_matching_grpc_status() {
         (404, tonic::Code::Unimplemented),
         (500, tonic::Code::Internal),
     ] {
-        let status = status((code, format!("refused {code}")));
+        let status = status(Refusal::new(code, format!("refused {code}")));
         assert_eq!(status.code(), expected, "{code}");
         assert_eq!(status.message(), format!("refused {code}"));
     }
+    let shed = status(Refusal::shed(7));
+    assert_eq!(shed.code(), tonic::Code::Unavailable);
+    assert_eq!(shed.metadata().get("retry-after").unwrap(), "7");
+    assert_eq!(
+        shed.metadata().get(crate::shed::OVERLOAD_HEADER).unwrap(),
+        crate::shed::OVERLOAD_VALUE
+    );
 }
 
 #[test]
