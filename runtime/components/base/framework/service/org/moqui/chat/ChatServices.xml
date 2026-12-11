@@ -3140,16 +3140,17 @@ along with this software (see the LICENSE.md file). If not, see
             for (const row of memberRows) if (row.userId && current(row) && row.userId !== sender && LEVEL_ALL(row)) counted.add(row.userId)
             ec.service.sync().name('org.moqui.chat.ChatServices.publish#ChatCounts').parameter('userIdList', Array.from(counted)).call()
             // the agent members: each gets the message to answer (the Assist port's entry point); an external actor's only
-            // under the room's policy (agentsReadExternal)
+            // under the room's policy (agentsReadExternal). Handed on once this transaction commits: a worker that ran
+            // at once could read the room before the message is in it, and answer nothing
             for (const row of memberRows) {
                 if (row.roleEnumId !== 'CmrAgent' || !row.agentRef || row.leftDate || !row.userId || row.userId === sender) continue
                 if (externalActor && room.agentsReadExternal !== 'Y') continue
                 if (ciphertext || expiring) continue
                 try {
                     ec.message.pushErrors()
-                    ec.service.async().name('org.moqui.chat.ChatServices.deliver#AgentMessage').parameters({chatRoomId: chatRoomId,
+                    ec.service.special().name('org.moqui.chat.ChatServices.deliver#AgentMessage').parameters({chatRoomId: chatRoomId,
                         eventSeq: eventSeq, agentUserId: row.userId, agentRef: row.agentRef, senderUserId: sender, senderActorId: senderActor,
-                        senderName: event.senderName || null, body: html, bodyText: bodyText, threadRootEventSeq: threadRoot}).call()
+                        senderName: event.senderName || null, body: html, bodyText: bodyText, threadRootEventSeq: threadRoot}).registerOnCommit()
                     if (ec.message.hasError()) ec.logger.warn(`Could not hand chat message ${chatRoomId}::${eventSeq} to agent ${row.userId}: ${ec.message.errorsString}`)
                 } catch (err) {
                     ec.logger.warn(`Could not hand chat message ${chatRoomId}::${eventSeq} to agent ${row.userId}: ${err && err.message ? err.message : err}`)
@@ -5581,7 +5582,7 @@ along with this software (see the LICENSE.md file). If not, see
             calling the service its agentRef names with chatRoomId, eventSeq, agentUserId, senderUserId, senderActorId,
             senderName, body, bodyText and threadRootEventSeq (the message is in the parameters, so the agent need not read
             it; an external actor's message, which only a room whose agentsReadExternal is Y hands on, has no senderUserId). send#Message runs it
-            asynchronously for each agent member of the room but the sender. Without an agentRef nothing is done (logged), and nor with one chat@agent-entry-services does not name (reasonCode notEntryService).
+            asynchronously for each agent member of the room but the sender, once its transaction commits. Without an agentRef nothing is done (logged), and nor with one chat@agent-entry-services does not name (reasonCode notEntryService).
             The agent replies with send#Message and senderUserId (authorization disabled). Failure tolerant: an error is
             logged.</description>
         <in-parameters>
