@@ -1686,6 +1686,37 @@ pub fn get_scoped_key_for(user_id: &str, scope: &str, device: &str) -> Result<St
     )
 }
 
+/// The scope of an MCP OAuth access token ([`make_mcp_key`]): the MCP server's login takes it, and every other refuses it,
+/// as for any scoped key ([`check_login_key`]). Not one of [`KEY_SCOPES`]: such a key is made only by the MCP server's
+/// token endpoint, for a user's consent, never by `create#UserScopedKey`.
+pub const MCP_KEY_SCOPE: &str = "mcp";
+
+/// A new access token of `user_id` for an OAuth client of the MCP server, a key that opens only the MCP server
+/// ([`MCP_KEY_SCOPE`]), named `device` in the user's device list (where signing it out revokes its grant) and good for
+/// `minutes`. Made by the token endpoint for a grant the user consented to, with nobody signed in; the key itself is
+/// returned once and stored hashed.
+///
+/// # Errors
+///
+/// Returns an error for no user, minutes that are not positive, or when the row cannot be written.
+pub fn make_mcp_key(user_id: &str, device: &str, minutes: i64) -> Result<String, Error> {
+    if user_id.is_empty() || minutes <= 0 {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::BadRequest,
+            "an MCP access token needs a user and a lifetime",
+        ));
+    }
+    let device: String = device.trim().chars().take(255).collect();
+    let device = if device.is_empty() {
+        "MCP client".to_string()
+    } else {
+        device
+    };
+    #[allow(clippy::cast_precision_loss)] // minutes of a token's life, far below 2^52
+    let hours = minutes as f64 / 60.0;
+    make_key(user_id, hours, Some(device.as_str()), Some(MCP_KEY_SCOPE))
+}
+
 /// End the logged-in user's login key `key` (as the client holds it), as a device signing out does. Answers whether
 /// there was such a key of the user's.
 ///
