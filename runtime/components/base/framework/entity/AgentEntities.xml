@@ -38,6 +38,9 @@ along with this software (see the LICENSE.md file). If not, see
             frame's navigations on this site's sandbox (SEC-AI-81). Where the browser does not enforce webrtc 'block', a
             component could still send what it read out by WebRTC. chatUserId is the service user that is the agent's
             member in chat rooms (a ChatRoomMember with role CmrAgent and the agentRef handle#ChatMessage).
+            remoteEndpointId makes that member a remote one (AgentRemoteEndpoint, docs/ai/Assist.md "Remote members"):
+            a message for it wakes the outside agent at the endpoint (the agentRef RemoteAgentServices.deliver#ChatTurn),
+            which reads the room and replies over MCP as the chat user.
             constitutionDomains is a comma list of the kinds of work it does (dev, sales): its prompt gets the
             Constitution's application notes for them (docs/ai/Constitution.md), and none when empty. A system
             agent (isSystem) ships in seed data.</description>
@@ -49,6 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="roleGroupId" type="id"/>
         <field name="runAsUserId" type="id"/>
         <field name="chatUserId" type="id"/>
+        <field name="remoteEndpointId" type="id"/>
         <field name="featureId" type="id"/>
         <field name="tier" type="text-short"/>
         <field name="reasoningLevel" type="text-short"/>
@@ -85,6 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="runAsUserId" related="userId"/></relationship>
         <relationship type="one-nofk" title="Chat" related="moqui.security.UserAccount" short-alias="chatUser">
             <key-map field-name="chatUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentRemoteEndpoint" short-alias="remoteEndpoint"/>
         <relationship type="many" related="moqui.agent.AgentToolPolicy" short-alias="toolPolicies">
             <key-map field-name="agentId"/></relationship>
     </entity>
@@ -173,6 +178,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="surfaceEnumId" type="id"/>
         <field name="chatRoomId" type="id"/>
         <field name="threadRootEventSeq" type="number-integer"/>
+        <!-- an MCP call made in a remote member's turn (AgentRemoteTurn): its approval is a card in the turn's room -->
+        <field name="remoteTurnId" type="id"/>
         <field name="title" type="text-medium"/>
         <field name="summary" type="text-long"/>
         <field name="searchText" type="text-fts"/>
@@ -788,6 +795,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="url" type="text-medium"/>
         <field name="token" type="text-medium" encrypt="true"/>
         <field name="authenticationJson" type="text-long" encrypt="true"/>
+        <!-- the wake of a remote member's turn (no task): the turn it carries -->
+        <field name="remoteTurnId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <index name="AGENT_PUSH_RUN"><index-field name="runId"/></index>
@@ -828,6 +837,45 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="allowPrivateNetwork" type="text-indicator"/>
         <field name="timeoutSeconds" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+    </entity>
+
+    <entity entity-name="AgentRemoteEndpoint" package="moqui.agent" use="configuration" cache="true">
+        <description>Where a remote member of chat rooms is woken (docs/ai/Assist.md "Remote members"): an outside agent,
+            an agent's chatUserId whose AgentDefinition names this row in remoteEndpointId, is posted each message it would
+            answer and replies over the MCP server. kindEnumId ArekWebhook posts an A2A push shaped JSON body to url with
+            the token as X-A2A-Notification-Token; ArekRoutine posts {"text": ...} to a Claude Code routine's fire URL with
+            the token as its Bearer credential. url is admin configuration only, https and a public address as an A2A push
+            URL is; the token is encrypted and never shown back.</description>
+        <field name="endpointId" type="id" is-pk="true"/>
+        <field name="kindEnumId" type="id"/>
+        <field name="url" type="text-medium"/>
+        <field name="token" type="text-medium" encrypt="true"/>
+        <field name="description" type="text-long"/>
+        <field name="disabled" type="text-indicator"/>
+        <relationship type="one" title="AgentRemoteEndpointKind" related="moqui.basic.Enumeration" short-alias="kind">
+            <key-map field-name="kindEnumId"/></relationship>
+    </entity>
+
+    <entity entity-name="AgentRemoteTurn" package="moqui.agent" use="transactional" cache="never">
+        <description>A remote member's turn: the message that woke it (the room, the message and its thread root, who sent
+            it) and the token it was given, kept as its SHA-256 hash. Over MCP the member replies in the turn
+            (chat_reply, at most mcp@turn-replies times, which closes it) and its writes carry the token, so their
+            approval is a card in the room. It ends at expireDate (mcp@turn-minutes after it began) or closedDate.</description>
+        <field name="turnId" type="id" is-pk="true"/>
+        <field name="agentId" type="id"/>
+        <field name="chatRoomId" type="id"/>
+        <field name="eventSeq" type="number-integer"/>
+        <field name="threadRootEventSeq" type="number-integer"/>
+        <field name="senderUserId" type="id"/>
+        <field name="tokenHash" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="repliedCount" type="number-integer"/>
+        <field name="closedDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="chatRoom"/>
+        <index name="AGENT_RTURN_TOKEN" unique="true"><index-field name="tokenHash"/></index>
+        <index name="AGENT_RTURN_ROOM"><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
     </entity>
 
     <entity entity-name="AgentRemoteTask" package="moqui.agent" use="transactional" cache="never">

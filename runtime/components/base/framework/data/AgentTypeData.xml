@@ -228,6 +228,10 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="AgamNever" enumTypeId="AgentApprovalMode" enumCode="never" sequenceNum="3" description="Never"/>
 
     <!-- what an OAuth client of the MCP server may do, as its user chose on the consent page (AgentMcpOAuthGrant) -->
+    <!-- where a remote chat member is woken (AgentRemoteEndpoint, docs/ai/Assist.md "Remote members") -->
+    <moqui.basic.EnumerationType enumTypeId="AgentRemoteEndpointKind" description="Agent Remote Endpoint Kind"/>
+    <moqui.basic.Enumeration enumId="ArekWebhook" enumTypeId="AgentRemoteEndpointKind" enumCode="webhook" sequenceNum="1" description="Webhook (A2A push shaped)"/>
+    <moqui.basic.Enumeration enumId="ArekRoutine" enumTypeId="AgentRemoteEndpointKind" enumCode="routine" sequenceNum="2" description="Claude Code routine"/>
     <moqui.basic.EnumerationType enumTypeId="AgentMcpOAuthAccess" description="MCP OAuth Access Level"/>
     <moqui.basic.Enumeration enumId="AgoaRead" enumTypeId="AgentMcpOAuthAccess" enumCode="read" sequenceNum="1" description="Read only"/>
     <moqui.basic.Enumeration enumId="AgoaAsk" enumTypeId="AgentMcpOAuthAccess" enumCode="ask" sequenceNum="2" description="Ask before changes"/>
