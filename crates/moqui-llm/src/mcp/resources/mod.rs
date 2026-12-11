@@ -27,6 +27,8 @@
 //!   agent's role group, as an exposed service is ([`role_permits`]).
 
 mod constitution;
+mod drive;
+mod report;
 mod skill;
 mod wiki;
 
@@ -213,9 +215,11 @@ enum Kind {
     Skill,
     Constitution,
     Wiki,
+    Drive,
+    Report,
 }
 
-const KINDS: [Kind; 3] = [Kind::Skill, Kind::Constitution, Kind::Wiki];
+const KINDS: [Kind; 5] = [Kind::Skill, Kind::Constitution, Kind::Wiki, Kind::Drive, Kind::Report];
 
 impl Kind {
     fn of(name: &str) -> Option<Self> {
@@ -227,6 +231,8 @@ impl Kind {
             Kind::Skill => "skill",
             Kind::Constitution => "constitution",
             Kind::Wiki => "wiki",
+            Kind::Drive => "drive",
+            Kind::Report => "report",
         }
     }
 
@@ -246,6 +252,21 @@ impl Kind {
                 "title": "A wiki page", "description": "A wiki page's own text (Markdown for an md page) in a space \
                 you may view; version names an older one", "mimeType": "text/markdown"}),
             ],
+            Kind::Drive => vec![
+                json!({"uriTemplate": "moqui://drive/{driveId}/{+path}", "name": "drive-file",
+                "title": "A file of your drives", "description": "A file's preview: a text file's first 4000 \
+                characters, a spreadsheet's first rows as CSV, an image's or a PDF's first page as a PNG",
+                "mimeType": "text/plain"}),
+            ],
+            Kind::Report => vec![
+                json!({"uriTemplate": "moqui://report/{definitionId}", "name": "report",
+                    "title": "A report or dashboard", "description": "A Dashboards definition and its panels, \
+                    as Markdown", "mimeType": "text/markdown"}),
+                json!({"uriTemplate": "moqui://report/{definitionId}/{panelId}{?format,from,thru}",
+                    "name": "report-panel", "title": "A panel's data", "description": "A panel's data as CSV, or \
+                    format=png its chart; from and thru as the Dashboards app takes them (now-7d)",
+                    "mimeType": "text/csv"}),
+            ],
         }
     }
 
@@ -254,6 +275,8 @@ impl Kind {
             Kind::Skill => skill::listed(ctx),
             Kind::Constitution => constitution::listed(),
             Kind::Wiki => wiki::listed(ctx),
+            Kind::Drive => drive::listed(ctx),
+            Kind::Report => report::listed(ctx),
         }
     }
 
@@ -262,6 +285,8 @@ impl Kind {
             Kind::Skill => skill::read(ctx, uri),
             Kind::Constitution => constitution::read(ctx, uri),
             Kind::Wiki => wiki::read(ctx, uri),
+            Kind::Drive => drive::read(ctx, uri),
+            Kind::Report => report::read(ctx, uri),
         }
     }
 }

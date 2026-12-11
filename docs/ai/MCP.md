@@ -323,9 +323,12 @@ the desktop and mobile apps take for deep links, and read as the caller:
 | Skill | `moqui://skill/{name}`, a section `moqui://skill/{name}/{section}` | `text/markdown`; a learned skill wrapped as untrusted, as the `skill` tool gives it | the skills the caller sees with the MCP agent on the `mcp` surface |
 | Constitution | `moqui://constitution`, a rule `moqui://constitution/{ruleId}` | `text/markdown`: the document that applies to the caller (their active organization's, else the global one) with the MCP agent's domain notes, in the caller's locale | every signed-in user |
 | Wiki page | `moqui://wiki/{spaceId}/{+pagePath}{?version}` | the page's own text, `text/markdown` for an md page (`text/html`, `text/plain` for other types), by `WikiServices.render#WikiPage` | the space's and the page's `restrictView` (`get#WikiPageAccess`) |
+| Drive file | `moqui://drive/{driveId}/{+path}` | the file's preview by `FileServices.get#Preview`: a text file's first 4000 characters, a spreadsheet's first 100 rows as `text/csv`, an image's or a PDF's first page as a PNG blob, a video's poster as a JPEG blob; never the stored bytes | the drive's members and shares (`get#DriveAccess`, `.trash` its owner's), the path held inside the drive |
+| Report | `moqui://report/{definitionId}`, a panel `moqui://report/{definitionId}/{panelId}{?format,from,thru}` | the definition and its panels as Markdown; a panel's data as `text/csv`, or `format=png` its chart as a PNG blob (`preview#Report`) | those the Dashboards app lets read reports (its `ReportServices` grant) and the definition's own read rule |
 
-- `resources/list` names the caller's skills, the Constitution and the 50 wiki pages last changed
-  (`WikiPageHistory.changeDateTime`) that the caller may view, 100 to a page, with `ttlMs` (`tools-ttl-ms`) and
+- `resources/list` names the caller's skills, the Constitution, the 50 wiki pages last changed
+  (`WikiPageHistory.changeDateTime`) that the caller may view, the 50 files of the caller's drives changed last within
+  the year (`find#Resources`) and the report definitions the caller may read (`list#Definitions`), 100 to a page, with `ttlMs` (`tools-ttl-ms`) and
   `cacheScope: "private"`; `resources/templates/list` gives each kind's URI template (`cacheScope: "public"`).
 - `resources/read {uri}` answers `{contents: [{uri, mimeType, text | blob, annotations}]}`, cut to
   `max-result-bytes`, `ttlMs: 0`. A URI is taken apart strictly (percent-decoded segments; no empty, `.` or `..`
@@ -333,8 +336,9 @@ the desktop and mobile apps take for deep links, and read as the caller:
   that is not there: `-32602` `Resource not found: <uri>`.
 - Resources are reads: a read-only OAuth grant uses them; the tarpit counts them (`mcp:resources/list`,
   `mcp:resources/templates/list`, `mcp:resources/read`). A kind read through a service is bounded by the MCP agent's
-  role group as an exposed service is. The services they read through are granted to `AGENT_MCP_USERS` (artifact
-  group `AgentMcpResourceServices`), each checking the caller's own access.
+  role group as an exposed service is. The wiki and drive services they read through are granted to
+  `AGENT_MCP_USERS` (artifact group `AgentMcpResourceServices`), each checking the caller's own access; the report
+  services are not: a report is read only by those the Dashboards app's grant lets read reports.
 - Built in `crates/moqui-llm/src/mcp/resources/` (a module per kind); tested in `mcp/resources/tests.rs`,
   `mcp/tests.rs` and over HTTP in `crates/moqui-host/tests/it/mcp.rs`.
 
@@ -397,8 +401,9 @@ The published suite, `@modelcontextprotocol/conformance` (0.2.0-alpha.12; `list 
 server scenarios), tests a server by its reference server's own diagnostic tools, resources and prompts for most of
 them. The host test runs the scenarios that hold for any server, `server-stateless`, `tools-list`,
 `dns-rebinding-protection` and `caching`, through a loopback proxy that adds the Bearer key (the suite sends no
-credentials), and passes when every check passes but the ones that need those tools or resources and prompts (31 checks
-passed as built). It runs when `MCP_CONFORMANCE` names the suite's CLI, with Node 24 on the PATH:
+credentials), and passes when every check passes but the ones that need those diagnostic tools (35 checks passed on
+Dec 11, 2026, the caching hints of `prompts/list`, `resources/list`, `resources/templates/list` and `resources/read`
+among them; the suite's resource and prompt scenarios read its reference server's own and do not apply). It runs when `MCP_CONFORMANCE` names the suite's CLI, with Node 24 on the PATH:
 
 ```sh
 mkdir /tmp/conformance && cd /tmp/conformance && npm install @modelcontextprotocol/conformance@0.2.0-alpha.12
@@ -466,8 +471,8 @@ legacy one with sessions and event streams, the fence and sim refusals, the SSRF
 - JWT access tokens and tokens of another authorization server (an access token is a Moqui login key of the `mcp`
   scope), more access levels than read only and ask before changes, and a `public-url` with a path for OAuth.
 - `subscriptions/listen`, `listChanged` and resource updates (the TTL is the freshness hint), `completion/complete`
-  for a prompt's arguments, progress notifications and SSE answers. Drive files and report panels as resources, and
-  MCP Apps, are planned in [MCP-Resources-Prompts-Apps](../../plans/MCP-Resources-Prompts-Apps.md).
+  for a prompt's arguments, progress notifications and SSE answers. MCP Apps are planned in
+  [MCP-Resources-Prompts-Apps](../../plans/MCP-Resources-Prompts-Apps.md).
 - The legacy `initialize` protocol (2025-11-25 and earlier) for older clients; such a client gets 400 HeaderMismatch or
   UnsupportedProtocolVersion and does not connect.
 - A client that cannot show a URL elicitation has no other way to have a write approved, unless it is a remote chat

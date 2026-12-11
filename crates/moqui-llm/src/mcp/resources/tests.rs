@@ -58,3 +58,18 @@ fn names_are_encoded_so_they_parse_back() {
     let uri = MoquiUri::parse(&format!("moqui://wiki/S/{}", encode_path("Guides/My Page?#"))).unwrap();
     assert_eq!(uri.segments, ["S", "Guides", "My Page?#"]);
 }
+
+#[test]
+fn spreadsheet_rows_are_csv_with_quotes_where_needed() {
+    use moqui_lib::object::Value;
+    let rows = Value::List(vec![
+        Value::List(vec![Value::string("Name"), Value::string("Note")]),
+        Value::List(vec![Value::string("Ann, B."), Value::string("said \"hi\"\nthen left")]),
+        Value::List(vec![Value::I64(3), Value::Null]),
+    ]);
+    assert_eq!(
+        super::drive::csv(Some(&rows)),
+        "Name,Note\n\"Ann, B.\",\"said \"\"hi\"\"\nthen left\"\n3,"
+    );
+    assert_eq!(super::drive::csv(None), "");
+}

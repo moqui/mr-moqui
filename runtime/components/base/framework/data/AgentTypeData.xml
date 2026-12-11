@@ -308,10 +308,13 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactAuthz artifactAuthzId="AgentMcpChatServicesALL" userGroupId="AGENT_MCP_USERS" artifactGroupId="AgentMcpChatServices"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
     <!-- The services MCP resources read through (plans/MCP-Resources-Prompts-Apps.md, docs/ai/MCP.md Resources), for the MCP
-        users: each checks the caller's own access (a wiki space's and page's restrictView) -->
+        users: each checks the caller's own access (a wiki space's and page's restrictView, a drive's members and shares).
+        Report definitions are read through ReportServices only by those the Dashboards app lets read them -->
     <moqui.security.ArtifactGroup artifactGroupId="AgentMcpResourceServices" description="Services of MCP resources"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AgentMcpResourceServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
             artifactName="org\.moqui\.resource\.WikiServices\.(render#WikiPage|get#WikiPageAccess)"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AgentMcpResourceServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
+            artifactName="org\.moqui\.resource\.FileServices\.(get#Preview|find#Resources|get#DriveAccess)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="AgentMcpResourceServicesALL" userGroupId="AGENT_MCP_USERS" artifactGroupId="AgentMcpResourceServices"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
     <moqui.agent.AgentToolExposure toolName="chat_find_rooms" serviceName="org.moqui.chat.ChatServices.find#Rooms"
