@@ -151,8 +151,10 @@ feature("v5.0.0-10.4.4: the authorization server takes only the code flow with P
     then({ metadata, implicit, password, credentials }) {
         JSON.stringify(metadata.grant_types_supported) == JSON.stringify(["authorization_code", "refresh_token"])
         JSON.stringify(metadata.response_types_supported) == JSON.stringify(["code"])
-        implicit.status == 302
-        implicit.urlParam("error") == "unsupported_response_type"
+        // a registered client's refusal is shown, never redirected (no one registers a client to use it as a redirector)
+        implicit.status == 400
+        implicit.header("Location") == null
+        implicit.text.includes("unsupported_response_type")
         password.json().error == "unsupported_grant_type"
         credentials.json().error == "unsupported_grant_type"
     },
@@ -195,29 +197,33 @@ feature("v5.0.0-10.4.6: PKCE with S256 is required, and the code needs its verif
     },
     then({ metadata, missing, plain, wrong }) {
         JSON.stringify(metadata.code_challenge_methods_supported) == JSON.stringify(["S256"])
-        missing.status == 302
-        missing.urlParam("error") == "invalid_request"
-        plain.urlParam("error") == "invalid_request"
+        missing.status == 400
+        missing.text.includes("invalid_request")
+        plain.status == 400
+        plain.text.includes("invalid_request")
         wrong.status == 400
         wrong.json().error == "invalid_grant"
     },
 })
 
-// Does not prove: the registration's rate limit (the client address's tarpit, 20 an hour) or a metadata document
-// client's fetch.
+// Does not prove: the registration's rate limit (the client address's tarpit, 20 an hour, in-process:
+// registration_is_limited_per_address_and_refused_when_it_cannot_be_counted) or a metadata document client's fetch.
 feature("v5.0.0-10.4.7: an open registration takes only public clients with safe redirect URIs, named as unverified", {
     given() { needsOAuth() },
     when() {
         const clientId = newClient()
         return {
             plainHttp: register({ redirect_uris: ["http://app.example.com/callback"] }),
+            otherHost: register({ redirect_uris: ["https://app.example.com/callback"] }),
             fragment: register({ redirect_uris: ["https://app.example.com/callback#x"] }),
             secret: register({ redirect_uris: ["https://app.example.com/callback"], token_endpoint_auth_method: "client_secret_basic" }),
             page: consentPage(signedIn(), clientId).page,
         }
     },
-    then({ plainHttp, fragment, secret, page }) {
+    then({ plainHttp, otherHost, fragment, secret, page }) {
         plainHttp.json().error == "invalid_redirect_uri"
+        // https only to the hosts oauth-redirect-hosts names (claude.ai by default), beside loopback
+        otherHost.json().error == "invalid_redirect_uri"
         fragment.json().error == "invalid_redirect_uri"
         secret.json().error == "invalid_client_metadata"
         page.status == 200
@@ -248,16 +254,31 @@ feature("v5.0.0-10.3.1: an access token is taken at /mcp alone, and a 401 there 
     given() { needsOAuth() },
     when() {
         const { tokens } = connected()
+        const { username, password } = account()
+        // the control: the account's own key, which every login takes
+        const login = session().post("/rest/login", { json: { username, password, createLoginKey: true }, csrf: false })
+        const fullKey = login.json().loginKey
+        const devices = (key) => session().get("/qapps/clientDevices", { loginKey: key, expect: [200, 302, 401, 403] })
+        const rest = (opts) => session().get("/rest/s1/moqui/reports/datasets", Object.assign({ expect: [200, 401, 403] }, opts))
         return {
             mcp: toolsList(tokens.access_token),
-            web: session().get("/qapps/clientDevices", { loginKey: tokens.access_token, expect: [200, 302, 401, 403] }),
+            webFull: devices(fullKey),
+            web: devices(tokens.access_token),
+            restFull: rest({ apiKey: fullKey }),
+            restApiKey: rest({ apiKey: tokens.access_token }),
+            restBasic: rest({ basic: [username, tokens.access_token] }),
             unauthenticated: toolsList("not-a-token"),
             resource: session().get("/.well-known/oauth-protected-resource/mcp").json(),
         }
     },
-    then({ mcp, web, unauthenticated, resource }) {
+    then({ mcp, webFull, web, restFull, restApiKey, restBasic, unauthenticated, resource }) {
         mcp.status == 200
+        // the same request signed in by the account's key passes, by the MCP access token it does not
+        webFull.status == 200
         web.status != 200
+        restFull.status != 401
+        restApiKey.status == 401
+        restBasic.status == 401
         unauthenticated.status == 401
         String(unauthenticated.header("WWW-Authenticate")).includes("resource_metadata=")
         String(unauthenticated.header("WWW-Authenticate")).includes('error="invalid_token"')
@@ -275,7 +296,7 @@ feature("v5.0.0-10.7.1: a code is given only on the user's own POST, with the se
         const form = Object.assign(authorizeParams(clientId), { decision: "approve", access: "AgoaAsk" })
         return {
             anonymous: session().get("/oauth/mcp/authorize", { params: authorizeParams(clientId) }),
-            noToken: s.post("/oauth/mcp/authorizeConfirm", { form, csrf: false, expect: [302, 400, 401, 403] }),
+            noToken: s.post("/oauth/mcp/authorizeConfirm", { form, csrf: false, expect: [400, 401, 403] }),
             denied: decide(s, clientId, "deny"),
             token,
         }
@@ -284,7 +305,9 @@ feature("v5.0.0-10.7.1: a code is given only on the user's own POST, with the se
         // a browser that is not signed in goes to the sign-in first
         anonymous.status == 302
         String(anonymous.location).includes("/Login")
-        noToken.urlParam("code") == null
+        // refused before the service runs: no redirect to the client at all
+        noToken.status >= 400
+        noToken.header("Location") == null
         denied.urlParam("error") == "access_denied"
         denied.urlParam("state") == "proof-state"
     },

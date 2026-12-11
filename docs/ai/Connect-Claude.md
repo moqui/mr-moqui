@@ -64,9 +64,10 @@ A connector on claude.ai is each person's own: they sign in to Moqui as themselv
 permissions. The same connector serves Claude Duet and Cowork.
 
 1. Turn on the server and its OAuth: `moqui_conf__llm_facade__mcp__server_enabled=true` and
-   `moqui_conf__llm_facade__mcp__oauth_enabled=true`, with `public-url` set to the server's https base. To take only
-   claude.ai as a client, set `moqui_conf__llm_facade__mcp__oauth_redirect_hosts=claude.ai` (Claude's callback is
-   `https://claude.ai/api/mcp/auth_callback`) ([MCP, OAuth](MCP.md#oauth)).
+   `moqui_conf__llm_facade__mcp__oauth_enabled=true`, with `public-url` set to the server's https base (required in
+   production, and at the root of its host). The redirect hosts are claude.ai's by default
+   (`oauth-redirect-hosts="claude.ai"`; Claude's callback is `https://claude.ai/api/mcp/auth_callback`), and loopback
+   for Claude Code on a person's own computer ([MCP, OAuth](MCP.md#oauth)).
 2. Add each person who will connect to `AGENT_MCP_USERS`.
 3. claude.ai connects from `160.79.104.0/21`: a server behind a firewall must let that range reach `/mcp`, `/oauth/mcp/`
    and `/.well-known/`. The person's browser reaches the consent page as it reaches Moqui.
@@ -74,8 +75,8 @@ permissions. The same connector serves Claude Duet and Cowork.
    (`https://moqui.example.com/mcp`); an organization's owner adds it for everyone in the organization's settings. Leave
    the OAuth client fields empty: Claude registers itself.
 5. On Connect, Claude opens Moqui's consent page: the person signs in (with their second factor or identity provider, as
-   always), sees Claude named with where it sends them back to, and picks the access level, **Ask before changes** or
-   **Read only**.
+   always; one signed in more than five minutes before confirms their password), sees Claude named with where it sends
+   them back to, and picks the access level, **Ask before changes** or **Read only**.
 
 With Ask before changes a write comes as a link in the chat; the person opens it, approves or rejects it in Moqui, and
 Claude's retry runs it once. The connection shows in the person's devices as `Claude (MCP)`, where signing it out ends
