@@ -265,9 +265,9 @@ impl Kind {
                 "mimeType": "text/plain"}),
             ],
             Kind::Report => vec![
-                json!({"uriTemplate": "moqui://report/{definitionId}", "name": "report",
+                json!({"uriTemplate": "moqui://report/{definitionId}{?format,from,thru}", "name": "report",
                     "title": "A report or dashboard", "description": "A Dashboards definition and its panels, \
-                    as Markdown", "mimeType": "text/markdown"}),
+                    as Markdown; with format=csv (or png) its data", "mimeType": "text/markdown"}),
                 json!({"uriTemplate": "moqui://report/{definitionId}/{panelId}{?format,from,thru}",
                     "name": "report-panel", "title": "A panel's data", "description": "A panel's data as CSV, or \
                     format=png its chart; from and thru as the Dashboards app takes them (now-7d)",
@@ -338,9 +338,29 @@ fn as_agent<T>(ctx: &Ctx<'_>, work: impl FnOnce() -> T) -> T {
         before
     })
     .flatten();
-    let done = work();
-    ExecutionContext::with_current(|ec| ec.set_agent_origin(before));
-    done
+    // put back as it was however `work` ends, a panic too
+    struct Restore(Option<Option<AgentOrigin>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(before) = self.0.take() {
+                ExecutionContext::with_current(|ec| ec.set_agent_origin(before));
+            }
+        }
+    }
+    let _restore = Restore(Some(before));
+    work()
+}
+
+/// Whether the caller is a remote chat member's user (an outside agent's, not a person of the organization), who reads
+/// no wiki space but its turns' rooms', no drive and no report; when it cannot be told, it is taken as one.
+pub(super) fn remote_member(ctx: &Ctx<'_>) -> bool {
+    crate::run::quietly(|| crate::remote_member::was_member(&ctx.facade, &ctx.user.user_id)).unwrap_or_else(|error| {
+        tracing::error!(
+            "whether MCP caller {} is a remote chat member could not be read: {error}",
+            ctx.user.user_id
+        );
+        true
+    })
 }
 
 /// Whether `caller` may read wiki space `space` by the agent rule (a room's space, a remote member), for tests.

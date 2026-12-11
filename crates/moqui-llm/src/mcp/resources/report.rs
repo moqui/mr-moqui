@@ -14,9 +14,11 @@
 
 //! Report definitions and panels as resources, read through the Dashboards app's own services as the caller, so only
 //! someone the app lets read reports gets them (`ReportServices` is granted with the app) and only a definition they
-//! may read (`get#Definition`'s rule): `moqui://report/{definitionId}`, the definition and its panels as Markdown;
-//! `moqui://report/{definitionId}/{panelId}{?format,from,thru}`, a panel's data as CSV, or with `format=png` its chart
-//! as a PNG (`preview#Report`). Listed: the definitions the caller may read (`list#Definitions`).
+//! may read (`get#Definition`'s rule): `moqui://report/{definitionId}`, the definition and its panels as Markdown, and
+//! with `format=csv` (or `png`) the whole definition's data; `moqui://report/{definitionId}/{panelId}{?format,from,thru}`,
+//! a dashboard's panel's data as CSV, or with `format=png` its chart as a PNG (`preview#Report`). Listed: the
+//! dashboards, reports and calculation grids the caller may read (`list#Definitions`). A remote chat member's user
+//! reads none ([`super::remote_member`]).
 
 use std::collections::BTreeMap;
 
@@ -31,6 +33,8 @@ use moqui_core::service::call::{sync_checked, CallOptions};
 const LIST: &str = "org.moqui.report.ReportServices.list#Definitions";
 const GET: &str = "org.moqui.report.ReportServices.get#Definition";
 const PREVIEW: &str = "org.moqui.report.ReportServices.preview#Report";
+/// The definition types read as data: the others (datasets, alerts, contact points, ...) are not listed.
+const READ_TYPES: &[&str] = &["dashboard", "report", "calcgrid"];
 
 fn call(name: &str, parameters: &[(&str, Value)]) -> Option<BTreeMap<String, Value>> {
     let parameters: BTreeMap<String, Value> = parameters
@@ -55,7 +59,7 @@ fn str_of(json: &Json, key: &str) -> String {
 }
 
 pub(super) fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
-    if !role_permits(ctx, LIST) {
+    if !role_permits(ctx, LIST) || super::remote_member(ctx) {
         return Vec::new();
     }
     let Some(out) = call(LIST, &[]) else {
@@ -68,16 +72,17 @@ pub(super) fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
         .flatten()
         .filter_map(|definition| {
             let id = str_of(definition, "id");
-            (!id.is_empty()).then(|| Listed {
+            let kind = str_of(definition, "type");
+            (!id.is_empty() && READ_TYPES.contains(&kind.as_str())).then(|| Listed {
                 uri: format!("moqui://report/{}", encode(&id)),
                 name: id.clone(),
                 title: str_of(definition, "title"),
-                description: format!(
-                    "A {} of Dashboards: its panels, each readable as CSV or a PNG chart",
-                    Some(str_of(definition, "type"))
-                        .filter(|kind| !kind.is_empty())
-                        .unwrap_or_else(|| "report".to_string())
-                ),
+                description: match kind.as_str() {
+                    "dashboard" => "A dashboard of Dashboards: its panels, each readable as CSV or a PNG chart",
+                    "report" => "A report of Dashboards: its dashboards, readable as CSV or a PNG",
+                    _ => "A calculation grid of Dashboards, readable as CSV",
+                }
+                .to_string(),
                 mime_type: "text/markdown".to_string(),
                 last_modified: None,
             })
@@ -85,27 +90,74 @@ pub(super) fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
         .collect()
 }
 
-/// A definition's panels: `(id, title)`, from its body's `panels` (a map by id, or a list of panels with `id` or
-/// `panelRef`).
+/// A dashboard's panels: `(id, title)`, from its body's `panels`, a map by id as `preview#Report` selects them.
 fn panels(definition: &Json) -> Vec<(String, String)> {
-    let title = |panel: &Json| str_of(panel, "title");
     match &definition["body"]["panels"] {
-        Json::Object(map) => map.iter().map(|(id, panel)| (id.clone(), title(panel))).collect(),
-        Json::Array(list) => list
+        Json::Object(map) => map
             .iter()
-            .filter_map(|panel| {
-                let id = Some(str_of(panel, "id"))
-                    .filter(|id| !id.is_empty())
-                    .or_else(|| Some(str_of(panel, "panelRef")).filter(|id| !id.is_empty()))?;
-                Some((id, title(panel)))
-            })
+            .map(|(id, panel)| (id.clone(), str_of(panel, "title")))
             .collect(),
         _ => Vec::new(),
     }
 }
 
+/// `preview#Report`'s answer for `parameters` as content: text for a text type, else a blob.
+fn data(parameters: &[(&str, Value)]) -> Option<Read> {
+    let out = call(PREVIEW, parameters)?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(out.get("contentBase64").map(to_plain_string).unwrap_or_default())
+        .ok()?;
+    let content_type = out.get("contentType").map(to_plain_string).unwrap_or_default();
+    let content = if content_type.starts_with("text/") {
+        Content::Text {
+            mime_type: content_type,
+            text: String::from_utf8(bytes).ok()?,
+        }
+    } else {
+        Content::Blob {
+            mime_type: if content_type.is_empty() {
+                "application/octet-stream".to_string()
+            } else {
+                content_type
+            },
+            bytes,
+        }
+    };
+    Some(Read {
+        content,
+        last_modified: None,
+    })
+}
+
+/// The parameters of a data read: the definition, the panel when one, the render mode by `format` and the range.
+fn data_parameters<'a>(uri: &'a MoquiUri, definition_id: &str, panel_id: Option<&str>) -> Vec<(&'a str, Value)> {
+    let png = uri.param("format") == Some("png");
+    let mut parameters = vec![
+        ("definitionId", Value::string(definition_id)),
+        ("renderMode", Value::string(if png { "png" } else { "csv" })),
+    ];
+    if let Some(panel_id) = panel_id {
+        parameters.push(("panelId", Value::string(panel_id)));
+    }
+    for key in ["from", "thru"] {
+        if let Some(value) = uri.param(key) {
+            parameters.push((key, Value::string(value)));
+        }
+    }
+    parameters
+}
+
 pub(super) fn read(ctx: &Ctx<'_>, uri: &MoquiUri) -> Option<Read> {
+    if super::remote_member(ctx) {
+        return None;
+    }
     match uri.segments.as_slice() {
+        [definition_id] if uri.param("format").is_some() => {
+            if !role_permits(ctx, PREVIEW) {
+                return None;
+            }
+            data(&data_parameters(uri, definition_id, None))
+        }
         [definition_id] => {
             if !role_permits(ctx, GET) {
                 return None;
@@ -115,6 +167,7 @@ pub(super) fn read(ctx: &Ctx<'_>, uri: &MoquiUri) -> Option<Read> {
             if definition.is_null() {
                 return None;
             }
+            let kind = str_of(&definition, "type");
             let mut text = format!(
                 "# {}\n\n{}\n",
                 Some(str_of(&definition, "title"))
@@ -122,14 +175,9 @@ pub(super) fn read(ctx: &Ctx<'_>, uri: &MoquiUri) -> Option<Read> {
                     .unwrap_or_else(|| definition_id.clone()),
                 str_of(&definition, "description")
             );
+            let whole = format!("moqui://report/{}?format=csv", encode(definition_id));
             let panels = panels(&definition);
-            if panels.is_empty() {
-                text.push_str(&format!(
-                    "\nRead it as data: moqui://report/{}/{} (CSV, or ?format=png for its chart).\n",
-                    encode(definition_id),
-                    encode(definition_id)
-                ));
-            } else {
+            if kind == "dashboard" && !panels.is_empty() {
                 text.push_str("\n## Panels\n\n");
                 for (id, title) in panels {
                     text.push_str(&format!(
@@ -139,6 +187,11 @@ pub(super) fn read(ctx: &Ctx<'_>, uri: &MoquiUri) -> Option<Read> {
                         encode(&id)
                     ));
                 }
+                text.push_str(&format!("\nAll of it: {whole}\n"));
+            } else if kind == "calcgrid" {
+                text.push_str(&format!("\nRead it as data: {whole}\n"));
+            } else {
+                text.push_str(&format!("\nRead it as data: {whole} (or ?format=png)\n"));
             }
             Some(Read::markdown(text))
         }
@@ -146,41 +199,7 @@ pub(super) fn read(ctx: &Ctx<'_>, uri: &MoquiUri) -> Option<Read> {
             if !role_permits(ctx, PREVIEW) {
                 return None;
             }
-            let png = uri.param("format") == Some("png");
-            let mut parameters = vec![
-                ("definitionId", Value::string(definition_id)),
-                ("panelId", Value::string(panel_id)),
-                ("renderMode", Value::string(if png { "png" } else { "csv" })),
-            ];
-            for (key, name) in [("from", "from"), ("thru", "thru")] {
-                if let Some(value) = uri.param(key) {
-                    parameters.push((name, Value::string(value)));
-                }
-            }
-            let out = call(PREVIEW, &parameters)?;
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(out.get("contentBase64").map(to_plain_string).unwrap_or_default())
-                .ok()?;
-            let content_type = out.get("contentType").map(to_plain_string).unwrap_or_default();
-            let content = if content_type.starts_with("text/") {
-                Content::Text {
-                    mime_type: content_type,
-                    text: String::from_utf8(bytes).ok()?,
-                }
-            } else {
-                Content::Blob {
-                    mime_type: if content_type.is_empty() {
-                        "application/octet-stream".to_string()
-                    } else {
-                        content_type
-                    },
-                    bytes,
-                }
-            };
-            Some(Read {
-                content,
-                last_modified: None,
-            })
+            data(&data_parameters(uri, definition_id, Some(panel_id)))
         }
         _ => None,
     }

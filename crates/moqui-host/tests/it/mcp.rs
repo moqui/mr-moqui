@@ -303,6 +303,49 @@ fn the_mcp_resources_over_http() {
         query["_meta"]["ui"]["resourceUri"], "ui://moqui/report-chart",
         "{query}"
     );
+    // ann made a remote chat member's user: an outside agent's, it reads no drive and no wiki space but its turns' rooms'
+    {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        for (entity, fields) in [
+            (
+                "moqui.agent.AgentRemoteEndpoint",
+                vec![
+                    ("endpointId", "MCP_EP"),
+                    ("kindEnumId", "ArekWebhook"),
+                    ("url", "https://hooks.example.com/x"),
+                ],
+            ),
+            (
+                "moqui.agent.AgentDefinition",
+                vec![
+                    ("agentId", "mcp_remote"),
+                    ("agentName", "Remote"),
+                    ("surfaces", "chat"),
+                    ("chatUserId", "MCP_ANN"),
+                    ("remoteEndpointId", "MCP_EP"),
+                ],
+            ),
+        ] {
+            let mut value = facade.make_value(entity).unwrap();
+            for (name, text) in fields {
+                value.set(name, moqui_lib::object::Value::string(text));
+            }
+            value.create(&facade).unwrap();
+        }
+    }
+    for refused in [
+        format!("moqui://drive/{ann_drive}/notes/Hello.txt"),
+        "moqui://wiki/MCPOPEN/Guide".to_string(),
+    ] {
+        assert_eq!(
+            read(&refused)["error"]["code"].as_i64(),
+            Some(-32602),
+            "a remote member reads no {refused}"
+        );
+    }
 }
 
 /// An open wiki space with a page, and a space whose view is restricted (ann has no WikiSpaceUser row), by bob.

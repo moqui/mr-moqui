@@ -314,7 +314,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactGroupMember artifactGroupId="AgentMcpResourceServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
             artifactName="org\.moqui\.resource\.WikiServices\.render#WikiPage"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AgentMcpResourceServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
-            artifactName="org\.moqui\.resource\.FileServices\.(get#Preview|find#Resources|get#DriveAccess)"/>
+            artifactName="org\.moqui\.resource\.FileServices\.(get#Preview|find#Resources)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="AgentMcpResourceServicesALL" userGroupId="AGENT_MCP_USERS" artifactGroupId="AgentMcpResourceServices"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
     <moqui.agent.AgentToolExposure toolName="chat_find_rooms" serviceName="org.moqui.chat.ChatServices.find#Rooms"

@@ -77,8 +77,7 @@ struct Spaces<'a, 'c> {
 
 impl<'a, 'c> Spaces<'a, 'c> {
     fn new(ctx: &'a Ctx<'c>) -> Self {
-        let remote_member =
-            crate::run::quietly(|| crate::remote_member::was_member(&ctx.facade, &ctx.user.user_id)).unwrap_or(true);
+        let remote_member = super::remote_member(ctx);
         Self {
             ctx,
             remote_member,

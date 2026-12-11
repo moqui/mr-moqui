@@ -323,12 +323,13 @@ the desktop and mobile apps take for deep links, and read as the caller:
 | Skill | `moqui://skill/{name}`, a section `moqui://skill/{name}/{section}` | `text/markdown`; a learned skill wrapped as untrusted, as the `skill` tool gives it | the skills the caller sees with the MCP agent on the `mcp` surface |
 | Constitution | `moqui://constitution`, a rule `moqui://constitution/{ruleId}` | `text/markdown`: the document that applies to the caller (their active organization's, else the global one) with the MCP agent's domain notes, in the caller's locale | every signed-in user |
 | Wiki page | `moqui://wiki/{spaceId}/{+pagePath}{?version}`, a space's root page `moqui://wiki/{spaceId}` | the page's own text, `text/markdown` for an md page (`text/html`, `text/plain` for other types), by `WikiServices.render#WikiPage` with `textOnly` (nothing rendered, no script page run) | the space's and the page's `restrictView` (`get#WikiPageAccess`); a chat room's space (its boards) by the agent rule of chat reads (no encrypted room, no room with outside members, a remote member only its open turns' rooms); a remote member no other space |
-| Drive file | `moqui://drive/{driveId}/{+path}` | the file's preview by `FileServices.get#Preview`: a text file's first 4000 characters, a spreadsheet's first 100 rows as `text/csv`, an image's or a PDF's first page as a PNG blob, a video's poster as a JPEG blob; never the stored bytes | the drive's members and shares (`get#DriveAccess`, `.trash` its owner's), the path held inside the drive |
-| Report | `moqui://report/{definitionId}`, a panel `moqui://report/{definitionId}/{panelId}{?format,from,thru}` | the definition and its panels as Markdown; a panel's data as `text/csv`, or `format=png` its chart as a PNG blob (`preview#Report`) | those the Dashboards app lets read reports (its `ReportServices` grant) and the definition's own read rule |
+| Drive file | `moqui://drive/{driveId}/{+path}` | the file's preview by `FileServices.get#Preview`: a text file's first 4000 characters, a spreadsheet's first 100 rows as `text/csv`, an image's or a PDF's first page as a PNG blob, a video's poster as a JPEG blob (from the thumbnail kept under `media@variant-location`), a file with no preview made described in text; never the stored bytes | the drive's members and shares (`get#Preview` checks `get#DriveAccess`, `.trash` its owner's), the path held inside the drive; a remote member no drive |
+| Report | `moqui://report/{definitionId}{?format,from,thru}`, a dashboard's panel `moqui://report/{definitionId}/{panelId}{?format,from,thru}` | the definition and its panels as Markdown, and with `format=csv` (or `png`) its data; a panel's data as `text/csv`, or `format=png` its chart as a PNG blob (`preview#Report`) | those the Dashboards app lets read reports (its `ReportServices` grant) and the definition's own read rule; a remote member none |
 
 - `resources/list` names the caller's skills (a learned one's title and description marked as not reviewed), the Constitution, the 50 wiki pages last changed
-  (`WikiPageHistory.changeDateTime`) that the caller may view, the 50 files of the caller's drives changed last within
-  the year (`find#Resources`) and the report definitions the caller may read (`list#Definitions`), 100 to a page, with `ttlMs` (`tools-ttl-ms`) and
+  (`WikiPageHistory.changeDateTime`) that the caller may view, the 50 files (not folders) of the caller's drives changed
+  last within the year (`find#Resources`), each with the type a read gives, and the dashboards, reports and
+  calculation grids the caller may read (`list#Definitions`), 100 to a page, with `ttlMs` (`tools-ttl-ms`) and
   `cacheScope: "private"`; `resources/templates/list` gives each kind's URI template (`cacheScope: "public"`).
 - `resources/read {uri}` answers `{contents: [{uri, mimeType, text | blob, annotations}]}`, cut to
   `max-result-bytes` (a blob by its base64 size), `ttlMs: 0`. A URI is taken apart strictly (percent-decoded segments; no empty, `.` or `..`
@@ -386,7 +387,8 @@ A caller that is the chat user of an agent with a remote endpoint is a remote ch
 members](Assist.md#remote-members)): its wake names a turn and its token, and two things change for it.
 
 - **Its chat reads** (`chat_get_timeline`, `chat_search`) answer only for the rooms of its open turns, and
-  `chat_find_rooms` shows no message text of its other rooms; its other reads follow its own grants.
+  `chat_find_rooms` shows no message text of its other rooms. Its resources keep to the same rule: a wiki space only
+  of a room of its open turns, no drive and no report; its other reads follow its own grants.
 - **`chat_reply`** is listed for it, and for no one else: `{turn, text, threadRootEventSeq?}` posts `text` as the
   caller in the turn's room, in the turn's thread unless `threadRootEventSeq` names another message of the room, plain
   text escaped as `chat_post` is (`send#TextMessage`, which refuses an encrypted room and a room with an outside member).
