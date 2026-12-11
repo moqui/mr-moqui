@@ -259,6 +259,32 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        - it read its input from the storage's start, so a view at an offset gave another token's results (fixed in
          the fork);
        - it is wrong for Q8_0 experts (against the CPU). Left as it is: this model's experts are K-quants.
+   - *CUDA graphs, checked again 2026-12-11.* Decode with 19 CPU layers, from an nsys timeline:
+     - A token is about 1,750 kernels, 6.9 ms of kernel time. The Q8_0 matvecs are 3.1 ms of it (408 calls, about two
+       thirds of the card's bandwidth). Top-k routing takes 11 us a call, and the quantizing of each matvec's input
+       0.37 ms.
+     - The host spends about 2.1 us a launch and about 1.1 us an allocation and free: some 5 ms a token, mostly
+       hidden behind the GPU.
+     - On the GPU's timeline, as a share of the token:
+       - busy 43%;
+       - gaps under 50 us 19% (2.5 ms under the profiler, about 1.5-2.5 ms without), which is the most graphs could
+         recover;
+       - longer gaps 39%, the waits on the CPU experts.
+     - What candle has: a cache for the small host uploads its ops make (shapes, strides), so they can be replayed,
+       and a refusal of host copies during a capture. The capture itself would be cudarc's stream capture.
+     - What graphs would need from the model:
+       - segments between the CPU experts' round trips, about 21 a token;
+       - the engram's rows and the token uploaded before a segment;
+       - the attention's length, the rotary positions and kv_write's position read from the device instead of
+         being kernel arguments;
+       - the delta rule's and the convolution's states updated in place on the GPU;
+       - each segment's inputs copied into the buffers it was captured with, and its outputs read from the tensors
+         kept alive from the capture.
+     - In effect, a second decode path with persistent buffers. Deferred again behind the kernel work, which shrinks
+       the same gaps (fewer kernels) without it:
+       - the Q8_0 matvec's efficiency, and its input's quantizing fused into it;
+       - top-k routing;
+       - folding the small ops.
 5. **Then the engine (§5).**
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
