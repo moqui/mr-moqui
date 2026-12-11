@@ -1666,8 +1666,10 @@ fn store_root(
             row.set(field, Value::string(text(parameters, field).trim()));
         }
     }
+    // a form showing the boxes sends none for one left unticked (flagsShown): off; another caller's flag not sent is kept
+    let shown = flag(parameters, "flagsShown");
     for field in ["readOnly", "developed", "publishBranchRequired"] {
-        if parameters.contains_key(field) {
+        if shown || parameters.contains_key(field) {
             row.set(field, Value::string(if flag(parameters, field) { "Y" } else { "N" }));
         }
     }

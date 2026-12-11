@@ -367,6 +367,8 @@ along with this software (see the LICENSE.md file). If not, see
                 the framework): its components are changed in place, as a site component's, and are not upstream</description></parameter>
             <parameter name="publishBranch"/>
             <parameter name="publishBranchRequired" type="Boolean"/>
+            <parameter name="flagsShown" type="Boolean"><description>The form shows every flag (readOnly, developed,
+                publishBranchRequired): one not sent was left unticked, and is off. Without it, a flag not sent is kept.</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="rootId"/></out-parameters>
     </service>

@@ -266,6 +266,8 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box id="DevAideRootsBox"><box-header title="Roots"/><box-body-nopad>
             <form-list name="RootSettings" list="roots" transition="storeRoot">
                 <field name="location"><default-field><hidden default-value="${path}"/></default-field></field>
+                <!-- the row's boxes are all here: a box left unticked is not sent, and is off -->
+                <field name="flagsShown"><default-field><hidden default-value="Y"/></default-field></field>
                 <field name="id"><default-field title="Root"><display text="${label} (${kind == 'git' ? 'git' : 'Not a git repository'}${developed ? ', developed here' : upstream ? ', upstream' : ''})"/></default-field></field>
                 <field name="label"><default-field title="Label"><text-line size="16"/></default-field></field>
                 <field name="readOnly"><default-field title="Read only"><check><option key="true" text=" "/></check></default-field></field>
