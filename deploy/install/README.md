@@ -1,31 +1,42 @@
-# Homelab 3-Command Installer (`control-plane`, `gpu-worker`, `edge`, `workstation`)
+# Talos Linux Homelab Installer (`control-plane`, `gpu-worker`, `workstation`, optional `edge`)
 
-Idempotent, per-host chunked installer for MR Moqui + `moqui/mr-code` (plan 17 §SC-2b / M3).
+Declarative, per-node installer for MR Moqui on **Talos Linux (`1.14.7`)** + `moqui/mr-code` (plan 17 §SC-2b / M3).
+
+## Prerequisites (Talos Boot Media)
+
+1. **Control-plane node:** Standard Talos `v1.14.7` ISO/USB.
+2. **Pascal (`sm_61`) GPU worker node:** Generate the proprietary 580-LTS Image Factory schematic from [nvidia-pascal-lts.yaml](../tofu/modules/talos-cell/schematics/nvidia-pascal-lts.yaml):
+
+```bash
+curl -sS -X POST \
+  --data-binary @deploy/tofu/modules/talos-cell/schematics/nvidia-pascal-lts.yaml \
+  https://factory.talos.dev/schematics
+```
 
 ## Three Commands
 
 ```bash
-# 1. Copy inventory and fill in your SSH aliases, LAN/Tailscale IP, S3 bucket, and initial GitHub repo list
+# 1. Copy inventory and set Talos node IPs, S3 bucket, and initial GitHub repo list
 cp deploy/install/homelab.env.example deploy/install/homelab.env
 
-# 2. Read-only preflight audit (changes nothing on any host)
+# 2. Read-only preflight audit (changes nothing)
 deploy/install/homelab-install.sh preflight
 
-# 3. Install one role/host at a time (or preview any step first with --dry-run)
+# 3. Provision one node at a time (preview with --dry-run first)
 deploy/install/homelab-install.sh install --host control-plane
-deploy/install/homelab-install.sh install --host gpu-worker    # configures CDI + runs real CUDA GPU proof
-deploy/install/homelab-install.sh install --host workstation   # side-by-side with stock T3 Code
+deploy/install/homelab-install.sh install --host gpu-worker
+deploy/install/homelab-install.sh install --host workstation
 # Optional, only when ready (checks port conflicts so existing edge services stay untouched):
 deploy/install/homelab-install.sh install --host edge
 ```
 
-## Rollback Any Single Host
+## Reset / Rollback Any Single Node
 
 ```bash
-deploy/install/homelab-install.sh uninstall --host <control-plane|gpu-worker|edge|workstation>
+deploy/install/homelab-install.sh uninstall --host <control-plane|gpu-worker|workstation|edge>
 ```
 
-## Chunked GitHub ↔ Smithy Repo Migration
+## Chunked GitHub <-> Smithy Repo Migration
 
 All repos start in `github` stage (`INITIAL_REPO_FORGES`). Promote or roll back one repo at a time:
 

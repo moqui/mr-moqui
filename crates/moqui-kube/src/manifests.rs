@@ -215,12 +215,19 @@ pub struct RunnerJobSpec {
     pub heavy_slots: u32,
     /// Optional general-purpose GPU attached to `workload` (D100).
     pub gpu: Option<GpuRequest>,
+    /// Hard wall-clock deadline enforced by Kubernetes (`activeDeadlineSeconds`, default 3600s, max 14400s).
+    /// Prevents hung processes (for example a JVM stuck on a non-daemon thread) from holding heavy/GPU slots forever.
+    pub active_deadline_seconds: u64,
 }
 
 /// Build a `batch/v1` Job manifest that satisfies `moqui-runner-jobs` (M21: `backoffLimit: 0`,
-/// `podReplacementPolicy: Failed`) and `moqui-runner-pods`.
+/// `podReplacementPolicy: Failed`, `1 <= activeDeadlineSeconds <= 14400`) and `moqui-runner-pods`.
 #[must_use]
 pub fn build_runner_job(spec: &RunnerJobSpec) -> Value {
+    let active_deadline = match spec.active_deadline_seconds {
+        0 => 3600,
+        secs => secs.min(14400),
+    };
     let mut wl_limits = serde_json::Map::new();
     wl_limits.insert("cpu".into(), Value::from(spec.workload_cpu.as_str()));
     wl_limits.insert("memory".into(), Value::from(spec.workload_memory.as_str()));
@@ -259,6 +266,7 @@ pub fn build_runner_job(spec: &RunnerJobSpec) -> Value {
         },
         "spec": {
             "backoffLimit": 0,
+            "activeDeadlineSeconds": active_deadline,
             "podReplacementPolicy": "Failed",
             "ttlSecondsAfterFinished": 300,
             "template": {
@@ -276,6 +284,7 @@ pub fn build_runner_job(spec: &RunnerJobSpec) -> Value {
                     "runtimeClassName": spec.runtime_class,
                     "hostUsers": false,
                     "restartPolicy": "Never",
+                    "terminationGracePeriodSeconds": 15,
                     "nodeSelector": {
                         ready_label: "true"
                     },

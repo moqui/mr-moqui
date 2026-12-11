@@ -303,8 +303,11 @@ fn manifests_satisfy_admission_structure_and_d100_gpu() {
             resource_name: "nvidia.com/gpu".into(),
             count: 1,
         }),
+        active_deadline_seconds: 3600,
     });
     assert_eq!(job["spec"]["backoffLimit"], json!(0));
+    assert_eq!(job["spec"]["activeDeadlineSeconds"], json!(3600));
+    assert_eq!(job["spec"]["ttlSecondsAfterFinished"], json!(300));
     assert_eq!(job["spec"]["podReplacementPolicy"], json!("Failed"));
     assert_eq!(
         job["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["moqui.org/heavy"],
@@ -453,6 +456,7 @@ fn live_kind_moqui_kube_and_capacity() {
             resource_name: "nvidia.com/gpu".into(),
             count: 1,
         }),
+        active_deadline_seconds: 3600,
     });
     api.create_job("moqui-verify", &job, true, creator)
         .expect("runner Job with moqui.org/heavy + D100 GPU must pass live moqui-runner-jobs admission");

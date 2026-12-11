@@ -1,0 +1,9 @@
+# Talos Image Factory schematic for Pascal (sm_61: GTX 1080 / GTX 1060) GPU worker nodes.
+# Uses proprietary 580-LTS modules; nvidia-open drops Pascal support.
+# Generate schematic ID:
+#   curl -X POST --data-binary @deploy/tofu/modules/talos-cell/schematics/nvidia-pascal-lts.yaml https://factory.talos.dev/schematics
+customization:
+  systemExtensions:
+    officialExtensions:
+      - siderolabs/nonfree-kmod-nvidia-lts
+      - siderolabs/nvidia-container-toolkit-lts

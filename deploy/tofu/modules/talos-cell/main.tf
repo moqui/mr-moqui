@@ -10,30 +10,55 @@ locals {
     : ["siderolabs/nonfree-kmod-nvidia-lts", "siderolabs/nvidia-container-toolkit-lts"]
   ) : []
 
-  kubelet_patch = yamlencode({
+  common_kubelet_extra = {
+    podPidsLimit         = 4096
+    singleProcessOOMKill = true
+    memorySwap           = { swapBehavior = "NoSwap" }
+    systemReserved       = { memory = "2Gi" }
+    kubeReserved         = { memory = "1Gi" }
+    evictionHard = {
+      "memory.available"  = "1Gi"
+      "nodefs.available"  = "10%"
+      "imagefs.available" = "15%"
+    }
+    evictionSoft = {
+      "memory.available" = "2Gi"
+    }
+    evictionSoftGracePeriod = {
+      "memory.available" = "30s"
+    }
+  }
+
+  controlplane_patch = yamlencode({
     machine = {
       nodeLabels = {
-        "moqui.org/pool" = var.pool
+        "moqui.org/pool" = "system"
       }
       kubelet = {
-        extraConfig = {
-          podPidsLimit         = 4096
-          singleProcessOOMKill = true
-          memorySwap           = { swapBehavior = "NoSwap" }
-          systemReserved       = { memory = "2Gi" }
-          kubeReserved         = { memory = "1Gi" }
-          evictionHard = {
-            "memory.available"  = "1Gi"
-            "nodefs.available"  = "10%"
-            "imagefs.available" = "15%"
-          }
-          evictionSoft = {
-            "memory.available" = "2Gi"
-          }
-          evictionSoftGracePeriod = {
-            "memory.available" = "30s"
-          }
-        }
+        extraConfig = local.common_kubelet_extra
+      }
+    }
+    cluster = {
+      network = {
+        cni = { name = "none" }
+      }
+      proxy = {
+        disabled = true
+      }
+    }
+  })
+
+  worker_patch = yamlencode({
+    machine = {
+      nodeLabels = merge(
+        {
+          "moqui.org/pool"  = var.pool
+          "moqui.org/heavy" = "true"
+        },
+        var.enable_gpu_cdi ? { "nvidia.com/gpu.present" = "true" } : {}
+      )
+      kubelet = {
+        extraConfig = local.common_kubelet_extra
       }
       files = var.enable_gpu_cdi ? [
         {
@@ -62,7 +87,7 @@ data "talos_machine_configuration" "controlplane" {
   machine_secrets    = talos_machine_secrets.cell.machine_secrets
   kubernetes_version = var.kubernetes_version
   talos_version      = var.talos_version
-  config_patches     = [local.kubelet_patch]
+  config_patches     = [local.controlplane_patch]
 }
 
 data "talos_machine_configuration" "worker" {
@@ -72,7 +97,7 @@ data "talos_machine_configuration" "worker" {
   machine_secrets    = talos_machine_secrets.cell.machine_secrets
   kubernetes_version = var.kubernetes_version
   talos_version      = var.talos_version
-  config_patches     = [local.kubelet_patch]
+  config_patches     = [local.worker_patch]
 }
 
 data "talos_client_configuration" "cell" {

@@ -53,27 +53,25 @@ Every repo has its own stage (`AgentCodeRepoForge`), movable in **either directi
 
 ---
 
-### SC-2 — Real GPU Proof on `gpu-worker` + Minimal-Steps Installer (`control-plane`, `gpu-worker`, `edge`)
+### SC-2 — Talos Linux Cluster (`control-plane` + `gpu-worker`) + Real GPU Proof
 
-#### Reference Pascal GPU Worker Hardware Profile
-- **OS/CPU/RAM:** Linux (Fedora 44), 16 CPUs, 31 GiB RAM, proprietary NVIDIA driver **`580-LTS`**.
-- **Pascal (`sm_61`) constraint:** Pascal GPUs (for example GTX 1080 / GTX 1060) are **`sm_61`**, which **`nvidia-open` does NOT support**. The GPU worker must use the **proprietary 580-LTS driver** (on Linux, or `nonfree-kmod-nvidia-lts` if Talos is used later).
-- **Host role split:** `workstation` runs the Desktop app; `gpu-worker` runs headless GPU/heavy compute; `control-plane` runs k3s server + Smithy + PostgreSQL 18; `edge` runs optional side-by-side ingress (never touched unless explicitly opted in).
+#### Target OS: Talos Linux (`1.14.7`)
+- **All Kubernetes cluster nodes run immutable Talos Linux** via `deploy/tofu/modules/talos-cell/` + `deploy/tofu/environments/homelab/`. There is no bare-host SSH, no bare-host `cargo`/`gradle`, and no host-side OOM scripts.
+- **Pascal (`sm_61`) GPU worker image:** Built via Talos Image Factory schematic `deploy/tofu/modules/talos-cell/schematics/nvidia-pascal-lts.yaml` (`siderolabs/nonfree-kmod-nvidia-lts` + `siderolabs/nvidia-container-toolkit-lts`, proprietary 580-LTS driver; `nvidia-open` drops Pascal).
+- **Host role split:** `control-plane` runs Talos (`moqui.org/pool=system`); `gpu-worker` runs Talos (`moqui.org/pool=homelab`, `moqui.org/heavy=true`, `nvidia.com/gpu.present=true`, CDI); `workstation` runs `MR Code` Desktop side-by-side with stock T3 Code; `edge` is optional and untouched unless explicitly opted in.
 
 **Steps:**
-1. **Verify GPUs (`nvidia-smi -L`):** Confirm healthy NVIDIA devices and proprietary driver on `gpu-worker`.
-2. **Enable CDI on `gpu-worker`:** Install `nvidia-container-toolkit`, generate `/etc/cdi/nvidia.yaml` via `nvidia-ctk cdi generate`, and prove real CUDA compute inside `podman run --rm --device nvidia.com/gpu=all`.
-3. **Prove Kubernetes `D100` GPU scheduling (`deploy/lab/gpu-proof.sh`):** Schedule a real non-privileged, no-`hostPath` Pod requesting `nvidia.com/gpu: 1` (passing all 70 `ValidatingAdmissionPolicy` rules), execute a real CUDA kernel inside the Pod, confirm `/v1/cluster/status` reports live GPUs, and confirm a bad `hostPath`/`privileged` GPU Pod is still denied.
-4. **Update optional Talos modules:** Pin Pascal-compatible `nonfree-kmod-nvidia-lts` + `nvidia-container-toolkit-lts` in `deploy/tofu/modules/talos-cell/main.tf`.
-5. **Build the 3-command chunked installer (`deploy/install/homelab-install.sh` + `homelab.env.example`):**
-   - **Step 1:** `cp deploy/install/homelab.env.example deploy/install/homelab.env` (set SSH aliases for `HOST_CONTROL_PLANE`, `HOST_GPU_WORKER`, `HOST_EDGE`, `HOST_WORKSTATION`, LAN/Tailscale IPs, S3 bucket, initial `github` repo list).
-   - **Step 2:** `./deploy/install/homelab-install.sh preflight` (100% read-only audit of OS, RAM, swap, `tmpfs`, `systemd-oomd`, disk, GPUs, and ports).
-   - **Step 3:** Per-host idempotent install (each host independent, each has `--uninstall --host <role>`):
-     - `--host control-plane`: host memory hardening + k3s server (with kubelet reservations) + Helm `deploy/helm/moqui` (PostgreSQL 18, `mr-moqui`, `moqui-egress`, `moqui-capacity`, Smithy, ValidatingAdmissionPolicies, ResourceQuotas) + `mr-code` server.
-     - `--host gpu-worker`: host memory hardening + k3s agent (with kubelet reservations) + `nvidia-container-toolkit` CDI + NVIDIA device plugin + `moqui.org/heavy=true` + runs `gpu-proof.sh`.
-     - `--host edge`: side-by-side edge ingress/relay on non-conflicting ports (skipped unless `--host edge` is explicitly passed).
-     - `--host workstation`: configures the built `mr-code` desktop app beside stock T3 Code.
-6. **Done Proof:** `gpu-proof.sh` executes real CUDA compute inside a `D100`-admitted K8s Pod on `gpu-worker`; `homelab-install.sh preflight` + dry-run + `kind` tests pass; existing edge services untouched.
+1. **Generate Talos Image Factory GPU image:** Post `deploy/tofu/modules/talos-cell/schematics/nvidia-pascal-lts.yaml` to `factory.talos.dev` and boot `gpu-worker` with the resulting ISO/USB; boot `control-plane` with standard Talos `v1.14.7`.
+2. **Prove Kubernetes `D100` GPU scheduling (`deploy/lab/gpu-proof.sh`):** Schedule a real non-privileged, no-`hostPath` Pod requesting `nvidia.com/gpu: 1` (passing all `ValidatingAdmissionPolicy` rules), execute a real CUDA kernel inside the Pod, confirm `/v1/cluster/status` reports live GPUs, and confirm a bad `hostPath`/`privileged` GPU Pod is denied.
+3. **Provision with the 3-command Talos installer (`deploy/install/homelab-install.sh` + `deploy/tofu/environments/homelab/`):**
+   - **Step 1:** `cp deploy/install/homelab.env.example deploy/install/homelab.env` (set `CONTROL_PLANE_IP`, `GPU_WORKER_IP`, `MOQUI_S3_BUCKET`, initial `github` repo list).
+   - **Step 2:** `./deploy/install/homelab-install.sh preflight` (100% read-only audit of `tofu`, `talosctl`, `kubectl`, `helm`, and targets).
+   - **Step 3:** Per-node apply via OpenTofu + `talosctl`:
+     - `--host control-plane`: renders `controlplane.yaml` (`moqui.org/pool=system`, `NoSwap`, kubelet reservations), runs `talosctl apply-config` + `bootstrap` + `kubeconfig`, installs Cilium, CloudNativePG, Helm `deploy/helm/moqui`, `deploy/admission/{base,nodes,runner-pods}.yaml`, and `deploy/quota/agent-code-quotas.yaml`.
+     - `--host gpu-worker`: renders `worker.yaml` (`moqui.org/pool=homelab`, `moqui.org/heavy=true`, `nvidia.com/gpu.present=true`, CDI enabled), runs `talosctl apply-config`, installs NVIDIA device plugin DaemonSet.
+     - `--host workstation`: configures `MR Code` Desktop beside stock T3 Code.
+     - `--host edge`: optional side-by-side edge config (skipped unless `--host edge` is explicitly passed).
+4. **Done Proof:** `gpu-proof.sh` executes real CUDA compute inside a `D100`-admitted K8s Pod; `tofu validate` + `homelab-install.sh preflight` + dry-run + live `kind` admission suite pass.
 
 ---
 
@@ -132,19 +130,26 @@ Every repo has its own stage (`AgentCodeRepoForge`), movable in **either directi
 
 ---
 
-## 4. Kubernetes-Native Memory, Build Concurrency, and Eviction Protection
+## 4. Existing K8s / Talos / CNCF Primitives vs Custom MR Moqui Code (OOM & Hung-Process Analysis)
 
-### Why a Host OOM Wedge Cannot Happen Once Workloads Run in Kubernetes
-A bare-host build stampede (for example concurrent Android Gradle/NDK + `cargo` builds plus multi-GiB `/tmp` `tmpfs` files filling RAM and zram) only occurs when builds bypass Kubernetes. Under this plan, **all agent workspaces, heavy builds, and verifier runs execute inside Kubernetes Pods** governed by six Kubernetes-native controls:
+### Principle: Use Built-In Kubernetes, Talos, and CNCF Primitives First
+Do not rebuild cluster infrastructure in MR Moqui when Talos, kube-apiserver, kubelet, or a CNCF operator already solves it natively:
 
-| Control | Kubernetes Mechanism | File | What It Guarantees |
-|---|---|---|---|
-| **1. Serialize heavy builds per node** | `moqui.org/heavy: "1"` extended resource advertised by `moqui-capacity` + required by `ValidatingAdmissionPolicy` on `role=heavy` Pods | `crates/moqui-kube/src/capacity.rs`, `crates/moqui-kube/src/manifests.rs`, `deploy/admission/runner-pods.yaml` | Kubernetes scheduler never places two heavy builds (Gradle/NDK + Cargo) on the same node at once. |
-| **2. Zero memory overcommit (Guaranteed QoS)** | `ResourceQuota` + `LimitRange` (`maxLimitRequestRatio: 1`) + `ValidatingAdmissionPolicy` memory limit check | `deploy/quota/agent-code-quotas.yaml`, `deploy/admission/runner-pods.yaml`, `crates/moqui-kube/src/manifests.rs` | Every container has `requests == limits` for CPU, memory, and `ephemeral-storage`; a runaway build is OOM-killed inside its own Pod cgroup. |
-| **3. Forbid RAM-backed `tmpfs` (`emptyDir: Memory`) on build/scratch volumes** | `ValidatingAdmissionPolicy` denies `medium: Memory` on every `emptyDir` except the 3 tiny launcher volumes (`launcher-bin`, `launch-secret`, `launch-socket`) | `deploy/admission/runner-pods.yaml`, `deploy/admission/check.sh` | Build `/tmp` uses disk-backed `ephemeral` PVCs or disk `emptyDir` (counted against `ephemeral-storage`, never RAM `tmpfs`), and Kubernetes deletes Pod volumes automatically on Pod completion. |
-| **4. Eviction priority ordering** | `PriorityClass` hierarchy: `moqui-system-critical` (`1000000`) > `moqui-session` (`10000`) > `moqui-build-batch` (`1000`, `preemptionPolicy: Never`) | `deploy/helm/moqui/templates/priorityclasses.yaml`, `crates/moqui-kube/src/manifests.rs` | Under memory pressure, kubelet always evicts heavy batch builds first — never `mr-moqui`, `moqui-egress`, `moqui-capacity`, Postgres, or storage providers. |
-| **5. Kubelet node reservations, `NoSwap`, and early eviction** | `systemReserved` (`4Gi`), `kubeReserved` (`1Gi`), `evictionSoft` (`4Gi` / 30s), `evictionHard` (`2Gi` / `nodefs<10%`), `podPidsLimit=4096`, `NoSwap` | `deploy/install/homelab-install.sh`, `deploy/tofu/modules/talos-cell/main.tf` | Kubelet reserves RAM/CPU for the host OS (SSH, Tailscale) and evicts Pods while 2–4 GiB of RAM is still free, with zero Pod swap thrashing. |
-| **6. Node pressure taint + inner OOM targeting** | `moqui-capacity` applies `moqui.org/agent-unavailable:NoSchedule` on `MemoryPressure`/`DiskPressure`/`PIDPressure`; `code-exec` sets `oom_score_adj=1000` on every tool spawn | `crates/moqui-kube/src/capacity.rs`, `crates/moqui-code/src/exec/mod.rs` | Pressured nodes stop receiving new Pods immediately, and tool spawns inside `work` die before anything else. |
+| Requirement | Solved by Existing K8s / Talos / CNCF Primitive | Minimal Custom Code in MR Moqui |
+|---|---|---|
+| **Immutable OS, zero host builds, zero host `/tmp` leak, Pascal 580-LTS GPU + CDI** | **Talos Linux + Image Factory** (`siderolabs/nonfree-kmod-nvidia-lts`, `siderolabs/nvidia-container-toolkit-lts`, `siderolabs/talos` OpenTofu) + **NVIDIA k8s-device-plugin** | None (declarative OpenTofu in `deploy/tofu/`). |
+| **Node RAM reserve, `NoSwap`, PID limit, early eviction** | **Talos `kubelet.extraConfig`** (`NoSwap`, `systemReserved`, `kubeReserved`, `evictionHard`, `evictionSoft`, `podPidsLimit=4096`, `singleProcessOOMKill`) + **K8s `PriorityClass`** (`moqui-system-critical > moqui-session > moqui-build-batch`) + **`ResourceQuota`/`LimitRange`** | None (declarative YAML/Tofu). |
+| **Ban RAM-backed `tmpfs` on build scratch volumes** | **K8s `ValidatingAdmissionPolicy` (CEL)** in `deploy/admission/runner-pods.yaml` | None (5 lines of K8s CEL). |
+| **Hard wall-clock deadline + auto-cleanup for hung Jobs** | **K8s `batch/v1` `Job.spec.activeDeadlineSeconds` + `terminationGracePeriodSeconds: 15` + `ttlSecondsAfterFinished: 300`** enforced by `moqui-runner-jobs` CEL (`1 <= activeDeadlineSeconds <= 14400`) | Set `activeDeadlineSeconds` in `crates/moqui-kube/src/manifests.rs`. |
+| **Fast silent-hang kill (e.g. `GroovyMain` JVM stuck on a non-daemon thread after printing `MOQUI_CLEAN_SHUTDOWN_OK`)** | K8s `activeDeadlineSeconds` only caps total runtime (e.g. 1h), not 5–10m of stdout/stderr silence while PID 1 stays alive | **`code-exec` idle watchdog** (`crates/moqui-code/src/exec/mod.rs`: `default_idle = 10m`, overridable per spawn via `idle_seconds`) kills the entire process group (`kill_process_group(pgid)` — killing both the hung JVM and its waiting shell) and emits `EndReason::Idle`. |
+| **Heavy build serialization & node pressure** | **K8s `node-lifecycle-controller`** (automatic `memory-pressure`/`disk-pressure`/`not-ready` taints) + **Kueue** (CNCF job queueing) or `moqui.org/heavy: 1` extended resource enforced by `moqui-runner-pods` CEL | Keep `moqui-capacity` minimal (advertise `moqui.org/heavy: 1` + GPU/UID reporting); adopt **Kueue** rather than building a custom Rust queue scheduler if multi-node queueing grows. |
+| **PostgreSQL 18 HA & continuous S3 WAL backups** | **CloudNativePG (`CNPG`)** + **Talos automated `etcd` snapshots** + **Amazon S3** | Declarative `cnpg-postgres.yaml` + domain-specific **`AgentRestoreGate`** (`crates/moqui-code/src/backup.rs`: verify signed deletion ledger & hold spend/effects closed after restore). |
+| **Per-repo `GitHub <-> Smithy` brokering & Vault leases** | No generic K8s controller knows MR Moqui's 4-stage forge policy | **`moqui-egress`**, **`moqui-git` (Smithy)**, and **`moqui/mr-code` `@moqui/bridge`**. |
+
+### How Hung Processes (Like `GroovyMain` Stuck Without `System.exit(0)`) Are Prevented
+1. **Inside session Pods (`moqui-runners`):** Every tool command runs through `code-exec` in its own process group (`process_group(0)`). When stdout and stderr go silent for `idle_seconds` (default **10 minutes**; shorter per command when set), `code-exec` kills the entire process group (`pgid` — both the hung JVM and its parent shell) and returns `EndReason::Idle` immediately.
+2. **Inside verifier / heavy Jobs (`moqui-verify`):** Kubernetes `ValidatingAdmissionPolicy` (`moqui-runner-jobs`) rejects any Job without `activeDeadlineSeconds` (`1..=14400`). When the deadline hits, kubelet sends `SIGTERM` (clean JVM exit), waits `terminationGracePeriodSeconds: 15`, then sends `SIGKILL`, releasing `moqui.org/heavy: 1` and GPU slots automatically.
+3. **Node memory & eviction safety:** Because nodes run immutable Talos (`NoSwap`, `systemReserved: 2Gi`, `kubeReserved: 1Gi`, `evictionSoft: 2Gi / 30s`, `evictionHard: 1Gi`) and builds run inside Guaranteed-QoS Pods with `moqui-build-batch` priority and disk-backed scratch volumes only, a runaway build can never wedge a node or OOM-kill system services.
 
 ---
 

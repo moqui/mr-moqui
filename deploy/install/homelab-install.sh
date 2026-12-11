@@ -1,19 +1,16 @@
 #!/usr/bin/env bash
-# Minimal-steps, idempotent, per-host homelab installer (plan 17 SC-2b / M3).
+# Talos Linux homelab cluster installer (plan 17 SC-2b / M3).
+#
+# Cluster nodes (control-plane + gpu-worker) run immutable Talos Linux (deploy/tofu/environments/homelab/).
+# Workstation runs MR Code Desktop side-by-side with stock T3 Code; edge host is skipped unless explicitly requested.
 #
 # 3-command workflow:
 #   1. cp deploy/install/homelab.env.example deploy/install/homelab.env && $EDITOR deploy/install/homelab.env
 #   2. deploy/install/homelab-install.sh preflight
-#   3. deploy/install/homelab-install.sh install --host control-plane|gpu-worker|edge|workstation [--dry-run]
+#   3. deploy/install/homelab-install.sh install --host control-plane|gpu-worker|workstation|edge [--dry-run]
 #
-# Rollback any single host:
-#   deploy/install/homelab-install.sh uninstall --host control-plane|gpu-worker|edge|workstation [--dry-run]
-#
-# Safety rules:
-#   - `preflight` is 100% read-only.
-#   - `edge` is NEVER touched unless `--host edge` (or `$HOST_EDGE`) is explicitly requested, and checks for
-#     port conflicts before installing a side-by-side edge proxy.
-#   - `gpu-worker` preserves its existing Linux OS and proprietary 580-LTS Pascal GPU driver.
+# Rollback / reset any single node:
+#   deploy/install/homelab-install.sh uninstall --host control-plane|gpu-worker|workstation|edge [--dry-run]
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -26,229 +23,144 @@ source "$env_file"
 
 DRY_RUN=false
 TARGET_HOST=""
-LOCAL_HOST="$(hostname -s 2>/dev/null || hostname)"
+TOFU_DIR="$root/deploy/tofu/environments/homelab"
+GEN_DIR="${MOQUI_TALOS_OUT_DIR:-$root/deploy/install/.generated-talos}"
+TALOSCONFIG_PATH="$GEN_DIR/talosconfig"
 
 log() { printf 'homelab-install: %s\n' "$*"; }
-warn() { printf 'homelab-install: WARN: %s\n' "$*" >&2; }
 die() { printf 'homelab-install: ERROR: %s\n' "$*" >&2; exit 1; }
 
-is_local() {
-    local h="$1"
-    [[ "$h" == "$LOCAL_HOST" || "$h" == "localhost" || "$h" == "127.0.0.1" ]]
-}
-
-run_on() {
-    local host="$1"
-    shift
-    local script="$*"
+run_cmd() {
     if $DRY_RUN; then
-        printf '[dry-run %s] %s\n' "$host" "$script"
-        return 0
-    fi
-    if is_local "$host"; then
-        bash -euo pipefail -c "$script"
+        printf '[dry-run] %s\n' "$*"
     else
-        ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" "bash -euo pipefail -s" <<<"$script"
-    fi
-}
-
-probe_host() {
-    local role="$1" host="$2"
-    printf '\n=== Preflight: %s (%s) ===\n' "$role" "$host"
-    local probe='
-set -u
-echo "hostname: $(hostname)"
-echo "os: $(. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-unknown}" || uname -srm)"
-echo "cpu/ram: $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo ?) CPUs, $(free -h 2>/dev/null | awk "/^Mem:/{print \$2 \" total, \" \$7 \" avail\"}" || echo n/a)"
-echo "swap: $(free -h 2>/dev/null | awk "/^Swap:/{print \$3 \" used / \" \$2 \" total\"}" || echo n/a)"
-echo "tmpfs: $(df -h /tmp /dev/shm 2>/dev/null | awk "NR>1{printf \"%s=%s/%s \", \$6, \$3, \$2}" || echo n/a)"
-echo "oomd: $(systemctl is-active systemd-oomd 2>/dev/null || echo inactive)"
-echo "disk(/): $(df -h / 2>/dev/null | awk "NR==2{print \$4 \" free / \" \$2 \" (\" \$5 \" used)\"}")"
-if command -v nvidia-smi >/dev/null 2>&1; then
-    echo "gpus: $(nvidia-smi -L 2>&1 | tr "\n" ";" )"
-else
-    echo "gpus: none detected"
-fi
-echo "k3s: $(command -v k3s >/dev/null 2>&1 && k3s --version | head -n1 || echo not-installed)"
-echo "edge-port(${EDGE_HTTPS_PORT}): $(ss -tln 2>/dev/null | grep -q \":${EDGE_HTTPS_PORT} \" && echo in-use || echo free)"
-'
-    if is_local "$host"; then
-        bash -c "$probe"
-    else
-        if ssh -o BatchMode=yes -o ConnectTimeout=5 "$host" "bash -s" <<<"$probe" 2>/dev/null; then
-            true
-        else
-            echo "status: UNREACHABLE via non-interactive SSH (check ~/.ssh/config or Tailscale)"
-        fi
+        eval "$@"
     fi
 }
 
 cmd_preflight() {
-    log "Read-only preflight using config: $env_file"
-    probe_host "control-plane" "$HOST_CONTROL_PLANE"
-    probe_host "gpu-worker" "$HOST_GPU_WORKER"
-    probe_host "edge" "$HOST_EDGE"
-    probe_host "workstation" "$HOST_WORKSTATION"
+    log "Read-only Talos preflight using config: $env_file"
+    printf '\n=== Local CLI Toolchain ===\n'
+    for bin in tofu talosctl kubectl helm; do
+        if command -v "$bin" >/dev/null 2>&1; then
+            printf '  [ok] %s (%s)\n' "$bin" "$("$bin" version --short 2>/dev/null || "$bin" version 2>/dev/null | head -n1)"
+        else
+            printf '  [missing] %s\n' "$bin"
+        fi
+    done
+    printf '\n=== Talos Targets ===\n'
+    printf '  control-plane IP: %s (Talos %s, pool=system)\n' "$CONTROL_PLANE_IP" "${TALOS_VERSION:-v1.14.7}"
+    printf '  gpu-worker IP:    %s (Talos %s, pool=homelab, Pascal 580-LTS schematic)\n' "$GPU_WORKER_IP" "${TALOS_VERSION:-v1.14.7}"
+    printf '  schematic:        %s\n' "$root/deploy/tofu/modules/talos-cell/schematics/nvidia-pascal-lts.yaml"
+    printf '  workstation:      %s (client only, not Talos)\n' "$HOST_WORKSTATION"
+    printf '  edge (optional):  %s (untouched unless --host edge)\n' "$HOST_EDGE"
     echo
     log "Preflight complete (zero changes made)."
 }
 
-K3S_SYSTEM_RESERVED_MEM="${K3S_SYSTEM_RESERVED_MEM:-4Gi}"
-K3S_KUBE_RESERVED_MEM="${K3S_KUBE_RESERVED_MEM:-1Gi}"
-K3S_EVICTION_HARD_MEM="${K3S_EVICTION_HARD_MEM:-2Gi}"
-K3S_EVICTION_SOFT_MEM="${K3S_EVICTION_SOFT_MEM:-4Gi}"
-
-K3S_KUBELET_ARGS=(
-    "--kubelet-arg=system-reserved=memory=${K3S_SYSTEM_RESERVED_MEM},cpu=1000m"
-    "--kubelet-arg=kube-reserved=memory=${K3S_KUBE_RESERVED_MEM},cpu=500m"
-    "--kubelet-arg=eviction-hard=memory.available<${K3S_EVICTION_HARD_MEM},nodefs.available<10%,imagefs.available<15%"
-    "--kubelet-arg=eviction-soft=memory.available<${K3S_EVICTION_SOFT_MEM}"
-    "--kubelet-arg=eviction-soft-grace-period=memory.available=30s"
-    "--kubelet-arg=pod-pids-limit=4096"
-)
+render_talos_configs() {
+    mkdir -p "$GEN_DIR"
+    log "Rendering Talos machine configs via OpenTofu ($TOFU_DIR)"
+    run_cmd "tofu -chdir='$TOFU_DIR' init -upgrade=false"
+    run_cmd "tofu -chdir='$TOFU_DIR' apply -auto-approve \
+        -var='control_plane_ip=${CONTROL_PLANE_IP}' \
+        -var='gpu_worker_ip=${GPU_WORKER_IP}' \
+        -var='gpu_driver_flavor=${GPU_DRIVER_FLAVOR:-nonfree-lts}'"
+    run_cmd "tofu -chdir='$TOFU_DIR' output -raw controlplane_config > '$GEN_DIR/controlplane.yaml'"
+    run_cmd "tofu -chdir='$TOFU_DIR' output -raw worker_config > '$GEN_DIR/worker.yaml'"
+    run_cmd "tofu -chdir='$TOFU_DIR' output -raw talosconfig > '$TALOSCONFIG_PATH'"
+    run_cmd "chmod 600 '$GEN_DIR/controlplane.yaml' '$GEN_DIR/worker.yaml' '$TALOSCONFIG_PATH'"
+}
 
 install_control_plane() {
-    log "Installing control plane + MR Moqui + Smithy + PostgreSQL 18 on $HOST_CONTROL_PLANE"
-    run_on "$HOST_CONTROL_PLANE" "
-if ! command -v k3s >/dev/null 2>&1; then
-    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION='${K3S_VERSION}' sh -s - server \
-        --write-kubeconfig-mode 644 \
-        --disable traefik \
-        --node-label moqui.org/pool=system \
-        ${K3S_KUBELET_ARGS[*]}
-fi
-sudo k3s kubectl wait --for=condition=Ready node --all --timeout=120s
-mkdir -p ~/.kube
-sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config
-sudo chown \"\$(id -u):\$(id -g)\" ~/.kube/config
-"
-    log "Applying admission policies, quotas, and Helm release ($HELM_RELEASE -> $HELM_NAMESPACE)"
-    if $DRY_RUN; then
-        printf '[dry-run %s] apply deploy/admission/{base,nodes,runner-pods}.yaml + deploy/quota/agent-code-quotas.yaml + helm upgrade --install %s deploy/helm/moqui -n %s\n' \
-            "$HOST_CONTROL_PLANE" "$HELM_RELEASE" "$HELM_NAMESPACE"
-        printf '[dry-run %s] seed INITIAL_REPO_FORGES=%s via deploy/scripts/migrate-repo.sh\n' \
-            "$HOST_CONTROL_PLANE" "$INITIAL_REPO_FORGES"
-    else
-        local tmp_dir="/tmp/moqui-deploy-$$"
-        if is_local "$HOST_CONTROL_PLANE"; then
-            helm upgrade --install --force-conflicts "$HELM_RELEASE" "$root/deploy/helm/moqui" \
-                -n "$HELM_NAMESPACE" --create-namespace \
-                --set "controlPlane.image=$MOQUI_CONTROL_IMAGE"
-            kubectl apply -f "$root/deploy/admission/base.yaml" \
-                -f "$root/deploy/admission/nodes.yaml" \
-                -f "$root/deploy/admission/runner-pods.yaml" \
-                -f "$root/deploy/quota/agent-code-quotas.yaml"
-        else
-            ssh "$HOST_CONTROL_PLANE" "mkdir -p '$tmp_dir'"
-            tar -C "$root" -cf - deploy/helm/moqui deploy/admission deploy/quota deploy/scripts/migrate-repo.sh | \
-                ssh "$HOST_CONTROL_PLANE" "tar -C '$tmp_dir' -xf -"
-            run_on "$HOST_CONTROL_PLANE" "
-helm upgrade --install --force-conflicts '$HELM_RELEASE' '$tmp_dir/deploy/helm/moqui' \
-    -n '$HELM_NAMESPACE' --create-namespace \
-    --set 'controlPlane.image=$MOQUI_CONTROL_IMAGE'
-kubectl apply -f '$tmp_dir/deploy/admission/base.yaml' \
-    -f '$tmp_dir/deploy/admission/nodes.yaml' \
-    -f '$tmp_dir/deploy/admission/runner-pods.yaml' \
-    -f '$tmp_dir/deploy/quota/agent-code-quotas.yaml'
-rm -rf '$tmp_dir'
-"
-        fi
-    fi
-    log "Control plane ready on $HOST_CONTROL_PLANE."
+    render_talos_configs
+    log "Applying Talos control-plane config and bootstrapping cluster on $CONTROL_PLANE_IP"
+    run_cmd "talosctl apply-config --insecure --nodes '${CONTROL_PLANE_IP}' --file '$GEN_DIR/controlplane.yaml'"
+    run_cmd "talosctl --talosconfig '$TALOSCONFIG_PATH' --nodes '${CONTROL_PLANE_IP}' --endpoints '${CONTROL_PLANE_IP}' bootstrap"
+    run_cmd "talosctl --talosconfig '$TALOSCONFIG_PATH' --nodes '${CONTROL_PLANE_IP}' --endpoints '${CONTROL_PLANE_IP}' kubeconfig --force"
+    log "Installing Cilium CNI, CloudNativePG operator, admission policies, quotas, and Helm release ($HELM_RELEASE)"
+    run_cmd "helm upgrade --install cilium cilium/cilium --namespace kube-system --set kubeProxyReplacement=true --set k8sServiceHost='${CONTROL_PLANE_IP}' --set k8sServicePort=6443"
+    run_cmd "kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.1.yaml"
+    run_cmd "helm upgrade --install --force-conflicts '${HELM_RELEASE}' '$root/deploy/helm/moqui' \
+        -n '${HELM_NAMESPACE}' --create-namespace \
+        --set 'controlPlane.image=${MOQUI_CONTROL_IMAGE}' \
+        --set 's3.bucket=${MOQUI_S3_BUCKET}' \
+        --set 'postgres.cnpg.enabled=true'"
+    run_cmd "kubectl apply -f '$root/deploy/admission/base.yaml' \
+        -f '$root/deploy/admission/nodes.yaml' \
+        -f '$root/deploy/admission/runner-pods.yaml' \
+        -f '$root/deploy/quota/agent-code-quotas.yaml'"
+    log "Talos control plane ready on $CONTROL_PLANE_IP."
 }
 
 install_gpu_worker() {
-    log "Installing GPU worker + CDI + NVIDIA device plugin on $HOST_GPU_WORKER (preserving existing OS & 580-LTS Pascal driver)"
-    local k3s_token="DRY_RUN_TOKEN"
-    if ! $DRY_RUN; then
-        k3s_token="$(run_on "$HOST_CONTROL_PLANE" "sudo cat /var/lib/rancher/k3s/server/node-token")"
-    fi
-    run_on "$HOST_GPU_WORKER" "
-# 1. Verify proprietary NVIDIA driver (Pascal sm_61 requires 580-LTS, never nvidia-open)
-nvidia-smi -L || true
-# 2. Install nvidia-container-toolkit & generate system CDI spec when root available
-if command -v dnf >/dev/null 2>&1 && ! command -v nvidia-ctk >/dev/null 2>&1; then
-    sudo dnf -y install nvidia-container-toolkit || true
-fi
-if command -v nvidia-ctk >/dev/null 2>&1; then
-    sudo mkdir -p /etc/cdi
-    sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
-fi
-# 3. Join k3s cluster as heavy + GPU worker (general-purpose D100 GPUs)
-if ! command -v k3s >/dev/null 2>&1; then
-    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION='${K3S_VERSION}' \
-        K3S_URL='https://${CONTROL_PLANE_ADDR}:6443' \
-        K3S_TOKEN='${k3s_token}' \
-        sh -s - agent \
-        --node-label moqui.org/pool=homelab \
-        --node-label moqui.org/heavy=true \
-        --node-label nvidia.com/gpu.present=true \
-        ${K3S_KUBELET_ARGS[*]}
-fi
-"
-    log "Applying NVIDIA device plugin DaemonSet on control plane (D100 general-purpose GPUs)"
-    run_on "$HOST_CONTROL_PLANE" "
-kubectl apply -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.1/deployments/static/nvidia-device-plugin.yml
-"
-    log "Running real GPU CUDA + CDI proof on $HOST_GPU_WORKER"
-    if $DRY_RUN; then
-        printf '[dry-run %s] deploy/lab/gpu-proof.sh\n' "$HOST_GPU_WORKER"
-    elif is_local "$HOST_GPU_WORKER"; then
-        "$root/deploy/lab/gpu-proof.sh"
-    else
-        ssh "$HOST_GPU_WORKER" "bash -s" < "$root/deploy/lab/gpu-proof.sh"
-    fi
-}
-
-install_edge() {
-    log "Installing side-by-side edge proxy on $HOST_EDGE (port ${EDGE_HTTPS_PORT})"
-    run_on "$HOST_EDGE" "
-if ss -tlnp 2>/dev/null | grep -q ':${EDGE_HTTPS_PORT} '; then
-    echo 'REFUSED: port ${EDGE_HTTPS_PORT} is already in use on ${HOST_EDGE} (protecting existing services)' >&2
-    exit 1
-fi
-mkdir -p ~/.config/mr-code-edge
-cat > ~/.config/mr-code-edge/edge.env <<EOF
-EDGE_HTTPS_PORT=${EDGE_HTTPS_PORT}
-UPSTREAM_CONTROL_PLANE=https://${CONTROL_PLANE_ADDR}:8443
-UPSTREAM_MR_CODE=http://${CONTROL_PLANE_ADDR}:${MR_CODE_PORT}
-EOF
-echo 'Edge side-by-side config written to ~/.config/mr-code-edge/edge.env (existing services untouched).'
-"
+    render_talos_configs
+    log "Applying Talos GPU worker config (Pascal 580-LTS + CDI) on $GPU_WORKER_IP"
+    run_cmd "talosctl apply-config --insecure --nodes '${GPU_WORKER_IP}' --file '$GEN_DIR/worker.yaml'"
+    run_cmd "kubectl apply -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.1/deployments/static/nvidia-device-plugin.yml"
+    run_cmd "kubectl wait --for=condition=Ready node -l 'nvidia.com/gpu.present=true' --timeout=180s"
+    log "Talos GPU worker joined ($GPU_WORKER_IP); run deploy/lab/gpu-proof.sh to verify D100 GPU scheduling."
 }
 
 install_workstation() {
     log "Configuring MR Code desktop client on $HOST_WORKSTATION (side-by-side with stock T3 Code)"
-    run_on "$HOST_WORKSTATION" "
+    local script="
 mkdir -p ~/.config/mr-code
 cat > ~/.config/mr-code/selfhost.json <<EOF
 {
   \"appId\": \"org.moqui.mrcode\",
-  \"controlPlaneUrl\": \"http://${CONTROL_PLANE_ADDR}:8080\",
-  \"egressUrl\": \"http://${CONTROL_PLANE_ADDR}:8443\",
-  \"mrCodeServerUrl\": \"http://${CONTROL_PLANE_ADDR}:${MR_CODE_PORT}\",
+  \"controlPlaneUrl\": \"http://${CONTROL_PLANE_IP}:8080\",
+  \"egressUrl\": \"http://${CONTROL_PLANE_IP}:8443\",
+  \"mrCodeServerUrl\": \"http://${CONTROL_PLANE_IP}:${MR_CODE_PORT}\",
   \"edgeFallbackUrl\": \"https://${HOST_EDGE}:${EDGE_HTTPS_PORT}\",
   \"routes\": [\"lan\", \"tailscale\", \"edge\"]
 }
 EOF
 echo 'Wrote ~/.config/mr-code/selfhost.json (stock T3 Code untouched).'
 "
+    if $DRY_RUN; then
+        printf '[dry-run %s] write ~/.config/mr-code/selfhost.json\n' "$HOST_WORKSTATION"
+    else
+        ssh -o BatchMode=yes -o ConnectTimeout=8 "$HOST_WORKSTATION" "bash -euo pipefail -s" <<<"$script"
+    fi
+}
+
+install_edge() {
+    log "Installing side-by-side edge proxy config on $HOST_EDGE (port ${EDGE_HTTPS_PORT}; OS and existing services untouched)"
+    local script="
+if ss -tlnp 2>/dev/null | grep -q ':${EDGE_HTTPS_PORT} '; then
+    echo 'REFUSED: port ${EDGE_HTTPS_PORT} is already in use on ${HOST_EDGE}' >&2
+    exit 1
+fi
+mkdir -p ~/.config/mr-code-edge
+cat > ~/.config/mr-code-edge/edge.env <<EOF
+EDGE_HTTPS_PORT=${EDGE_HTTPS_PORT}
+UPSTREAM_CONTROL_PLANE=https://${CONTROL_PLANE_IP}:8443
+UPSTREAM_MR_CODE=http://${CONTROL_PLANE_IP}:${MR_CODE_PORT}
+EOF
+echo 'Edge side-by-side config written to ~/.config/mr-code-edge/edge.env.'
+"
+    if $DRY_RUN; then
+        printf '[dry-run %s] check port %s and write ~/.config/mr-code-edge/edge.env\n' "$HOST_EDGE" "$EDGE_HTTPS_PORT"
+    else
+        ssh -o BatchMode=yes -o ConnectTimeout=8 "$HOST_EDGE" "bash -euo pipefail -s" <<<"$script"
+    fi
 }
 
 uninstall_host() {
     local target="$1"
     case "$target" in
-        "$HOST_CONTROL_PLANE"|control-plane)
-            run_on "$HOST_CONTROL_PLANE" "if [[ -x /usr/local/bin/k3s-uninstall.sh ]]; then sudo /usr/local/bin/k3s-uninstall.sh; fi"
+        control-plane|"$CONTROL_PLANE_IP")
+            run_cmd "talosctl --talosconfig '$TALOSCONFIG_PATH' --nodes '${CONTROL_PLANE_IP}' reset --graceful=true --reboot"
             ;;
-        "$HOST_GPU_WORKER"|gpu-worker)
-            run_on "$HOST_GPU_WORKER" "if [[ -x /usr/local/bin/k3s-agent-uninstall.sh ]]; then sudo /usr/local/bin/k3s-agent-uninstall.sh; fi"
+        gpu-worker|"$GPU_WORKER_IP")
+            run_cmd "talosctl --talosconfig '$TALOSCONFIG_PATH' --nodes '${GPU_WORKER_IP}' reset --graceful=true --reboot"
             ;;
-        "$HOST_EDGE"|edge)
-            run_on "$HOST_EDGE" "rm -rf ~/.config/mr-code-edge && echo 'Removed MR Code edge config (existing services untouched).'"
+        workstation|"$HOST_WORKSTATION")
+            run_cmd "ssh '$HOST_WORKSTATION' 'rm -rf ~/.config/mr-code'"
             ;;
-        "$HOST_WORKSTATION"|workstation)
-            run_on "$HOST_WORKSTATION" "rm -rf ~/.config/mr-code && echo 'Removed MR Code client config (stock T3 Code untouched).'"
+        edge|"$HOST_EDGE")
+            run_cmd "ssh '$HOST_EDGE' 'rm -rf ~/.config/mr-code-edge'"
             ;;
         *) die "unknown host for uninstall: $target" ;;
     esac
@@ -269,27 +181,27 @@ case "$cmd" in
         cmd_preflight
         ;;
     install)
-        [[ -n "$TARGET_HOST" ]] || die "pass --host <control-plane|gpu-worker|edge|workstation|core>"
+        [[ -n "$TARGET_HOST" ]] || die "pass --host <control-plane|gpu-worker|workstation|edge|core>"
         case "$TARGET_HOST" in
-            control-plane|"$HOST_CONTROL_PLANE") install_control_plane ;;
-            gpu-worker|"$HOST_GPU_WORKER") install_gpu_worker ;;
-            edge|"$HOST_EDGE") install_edge ;;
+            control-plane|"$CONTROL_PLANE_IP") install_control_plane ;;
+            gpu-worker|"$GPU_WORKER_IP") install_gpu_worker ;;
             workstation|"$HOST_WORKSTATION") install_workstation ;;
+            edge|"$HOST_EDGE") install_edge ;;
             core)
                 install_control_plane
                 install_gpu_worker
                 install_workstation
-                log "Core homelab installed (edge skipped by default; run '--host edge' when ready)."
+                log "Core Talos homelab installed (edge skipped by default; run '--host edge' when ready)."
                 ;;
-            *) die "unknown --host '$TARGET_HOST' (expected control-plane|gpu-worker|edge|workstation|core)" ;;
+            *) die "unknown --host '$TARGET_HOST' (expected control-plane|gpu-worker|workstation|edge|core)" ;;
         esac
         ;;
     uninstall)
-        [[ -n "$TARGET_HOST" ]] || die "pass --host <control-plane|gpu-worker|edge|workstation>"
+        [[ -n "$TARGET_HOST" ]] || die "pass --host <control-plane|gpu-worker|workstation|edge>"
         uninstall_host "$TARGET_HOST"
         ;;
     *)
-        sed -n '2,16p' "$0" >&2
+        sed -n '2,13p' "$0" >&2
         exit 2
         ;;
 esac

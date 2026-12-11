@@ -4,6 +4,7 @@ kind: Job
 metadata: {name: verify-bad-pod, namespace: moqui-verify}
 spec:
   backoffLimit: 0
+  activeDeadlineSeconds: 3600
   podReplacementPolicy: Failed
   template:
     metadata:

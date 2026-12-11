@@ -215,7 +215,7 @@ impl Policy {
             max_spawns: MAX_SPAWNS,
             max_output: MAX_OUTPUT,
             max_timeout: Duration::from_secs(4 * 3600),
-            default_idle: Duration::from_secs(30 * 60),
+            default_idle: Duration::from_secs(10 * 60),
             oom_adjust: true,
         }
     }

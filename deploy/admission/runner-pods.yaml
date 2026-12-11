@@ -184,6 +184,8 @@ spec:
       message: "a runner Job needs a Job role"
     - expression: "object.spec.?backoffLimit.orValue(6) == 0 && object.spec.?podReplacementPolicy.orValue('') == 'Failed'"
       message: "a runner Job needs backoffLimit 0 and podReplacementPolicy Failed"
+    - expression: "object.spec.?activeDeadlineSeconds.orValue(0) > 0 && object.spec.?activeDeadlineSeconds.orValue(0) <= 14400"
+      message: "a runner Job needs activeDeadlineSeconds between 1 and 14400"
     - expression: "object.spec.template.spec.?automountServiceAccountToken.orValue(true) == false"
       message: "automountServiceAccountToken must be false"
 ---

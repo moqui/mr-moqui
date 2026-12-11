@@ -147,3 +147,4 @@ Desktop.ini
 
 # Local homelab host inventory (contains private hostnames/IPs)
 deploy/install/homelab.env
+deploy/install/.generated-talos/

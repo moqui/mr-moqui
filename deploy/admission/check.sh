@@ -155,6 +155,8 @@ job_checks() {
     admit "runner Job from MR Moqui is admitted" "$j" '[]' "${creator[@]}"
     deny "runner Job from another identity" moqui-runner-jobs "$j" '[]'
     deny "runner Job with backoffLimit 1" moqui-runner-jobs "$j" '[{"op":"replace","path":"/spec/backoffLimit","value":1}]' "${creator[@]}"
+    deny "runner Job without activeDeadlineSeconds" moqui-runner-jobs "$j" '[{"op":"remove","path":"/spec/activeDeadlineSeconds"}]' "${creator[@]}"
+    deny "runner Job with activeDeadlineSeconds over 14400" moqui-runner-jobs "$j" '[{"op":"replace","path":"/spec/activeDeadlineSeconds","value":20000}]' "${creator[@]}"
     deny "runner Job that replaces terminating Pods" moqui-runner-jobs "$j" '[{"op":"replace","path":"/spec/podReplacementPolicy","value":"TerminatingOrFailed"}]' "${creator[@]}"
 
     # The Job controller's Pod for a bad template is denied by the Pod policy.
