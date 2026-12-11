@@ -69,11 +69,17 @@ pub enum Experts {
     },
 }
 
+/// The fewest tokens a call runs through the grouped expert GEMM on a GPU (candle-nn's `moe_gemm_gguf`, on f16 tensor
+/// cores), with experts held on the CPU copied up for it; fewer go through a product per (token, expert).
+pub const GROUPED_FROM: usize = 32;
+
 /// The layer's weights.
 #[derive(Debug, Clone)]
 pub struct Moe {
-    /// `(experts, d)`.
+    /// `(experts, d)`, on the device of the layer's input.
     pub router: Tensor,
+    /// A copy on the CPU, for experts held there: a decode step routes on the host's copy of its input.
+    pub router_host: Option<Tensor>,
     pub experts: Experts,
     pub top_k: usize,
     pub shared: Expert,
@@ -92,7 +98,14 @@ impl Moe {
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
         // The shared expert first: on a GPU it is queued, and runs while experts on the CPU work.
         let shared = self.shared_out(x)?;
+        #[cfg(feature = "cuda")]
+        let rows = x.dim(0).op(OP, &[("x", x)])?;
         let routed = match &self.experts {
+            #[cfg(feature = "cuda")]
+            Experts::Stacked { gate, up, down, on_cpu } if rows >= GROUPED_FROM && x.device().is_cuda() => {
+                let routes = self.route(x, &self.router)?;
+                grouped_forward([gate, up, down], *on_cpu, x, &routes)?
+            }
             Experts::Stacked {
                 gate,
                 up,
@@ -100,13 +113,13 @@ impl Moe {
                 on_cpu: false,
             } => {
                 // Routed on the GPU too, so the step does not wait on the host here.
-                let routes = self.route(x)?;
+                let routes = self.route(x, &self.router)?;
                 stacked_forward([gate, up, down], x, &routes)?
             }
             experts => {
                 // One copy of the input to the host, routed there by the CPU's copy of the router.
                 let host = x.to_device(&Device::Cpu).op(OP, &[("x", x)])?;
-                let routes = self.route(&host)?;
+                let routes = self.route(&host, self.router_host.as_ref().unwrap_or(&self.router))?;
                 let out = match experts {
                     Experts::Split(experts) => split_forward(experts, &host, &routes)?,
                     Experts::Stacked { gate, up, down, .. } => stacked_forward([gate, up, down], &host, &routes)?,
@@ -117,11 +130,11 @@ impl Moe {
         (shared + routed).op(OP, &[("x", x)])
     }
 
-    /// The router's softmax over `x` (on the router's device), its top `top_k` per token and their weights
-    /// renormalized to sum to 1.
-    fn route(&self, x: &Tensor) -> Result<Routes> {
+    /// The softmax of `router` `(experts, d)` over `x` (on the router's device), its top `top_k` per token and their
+    /// weights renormalized to sum to 1.
+    fn route(&self, x: &Tensor, router: &Tensor) -> Result<Routes> {
         let logits = x
-            .matmul(&self.router.t().op(OP, &[("router", &self.router)])?)
+            .matmul(&router.t().op(OP, &[("router", router)])?)
             .op(OP, &[("x", x)])?;
         let probs = softmax(&logits, -1)?;
         let Some(p) = probs.as_candle() else {
@@ -201,6 +214,54 @@ fn stacked_forward([gate, up, down]: [&QMatMul; 3], x: &Tensor, routes: &Routes)
     let h = (g.silu().map_err(fail)? * u).map_err(fail)?;
     let y = down.indexed_moe_forward(&h, &routes.ids).map_err(fail)?;
     let out = y.broadcast_mul(&routes.weights).and_then(|y| y.sum(1)).map_err(fail)?;
+    Tensor::from_candle(out).op(OP, &[("x", x)])
+}
+
+/// Every (token, choice) through candle-nn's grouped expert GEMM on the input's GPU: each expert's rows read once for
+/// all the tokens that chose it, on f16 tensor cores. Experts held on the CPU (`on_cpu`) are copied up for the call
+/// and dropped after it, as llama.cpp does for a prompt's batch.
+#[cfg(feature = "cuda")]
+fn grouped_forward([gate, up, down]: [&QMatMul; 3], on_cpu: bool, x: &Tensor, routes: &Routes) -> Result<Tensor> {
+    use candle_core::quantized::{QStorage, QTensor};
+    use std::sync::Arc;
+    let fail = |e: candle_core::Error| Error::op(OP, &[("x", x)], e);
+    let Some(xc) = x.as_candle() else {
+        return Err(Error::op(OP, &[("x", x)], "grouped experts need candle's tensors"));
+    };
+    let device = xc.device();
+    let weights = |q: &QMatMul| -> Result<Arc<QTensor>> {
+        let QMatMul::QTensor(q) = q else {
+            return Err(Error::op(OP, &[("x", x)], "grouped experts need quantized weights"));
+        };
+        if !on_cpu {
+            return Ok(q.clone());
+        }
+        let data = q.data().map_err(fail)?;
+        let storage = QStorage::from_data(data, device, q.dtype()).map_err(fail)?;
+        Ok(Arc::new(QTensor::new(storage, q.shape().clone()).map_err(fail)?))
+    };
+    let (gate, up, down) = (weights(gate)?, weights(up)?, weights(down)?);
+    let (t, top_k) = routes.ids.dims2().map_err(fail)?;
+    let (expert_ids, sorted) = routes
+        .ids
+        .flatten_all()
+        .and_then(|i| i.sort_last_dim(true))
+        .map_err(fail)?;
+    let topk_weights = routes
+        .weights
+        .reshape((t, top_k))
+        .and_then(|w| w.contiguous())
+        .map_err(fail)?;
+    let half = candle_core::DType::F16;
+    let gemm = |input: &candle_core::Tensor, w: &QTensor, wts: &Option<candle_core::Tensor>| {
+        candle_nn::moe::moe_gemm_gguf(input, w, wts, &sorted, &expert_ids, top_k, true, half).map_err(fail)
+    };
+    let g = gemm(xc, &gate, &None)?;
+    let u = gemm(xc, &up, &None)?;
+    let h = (u * g.silu().map_err(fail)?).map_err(fail)?;
+    let y = gemm(&h, &down, &Some(topk_weights))?;
+    let (_, d) = y.dims2().map_err(fail)?;
+    let out = y.reshape((t, top_k, d)).and_then(|y| y.sum(1)).map_err(fail)?;
     Tensor::from_candle(out).op(OP, &[("x", x)])
 }
 

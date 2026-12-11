@@ -100,8 +100,21 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
    - The CPU check's first-step top-5 difference has crept from 0.18 to 0.29 over steps 1 and 2 (its bound is 0.3)
      as summation orders change.
 3. **CUDA graphs** for the GPU stretches between the layers with CPU experts.
-4. **Faster CPU experts**: an AVX-512 VNNI path for the indexed matmul, pinned host buffers for the copies, and the
-   thread count.
+4. **Faster CPU experts.**
+   - *Prompts, done 2026-12-11.* A call of 32 tokens or more runs every layer's experts through candle-nn's grouped
+     `moe_gemm_gguf`: each expert's rows read once for all the tokens that chose it, on f16 tensor cores. Layers whose
+     experts the CPU holds copy their three tensors (about 0.5 GB) to the GPU for the call, as llama.cpp does; each
+     layer keeps a router on the GPU and one on the CPU.
+     - 512-token prefill went from 216 to 514 tok/s, against llama.cpp's 1,329.
+     - What is left: the copies run at about 26 GB/s (PCIe 5 x8's practical limit), so 19 layers cost about 0.36 s a
+       prompt. llama.cpp overlaps them with compute on a second stream; candle has one stream per device.
+     - candle's WMMA grouped kernel reaches only about 3.4 TFLOPS: 2.5 ms for a Q4_K projection of 512 tokens.
+       llama.cpp's `mul_mat_id` on mmq is the one to port.
+   - *Decode, next.* A CPU expert layer is about 0.5 ms. Its matmuls read the experts at about 44 GB/s; an earlier
+     probe's 84 GB/s was the CPU's L3 holding the same experts. Around them, small candle CPU ops (the weighted sum
+     alone 0.056 ms) and a quantization per projection take about 0.13 ms. One fused CPU pass (gate, up, SwiGLU, down
+     and the weighted sum) is next.
+   - `RAYON_NUM_THREADS` 6 or 12 is faster than 24 when a GPU is in use.
 5. **Then the engine (§5).**
 
 ## 5. Later: the engine

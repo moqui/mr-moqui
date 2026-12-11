@@ -344,11 +344,13 @@ impl Qwen4 {
                 on_cpu,
             };
             let moe = Moe {
-                // On the CPU for experts there: they route on the host's copy of the input.
-                router: g.dense_on(
-                    &p("ffn_gate_inp.weight"),
-                    if on_cpu { &Device::Cpu } else { &placement.device },
-                )?,
+                router: g.dense(&p("ffn_gate_inp.weight"), None)?,
+                // A copy on the CPU for experts there: a decode step routes on the host's copy of its input.
+                router_host: if on_cpu && !placement.device.is_cpu() {
+                    Some(g.dense_on(&p("ffn_gate_inp.weight"), &Device::Cpu)?)
+                } else {
+                    None
+                },
                 experts,
                 top_k,
                 shared: Expert {

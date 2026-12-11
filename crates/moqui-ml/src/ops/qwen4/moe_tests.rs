@@ -58,6 +58,7 @@ fn routes_each_token_to_its_top_experts_and_the_shared_one() {
     let shared_gate = seq(D_MODEL, 80);
     let moe = Moe {
         router: tensor(&router, &[EXPERTS, D_MODEL]),
+        router_host: None,
         experts: Experts::Split(weights.iter().map(expert).collect()),
         top_k: TOP_K,
         shared: expert(&shared_w),
