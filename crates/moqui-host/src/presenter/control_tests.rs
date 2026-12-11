@@ -864,3 +864,110 @@ fn a_start_whose_session_ended_before_its_hold_says_it_ended() {
     );
     assert!(requests(&bed).is_empty());
 }
+
+/// An agent run of `user` in `state`, as a request's run.
+fn agent_run(bed: &Bed, run_id: &str, user: &str, state: moqui_llm::run::RunState) {
+    row(
+        &bed.facade,
+        "moqui.agent.AgentRun",
+        &[
+            ("runId", s(run_id)),
+            ("userId", s(user)),
+            ("agentId", s("PC_PROFILE")),
+            ("statusId", s(state.status_id())),
+            ("cancelRequested", s("N")),
+        ],
+    );
+}
+
+fn cancel_requested(bed: &Bed, run_id: &str) -> String {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    bed.facade
+        .find("moqui.agent.AgentRun")
+        .unwrap()
+        .eq("runId", s(run_id))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .map(|row| text(&row, "cancelRequested"))
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_cancel_stops_the_run_tied_since_its_request_was_read() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    row(
+        &bed.facade,
+        REQUEST,
+        &[
+            ("presenterRequestId", s("R1")),
+            ("presenterSessionId", s("P1")),
+            ("requestedByUserId", s(HOST)),
+            ("statusId", s("AgpqRunning")),
+            ("requestDate", stamp(0)),
+        ],
+    );
+    let read = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        bed.facade
+            .find(REQUEST)
+            .unwrap()
+            .eq("presenterRequestId", s("R1"))
+            .one()
+            .unwrap()
+            .unwrap()
+    };
+    // its run is tied after the pause read the request with no run
+    agent_run(&bed, "RUN-R1", HOST, moqui_llm::run::RunState::Submitted);
+    set_request_by_id(&bed, "R1", "agentRunId", s("RUN-R1"));
+    crate::presenter::services::settle_request(&bed.facade, &read, "AgpqCancelled", None).unwrap();
+    assert_eq!(request_of(&bed, "R1").0, "AgpqCancelled");
+    assert_eq!(
+        cancel_requested(&bed, "RUN-R1"),
+        "Y",
+        "the run tied meanwhile is cancelled"
+    );
+}
+
+#[test]
+fn the_minute_check_settles_a_request_whose_run_ended_unseen() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    agent_run(&bed, "RUN-DONE", HOST, moqui_llm::run::RunState::Completed);
+    agent_run(&bed, "RUN-WORKING", HOST, moqui_llm::run::RunState::Working);
+    for (id, run, minutes_ago) in [
+        ("R-GONE", "RUN-GONE", 0),
+        ("R-DONE", "RUN-DONE", 0),
+        ("R-STUCK", "", 3),
+        ("R-CLAIMED", "", 0),
+        ("R-WORKING", "RUN-WORKING", 0),
+        ("R-HOLD", "mcp:R-HOLD", 30),
+    ] {
+        row(
+            &bed.facade,
+            REQUEST,
+            &[
+                ("presenterRequestId", s(id)),
+                ("presenterSessionId", s("P1")),
+                ("requestedByUserId", s(HOST)),
+                ("statusId", s("AgpqRunning")),
+                ("agentRunId", s(run)),
+                ("requestDate", stamp(minutes_ago)),
+                ("startDate", stamp(minutes_ago)),
+                ("lastCallDate", stamp(0)),
+            ],
+        );
+    }
+    crate::presenter::services::settle_orphaned(&bed.factory, &bed.facade, "P1").unwrap();
+    for (id, status) in [
+        ("R-GONE", "AgpqFailed"),
+        ("R-DONE", "AgpqDone"),
+        ("R-STUCK", "AgpqFailed"),
+        ("R-CLAIMED", "AgpqRunning"),
+        ("R-WORKING", "AgpqRunning"),
+        ("R-HOLD", "AgpqRunning"),
+    ] {
+        assert_eq!(request_of(&bed, id).0, status, "{id}");
+    }
+}

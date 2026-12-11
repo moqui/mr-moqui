@@ -34,7 +34,7 @@ use serde_json::{json, Value as Json};
 
 use super::schema::{object, Property};
 use super::screen::ScreenTool;
-use super::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
+use super::{caps, AgentTool, Classification, Pause, PauseKind, ToolInput, ToolOutcome, ToolResult, ToolSpec};
 use crate::approval::{self, Resumed};
 use crate::browser::{self, BrowserCommand, BrowserError};
 use crate::presenter::{self, Control, ControlStart};
@@ -192,10 +192,22 @@ impl AgentTool for PresentTool {
         let user = ctx.user.user_id.clone();
         let control = held(&factory, &user, &args, false);
         let approved = match approval::for_call(ctx) {
-            Ok(Some(view)) if matches!(approval::resumed(&view), Ok(Resumed::Approved)) => Some(view.approval_id),
+            Ok(Some(view)) if matches!(approval::resumed(&view), Ok(Resumed::Approved)) => Some(view),
             _ => None,
         };
-        if let Some(approval_id) = approved {
+        if let Some(view) = approved {
+            let approval_id = view.approval_id.clone();
+            // the presenter's rows could not be read now: this retry runs nothing, and the approval waits for the next
+            if let Err(why) = &control {
+                if why == presenter::UNREADABLE || why == presenter::NOT_AVAILABLE {
+                    return ToolOutcome::Pause(Pause {
+                        kind: PauseKind::Approval,
+                        reference: approval_id,
+                        expires: view.expires,
+                        event: None,
+                    });
+                }
+            }
             let refused = match &control {
                 Ok(control) if control.status == "AgpnLive" => None,
                 Ok(control) => Some(format!(

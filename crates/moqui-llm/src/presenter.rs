@@ -129,6 +129,9 @@ pub trait PresenterHooks: Send + Sync {
 /// What the `present` tool answers on a server with no presenter for it.
 pub const NOT_AVAILABLE: &str = "the presenter is not available on this server";
 
+/// What the hooks answer when the presenter's rows could not be read: a failure that may pass, never a refusal.
+pub const UNREADABLE: &str = "the presenter could not be read";
+
 /// A presenter to start for an MCP client (the `present` tool's `start`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ControlStart {
@@ -306,8 +309,9 @@ pub fn context_of(request: &PresenterRun) -> String {
     lines.join("\n")
 }
 
-/// Start `request`'s run (or give it to the requester's active run in that conversation, which the queue avoids by
-/// starting one request at a time).
+/// Make `request`'s run (or give it to the requester's active run in that conversation, which the queue avoids by
+/// starting one request at a time), not yet submitted: the caller ties it to its request first, so the run's end always
+/// finds the request, then [`submit`]s it.
 ///
 /// # Errors
 ///
@@ -338,8 +342,16 @@ pub fn start(factory: &Arc<ExecutionContextFactory>, request: &PresenterRun) -> 
     if conversation_id.is_none() && !started.existing && !started.queued {
         chat::tie_conversation(&facade, &started, &request.room_id, request.thread_root, &request.text);
     }
-    run::submit_started(factory, &started)?;
     Ok(started)
+}
+
+/// Submit a run [`start`] made, once it is tied to its request.
+///
+/// # Errors
+///
+/// Returns an error when the run cannot be submitted.
+pub fn submit(factory: &Arc<ExecutionContextFactory>, started: &run::Started) -> Result<(), Error> {
+    run::submit_started(factory, started)
 }
 
 #[cfg(test)]

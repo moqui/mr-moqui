@@ -126,19 +126,18 @@ the error is logged and the index read before answers until it does. `dev-reload
 least recently used dropped first. A file that does not parse is logged and left out. `describe` answers a service's
 in and out parameters too, for the server's own services and a project's.
 
-`present` is listed when the Assist presenter is on and a browser worker is connected to the node
-([Assist, Presenter in a call](Assist.md#presenter-in-a-call)): the browser the people in a call watch as a screen
-share. Its `action` is `start` (`callSessionId`, `profileId`; only a host of the call), `look`, `go` (`path` or `url`),
-`find`, `do`, `size` or `stop`; `session` names the presenter when the caller directs more than one. A `do` on a `ref`
-acts in that browser, whose account only reads; a `do` with `press` (and `set`) presses a button of its screen as the
-caller, through the screen tool (refused when the policy does not offer `screen`), so a write waits for its approval
-as `screen`'s do; its card is also posted in the call's room, where only the caller decides it. The approved write runs
-only while the caller still holds a live presenter: a press whose approval waits longer than
-`calls/presenter@mcp-hold-minutes` (5) loses its hold, and its retry runs nothing and marks the approval failed. Only a press is a run;
-the other actions read with none. The browser is worked from the session's node only: in a cluster, route an MCP
-client's requests to one node (sticky sessions); on another node `present` answers so. Tested in
-`crates/moqui-llm/tests/mcp_present.rs` (the host's presenter faked) and
-`crates/moqui-host/src/presenter/control_tests.rs` (who starts, directs and stops, on the call's rows).
+`present` is listed when the Assist presenter is on and a browser worker is connected to the node ([Assist, Presenter in
+a call](Assist.md#presenter-in-a-call)): the browser the people in a call watch as a screen share. Its `action` is
+`start` (`callSessionId`, `profileId`; only a host of the call), `look`, `go` (`path` or `url`), `find`, `do`, `size` or
+`stop`; `session` names the presenter when the caller directs more than one. A `do` on a `ref` acts in that browser,
+whose account only reads; a `do` with `press` (and `set`) presses a button of its screen as the caller, through the
+screen tool (refused when the policy does not offer `screen`), so a write waits for its approval as `screen`'s do; its
+card is also posted in the call's room, where only the caller decides it. The approved write runs only while the caller
+still holds a live presenter: a press whose approval waits longer than `calls/presenter@mcp-hold-minutes` (5) loses its
+hold, and its retry runs nothing and marks the approval failed. Only a press is a run; the other actions read with none.
+The browser is worked from the session's node only: in a cluster, route an MCP client's requests to one node (sticky
+sessions); on another node `present` answers so. Tested in `crates/moqui-llm/tests/mcp_present.rs` (the host's presenter
+faked) and `crates/moqui-host/src/presenter/control_tests.rs` (who starts, directs and stops, on the call's rows).
 
 `screen` takes a `session`: leave it out and the call opens a new screen session, whose id the result names (in its
 text and as `_meta["org.moqui/session"]`); pass it to go on from that screen. A session is the caller's alone, and one

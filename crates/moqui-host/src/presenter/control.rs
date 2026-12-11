@@ -69,7 +69,7 @@ fn logged(err: &dyn std::fmt::Display, said: &str) -> String {
 }
 
 fn failed(err: &LibError) -> String {
-    logged(err, "the presenter could not be read")
+    logged(err, moqui_llm::presenter::UNREADABLE)
 }
 
 /// The errors a service call added to the message facade since `mark`, taken out of it.
@@ -82,7 +82,7 @@ fn errors_since(mark: Option<moqui_core::context::ErrorMark>) -> Vec<String> {
 /// `start`: `start#PresenterSession` as the caller (its own checks: a host of the call, the profile's use, the call's
 /// encryption and room, a worker), then the caller's hold.
 pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, request: &ControlStart) -> Result<Control, String> {
-    let facade = factory.entity().ok_or("the presenter could not be read")?;
+    let facade = factory.entity().ok_or(moqui_llm::presenter::UNREADABLE)?;
     let user = me();
     if user.is_empty() || user != request.user_id {
         return Err("the presenter starts only as the signed-in caller".to_string());
@@ -369,7 +369,7 @@ pub(crate) fn control(
     named: Option<&str>,
     take: bool,
 ) -> Result<Control, String> {
-    let facade = factory.entity().ok_or("the presenter could not be read")?;
+    let facade = factory.entity().ok_or(moqui_llm::presenter::UNREADABLE)?;
     if user.is_empty() || user != me() {
         return Err("the presenter is directed only as the signed-in caller".to_string());
     }
@@ -539,7 +539,7 @@ fn free_session(
 /// `stop`: a host of the session's call, or an AgentAdmin, ends it through `end#PresenterSession` (the one `named`,
 /// else their only one), whoever holds it; one who may not end it lets go of their hold, and it goes on.
 pub(crate) fn stop(factory: &Arc<ExecutionContextFactory>, user: &str, named: Option<&str>) -> Result<String, String> {
-    let facade = factory.entity().ok_or("the presenter could not be read")?;
+    let facade = factory.entity().ok_or(moqui_llm::presenter::UNREADABLE)?;
     if user.is_empty() || user != me() {
         return Err("the presenter is stopped only as the signed-in caller".to_string());
     }

@@ -58,6 +58,8 @@ struct Stage {
     elsewhere: bool,
     /// An approved write was run.
     executed: bool,
+    /// The presenter's rows cannot be read now.
+    unreadable: bool,
 }
 
 static STAGE: Mutex<Stage> = Mutex::new(Stage {
@@ -68,6 +70,7 @@ static STAGE: Mutex<Stage> = Mutex::new(Stage {
     status: String::new(),
     elsewhere: false,
     executed: false,
+    unreadable: false,
 });
 
 fn stage() -> std::sync::MutexGuard<'static, Stage> {
@@ -125,6 +128,9 @@ impl PresenterHooks for FakePresenter {
         _session: Option<&str>,
         _take: bool,
     ) -> Result<Control, String> {
+        if stage().unreadable {
+            return Err(moqui_llm::presenter::UNREADABLE.to_string());
+        }
         if user_id != HOST || !stage().started {
             return Err("You direct no presenter: start one in a call you host with action start".to_string());
         }
@@ -537,14 +543,31 @@ fn a_press_that_writes_waits_for_its_approval_and_needs_url_elicitation() {
         matches!(applied, moqui_llm::testkit::agents::ApprovalApplied::Applied),
         "the approval is decided"
     );
-    let (_, retried) = rpc(
-        &bed,
-        &host,
-        "tools/call",
-        json!({"name": "present", "arguments": {"action": "do", "press": "Save", "set": {"Name": "New"}},
-            "requestState": asked["result"]["requestState"], "inputResponses": {"approval": {"action": "accept"}},
-            "_meta": meta(url_caps())}),
+    let retry = |state: &Json| {
+        rpc(
+            &bed,
+            &host,
+            "tools/call",
+            json!({"name": "present", "arguments": {"action": "do", "press": "Save", "set": {"Name": "New"}},
+                "requestState": state, "inputResponses": {"approval": {"action": "accept"}},
+                "_meta": meta(url_caps())}),
+        )
+        .1
+    };
+    // the presenter cannot be read for a moment: this retry runs nothing, and the approval waits for the next
+    stage().unreadable = true;
+    let waiting = retry(&asked["result"]["requestState"]);
+    stage().unreadable = false;
+    assert_eq!(waiting["result"]["resultType"], "input_required", "{waiting}");
+    assert_eq!(
+        moqui_llm::approval::load(&facade, &approval_id)
+            .unwrap()
+            .unwrap()
+            .status,
+        moqui_llm::approval::ApprovalStatus::Approved
     );
+    assert!(!stage().executed);
+    let retried = retry(&waiting["result"]["requestState"]);
     assert_eq!(retried["result"]["isError"], true, "{retried}");
     assert!(text(&retried).contains("not live now (AgpnPaused)"), "{retried}");
     assert!(!stage().executed, "the approved write did not run");
