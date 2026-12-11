@@ -128,6 +128,7 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "userId", [], None, leaf, user_id),
         method!("ec.user", "loginKeyKind", [], None, leaf, login_key_kind),
         method!("ec.user", "loginKeyId", [], None, leaf, login_key_id),
+        method!("ec.user", "agentId", [], None, leaf, agent_id),
         method!("ec.user", "loginRules", [], login_rules),
         method!("ec.user", "initialAdminLocal", [], None, leaf, initial_admin_local),
     ],
@@ -513,6 +514,18 @@ fn login_key_kind(_: &mut Call<'_>) -> Result<Ret, HostError> {
 /// device it is sent from by it (plans/archive/Location-Sharing.md §3.1).
 fn login_key_id(_: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(crate::user::login_key_id().into())
+}
+
+/// `agentId`: the agent this execution context works for ([`crate::context::AgentOrigin`]): the run whose tool called
+/// the service or rendered the screen (MCP, A2A, the drawer, a chat or job run) and its async work; null for a person's
+/// own request, and for an origin that carries only a narrowing or a mesh session. Chat leaves an agent's reads out of
+/// encrypted rooms and rooms with outside members by it (`find#AgentHiddenRooms`).
+fn agent_id(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    let agent = ExecutionContext::with_current(|ec| ec.agent_origin())
+        .flatten()
+        .map(|origin| origin.agent_id)
+        .filter(|agent_id| !agent_id.is_empty());
+    Ok(agent.into())
 }
 
 fn has_permission(call: &mut Call<'_>) -> Result<Ret, HostError> {

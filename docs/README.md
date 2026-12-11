@@ -81,6 +81,7 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [Constitution.md](ai/Constitution.md) | The Constitution: shared guidance for people and agent runs, its sources, editing, prompt section and references |
 | [A2A.md](ai/A2A.md) | The agent-to-agent server and client (A2A 1.0) |
 | [MCP.md](ai/MCP.md) | The MCP tool server for AI agents and coding assistants, and the MCP client |
+| [Connect-Claude.md](ai/Connect-Claude.md) | Connecting Claude Code, the Claude API and the Agent SDK to the MCP server: an account per agent, keys, approvals |
 | [Gateway.md](ai/Gateway.md) | The OpenAI-compatible LLM gateway at `/llm/v1`, and the LLM embedder |
 | [Built-In-Models.md](ai/Built-In-Models.md) | The built-in engine's model catalog (`ml/catalog.json`), the model store, sessions, the `ml` settings and hardware detection |
 | [Agent-Code.md](ai/Agent-Code.md) | Agent Code: coding agents on conversations, the command pipeline, the `/agentws` socket and the settings |

@@ -1286,3 +1286,81 @@ fn an_exposure_with_mcp_approval_never_is_not_offered() {
         "{names:?}"
     );
 }
+
+#[test]
+fn an_agents_chat_read_leaves_out_encrypted_rooms_and_rooms_with_outside_members() {
+    // ChatServices.find#AgentHiddenRooms, which get#Timeline and search#ChatEvents ask for an agent's read
+    // (docs/ai/Connect-Claude.md): it reads ec.user.agentId, which an MCP call sets for reads too
+    let bed = bed("");
+    row(
+        &bed.facade,
+        crate::tools::catalog::EXPOSURE,
+        &[
+            ("toolName", "chat_hidden"),
+            ("serviceName", "org.moqui.chat.ChatServices.find#AgentHiddenRooms"),
+            ("title", "Hidden rooms"),
+            ("classificationEnumId", "AgclRead"),
+            ("exposeMcp", "Y"),
+            ("exposeAssistant", "N"),
+            ("lockVersion", "1"),
+        ],
+    );
+    const OUTSIDER: &str = "mcp.outsider";
+    row(
+        &bed.facade,
+        "moqui.security.UserAccount",
+        &[("userId", OUTSIDER), ("username", OUTSIDER), ("userFullName", OUTSIDER)],
+    );
+    for (room, encrypted) in [("ROOM_PLAIN", "N"), ("ROOM_SEALED", "Y"), ("ROOM_MIXED", "N")] {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatRoom",
+            &[("chatRoomId", room), ("roomName", room), ("encrypted", encrypted)],
+        );
+    }
+    for (room, actor, user) in [
+        ("ROOM_PLAIN", "A1", USER),
+        ("ROOM_SEALED", "A2", USER),
+        ("ROOM_MIXED", "A3", USER),
+        ("ROOM_MIXED", "A4", OUTSIDER),
+    ] {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatRoomMember",
+            &[("chatRoomId", room), ("chatActorId", actor), ("userId", user)],
+        );
+    }
+    let _entered = bed.ctx.enter();
+    let (key, _) = ready(&bed);
+    grant(&bed, OUTSIDER, "EXTERNAL_USER");
+    let rooms = json!({"chatRoomIdList": ["ROOM_PLAIN", "ROOM_SEALED", "ROOM_MIXED"]});
+    let found = call(&bed, &key, "chat_hidden", rooms.clone(), json!({}));
+    let text = text_of(&found["result"]);
+    assert_eq!(found["result"]["isError"], false, "{found}");
+    assert!(text.contains("ROOM_SEALED") && text.contains("encryptedRoom"), "{text}");
+    assert!(
+        text.contains("ROOM_MIXED") && text.contains("externalMembers"),
+        "{text}"
+    );
+    assert!(!text.contains("ROOM_PLAIN"), "{text}");
+    // a person's own call, no agent: nothing is hidden
+    let parameters = std::collections::BTreeMap::from([(
+        "chatRoomIdList".to_string(),
+        moqui_lib::json::from_json(&rooms["chatRoomIdList"]),
+    )]);
+    let options = moqui_core::service::call::CallOptions {
+        disable_authz: true,
+        ..Default::default()
+    };
+    let out = moqui_core::service::call::sync_checked(
+        "org.moqui.chat.ChatServices.find#AgentHiddenRooms",
+        &parameters,
+        &options,
+    )
+    .unwrap();
+    assert_eq!(
+        out.get("hiddenRoomIdList").map(moqui_lib::json::to_json),
+        Some(json!([])),
+        "{out:?}"
+    );
+}

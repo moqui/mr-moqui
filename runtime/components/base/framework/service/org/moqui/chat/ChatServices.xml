@@ -150,7 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
     The agent entry point (for the Assist port, mr-moqui Phase 13): a room member with roleEnumId CmrAgent is a service
     user (an AgentDefinition's chatUserId: add#Member and set#MemberRole refuse the role for anyone else) whose agentRef names a service; each message from another member is handed to it by deliver#AgentMessage, run
     asynchronously with the message in its parameters. The agent answers by calling send#Message with senderUserId (as
-    internal work). The framework's agents (org.moqui.agent.AgentServices.handle#ChatMessage, crates/moqui-core/src/llm/chat.rs)
+    internal work). The framework's agents (org.moqui.agent.AgentServices.handle#ChatMessage, crates/moqui-llm/src/chat.rs)
     post their approvals, questions and replies as cards (send#AssistCard, content.assist, changed in place with
     update#AssistCard) and type with a status text (signal#Typing statusText).
 
@@ -302,6 +302,36 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="externalUserIdList" type="List"/>
             <parameter name="anyExternal" type="Boolean"/>
         </out-parameters>
+    </service>
+
+    <service verb="find" noun="AgentHiddenRooms" allow-remote="false">
+        <description>Internal: of chatRoomIdList, the rooms an agent's read leaves out when this context works for an
+            agent (ec.user.agentId: an MCP, A2A, chat or job run; docs/ai/Connect-Claude.md): an encrypted room, whose text
+            the server does not have, and a room with a current member from outside the organization (EXTERNAL_USER, or a
+            member with no user; a failed check counts as outside), whose messages are not sent to an agent's model, the
+            rule the chat agent follows (crates/moqui-llm/src/chat.rs). None when the context works for no agent.</description>
+        <in-parameters><parameter name="chatRoomIdList" type="List"/></in-parameters>
+        <out-parameters>
+            <parameter name="hiddenRoomIdList" type="List"/>
+            <parameter name="reasonByRoom" type="Map"><description>encryptedRoom or externalMembers, by chatRoomId</description></parameter>
+        </out-parameters>
+        <actions><script><![CDATA[
+            hiddenRoomIdList = []; reasonByRoom = {}
+            if (!ec.user.agentId || !chatRoomIdList || !chatRoomIdList.length) return
+            const ids = Array.from(new Set(Array.from(chatRoomIdList).map(String)))
+            for (const row of ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', ids).condition('encrypted', 'Y')
+                    .selectField('chatRoomId').disableAuthz().list()) reasonByRoom[row.chatRoomId] = 'encryptedRoom'
+            const open = ids.filter((id) => !reasonByRoom[id])
+            const members = open.length ? Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', 'in', open)
+                    .selectField('chatRoomId').selectField('userId').selectField('leftDate').disableAuthz().list()).filter((row) => !row.leftDate) : []
+            const userIds = Array.from(new Set(members.map((row) => row.userId).filter((id) => id)))
+            const out = userIds.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers')
+                    .parameter('userIdList', userIds).disableAuthz().call() : null
+            // the check failed: every member counts as outside
+            const external = out && out.externalUserIdList ? new Set(out.externalUserIdList) : new Set(userIds)
+            for (const row of members) if (!row.userId || external.has(row.userId)) reasonByRoom[row.chatRoomId] = 'externalMembers'
+            hiddenRoomIdList = ids.filter((id) => reasonByRoom[id])
+        ]]></script></actions>
     </service>
 
     <service verb="get" noun="RefusedUsers" allow-remote="false">
@@ -2332,6 +2362,16 @@ along with this software (see the LICENSE.md file). If not, see
             const roomOut = ec.service.sync().name('org.moqui.chat.ChatServices.get#Room').parameters({chatRoomId: chatRoomId,
                 recordEntityName: recordEntityName, recordId: recordId}).call()
             if (ec.message.hasError() || !roomOut.room) return
+            // an agent's read (MCP, A2A, a chat or job run) gets no encrypted room and no room with outside members
+            if (ec.user.agentId) {
+                const why = ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                        .parameter('chatRoomIdList', [roomOut.room.chatRoomId]).call().reasonByRoom?.[roomOut.room.chatRoomId]
+                if (why) {
+                    ec.message.addError(why === 'encryptedRoom' ? ec.l10n.localize('An agent does not read an encrypted room')
+                            : ec.l10n.localize('An agent does not read a room with members from outside the organization'))
+                    return
+                }
+            }
             room = roomOut.room; access = roomOut.access; memberList = roomOut.memberList
             chatRoomId = room.chatRoomId
             lastReadEventSeq = roomOut.member ? roomOut.member.lastReadEventSeq : null
@@ -5411,6 +5451,15 @@ along with this software (see the LICENSE.md file). If not, see
                             .map((row) => row.chatRoomId) : [])
                     myRooms = myRooms.filter((id) => !recordIds.has(id))
                 }
+            }
+            // an agent's search (MCP, A2A, a chat or job run): only the rooms the user is in, less the encrypted ones and
+            // those with members from outside the organization (find#AgentHiddenRooms)
+            if (ec.user.agentId) {
+                includePublic = false
+                const hiddenIds = new Set(myRooms.length ? ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                        .parameter('chatRoomIdList', myRooms).call().hiddenRoomIdList || [] : [])
+                if (hiddenIds.size && chatRoomId) { reasonCode = 'agentHiddenRoom'; ec.message.addError(ec.l10n.localize('An agent does not read a room with members from outside the organization')); return }
+                myRooms = myRooms.filter((id) => !hiddenIds.has(id))
             }
             // the encrypted rooms (C7) are left out: the server has no text of them
             if (myRooms.length) {
