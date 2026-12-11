@@ -30,7 +30,9 @@
 //! (`update#AssistCard`, pushed as an update); the answer goes into the thread of the triggering message (in a direct
 //! room, the timeline) as the agent, with the run named so a client shows "View run". Steps stay out of the room. An
 //! MCP client's press on a presenter it directs (the `present` tool) has its approval card in the call's room as well,
-//! posted by the presenter's chat user; nothing else of that run is, and only its requester decides it.
+//! posted by the presenter's chat user; nothing else of that run is, and only its requester decides it. A remote member's
+//! write in its turn ([`crate::remote_member`]) has its card in the turn's room, posted by the member, and is decided
+//! as a chat run's card; the member never decides it.
 //!
 //! Who decides a room's approval card (answered question 12): any human user who may post in the room, through the
 //! card's button ([`decide_chat_card`], `chatAssistCard` in webroot.xml), with the decision rules of
