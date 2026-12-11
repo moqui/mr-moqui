@@ -24,11 +24,21 @@
 //! | The clone stops at the booking's bytes or inodes and removes the partial copy | The booking is the limit, before the XFS hard quota |
 //! | Modes and times are kept; owners are not | The node agent applies ownership after the clone (03 §3.4) |
 
+#[cfg(unix)]
 use std::fs::{self, File, OpenOptions};
+#[cfg(not(unix))]
+use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(unix)]
 use std::path::{Component, Path, PathBuf};
+#[cfg(not(unix))]
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(not(unix))]
+use std::time::Duration;
 
 const MIB: u64 = 1024 * 1024;
 
@@ -173,6 +183,7 @@ pub struct Cloned {
 }
 
 /// Clone the seed copy at `src` into the new directory `dst`. Both resolve under `mount`.
+#[cfg(unix)]
 pub fn clone_tree(mount: &Path, src: &Path, dst: &Path, booking: &Booking) -> Result<Cloned, CloneError> {
     let started = Instant::now();
     let mount = mount.canonicalize()?;
@@ -217,6 +228,7 @@ pub fn clone_tree(mount: &Path, src: &Path, dst: &Path, booking: &Booking) -> Re
 }
 
 /// Make the partial copy writable and remove it. A read-only directory would stop `remove_dir_all`.
+#[cfg(unix)]
 fn remove_partial(dst: &Path) {
     let mut stack = vec![dst.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -232,6 +244,7 @@ fn remove_partial(dst: &Path) {
     let _ = fs::remove_dir_all(dst);
 }
 
+#[cfg(unix)]
 struct Copy {
     device: u64,
     booking: Booking,
@@ -240,6 +253,7 @@ struct Copy {
     dirs: Vec<(PathBuf, fs::Metadata)>,
 }
 
+#[cfg(unix)]
 impl Copy {
     fn count(&mut self, bytes: u64) -> Result<(), CloneError> {
         self.made.bytes += round_up(bytes, 4096);
@@ -289,6 +303,7 @@ impl Copy {
     }
 }
 
+#[cfg(unix)]
 fn times(meta: &fs::Metadata) -> fs::FileTimes {
     let at = |secs: i64, nanos: i64| {
         let offset = Duration::new(secs.unsigned_abs(), nanos.clamp(0, 999_999_999) as u32);
@@ -303,6 +318,7 @@ fn times(meta: &fs::Metadata) -> fs::FileTimes {
         .set_modified(at(meta.mtime(), meta.mtime_nsec()))
 }
 
+#[cfg(unix)]
 fn clone_file(from: &Path, to: &Path, meta: &fs::Metadata) -> Result<(), CloneError> {
     // limit: workspace.clone
     let source = OpenOptions::new()
@@ -334,12 +350,19 @@ fn ficlone(source: &File, target: &File) -> io::Result<()> {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn ficlone(_source: &File, _target: &File) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
+/// Clone the seed copy at `src` into the new directory `dst`. Unsupported on non-Unix platforms.
+#[cfg(not(unix))]
+pub fn clone_tree(_mount: &Path, _src: &Path, _dst: &Path, _booking: &Booking) -> Result<Cloned, CloneError> {
+    Err(CloneError::Io(io::Error::from(io::ErrorKind::Unsupported)))
+}
+
 /// Free bytes on the filesystem that holds `path`, for the `df` check.
+#[cfg(unix)]
 pub fn free_bytes(path: &Path) -> io::Result<u64> {
     use std::os::unix::ffi::OsStrExt;
     let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
@@ -350,4 +373,10 @@ pub fn free_bytes(path: &Path) -> io::Result<u64> {
         return Err(io::Error::last_os_error());
     }
     Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
+/// Free bytes on the filesystem that holds `path`. Unsupported on non-Unix platforms.
+#[cfg(not(unix))]
+pub fn free_bytes(_path: &Path) -> io::Result<u64> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
 }

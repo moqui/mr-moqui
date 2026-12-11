@@ -27,6 +27,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -243,7 +244,7 @@ impl Index {
             root_id.to_owned(),
             Root {
                 path,
-                dev: meta.dev(),
+                dev: file_dev(&meta),
                 readers: readers.iter().map(|r| (*r).to_owned()).collect(),
                 acl_generation: 1,
             },
@@ -344,7 +345,7 @@ impl Index {
             let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
             };
-            if meta.file_type().is_symlink() || meta.dev() != root.dev {
+            if meta.file_type().is_symlink() || file_dev(&meta) != root.dev {
                 report.skipped += 1;
                 continue;
             }
@@ -471,16 +472,40 @@ impl Index {
     }
 }
 
+#[cfg(unix)]
+fn file_dev(meta: &fs::Metadata) -> u64 {
+    meta.dev()
+}
+
+#[cfg(not(unix))]
+fn file_dev(_meta: &fs::Metadata) -> u64 {
+    0
+}
+
+#[cfg(unix)]
+fn file_mtime(meta: &fs::Metadata) -> i64 {
+    meta.mtime()
+}
+
+#[cfg(not(unix))]
+fn file_mtime(meta: &fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0)
+}
+
 /// Read one note: no links (`O_NOFOLLOW`), the root's file system only, at most `max` bytes.
 fn read_note(path: &Path, dev: u64, max: u64) -> Option<(Vec<u8>, i64)> {
     // limit: labnotes.index
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let file = opts.open(path).ok()?;
     let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.dev() != dev || meta.len() > max {
+    if !meta.is_file() || file_dev(&meta) != dev || meta.len() > max {
         return None;
     }
     let mut body = Vec::new();
@@ -488,7 +513,7 @@ fn read_note(path: &Path, dev: u64, max: u64) -> Option<(Vec<u8>, i64)> {
     if body.len() as u64 > max {
         return None;
     }
-    Some((body, meta.mtime()))
+    Some((body, file_mtime(&meta)))
 }
 
 /// The one result serializer: a JSON array of strings, nothing else.

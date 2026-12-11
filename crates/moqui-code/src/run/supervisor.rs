@@ -1304,6 +1304,6 @@ fn end_without_turn(facade: &EntityFacade, run: &EntityValue, detail: &str) -> R
     .map(|_| ())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "supervisor_tests.rs"]
 mod tests;

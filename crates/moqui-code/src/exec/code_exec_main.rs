@@ -24,15 +24,20 @@
 //!
 //! `code-exec attempt <runId>` and `code-exec revoke` send one control request to the socket and exit.
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::path::PathBuf;
 
+#[cfg(unix)]
 use moqui_code::exec::{control, parse_uids, Policy, Request, Server};
 
+#[cfg(unix)]
 fn var(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_owned())
 }
 
+#[cfg(unix)]
 fn main() -> std::io::Result<()> {
     let socket = PathBuf::from(var("CODE_EXEC_SOCK", "/run/moqui/exec.sock"));
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -67,4 +72,12 @@ fn main() -> std::io::Result<()> {
     // SO_PEERCRED is the gate, so every UID in the pod may connect.
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o666))?;
     server.serve(&listener)
+}
+
+#[cfg(not(unix))]
+fn main() -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "code-exec requires Unix",
+    ))
 }

@@ -207,6 +207,7 @@ fn wait_gone(pid: u32, start: Option<u64>, grace: Duration) -> bool {
 
 /// Stop a process that this adapter has no handle for: SIGTERM, wait, SIGKILL, wait. Only the exact process (same
 /// start time) gets a signal.
+#[cfg(unix)]
 fn stop_leftover(pid: u32, start: Option<u64>, grace: Duration) -> bool {
     if !alive(pid, start) {
         return true;
@@ -227,6 +228,11 @@ fn stop_leftover(pid: u32, start: Option<u64>, grace: Duration) -> bool {
             return true;
         }
     }
+    false
+}
+
+#[cfg(not(unix))]
+fn stop_leftover(_pid: u32, _start: Option<u64>, _grace: Duration) -> bool {
     false
 }
 

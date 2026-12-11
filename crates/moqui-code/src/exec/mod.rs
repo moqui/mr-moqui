@@ -27,15 +27,26 @@
 //! The protocol is JSON lines. Each line is one [`Request`] or one [`Event`]. Byte data is base64.
 
 use std::collections::{BTreeMap, HashMap};
+#[cfg(unix)]
 use std::io::{self, BufRead, BufReader, Read, Write};
+#[cfg(not(unix))]
+use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(unix)]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Component, Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
+#[cfg(not(unix))]
+use std::time::Duration;
 
+#[cfg(unix)]
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
@@ -48,10 +59,13 @@ pub const MAX_LINE: usize = 1024 * 1024;
 /// The argv and env bytes of one spawn.
 pub const MAX_ARGV_BYTES: usize = 256 * 1024;
 /// The bytes of one output frame.
+#[cfg(unix)]
 const CHUNK: usize = 32 * 1024;
 /// The time that `code-exec` waits for the pipes to close after the group is killed.
+#[cfg(unix)]
 const DRAIN: Duration = Duration::from_secs(2);
 
+#[cfg(unix)]
 fn b64() -> base64::engine::GeneralPurpose {
     base64::engine::general_purpose::STANDARD
 }
@@ -312,6 +326,7 @@ pub fn check(
     })
 }
 
+#[cfg(unix)]
 fn kill_group(pgid: u32) {
     if let Some(pid) = i32::try_from(pgid).ok().and_then(rustix::process::Pid::from_raw) {
         // ESRCH: the group is gone already.
@@ -319,6 +334,10 @@ fn kill_group(pgid: u32) {
     }
 }
 
+#[cfg(not(unix))]
+fn kill_group(_pgid: u32) {}
+
+#[cfg(unix)]
 fn send(writer: &mut UnixStream, event: &Event) -> io::Result<()> {
     let mut line = serde_json::to_vec(event).map_err(io::Error::other)?;
     line.push(b'\n');
@@ -326,6 +345,7 @@ fn send(writer: &mut UnixStream, event: &Event) -> io::Result<()> {
 }
 
 /// Read one line of at most [`MAX_LINE`] bytes. `None` at end of stream or on a longer line.
+#[cfg(unix)]
 fn read_line<R: BufRead>(reader: &mut R) -> Option<Vec<u8>> {
     let mut buf = Vec::new();
     let limit = u64::try_from(MAX_LINE).unwrap_or(u64::MAX) + 1;
@@ -337,6 +357,7 @@ fn read_line<R: BufRead>(reader: &mut R) -> Option<Vec<u8>> {
 }
 
 /// One line on stderr for the container log. No request data goes here.
+#[cfg(unix)]
 fn log(message: &str) {
     eprintln!("code-exec: {message}");
 }
@@ -363,6 +384,7 @@ impl Request {
 /// # Errors
 ///
 /// The socket option is not readable.
+#[cfg(unix)]
 pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     use std::os::fd::AsRawFd as _;
     let mut cred = libc::ucred {
@@ -390,6 +412,7 @@ pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     Ok(cred.uid)
 }
 
+#[cfg(unix)]
 enum Msg {
     Out(Vec<u8>),
     Err(Vec<u8>),
@@ -399,6 +422,7 @@ enum Msg {
     Lost,
 }
 
+#[cfg(unix)]
 fn pump(mut pipe: impl Read + Send + 'static, out: bool, send: mpsc::Sender<Msg>) {
     // limit: exec.spawn (one reader per pipe of a counted spawn)
     std::thread::spawn(move || {
@@ -422,6 +446,7 @@ fn pump(mut pipe: impl Read + Send + 'static, out: bool, send: mpsc::Sender<Msg>
 /// The `code-exec` server. Clone it to share the state with an accept loop.
 #[derive(Clone)]
 pub struct Server {
+    #[cfg_attr(not(unix), allow(dead_code))]
     policy: Arc<Policy>,
     state: Arc<Mutex<State>>,
 }
@@ -470,6 +495,7 @@ impl Server {
     /// # Errors
     ///
     /// The listener fails.
+    #[cfg(unix)]
     pub fn serve(&self, listener: &UnixListener) -> io::Result<()> {
         for stream in listener.incoming() {
             let stream = stream?;
@@ -481,6 +507,7 @@ impl Server {
     }
 
     /// Serve one connection: one control request, or one spawn to its end.
+    #[cfg(unix)]
     pub fn handle(&self, stream: UnixStream) {
         let mut writer = match stream.try_clone() {
             Ok(writer) => writer,
@@ -520,6 +547,7 @@ impl Server {
         let _ = send(&mut writer, &reply);
     }
 
+    #[cfg(unix)]
     fn spawn(&self, uid: u32, spawn: &Spawn, reader: BufReader<UnixStream>, mut writer: UnixStream) {
         let checked = {
             let state = self.state();
@@ -608,6 +636,7 @@ impl Server {
     }
 
     /// Relay output until the command exits and both pipes close. Kill the group on a limit.
+    #[cfg(unix)]
     fn watch(
         &self,
         prepared: &Prepared,
@@ -702,6 +731,7 @@ impl Server {
 }
 
 /// Copy `stdin` frames from the client to the command. A closed connection or a bad line sends [`Msg::Lost`].
+#[cfg(unix)]
 fn relay_stdin(mut reader: BufReader<UnixStream>, stdin: Option<std::process::ChildStdin>, tx: mpsc::Sender<Msg>) {
     // limit: exec.spawn (one stdin relay per counted spawn)
     std::thread::spawn(move || {
@@ -759,12 +789,14 @@ impl Outcome {
     }
 }
 
+#[cfg(unix)]
 fn write_line(stream: &mut UnixStream, request: &Request) -> io::Result<()> {
     let mut line = serde_json::to_vec(request).map_err(io::Error::other)?;
     line.push(b'\n');
     stream.write_all(&line)
 }
 
+#[cfg(unix)]
 fn read_event(reader: &mut BufReader<UnixStream>) -> io::Result<Event> {
     let line = read_line(reader).ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "exec socket closed"))?;
     serde_json::from_slice(&line).map_err(io::Error::other)
@@ -775,6 +807,7 @@ fn read_event(reader: &mut BufReader<UnixStream>) -> io::Result<Event> {
 /// # Errors
 ///
 /// The socket fails, or `code-exec` refuses the request.
+#[cfg(unix)]
 pub fn control(socket: &Path, request: &Request) -> io::Result<()> {
     // limit: exec.spawn (one control connection per call)
     let mut stream = UnixStream::connect(socket)?;
@@ -785,11 +818,22 @@ pub fn control(socket: &Path, request: &Request) -> io::Result<()> {
     }
 }
 
+/// Send one control request.
+///
+/// # Errors
+///
+/// Always returns [`io::ErrorKind::Unsupported`] on non-Unix platforms.
+#[cfg(not(unix))]
+pub fn control(_socket: &Path, _request: &Request) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "code-exec requires Unix"))
+}
+
 /// Run one spawn through `code-exec`: relay `stdin` until its end, and write the output to `out` and `err`.
 ///
 /// # Errors
 ///
 /// The socket fails, or the server breaks the protocol.
+#[cfg(unix)]
 pub fn call(
     socket: &Path,
     spawn: &Spawn,
@@ -839,12 +883,28 @@ pub fn call(
     }
 }
 
+/// Run one spawn through `code-exec`.
+///
+/// # Errors
+///
+/// Always returns [`io::ErrorKind::Unsupported`] on non-Unix platforms.
+#[cfg(not(unix))]
+pub fn call(
+    _socket: &Path,
+    _spawn: &Spawn,
+    _stdin: impl Read + Send + 'static,
+    _out: &mut dyn Write,
+    _err: &mut dyn Write,
+) -> io::Result<Outcome> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "code-exec requires Unix"))
+}
+
 /// Parse a comma-separated UID list, such as `1001,1002`. Bad entries are dropped.
 #[must_use]
 pub fn parse_uids(text: &str) -> Vec<u32> {
     text.split(',').filter_map(|s| s.trim().parse().ok()).collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "exec_tests.rs"]
 mod tests;

@@ -606,6 +606,6 @@ impl SessionRuntime for AcpSession {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "acp_tests.rs"]
 mod tests;

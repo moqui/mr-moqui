@@ -218,8 +218,11 @@ fn op_lab_refresh_refuses_links_and_bad_names_and_follows_hashes() {
     let outside = base.join("outside");
     note(&root, "a.md", "first outage note\n");
     note(&outside, "secret.md", "outage outside the root\n");
-    std::os::unix::fs::symlink(outside.join("secret.md"), root.join("link.md")).unwrap();
-    std::os::unix::fs::symlink(&outside, root.join("linkdir")).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside.join("secret.md"), root.join("link.md")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("linkdir")).unwrap();
+    }
     note(&root, &format!("{SECRET}.md"), "a D77 name\n");
     let deep = vec!["d".repeat(200); 6].join("/");
     note(&root, &format!("{deep}/deep.md"), "a name over 1 KiB\n");
@@ -230,8 +233,12 @@ fn op_lab_refresh_refuses_links_and_bad_names_and_follows_hashes() {
     ix.register("r", &root, &["alice"]).unwrap();
     let first = ix.refresh("r").unwrap();
     assert_eq!(first.indexed, 1, "{first:?}");
+    #[cfg(unix)]
+    let min_skipped = 5;
+    #[cfg(not(unix))]
+    let min_skipped = 3;
     assert!(
-        first.skipped >= 5,
+        first.skipped >= min_skipped,
         "two links, the D77 name, the control name, the long name: {first:?}"
     );
     let g = grant(&ix, "alice", &["r"]);

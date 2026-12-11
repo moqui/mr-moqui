@@ -560,6 +560,6 @@ impl SessionRuntime for CodexSession {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "codex_tests.rs"]
 pub(crate) mod tests;

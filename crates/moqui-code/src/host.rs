@@ -276,7 +276,10 @@ impl ProcessHost {
 /// Spawn, and spawn again a few times while exec fails with `ETXTBSY`: the binary is open for writing, by a CLI
 /// self-update or by another thread's fork that still holds a just-written file before its own exec.
 pub(crate) fn spawn_retrying(command: &mut Command) -> std::io::Result<Child> {
+    #[cfg(unix)]
     let busy = Some(rustix::io::Errno::TXTBSY.raw_os_error());
+    #[cfg(not(unix))]
+    let busy: Option<i32> = None;
     let mut tries = 0;
     loop {
         match command.spawn() {
@@ -428,12 +431,23 @@ impl HarnessProcess {
         self.exit
     }
 
+    #[cfg(unix)]
     fn signal(&self, signal: rustix::process::Signal) {
         // pid 0 is a launcher's harness: there is no process to signal (`Pid::from_raw(0)` is `None`)
         // the waiter thread has not reported an exit, so the pid is still this child's
         if let Some(pid) = i32::try_from(self.pid).ok().and_then(rustix::process::Pid::from_raw) {
             let _ = rustix::process::kill_process(pid, signal);
         }
+    }
+
+    fn signal_term(&self) {
+        #[cfg(unix)]
+        self.signal(rustix::process::Signal::TERM);
+    }
+
+    fn signal_kill(&self) {
+        #[cfg(unix)]
+        self.signal(rustix::process::Signal::KILL);
     }
 
     /// Stop the process in steps and wait for it: close stdin, wait, SIGTERM, wait, SIGKILL.
@@ -454,12 +468,12 @@ impl HarnessProcess {
             "agent code: harness {} did not stop after its stdin closed; SIGTERM",
             self.pid
         );
-        self.signal(rustix::process::Signal::TERM);
+        self.signal_term();
         if let Some(status) = self.wait_exit(grace) {
             return Some(status);
         }
         tracing::warn!("agent code: harness {} did not stop on SIGTERM; SIGKILL", self.pid);
-        self.signal(rustix::process::Signal::KILL);
+        self.signal_kill();
         self.wait_exit(grace)
     }
 }
@@ -469,11 +483,11 @@ impl Drop for HarnessProcess {
     fn drop(&mut self) {
         self.stdin = None;
         if self.try_exit().is_none() {
-            self.signal(rustix::process::Signal::TERM);
+            self.signal_term();
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "host_tests.rs"]
 mod tests;

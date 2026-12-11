@@ -134,12 +134,17 @@ fn en_conf_mounts_cwd_and_limits_stay_inside_the_grant() {
     let adapter = adapter(&root);
     let store = adapter.prepare(&storage("al_1")).unwrap();
     std::fs::create_dir_all(store.root.join("src")).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink("/etc", store.root.join("escape")).unwrap();
     let mounts = |paths: &[&str]| SessionSpec {
         mounts: paths.iter().map(PathBuf::from).collect(),
         ..SessionSpec::default()
     };
-    for bad in ["/etc", "..", "escape"] {
+    #[cfg(unix)]
+    let bad_mounts = ["/etc", "..", "escape"];
+    #[cfg(not(unix))]
+    let bad_mounts = ["/etc", ".."];
+    for bad in bad_mounts {
         assert!(
             matches!(
                 adapter.start("se_1", 1, &store, &mounts(&[bad])),

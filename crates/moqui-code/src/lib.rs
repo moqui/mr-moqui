@@ -180,7 +180,7 @@ mod parity_tests;
 mod preview_tests;
 #[cfg(test)]
 mod record_sign_tests;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod reflink_tests;
 #[cfg(test)]
 mod rollout_tests;

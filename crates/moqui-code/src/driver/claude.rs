@@ -568,6 +568,6 @@ impl SessionRuntime for ClaudeSession {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "claude_tests.rs"]
 mod tests;

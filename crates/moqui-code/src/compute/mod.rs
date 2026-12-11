@@ -33,7 +33,7 @@ pub mod kube;
 pub mod podman;
 pub mod process;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod podman_tests;
 #[cfg(test)]
 mod tests;

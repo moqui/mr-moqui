@@ -35,7 +35,10 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader};
+#[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
+#[cfg(windows)]
+use std::os::windows::process::ExitStatusExt;
 use std::path::Path;
 use std::process::ExitStatus;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -379,7 +382,11 @@ impl Replay {
                             }
                         }
                     }
-                    let _ = exit.send(ExitStatus::from_raw(if ok { 0 } else { 1 << 8 }));
+                    #[cfg(unix)]
+                    let raw_exit = if ok { 0 } else { 1 << 8 };
+                    #[cfg(windows)]
+                    let raw_exit = u32::from(!ok);
+                    let _ = exit.send(ExitStatus::from_raw(raw_exit));
                     self.update(|state| {
                         state.waiting = None;
                         state.exits += 1;
