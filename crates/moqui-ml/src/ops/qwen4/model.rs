@@ -347,7 +347,10 @@ impl Qwen4 {
                 router: g.dense(&p("ffn_gate_inp.weight"), None)?,
                 // A copy on the CPU for experts there: a decode step routes on the host's copy of its input.
                 router_host: if on_cpu && !placement.device.is_cpu() {
-                    Some(g.dense_on(&p("ffn_gate_inp.weight"), &Device::Cpu)?)
+                    Some(Linear::dense(
+                        g.dense_on(&p("ffn_gate_inp.weight"), &Device::Cpu)?,
+                        None,
+                    ))
                 } else {
                     None
                 },

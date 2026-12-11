@@ -110,10 +110,12 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        prompt. llama.cpp overlaps them with compute on a second stream; candle has one stream per device.
      - candle's WMMA grouped kernel reaches only about 3.4 TFLOPS: 2.5 ms for a Q4_K projection of 512 tokens.
        llama.cpp's `mul_mat_id` on mmq is the one to port.
-   - *Decode, next.* A CPU expert layer is about 0.5 ms. Its matmuls read the experts at about 44 GB/s; an earlier
-     probe's 84 GB/s was the CPU's L3 holding the same experts. Around them, small candle CPU ops (the weighted sum
-     alone 0.056 ms) and a quantization per projection take about 0.13 ms. One fused CPU pass (gate, up, SwiGLU, down
-     and the weighted sum) is next.
+   - *Decode, done 2026-12-11.* The experts' matmuls read at about 44 GB/s from memory (an earlier probe's 84 GB/s was
+     the CPU's L3 holding the same experts); around them small candle CPU ops took about 0.13 ms a layer.
+     - The fork's `QTensor::moe_swiglu_cpu` runs gate, up, SwiGLU, down and the weighted sum over plain buffers, and
+       the host's router is a `Linear` on the engine's few-rows path.
+     - The CPU experts went from 10.1 to 8.7 ms per decoded token, and decode reached 58 tok/s.
+     - An AVX-512 VNNI kernel for the indexed matmul is what is left there.
    - `RAYON_NUM_THREADS` 6 or 12 is faster than 24 when a GPU is in use.
 5. **Then the engine (§5).**
 
