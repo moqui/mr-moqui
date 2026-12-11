@@ -4,16 +4,16 @@
 # 3-command workflow:
 #   1. cp deploy/install/homelab.env.example deploy/install/homelab.env && $EDITOR deploy/install/homelab.env
 #   2. deploy/install/homelab-install.sh preflight
-#   3. deploy/install/homelab-install.sh install --host spongebob|reddesktop|gary|zenbook [--dry-run]
+#   3. deploy/install/homelab-install.sh install --host control-plane|gpu-worker|edge|workstation [--dry-run]
 #
 # Rollback any single host:
-#   deploy/install/homelab-install.sh uninstall --host spongebob|reddesktop|gary|zenbook [--dry-run]
+#   deploy/install/homelab-install.sh uninstall --host control-plane|gpu-worker|edge|workstation [--dry-run]
 #
 # Safety rules:
 #   - `preflight` is 100% read-only.
-#   - `gary` is NEVER touched unless `--host gary` is explicitly requested, and checks for live Chisel
+#   - `edge` is NEVER touched unless `--host edge` (or `$HOST_EDGE`) is explicitly requested, and checks for
 #     port conflicts before installing a side-by-side edge proxy.
-#   - `reddesktop` preserves its existing Fedora/Linux OS and proprietary 580-LTS Pascal GPU driver.
+#   - `gpu-worker` preserves its existing Linux OS and proprietary 580-LTS Pascal GPU driver.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -70,7 +70,7 @@ else
     echo "gpus: none detected"
 fi
 echo "k3s: $(command -v k3s >/dev/null 2>&1 && k3s --version | head -n1 || echo not-installed)"
-echo "chisel: $(pgrep -fa chisel 2>/dev/null | head -n2 | tr "\n" ";" || echo none)"
+echo "edge-port(${EDGE_HTTPS_PORT}): $(ss -tln 2>/dev/null | grep -q \":${EDGE_HTTPS_PORT} \" && echo in-use || echo free)"
 '
     if is_local "$host"; then
         bash -c "$probe"
@@ -119,7 +119,7 @@ harden_host() {
     fi
 }
 
-install_spongebob() {
+install_control_plane() {
     harden_host "$HOST_CONTROL_PLANE"
     log "Installing control plane + MR Moqui + Smithy + PostgreSQL 18 on $HOST_CONTROL_PLANE"
     run_on "$HOST_CONTROL_PLANE" "
@@ -164,7 +164,7 @@ rm -rf '$tmp_dir'
     log "Control plane ready on $HOST_CONTROL_PLANE."
 }
 
-install_reddesktop() {
+install_gpu_worker() {
     harden_host "$HOST_GPU_WORKER"
     log "Installing GPU worker + CDI + NVIDIA device plugin on $HOST_GPU_WORKER (preserving existing OS & 580-LTS Pascal driver)"
     local k3s_token="DRY_RUN_TOKEN"
@@ -208,12 +208,12 @@ kubectl apply -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.1
     fi
 }
 
-install_gary() {
+install_edge() {
     harden_host "$HOST_EDGE"
-    log "Installing Chisel-safe side-by-side edge proxy on $HOST_EDGE (port ${EDGE_HTTPS_PORT})"
+    log "Installing side-by-side edge proxy on $HOST_EDGE (port ${EDGE_HTTPS_PORT})"
     run_on "$HOST_EDGE" "
 if ss -tlnp 2>/dev/null | grep -q ':${EDGE_HTTPS_PORT} '; then
-    echo 'REFUSED: port ${EDGE_HTTPS_PORT} is already in use on ${HOST_EDGE} (protecting existing Chisel/services)' >&2
+    echo 'REFUSED: port ${EDGE_HTTPS_PORT} is already in use on ${HOST_EDGE} (protecting existing services)' >&2
     exit 1
 fi
 mkdir -p ~/.config/mr-code-edge
@@ -222,11 +222,11 @@ EDGE_HTTPS_PORT=${EDGE_HTTPS_PORT}
 UPSTREAM_CONTROL_PLANE=https://${CONTROL_PLANE_ADDR}:8443
 UPSTREAM_MR_CODE=http://${CONTROL_PLANE_ADDR}:${MR_CODE_PORT}
 EOF
-echo 'Edge side-by-side config written to ~/.config/mr-code-edge/edge.env (Chisel untouched).'
+echo 'Edge side-by-side config written to ~/.config/mr-code-edge/edge.env (existing services untouched).'
 "
 }
 
-install_zenbook() {
+install_workstation() {
     log "Configuring MR Code desktop client on $HOST_WORKSTATION (side-by-side with stock T3 Code)"
     run_on "$HOST_WORKSTATION" "
 mkdir -p ~/.config/mr-code
@@ -247,16 +247,16 @@ echo 'Wrote ~/.config/mr-code/selfhost.json (stock T3 Code untouched).'
 uninstall_host() {
     local target="$1"
     case "$target" in
-        "$HOST_CONTROL_PLANE"|spongebob)
+        "$HOST_CONTROL_PLANE"|control-plane)
             run_on "$HOST_CONTROL_PLANE" "if [[ -x /usr/local/bin/k3s-uninstall.sh ]]; then sudo /usr/local/bin/k3s-uninstall.sh; fi"
             ;;
-        "$HOST_GPU_WORKER"|reddesktop)
+        "$HOST_GPU_WORKER"|gpu-worker)
             run_on "$HOST_GPU_WORKER" "if [[ -x /usr/local/bin/k3s-agent-uninstall.sh ]]; then sudo /usr/local/bin/k3s-agent-uninstall.sh; fi"
             ;;
-        "$HOST_EDGE"|gary)
-            run_on "$HOST_EDGE" "rm -rf ~/.config/mr-code-edge && echo 'Removed MR Code edge config (Chisel untouched).'"
+        "$HOST_EDGE"|edge)
+            run_on "$HOST_EDGE" "rm -rf ~/.config/mr-code-edge && echo 'Removed MR Code edge config (existing services untouched).'"
             ;;
-        "$HOST_WORKSTATION"|zenbook)
+        "$HOST_WORKSTATION"|workstation)
             run_on "$HOST_WORKSTATION" "rm -rf ~/.config/mr-code && echo 'Removed MR Code client config (stock T3 Code untouched).'"
             ;;
         *) die "unknown host for uninstall: $target" ;;
@@ -278,23 +278,23 @@ case "$cmd" in
         cmd_preflight
         ;;
     install)
-        [[ -n "$TARGET_HOST" ]] || die "pass --host <spongebob|reddesktop|gary|zenbook|core>"
+        [[ -n "$TARGET_HOST" ]] || die "pass --host <control-plane|gpu-worker|edge|workstation|core>"
         case "$TARGET_HOST" in
-            spongebob|"$HOST_CONTROL_PLANE") install_spongebob ;;
-            reddesktop|"$HOST_GPU_WORKER") install_reddesktop ;;
-            gary|"$HOST_EDGE") install_gary ;;
-            zenbook|"$HOST_WORKSTATION") install_zenbook ;;
+            control-plane|"$HOST_CONTROL_PLANE") install_control_plane ;;
+            gpu-worker|"$HOST_GPU_WORKER") install_gpu_worker ;;
+            edge|"$HOST_EDGE") install_edge ;;
+            workstation|"$HOST_WORKSTATION") install_workstation ;;
             core)
-                install_spongebob
-                install_reddesktop
-                install_zenbook
-                log "Core homelab installed (gary skipped by default; run '--host gary' when ready)."
+                install_control_plane
+                install_gpu_worker
+                install_workstation
+                log "Core homelab installed (edge skipped by default; run '--host edge' when ready)."
                 ;;
-            *) die "unknown --host '$TARGET_HOST' (expected spongebob|reddesktop|gary|zenbook|core)" ;;
+            *) die "unknown --host '$TARGET_HOST' (expected control-plane|gpu-worker|edge|workstation|core)" ;;
         esac
         ;;
     uninstall)
-        [[ -n "$TARGET_HOST" ]] || die "pass --host <spongebob|reddesktop|gary|zenbook>"
+        [[ -n "$TARGET_HOST" ]] || die "pass --host <control-plane|gpu-worker|edge|workstation>"
         uninstall_host "$TARGET_HOST"
         ;;
     *)

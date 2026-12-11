@@ -202,9 +202,9 @@ fn kernel_panels_render_smithy_landings_mrs_and_cluster_gpus() {
     let m_lines = mr_links_panel(&mrs, 60);
     assert!(m_lines[1].contains("acme/app#42 (smithy) open [watching]"));
 
-    let nodes = vec![json!({"name": "reddesktop", "ready": true, "heavy": "1", "gpus": 2})];
+    let nodes = vec![json!({"name": "gpu-node-01", "ready": true, "heavy": "1", "gpus": 2})];
     let switches = vec![json!({"scope": "cell", "scopeId": "*", "reason": "drill"})];
     let c_lines = cluster_panel(&nodes, &switches, 60);
-    assert!(c_lines[1].contains("reddesktop") && c_lines[1].contains("gpu=2"));
+    assert!(c_lines[1].contains("gpu-node-01") && c_lines[1].contains("gpu=2"));
     assert!(c_lines[2].contains("SWITCH cell:* (drill)"));
 }

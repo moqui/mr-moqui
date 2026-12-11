@@ -92,7 +92,7 @@ and usage become features of Agent Code beside the external harnesses.
 | [14-Security](14-Security.md) | Permissions, scopes, access levels, gates, threats, audit, attack-surface docs. |
 | [15-Tests](15-Tests.md) | Regression and acceptance tests within the suite rules. |
 | [16-Phases](16-Phases.md) | Phases, order, exit checks, open decisions. |
-| [17-T3-Conversion-And-Homelab-Rollout](17-T3-Conversion-And-Homelab-Rollout.md) | Two-repo soft-fork architecture (`moqui/mr-code` on `pingdotgg/t3code` + `moqui/mr-moqui` platform), chunked GitHub ↔ Smithy migration, `reddesktop` GPU proof, 3-command homelab installer (`spongebob`/`reddesktop`/`gary`/`zenbook`), and chunks M1–M7. |
+| [17-T3-Conversion-And-Homelab-Rollout](17-T3-Conversion-And-Homelab-Rollout.md) | Two-repo soft-fork architecture (`moqui/mr-code` on `pingdotgg/t3code` + `moqui/mr-moqui` platform), chunked GitHub ↔ Smithy migration, GPU worker CUDA/CDI proof, 3-command homelab installer (`control-plane`/`gpu-worker`/`edge`/`workstation`), host OOM guards, and chunks M1–M7. |
 
 ## 6. Surfaces at a glance
 

@@ -8,6 +8,6 @@ Declarative OpenTofu modules targeting Talos Linux (`1.14.7`) via `siderolabs/ta
   - Kubelet hardening from plan 10 §3.2 (`podPidsLimit: 4096`, `singleProcessOOMKill: true`, `NoSwap`, `systemReserved`, `kubeReserved`)
   - Pool labels & taints (`system`, `runners`, `verify`, `homelab`)
   - General-purpose GPU support (`D100`: NVIDIA/AMD CDI device plugin or Kata VFIO-PCI for untrusted T3 workloads)
-- `environments/homelab/`: Reference homelab instantiation (`homelab` pool + general-purpose GPU nodes such as `reddesktop` with 2 GPUs).
+- `environments/homelab/`: Reference homelab instantiation (`homelab` pool + general-purpose GPU worker nodes).
 
-> **Note:** Never point `tofu apply` at a live Chisel host (`gary`). Validate plans with `tofu validate` / `tofu plan` first and qualify new machine images in a lab/staging cell.
+> **Note:** Never point `tofu apply` at a live edge proxy host. Validate plans with `tofu validate` / `tofu plan` first and qualify new machine images in a lab/staging cell.

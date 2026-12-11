@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real NVIDIA GPU + CDI + Kubernetes D100 admission proof for reddesktop (plan 17 M2 / SC-2).
+# Real NVIDIA GPU + CDI + Kubernetes D100 admission proof for a GPU worker node (plan 17 M2 / SC-2).
 #
 # Runs three layered, non-destructive proofs without requiring sudo:
 #   1. Host CUDA Driver API (libcuda.so.1) PTX vector-add compute kernel on every healthy GPU.
@@ -11,7 +11,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cdi_dir="${CDI_DIR:-$HOME/.config/cdi}"
-cdi_file="$cdi_dir/nvidia-reddesktop.yaml"
+cdi_file="$cdi_dir/nvidia-gpu-worker.yaml"
 ctx="${KUBE_CONTEXT:-kind-moqui-lab}"
 
 cuda_probe_py() {

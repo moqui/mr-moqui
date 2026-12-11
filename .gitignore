@@ -144,3 +144,6 @@ Desktop.ini
 /runtime/components/base/webroot/screen/webroot/.libs-*
 /.npm-cache/
 /runtime/components/base/webroot/build/fonts/selected.txt
+
+# Local homelab host inventory (contains private hostnames/IPs)
+deploy/install/homelab.env
