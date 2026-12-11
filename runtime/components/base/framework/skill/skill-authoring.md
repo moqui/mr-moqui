@@ -24,6 +24,8 @@ risk: confirm                      # reversible, confirm or irreversible
 ---
 ```
 `requires: [screen-use]` loads another skill with it; `sections:` gives each `##` section a purpose for the contents.
+A procedure is also an MCP prompt (a slash command in Claude Code): `arguments:` names what it asks for, one per
+line as `username: The login to make`, a name ending in `?` optional, and the body's `{{username}}` is filled with it.
 
 ## Body
 - Start with one or two sentences: what it is for and where it is done.

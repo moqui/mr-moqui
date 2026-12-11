@@ -59,6 +59,9 @@ browsers and the system, not for Node). Claude Code shows a write's approval lin
 once. For a shared project, put the server in `.mcp.json` with `"headers": {"Authorization": "Bearer ${MOQUI_KEY}"}`
 so the key stays in each developer's environment.
 
+The server's procedures come into Claude Code as slash commands: each procedure skill you see is a prompt,
+`/moqui:<skill>` in the `/` menu, or `/mcp__moqui__<skill> <arguments>` typed out ([MCP, Prompts](MCP.md#prompts)).
+
 - **On a laptop** Claude Code can also drive the apps over ssh with `agent-apps` ([TUI](../ui/TUI.md)); its writes run
   with the key's authority and are not approved, so keep it to trusted developers.
 - **In a cloud session** the network goes through a proxy with an allowlist: add the Moqui host to it, and give the key

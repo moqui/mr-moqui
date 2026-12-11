@@ -75,6 +75,11 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
         exposeMcp="Y" exposeAssistant="N" lockVersion="2"/>
     <moqui.agent.AgentToolExposure toolName="find_enums" serviceName="org.moqui.impl.BasicServices.find#Enumeration"
         title="Find enumerations" exposeMcp="Y" lockVersion="1"/>
+    <moqui.agent.AgentSkill skillId="MCP_IT_SHIP" skillName="it-ship" title="Ship an order" description="Use when shipping an order."
+        skillKind="procedure" body="Ship order {{orderId}} today." statusId="AgskPublished" provenance="admin"
+        frontMatterJson='{"arguments":[{"name":"orderId","description":"The order","required":true}]}'/>
+    <moqui.agent.AgentSkill skillId="MCP_IT_REF" skillName="it-facts" title="Facts" description="Use when reading facts."
+        skillKind="reference" body="Facts." statusId="AgskPublished" provenance="admin"/>
     <moqui.security.ArtifactGroup artifactGroupId="MCP_TEST" description="MCP test"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="MCP_TEST" artifactName="component://mcpscreens/.*"
         nameIsPattern="Y" artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
@@ -318,6 +323,37 @@ fn the_mcp_server_over_http_on_postgres() {
     for name in ["data", "find_enums", "search", "skill", "update_enum_type"] {
         assert!(names.iter().any(|known| known == name), "{name} in {names:?}");
     }
+
+    // prompts: the caller's procedure skills, with authorization on (plans/MCP-Resources-Prompts-Apps.md MP1)
+    let (status, prompts) = ann.rpc("prompts/list", json!({"_meta": meta(json!({}))}));
+    assert_eq!(status, 200, "{prompts}");
+    let prompt_names: Vec<&str> = prompts["result"]["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|prompt| prompt["name"].as_str())
+        .collect();
+    assert!(
+        prompt_names.contains(&"it-ship") && !prompt_names.contains(&"it-facts"),
+        "{prompt_names:?}"
+    );
+    let (status, got) = ann.rpc(
+        "prompts/get",
+        json!({"name": "it-ship", "arguments": {"orderId": "O-7"}, "_meta": meta(json!({}))}),
+    );
+    assert_eq!(status, 200, "{got}");
+    assert!(
+        got["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Ship order O-7 today."),
+        "{got}"
+    );
+    assert_eq!(
+        carl.rpc("prompts/list", json!({"_meta": meta(json!({}))})).0,
+        403,
+        "prompts need the MCP permissions too"
+    );
     assert!(!names.iter().any(|name| name == "run_tool"), "{names:?}");
 
     // screen goes on in its session, which only its user may name

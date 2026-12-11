@@ -522,7 +522,7 @@ fn discover_is_public_and_tools_list_is_the_callers_sorted_with_its_ttl() {
     let result = &discovered["result"];
     assert_eq!(result["resultType"], "complete");
     assert_eq!(result["supportedVersions"], json!(["2026-07-28"]));
-    assert_eq!(result["capabilities"], json!({"tools": {}}));
+    assert_eq!(result["capabilities"], json!({"tools": {}, "prompts": {}}));
     assert_eq!(
         (result["ttlMs"].as_u64(), result["cacheScope"].as_str()),
         (Some(120_000), Some("public"))
@@ -1480,4 +1480,173 @@ fn a_read_that_pauses_is_not_a_read_for_a_read_only_grant() {
     );
     assert!(!super::tools::entry_reads(&entry("save_skill")));
     assert!(super::tools::entry_reads(&entry("search")));
+}
+
+/// A published skill row, `(id, name, kind)`: site when `owner` is empty, else that user's; `front` its
+/// `frontMatterJson`.
+fn skill_row(bed: &Bed, (id, name, kind): (&str, &str, &str), (owner, locked): (&str, bool), body: &str, front: Json) {
+    let front = front.to_string();
+    let mut fields = vec![
+        ("skillId", id),
+        ("skillName", name),
+        ("title", "A title"),
+        ("description", "Use when testing prompts."),
+        ("skillKind", kind),
+        ("body", body),
+        ("frontMatterJson", front.as_str()),
+        ("statusId", "AgskPublished"),
+        ("provenance", if owner.is_empty() { "admin" } else { "user" }),
+        ("locked", if locked { "Y" } else { "N" }),
+    ];
+    if !owner.is_empty() {
+        fields.push(("ownerUserId", owner));
+    }
+    row(&bed.facade, "moqui.agent.AgentSkill", &fields);
+}
+
+#[test]
+fn prompts_are_the_callers_procedure_skills_with_their_arguments_filled() {
+    let bed = bed("");
+    let _entered = bed.ctx.enter();
+    let (key, _) = ready(&bed);
+    let args = json!({"arguments": [{"name": "orderId", "description": "The order", "required": true},
+        {"name": "note", "description": "A note", "required": false}]});
+    skill_row(
+        &bed,
+        ("P1", "spec-ship", "procedure"),
+        ("", false),
+        "Ship order {{orderId}} now.",
+        args.clone(),
+    );
+    skill_row(
+        &bed,
+        ("P2", "spec-reference", "reference"),
+        ("", false),
+        "Facts.",
+        json!({}),
+    );
+    skill_row(
+        &bed,
+        ("P3", "spec-others", "procedure"),
+        (OTHER, false),
+        "Not yours.",
+        json!({}),
+    );
+    // a personal skill shadows the site's of its name, unless the site's is locked
+    skill_row(
+        &bed,
+        ("P4", "spec-shadow", "procedure"),
+        ("", false),
+        "The site's.",
+        json!({}),
+    );
+    skill_row(
+        &bed,
+        ("P5", "spec-shadow", "procedure"),
+        (USER, false),
+        "Mine.",
+        json!({}),
+    );
+    skill_row(
+        &bed,
+        ("P6", "spec-locked", "procedure"),
+        ("", true),
+        "The site's, locked.",
+        json!({}),
+    );
+    skill_row(
+        &bed,
+        ("P7", "spec-locked", "procedure"),
+        (USER, false),
+        "Mine, refused.",
+        json!({}),
+    );
+
+    let (status, listed) = rpc(&bed, &key, "prompts/list", json!({"_meta": meta(json!({}))}));
+    assert_eq!(status, 200, "{listed}");
+    let prompts = listed["result"]["prompts"].as_array().unwrap();
+    let names: Vec<&str> = prompts.iter().filter_map(|prompt| prompt["name"].as_str()).collect();
+    assert!(
+        names.contains(&"spec-ship") && names.contains(&"spec-shadow") && names.contains(&"spec-locked"),
+        "{names:?}"
+    );
+    assert!(
+        !names.contains(&"spec-reference"),
+        "a reference skill is no prompt: {names:?}"
+    );
+    assert!(
+        !names.contains(&"spec-others"),
+        "another user's skill is not listed: {names:?}"
+    );
+    let ship = prompts.iter().find(|prompt| prompt["name"] == "spec-ship").unwrap();
+    assert_eq!(ship["arguments"], args["arguments"], "{ship}");
+    assert_eq!(listed["result"]["cacheScope"], "private");
+
+    let get = |name: &str, arguments: Json| {
+        rpc(
+            &bed,
+            &key,
+            "prompts/get",
+            json!({"name": name, "arguments": arguments, "_meta": meta(json!({}))}),
+        )
+    };
+    let (status, got) = get("spec-ship", json!({"orderId": "O-1", "note": "rush"}));
+    assert_eq!(status, 200, "{got}");
+    let text = got["result"]["messages"][0]["content"]["text"].as_str().unwrap();
+    assert_eq!(got["result"]["messages"][0]["role"], "user");
+    assert!(
+        text.starts_with("Moqui procedure spec-ship (version 1): A title"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Ship order O-1 now.") && text.ends_with("With:\n- note: rush"),
+        "{text}"
+    );
+    let text_of = |answer: &Json| {
+        answer["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(text_of(&get("spec-shadow", json!({})).1).ends_with("Mine."));
+    assert!(text_of(&get("spec-locked", json!({})).1).ends_with("The site's, locked."));
+
+    for (name, arguments) in [
+        ("spec-ship", json!({"note": "no order"})),
+        ("spec-ship", json!({"orderId": "  "})),
+        ("spec-reference", json!({})),
+        ("spec-others", json!({})),
+        ("no-such-skill", json!({})),
+    ] {
+        let (_, refused) = get(name, arguments);
+        assert_eq!(
+            refused["error"]["code"].as_i64(),
+            Some(super::code::INVALID_PARAMS),
+            "{name}: {refused}"
+        );
+    }
+
+    // a read-only OAuth grant uses prompts too: they change nothing
+    let caller = super::Caller {
+        user_id: USER.to_string(),
+        username: USER.to_string(),
+        base_url: "https://moqui.example.com".to_string(),
+        read_only: true,
+    };
+    let listed = super::prompts::list(&bed.factory, &caller, &json!({})).unwrap();
+    assert!(listed["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|prompt| prompt["name"] == "spec-ship"));
+    let got = super::prompts::get(
+        &bed.factory,
+        &caller,
+        &json!({"name": "spec-ship", "arguments": {"orderId": "O-2"}}),
+    )
+    .unwrap();
+    assert!(got["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Ship order O-2 now."));
 }

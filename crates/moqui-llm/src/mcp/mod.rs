@@ -48,7 +48,9 @@
 //! ([`www_authenticate`]).
 
 pub mod client;
+pub(crate) mod lists;
 pub mod oauth;
+pub mod prompts;
 pub mod server;
 pub mod state;
 pub mod tools;

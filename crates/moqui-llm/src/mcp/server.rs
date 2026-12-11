@@ -533,7 +533,10 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
     if rpc.method == "server/discover" {
         return Answer::Reply(result_reply(&rpc.id, discover(factory)));
     }
-    if !matches!(rpc.method.as_str(), "tools/list" | "tools/call") {
+    if !matches!(
+        rpc.method.as_str(),
+        "tools/list" | "tools/call" | "prompts/list" | "prompts/get"
+    ) {
         return Answer::Reply(
             McpError::new(404, code::METHOD_NOT_FOUND, format!("Method not found: {}", rpc.method))
                 .reply(Some(&rpc.id)),
@@ -543,11 +546,16 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
         Ok(caller) => caller,
         Err(error) => return Answer::Reply(error.reply(Some(&rpc.id))),
     };
-    match rpc.method.as_str() {
-        "tools/list" => Answer::Reply(match super::tools::list(factory, &caller, &rpc.params) {
+    let now = |answered: Result<Json, McpError>| {
+        Answer::Reply(match answered {
             Ok(result) => result_reply(&rpc.id, result),
             Err(error) => error.reply(Some(&rpc.id)),
-        }),
+        })
+    };
+    match rpc.method.as_str() {
+        "tools/list" => now(super::tools::list(factory, &caller, &rpc.params)),
+        "prompts/list" => now(super::prompts::list(factory, &caller, &rpc.params)),
+        "prompts/get" => now(super::prompts::get(factory, &caller, &rpc.params)),
         _ => {
             let id = rpc.id.clone();
             match super::tools::call(factory, &caller, &rpc.params, &rpc.meta) {
@@ -574,7 +582,7 @@ pub fn instructions(factory: &ExecutionContextFactory) -> String {
     }
 }
 
-/// `server/discover`: the versions, the capabilities (tools only) and the instructions, the same for every caller.
+/// `server/discover`: the versions, the capabilities (tools and prompts) and the instructions, the same for every caller.
 pub fn discover(factory: &ExecutionContextFactory) -> Json {
     let mut result = Map::new();
     result.insert("resultType".to_string(), json!("complete"));
@@ -582,7 +590,7 @@ pub fn discover(factory: &ExecutionContextFactory) -> Json {
         "supportedVersions".to_string(),
         json!(super::supported_versions(factory)),
     );
-    result.insert("capabilities".to_string(), json!({"tools": {}}));
+    result.insert("capabilities".to_string(), json!({"tools": {}, "prompts": {}}));
     let instructions = instructions(factory);
     if !instructions.is_empty() {
         result.insert("instructions".to_string(), json!(instructions));

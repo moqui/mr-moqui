@@ -170,17 +170,17 @@ only). Before the request is used:
 | `Content-Type: application/json` | 415 |
 | `Accept`, when sent, takes `application/json` | 406 |
 | one request object (no batch, no response); a notification is 202 with no body | 400 `-32700`/`-32600` |
-| `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call`) `Mcp-Name` present and equal to the body (`Mcp-Name` may be `=?base64?…?=`) | 400 `-32020` HeaderMismatch |
+| `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call` and `prompts/get`) `Mcp-Name` present and equal to the body (`Mcp-Name` may be `=?base64?…?=`) | 400 `-32020` HeaderMismatch |
 | `_meta` names `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` | 400 `-32602` |
 | a version the server takes (`protocol-version`) | 400 `-32022` with `{supported, requested}` |
-| a method it implements (`server/discover`, `tools/list`, `tools/call`) | 404 `-32601` |
+| a method it implements (`server/discover`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`) | 404 `-32601` |
 
 Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`. The CORS preflight allows the
 `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers; robots.txt disallows `/mcp`.
 
 ## Discovery and the tools
 
-`server/discover` answers the supported versions, the capabilities (`{"tools": {}}`) and the connect-time instructions
+`server/discover` answers the supported versions, the capabilities (`{"tools": {}, "prompts": {}}`) and the connect-time instructions
 (`framework/prompt/mcp.md`: the order to discover in, an absent field is null, paging, dates, writes), with `ttlMs` and
 `cacheScope: "public"`.
 
@@ -288,6 +288,27 @@ is the flow above. With `AgamPolicy` a write runs at once as the caller: no link
 elicitation. It is still a run of the `mcp` surface, and its approval is recorded as approved by the policy
 `AgentToolExposure <toolName>`. With `AgamNever` the tool is not offered over MCP. The other checks stay: `exposeMcp`,
 the caller's permissions, the MCP role group, the agent's classification ceiling and `allowDestructive`.
+
+## Prompts
+
+The server offers the caller's procedure skills as prompts, which Claude Code shows as slash commands
+(`/moqui:<skill>`, or `/mcp__moqui__<skill>` with its arguments): the skills of kind `procedure` that the caller sees
+with the MCP agent on the `mcp` surface, as the `skill` tool resolves them (a personal skill shadows the site's unless
+that one is locked; published rows only; an agent's or surface's own skills only for it). Reference and guide skills
+are not prompts.
+
+- `prompts/list` gives each as `{name, title, description, arguments}`, 100 to a page (`nextCursor`), with `ttlMs`
+  (`tools-ttl-ms`) and `cacheScope: "private"`. A skill's `arguments` come from its front matter
+  ([Assist, Skills](Assist.md#skills)): a map of name to what it is, a name ending in `?` optional.
+- `prompts/get {name, arguments}` answers one `user` message: `Moqui procedure <name> (version <n>): <title>`, then the
+  body with each `{{name}}` filled by its argument in one pass (a value that holds `{{other}}` stays as it is), then
+  `With:` and the arguments the body did not use. An unknown prompt, arguments that are not an object, or a required
+  argument missing or empty is `-32602`. The text is cut to `max-result-bytes`.
+- Prompts are reads: a read-only OAuth grant uses them, and the tarpit counts them (`mcp:prompts/list`,
+  `mcp:prompts/get`). Their use is not recorded as a skill's use (`AgentSkillUse` is a run's).
+- Built in `crates/moqui-llm/src/mcp/prompts.rs` (the cache and paging in `mcp/lists.rs`); tested in
+  `mcp/tests.rs` and over HTTP in `crates/moqui-host/tests/it/mcp.rs`; planned in
+  [MCP-Resources-Prompts-Apps](../../plans/MCP-Resources-Prompts-Apps.md).
 
 ## Remote chat members
 
@@ -416,8 +437,9 @@ legacy one with sessions and event streams, the fence and sim refusals, the SSRF
 
 - JWT access tokens and tokens of another authorization server (an access token is a Moqui login key of the `mcp`
   scope), more access levels than read only and ask before changes, and a `public-url` with a path for OAuth.
-- `subscriptions/listen` and `listChanged` (the TTL is the freshness hint), resources and prompts, progress
-  notifications and SSE answers.
+- `subscriptions/listen` and `listChanged` (the TTL is the freshness hint), resources, `completion/complete` for a
+  prompt's arguments, progress notifications and SSE answers. Resources and MCP Apps are planned in
+  [MCP-Resources-Prompts-Apps](../../plans/MCP-Resources-Prompts-Apps.md).
 - The legacy `initialize` protocol (2025-11-25 and earlier) for older clients; such a client gets 400 HeaderMismatch or
   UnsupportedProtocolVersion and does not connect.
 - A client that cannot show a URL elicitation has no other way to have a write approved, unless it is a remote chat
