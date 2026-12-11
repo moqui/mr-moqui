@@ -1150,7 +1150,8 @@
             const textLink = st.textLinks || linkType === "anchor" || (st.inList && linkType !== "anchor-button");
             if (parts.disabled) {
                 const reason = unavailableReason(parts.reason, accessibleLabel || (l.text ? x(l.text) : ""));
-                if (parts.anchor && textLink) return "<span" + A(Object.assign({ class: "text-grey-5" }, reason.attrs)) + ">" +
+                // muted, not disabled grey: the value still has to be read (#bdbdbd measured 1.73:1 on a light surface)
+                if (parts.anchor && textLink) return "<span" + A(Object.assign({ class: "m-muted" }, reason.attrs)) + ">" +
                     linkBody(n, parts.text, parts.img) + reason.tip + "</span>";
                 return "<span" + A(reason.attrs) + "><q-btn" + A({
                     dense: true, "no-caps": true, disabled: true, flat: true, class: cls("m-link", style), id: formId || null,

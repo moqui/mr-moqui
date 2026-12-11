@@ -361,17 +361,37 @@ along with this software (see the LICENSE.md file). If not, see
             <entity-delete value-field="formResponse"/>
         </actions>
     </service>
+    <service verb="create" noun="DbFormField">
+        <description>Adds a field to a form, named from its title as update#DbFormField names it (camel case). Refuses a title
+            that gives no name (FIELD_NAME_EMPTY) and a name the form already has (FIELD_NAME_TAKEN).</description>
+        <in-parameters>
+            <auto-parameters entity-name="moqui.screen.form.DbFormField" include="nonpk"/>
+            <parameter name="formId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="fieldName"/></out-parameters>
+        <actions>
+            <set field="fieldName" from="StringUtilities.prettyToCamelCase(String(title ?? '').trim(), false)"/>
+            <if condition="!fieldName"><return error="true" message="FIELD_NAME_EMPTY: Give the field a title"/></if>
+            <entity-find-one entity-name="moqui.screen.form.DbFormField" value-field="sameName"/>
+            <if condition="sameName != null"><return error="true"
+                    message="FIELD_NAME_TAKEN: The form already has a field named ${fieldName} (${sameName.title ?? ''})"/></if>
+            <service-call name="create#moqui.screen.form.DbFormField" in-map="context"/>
+        </actions>
+    </service>
     <service verb="update" noun="DbFormField">
         <description>On a form that is not dated, deletes the field and creates it again named from its title, with its
             options. On a dated form (DbForm.isDated) the field is updated in place, keeping its name and answers (the
             key fields are audit-logged); a published field keeps its type, which a successor field changes
             (create#DbFormFieldSuccessor), and its dates and replacesFieldName change only through publish#DbForm,
-            end#DbFormField and create#DbFormFieldSuccessor.</description>
+            end#DbFormField and create#DbFormFieldSuccessor. Refuses a title given empty (FIELD_NAME_EMPTY), and on a form
+            that is not dated a title naming another field of the form (FIELD_NAME_TAKEN).</description>
         <in-parameters>
             <auto-parameters entity-name="moqui.screen.form.DbFormField" include="nonpk"/>
             <auto-parameters entity-name="moqui.screen.form.DbFormField" include="pk" required="true"/>
         </in-parameters>
         <actions>
+            <if condition="title != null &amp;&amp; !StringUtilities.prettyToCamelCase(String(title).trim(), false)">
+                <return error="true" message="FIELD_NAME_EMPTY: Give the field a title"/></if>
             <set field="dated" from="ec.resource.script('component://framework/service/org/moqui/impl/DbForms.js').execute('checkFieldChange',
                     {formId, fieldName, fieldTypeEnumId, fromDate, thruDate, replacesFieldName}).dated"/>
             <if condition="ec.message.hasError()"><return/></if>
@@ -390,8 +410,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="fieldName" from="fieldName"/>
                 <econdition field-name="sequenceNum" from="dbFormFieldOptionList.map((it) => it.sequenceNum)" operator="in"/>
             </entity-delete-by-condition>
+            <set field="renamedTo" from="StringUtilities.prettyToCamelCase(String(title ?? '').trim(), false)"/>
+            <if condition="!renamedTo"><return error="true" message="FIELD_NAME_EMPTY: Give the field a title"/></if>
+            <if condition="renamedTo != fieldName &amp;&amp; ec.entity.find('moqui.screen.form.DbFormField').condition({formId, fieldName:renamedTo}).count() &gt; 0">
+                <return error="true" message="FIELD_NAME_TAKEN: The form already has a field named ${renamedTo}"/></if>
             <service-call name="delete#moqui.screen.form.DbFormField" in-map="context"/>
-            <set field="fieldName" from="StringUtilities.prettyToCamelCase(title, false)"/>
+            <set field="fieldName" from="renamedTo"/>
             <service-call name="create#moqui.screen.form.DbFormField" in-map="context"/>
             <iterate list="dbFormFieldOptionList" entry="dbFormFieldOption">
                 <set field="dbFormFieldOption.formId" from="formId"/>
