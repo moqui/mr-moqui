@@ -1797,6 +1797,19 @@ fn store_tool_exposure(parameters: &Parameters, facade: &EntityFacade) -> Out {
         }
     }
     if let Some(uri) = text(parameters, "uiResourceUri") {
+        // a panel goes with a read: its Refresh calls the tool again
+        let class = text(parameters, "classificationEnumId")
+            .or_else(|| {
+                existing
+                    .as_ref()
+                    .and_then(|row| super::text_of(row, "classificationEnumId"))
+            })
+            .and_then(|class| Classification::parse(&class))
+            .unwrap_or_else(|| catalog::service_classification(&service));
+        if !class.is_read() {
+            add_error(format!("{uri} goes only on a tool that reads; {tool_name} is not one"));
+            return Ok(BTreeMap::new());
+        }
         if !crate::mcp::apps::known(&uri) {
             add_error(format!(
                 "{uri} is not a panel of this server ({})",

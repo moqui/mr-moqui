@@ -148,7 +148,12 @@ fn data_parameters<'a>(uri: &'a MoquiUri, definition_id: &str, panel_id: Option<
 }
 
 pub(super) fn read(ctx: &Ctx<'_>, uri: &MoquiUri) -> Option<Read> {
-    if super::remote_member(ctx) {
+    // the formats there are: CSV (several tables as one zip) and a PNG chart
+    if super::remote_member(ctx)
+        || uri
+            .param("format")
+            .is_some_and(|format| !matches!(format, "csv" | "png"))
+    {
         return None;
     }
     match uri.segments.as_slice() {

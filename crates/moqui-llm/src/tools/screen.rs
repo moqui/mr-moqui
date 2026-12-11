@@ -212,7 +212,10 @@ impl AgentTool for ScreenTool {
             Some(write) => held_write(ctx, &factory, &answer, &write, said_unchanged),
             None => ToolOutcome::Done(ToolResult {
                 text: answer.text.clone(),
-                data: Some(json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters})),
+                data: Some(
+                    json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters,
+                    "title": answer.title}),
+                ),
             }),
         }
     }

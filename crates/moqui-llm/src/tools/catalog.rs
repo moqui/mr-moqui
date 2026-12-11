@@ -115,7 +115,8 @@ impl Exposure {
         let ui_resource_uri = text_of(row, "uiResourceUri").filter(|uri| {
             let known = crate::mcp::apps::known(uri);
             if !known {
-                tracing::error!("the tool {tool_name} names {uri}, a panel this server does not serve; left out");
+                // refused when saved, so a row that names one came from data; a debug line, since rows are read often
+                tracing::debug!("the tool {tool_name} names {uri}, a panel this server does not serve; left out");
             }
             known
         });

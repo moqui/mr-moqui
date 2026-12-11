@@ -323,9 +323,10 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             },
             description: spec.description.clone(),
             classification: spec.classification,
+            // the record card beside a screen's page, for a client that renders apps
+            ui_resource: (spec.name == SCREEN).then(|| super::apps::RECORD_CARD.to_string()),
             runs: Runs::Tool(tool),
             lock_version: None,
-            ui_resource: None,
         }
     };
     let mut out: Vec<Listed> = READ_TOOLS
@@ -401,7 +402,11 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
                 schema: input_schema(&schema),
                 classification: entry.classification,
                 lock_version: entry.exposure().map(|exposure| exposure.lock_version),
-                ui_resource: entry.exposure().and_then(|exposure| exposure.ui_resource_uri.clone()),
+                // a panel goes with a read: its Refresh calls the tool again
+                ui_resource: entry
+                    .exposure()
+                    .and_then(|exposure| exposure.ui_resource_uri.clone())
+                    .filter(|_| entry.classification.is_read()),
                 runs: Runs::Service(Box::new(entry.clone())),
             });
         }
@@ -478,11 +483,44 @@ pub enum Called {
 
 /// What a panel's tool answered, as JSON for its panel (`structuredContent`): the text when it is a JSON object within
 /// the result cap (a service tool's `{ok, tool, result}`), else none and the panel reads the text.
-fn structured(text: &str, cap: usize) -> Option<Json> {
-    if text.len() > cap {
+///
+/// `screen`'s is its page for the record card: the title, the path and parameters, the page's URL on this server and
+/// the screen as text (`fitted`, as the model read it, cut to the result cap).
+fn structured(ctx: &Ctx<'_>, name: &str, result: &tools::ToolResult, fitted: &str) -> Option<Json> {
+    if name == SCREEN {
+        let data = result.data.as_ref()?;
+        let path = data.get("path").and_then(Json::as_str).unwrap_or_default();
+        let mut url = format!("{}{path}", ctx.caller.base_url.trim_end_matches('/'));
+        if let Some(parameters) = data
+            .get("parameters")
+            .and_then(Json::as_object)
+            .filter(|map| !map.is_empty())
+        {
+            let query: Vec<String> = parameters
+                .iter()
+                .map(|(key, value)| {
+                    format!(
+                        "{}={}",
+                        super::resources::encode(key),
+                        super::resources::encode(value.as_str().unwrap_or_default())
+                    )
+                })
+                .collect();
+            url.push('?');
+            url.push_str(&query.join("&"));
+        }
+        return Some(json!({"ok": data.get("ok"), "title": data.get("title"), "path": path,
+            "parameters": data.get("parameters"), "url": url, "text": fitted}));
+    }
+    if result.text.len() > ctx.result_cap() {
         return None;
     }
-    serde_json::from_str::<Json>(text).ok().filter(Json::is_object)
+    let mut answer = serde_json::from_str::<Json>(&result.text)
+        .ok()
+        .filter(Json::is_object)?;
+    // the name the panel calls it again by: the MCP name, not the catalog's
+    answer["tool"] = json!(name);
+    Some(answer)
 }
 
 /// A `CallToolResult` of text.
@@ -618,6 +656,8 @@ pub fn call(
         before
     })
     .flatten();
+    // put back as it was however the call ends, a panic too
+    let restore = super::resources::RestoreOrigin(Some(origin));
     let called = match params.get("requestState") {
         _ if matches!(listed.runs, Runs::Reply) => Ok(Called::Now(
             match crate::remote_member::reply(ctx.factory, &ctx.facade, &ctx.user.user_id, &arguments) {
@@ -639,7 +679,7 @@ pub fn call(
             "requestState must be the string the server gave",
         )),
     };
-    ExecutionContext::with_current(|ec| ec.set_agent_origin(origin));
+    drop(restore);
     called
 }
 
@@ -649,7 +689,7 @@ fn fresh(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json, digest: &str, meta: &
         .tool()
         .ok_or_else(|| McpError::internal("the tool is not registered on this server"))?;
     if !listed.may_write_with(arguments) {
-        let structure = meta.mcp_apps() && listed.ui_resource.is_some();
+        let structure = (meta.mcp_apps() && listed.ui_resource.is_some()).then_some(listed.name.as_str());
         return Ok(Called::Now(direct(
             ctx,
             tool.as_ref(),
@@ -749,7 +789,7 @@ fn missing_url_elicitation() -> McpError {
 }
 
 /// A read with no run: fenced as a READ, as the caller.
-fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, structure: bool) -> Json {
+fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, structure: Option<&str>) -> Json {
     let tool_call_id = format!("mcp-{}", state::nonce().unwrap_or_default());
     let mut sink = EventSink::new(ctx.factory, &ctx.facade, "", &ctx.user.user_id).detached();
     let mut budget = Budget::default();
@@ -793,7 +833,7 @@ fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, structure: bool) -> 
     match outcome {
         ToolOutcome::Done(result) => {
             let mut answer = tool_result(&fit(&result.text), false);
-            if let Some(structured) = structure.then(|| structured(&result.text, ctx.result_cap())).flatten() {
+            if let Some(structured) = structure.and_then(|name| structured(ctx, name, &result, &fit(&result.text))) {
                 answer["structuredContent"] = structured;
             }
             answer
@@ -1118,7 +1158,7 @@ impl CallRun {
                 let text = session_note(fit(&result.text));
                 let mut answer = tool_result(&text, false);
                 if meta.mcp_apps() && listed.ui_resource.is_some() {
-                    if let Some(structured) = structured(&result.text, ctx.result_cap()) {
+                    if let Some(structured) = structured(ctx, &listed.name, &result, &fit(&result.text)) {
                         answer["structuredContent"] = structured;
                     }
                 }

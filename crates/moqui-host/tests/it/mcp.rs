@@ -597,6 +597,47 @@ fn the_mcp_server_over_http_on_postgres() {
         assert_eq!(again["_meta"]["org.moqui/session"], session.as_str(), "{again}");
         let foreign = bob.call("screen", json!({"session": session}), json!({}));
         assert_eq!(foreign["isError"], true, "{foreign}");
+        // MCP Apps: for a client that renders them, the page for the record card beside the text
+        let apps = meta(json!({"elicitation": {"url": {}},
+            "extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}}));
+        let (_, tools) = ann.rpc("tools/list", json!({"_meta": apps.clone()}));
+        let screen = tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "screen")
+            .cloned();
+        assert_eq!(
+            screen.map(|tool| tool["_meta"]["ui"]["resourceUri"].clone()),
+            Some(json!("ui://moqui/record-card"))
+        );
+        let carded = ann.call("screen", json!({"session": session}), json!({"_meta": apps}));
+        let card = &carded["structuredContent"];
+        assert_eq!(
+            card["path"].as_str().map(|path| path.starts_with("/apps")),
+            Some(true),
+            "{carded}"
+        );
+        let url = card["url"].as_str().unwrap_or_default();
+        assert!(
+            url.starts_with("http") && url.ends_with(card["path"].as_str().unwrap_or("?")),
+            "the page on this server: {carded}"
+        );
+        assert!(
+            card["title"].as_str().is_some_and(|title| !title.is_empty()),
+            "{carded}"
+        );
+        let page = card["text"].as_str().unwrap_or_default();
+        assert!(
+            !page.is_empty() && !page.contains("session: "),
+            "the page as the model read it, no session line"
+        );
+        // exactly the text the model read (its ai-opt-out fields masked by the render), less the session line
+        assert!(text(&carded).starts_with(page), "{carded}");
+        assert!(
+            first.get("structuredContent").is_none(),
+            "none for a client without apps"
+        );
     } else {
         eprintln!("SKIPPED: the screen checks of the MCP test: this build has no screen sessions (the tui feature)");
     }

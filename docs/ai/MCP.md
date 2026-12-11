@@ -324,7 +324,7 @@ the desktop and mobile apps take for deep links, and read as the caller:
 | Constitution | `moqui://constitution`, a rule `moqui://constitution/{ruleId}` | `text/markdown`: the document that applies to the caller (their active organization's, else the global one) with the MCP agent's domain notes, in the caller's locale | every signed-in user |
 | Wiki page | `moqui://wiki/{spaceId}/{+pagePath}{?version}`, a space's root page `moqui://wiki/{spaceId}` | the page's own text, `text/markdown` for an md page (`text/html`, `text/plain` for other types), by `WikiServices.render#WikiPage` with `textOnly` (nothing rendered, no script page run) | the space's and the page's `restrictView` (`get#WikiPageAccess`); a chat room's space (its boards) by the agent rule of chat reads (no encrypted room, no room with outside members, a remote member only its open turns' rooms); a remote member no other space |
 | Drive file | `moqui://drive/{driveId}/{+path}` | the file's preview by `FileServices.get#Preview`: a text file's first 4000 characters, a spreadsheet's first 100 rows as `text/csv`, an image's or a PDF's first page as a PNG blob, a video's poster as a JPEG blob (from the thumbnail kept under `media@variant-location`), a file with no preview made described in text; never the stored bytes | the drive's members and shares (`get#Preview` checks `get#DriveAccess`, `.trash` its owner's), the path held inside the drive; a remote member no drive |
-| Report | `moqui://report/{definitionId}{?format,from,thru}`, a dashboard's panel `moqui://report/{definitionId}/{panelId}{?format,from,thru}` | the definition and its panels as Markdown, and with `format=csv` (or `png`) its data; a panel's data as `text/csv`, or `format=png` its chart as a PNG blob (`preview#Report`) | those the Dashboards app lets read reports (its `ReportServices` grant) and the definition's own read rule; a remote member none |
+| Report | `moqui://report/{definitionId}{?format,from,thru}`, a dashboard's panel `moqui://report/{definitionId}/{panelId}{?format,from,thru}` | the definition and its panels as Markdown, and with `format=csv` (or `png`) its data (several tables come as one zip; another format is not found); a panel's data as `text/csv`, or `format=png` its chart as a PNG blob (`preview#Report`) | those the Dashboards app lets read reports (its `ReportServices` grant) and the definition's own read rule; a remote member none |
 
 - `resources/list` names the caller's skills (a learned one's title and description marked as not reviewed), the Constitution, the 50 wiki pages last changed
   (`WikiPageHistory.changeDateTime`) that the caller may view, the 50 files (not folders) of the caller's drives changed
@@ -351,22 +351,24 @@ panel beside a tool's answer: an HTML page it frames in a sandbox and talks to o
 
 - A client says it renders them in its capabilities, in each request's `_meta`:
   `extensions["io.modelcontextprotocol/ui"].mimeTypes` naming `text/html;profile=mcp-app`. Only then does a tool with
-  a panel carry `_meta.ui {resourceUri}` in `tools/list`, and its results `structuredContent` (the service's
-  `{ok, tool, result}`, when it is within `max-result-bytes`). Every result keeps its text, for the model and for
-  every other client.
+  a panel carry `_meta.ui {resourceUri}` in `tools/list`, and its results `structuredContent` (a service's
+  `{ok, tool, result}` with `tool` its MCP name, when it is within `max-result-bytes`; `screen`'s page, below). Every
+  result keeps its text, for the model and for every other client.
 - Which tool has a panel is its exposure's `uiResourceUri` (System › LLM › Tools, **MCP App Panel**). The seed gives
-  `report_run_query` the report chart. A URI this server does not serve is refused when saved, and a row that names
-  one anyway is logged and listed without it.
+  `report_run_query` the report chart. A panel goes only on a tool that reads (its Refresh calls the tool again), and
+  only one this server serves: either refused when saved, and a row that names one anyway is listed without it.
+  `screen` has the record card of its own.
 - A panel is a `ui://moqui/<name>` resource of `text/html;profile=mcp-app`, read by `resources/read` (`ttlMs` of
   `tools-ttl-ms`, `cacheScope: "public"`: the same page for everyone). It is made from
   `framework/template/mcp-app/<name>.html` with its scripts put in (the library from webroot's `libs`, then
-  `bridge.js` and the panel's own script), so it loads nothing. Its `_meta.ui` has a CSP that names no domain
-  (`connectDomains`, `resourceDomains` and `frameDomains` empty), `prefersBorder`, and with `public-url` set Claude's
-  `domain` (the first 32 hex digits of the SHA-256 of `<public-url>/mcp`, under `claudemcpcontent.com`). A library
-  that is missing is logged and left out, and the panel draws without it; a page over `max-result-bytes` is refused
-  rather than cut.
+  `bridge.js` and the panel's own script, any case of `</script` and `<!--` escaped), so it loads nothing. Its
+  `_meta.ui` has a CSP that names no domain (`connectDomains`, `resourceDomains` and `frameDomains` empty) and
+  `prefersBorder`; no `domain`, since the panel reaches nothing and a host may refuse one that differs from the URL a
+  person typed. The page is the server's own code (about 215 KB with Chart.js), so `max-result-bytes` does not apply to
+  it. A library that is missing is logged and left out, and the panel draws without it.
 - The panel reads only what the host sends it (`ui/notifications/tool-input`, `tool-result`,
-  `host-context-changed`). It asks the host for two things only: `tools/call` of its own read tool again (its Refresh
+  `host-context-changed`; it answers the host's `ping` and `ui/resource-teardown`, and refuses any other request). It
+  asks the host for two things only: `tools/call` of its own read tool again (its Refresh
   button), which goes through `tools/call` with the person's grant and approvals like any call, and `ui/open-link` to
   a page of this server. It never reaches the server itself, holds no button that writes, and puts the server's
   values into its script as escaped JSON.
@@ -374,6 +376,7 @@ panel beside a tool's answer: an HTML page it frames in a sandbox and talks to o
 | Panel | URI | Tool | Shows |
 |---|---|---|---|
 | Report chart | `ui://moqui/report-chart` | `report_run_query` | the query's frames: a line over time, bars by a text field, or a table (its buttons switch), the range and the notices; Refresh runs the query again; it follows the host's light or dark theme |
+| Record card | `ui://moqui/record-card` | `screen` | the page the session stands on: its title and path, the screen as text exactly as the model read it (so the render's `ai-opt-out` masking holds), the outcome, and Open in Moqui to the page on this server; `structuredContent` `{ok, title, path, parameters, url, text}`. Read only: a press stays in the `screen` tool and its approvals |
 
 - Built in `crates/moqui-llm/src/mcp/apps.rs` with the templates in `runtime/components/base/framework/template/mcp-app/`;
   tested in `mcp/apps.rs`, `mcp/tests.rs`, over HTTP in `crates/moqui-host/tests/it/mcp.rs`, and in a browser by
@@ -511,8 +514,7 @@ legacy one with sessions and event streams, the fence and sim refusals, the SSRF
 - JWT access tokens and tokens of another authorization server (an access token is a Moqui login key of the `mcp`
   scope), more access levels than read only and ask before changes, and a `public-url` with a path for OAuth.
 - `subscriptions/listen`, `listChanged` and resource updates (the TTL is the freshness hint), `completion/complete`
-  for a prompt's arguments, progress notifications and SSE answers. The record card panel is planned in
-  [MCP-Resources-Prompts-Apps](../../plans/MCP-Resources-Prompts-Apps.md) (MA2).
+  for a prompt's arguments, progress notifications and SSE answers.
 - The legacy `initialize` protocol (2025-11-25 and earlier) for older clients; such a client gets 400 HeaderMismatch or
   UnsupportedProtocolVersion and does not connect.
 - A client that cannot show a URL elicitation has no other way to have a write approved, unless it is a remote chat

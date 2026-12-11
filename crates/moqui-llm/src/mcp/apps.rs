@@ -27,7 +27,6 @@ use std::sync::Arc;
 
 use moqui_core::context::ExecutionContextFactory;
 use serde_json::{json, Value as Json};
-use sha2::{Digest, Sha256};
 
 /// The extension's name in the client's capabilities.
 pub const EXTENSION: &str = "io.modelcontextprotocol/ui";
@@ -48,14 +47,23 @@ const LIBS: &str = "component://webroot/screen/webroot/libs/";
 const CHART_JS: &str = "component://webroot/screen/webroot/libs/chartjs/chart.umd.min.js";
 const BRIDGE: &str = "component://framework/template/mcp-app/bridge.js";
 
-const APPS: &[App] = &[App {
-    name: "report-chart",
-    scripts: &[
-        CHART_JS,
-        BRIDGE,
-        "component://framework/template/mcp-app/report-chart.js",
-    ],
-}];
+/// The record card beside the `screen` tool's page.
+pub const RECORD_CARD: &str = "ui://moqui/record-card";
+
+const APPS: &[App] = &[
+    App {
+        name: "report-chart",
+        scripts: &[
+            CHART_JS,
+            BRIDGE,
+            "component://framework/template/mcp-app/report-chart.js",
+        ],
+    },
+    App {
+        name: "record-card",
+        scripts: &[BRIDGE, "component://framework/template/mcp-app/record-card.js"],
+    },
+];
 
 fn app(uri: &str) -> Option<&'static App> {
     let name = uri.strip_prefix(PREFIX)?;
@@ -70,19 +78,6 @@ pub fn known(uri: &str) -> bool {
 /// The panels' URIs, for the admin's choice and the error that names them.
 pub fn uris() -> Vec<String> {
     APPS.iter().map(|app| format!("{PREFIX}{}", app.name)).collect()
-}
-
-/// `_meta.ui.domain` as Claude's hosts take it: the first 32 hex digits of the SHA-256 of the MCP server's URL, under
-/// `claudemcpcontent.com`; only with the conf's `public-url`, the URL a client is given, since a domain that does not
-/// match it is refused.
-pub fn claude_domain(public_url: &str) -> Option<String> {
-    let base = public_url.trim().trim_end_matches('/');
-    if base.is_empty() {
-        return None;
-    }
-    let digest = Sha256::digest(format!("{base}/mcp").as_bytes());
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    Some(format!("{}.claudemcpcontent.com", &hex[..32]))
 }
 
 /// JSON a page's script reads: `<`, `>` and `&` as escapes, so no text in it ends the script or opens a comment, and
@@ -125,7 +120,7 @@ fn page(factory: &ExecutionContextFactory, app: &App, base_url: &str) -> Result<
             Err(why) => return Err(why),
         };
         scripts.push_str("<script>");
-        scripts.push_str(&source.replace("</script", "<\\/script"));
+        scripts.push_str(&inline_safe(&source));
         scripts.push_str("</script>\n");
     }
     const MARKER: &str = "<!--moqui:scripts-->";
@@ -135,48 +130,49 @@ fn page(factory: &ExecutionContextFactory, app: &App, base_url: &str) -> Result<
     Ok(html.replacen(MARKER, &scripts, 1))
 }
 
-/// `resources/read` of a panel: its page and `_meta.ui` (a CSP with no domain, a border, and Claude's domain when the
-/// server has a public URL); `None` for a URI that names no panel.
+/// `resources/read` of a panel: its page and `_meta.ui` (a CSP that names no domain, and a border); `None` for a URI
+/// that names no panel. The page is the server's own code, the same for everyone, so `max-result-bytes` (a bound on
+/// what a caller's data makes) does not cut or refuse it. No `domain`: the panel reaches nothing, so a domain of its own
+/// would give it nothing, and a host that computes it from the URL a person typed may refuse one that differs.
 ///
 /// # Errors
 ///
-/// A page that could not be made, or one over `max-result-bytes` (a page is never cut).
+/// A page that could not be made.
 pub fn read(factory: &Arc<ExecutionContextFactory>, uri: &str, base_url: &str) -> Option<Result<Json, String>> {
     let app = app(uri)?;
-    let facade = crate::facade(factory);
-    let conf = facade.conf();
-    let made = page(factory, app, base_url).and_then(|text| {
-        let cap = usize::try_from(conf.mcp.max_result_bytes).unwrap_or(usize::MAX);
-        if text.len() > cap {
-            return Err(format!(
-                "the panel {uri} is larger than this server's max-result-bytes ({cap})"
-            ));
-        }
-        let mut ui = json!({"csp": {"connectDomains": [], "resourceDomains": [], "frameDomains": []},
-            "prefersBorder": true});
-        if let Some(domain) = claude_domain(conf.mcp.public_url.as_deref().unwrap_or("")) {
-            ui["domain"] = json!(domain);
-        }
-        Ok(json!({"uri": uri, "mimeType": MIME, "text": text, "_meta": {"ui": ui}}))
+    let made = page(factory, app, base_url).map(|text| {
+        json!({"uri": uri, "mimeType": MIME, "text": text, "_meta": {"ui": {
+            "csp": {"connectDomains": [], "resourceDomains": [], "frameDomains": []}, "prefersBorder": true}}})
     });
     Some(made)
+}
+
+/// A script's source as it goes inside `<script>`: any case of `</script` and `<!--` escaped, so the source cannot end
+/// its element or open a comment the HTML parser reads.
+fn inline_safe(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        if tail.get(..8).is_some_and(|head| head.eq_ignore_ascii_case("</script")) {
+            out.push_str("<\\/");
+            rest = &tail[2..];
+        } else if let Some(after) = tail.strip_prefix("<!--") {
+            out.push_str("<\\!--");
+            rest = after;
+        } else {
+            out.push('<');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_domain_is_claudes_form_of_the_public_url() {
-        assert_eq!(claude_domain(""), None);
-        let domain = claude_domain("https://moqui.example.com/").unwrap();
-        let (hash, rest) = domain.split_once('.').unwrap();
-        assert_eq!(rest, "claudemcpcontent.com");
-        assert_eq!(hash.len(), 32);
-        assert!(hash.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
-        // the trailing slash does not change it
-        assert_eq!(claude_domain("https://moqui.example.com"), Some(domain));
-    }
 
     #[test]
     fn script_json_cannot_end_its_script() {
@@ -192,8 +188,15 @@ mod tests {
     }
 
     #[test]
+    fn an_inlined_script_cannot_end_its_element() {
+        assert_eq!(inline_safe("a</SCRIPT>b<!--c<d"), "a<\\/SCRIPT>b<\\!--c<d");
+        assert_eq!(inline_safe("x < y && '</script'"), "x < y && '<\\/script'");
+    }
+
+    #[test]
     fn only_named_panels_are_known() {
         assert!(known("ui://moqui/report-chart"));
+        assert!(known(RECORD_CARD));
         assert!(!known("ui://moqui/../report-chart"));
         assert!(!known("ui://other/report-chart"));
         assert!(!known("ui://moqui/"));

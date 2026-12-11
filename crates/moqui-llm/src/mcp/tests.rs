@@ -1920,18 +1920,23 @@ fn a_tools_panel_is_named_and_its_result_structured_only_for_a_client_that_rende
         .unwrap();
     exposure.set("uiResourceUri", Value::string("ui://moqui/report-chart"));
     exposure.update(&bed.facade).unwrap();
-    // a panel this server does not serve is left out
-    let mut other = bed
-        .facade
-        .find(crate::tools::catalog::EXPOSURE)
-        .unwrap()
-        .eq("toolName", Value::string("enum_update"))
-        .disable_authz()
-        .one()
-        .unwrap()
-        .unwrap();
-    other.set("uiResourceUri", Value::string("ui://moqui/nope"));
-    other.update(&bed.facade).unwrap();
+    // a panel this server does not serve, and one on a tool that writes, are left out
+    for (tool, uri) in [
+        ("enum#type", "ui://moqui/nope"),
+        ("enum_update", "ui://moqui/report-chart"),
+    ] {
+        let mut other = bed
+            .facade
+            .find(crate::tools::catalog::EXPOSURE)
+            .unwrap()
+            .eq("toolName", Value::string(tool))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
+        other.set("uiResourceUri", Value::string(uri));
+        other.update(&bed.facade).unwrap();
+    }
     let tools = |caps: Json| {
         let (status, listed) = rpc(&bed, &key, "tools/list", json!({"_meta": meta(caps)}));
         assert_eq!(status, 200, "{listed}");
@@ -1946,7 +1951,8 @@ fn a_tools_panel_is_named_and_its_result_structured_only_for_a_client_that_rende
     );
     let apps = tools(apps_caps());
     assert_eq!(ui_of(&apps, "enum_find")["resourceUri"], "ui://moqui/report-chart");
-    assert!(ui_of(&apps, "enum_update").is_null(), "an unknown panel is left out");
+    assert!(ui_of(&apps, "enum_type").is_null(), "an unknown panel is left out");
+    assert!(ui_of(&apps, "enum_update").is_null(), "no panel on a write");
 
     // a call: structuredContent for a client that renders apps, the text for every client
     let structured = |caps: Json| {
@@ -1968,8 +1974,13 @@ fn a_tools_panel_is_named_and_its_result_structured_only_for_a_client_that_rende
         "{content}"
     );
 
-    // the panel: its page, of the apps MIME type, a CSP with no domain, Claude's domain of the public URL
-    let (status, read) = rpc(&bed, &key, "resources/read", json!({"uri": "ui://moqui/report-chart", "_meta": meta(apps_caps())}));
+    // the panel: its page, of the apps MIME type, a CSP with no domain
+    let (status, read) = rpc(
+        &bed,
+        &key,
+        "resources/read",
+        json!({"uri": "ui://moqui/report-chart", "_meta": meta(apps_caps())}),
+    );
     assert_eq!(status, 200, "{read}");
     let page = &read["result"]["contents"][0];
     assert_eq!(page["mimeType"], "text/html;profile=mcp-app", "{read}");
@@ -1977,9 +1988,9 @@ fn a_tools_panel_is_named_and_its_result_structured_only_for_a_client_that_rende
     for list in ["connectDomains", "resourceDomains", "frameDomains"] {
         assert_eq!(csp[list], json!([]), "{csp}");
     }
-    assert_eq!(
-        page["_meta"]["ui"]["domain"].as_str(),
-        super::apps::claude_domain("https://moqui.example.com").as_deref()
+    assert!(
+        page["_meta"]["ui"].get("domain").is_none(),
+        "no domain: the panel reaches nothing"
     );
     let html = page["text"].as_str().unwrap();
     assert!(html.contains("window.moquiApp = {"), "the server's base URL is told");
@@ -1988,6 +1999,11 @@ fn a_tools_panel_is_named_and_its_result_structured_only_for_a_client_that_rende
         !html.contains("<!--moqui:scripts-->") && !html.contains("<script src"),
         "it loads nothing"
     );
-    let (_, missing) = rpc(&bed, &key, "resources/read", json!({"uri": "ui://moqui/nope", "_meta": meta(apps_caps())}));
+    let (_, missing) = rpc(
+        &bed,
+        &key,
+        "resources/read",
+        json!({"uri": "ui://moqui/nope", "_meta": meta(apps_caps())}),
+    );
     assert_eq!(missing["error"]["code"], -32602, "{missing}");
 }

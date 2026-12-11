@@ -3,7 +3,10 @@
 Status 2026-12-11: MP1 built (prompts), MR1 and MR2 built (resources: skills, the Constitution, wiki pages, drive files,
 report definitions and panels); MA1 built (the apps capability, `uiResourceUri`, `structuredContent`, the report
 chart panel; the tools cache holds a tool's panel and `tools/list` adds it by the capability, so the cache needs
-no key of it); MA2 not started. The MCP server
+no key of it); MA2 built (the record card beside `screen`: the page as the text the model read, rather than its
+fields, so it shows nothing the model did not and the render's `ai-opt-out` masking holds). Review changes: no
+`_meta.ui.domain` (the panel reaches nothing, and a host may refuse a domain that differs from the URL typed), panels
+only on read tools, the page exempt from `max-result-bytes`. The MCP server
 ([MCP](../docs/ai/MCP.md)) answers `server/discover`, `tools/list` and `tools/call` only. This plan adds the three
 other parts of the protocol Claude's clients use from a server: prompts (Claude Code's slash commands), resources
 (Claude Code's `@`-mentions, and what MCP Apps are made of) and MCP Apps (`ui://` panels claude.ai and Claude Desktop

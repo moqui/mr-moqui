@@ -339,16 +339,19 @@ fn as_agent<T>(ctx: &Ctx<'_>, work: impl FnOnce() -> T) -> T {
     })
     .flatten();
     // put back as it was however `work` ends, a panic too
-    struct Restore(Option<Option<AgentOrigin>>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            if let Some(before) = self.0.take() {
-                ExecutionContext::with_current(|ec| ec.set_agent_origin(before));
-            }
+    let _restore = RestoreOrigin(Some(before));
+    work()
+}
+
+/// Puts the agent origin it holds back on the current context when dropped.
+pub(crate) struct RestoreOrigin(pub(crate) Option<Option<AgentOrigin>>);
+
+impl Drop for RestoreOrigin {
+    fn drop(&mut self) {
+        if let Some(before) = self.0.take() {
+            ExecutionContext::with_current(|ec| ec.set_agent_origin(before));
         }
     }
-    let _restore = Restore(Some(before));
-    work()
 }
 
 /// Whether the caller is a remote chat member's user (an outside agent's, not a person of the organization), who reads

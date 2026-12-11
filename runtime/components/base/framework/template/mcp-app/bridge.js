@@ -38,8 +38,10 @@
             hostContext = Object.assign({}, hostContext, message.params || {});
             applyTheme();
         }
-        if (message.method === "ui/resource-teardown" && message.id !== undefined) {
-            post({ id: message.id, result: {} });
+        // a request of the host's: teardown and ping answered, any other refused, so the host never waits
+        if (message.id !== undefined) {
+            if (message.method === "ui/resource-teardown" || message.method === "ping") post({ id: message.id, result: {} });
+            else post({ id: message.id, error: { code: -32601, message: "Method not found" } });
         }
         emit(message.method, message.params);
     });
@@ -49,8 +51,9 @@
         emit("theme", { theme });
     };
     let lastHeight = 0;
+    // the content's own height (the body's box), which shrinks as well as grows; the frame's never does
     const reportSize = () => {
-        const height = Math.ceil(document.documentElement.scrollHeight);
+        const height = Math.ceil(document.body.getBoundingClientRect().height);
         if (height === lastHeight) return;
         lastHeight = height;
         notify("ui/notifications/size-changed", { width: Math.ceil(document.documentElement.scrollWidth), height });
@@ -71,8 +74,13 @@
     const openLink = (url) => {
         const base = window.moquiApp && window.moquiApp.baseUrl;
         if (!base || typeof url !== "string") return Promise.reject(new Error("no link"));
-        const target = new URL(url, base);
-        if (target.origin !== new URL(base).origin) return Promise.reject(new Error("a link of this server only"));
+        let target;
+        try {
+            target = new URL(url, base);
+            if (target.origin !== new URL(base).origin) throw new Error("a link of this server only");
+        } catch (error) {
+            return Promise.reject(error instanceof TypeError ? new Error("not a link") : error);
+        }
         return request("ui/open-link", { url: target.href });
     };
     window.mcpApp = {

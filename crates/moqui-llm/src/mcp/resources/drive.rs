@@ -59,8 +59,8 @@ fn under_previews(location: &str, variants: &str) -> bool {
 
 /// The type a read of a file of `content_type` gives: a page or poster as an image, a spreadsheet's rows as CSV, text.
 fn read_type(content_type: &str) -> &'static str {
-    let spreadsheet =
-        content_type.contains("spreadsheet") || content_type.contains("ms-excel") || content_type == "text/csv";
+    // as get#Preview takes them: a CSV file is text
+    let spreadsheet = content_type.contains("spreadsheet") || content_type.contains("ms-excel");
     if content_type.starts_with("image/") || content_type == "application/pdf" {
         "image/png"
     } else if content_type.starts_with("video/") {
@@ -252,5 +252,6 @@ mod tests {
             "text/csv"
         );
         assert_eq!(read_type("text/markdown"), "text/plain");
+        assert_eq!(read_type("text/csv"), "text/plain", "a CSV file reads as its text");
     }
 }
