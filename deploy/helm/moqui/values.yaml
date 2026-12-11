@@ -71,6 +71,40 @@ s3:
   provider: aws-s3
   bucket: ""
   region: us-east-1
+  credentialsSecret: moqui-s3-credentials
+
+# Production PostgreSQL 18 via CloudNativePG (continuous WAL + daily base backups to Amazon S3, 30d retention).
+postgres:
+  cnpg:
+    enabled: false
+    instances: 1
+    image: ghcr.io/cloudnative-pg/postgresql:18
+    storageSize: 50Gi
+    storageClass: ""
+    retentionPolicy: 30d
+    backupSchedule: "0 0 3 * * *"
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: 2000m
+        memory: 2Gi
+
+# Optional logical dump CronJob to Amazon S3 when running without CloudNativePG.
+backups:
+  cronJob:
+    enabled: false
+    schedule: "0 4 * * *"
+    image: docker.io/library/postgres@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+    pgPasswordSecret: moqui-pg-app
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
 
 # Smithy is the sole Git/MR/CI/release/landing host (D5, D99).
 smithy:

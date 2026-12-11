@@ -145,3 +145,13 @@ A bare-host build stampede (for example concurrent Android Gradle/NDK + `cargo` 
 | **4. Eviction priority ordering** | `PriorityClass` hierarchy: `moqui-system-critical` (`1000000`) > `moqui-session` (`10000`) > `moqui-build-batch` (`1000`, `preemptionPolicy: Never`) | `deploy/helm/moqui/templates/priorityclasses.yaml`, `crates/moqui-kube/src/manifests.rs` | Under memory pressure, kubelet always evicts heavy batch builds first — never `mr-moqui`, `moqui-egress`, `moqui-capacity`, Postgres, or storage providers. |
 | **5. Kubelet node reservations, `NoSwap`, and early eviction** | `systemReserved` (`4Gi`), `kubeReserved` (`1Gi`), `evictionSoft` (`4Gi` / 30s), `evictionHard` (`2Gi` / `nodefs<10%`), `podPidsLimit=4096`, `NoSwap` | `deploy/install/homelab-install.sh`, `deploy/tofu/modules/talos-cell/main.tf` | Kubelet reserves RAM/CPU for the host OS (SSH, Tailscale) and evicts Pods while 2–4 GiB of RAM is still free, with zero Pod swap thrashing. |
 | **6. Node pressure taint + inner OOM targeting** | `moqui-capacity` applies `moqui.org/agent-unavailable:NoSchedule` on `MemoryPressure`/`DiskPressure`/`PIDPressure`; `code-exec` sets `oom_score_adj=1000` on every tool spawn | `crates/moqui-kube/src/capacity.rs`, `crates/moqui-code/src/exec/mod.rs` | Pressured nodes stop receiving new Pods immediately, and tool spawns inside `work` die before anything else. |
+
+---
+
+## 5. Backups & Disaster Recovery (Amazon S3, D96)
+
+- **Class A system of record (`crates/moqui-code/src/backup.rs`):** PostgreSQL 18 (`moqui` + `moqui_content` blobs and Smithy Git storage), Vault keys, deletion/audit ledger, OpenTofu state, and cluster etcd snapshots.
+- **Helm production backup manifests:**
+  - `deploy/helm/moqui/templates/cnpg-postgres.yaml` (`postgres.cnpg.enabled=true`): CloudNativePG PostgreSQL 18 `Cluster` (`moqui-system-critical`) + `ScheduledBackup` (`0 0 3 * * *`) with zstd WAL archiving and 30-day retention to Amazon S3 (`s3://<bucket>/cnpg/<env>`).
+  - `deploy/helm/moqui/templates/backup-cronjob.yaml` (`backups.cronJob.enabled=true`): lightweight Kubernetes `CronJob` (`moqui-s3-backup`, `moqui-build-batch`) uploading `pg_dump -Fc` + SHA-256 manifests to Amazon S3 when running without CloudNativePG.
+- **Restore gate:** `AgentRestoreGate` (`crates/moqui-code/src/backup.rs`) verifies the Ed25519 deletion hash chain, replays post-restore deletions, marks open spend holds `unknown`, and holds outbound effects closed until fresh activation.
