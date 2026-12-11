@@ -303,12 +303,12 @@ members](Assist.md#remote-members)): its wake names a turn and its token, and tw
   listed tool (`Runs::Reply` in `tools.rs`), not a registry tool, so no policy or exposure offers it to anyone else. It
   checks the token's hash, that the turn has not expired or closed, and that its agent's chat user is the caller; each
   post counts toward `turn-replies` (taken before the post, given back when the post fails), and the last closes the
-  turn. A refusal is an `isError` result saying why. A read-only OAuth grant has no `chat_reply`.
+  turn. Its answer says how many newer messages the sender wrote in the thread since the wake. A refusal is an `isError` result saying why. A read-only OAuth grant has no `chat_reply`.
 - **A call in the turn**: a `tools/call` whose `params._meta` has `"org.moqui/turn": "<token>"` must name a live turn
-  of the caller's (else `-32602`). With no token, a member's first call is bound to its one open turn, as if it named
-  it (a client whose model cannot set `_meta`), so a write's card goes to that turn's room whatever room the write is
-  about; with several open turns a write must name one (`-32602` says so), and with none it is an ordinary call (a
-  client without URL elicitations cannot write). A write it makes has its run's conversation tied to the turn's room and thread
+  of the caller's (else `-32602`). With no token, a member's first call is bound to its newest open turn when all its open turns are
+  in one room and thread (a client whose model cannot set `_meta`), so a write's card goes to that room whatever room
+  the write is about; when they are in more than one room or thread a write must name one (`-32602` says so), and with
+  none it is an ordinary call (a client without URL elicitations cannot write). A write it makes has its run's conversation tied to the turn's room and thread
   (`AgentConversation.remoteTurnId`), so its approval is a card in the room, posted by the member, which any human
   member who may post decides as a chat agent's card ([Assist, Chat agent members](Assist.md#chat-agent-members)); the
   member itself never decides one, nor does any agent's chat user. It needs no URL elicitation: it answers

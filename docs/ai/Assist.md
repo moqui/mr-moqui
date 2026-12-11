@@ -1643,8 +1643,11 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
   line in the room saying why instead, as from the chat agent. An old message is left as the chat agent leaves it,
   and one message is one turn. While a turn for the same sender and thread is open and unanswered (its wake waiting
   or delivered, no reply yet), a newer message there wakes nothing: the member reads the room's newer messages itself.
-  Once it replied, the next message is a new turn and closes the older one, so a thread has one open turn; a wake that
-  fails for good (or is never queued) closes its turn, so the next message wakes again.
+  Such a message is kept on the turn (`foldedEventSeqs`), and the member's `chat_reply` answer says how many newer
+  messages the sender wrote in the thread since the wake, so it reads them. Once it replied, the next message is a new
+  turn; the older one runs on to its replies or its end, so the member can still post what it was working on. A wake
+  that fails for good (its last try, its endpoint changed or off, never queued) closes its turn with one line in the
+  thread saying the member was not reached, so the next message wakes again.
 - **The turn.** Each wake is an `AgentRemoteTurn`: the room, the message, its thread (a group room's message opens a
   thread on itself; a direct room's stays in the timeline), the sender, and a token (`mrt_…`, kept as its SHA-256
   hash), for `mcp@turn-minutes` (30). In it the member posts at most `mcp@turn-replies` (3) replies with `chat_reply`;
@@ -1676,8 +1679,9 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
 - **Replying and writing.** `chat_reply {turn, text, threadRootEventSeq?}` posts plain text as the member in the turn's
   thread (or another thread of the room), escaped as `chat_post` is, with no approval: it is the member's own speech
   in its room. A write the member calls with the turn's token in `_meta` (`org.moqui/turn`), or with no token while it
-  has exactly one open turn (with several, the token is required, so the card goes to the right room; the card goes
-  to that turn's room even for a write about another room's matter), asks for its
+  has open turns all in one room and thread (it is bound to the newest; when they are in more than one room or thread
+  the token is required, so the card goes to the right room; the card goes to that turn's room even for a write about
+  another room's matter), asks for its
   approval as a card in the turn's room, posted by the member and naming it as the requester, which any human member of the room
   who may post decides as a chat agent's card (a member who is not the requester approves only a write they may make
   themselves, SEC-AI-01); the member's own user, and every agent's chat user, never decides. The call answers
@@ -1685,8 +1689,9 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
 - **Reading.** `chat_get_timeline` and `chat_search` answer the member only for the rooms of its open turns
   (`find#AgentHiddenRooms`, reason `outsideTurn`): another room's timeline is refused with why, and a search keeps to
   those rooms. `chat_find_rooms` lists its rooms by name, with no message text for the others (for any agent's read,
-  the rooms `find#AgentHiddenRooms` hides show no `lastMessage.snippet`). A member whose agent or endpoint is off or
-  removed reads no room. A `screen` session made in a turn carries the turn's room only while its calls are in that turn.
+  the rooms `find#AgentHiddenRooms` hides show no `lastMessage.snippet`, and `get#Room`, `find#RoomThreads` and
+  `find#ChatActivity` give no text of them). A member whose agent or endpoint is off or removed reads no room, and the
+  chat user of an agent that ever had a remote turn stays limited to its open turns' rooms whatever is changed later. A `screen` session made in a turn carries the turn's room only while its calls are in that turn.
 
 ### Workers
 
