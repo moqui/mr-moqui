@@ -43,10 +43,12 @@
 //!
 //! Auth is a Bearer login key, HTTP Basic with an app password (or a login key as the password) or the
 //! `api_key`/`login_key` header, over TLS or loopback ([`crate::a2a::log_in`]), and `McpServerUse` and
-//! `AgentUse`. OAuth comes later (answered question 10: Moqui as the authorization server): [`www_authenticate`] is
-//! where a 401 will name its protected resource metadata.
+//! `AgentUse`. With `oauth-enabled`, Moqui is the OAuth 2.1 authorization server of `/mcp` ([`oauth`]): its access
+//! tokens are keys of the `mcp` scope, which only this login takes, and a 401 names the protected resource metadata
+//! ([`www_authenticate`]).
 
 pub mod client;
+pub mod oauth;
 pub mod server;
 pub mod state;
 pub mod tools;
@@ -118,18 +120,32 @@ pub fn base_url(factory: &ExecutionContextFactory, origin: &Origin) -> String {
     })
 }
 
-/// The `WWW-Authenticate` of a 401. The OAuth 2.1 resource server (Moqui as the authorization server, answered
-/// question 10) adds `resource_metadata` here.
-pub fn www_authenticate() -> &'static str {
-    "Bearer realm=\"mcp\", Basic realm=\"mcp\""
+/// The `WWW-Authenticate` of a 401: Bearer, with `error="invalid_token"` when a Bearer token was refused (RFC 6750
+/// §3.1: unknown, expired or revoked) and, with OAuth on, the `resource_metadata` a client finds the authorization
+/// server by (RFC 9728 §5.1); and Basic.
+pub fn www_authenticate(factory: &ExecutionContextFactory, base: &str, invalid_token: bool) -> String {
+    let mut bearer = "Bearer realm=\"mcp\"".to_string();
+    if invalid_token {
+        bearer.push_str(", error=\"invalid_token\"");
+    }
+    if oauth::enabled(factory) {
+        bearer.push_str(&format!(
+            ", resource_metadata=\"{}\"",
+            oauth::resource_metadata_url(base)
+        ));
+    }
+    format!("{bearer}, Basic realm=\"mcp\"")
 }
 
 /// A request's user, authenticated, and the base URL the server is reached at.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Caller {
     pub user_id: String,
     pub username: String,
     pub base_url: String,
+    /// Signed in by an OAuth access token whose grant is read only (`AgoaRead`): no tool that may change data is
+    /// listed or runs.
+    pub read_only: bool,
 }
 
 /// Serve a request to `/mcp` on a request worker ([`server::serve`]).

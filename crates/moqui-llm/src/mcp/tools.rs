@@ -378,7 +378,12 @@ pub fn list(factory: &Arc<ExecutionContextFactory>, caller: &Caller, params: &Js
     }
     count_hit("tools/list")?;
     let ctx = Ctx::new(factory, caller)?;
-    let tools: Vec<Json> = cached(&ctx).iter().map(Listed::to_json).collect();
+    // a read-only OAuth grant sees no tool that may change data
+    let tools: Vec<Json> = cached(&ctx)
+        .iter()
+        .filter(|listed| !caller.read_only || !listed.may_write())
+        .map(Listed::to_json)
+        .collect();
     Ok(json!({"resultType": "complete", "tools": tools,
         "ttlMs": crate::facade(factory).conf().mcp.tools_ttl_ms, "cacheScope": "private"}))
 }
@@ -489,6 +494,12 @@ pub fn call(
     let Some(listed) = cached(&ctx).iter().find(|listed| listed.name == name).cloned() else {
         return Err(McpError::invalid_params(format!("Unknown tool: {name}")));
     };
+    if caller.read_only && listed.may_write() {
+        return Err(McpError::invalid_params(format!(
+            "{name} may change data, and this connection was granted read-only access; connect again with \"Ask \
+             before changes\" to use it"
+        )));
+    }
     let digest = state::digest(name, &arguments);
     let origin = ExecutionContext::with_current(|ec| {
         let before = ec.agent_origin();

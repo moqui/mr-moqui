@@ -33,17 +33,17 @@ use crate::run::{self, RunState};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 
-const USER: &str = "mcp.tester";
-const OTHER: &str = "mcp.other";
+pub(super) const USER: &str = "mcp.tester";
+pub(super) const OTHER: &str = "mcp.other";
 const KEY: &str = "bWNwLXRlc3Qta2V5LW9mLWF0LWxlYXN0LTMyLWJ5dGVzLWxvbmc=";
 
-struct Bed {
-    ctx: ExecutionContext,
-    factory: Arc<ExecutionContextFactory>,
-    facade: EntityFacade,
+pub(super) struct Bed {
+    pub(super) ctx: ExecutionContext,
+    pub(super) factory: Arc<ExecutionContextFactory>,
+    pub(super) facade: EntityFacade,
 }
 
-fn bed(extra: &str) -> Bed {
+pub(super) fn bed(extra: &str) -> Bed {
     bed_with(extra, "")
 }
 
@@ -130,7 +130,7 @@ fn bed_with(extra: &str, conf: &str) -> Bed {
     }
 }
 
-fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
+pub(super) fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
     let mut value = facade.make_value(entity).unwrap();
     for (field, text) in fields {
         value.set(*field, Value::string(*text));
@@ -146,17 +146,17 @@ fn login_key(username: &str) -> String {
     key
 }
 
-fn meta(caps: Json) -> Json {
+pub(super) fn meta(caps: Json) -> Json {
     json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": caps,
         "io.modelcontextprotocol/clientInfo": {"name": "test-client", "version": "1"}})
 }
 
-fn url_caps() -> Json {
+pub(super) fn url_caps() -> Json {
     json!({"elicitation": {"url": {}}})
 }
 
 /// A request to `/mcp` with the headers a client sends, `headers` over them (an empty value drops one).
-fn request(key: &str, body: &Json, headers: &[(&str, &str)]) -> HttpRequest {
+pub(super) fn request(key: &str, body: &Json, headers: &[(&str, &str)]) -> HttpRequest {
     let method = body["method"].as_str().unwrap_or_default().to_string();
     let mut list: Vec<(String, String)> = vec![
         ("content-type".to_string(), "application/json".to_string()),
@@ -199,7 +199,7 @@ fn serve(bed: &Bed, request: &HttpRequest) -> (u16, Json) {
     (reply.status, body)
 }
 
-fn rpc(bed: &Bed, key: &str, method: &str, params: Json) -> (u16, Json) {
+pub(super) fn rpc(bed: &Bed, key: &str, method: &str, params: Json) -> (u16, Json) {
     let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
     serve(bed, &request(key, &body, &[]))
 }
@@ -666,7 +666,7 @@ fn grant(bed: &Bed, user: &str, permission: &str) {
     );
 }
 
-fn ready(bed: &Bed) -> (String, String) {
+pub(super) fn ready(bed: &Bed) -> (String, String) {
     let key = login_key(USER);
     let other = login_key(OTHER);
     for user in [USER, OTHER] {

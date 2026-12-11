@@ -1,0 +1,458 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The MCP server's OAuth clients (docs/ai/MCP.md "OAuth"): the redirect URI rules, registration (RFC 7591) and Client
+//! ID Metadata Documents.
+
+use std::time::Duration;
+
+use moqui_lib::error::Error;
+use moqui_lib::object::Value;
+use serde_json::{json, Value as Json};
+
+use super::{
+    authz_off, enabled, endpoint_reply, millis, not_found, now, preflight, stamp, OAuthError, Registration, Settings,
+    CLIENT, SCOPE,
+};
+use crate::mcp::{HttpRequest, Reply};
+use crate::text_of;
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::transaction::TransactionAttribute;
+
+/// The longest client name kept, and the most redirect URIs a client has.
+const MAX_NAME: usize = 100;
+const MAX_REDIRECTS: usize = 10;
+pub(super) const MAX_URI: usize = 2000;
+/// A metadata document's size cap and time limit, and how long it is kept before it is fetched again.
+const CIMD_BYTES: u64 = 64 * 1024;
+const CIMD_TIMEOUT: Duration = Duration::from_secs(5);
+const CIMD_MILLIS: i64 = 24 * 3_600_000;
+
+/// The host of a URI, lower case, and whether it is a loopback name: none for one that is not an absolute http(s) URI
+/// with a host, or that has user info or a fragment.
+pub(super) fn uri_host(uri: &str) -> Option<(String, String)> {
+    let parsed = url::Url::parse(uri).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+        || uri.contains('#')
+    {
+        return None;
+    }
+    let host = match parsed.host()? {
+        url::Host::Domain(name) => name.to_ascii_lowercase(),
+        url::Host::Ipv4(address) => address.to_string(),
+        url::Host::Ipv6(address) => format!("[{address}]"),
+    };
+    Some((parsed.scheme().to_string(), host))
+}
+
+fn is_loopback(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "[::1]" | "localhost")
+}
+
+/// Why `uri` is not a redirect URI a client may have, if it is not: an absolute https URI, or http to a loopback host
+/// (`127.0.0.1`, `[::1]`, `localhost`), with no user info, fragment or white space; its host one of `hosts` when they
+/// are given.
+pub fn check_redirect(uri: &str, hosts: &[String]) -> Result<(), String> {
+    if uri.is_empty() || uri.len() > MAX_URI || uri.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!("{uri:?} is not a redirect URI"));
+    }
+    let Some((scheme, host)) = uri_host(uri) else {
+        return Err(format!(
+            "{uri} is not an absolute http or https URI with a host and no user info or fragment"
+        ));
+    };
+    if scheme == "http" && !is_loopback(&host) {
+        return Err(format!(
+            "{uri} must be https (http only to 127.0.0.1, [::1] or localhost)"
+        ));
+    }
+    if !hosts.is_empty() && !hosts.contains(&host) {
+        return Err(format!(
+            "{uri} names {host}, which this server does not allow for OAuth clients"
+        ));
+    }
+    Ok(())
+}
+
+/// A client name as shown: plain characters, one line, at most [`MAX_NAME`].
+fn clean_name(name: &str) -> String {
+    let one_line: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    one_line.chars().take(MAX_NAME).collect()
+}
+
+/// A client of the MCP server, from its row or its metadata document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Client {
+    pub client_id: String,
+    pub name: String,
+    pub redirect_uris: Vec<String>,
+    /// Known by a metadata document at its `client_id`, whose host stands behind it; a registered client's name is its
+    /// own word.
+    pub cimd: bool,
+}
+
+impl Client {
+    pub(super) fn of_row(row: &EntityValue) -> Self {
+        let redirect_uris = text_of(row, "redirectUrisJson")
+            .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+            .unwrap_or_default();
+        let url = text_of(row, "clientIdUrl");
+        Self {
+            client_id: url.clone().or_else(|| text_of(row, "clientId")).unwrap_or_default(),
+            name: text_of(row, "clientName").unwrap_or_default(),
+            redirect_uris,
+            cimd: url.is_some(),
+        }
+    }
+
+    /// The name shown: the client's own, else its address or id.
+    pub fn display_name(&self) -> String {
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
+        if self.cimd {
+            if let Some((_, host)) = uri_host(&self.client_id) {
+                return host;
+            }
+        }
+        "An MCP client".to_string()
+    }
+}
+
+/// The redirect URIs of a registration or a metadata document, each checked.
+fn redirect_uris_of(value: Option<&Json>, hosts: &[String]) -> Result<Vec<String>, String> {
+    let Some(list) = value.and_then(Json::as_array).filter(|list| !list.is_empty()) else {
+        return Err("redirect_uris must be a list of at least one URI".to_string());
+    };
+    if list.len() > MAX_REDIRECTS {
+        return Err(format!("at most {MAX_REDIRECTS} redirect URIs are taken"));
+    }
+    let mut uris = Vec::new();
+    for uri in list {
+        let Some(uri) = uri.as_str() else {
+            return Err("each redirect URI must be a string".to_string());
+        };
+        check_redirect(uri, hosts)?;
+        if !uris.iter().any(|known| known == uri) {
+            uris.push(uri.to_string());
+        }
+    }
+    Ok(uris)
+}
+
+/// Why the client metadata is not one of a public client of this server, if it is not: a token endpoint auth method
+/// of `none` (or none given), and only the code and refresh grants.
+fn check_public(metadata: &Json) -> Result<(), String> {
+    if let Some(method) = metadata
+        .get("token_endpoint_auth_method")
+        .filter(|value| !value.is_null())
+    {
+        if method.as_str() != Some("none") {
+            return Err(
+                "token_endpoint_auth_method must be none: this server takes public clients with PKCE".to_string(),
+            );
+        }
+    }
+    if let Some(grants) = metadata.get("grant_types").and_then(Json::as_array) {
+        if grants
+            .iter()
+            .any(|grant| !matches!(grant.as_str(), Some("authorization_code" | "refresh_token")))
+        {
+            return Err("grant_types may be authorization_code and refresh_token only".to_string());
+        }
+    }
+    if let Some(types) = metadata.get("response_types").and_then(Json::as_array) {
+        if types.iter().any(|kind| kind.as_str() != Some("code")) {
+            return Err("response_types may be code only".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Why `url` cannot be a metadata document client's id, if it cannot: https with a path, no user info, fragment or
+/// query parts that are not plain, not to this machine.
+pub fn check_cimd_url(url: &str) -> Result<(), String> {
+    let Some((scheme, host)) = uri_host(url).filter(|_| url.len() <= MAX_URI) else {
+        return Err("the client_id URL is not an https URL".to_string());
+    };
+    let path_ok = url::Url::parse(url).is_ok_and(|parsed| parsed.path().len() > 1);
+    if scheme != "https" || !path_ok || is_loopback(&host) || host.ends_with(".localhost") {
+        return Err("a client_id URL must be https, with a path, to a public host".to_string());
+    }
+    Ok(())
+}
+
+/// The client a Client ID Metadata Document at `url` describes: its `client_id` must be `url`, it must be a public
+/// client, and its redirect URIs are checked as a registration's.
+///
+/// # Errors
+///
+/// Why the document does not describe a client this server takes.
+pub fn cimd_client(url: &str, document: &Json, hosts: &[String]) -> Result<Client, String> {
+    check_cimd_url(url)?;
+    if document.get("client_id").and_then(Json::as_str) != Some(url) {
+        return Err("the metadata document's client_id is not its own URL".to_string());
+    }
+    check_public(document)?;
+    let redirect_uris = redirect_uris_of(document.get("redirect_uris"), hosts)?;
+    Ok(Client {
+        client_id: url.to_string(),
+        name: clean_name(document.get("client_name").and_then(Json::as_str).unwrap_or_default()),
+        redirect_uris,
+        cimd: true,
+    })
+}
+
+/// Fetch a metadata document: a public https address only, no redirect, [`CIMD_BYTES`] at most, [`CIMD_TIMEOUT`].
+fn fetch_cimd(url: &str) -> Result<Json, String> {
+    check_cimd_url(url)?;
+    let client = moqui_lib::http::RestClient::new()
+        .deny_internal_addresses(true)
+        .https_only(true)
+        .redirects(0, false)
+        .connect_timeout(CIMD_TIMEOUT)
+        .timeout(CIMD_TIMEOUT)
+        .max_response_bytes(CIMD_BYTES);
+    let response = client
+        .get(url)
+        .header("accept", "application/json")
+        .send(false)
+        .map_err(|error| format!("the client's metadata document could not be fetched: {error}"))?;
+    if response.status() != 200 {
+        return Err(format!(
+            "the client's metadata document answered HTTP {}",
+            response.status()
+        ));
+    }
+    serde_json::from_slice(response.bytes()).map_err(|_| "the client's metadata document is not JSON".to_string())
+}
+
+/// The client `client_id` names: a registered one by its row, or a metadata document client (an https `client_id`)
+/// from its row while it is fresh, else fetched and kept. `registration` decides which kinds are taken: with it off, a
+/// metadata document is not fetched again, and its kept row serves.
+///
+/// # Errors
+///
+/// Why there is no such client.
+pub fn client_of(facade: &EntityFacade, client_id: &str, settings: &Settings) -> Result<Client, String> {
+    let _authz = authz_off();
+    if client_id.is_empty() || client_id.len() > MAX_URI {
+        return Err("client_id is missing".to_string());
+    }
+    if !client_id.starts_with("https://") {
+        if settings.registration == Registration::CimdOnly {
+            return Err("this server takes only clients known by a metadata document (an https client_id)".to_string());
+        }
+        let row = facade
+            .find(CLIENT)
+            .and_then(|find| find.eq("clientId", Value::string(client_id)).one())
+            .map_err(|error| format!("the client could not be read: {error}"))?;
+        return match row.filter(|row| text_of(row, "clientIdUrl").is_none()) {
+            Some(row) => Ok(Client::of_row(&row)),
+            None => Err("no such client: register it first".to_string()),
+        };
+    }
+    let row = facade
+        .find(CLIENT)
+        .and_then(|find| find.eq("clientIdUrl", Value::string(client_id)).one())
+        .map_err(|error| format!("the client could not be read: {error}"))?;
+    let fresh = row
+        .as_ref()
+        .and_then(|row| millis(row, "metadataFetched"))
+        .is_some_and(|at| (0..CIMD_MILLIS).contains(&(now() - at)));
+    if let Some(row) = &row {
+        if fresh || settings.registration == Registration::Off {
+            return Ok(Client::of_row(row));
+        }
+    } else if settings.registration == Registration::Off {
+        return Err("this server takes no new clients".to_string());
+    }
+    let document = fetch_cimd(client_id)?;
+    let client = cimd_client(client_id, &document, &settings.redirect_hosts)?;
+    if let Err(error) = keep_cimd(facade, row, &client, &document) {
+        tracing::error!("the metadata document of the MCP OAuth client {client_id} was not kept: {error}");
+    }
+    Ok(client)
+}
+
+/// Keep a fetched metadata document on its client's row, made when there is none.
+fn keep_cimd(facade: &EntityFacade, row: Option<EntityValue>, client: &Client, document: &Json) -> Result<(), Error> {
+    let mut value = match row {
+        Some(row) => row,
+        None => {
+            let mut value = facade.make_value(CLIENT)?;
+            value.set("clientId", Value::string(new_id()?));
+            value.set("clientIdUrl", Value::string(&client.client_id));
+            value.set("createdDate", stamp(now()));
+            value
+        }
+    };
+    value.set("clientName", Value::string(&client.name));
+    value.set(
+        "redirectUrisJson",
+        Value::string(json!(client.redirect_uris).to_string()),
+    );
+    value.set("metadataJson", Value::string(document.to_string()));
+    value.set("metadataFetched", stamp(now()));
+    if text_of(&value, "createdDate").is_none() {
+        value.set("createdDate", stamp(now()));
+    }
+    facade
+        .transactions_for(CLIENT)?
+        .run(TransactionAttribute::ForceNew, None, || value.create_or_update(facade))
+}
+
+/// A new random id: 32 URL-safe characters.
+fn new_id() -> Result<String, Error> {
+    moqui_core::user::random_string(32).map_err(Error::from)
+}
+
+/// `POST /oauth/mcp/register` (RFC 7591): a public client with its exact redirect URIs. The request counts against the
+/// client address's tarpit (`oauth:mcp/register`).
+pub fn register(factory: &ExecutionContextFactory, request: &HttpRequest) -> Reply {
+    if !enabled(factory) {
+        return not_found();
+    }
+    if request.method.eq_ignore_ascii_case("OPTIONS") {
+        return preflight();
+    }
+    match registered(factory, request) {
+        Ok(body) => endpoint_reply(201, &body),
+        Err(error) => error.reply(),
+    }
+}
+
+fn registered(factory: &ExecutionContextFactory, request: &HttpRequest) -> Result<Json, OAuthError> {
+    if !request.method.eq_ignore_ascii_case("POST") {
+        return Err(OAuthError::new(405, "invalid_request", "registration takes POST"));
+    }
+    let settings = Settings::of(factory);
+    if settings.registration != Registration::Open {
+        return Err(OAuthError::new(
+            403,
+            "access_denied",
+            "this server takes no registrations: a client is known by its metadata document (an https client_id)",
+        ));
+    }
+    count_registration(&request.client_ip)?;
+    let content_type = request.header("content-type").unwrap_or_default();
+    if !content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .eq_ignore_ascii_case("application/json")
+    {
+        return Err(OAuthError::request("the body must be application/json"));
+    }
+    let metadata: Json = serde_json::from_slice(&request.body)
+        .ok()
+        .filter(Json::is_object)
+        .ok_or_else(|| OAuthError::new(400, "invalid_client_metadata", "the body is not a JSON object"))?;
+    check_public(&metadata).map_err(|why| OAuthError::new(400, "invalid_client_metadata", why))?;
+    let redirect_uris = redirect_uris_of(metadata.get("redirect_uris"), &settings.redirect_hosts)
+        .map_err(|why| OAuthError::new(400, "invalid_redirect_uri", why))?;
+    let name = clean_name(metadata.get("client_name").and_then(Json::as_str).unwrap_or_default());
+    let facade = factory
+        .entity()
+        .ok_or_else(|| OAuthError::server("the entity facade is not installed"))?;
+    let at = now();
+    let client_id = create_client(&facade, &name, &redirect_uris, &request.client_ip, at).map_err(|error| {
+        tracing::error!("an MCP OAuth client was not registered: {error}");
+        OAuthError::server("the client could not be registered")
+    })?;
+    let mut body = json!({
+        "client_id": client_id,
+        "client_id_issued_at": at / 1000,
+        "redirect_uris": redirect_uris,
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+        "scope": SCOPE,
+    });
+    if !name.is_empty() {
+        body["client_name"] = json!(name);
+    }
+    Ok(body)
+}
+
+/// Make a registered client's row: its new id.
+fn create_client(
+    facade: &EntityFacade,
+    name: &str,
+    redirect_uris: &[String],
+    client_ip: &str,
+    at: i64,
+) -> Result<String, Error> {
+    let _authz = authz_off();
+    let client_id = new_id()?;
+    let mut row = facade.make_value(CLIENT)?;
+    row.set("clientId", Value::string(&client_id));
+    row.set("clientName", Value::string(name));
+    row.set("redirectUrisJson", Value::string(json!(redirect_uris).to_string()));
+    row.set("createdDate", stamp(at));
+    let address: String = client_ip.chars().take(60).collect();
+    row.set("registeredByAddress", Value::string(address));
+    facade
+        .transactions_for(CLIENT)?
+        .run(TransactionAttribute::ForceNew, None, || row.create(facade))?;
+    Ok(client_id)
+}
+
+/// Count a registration against the client address's tarpit (nobody is signed in): 429 past it.
+fn count_registration(client_ip: &str) -> Result<(), OAuthError> {
+    use moqui_core::context::{Authz, ErrorKind, Tarpit};
+    let counted = moqui_core::user::with_client_ip(client_ip, || {
+        ExecutionContext::with_current(|ec| {
+            let pushed = ec.push_checked(
+                "AT_LLM",
+                "oauth:mcp/register",
+                "view",
+                Authz::NotRequired,
+                Tarpit::Count,
+                None,
+            );
+            if pushed.is_ok() {
+                let _ = ec.pop();
+            }
+            pushed
+        })
+        .unwrap_or(Ok(()))
+    });
+    match counted {
+        Ok(()) => Ok(()),
+        Err(error) if ErrorKind::of(&error) == ErrorKind::Tarpit => Err(OAuthError::new(
+            429,
+            "invalid_request",
+            format!(
+                "too many registrations from this address; try again in {} seconds",
+                error.retry_after().unwrap_or(60)
+            ),
+        )),
+        Err(error) => {
+            tracing::error!("an MCP OAuth registration could not be counted: {error}");
+            Err(OAuthError::server("the registration could not be counted"))
+        }
+    }
+}

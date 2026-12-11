@@ -96,6 +96,7 @@ fn register_services(
 ) -> Result<(), String> {
     services::register(map)?;
     call_assist::register(map)?;
+    mcp::oauth::register_services(map)?;
     assist::register(map)
 }
 

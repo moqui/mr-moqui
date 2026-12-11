@@ -420,14 +420,29 @@ pub fn read_body(
 /// 401 (with `WWW-Authenticate`) without valid credentials, 403 over plain HTTP or without `McpServerUse` and
 /// `AgentUse`.
 pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) -> Result<Caller, McpError> {
-    let unauthenticated = |message: &str| {
-        McpError::new(401, code::UNAUTHENTICATED, message).header("www-authenticate", super::www_authenticate())
+    let base_url = super::base_url(factory, &request.origin);
+    let bearer = request
+        .header("authorization")
+        .map(str::trim_start)
+        .is_some_and(|header| {
+            header
+                .get(..7)
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("bearer "))
+        });
+    let unauthenticated = |message: &str, invalid: bool| {
+        McpError::new(401, code::UNAUTHENTICATED, message).header(
+            "www-authenticate",
+            super::www_authenticate(factory, &base_url, invalid && bearer),
+        )
     };
-    let (user_id, credential) = match crate::a2a::log_in(factory, request, true, true) {
+    // a key of the mcp scope (an OAuth access token) signs in here alone
+    let scope = Some(moqui_core::user::MCP_KEY_SCOPE);
+    let (user_id, credential) = match crate::a2a::log_in(factory, request, true, true, scope) {
         Login::User(user_id, credential) => (user_id, credential),
         Login::None => {
             return Err(unauthenticated(
-                "credentials are required: a Bearer login key, or Basic with an app password",
+                "credentials are required: a Bearer login key or OAuth access token, or Basic with an app password",
+                false,
             ))
         }
         Login::Insecure => {
@@ -437,8 +452,34 @@ pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) ->
                 "credentials over plain HTTP are refused; use HTTPS",
             ))
         }
-        Login::Invalid => return Err(unauthenticated("the credentials are not valid")),
+        Login::Invalid => return Err(unauthenticated("the credentials are not valid", true)),
     };
+    // an OAuth access token counts only while its grant is live (and OAuth is on), and brings the grant's access level
+    let mut read_only = false;
+    if moqui_core::user::session::narrow_scope().as_deref() == Some(moqui_core::user::MCP_KEY_SCOPE) {
+        let crate::gateway::Credential::LoginKey(hash) = &credential else {
+            return Err(unauthenticated("the credentials are not valid", true));
+        };
+        let facade = factory
+            .entity()
+            .ok_or_else(|| McpError::internal("the entity facade is not installed"))?;
+        let access = if super::oauth::enabled(factory) {
+            super::oauth::grant_of_key(&facade, hash).map_err(|error| {
+                tracing::error!("the OAuth grant of an MCP request could not be read: {error}");
+                McpError::internal("the grant could not be read")
+            })?
+        } else {
+            None
+        };
+        let Some(access) = access else {
+            let _ = moqui_core::user::logout();
+            return Err(unauthenticated(
+                "the access token's grant is revoked or has ended",
+                true,
+            ));
+        };
+        read_only = access.read_only;
+    }
     let permitted = |permission: &str| moqui_core::user::has_permission(permission).unwrap_or(false);
     if !permitted("McpServerUse") || !permitted("AgentUse") {
         return Err(McpError::new(
@@ -464,7 +505,8 @@ pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) ->
     Ok(Caller {
         username: moqui_core::user::current_username().ok().flatten().unwrap_or_default(),
         user_id,
-        base_url: super::base_url(factory, &request.origin),
+        base_url,
+        read_only,
     })
 }
 

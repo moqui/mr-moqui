@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- OAuth 2.1 for the MCP server (docs/ai/MCP.md "OAuth"): the consent page and its decision (the webroot screen
+    oauth/mcp, at /oauth/mcp/authorize), the upkeep job, and the admin's revocations (System › LLM › MCP OAuth). The bodies
+    are Rust (crates/moqui-llm/src/mcp/oauth/); the registration and token endpoints are host routes there too. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="show" noun="Authorize" type="rust" location="moqui_llm::mcp::oauth::consent::show_authorize"
+            authenticate="anonymous-all">
+        <description>The authorization request of an MCP OAuth client (RFC 6749 4.1.1 with PKCE S256 and RFC 8707's
+            resource): checks the client and its exact redirect URI (a refusal of either is shown, never redirected),
+            then the rest (sent back to the client with error and state); signs the browser in through /Login when it is
+            not, the request kept in the session; then a page, never framed, that names the client, where the browser goes
+            back to and the user, with the access level (read only, or ask before changes) and Allow and Deny, posting to
+            /oauth/mcp/authorizeConfirm with the session's token. 404 while OAuth is off.</description>
+        <in-parameters>
+            <parameter name="response_type"/><parameter name="client_id"/><parameter name="redirect_uri"/>
+            <parameter name="code_challenge"/><parameter name="code_challenge_method"/><parameter name="state"/>
+            <parameter name="resource"/><parameter name="scope"/>
+        </in-parameters>
+    </service>
+    <service verb="decide" noun="Authorize" type="rust" location="moqui_llm::mcp::oauth::consent::decide_authorize"
+            authenticate="anonymous-all">
+        <description>The signed-in user's answer to the consent page, the request checked again: decision approve makes a
+            grant at the access level (AgoaRead or AgoaAsk) with a single-use code (oauth-code-seconds), stored hashed, and
+            sends the browser to the redirect URI with code, state and iss; anything else sends error=access_denied.</description>
+        <in-parameters>
+            <parameter name="response_type"/><parameter name="client_id"/><parameter name="redirect_uri"/>
+            <parameter name="code_challenge"/><parameter name="code_challenge_method"/><parameter name="state"/>
+            <parameter name="resource"/><parameter name="scope"/>
+            <parameter name="decision"><description>approve or deny</description></parameter>
+            <parameter name="access"><description>AgoaRead or AgoaAsk (the default)</description></parameter>
+        </in-parameters>
+    </service>
+    <service verb="clean" noun="McpOAuth" type="rust" location="moqui_llm::mcp::oauth::clean_mcp_oauth"
+            authenticate="false" transaction="ignore">
+        <description>Delete the MCP OAuth grants that ended a day ago (revoked, past their hard end, or a code never
+            taken), then the clients no grant uses that were made or last used a day ago. The job clean_McpOAuth_hourly
+            runs it.</description>
+        <out-parameters><parameter name="grants" type="Long"/><parameter name="clients" type="Long"/></out-parameters>
+    </service>
+    <service verb="revoke" noun="McpOAuthGrant" type="rust" location="moqui_llm::mcp::oauth::revoke_mcp_oauth_grant">
+        <description>End an MCP OAuth grant: its refresh tokens stop and its access token ends. Needs AgentAdmin; a user
+            ends their own from their devices (revoke#UserDeviceKey).</description>
+        <in-parameters><parameter name="grantId" required="true"/></in-parameters>
+    </service>
+    <service verb="delete" noun="McpOAuthClient" type="rust" location="moqui_llm::mcp::oauth::delete_mcp_oauth_client">
+        <description>Revoke every grant of an MCP OAuth client, then delete them and the client. Needs AgentAdmin. A client
+            known by its metadata document may come back on its next authorization request.</description>
+        <in-parameters><parameter name="clientId" required="true"/></in-parameters>
+    </service>
+</services>
