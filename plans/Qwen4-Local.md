@@ -347,7 +347,7 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
          call (2 expert calls a layer to our 3). Ours spends 2.2 ms a layer on the 5070 Ti against its 1.4, and 2.9
          against 2.4 on the 5060 Ti. Done below.
        - The residual crossing between the GPUs, through the host: about 6 ms of copies a 512-token prompt (16 MB,
-         mostly the 5060 Ti's x4 gen3 link to the host).
+         mostly the 5060 Ti's x4 gen3 link to the host). Now in f16, see below.
        - The delta rule: 190 against 140 us a call on the 5070 Ti, 390 against 260 on the 5060 Ti, about 3 ms a prompt
          (2%). llama.cpp's chunked tensor-core form (`gdn_single`, bf16 with a high and residual split of the state
          to keep it accurate) would recover at most that. Looked into and left for after the MMQ.
@@ -363,6 +363,11 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        - A 512-token prompt over two GPUs 3,080 to 3,650-3,660 tok/s, past llama.cpp's 3,361. On one GPU 1,460-1,720
          (from about 1,500; that run's CPU experts make it noisy). Decode unchanged.
        - What is left on the 5060 Ti side is mostly its own speed: about 4.3 ms a layer against llama.cpp's 3.4 there.
+     - *The residual crosses in f16, 2026-12-11.* At the boundary its values stay small: |x| at most 19, in the first
+       token, and about 1.3 in decode. f16 has the range, and a finer step than bf16.
+       - Half the copy: a 512-token prompt over two GPUs 3,650 to 3,700-3,715 tok/s; decode unchanged.
+       - The log-probabilities move 0.02-0.07, within what the other GPU kernels already differ from llama.cpp (its
+         K/V cache is f16 too).
      - Found on the way, in candle: moving a tensor between the two GPUs used a peer copy, which these cards (no peer
        access) have the driver stage through the host. At a few megabytes it was not ordered on the destination's
        stream, so a kernel there read the previous layer's buffer. The fork now moves tensors between GPUs through the

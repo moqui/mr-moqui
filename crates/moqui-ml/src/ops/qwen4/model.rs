@@ -37,7 +37,7 @@ use super::placement::{ModelSizes, PlacementConfig, Plan};
 use super::ple::{Ple, PleState};
 use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::{Linear, LinearWeight};
-use crate::tensor::{Device, Tensor};
+use crate::tensor::{DType, Device, Tensor};
 
 const OP: &str = "qwen4.model";
 
@@ -559,8 +559,12 @@ impl Qwen4 {
             });
             for (il, layer) in self.layers.iter().enumerate() {
                 if !res.device().same_device(&layer.device) {
-                    // The split's boundary: the residual crosses to this layer's GPU.
-                    res = res.to_device(&layer.device).op(OP, &[("res", &res)])?;
+                    // The split's boundary: the residual crosses to this layer's GPU, in f16. The copy goes through the
+                    // host (two GeForce cards have no peer access), 16 MB for a 512-token chunk in f32, mostly over the
+                    // second card's x4 link; its values stay small (|x| at most 19 at Qwen4's boundary, where f16 has
+                    // 65,504 and a relative step of 2^-11).
+                    res = (|| res.to_dtype(DType::F16)?.to_device(&layer.device)?.to_dtype(DType::F32))()
+                        .op(OP, &[("res", &res)])?;
                 }
                 if let (Some(ple), Some(ple_state)) = (&layer.ple, state.ple[il].as_mut()) {
                     let embedded = match &ngram {
