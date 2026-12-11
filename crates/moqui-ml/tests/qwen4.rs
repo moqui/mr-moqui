@@ -277,6 +277,10 @@ fn agrees_on_cuda() {
         device: device.clone(),
         cpu_expert_layers: cpu_layers,
         engram_cache: env("MOQUI_QWEN4_ENGRAM_CACHE_MB", 0) << 20,
+        decode_threads: env(
+            "MOQUI_QWEN4_DECODE_THREADS",
+            moqui_ml::ops::qwen4::model::default_decode_threads(),
+        ),
     };
     let started = std::time::Instant::now();
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
@@ -332,6 +336,10 @@ fn decode_on_cuda() {
         device: device.clone(),
         cpu_expert_layers: env("MOQUI_QWEN4_CPU_EXPERT_LAYERS", 18),
         engram_cache: env("MOQUI_QWEN4_ENGRAM_CACHE_MB", 0) << 20,
+        decode_threads: env(
+            "MOQUI_QWEN4_DECODE_THREADS",
+            moqui_ml::ops::qwen4::model::default_decode_threads(),
+        ),
     };
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
     if std::env::var_os("MOQUI_QWEN4_COLD_ENGRAM").is_some() {
@@ -590,6 +598,47 @@ fn placement_plans() {
     }
 }
 
+/// A prompt on the CPU alone, as on a machine without a GPU: `MOQUI_QWEN4_PREFILL` (512) tokens, timed once whole and
+/// once with the time between traced points summed by their kind.
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB) and about 24 GB of memory"]
+fn prefill_on_cpu() {
+    let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let model = Qwen4::load(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2)).unwrap();
+    let prefill = env("MOQUI_QWEN4_PREFILL", 512);
+    let prompt: Vec<u32> = REFERENCE
+        .iter()
+        .flat_map(|r| r.prompt.iter().copied())
+        .cycle()
+        .take(prefill)
+        .collect();
+    // Warm up: candle repacks weights at their first use.
+    model.forward(&prompt[..64], &mut model.state(4096).unwrap()).unwrap();
+    let mut state = model.state(4096).unwrap();
+    let started = std::time::Instant::now();
+    model.forward(&prompt, &mut state).unwrap();
+    let took = started.elapsed().as_secs_f32();
+    println!(
+        "prefill {prefill} tokens on the CPU {took:.2}s ({:.0} tok/s)",
+        prefill as f32 / took
+    );
+
+    let mut spans: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
+    let mut last = std::time::Instant::now();
+    let mut trace = |name: &str, _t: &moqui_ml::tensor::Tensor| {
+        let now = std::time::Instant::now();
+        let kind = name.split('-').next().unwrap_or(name).to_string();
+        *spans.entry(kind).or_default() += (now - last).as_secs_f64();
+        last = now;
+    };
+    model
+        .forward_traced(&prompt, &mut model.state(4096).unwrap(), &mut trace)
+        .unwrap();
+    for (k, v) in &spans {
+        println!("  {k:>24} {:8.1} ms", v * 1000.0);
+    }
+}
+
 /// Loads with the default placement on cuda:0 (`MOQUI_QWEN4_CUDA`) and runs a 512-token prompt and 64 tokens: the plan
 /// fits what the device has.
 #[cfg(feature = "cuda")]
@@ -631,4 +680,3 @@ fn default_placement_on_cuda() {
         64.0 / decode
     );
 }
-

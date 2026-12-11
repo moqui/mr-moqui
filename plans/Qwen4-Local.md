@@ -77,7 +77,8 @@ The references are cloned in `../3p_other`:
 
 ## 4. S3: closing the gap
 
-In order of expected gain. Each step is measured with `decode_on_cuda` (`MOQUI_QWEN4_PROFILE`, `MOQUI_QWEN4_PREFILL`),
+In order of expected gain. Each step is measured with `decode_on_cuda` (`MOQUI_QWEN4_PROFILE`, `MOQUI_QWEN4_PREFILL`; a
+prompt on the CPU alone with `prefill_on_cpu`),
 and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
 
 1. **A fused Gated DeltaNet kernel. Done 2026-12-11.** `candle_nn::gated_delta_net`, in the fork, is one launch per
@@ -161,8 +162,30 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        kernel. The Qwen3 Q8_0 prompts run at 381, 174 and 133 tok/s (1.7B, 4B, 8B; the imprecise kernel's were 523,
        204 and 145), and the ASR real-time factor is 0.11 to 0.13.
      - Qwen4 on the CPU uses it for its Q8_0 projections, and its first-step check came in at 0.23.
-     - Left: the repack path keeps its tiles beside the blocks (8B Q8_0 at 31 GB resident; Future-Plans), and an
-       expert-major CPU kernel for prompts on a machine without a GPU (each expert's rows read once for its tokens).
+     - Left: the repack path keeps its tiles beside the blocks (8B Q8_0 at 31 GB resident; Future-Plans).
+   - *CPU prompts, measured 2026-12-11.* A 512-token prompt on the CPU alone went from 24 tok/s to 206-216. llama.cpp's
+     best here is 166, at 12 threads; at 24 it falls to 25. Where the time had gone, and what changed:
+     - The fork's CPU paths of the fused ops ran one row at a time: the delta rule took 14 of the 21.6 s, attention
+       2.5. They now run a prompt's rows on the pool. The delta rule goes in blocks of 32 value columns of a head, its
+       state in L1, with an AVX2 copy chosen at run time (mr-moqui builds generic x86-64): 4.5 ms a layer at 512
+       tokens.
+     - The hyper-connection projection is 260 rows, not a multiple of 16, so it missed the repack path: 20 ms a mix.
+       The fork's 512-bit kernels now take a partial last tile: 2.1 ms.
+     - The experts (`moe_x86` in the fork) go expert by expert from 4 tokens. Each row is unpacked once into a layout
+       shared with the activations, four `vpdpbusd` a superblock, and swept a few tokens at a time so the activations
+       stay in L1. Gate and up run in the same tasks and write the SwiGLU. The down projection's tasks each take a
+       slice of the output's rows for every expert and add into the output, so no (token, choice) buffer is written,
+       page-faulted and summed. 40 ms a layer to 15.5.
+     - The rest of a 2.5 s prompt: the delta-rule layers 0.73 s (projections, convolution, rule), the MoE layers' other
+       work 0.5 s (the f32 router, the shared expert), the hyper-connection mixes 0.5 s and attention 0.22 s.
+   - *GPU prompts with experts on the CPU.* Running the CPU-held experts' prompt tokens on the CPU, where the fork has
+     the kernel (`QTensor::moe_swiglu_cpu_prompt_kernel`), beats copying them up for the grouped GEMM. With 20 layers
+     on the CPU, a 512-token prompt went from 482 tok/s to 655-665, and the default placement from 462 to 590.
+     - A prompt wants all 24 threads, but a decode step's CPU experts lose with them: 43 tok/s against 67 on 6.
+     - So a decode step beside a GPU runs on a pool of its own. `PlacementConfig::cpu_decode_threads` sets its size,
+       by default a quarter of the logical CPUs. Prompts use the global pool. Decode is 65-69 tok/s.
+     - Left: the plan still reserves room to copy a CPU layer up for a prompt (0.5 GB), which the CPU kernel makes
+       unneeded where it applies. That room would hold one more layer's experts on the GPU.
 5. **Then the engine (§5).**
 
 ## 5. Decisions for the engine (the user, 2026-12-11)

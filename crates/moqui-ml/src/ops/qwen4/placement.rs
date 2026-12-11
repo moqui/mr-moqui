@@ -51,6 +51,9 @@ pub struct PlacementConfig {
     pub cpu_expert_layers: Option<usize>,
     /// Bytes of RAM for the engram's row cache; 0 for none.
     pub engram_cache: u64,
+    /// Beside a GPU, the threads a decode step's CPU work (the experts held there) runs on; `None` for a quarter of
+    /// the logical CPUs ([`super::model::default_decode_threads`]), 0 for all.
+    pub cpu_decode_threads: Option<usize>,
 }
 
 impl Default for PlacementConfig {
@@ -63,6 +66,7 @@ impl Default for PlacementConfig {
             prefill_chunk: 512,
             cpu_expert_layers: None,
             engram_cache: 0,
+            cpu_decode_threads: None,
         }
     }
 }
@@ -164,7 +168,7 @@ impl Plan {
             (None, None) => {
                 return Err(Error::Device(
                     "the device's free memory is not known: give the placement a device_memory".to_string(),
-                ))
+                ));
             }
         };
         let fixed = sizes.dense

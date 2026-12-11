@@ -217,6 +217,9 @@ pub struct Qwen4 {
     pub device: Device,
     /// The longest piece a prompt is run in (0 for no limit).
     pub prefill_chunk: usize,
+    /// Beside a GPU, the CPU's share of a decode step runs on this pool's few threads (see
+    /// [`Placement::decode_threads`]); prompts on the global pool.
+    pub decode_pool: Option<std::sync::Arc<rayon::ThreadPool>>,
 }
 
 /// Where a load puts the weights.
@@ -228,6 +231,16 @@ pub struct Placement {
     pub cpu_expert_layers: usize,
     /// Bytes of RAM for the engram's row cache; 0 for none (the rows then come from the file, through the page cache).
     pub engram_cache: usize,
+    /// Beside a GPU with experts on the CPU, the threads a decode step's CPU work runs on; 0 for the global pool. A
+    /// decode step's experts are a memory-bound product of a few rows, whose bandwidth a few threads use up, and
+    /// waking more costs more than they add (here 67 tok/s on 6 threads, 43 on all 24); a prompt's products use all.
+    pub decode_threads: usize,
+}
+
+/// A quarter of the logical CPUs, at least one: about where a decode step's expert products use up the memory's
+/// bandwidth.
+pub fn default_decode_threads() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get()).div_ceil(4)
 }
 
 impl Placement {
@@ -237,6 +250,7 @@ impl Placement {
             device: Device::Cpu,
             cpu_expert_layers: usize::MAX,
             engram_cache: 0,
+            decode_threads: 0,
         }
     }
 }
@@ -388,6 +402,20 @@ impl Qwen4 {
             d,
             device: placement.device.clone(),
             prefill_chunk: 0,
+            decode_pool: match (
+                placement.device.is_cpu(),
+                placement.cpu_expert_layers,
+                placement.decode_threads,
+            ) {
+                (false, 1.., threads @ 1..) => Some(std::sync::Arc::new(
+                    rayon::ThreadPoolBuilder::new()
+                        .num_threads(threads)
+                        .thread_name(|i| format!("qwen4-decode-{i}"))
+                        .build()
+                        .map_err(|e| Error::op(OP, &[], e.to_string()))?,
+                )),
+                _ => None,
+            },
         })
     }
 
@@ -421,9 +449,17 @@ impl Qwen4 {
         };
         let mut logits = Vec::new();
         for piece in tokens.chunks(chunk) {
-            logits = self.forward_traced(piece, state, &mut |_, _| {})?;
+            logits = self.on_pool(piece.len(), || self.forward_traced(piece, state, &mut |_, _| {}))?;
         }
         Ok(logits)
+    }
+
+    /// `run` on the decode pool for a decode step's few tokens, where there is one; else on the caller's pool.
+    fn on_pool<R: Send>(&self, tokens: usize, run: impl FnOnce() -> R + Send) -> R {
+        match &self.decode_pool {
+            Some(pool) if tokens < super::moe::GROUPED_FROM => pool.install(run),
+            _ => run(),
+        }
     }
 
     /// Loads with the placement `config` plans for this device and model (plans/Qwen4-Local.md §5): the device by its
@@ -450,6 +486,7 @@ impl Qwen4 {
             device,
             cpu_expert_layers: plan.cpu_expert_layers,
             engram_cache: config.engram_cache as usize,
+            decode_threads: config.cpu_decode_threads.unwrap_or_else(default_decode_threads),
         };
         let mut model = Self::load_on(body, engram, &placement)?;
         model.prefill_chunk = config.prefill_chunk;
