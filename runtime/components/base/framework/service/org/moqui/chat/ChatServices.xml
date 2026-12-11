@@ -1547,9 +1547,6 @@ along with this software (see the LICENSE.md file). If not, see
                 if (recordId) find = find.condition('recordId', recordId)
                 for (const row of find.orderBy('-lastEventDate').limit(200).list()) rooms.push(row)
             }
-            // an agent's read: the rooms its reads leave out keep their names but show no message text
-            const agentHidden = new Set(ec.user.agentId && rooms.length ? ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
-                    .parameter('chatRoomIdList', rooms.map((row) => row.chatRoomId)).call()?.hiddenRoomIdList || [] : [])
             // a last message past its time, not yet deleted (phase 16): nothing of it shows (one query on the expireDate index)
             const pastDue = new Set()
             if (rooms.length) for (const row of ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', 'in', rooms.map((row) => row.chatRoomId))
@@ -1615,8 +1612,8 @@ along with this software (see the LICENSE.md file). If not, see
                     lastMessage: row.lastMessageSeq != null && !pastDue.has(row.chatRoomId + ':' + Number(row.lastMessageSeq)) ? {eventSeq: Number(row.lastMessageSeq), senderUserId: row.lastMessageUserId ?? null,
                         senderName: row.lastMessageUserId ? names[row.lastMessageUserId] || row.lastMessageUserId
                             : (actorNames[row.lastMessageActorId]?.name ?? null),
-                        sentDate: toMillis(row.lastMessageDate), snippet: hidden.has(row.lastMessageUserId) || agentHidden.has(row.chatRoomId) ? null : row.lastMessageSnippet ?? null, redacted: row.encrypted !== 'Y' && row.lastMessageSnippet == null, encrypted: row.encrypted === 'Y', hidden: hidden.has(row.lastMessageUserId) || null} : null,
-                    encrypted: row.encrypted === 'Y', filtered: filtered, agentHidden: agentHidden.has(row.chatRoomId) || null,
+                        sentDate: toMillis(row.lastMessageDate), snippet: hidden.has(row.lastMessageUserId) ? null : row.lastMessageSnippet ?? null, redacted: row.encrypted !== 'Y' && row.lastMessageSnippet == null, encrypted: row.encrypted === 'Y', hidden: hidden.has(row.lastMessageUserId) || null} : null,
+                    encrypted: row.encrypted === 'Y', filtered: filtered,
                     messageTimerSeconds: row.messageTimerSeconds != null ? Number(row.messageTimerSeconds) : null,
                     otherUserIdList: others, otherUserId: others.length === 1 ? others[0] : null, presence: null,
                     bridged: !!bridgeMap[row.chatRoomId], notConnected: (bridgeMap[row.chatRoomId] || []).some((bridge) => !bridge.connected),
@@ -1639,6 +1636,15 @@ along with this software (see the LICENSE.md file). If not, see
                 return byDate !== 0 ? byDate : String(left.chatRoomId).localeCompare(String(right.chatRoomId))
             })
             if (limit != null && roomList.length > limit) roomList = roomList.slice(0, limit)
+            // an agent's read: the listed rooms its reads leave out keep their names but show no message text
+            if (ec.user.agentId && roomList.length) {
+                const agentHidden = new Set(ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                        .parameter('chatRoomIdList', roomList.map((item) => item.chatRoomId)).call()?.hiddenRoomIdList || [])
+                for (const item of roomList) if (agentHidden.has(item.chatRoomId)) {
+                    item.agentHidden = true
+                    if (item.lastMessage) item.lastMessage.snippet = null
+                }
+            }
             if (presenceUsers.size) {
                 const statuses = ec.service.sync().name('org.moqui.chat.ChatServices.get#UserStatuses')
                         .parameter('userIdList', Array.from(presenceUsers)).call()
@@ -1658,7 +1664,8 @@ along with this software (see the LICENSE.md file). If not, see
             bridge it sends to carries. By
             chatRoomId, or by recordEntityName and recordId for the room bound to that record (room null, and no error,
             when there is none or the user may not read it: a record's Chatter asks so). A member whose preference
-            CHAT_READ_RECEIPTS is N has no lastReadEventSeq (null) for others.</description>
+            CHAT_READ_RECEIPTS is N has no lastReadEventSeq (null) for others. For an agent's read of a room
+            find#AgentHiddenRooms hides, room has no lastMessageSnippet (agentHidden true).</description>
         <in-parameters>
             <parameter name="chatRoomId"/>
             <parameter name="recordEntityName"/>
@@ -1689,6 +1696,11 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.message.hasError()) return
             if (!out.canRead) { if (!byRecord) ec.message.addError(`Chat room ${chatRoomId} not found`); return }
             room = out.room
+            // an agent's read of a room its reads leave out (find#AgentHiddenRooms): no message text
+            if (ec.user.agentId && room && ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                    .parameter('chatRoomIdList', [chatRoomId]).call()?.hiddenRoomIdList?.length) {
+                room = Object.assign({}, room, {lastMessageSnippet: null, agentHidden: true})
+            }
             member = out.member
             access = {level: out.level, isMember: out.isMember, canRead: out.canRead, canJoin: out.canJoin, canPost: out.canPost,
                 canModerate: out.canModerate, isOwner: out.isOwner, isArchived: out.isArchived}
@@ -2622,7 +2634,8 @@ along with this software (see the LICENSE.md file). If not, see
             threadLastEventSeq, threadLastUserId, threadLastUserName, lastSnippet}. mine keeps the threads the user started or
             replied in. Paged by nextBeforeDate and nextBeforeEventSeq (the threadLastDate and root eventSeq of the last one
             listed) passed back as beforeDate and beforeEventSeq, so threads with the same date at a page end are not skipped
-            (Comms-Messaging §5.2); beforeDate alone takes the threads before that date. hasMore says whether there are more.</description>
+            (Comms-Messaging §5.2); beforeDate alone takes the threads before that date. hasMore says whether there are more.
+            For an agent's read of a room find#AgentHiddenRooms hides, the threads have no snippet or lastSnippet.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="limit" type="Integer" default="20"/>
@@ -2692,6 +2705,11 @@ along with this software (see the LICENSE.md file). If not, see
                     threadLastEventSeq: row.threadLastEventSeq != null ? Number(row.threadLastEventSeq) : null, threadLastUserId: row.threadLastUserId ?? null,
                     threadLastUserName: row.threadLastUserId ? names[row.threadLastUserId] || row.threadLastUserId : null,
                     lastSnippet: last && !last.redactedDate ? snippet(last.bodyText) : null})
+            }
+            // an agent's read of a room its reads leave out (find#AgentHiddenRooms): the threads with no message text
+            if (ec.user.agentId && ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                    .parameter('chatRoomIdList', [chatRoomId]).call()?.hiddenRoomIdList?.length) {
+                for (const thread of threadList) Object.assign(thread, {snippet: null, lastSnippet: null, agentHidden: true})
             }
             { const hidden = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockedBy', {userId: ec.user.userId}).userIdList || []); if (hidden.size) threadList = threadList.filter((thread) => !hidden.has(thread.senderUserId)).map((thread) => hidden.has(thread.threadLastUserId) ? Object.assign(thread, {threadLastUserId: null, threadLastUserName: null, lastSnippet: null, lastHidden: true}) : thread) }
         ]]></script></actions>
@@ -4870,7 +4888,7 @@ along with this software (see the LICENSE.md file). If not, see
 
             An encrypted room (C7): no snippet and no reaction key; encrypted true, and the message's ciphertext
             (encryptedContent, encryptedEventSeq, encryptedSentDate) and a reaction's (reactionEncrypted, reactionSentDate)
-            for the browser to decrypt.</description>
+            for the browser to decrypt. For an agent's read, a room find#AgentHiddenRooms hides gives no snippet or reaction key.</description>
         <in-parameters>
             <parameter name="kinds" type="List"/>
             <parameter name="limit" type="Integer" default="40"/>
@@ -4979,9 +4997,13 @@ along with this software (see the LICENSE.md file). If not, see
             const externalIds = Array.from(new Set(kept.filter((row) => !row.actorUserId && row.chatActorId).map((row) => row.chatActorId)))
             const actors = externalIds.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ActorNames')
                     .parameter('chatActorIdList', externalIds).call()?.actorMap || {} : {}
+            // an agent's read: the rooms its reads leave out (find#AgentHiddenRooms) give no message text or reaction
+            const agentHidden = new Set(ec.user.agentId ? ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                    .parameter('chatRoomIdList', Object.keys(byRoom)).call()?.hiddenRoomIdList || [] : [])
             for (const row of kept) {
                 const room = readable[row.chatRoomId]
                 const sealed = !!room.encrypted
+                const withheld = sealed || agentHidden.has(row.chatRoomId)
                 const messageSeq = Number(row.messageEventSeq ?? row.eventSeq)
                 const summary = summaries[row.chatRoomId][String(messageSeq)] || {}
                 const reaction = row.activityKindEnumId === 'CuaReaction' ? reactions[row.chatRoomId + ' ' + Number(row.eventSeq)] || null : null
@@ -4989,7 +5011,7 @@ along with this software (see the LICENSE.md file). If not, see
                     roomTypeEnumId: room.roomTypeEnumId ?? null, eventSeq: Number(row.eventSeq), messageEventSeq: messageSeq,
                     threadRootEventSeq: summary.threadRootEventSeq ?? null, actorUserId: row.actorUserId ?? null,
                     actorName: row.actorUserId ? names[row.actorUserId] || row.actorUserId : (actors[row.chatActorId]?.name ?? null),
-                    snippet: sealed ? null : summary.snippet ?? null, reactionKey: reaction && !sealed ? reaction.content.key ?? null : null,
+                    snippet: withheld ? null : summary.snippet ?? null, reactionKey: reaction && !withheld ? reaction.content.key ?? null : null,
                     date: toMillis(row.activityDate), encrypted: sealed,
                     encryptedContent: sealed ? summary.encrypted ?? null : null, encryptedEventSeq: sealed ? summary.encryptedEventSeq ?? null : null,
                     encryptedSentDate: sealed ? summary.encryptedSentDate ?? null : null,

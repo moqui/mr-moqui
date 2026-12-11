@@ -571,28 +571,34 @@ pub fn call(
         )));
     }
     // a first call in a remote member's turn: the token must open a live turn of the caller's (a retry goes on with the
-    // turn its first call had, kept on its conversation). With no token, a remote member's call is bound to its one live
-    // turn, as if it named it (a client whose model cannot set _meta, as a routine's); with several, a write must name
-    // one, since its card would go to that turn's room
+    // turn its first call had, kept on its conversation). With no token, a remote member's call is bound to its newest
+    // live turn when all its live turns are in one room and thread (a client whose model cannot set _meta, as a
+    // routine's); when they are in more than one, a write must name one, since its card goes to that turn's room
     let first = matches!(params.get("requestState"), None | Some(Json::Null));
     if first {
         match params.get("_meta").and_then(|meta| meta.get(META_TURN)) {
             None | Some(Json::Null) => {
                 let live = quietly(|| crate::remote_member::member_live_turns(&ctx.facade, &ctx.user.user_id))
                     .map_err(|error| {
-                        tracing::error!("the turns of MCP caller {} could not be read: {error}", ctx.user.user_id);
+                        tracing::error!(
+                            "the turns of MCP caller {} could not be read: {error}",
+                            ctx.user.user_id
+                        );
                         McpError::internal("the caller's turns could not be read")
                     })?;
-                match live {
-                    Some(mut turns) if turns.len() == 1 => ctx.turn = turns.pop(),
-                    Some(turns) if turns.len() > 1 && !matches!(listed.runs, Runs::Reply) && listed.may_write_with(&arguments) => {
+                if let Some(mut turns) = live.filter(|turns| !turns.is_empty()) {
+                    let one_thread = turns
+                        .iter()
+                        .all(|turn| turn.room_id == turns[0].room_id && turn.thread_root == turns[0].thread_root);
+                    if one_thread {
+                        ctx.turn = turns.pop();
+                    } else if !matches!(listed.runs, Runs::Reply) && listed.may_write_with(&arguments) {
                         return Err(McpError::invalid_params(format!(
-                            "you have {} open turns, in more than one chat thread: name the one this call is for with \
-                             _meta {META_TURN} (the turn token of its wake), so its approval goes to that room",
+                            "you have {} open turns, in more than one chat room or thread: name the one this call is \
+                             for with _meta {META_TURN} (the turn token of its wake), so its approval goes to that room",
                             turns.len()
-                        )))
+                        )));
                     }
-                    _ => {}
                 }
             }
             Some(Json::String(token)) => {

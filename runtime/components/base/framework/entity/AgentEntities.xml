@@ -860,7 +860,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A remote member's turn: the message that woke it (the room, the message and its thread root, who sent
             it) and the token it was given, kept as its SHA-256 hash. Over MCP the member replies in the turn
             (chat_reply, at most mcp@turn-replies times, which closes it) and its writes carry the token, so their
-            approval is a card in the room. It ends at expireDate (mcp@turn-minutes after it began) or closedDate.</description>
+            approval is a card in the room. It ends at expireDate (mcp@turn-minutes after it began) or closedDate (its
+            last reply, or its wake failed for good).</description>
         <field name="turnId" type="id" is-pk="true"/>
         <field name="agentId" type="id"/>
         <field name="chatRoomId" type="id"/>
@@ -872,6 +873,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="expireDate" type="date-time"/>
         <field name="repliedCount" type="number-integer"/>
         <field name="closedDate" type="date-time"/>
+        <!-- the sender's later messages in the thread that came while the turn was unanswered, eventSeqs comma
+            separated: they woke nothing, and the member reads them in the room -->
+        <field name="foldedEventSeqs" type="text-medium"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="chatRoom"/>
         <index name="AGENT_RTURN_TOKEN" unique="true"><index-field name="tokenHash"/></index>

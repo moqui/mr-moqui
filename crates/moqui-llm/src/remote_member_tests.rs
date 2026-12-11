@@ -953,9 +953,24 @@ fn a_call_with_no_token_is_bound_to_the_one_open_turn_and_reads_keep_to_its_room
     assert!(!listed.contains("zebra elsewhere"), "{listed}");
     assert!(listed.contains(&other), "still listed: {listed}");
 
-    // once the member answered, a follow-up in the thread is a new turn, and the answered one is closed
+    // the folded message is kept on the turn, and the reply says the sender wrote more since the wake
+    {
+        let _authz = bed.ctx.disable_authz();
+        let row = bed
+            .facade
+            .find(super::TURN)
+            .unwrap()
+            .eq("chatRoomId", text(&room))
+            .one()
+            .unwrap()
+            .unwrap();
+        let folded = crate::text_of(&row, "foldedEventSeqs").unwrap_or_default();
+        assert_eq!(folded.split(',').count(), 1, "{folded}");
+    }
+    // once the member answered, a follow-up in the thread is a new turn; the answered one runs on to its cap
     let answered = reply_call(&bed, &key, json!({"turn": first, "text": "About forty."}));
     assert_eq!(answered["result"]["isError"], false, "{answered}");
+    assert!(tool_text(&answered).contains("1 newer message"), "{answered}");
     login("erin");
     call(
         "org.moqui.chat.ChatServices.send#Message",
@@ -976,11 +991,11 @@ fn a_call_with_no_token_is_bound_to_the_one_open_turn_and_reads_keep_to_its_room
     );
     assert_eq!(turns(&bed, &room), 2);
     assert!(
-        super::open_turn(&bed.facade, &first, MEMBER).is_err(),
-        "the answered turn was closed"
+        super::open_turn(&bed.facade, &first, MEMBER).is_ok(),
+        "the answered turn stays open for the member's next reply"
     );
 
-    // a write with no token goes to the one open turn's room
+    // a write with no token goes to the newest open turn when all of them are in one room and thread
     let write = |meta: Json| {
         rpc(
             &bed,
@@ -1075,10 +1090,118 @@ fn another_member_cannot_use_a_token_and_a_member_that_left_cannot_reply() {
             .update_all([("repliedCount".to_string(), Value::I64(2))])
             .unwrap();
     }
-    assert!(!super::give_back(&bed.facade, &turn.turn_id, 0, true).unwrap());
+    let as_read = |replied: i64| super::Turn {
+        replied,
+        ..turn.clone()
+    };
+    assert!(!super::give_back(&bed.facade, &as_read(0), true).unwrap());
     assert_eq!(replied(), Some(2));
-    assert!(super::give_back(&bed.facade, &turn.turn_id, 1, false).unwrap());
+    assert!(super::give_back(&bed.facade, &as_read(1), false).unwrap());
     assert_eq!(replied(), Some(1));
+    // a give-back of the reply that closed the turn opens it again, unless a newer turn of the thread was made since
+    let closed = || {
+        let _authz = bed.ctx.disable_authz();
+        crate::text_of(
+            &bed.facade
+                .find(super::TURN)
+                .unwrap()
+                .eq("turnId", text(&turn.turn_id))
+                .one()
+                .unwrap()
+                .unwrap(),
+            "closedDate",
+        )
+        .is_some()
+    };
+    let close = |count: i64| {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find(super::TURN)
+            .unwrap()
+            .eq("turnId", text(&turn.turn_id))
+            .update_all([
+                ("repliedCount".to_string(), Value::I64(count)),
+                ("closedDate".to_string(), crate::run::stamp(crate::run::now_millis())),
+            ])
+            .unwrap();
+    };
+    close(2);
+    assert!(super::give_back(&bed.facade, &as_read(1), true).unwrap());
+    assert!(!closed(), "opened again");
+    close(2);
+    {
+        let _authz = bed.ctx.disable_authz();
+        let mut newer = bed.facade.make_value(super::TURN).unwrap();
+        for (field, value) in [
+            ("turnId", text("NEWER")),
+            ("agentId", text("claude")),
+            ("chatRoomId", text(&room)),
+            ("eventSeq", Value::I64(turn.event_seq + 5)),
+            ("threadRootEventSeq", turn.thread_root.map_or(Value::Null, Value::I64)),
+            ("senderUserId", text("erin")),
+            ("tokenHash", text("x")),
+        ] {
+            newer.set(field, value);
+        }
+        newer.create(&bed.facade).unwrap();
+    }
+    assert!(super::give_back(&bed.facade, &as_read(1), true).unwrap());
+    assert!(closed(), "a newer turn took its place: it stays closed");
+}
+
+/// The turn of `room` (its one), by id.
+fn turn_in(bed: &Bed, room: &str) -> String {
+    let _authz = bed.ctx.disable_authz();
+    crate::text_of(
+        &bed.facade
+            .find(super::TURN)
+            .unwrap()
+            .eq("chatRoomId", text(room))
+            .one()
+            .unwrap()
+            .unwrap(),
+        "turnId",
+    )
+    .unwrap()
+}
+
+fn turn_closed(bed: &Bed, room: &str) -> bool {
+    let _authz = bed.ctx.disable_authz();
+    bed.facade
+        .find(super::TURN)
+        .unwrap()
+        .eq("chatRoomId", text(room))
+        .list()
+        .unwrap()
+        .values()
+        .iter()
+        .all(|row| crate::text_of(row, "closedDate").is_some())
+}
+
+/// Make delivery `delivery_id` due now. Out its config and its attempts.
+fn due_now(bed: &Bed, delivery_id: &str) -> (String, i64) {
+    let _authz = bed.ctx.disable_authz();
+    bed.facade
+        .find("moqui.agent.AgentPushDelivery")
+        .unwrap()
+        .eq("deliveryId", text(delivery_id))
+        .update_all([(
+            "nextAttemptDate".to_string(),
+            crate::run::stamp(crate::run::now_millis() - 1000),
+        )])
+        .unwrap();
+    let row = bed
+        .facade
+        .find("moqui.agent.AgentPushDelivery")
+        .unwrap()
+        .eq("deliveryId", text(delivery_id))
+        .one()
+        .unwrap()
+        .unwrap();
+    (
+        crate::text_of(&row, "pushConfigId").unwrap(),
+        crate::int_of(&row, "attemptCount").unwrap_or(0),
+    )
 }
 
 #[test]
@@ -1129,8 +1252,28 @@ fn a_changed_endpoint_stops_its_waiting_wakes_and_no_stored_body_keeps_a_token()
         waiting[1].2.contains("mrt_") && !waiting[1].2.contains("mrt_[redacted]"),
         "a waiting wake still has its token: {waiting:?}"
     );
-    // an admin changes the endpoint: the waiting wake fails with its body redacted, and the new URL clears the token
+    // a check of the wake that cannot be read leaves it for its next try, its attempt not counted
+    let (waiting_id, _, _, _) = waiting[1].clone();
+    let (config_id, attempts) = due_now(&bed, &waiting_id);
+    let other_turn = turn_in(&bed, &other);
+    moqui_lib::sync::lock(&super::FAILING_CHECKS).push(other_turn.clone());
+    assert!(!crate::a2a::push::send_now(&bed.factory, &bed.facade, &config_id).unwrap());
+    moqui_lib::sync::lock(&super::FAILING_CHECKS).retain(|id| *id != other_turn);
+    assert_eq!(due_now(&bed, &waiting_id).1, attempts, "the attempt is not counted");
+    assert!(deliveries(&bed)[1].1.is_none(), "still waiting");
+    // a change of the description alone leaves it waiting
     login("ada");
+    call(
+        "org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint",
+        &[("agentId", text("claude")), ("description", text("only words"))],
+    );
+    assert!(
+        deliveries(&bed)[1].1.is_none(),
+        "a description is no change of where it goes"
+    );
+    assert!(!turn_closed(&bed, &other));
+    // an admin changes the endpoint: the waiting wake fails with its body redacted, its turn is closed with a line in
+    // the room, and the new URL clears the token
     let stored = call(
         "org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint",
         &[("agentId", text("claude")), ("url", text("http://127.0.0.1:8/hook"))],
@@ -1140,6 +1283,10 @@ fn a_changed_endpoint_stops_its_waiting_wakes_and_no_stored_body_keeps_a_token()
     assert!(after[1].1.is_some(), "failed: {after:?}");
     assert!(after[1].3.contains("changed"), "{after:?}");
     assert!(after[1].2.contains("mrt_[redacted]"), "{after:?}");
+    assert!(turn_closed(&bed, &other));
+    assert!(messages_of(&bed, &other, MEMBER)
+        .iter()
+        .any(|(_, _, text, _)| text.contains("could not be reached")));
 
     // a wake waiting when the endpoint is disabled outside the service is not sent when it comes due
     let third = room_with(&["olaf"]);
@@ -1183,6 +1330,7 @@ fn a_changed_endpoint_stops_its_waiting_wakes_and_no_stored_body_keeps_a_token()
         "{last:?}"
     );
     assert!(last[2].2.contains("mrt_[redacted]"), "{last:?}");
+    assert!(turn_closed(&bed, &third), "the wake not wanted closes its turn");
     // and a disabled endpoint's member is no member: no chat_reply, no turn, and its chat reads answer for no room
     assert_eq!(super::agent_of_member(&bed.facade, MEMBER).unwrap(), None);
     let key = login_key(MEMBER);
@@ -1261,6 +1409,9 @@ fn a_failed_wake_closes_its_turn_so_the_next_message_wakes_again() {
             .unwrap()
             .unwrap();
         assert!(crate::text_of(&turn, "closedDate").is_some(), "its turn is closed");
+        assert!(messages_of(&bed, &room, MEMBER)
+            .iter()
+            .any(|(_, _, text, _)| text.contains("could not be reached")));
         bed.facade
             .find("moqui.agent.AgentRemoteEndpoint")
             .unwrap()
@@ -1287,6 +1438,107 @@ fn a_failed_wake_closes_its_turn_so_the_next_message_wakes_again() {
             .contains("hello?"),
         "{body}"
     );
+
+    // a wake that cannot be queued (an internal address the push URL checks refuse) closes its turn too
+    {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.agent.AgentRemoteEndpoint")
+            .unwrap()
+            .eq("endpointId", text("CLAUDE"))
+            .update_all([("url".to_string(), text("https://10.1.2.3/hook"))])
+            .unwrap();
+    }
+    let other = room_with(&["olaf"]);
+    send(&bed, "erin", &other, &mention("anyone?"));
+    no_wake(&bed);
+    assert_eq!(turns(&bed, &other), 1);
+    assert!(turn_closed(&bed, &other), "a wake never queued closes its turn");
+
+    // a user is still known as a member by its turns alone, and by an endpoint kept on removal with no turn at all
+    {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.agent.AgentDefinition")
+            .unwrap()
+            .eq("agentId", text("claude"))
+            .update_all([("remoteEndpointId".to_string(), Value::Null)])
+            .unwrap();
+    }
+    assert!(super::was_member(&bed.facade, MEMBER).unwrap());
+    assert!(!super::was_member(&bed.facade, "erin").unwrap());
+    login("ada");
+    call(
+        "org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint",
+        &[("agentId", text("gemini")), ("remove", text("Y"))],
+    );
+    assert!(
+        super::was_member(&bed.facade, GEMINI).unwrap(),
+        "removed, with no turn, its endpoint kept"
+    );
+    assert_eq!(super::agent_of_member(&bed.facade, GEMINI).unwrap(), None);
+}
+
+#[test]
+fn an_agents_read_of_a_room_it_may_not_read_gets_no_message_text() {
+    // the room services beside get#Timeline and find#Rooms (defence in depth): get#Room, find#RoomThreads and
+    // find#ChatActivity give an agent's read no text of a room find#AgentHiddenRooms hides (here, one with an outsider)
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let outside = room_with(&["oscar"]);
+    let root = send(&bed, "erin", &outside, "<p>root words</p>");
+    login("oscar");
+    call(
+        "org.moqui.chat.ChatServices.send#Message",
+        &[
+            ("chatRoomId", text(&outside)),
+            (
+                "body",
+                text("<p><span data-mention-id=\"erin\">@Erin</span> reply words</p>"),
+            ),
+            ("threadRootEventSeq", Value::I64(root)),
+        ],
+    );
+    drain(&bed);
+    login("erin");
+    let read = || {
+        let room = call(
+            "org.moqui.chat.ChatServices.get#Room",
+            &[("chatRoomId", text(&outside))],
+        );
+        let threads = call(
+            "org.moqui.chat.ChatServices.find#RoomThreads",
+            &[("chatRoomId", text(&outside))],
+        );
+        let activity = call("org.moqui.chat.ChatServices.find#ChatActivity", &[]);
+        format!(
+            "{} {} {}",
+            moqui_lib::json::to_json(room.get("room").unwrap()),
+            moqui_lib::json::to_json(threads.get("threadList").unwrap()),
+            moqui_lib::json::to_json(activity.get("items").unwrap())
+        )
+    };
+    let person = read();
+    assert!(
+        person.contains("root words") && person.contains("reply words"),
+        "a person reads it: {person}"
+    );
+    ExecutionContext::with_current(|ec| {
+        ec.set_agent_origin(Some(moqui_core::context::AgentOrigin {
+            mesh_session: None,
+            floor_scope: None,
+            agent_id: "mcp".to_string(),
+            run_id: None,
+            withheld: None,
+        }));
+    });
+    let agent = read();
+    ExecutionContext::with_current(|ec| ec.set_agent_origin(None));
+    assert!(
+        !agent.contains("root words") && !agent.contains("reply words"),
+        "{agent}"
+    );
+    assert!(agent.contains("agentHidden"), "{agent}");
 }
 
 #[test]

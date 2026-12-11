@@ -268,6 +268,8 @@ fn turn_of_row(row: &EntityValue) -> Turn {
         room_id: text_of(row, "chatRoomId").unwrap_or_default(),
         thread_root: int_of(row, "threadRootEventSeq"),
         replied: int_of(row, "repliedCount").unwrap_or(0),
+        event_seq: int_of(row, "eventSeq").unwrap_or(0),
+        sender: text_of(row, "senderUserId").unwrap_or_default(),
     }
 }
 
@@ -279,6 +281,7 @@ fn live_turns(facade: &EntityFacade, agent_id: &str) -> Result<Vec<Turn>, Error>
         .condition(moqui_db::sql::Condition::is_null("closedDate"))
         .condition(moqui_db::sql::Condition::greater("expireDate", stamp(now_millis())))
         .order_by("createdDate", false)
+        .order_by("turnId", false)
         .disable_authz()
         .list()?
         .values()
@@ -330,22 +333,62 @@ pub(crate) fn was_member(facade: &EntityFacade, user_id: &str) -> Result<bool, E
     Ok(false)
 }
 
-/// Close turn `turn_id` when it is open: its wake failed for good, or a newer turn of its thread took its place.
+/// Close turn `turn_id` when it is open. Out whether this call closed it.
 ///
 /// # Errors
 ///
 /// The row cannot be written.
-pub(crate) fn close_turn(facade: &EntityFacade, turn_id: &str) -> Result<(), Error> {
+pub(crate) fn close_turn(facade: &EntityFacade, turn_id: &str) -> Result<bool, Error> {
     in_tx(facade, || {
-        facade
+        Ok(facade
             .find(TURN)?
             .eq("turnId", Value::string(turn_id))
             .condition(moqui_db::sql::Condition::is_null("closedDate"))
             .disable_authz()
-            .update_all([("closedDate".to_string(), stamp(now_millis()))])
-            .map(|_| ())
+            .update_all([("closedDate".to_string(), stamp(now_millis()))])?
+            > 0)
     })
 }
+
+/// The wake of turn `turn_id` failed for good (its last try, its endpoint changed or off, never queued): the turn is
+/// closed, so the next message for the member is a new turn, and one line in its thread says the member was not
+/// reached, as the chat agent says why it does not act.
+///
+/// # Errors
+///
+/// The rows cannot be read or written.
+pub(crate) fn wake_failed(facade: &EntityFacade, turn_id: &str) -> Result<(), Error> {
+    if !close_turn(facade, turn_id)? {
+        return Ok(());
+    }
+    let Some(turn) = facade
+        .find(TURN)?
+        .eq("turnId", Value::string(turn_id))
+        .disable_authz()
+        .one()?
+    else {
+        return Ok(());
+    };
+    let agent_user = facade
+        .find(AGENT)?
+        .eq("agentId", Value::string(text_of(&turn, "agentId").unwrap_or_default()))
+        .disable_authz()
+        .one()?
+        .and_then(|agent| text_of(&agent, "chatUserId"));
+    if let (Some(agent_user), Some(room_id)) = (agent_user, text_of(&turn, "chatRoomId")) {
+        chat::post_line(
+            &room_id,
+            &agent_user,
+            int_of(&turn, "threadRootEventSeq"),
+            "I could not be reached, so I did not see that message. Ask again later, or ask someone here.",
+        );
+    }
+    Ok(())
+}
+
+/// Turns whose wake check fails as if the database could not be read (the tests of a retry).
+#[cfg(test)]
+pub(crate) static FAILING_CHECKS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// `get#TurnRooms` (internal, for `ChatServices.find#AgentHiddenRooms`): whether the current user is a remote member
 /// (`remoteMember`), and the rooms of its live turns (`chatRoomIdList`), the only rooms its chat reads answer for.
@@ -379,6 +422,10 @@ fn get_turn_rooms(_parameters: &Parameters, facade: &EntityFacade) -> Out {
 ///
 /// The rows cannot be read: the wake is left for its next try, not failed.
 pub(crate) fn wake_still_wanted(facade: &EntityFacade, turn_id: &str, url: &str) -> Result<bool, Error> {
+    #[cfg(test)]
+    if moqui_lib::sync::lock(&FAILING_CHECKS).iter().any(|id| id == turn_id) {
+        return Err(Error::new("the turn could not be read (a test)"));
+    }
     let check = || -> Result<bool, Error> {
         let Some(turn) = facade
             .find(TURN)?
@@ -497,7 +544,7 @@ fn fail_pending_wakes(facade: &EntityFacade, agent_id: &str, why: &str) -> Resul
             ])?;
         // a turn whose wake failed is closed: the next message for the member is a new turn
         if let Some(turn_id) = text_of(row, "pushConfigId").and_then(|id| turn_of.get(&id)) {
-            close_turn(facade, turn_id)?;
+            wake_failed(facade, turn_id)?;
         }
     }
     Ok(usize::try_from(failed).unwrap_or(0))
@@ -575,19 +622,6 @@ fn prepare(facade: &EntityFacade, room_id: &str, seq: i64, agent_user_id: &str) 
     let earlier: Vec<EntityValue> = earlier.disable_authz().list()?.values().to_vec();
     let in_thread = !earlier.is_empty();
     if !mentioned && !direct && !in_thread {
-        return Ok(None);
-    }
-    // a turn still open and unanswered for this sender and thread (its wake waiting or delivered, nothing replied yet)
-    // takes this message too: the member reads the room's newer messages itself. Once it replied, or its wake failed
-    // (which closes it), the message is a new turn, and the older one is closed as it is made
-    let now = now_millis();
-    let unanswered = earlier.iter().any(|row| {
-        row.get("closedDate").is_none_or(is_empty)
-            && row.get("expireDate").and_then(millis_of).is_some_and(|at| at > now)
-            && int_of(row, "repliedCount").unwrap_or(0) == 0
-    });
-    if unanswered {
-        tracing::info!("chat message {room_id}::{seq} goes to the unanswered turn of agent {agent_id}: no second wake");
         return Ok(None);
     }
     // one turn a message
@@ -681,23 +715,66 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let token = new_token()?;
     let now = now_millis();
     let expires = now + turn_minutes(&factory) * 60_000;
-    let turn_id = quietly(|| {
+    let made = quietly(|| {
         in_tx(facade, || {
-            // the sender's older open turn in this thread is done: one open turn a thread, so a call with no token
-            // binds to the newest
-            let mut older = facade
+            // under the agent's lock, so two first messages at once make one turn
+            facade
+                .find(AGENT)?
+                .eq("agentId", Value::string(&prepared.agent_id))
+                .for_update(true)
+                .disable_authz()
+                .one()?;
+            // one turn a message
+            if facade
+                .find(TURN)?
+                .eq("agentId", Value::string(&prepared.agent_id))
+                .eq("chatRoomId", Value::string(&room_id))
+                .eq("eventSeq", Value::I64(seq))
+                .disable_authz()
+                .count()?
+                > 0
+            {
+                return Ok(None);
+            }
+            // a turn still open and unanswered for this sender and thread (its wake waiting or delivered, nothing
+            // replied yet) takes this message too, kept on it: the member reads the room's newer messages itself. Once
+            // it replied, or its wake failed (which closes it), the message is a new turn; an older open turn runs on
+            // to its replies or its end, so the member can still post what it was working on
+            let mut open = facade
                 .find(TURN)?
                 .eq("agentId", Value::string(&prepared.agent_id))
                 .eq("chatRoomId", Value::string(&room_id))
                 .eq("senderUserId", Value::string(&prepared.sender))
-                .condition(moqui_db::sql::Condition::is_null("closedDate"));
-            older = match prepared.thread_root {
-                Some(root) => older.eq("threadRootEventSeq", Value::I64(root)),
-                None => older.condition(moqui_db::sql::Condition::is_null("threadRootEventSeq")),
+                .eq("repliedCount", Value::I64(0))
+                .condition(moqui_db::sql::Condition::is_null("closedDate"))
+                .condition(moqui_db::sql::Condition::greater("expireDate", stamp(now)));
+            open = match prepared.thread_root {
+                Some(root) => open.eq("threadRootEventSeq", Value::I64(root)),
+                None => open.condition(moqui_db::sql::Condition::is_null("threadRootEventSeq")),
             };
-            older
+            if let Some(mut unanswered) = open
+                .order_by("createdDate", true)
+                .limit(1)
                 .disable_authz()
-                .update_all([("closedDate".to_string(), stamp(now))])?;
+                .list()?
+                .values()
+                .first()
+                .cloned()
+            {
+                let mut folded = text_of(&unanswered, "foldedEventSeqs").unwrap_or_default();
+                if !folded.is_empty() {
+                    folded.push(',');
+                }
+                folded.push_str(&seq.to_string());
+                unanswered.set("foldedEventSeqs", Value::string(folded));
+                unanswered.update(facade)?;
+                tracing::info!(
+                    "chat message {room_id}::{seq} goes to the unanswered turn {} of agent {}: no second wake",
+                    text_of(&unanswered, "turnId").unwrap_or_default(),
+                    prepared.agent_id
+                );
+                return Ok(None);
+            }
             let mut row = facade.make_value(TURN)?;
             row.set_sequenced_id_primary(facade)?;
             for (field, value) in [
@@ -717,9 +794,12 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 row.set(field, value);
             }
             row.create(facade)?;
-            Ok(text_of(&row, "turnId").unwrap_or_default())
+            Ok(text_of(&row, "turnId"))
         })
     })?;
+    let Some(turn_id) = made else {
+        return Ok(BTreeMap::new());
+    };
     let mut text = prepared.message.body_text.trim().to_string();
     if text.is_empty() {
         text = "(a message with no text)".to_string();
@@ -775,7 +855,7 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 "remote agent {} was not woken for {room_id}::{seq}: {error}",
                 prepared.agent_id
             );
-            if let Err(error) = quietly(|| close_turn(facade, &turn_id)) {
+            if let Err(error) = quietly(|| wake_failed(facade, &turn_id)) {
                 tracing::error!("turn {turn_id}, whose wake was not queued, could not be closed: {error}");
             }
             return Ok(BTreeMap::new());
@@ -796,6 +876,9 @@ pub struct Turn {
     pub room_id: String,
     pub thread_root: Option<i64>,
     pub replied: i64,
+    /// The message that woke it, and its sender.
+    pub event_seq: i64,
+    pub sender: String,
 }
 
 /// The turn of `token` when `user_id` may act in it: not expired or closed, and `user_id` the chat user of its agent,
@@ -916,7 +999,22 @@ pub fn reply(
         "the reply could not be counted".to_string()
     })?;
     if counted == 0 {
-        return Err("another reply of the turn was posted meanwhile: call again".to_string());
+        // read again: closed meanwhile (its last reply, its wake failed), or another reply took this place
+        let closed = quietly(|| {
+            facade
+                .find(TURN)?
+                .eq("turnId", Value::string(&turn.turn_id))
+                .disable_authz()
+                .one()
+        })
+        .ok()
+        .flatten()
+        .is_some_and(|row| row.get("closedDate").is_some_and(|value| !is_empty(value)));
+        return Err(if closed {
+            "the turn is closed".to_string()
+        } else {
+            "another reply of the turn was posted meanwhile: call again".to_string()
+        });
     }
     let posted = chat::chat_call(
         "send#TextMessage",
@@ -926,14 +1024,25 @@ pub fn reply(
         Ok(out) => {
             let seq = out.get("eventSeq").map(to_plain_string).unwrap_or_default();
             let left = cap - turn.replied - 1;
-            Ok(if left > 0 {
+            let mut answer = if left > 0 {
                 format!("Posted as message {seq}. This turn takes {left} more replies.")
             } else {
                 format!("Posted as message {seq}. That was the turn's last reply; it is closed.")
-            })
+            };
+            // what the sender wrote in the thread since the wake (messages folded into this turn among them)
+            let newer = quietly(|| newer_from_sender(facade, &turn)).unwrap_or(0);
+            if newer > 0 {
+                answer.push_str(&format!(
+                    " The sender wrote {newer} newer message{} in the thread since your wake: read {} with \
+                     chat_get_timeline.",
+                    if newer == 1 { "" } else { "s" },
+                    if newer == 1 { "it" } else { "them" }
+                ));
+            }
+            Ok(answer)
         }
         Err(error) => {
-            if let Err(error) = quietly(|| give_back(facade, &turn.turn_id, turn.replied, closes)) {
+            if let Err(error) = quietly(|| give_back(facade, &turn, closes)) {
                 tracing::error!("turn {} could not give back a reply's place: {error}", turn.turn_id);
             }
             Err(format!("the reply was not posted: {error}"))
@@ -941,27 +1050,61 @@ pub fn reply(
     }
 }
 
-/// Give back the place a reply took in its turn when nothing was posted: the count back to `replied` only while it is
-/// still this reply's (`replied + 1`: a reply counted meanwhile keeps its own), and the turn opened again only when this
-/// reply closed it. Out whether it was given back.
+/// Give back the place a reply took in `turn` (as it was read before the reply) when nothing was posted: the count
+/// back only while it is still this reply's (`replied + 1`: a reply counted meanwhile keeps its own), and the turn
+/// opened again only when this reply closed it and no newer turn of its sender's thread was made since. Out whether it
+/// was given back.
 ///
 /// # Errors
 ///
-/// The row cannot be written.
-pub(crate) fn give_back(facade: &EntityFacade, turn_id: &str, replied: i64, closed_here: bool) -> Result<bool, Error> {
+/// The rows cannot be read or written.
+pub(crate) fn give_back(facade: &EntityFacade, turn: &Turn, closed_here: bool) -> Result<bool, Error> {
     in_tx(facade, || {
-        let mut fields = vec![("repliedCount".to_string(), Value::I64(replied))];
+        let mut fields = vec![("repliedCount".to_string(), Value::I64(turn.replied))];
         if closed_here {
-            fields.push(("closedDate".to_string(), Value::Null));
+            let mut newer = facade
+                .find(TURN)?
+                .eq("agentId", Value::string(&turn.agent_id))
+                .eq("chatRoomId", Value::string(&turn.room_id))
+                .eq("senderUserId", Value::string(&turn.sender))
+                .condition(moqui_db::sql::Condition::greater(
+                    "eventSeq",
+                    Value::I64(turn.event_seq),
+                ));
+            newer = match turn.thread_root {
+                Some(root) => newer.eq("threadRootEventSeq", Value::I64(root)),
+                None => newer.condition(moqui_db::sql::Condition::is_null("threadRootEventSeq")),
+            };
+            if newer.disable_authz().count()? == 0 {
+                fields.push(("closedDate".to_string(), Value::Null));
+            }
         }
         Ok(facade
             .find(TURN)?
-            .eq("turnId", Value::string(turn_id))
-            .eq("repliedCount", Value::I64(replied + 1))
+            .eq("turnId", Value::string(&turn.turn_id))
+            .eq("repliedCount", Value::I64(turn.replied + 1))
             .disable_authz()
             .update_all(fields)?
             > 0)
     })
+}
+
+/// The messages the sender of `turn` wrote in its thread (a direct room's timeline) after the message that woke it.
+fn newer_from_sender(facade: &EntityFacade, turn: &Turn) -> Result<i64, Error> {
+    let mut find = facade
+        .find(EVENT)?
+        .eq("chatRoomId", Value::string(&turn.room_id))
+        .eq("senderUserId", Value::string(&turn.sender))
+        .eq("eventTypeEnumId", Value::string("CetMessage"))
+        .condition(moqui_db::sql::Condition::greater(
+            "eventSeq",
+            Value::I64(turn.event_seq),
+        ));
+    find = match turn.thread_root {
+        Some(root) => find.eq("threadRootEventSeq", Value::I64(root)),
+        None => find.condition(moqui_db::sql::Condition::is_null("threadRootEventSeq")),
+    };
+    find.disable_authz().count()
 }
 
 /// `store#AgentRemoteEndpoint` (AgentAdmin): make agent `agentId` a remote member, or change or end it. The endpoint
