@@ -188,6 +188,7 @@ fn a_remote_member_is_woken_and_replies_over_http_with_its_own_grants() {
                 ("kindEnumId", text("ArekWebhook")),
                 ("url", text(&hook_url)),
                 ("token", text("rm-hook-secret")),
+                ("allowWrites", text("Y")),
             ],
         )
     });
@@ -301,12 +302,16 @@ fn a_remote_member_is_woken_and_replies_over_http_with_its_own_grants() {
         vec![("Yes: it finished at 02:10.".to_string(), Some(seq.to_string()))],
         "the reply, as the member, in the turn's thread"
     );
-    // a write with no token goes to its one open turn: a card in the room, which ann (who may not make the write
-    // herself, SEC-AI-01) cannot approve and wanda can; the member's retry then runs it once
+    // a write with no token goes to its one open turn: a card in the room, which ann (the room's owner, who may not
+    // make the write herself, SEC-AI-01) cannot approve and wanda, a moderator, can; the member's retry then runs it once
     as_user(&factory, "ann.rm", true, || {
         call(
             "org.moqui.chat.ChatServices.add#Member",
-            &[("chatRoomId", text(&room)), ("userId", text("RM_WRITER"))],
+            &[
+                ("chatRoomId", text(&room)),
+                ("userId", text("RM_WRITER")),
+                ("roleEnumId", text("moderator")),
+            ],
         )
     });
     let arguments = json!({"enumTypeId": "RM_TYPE", "description": "After"});
@@ -460,4 +465,40 @@ fn a_remote_member_is_woken_and_replies_over_http_with_its_own_grants() {
         json!({"name": "screen", "arguments": {"go": "/apps", "session": session}}),
     );
     assert_eq!(tie(), Some((None, None)), "no room after the turn ended");
+
+    // writes turned off: the member keeps screen to read with, and no write tool; a write call is refused
+    as_user(&factory, "admin.rm", true, || {
+        call(
+            "org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint",
+            &[("agentId", text("rm_claude")), ("allowWrites", text("N"))],
+        )
+    });
+    let names = rpc(address, &key, "tools/list", json!({}))["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_string))
+        .collect::<Vec<_>>();
+    assert!(names.iter().any(|name| name == "screen"), "{names:?}");
+    assert!(!names.iter().any(|name| name == "rm_update_enum_type"), "{names:?}");
+    let read = rpc(
+        address,
+        &key,
+        "tools/call",
+        json!({"name": "screen", "arguments": {"go": "/apps"}}),
+    );
+    assert_eq!(read["result"]["isError"], false, "{read}");
+    let refused = rpc(
+        address,
+        &key,
+        "tools/call",
+        json!({"name": "rm_update_enum_type", "arguments": {"enumTypeId": "RM_TYPE", "description": "No"}}),
+    );
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Allow writes"),
+        "{refused}"
+    );
 }

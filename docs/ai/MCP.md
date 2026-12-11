@@ -387,7 +387,15 @@ panel beside a tool's answer: an HTML page it frames in a sandbox and talks to o
 ## Remote chat members
 
 A caller that is the chat user of an agent with a remote endpoint is a remote chat member ([Assist, Remote
-members](Assist.md#remote-members)): its wake names a turn and its token, and two things change for it.
+members](Assist.md#remote-members)): its wake names a turn and its token, and these things change for it.
+
+- **Its writes are off unless its agent allows them** (`AgentRemoteEndpoint.allowWrites`, the **Allow writes** of the
+  agent's Remote member box). Off, `tools/list` gives it what a read-only grant gets, and `chat_reply`: no `chat_post`,
+  `present` or exposed write, `run_tool` for a read service only, and `screen` to read with (a press that would save is
+  refused before any approval or card is made: the MCP agent's write rule is not offered to it); a call of any other tool is `-32602`
+  saying an administrator turns writes on. On, a write waits for a card in its turn's room (below), and an exposure's
+  `mcpApprovalModeEnumId="AgamPolicy"` does not apply to it: its writes never run at once. A member whose endpoint is
+  disabled or removed has none.
 
 - **Its chat reads** (`chat_get_timeline`, `chat_search`) answer only for the rooms of its open turns, and
   `chat_find_rooms` shows no message text of its other rooms. Its resources keep to the same rule: a wiki space only
@@ -405,9 +413,10 @@ members](Assist.md#remote-members)): its wake names a turn and its token, and tw
   in one room and thread (a client whose model cannot set `_meta`), so a write's card goes to that room whatever room
   the write is about; when they are in more than one room or thread a write must name one (`-32602` says so), and with
   none it is an ordinary call (a client without URL elicitations cannot write). A write it makes has its run's conversation tied to the turn's room and thread
-  (`AgentConversation.remoteTurnId`), so its approval is a card in the room, posted by the member, which any human
-  member who may post decides as a chat agent's card ([Assist, Chat agent members](Assist.md#chat-agent-members)); the
-  member itself never decides one, nor does any agent's chat user. It needs no URL elicitation: it answers
+  (`AgentConversation.remoteTurnId`), so its approval is a card in the room, posted by the member, which only a
+  moderator or owner of the room decides, under the rules of a chat agent's card otherwise ([Assist, Chat agent
+  members](Assist.md#chat-agent-members)); in a direct room, which has no moderator, the person it is with decides it.
+  The member itself never decides one, nor does any agent's chat user. It needs no URL elicitation: it answers
   `input_required` with its `requestState`, no `inputRequests`, and `_meta["org.moqui/approval"]` with the room
   (`chatRoomId`, `threadRootEventSeq`) and a message; the retry with that state (the token need not go with it) waits
   and runs it once decided, as any write's. Another MCP run's card in a room (a `present` press) stays its requester's

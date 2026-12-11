@@ -260,6 +260,22 @@ pub(crate) fn agent_of_member(facade: &EntityFacade, user_id: &str) -> Result<Op
     Ok(member_of(facade, user_id)?.and_then(|(agent, _)| text_of(&agent, "agentId")))
 }
 
+/// What a remote member's user may do over MCP beyond reading: `None` for a user who is no remote member, else whether
+/// its agent's live endpoint allows writes (`AgentRemoteEndpoint.allowWrites`, off unless set; a member whose endpoint
+/// is disabled or removed asks for none). Its writes then go through a card that a moderator of the room decides.
+///
+/// # Errors
+///
+/// The rows cannot be read.
+pub fn member_writes(facade: &EntityFacade, user_id: &str) -> Result<Option<bool>, Error> {
+    if !was_member(facade, user_id)? {
+        return Ok(None);
+    }
+    Ok(Some(member_of(facade, user_id)?.is_some_and(|(_, endpoint)| {
+        crate::flag_of(&endpoint, "allowWrites") == Some(true)
+    })))
+}
+
 /// A turn row as [`Turn`].
 fn turn_of_row(row: &EntityValue) -> Turn {
     Turn {
@@ -1178,7 +1194,7 @@ fn store_remote_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out 
             row
         }
     };
-    for field in ["kindEnumId", "url", "description", "disabled"] {
+    for field in ["kindEnumId", "url", "description", "disabled", "allowWrites"] {
         if parameters.contains_key(field) {
             row.set(field, param(parameters, field).map_or(Value::Null, Value::string));
         }
@@ -1193,6 +1209,10 @@ fn store_remote_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out 
     };
     if let Err(error) = crate::a2a::push::check_url(&factory, &url) {
         add_error(format!("url: {}", error.message));
+        return Ok(BTreeMap::new());
+    }
+    if text_of(&row, "allowWrites").is_some_and(|allow| allow != "Y" && allow != "N") {
+        add_error("allowWrites is Y or N");
         return Ok(BTreeMap::new());
     }
     if let Some(disabled) = text_of(&row, "disabled") {
