@@ -16,11 +16,13 @@
 //! starts one request at a time, and each runs here as its requester, in the requester's own conversation with the
 //! profile in the call's room (as a chat mention does), on the `presenter` surface, which adds the browser tool. The
 //! session's state (the content tab's page and size, the last requests' outcomes) is the run's volatile context block,
-//! not the message.
+//! not the message. An MCP client directs a presenter itself through the `present` tool ([`Control`]), with no run of
+//! the profile's.
 
 use std::sync::Arc;
 
 use moqui_core::context::ExecutionContextFactory;
+use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error;
 use moqui_lib::sync::InstallSlot;
 
@@ -52,7 +54,8 @@ pub enum Routed {
 }
 
 /// The host's side of a presenter run's committed events: the queue's next request when one ends, the act log, the
-/// session's cap and failure count; and the room's mentions of a presenter.
+/// session's cap and failure count; the room's mentions of a presenter; and an MCP client's presenter (the `present`
+/// tool, [`Control`]).
 pub trait PresenterHooks: Send + Sync {
     /// The events of a run on the presenter surface, in an execution context of the factory with authorization off.
     fn observe(&self, factory: &Arc<ExecutionContextFactory>, batch: &RunEvents);
@@ -66,6 +69,135 @@ pub trait PresenterHooks: Send + Sync {
     fn resume_elsewhere(&self, _factory: &Arc<ExecutionContextFactory>, _run_id: &str) -> bool {
         false
     }
+
+    /// Whether this node may start and work a presenter for an MCP client (the `present` tool): the presenter is on
+    /// and a browser worker is connected.
+    fn controls(&self, _factory: &Arc<ExecutionContextFactory>) -> bool {
+        false
+    }
+
+    /// Start a presenter in a call as `user_id`, through `start#PresenterSession` (so only an admitted host of the
+    /// call may), and the request the MCP client directs it by ([`Control`]).
+    ///
+    /// # Errors
+    ///
+    /// Why it did not start, said to the client: the start's refusal, or no profile to pick.
+    fn control_start(&self, _factory: &Arc<ExecutionContextFactory>, _start: &ControlStart) -> Result<Control, String> {
+        Err(NOT_AVAILABLE.to_string())
+    }
+
+    /// The presenter `user_id` directs over MCP: the one `session` names, else their only one. Checked on every call:
+    /// its request is still theirs and running, and they still direct the session (a host of its call, or a director
+    /// still in it).
+    ///
+    /// # Errors
+    ///
+    /// Why there is none, said to the client.
+    fn control(
+        &self,
+        _factory: &Arc<ExecutionContextFactory>,
+        _user_id: &str,
+        _session: Option<&str>,
+    ) -> Result<Control, String> {
+        Err(NOT_AVAILABLE.to_string())
+    }
+
+    /// End the presenter of `control` as `user_id`, through `end#PresenterSession` (a host of its call, or an
+    /// AgentAdmin).
+    ///
+    /// # Errors
+    ///
+    /// Why it did not end, said to the client.
+    fn control_stop(
+        &self,
+        _factory: &Arc<ExecutionContextFactory>,
+        _user_id: &str,
+        _control: &Control,
+    ) -> Result<(), String> {
+        Err(NOT_AVAILABLE.to_string())
+    }
+
+    /// The chat user who posts the approval cards of an MCP client's presenter writes in `room_id`: the profile's of
+    /// the room's live presenter.
+    fn card_sender(&self, _facade: &EntityFacade, _room_id: &str) -> Option<String> {
+        None
+    }
+}
+
+/// What the `present` tool answers on a server with no presenter for it.
+pub const NOT_AVAILABLE: &str = "the presenter is not available on this server";
+
+/// A presenter to start for an MCP client (the `present` tool's `start`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ControlStart {
+    pub user_id: String,
+    pub call_session_id: String,
+    /// The presenter profile; empty picks the caller's only one.
+    pub profile_id: String,
+    /// A size preset or `WIDTHxHEIGHT[x2]`; empty is the default.
+    pub size: String,
+}
+
+/// An MCP client's hold on a presenter session (plans/archive/Assist-Presenter.md, the `present` tool): a running
+/// request of its user, whose `agentRunId` is [`key`](Self::key), so the browser provider finds the session by it and
+/// checks it as it checks a presenter run's ([`crate::browser::BrowserSessions::command`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Control {
+    pub key: String,
+    pub presenter_session_id: String,
+    pub call_session_id: String,
+    /// The call's room, where the approval cards of its writes are posted too.
+    pub room_id: String,
+    /// `AgpnStarting`, `AgpnLive` or `AgpnPaused`.
+    pub status: String,
+    /// The content tab's page.
+    pub url: String,
+    pub title: String,
+}
+
+fn hooks() -> Result<Arc<dyn PresenterHooks>, String> {
+    HOOKS.get().ok_or_else(|| NOT_AVAILABLE.to_string())
+}
+
+/// Whether the installed hooks let an MCP client start and work a presenter on this node.
+pub fn controls(factory: &Arc<ExecutionContextFactory>) -> bool {
+    HOOKS.get().is_some_and(|hooks| hooks.controls(factory))
+}
+
+/// [`PresenterHooks::control_start`] of the installed hooks.
+///
+/// # Errors
+///
+/// Why it did not start.
+pub fn control_start(factory: &Arc<ExecutionContextFactory>, start: &ControlStart) -> Result<Control, String> {
+    hooks()?.control_start(factory, start)
+}
+
+/// [`PresenterHooks::control`] of the installed hooks.
+///
+/// # Errors
+///
+/// Why there is none.
+pub fn control(
+    factory: &Arc<ExecutionContextFactory>,
+    user_id: &str,
+    session: Option<&str>,
+) -> Result<Control, String> {
+    hooks()?.control(factory, user_id, session)
+}
+
+/// [`PresenterHooks::control_stop`] of the installed hooks.
+///
+/// # Errors
+///
+/// Why it did not end.
+pub fn control_stop(factory: &Arc<ExecutionContextFactory>, user_id: &str, control: &Control) -> Result<(), String> {
+    hooks()?.control_stop(factory, user_id, control)
+}
+
+/// The chat user who posts an MCP presenter write's card in `room_id`, if the room has a live presenter.
+pub(crate) fn card_sender(facade: &EntityFacade, room_id: &str) -> Option<String> {
+    HOOKS.get().and_then(|hooks| hooks.card_sender(facade, room_id))
 }
 
 /// The installed hooks' answer to a room message (`NotPresenter` when none are installed).

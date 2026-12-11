@@ -167,13 +167,13 @@ fn controls(facade: &EntityFacade, session: &EntityValue, user_id: &str) -> Resu
 }
 
 /// Whether `user_id` may pick the profile: `AgentUse`, and its own permission when it names one.
-fn may_use(profile: &EntityValue, user_id: &str) -> bool {
+pub(crate) fn may_use(profile: &EntityValue, user_id: &str) -> bool {
     let permitted = |permission: &str| moqui_core::user::user_has_permission(user_id, permission).unwrap_or(false);
     let own = text(profile, "usePermissionId");
     permitted("AgentUse") && (own.is_empty() || permitted(&own))
 }
 
-fn presenter_profile(profile: &EntityValue) -> bool {
+pub(crate) fn presenter_profile(profile: &EntityValue) -> bool {
     text(profile, "disabled") != "Y"
         && text(profile, "surfaces")
             .split(',')
@@ -1193,6 +1193,8 @@ fn sign_in_presenter(parameters: &Parameters, facade: &EntityFacade) -> Out {
 
 /// The content tab's size after a `size` command.
 pub(crate) fn note_size(facade: &EntityFacade, session_id: &str, size: &str) {
+    // the provider runs under a read tool's fence: the size is the presenter's own row
+    let _lifted = moqui_core::entity::fence::lift();
     let updated = (|| -> Result<(), LibError> {
         if let Some(mut row) = one(facade, SESSION, "presenterSessionId", session_id)? {
             row.set("size", Value::string(size));
@@ -1305,6 +1307,40 @@ impl moqui_llm::presenter::PresenterHooks for Hooks {
                 false
             }
         }
+    }
+
+    fn controls(&self, _factory: &Arc<ExecutionContextFactory>) -> bool {
+        super::control::available()
+    }
+
+    fn control_start(
+        &self,
+        factory: &Arc<ExecutionContextFactory>,
+        start: &moqui_llm::presenter::ControlStart,
+    ) -> Result<moqui_llm::presenter::Control, String> {
+        super::control::start(factory, start)
+    }
+
+    fn control(
+        &self,
+        factory: &Arc<ExecutionContextFactory>,
+        user_id: &str,
+        session: Option<&str>,
+    ) -> Result<moqui_llm::presenter::Control, String> {
+        super::control::control(factory, user_id, session)
+    }
+
+    fn control_stop(
+        &self,
+        factory: &Arc<ExecutionContextFactory>,
+        user_id: &str,
+        control: &moqui_llm::presenter::Control,
+    ) -> Result<(), String> {
+        super::control::stop(factory, user_id, control)
+    }
+
+    fn card_sender(&self, facade: &EntityFacade, room_id: &str) -> Option<String> {
+        super::control::card_sender(facade, room_id)
     }
 
     fn observe(&self, factory: &Arc<ExecutionContextFactory>, batch: &RunEvents) {
