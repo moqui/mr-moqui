@@ -256,7 +256,8 @@ apps session cannot be driven.
   (scope visible, scrollback or last, as text or escape sequences); `send#TerminalInput` (text as typed, a line end
   is Enter, several lines one paste to a program that asked for bracketed paste; then named keys such as `Enter`,
   `Up`, `C-c`, `M-x`, in the program's cursor mode; at most 64 KiB); `wait#TerminalSession` (until a status, a pattern
-  on the screen, a prompt mark, quiet output or the end; 300 s at most, 4 at once for a user); `find#TerminalEvents`
+  on the screen, a prompt mark since the wait began or since the last input a program sent, so a quick command
+  that ended before its wait still counts, quiet output or the end; 300 s at most, 4 at once for a user); `find#TerminalEvents`
   (the last 256 events: title, directory, status, prompt, a command's end with its status, bell, notification,
   attach, detach, end). The checks are an attach's (above), and input from a program never renews your HTTP session.
   Over REST they are `/rest/s1/moqui/terminal` (`key-scope="terminal"`, so a key made for the terminal alone opens
