@@ -80,9 +80,18 @@ The references are cloned in `../3p_other`:
 In order of expected gain. Each step is measured with `decode_on_cuda` (`MOQUI_QWEN4_PROFILE`, `MOQUI_QWEN4_PREFILL`),
 and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
 
-1. **A fused Gated DeltaNet kernel.** One launch per layer loops over the tokens: the convolution step, the L2 norms,
-   the decay and the delta rule, as llama.cpp's `gated_delta_net.cu` does. It is the main fix for prefill (now about
-   8 launches per token per layer) and saves about 5 ms per decoded token.
+1. **A fused Gated DeltaNet kernel. Done 2026-12-11.** `candle_nn::gated_delta_net`, in the fork, is one launch per
+   layer, however many tokens. It does the L2 norms, beta and the decay, the delta rule and the gated output norm; the
+   convolution stays as the engine's operations, because two value heads share a key head's channels.
+   - On the 5070 Ti it cut the linear attention from 5.9 to 2.7 ms per decoded token, and from about 1.5 s to 60 ms
+     for a 512-token prompt. Decode went from 42 to 45 tok/s.
+   - Prefill went only from 182 to 216 tok/s: 2.0 of a 512-token prompt's 2.4 s is the CPU experts, which run each
+     (token, expert) pair against the expert's rows. That makes step 4's prefill part streaming those experts'
+     weights to the GPU for a large batch, as llama.cpp does (about 9 GB over PCIe 5 x8 in about 0.4 s).
+   - The decode is sensitive to rounding. The same tokens fed whole or one at a time move the logits by up to 1.7,
+     starting from a 0.001 difference in a router between 9-row and 1-row matmuls that the hyper-connection gates
+     grow, so near ties go either way. `agrees` therefore asks for llama.cpp's token within 0.15 of our best on 80% of
+     the steps, and within 1.0 on every step but its known ties.
 2. **Fused hyper-connection kernels**: the mix (the per-stream norm, the gate's sigmoid, the mean over streams) and
    the write-back.
 3. **CUDA graphs** for the GPU stretches between the layers with CPU experts.

@@ -24,12 +24,16 @@
 //!   value dim) becomes `S * exp(g)`, then `S + k ⊗ (beta * (v - Sᵀk))`, and the output is `Sᵀq / sqrt(128)`;
 //! - each head's output is RMS-normalized, multiplied by `sigmoid(z)` (Qwen3.5 used SiLU here) and projected back.
 //!
-//! This is the sequential form, a token at a time, for the spike's reference and for decoding; a prompt's chunked form
-//! (llama.cpp's `build_delta_net` chunking, Basalt's `gdn_prompt`) is a later step.
+//! The projections and the convolution are the engine's operations; the rest (the norms, the decay, the delta rule
+//! over the tokens and the gated output norm) is one call of candle's `gated_delta_net` (our fork's candle-nn), a
+//! single launch per layer on CUDA however many tokens. It is sequential over the tokens: a prompt's chunked form
+//! (llama.cpp's `build_delta_net` chunking, Basalt's `gdn_prompt`) would use the tensor cores.
 
-use crate::error::{OpContext, Result};
-use crate::ops::{linear::Linear, norm::rms_norm};
-use crate::tensor::{nn, DType, Device, Tensor, D};
+use candle_nn::gated_delta_net::{gated_delta_net, GatedDeltaNetConfig};
+
+use crate::error::{Error, OpContext, Result};
+use crate::ops::linear::Linear;
+use crate::tensor::{DType, Device, Tensor};
 
 const OP: &str = "qwen4.delta_net";
 
@@ -79,35 +83,45 @@ impl GatedDeltaNet {
 
     /// The layer's output for `x` `(T, d)`, the state moved on past its tokens.
     pub fn forward(&self, x: &Tensor, state: &mut DeltaState) -> Result<Tensor> {
-        let (t, _) = x.dims2().op(OP, &[("x", x)])?;
+        x.dims2().op(OP, &[("x", x)])?;
         let (hk, hv, dh) = (self.k_heads, self.v_heads, self.head_dim);
         let key_dim = hk * dh;
         let value_dim = hv * dh;
         let qkvz = self.qkvz.forward(x)?;
         let ba = self.beta_alpha.forward(x)?;
         let operands = [("x", x), ("qkvz", &qkvz), ("beta_alpha", &ba)];
-        type Parts = (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor);
-        let (q, k, v, z, beta, g) = (|| -> crate::tensor::Result<Parts> {
+        let (conv, z) = (|| -> crate::tensor::Result<(Tensor, Tensor)> {
             let qkv = qkvz.narrow(1, 0, 2 * key_dim + value_dim)?;
-            let z = qkvz
-                .narrow(1, 2 * key_dim + value_dim, value_dim)?
-                .reshape((t, hv, dh))?;
-            let beta = nn::sigmoid(&ba.narrow(1, 0, hv)?)?;
-            let alpha = ba.narrow(1, hv, hv)?.broadcast_add(&self.dt_bias)?;
-            let g = softplus(&alpha)?.broadcast_mul(&self.a)?;
-            let conv = self.conv_step(&qkv, &mut state.conv)?.silu()?;
-            let q = l2_norm(&conv.narrow(1, 0, key_dim)?.reshape((t, hk, dh))?, self.eps)?;
-            let k = l2_norm(&conv.narrow(1, key_dim, key_dim)?.reshape((t, hk, dh))?, self.eps)?;
-            let v = conv.narrow(1, 2 * key_dim, value_dim)?.reshape((t, hv, dh))?;
-            // Value head h reads key head h % hk: the key heads repeated whole.
-            let repeat = |x: &Tensor| Tensor::cat(&vec![x; hv / hk], 1);
-            Ok((repeat(&q)?, repeat(&k)?, v, z, beta, g))
+            let z = qkvz.narrow(1, 2 * key_dim + value_dim, value_dim)?;
+            Ok((self.conv_step(&qkv, &mut state.conv)?.silu()?, z))
         })()
         .op(OP, &operands)?;
-        let o = self.recurrence(&q, &k, &v, &beta, &g, &mut state.s)?;
-        let normed = rms_norm(&o, Some(&self.norm), self.eps)?;
-        let gated =
-            (|| (normed.clone() * nn::sigmoid(&z)?)?.reshape((t, value_dim)))().op(OP, &[("o", &o), ("z", &z)])?;
+        let candle = |t: &Tensor| {
+            t.as_candle()
+                .cloned()
+                .ok_or_else(|| Error::op(OP, &[("x", x)], "the delta rule needs candle's tensors"))
+        };
+        let cfg = GatedDeltaNetConfig {
+            k_heads: hk,
+            v_heads: hv,
+            head_dim: dh,
+            eps: self.eps as f32,
+            scale: 1.0 / (dh as f32).sqrt(),
+            gate_silu: false,
+        };
+        let (out, s) = gated_delta_net(
+            &candle(&conv)?,
+            &candle(&ba)?,
+            &candle(&z)?,
+            &candle(&self.dt_bias)?,
+            &candle(&self.a)?,
+            &candle(&self.norm)?,
+            &candle(&state.s)?,
+            cfg,
+        )
+        .map_err(|e| Error::op(OP, &operands, e))?;
+        state.s = Tensor::from_candle(s).op(OP, &operands)?;
+        let gated = Tensor::from_candle(out).op(OP, &operands)?;
         self.out.forward(&gated)
     }
 
@@ -128,49 +142,6 @@ impl GatedDeltaNet {
         *prev = padded.narrow(0, t, taps - 1)?.contiguous()?;
         Ok(out)
     }
-
-    /// The delta rule over the tokens in order: `q`, `k`, `v` `(T, hv, dh)`, `beta`, `g` `(T, hv)`; gives `(T, hv, dh)`.
-    fn recurrence(
-        &self,
-        q: &Tensor,
-        k: &Tensor,
-        v: &Tensor,
-        beta: &Tensor,
-        g: &Tensor,
-        s: &mut Tensor,
-    ) -> Result<Tensor> {
-        let operands = [("q", q), ("k", k), ("v", v), ("beta", beta), ("g", g)];
-        let scale = 1.0 / (self.head_dim as f64).sqrt();
-        (|| {
-            let t = q.dim(0)?;
-            let mut outs = Vec::with_capacity(t);
-            for i in 0..t {
-                let qi = q.get(i)?.unsqueeze(1)?; // (hv, 1, dh)
-                let ki = k.get(i)?.unsqueeze(1)?;
-                let vi = v.get(i)?.unsqueeze(1)?;
-                let decay = g.get(i)?.exp()?.reshape((self.v_heads, 1, 1))?;
-                let bi = beta.get(i)?.reshape((self.v_heads, 1, 1))?;
-                let decayed = s.broadcast_mul(&decay)?;
-                // kᵀS: (hv, 1, dh) by (hv, dh, dh), the value dims of Sᵀk.
-                let delta = (vi - ki.matmul(&decayed)?)?.broadcast_mul(&bi)?;
-                *s = (decayed + ki.transpose(1, 2)?.matmul(&delta)?)?;
-                outs.push(qi.matmul(s)?.squeeze(1)?.affine(scale, 0.0)?);
-            }
-            Tensor::stack(&outs, 0)
-        })()
-        .op(OP, &operands)
-    }
-}
-
-/// `x / sqrt(sum(x^2) + eps)` over the last dim, as llama.cpp's `build_gdn_l2_norm`.
-fn l2_norm(x: &Tensor, eps: f64) -> crate::tensor::Result<Tensor> {
-    let sum = x.sqr()?.sum_keepdim(D::Minus1)?;
-    x.broadcast_div(&(sum + eps)?.sqrt()?)
-}
-
-/// `log(1 + exp(x))`, as `max(x, 0) + log(1 + exp(-|x|))` so that a large `x` does not overflow.
-fn softplus(x: &Tensor) -> crate::tensor::Result<Tensor> {
-    x.relu()? + (x.abs()?.neg()?.exp()? + 1.0)?.log()?
 }
 
 #[cfg(test)]
