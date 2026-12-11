@@ -189,7 +189,6 @@ comes after v0.1.0 is in [Future-Plans](Future-Plans.md#dev-aide).
 | Hosted roots in the terminal twin: its Workspace saves a hosted root's file as a commit named "Edit <path>", with no message asked and none of the browser's hosted-root details | [§4.10](archive/design-dev-aide.md#410-projects-code-reviewed), `screen/DevAide/WorkspaceTui.xml` |
 | Load the changed records leaves a record with no whole primary key out: not compared or written, so only Load this file loads it | [§12](archive/design-dev-aide.md#12-data-files-and-new-components), `src/data_load.rs` |
 | The TypeScript checker takes a component's `script/` files only, not the inline scripts of XML (a `<script>` in actions) | [§5.4](archive/design-dev-aide.md#54-javascript), `screen/devstatic/DevAideTypes.js` |
-| Dev Assist cannot open a terminal: the `terminal` tool drives only sessions the user opened (the Terminal app's New, or Repositories › Terminal); opening one is a same-origin browser request, which refuses a request without the page's Origin. Driving one works (Dec 10: a host bash opened in Chrome, listed, typed into after one approval, read). An `open` with its own approval card (kind, profile, directory) would let a run start the shell it needs, as `run_specs` does for specs | `src/agent/terminal.rs`, `moqui_host::term::services` `open#TerminalSession` |
 
 ## Search
 
