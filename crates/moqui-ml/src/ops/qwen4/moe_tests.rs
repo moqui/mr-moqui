@@ -96,3 +96,73 @@ fn routes_each_token_to_its_top_experts_and_the_shared_one() {
     }
     close(&got, &want, 1e-5);
 }
+
+/// A prompt's tokens through stacked experts on a CUDA GPU (the grouped MMQ path, from GROUPED_FROM tokens) give what
+/// the same tokens a few at a time give (the per-pair path, on views of the prompt at an offset): each token's output
+/// is its own.
+#[cfg(feature = "cuda")]
+#[test]
+fn a_prompts_tokens_on_the_gpu_match_a_few_at_a_time() {
+    use candle_core::quantized::{GgmlDType, QMatMul, QTensor};
+    let Ok(cuda) = candle_core::Device::new_cuda(0) else {
+        return;
+    };
+    let device = crate::tensor::Device::from_candle(&cuda);
+    let (d, width, experts, top_k, t) = (256, 256, 16, 4, 40);
+    let on = |v: Vec<f32>, shape: &[usize]| {
+        crate::tensor::Tensor::from_candle(candle_core::Tensor::from_vec(v, shape, &cuda).unwrap()).unwrap()
+    };
+    let stacked = |rows: usize, cols: usize, seed: u64| {
+        let w = candle_core::Tensor::from_vec(
+            seq(experts * rows * cols, seed),
+            (experts * rows, cols),
+            &candle_core::Device::Cpu,
+        )
+        .unwrap();
+        let q = QTensor::quantize(&w, GgmlDType::Q4K).unwrap();
+        let storage = candle_core::quantized::QStorage::from_data(q.data().unwrap(), &cuda, GgmlDType::Q4K).unwrap();
+        QMatMul::from_qtensor(QTensor::new(storage, (experts, rows, cols)).unwrap()).unwrap()
+    };
+    let dense = |rows: usize, cols: usize, seed: u64| Linear::dense(on(seq(rows * cols, seed), &[rows, cols]), None);
+    let moe = Moe {
+        router: on(seq(experts * d, 31), &[experts, d]),
+        router_host: None,
+        experts: Experts::Stacked {
+            gate: stacked(width, d, 40),
+            up: stacked(width, d, 41),
+            down: stacked(d, width, 42),
+            on_cpu: false,
+        },
+        top_k,
+        shared: Expert {
+            gate: dense(width, d, 50),
+            up: dense(width, d, 51),
+            down: dense(d, width, 52),
+        },
+        shared_gate: on(seq(d, 60), &[d]),
+    };
+    let x = on(seq(t * d, 90), &[t, d]);
+    assert_eq!(x.device().is_cuda(), device.is_cuda());
+    let whole = moe
+        .forward(&x)
+        .unwrap()
+        .flatten_all()
+        .unwrap()
+        .to_vec1::<f32>()
+        .unwrap();
+    let mut pieces = Vec::new();
+    for at in (0..t).step_by(8) {
+        let part = x.narrow(0, at, 8).unwrap();
+        pieces.extend(
+            moe.forward(&part)
+                .unwrap()
+                .flatten_all()
+                .unwrap()
+                .to_vec1::<f32>()
+                .unwrap(),
+        );
+    }
+    let scale = pieces.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let err = whole.iter().zip(&pieces).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(err < 0.02 * scale, "{err} of {scale}");
+}

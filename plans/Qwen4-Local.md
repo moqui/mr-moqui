@@ -240,6 +240,25 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        - A decode step's delta rule updates its state in place (`gated_delta_net_in_place` in the fork). The new 2 MB
          buffer each step, faulted in, zeroed and copied into, cost more than the arithmetic. 61 ms to 59 (16.8-16.9
          tok/s, against llama.cpp's 16.7).
+   - *The GPU path, single GPU, 2026-12-11.* Review of the levers left on one GPU with this file:
+     - the dense matrix-vector kernels (Q8_0, 7.7 us a call, many of them small enough to be bound by latency):
+       about 0.7-1 ms of a 13.3 ms token;
+     - CUDA graphs: at most the 1.6 ms of launch gaps, in segments between the CPU experts' round trips, needing
+       fixed-shape attention, stable buffers and positions on the device;
+     - fewer, larger kernels: the same gaps, piece by piece;
+     - the grouped expert GEMM for prompts: 344 of a 512-token prompt's 757 ms. candle-nn's f16 `moe_gemm_gguf` ran
+       at 1.6-2.9 TFLOPS, about 16 ms a layer, no faster than the CPU's kernel. Done first.
+     - The fork's MMQ port (llama.cpp's int8 tensor-core GEMM) already had llama.cpp's expert path in its kernel; its
+       launchers passed no experts. `QTensor::moe_mmq_forward` adds launchers that pass them, quantizes the input rows
+       gathered in expert order, and builds the index arrays from the routing on the host. The GPU experts of a
+       512-token prompt went from 344 ms to 47, and a prompt from about 710 tok/s to 1,380 (llama.cpp: 1,329). The
+       default placement's first, cold prompt runs at 1,150-1,200.
+     - The prompt is now the CPU-held experts' (254 of 380 ms). Copying them up (about 21 ms a layer over PCIe) would
+       still lose to the CPU's 13.4.
+     - Found on the way, in candle's CUDA `indexed_moe_forward`:
+       - it read its input from the storage's start, so a view at an offset gave another token's results (fixed in
+         the fork);
+       - it is wrong for Q8_0 experts (against the CPU). Left as it is: this model's experts are K-quants.
 5. **Then the engine (§5).**
 
 ## 5. Decisions for the engine (the user, 2026-12-11)

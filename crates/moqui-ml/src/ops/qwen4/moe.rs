@@ -379,6 +379,24 @@ fn grouped_forward([gate, up, down]: [&QMatMul; 3], on_cpu: bool, x: &Tensor, ro
         Ok(Arc::new(QTensor::new(storage, q.shape().clone()).map_err(fail)?))
     };
     let (gate, up, down) = (weights(gate)?, weights(up)?, weights(down)?);
+    // MMQ, llama.cpp's int8 tensor-core GEMM for a prompt's experts, where the dtypes have it (our candle fork's
+    // moe_mmq_forward): about 10 times the f16 grouped GEMM's speed on the 5070 Ti.
+    if let Some(g) = gate.moe_mmq_forward(xc, &routes.ids).map_err(fail)? {
+        let mmq = || -> candle_core::Result<Option<candle_core::Tensor>> {
+            let Some(u) = up.moe_mmq_forward(xc, &routes.ids)? else {
+                return Ok(None);
+            };
+            let h = candle_nn::fused::silu_mul(&g, &u)?;
+            let (t, k, w) = h.dims3()?;
+            let Some(y) = down.moe_mmq_forward(&h.reshape((t * k, w))?, &routes.ids)? else {
+                return Ok(None);
+            };
+            candle_nn::fused::weighted_sum(&y, &routes.weights).map(Some)
+        };
+        if let Some(out) = mmq().map_err(fail)? {
+            return Tensor::from_candle(out).op(OP, &[("x", x)]);
+        }
+    }
     let (t, top_k) = routes.ids.dims2().map_err(fail)?;
     let (expert_ids, sorted) = routes
         .ids
