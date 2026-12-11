@@ -59,5 +59,24 @@ pub(crate) fn fused(
     Tensor::from_candle(t).op(op, operands)
 }
 
+/// The depthwise causal convolution of `x` `(T, C)` after `state` `(hist, C)` with taps `w` `(C, K)` spaced by
+/// `dilation`, then SiLU when `silu` (candle_nn::fused::causal_conv1d, one launch); `state` moves on to the last rows.
+pub(crate) fn causal_conv(
+    op: &str,
+    x: &Tensor,
+    state: &mut Tensor,
+    w: &Tensor,
+    dilation: usize,
+    silu: bool,
+) -> Result<Tensor> {
+    let prev = state.clone();
+    let operands = [("x", x), ("state", &prev), ("taps", w)];
+    let (xc, sc, wc) = (on_candle(op, x)?, on_candle(op, &prev)?, on_candle(op, w)?);
+    let (out, next) =
+        candle_nn::fused::causal_conv1d(&xc, &sc, &wc, dilation, silu).map_err(|e| Error::op(op, &operands, e))?;
+    *state = Tensor::from_candle(next).op(op, &operands)?;
+    Tensor::from_candle(out).op(op, &operands)
+}
+
 #[cfg(test)]
 mod test_util;

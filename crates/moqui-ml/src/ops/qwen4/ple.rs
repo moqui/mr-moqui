@@ -91,33 +91,8 @@ impl Ple {
         let normalized = streams(&gated, &self.norm_conv)?
             .reshape((t, hc * d))
             .op(OP, &[("gated", &gated)])?;
-        let conv = self.conv_step(&normalized, state)?;
-        (|| (hidden + gated)? + conv.silu()?.reshape((t, hc, d))?)().op(OP, &[("hidden", hidden), ("conv", &conv)])
-    }
-
-    /// The dilated depthwise causal convolution of `x` `(T, c)` after the state's rows; the state moves on to the last
-    /// rows.
-    fn conv_step(&self, x: &Tensor, state: &mut PleState) -> Result<Tensor> {
-        let prev = state.0.clone();
-        let operands = [("x", x), ("state", &prev), ("conv", &self.conv)];
-        let hist = self.history()?;
-        (|| {
-            let t = x.dim(0)?;
-            let k = self.conv.dim(1)?;
-            let padded = Tensor::cat(&[&prev, x], 0)?;
-            let mut out: Option<Tensor> = None;
-            for j in 0..k {
-                let rows = padded.narrow(0, hist - (k - 1 - j) * self.dilation, t)?;
-                let term = rows.broadcast_mul(&self.conv.narrow(1, j, 1)?.squeeze(1)?)?;
-                out = Some(match out {
-                    Some(o) => (o + term)?,
-                    None => term,
-                });
-            }
-            state.0 = padded.narrow(0, t, hist)?.contiguous()?;
-            out.ok_or_else(|| crate::tensor::Error::msg("the kernel has no taps"))
-        })()
-        .op(OP, &operands)
+        let conv = super::causal_conv(OP, &normalized, &mut state.0, &self.conv, self.dilation, true)?;
+        (|| (hidden + gated)? + conv.reshape((t, hc, d))?)().op(OP, &[("hidden", hidden), ("conv", &conv)])
     }
 }
 

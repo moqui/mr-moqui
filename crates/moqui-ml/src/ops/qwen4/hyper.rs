@@ -22,8 +22,8 @@
 //!   transformers' `1 + w` into the weight);
 //! - `lo = silu(down(xn) / hc)` at the low rank (256), `gate = up(lo)`;
 //! - the mix is the mean over the streams of `xn * sigmoid(gate)`;
-//! - the injection weights are `inject(xn) / hc` (the GGUF stores `down` and `inject` as one matrix, the inject rows
-//!   last), and the write-back is `residual + out * 2 * sigmoid(inject)` per stream.
+//! - the injection weights are `inject(xn)` (the GGUF stores `down` and `inject` as one matrix, the inject rows last),
+//!   and the write-back is `residual + out * 2 * sigmoid(inject / hc)` per stream.
 //!
 //! The final mixer before the output head is the same mix with no injection.
 
@@ -54,7 +54,7 @@ pub struct HyperConnection {
 pub struct Mix {
     /// `(T, d)`.
     pub mixed: Tensor,
-    /// `(T, hc)`, before the `2 * sigmoid`; `None` for the final mixer.
+    /// `(T, hc)`, before it is taken over hc and through the `2 * sigmoid`; `None` for the final mixer.
     pub inject: Option<Tensor>,
 }
 
@@ -64,15 +64,14 @@ impl HyperConnection {
         let (t, hc, d) = x.dims3().op(OP, &[("x", x)])?;
         let xn = streams_norm(x, &self.norm, self.eps)?;
         let flat = xn.reshape((t, hc * d)).op(OP, &[("xn", &xn)])?;
-        let lo_inject = self
-            .down_inject
-            .forward(&flat)?
-            .affine(1.0 / hc as f64, 0.0)
-            .op(OP, &[("xn", &xn)])?;
-        let lo = lo_inject
-            .narrow(D::Minus1, 0, self.low_rank)
-            .and_then(|l| l.silu())
-            .op(OP, &[("down", &lo_inject)])?;
+        // Both the low rank and the inject weights are taken over hc: the first in silu(x / hc) here, the second by
+        // combine.
+        let lo_inject = self.down_inject.forward(&flat)?;
+        let lo = fused(
+            OP,
+            &[("down", &lo_inject)],
+            candle_nn::fused::silu_scaled_prefix(&on_candle(OP, &lo_inject)?, self.low_rank, 1.0 / hc as f32),
+        )?;
         let inject = match lo_inject.dim(D::Minus1).op(OP, &[("down", &lo_inject)])? - self.low_rank {
             0 => None,
             n => Some(
@@ -92,12 +91,17 @@ impl HyperConnection {
     }
 }
 
-/// `residual + out * 2 * sigmoid(inject)`: a block's output `(T, d)` added to each stream of `residual` `(T, hc, d)`
-/// with that stream's weight from `inject` `(T, hc)`.
+/// `residual + out * 2 * sigmoid(inject / hc)`: a block's output `(T, d)` added to each stream of `residual`
+/// `(T, hc, d)` with that stream's weight from `inject` `(T, hc)`, the mix's raw inject rows.
 pub fn combine(residual: &Tensor, out: &Tensor, inject: &Tensor) -> Result<Tensor> {
     let operands = [("residual", residual), ("out", out), ("inject", inject)];
+    let (_, hc, _) = residual.dims3().op(OP, &operands)?;
     let (r, o, i) = (on_candle(OP, residual)?, on_candle(OP, out)?, on_candle(OP, inject)?);
-    fused(OP, &operands, candle_nn::hyper_connection::hc_combine(&r, &o, &i, 1.0))
+    fused(
+        OP,
+        &operands,
+        candle_nn::hyper_connection::hc_combine(&r, &o, &i, 1.0 / hc as f32),
+    )
 }
 
 /// Each stream of `x` `(T, hc, d)` RMS-normalized on its own and scaled by its row of `w` `(hc, d)`.

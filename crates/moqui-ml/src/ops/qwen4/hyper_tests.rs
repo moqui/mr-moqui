@@ -50,7 +50,8 @@ fn reference_mix(x: &[f32], norm: &[f32], down_inject: &[f32], up: &[f32], n_inj
                 / HC as f32
         })
         .collect();
-    (mixed, lo_inject[LR..].to_vec())
+    // The inject rows as the projection gives them: combine takes them over hc.
+    (mixed, lo_inject[LR..].iter().map(|v| v * HC as f32).collect())
 }
 
 fn connection(n_inject: usize) -> (HyperConnection, Vec<f32>, Vec<f32>, Vec<f32>) {
@@ -104,7 +105,7 @@ fn combine_adds_the_output_to_each_stream_by_its_weight() {
     let mut want = residual.clone();
     for t in 0..T {
         for s in 0..HC {
-            let w = 2.0 * sigmoid(inject[t * HC + s]);
+            let w = 2.0 * sigmoid(inject[t * HC + s] / HC as f32);
             for j in 0..DIM {
                 want[(t * HC + s) * DIM + j] += out[t * DIM + j] * w;
             }

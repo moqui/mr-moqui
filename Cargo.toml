@@ -615,10 +615,10 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # candle 0.11.1 at moqui's fork, branch moqui/0.11.1 (docs/Build-Test.md Forks), for Qwen4
 # (crates/moqui-ml/src/ops/qwen4): the IQ4_NL and IQ4_XS quantizations, Q8_0 weights kept off the x86 repack path (which quantized their activations at
 # Q8_K), CPU paths for QTensor::indexed_moe_forward and a whole SwiGLU mixture of experts (moe_swiglu_cpu), and fused
-# ops for Gated DeltaNet and hyper-connections (candle_nn::gated_delta_net, hyper_connection). candle-nn comes from the
-# same workspace.
-candle-core = { git = "https://github.com/moqui/candle", rev = "ef3e13fc76f82dca25dda4592f19eaa69e68f6e9" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "ef3e13fc76f82dca25dda4592f19eaa69e68f6e9" }
+# ops for Gated DeltaNet, hyper-connections and decoder steps (candle_nn::gated_delta_net, hyper_connection, fused).
+# candle-nn comes from the same workspace.
+candle-core = { git = "https://github.com/moqui/candle", rev = "2314ec4bca97db7864ab73de0cb0341def543a88" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "2314ec4bca97db7864ab73de0cb0341def543a88" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 # yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-decode-bounds (docs/Build-Test.md Forks): an update's values nest at

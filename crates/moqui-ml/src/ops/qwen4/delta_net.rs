@@ -24,7 +24,7 @@
 //!   value dim) becomes `S * exp(g)`, then `S + k ⊗ (beta * (v - Sᵀk))`, and the output is `Sᵀq / sqrt(128)`;
 //! - each head's output is RMS-normalized, multiplied by `sigmoid(z)` (Qwen3.5 used SiLU here) and projected back.
 //!
-//! The projections and the convolution are the engine's operations; the rest (the norms, the decay, the delta rule
+//! The projections are the engine's operations, the convolution one call of `candle_nn::fused::causal_conv1d`; the rest (the norms, the decay, the delta rule
 //! over the tokens and the gated output norm) is one call of candle's `gated_delta_net` (our fork's candle-nn), a
 //! single launch per layer on CUDA however many tokens. It is sequential over the tokens: a prompt's chunked form
 //! (llama.cpp's `build_delta_net` chunking, Basalt's `gdn_prompt`) would use the tensor cores.
@@ -90,12 +90,12 @@ impl GatedDeltaNet {
         let qkvz = self.qkvz.forward(x)?;
         let ba = self.beta_alpha.forward(x)?;
         let operands = [("x", x), ("qkvz", &qkvz), ("beta_alpha", &ba)];
-        let (conv, z) = (|| -> crate::tensor::Result<(Tensor, Tensor)> {
+        let (qkv, z) = (|| -> crate::tensor::Result<(Tensor, Tensor)> {
             let qkv = qkvz.narrow(1, 0, 2 * key_dim + value_dim)?;
-            let z = qkvz.narrow(1, 2 * key_dim + value_dim, value_dim)?;
-            Ok((self.conv_step(&qkv, &mut state.conv)?.silu()?, z))
+            Ok((qkv, qkvz.narrow(1, 2 * key_dim + value_dim, value_dim)?))
         })()
         .op(OP, &operands)?;
+        let conv = super::causal_conv(OP, &qkv, &mut state.conv, &self.conv, 1, true)?;
         let candle = |t: &Tensor| {
             t.as_candle()
                 .cloned()
@@ -123,24 +123,6 @@ impl GatedDeltaNet {
         state.s = Tensor::from_candle(s).op(OP, &operands)?;
         let gated = Tensor::from_candle(out).op(OP, &operands)?;
         self.out.forward(&gated)
-    }
-
-    /// The depthwise causal convolution of `x` `(T, channels)` after the state's rows, which move on to the last ones.
-    fn conv_step(&self, x: &Tensor, prev: &mut Tensor) -> crate::tensor::Result<Tensor> {
-        let t = x.dim(0)?;
-        let taps = self.conv.dim(1)?;
-        let padded = Tensor::cat(&[&*prev, x], 0)?;
-        let mut out = padded
-            .narrow(0, 0, t)?
-            .broadcast_mul(&self.conv.narrow(1, 0, 1)?.squeeze(1)?)?;
-        for j in 1..taps {
-            out = (out
-                + padded
-                    .narrow(0, j, t)?
-                    .broadcast_mul(&self.conv.narrow(1, j, 1)?.squeeze(1)?)?)?;
-        }
-        *prev = padded.narrow(0, t, taps - 1)?.contiguous()?;
-        Ok(out)
     }
 }
 

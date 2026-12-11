@@ -107,6 +107,12 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
    - launch gaps are about 1.6 ms, the most graphs could recover. Getting it needs fixed-shape attention (a fixed
      cache with a mask), the positions and rotary angles on the device, and stable addresses for inputs and outputs.
 
+   Done after that, 2026-12-11: `candle_nn::fused` in the fork. Its ops are `causal_conv1d` (DeltaNet's and PLE's
+   convolutions), `topk_softmax` (routing), `silu_mul`, `silu_scaled_prefix` (the mixes' low rank; the inject weights'
+   1/hc moved into `hc_combine`), `weighted_sum` (the experts' outputs) and `add_gated` (the shared expert's gate and
+   add).
+   - Decode is now 62.7 tok/s: the DeltaNet layers went 2.7 → 2.0 ms per token and the GPU experts 3.2 → 2.5 ms.
+
    For this split the floors are about 3 ms for the GPU and 4.8 ms for the CPU experts (285 MB at about 60 GB/s), so
    the ceiling is about 125 tok/s, against llama.cpp's 92 and our 58. The levers, larger than graphs:
    - an AVX-512 VNNI kernel for the CPU experts (bigger work chunks for rayon made no difference: the pass is bound by
@@ -133,7 +139,17 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
    - `RAYON_NUM_THREADS` 6 or 12 is faster than 24 when a GPU is in use.
 5. **Then the engine (§5).**
 
-## 5. Later: the engine
+## 5. Decisions for the engine (the user, 2026-12-11)
+
+- **JS in control.** Qwen4 runs as a model script over `ec.ml`'s blocks, so the tooling stays easy to adapt to other
+  models. Where JS is the limit for this model, and for others like it, the hot path moves into Rust: adapting to
+  similar models is then Rust work too.
+- **The engram stays on disk,** with a RAM cache in front of it (1 to 2 GB to start). It is kept only if the hits
+  and the speed are worth what it costs (§4).
+- **Placement is set by config options,** tuned on the reference box (two 16 GB GPUs) and meant for other machines:
+  8 GB GPUs, and an M1 Pro with 32 GB (about 24 GB for Metal).
+
+## 6. Later: the engine
 
 - Devices per layer range in a load.
 - Admission across devices, including the CPU's repacked or stacked experts.
