@@ -294,8 +294,8 @@ the caller's permissions, the MCP role group, the agent's classification ceiling
 A caller that is the chat user of an agent with a remote endpoint is a remote chat member ([Assist, Remote
 members](Assist.md#remote-members)): its wake names a turn and its token, and two things change for it.
 
-- **Its chat reads** (`chat_get_timeline`, `chat_search`) answer only for the rooms of its open turns; its other reads
-  follow its own grants.
+- **Its chat reads** (`chat_get_timeline`, `chat_search`) answer only for the rooms of its open turns, and
+  `chat_find_rooms` shows no message text of its other rooms; its other reads follow its own grants.
 - **`chat_reply`** is listed for it, and for no one else: `{turn, text, threadRootEventSeq?}` posts `text` as the
   caller in the turn's room, in the turn's thread unless `threadRootEventSeq` names another message of the room, plain
   text escaped as `chat_post` is (`send#TextMessage`, which refuses an encrypted room and a room with an outside member).
@@ -306,8 +306,9 @@ members](Assist.md#remote-members)): its wake names a turn and its token, and tw
   turn. A refusal is an `isError` result saying why. A read-only OAuth grant has no `chat_reply`.
 - **A call in the turn**: a `tools/call` whose `params._meta` has `"org.moqui/turn": "<token>"` must name a live turn
   of the caller's (else `-32602`). With no token, a member's first call is bound to its one open turn, as if it named
-  it (a client whose model cannot set `_meta`); with several open turns a write must name one (`-32602` says so), and
-  with none it is an ordinary call. A write it makes has its run's conversation tied to the turn's room and thread
+  it (a client whose model cannot set `_meta`), so a write's card goes to that turn's room whatever room the write is
+  about; with several open turns a write must name one (`-32602` says so), and with none it is an ordinary call (a
+  client without URL elicitations cannot write). A write it makes has its run's conversation tied to the turn's room and thread
   (`AgentConversation.remoteTurnId`), so its approval is a card in the room, posted by the member, which any human
   member who may post decides as a chat agent's card ([Assist, Chat agent members](Assist.md#chat-agent-members)); the
   member itself never decides one, nor does any agent's chat user. It needs no URL elicitation: it answers

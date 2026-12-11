@@ -1633,14 +1633,18 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
   it in rooms of one audience. Its page in System › LLM › Agents has a **Remote member** box, the
   `AgentRemoteEndpoint` (`store#AgentRemoteEndpoint`, `AgentAdmin`): the kind, the URL (https and a public address, as an
   A2A push URL; the conf's `a2a/push allow-hosts` lets a host through), a token, kept encrypted and never shown, a
-  description and disabled. A moderator adds the member to a room with role `agent` and the `agentRef`
+  description and disabled. **Remove** disables the endpoint and forgets its token but keeps it named by the agent,
+  so the member's user stays known as one and its chat reads answer for no room; revoke the user's login key or MCP
+  connection (and take it out of its rooms) as well. A moderator adds the member to a room with role `agent` and the `agentRef`
   `org.moqui.agent.RemoteAgentServices.deliver#ChatTurn` (in the default `chat@agent-entry-services`).
 - **What wakes it.** The chat agent's rules: a message that mentions it, any message of a direct room with it, and the
   sender's next message in a thread where it had a turn for them. Messages of agents never wake it; an encrypted
   room's never reach it; a sender without `AgentUse`, or a room with a member from outside the organization, gets one
   line in the room saying why instead, as from the chat agent. An old message is left as the chat agent leaves it,
-  and one message is one turn. While a turn for the same sender and thread is open, a newer message there wakes
-  nothing: the member reads the room's newer messages itself.
+  and one message is one turn. While a turn for the same sender and thread is open and unanswered (its wake waiting
+  or delivered, no reply yet), a newer message there wakes nothing: the member reads the room's newer messages itself.
+  Once it replied, the next message is a new turn and closes the older one, so a thread has one open turn; a wake that
+  fails for good (or is never queued) closes its turn, so the next message wakes again.
 - **The turn.** Each wake is an `AgentRemoteTurn`: the room, the message, its thread (a group room's message opens a
   thread on itself; a direct room's stays in the timeline), the sender, and a token (`mrt_…`, kept as its SHA-256
   hash), for `mcp@turn-minutes` (30). In it the member posts at most `mcp@turn-replies` (3) replies with `chat_reply`;
@@ -1672,14 +1676,17 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
 - **Replying and writing.** `chat_reply {turn, text, threadRootEventSeq?}` posts plain text as the member in the turn's
   thread (or another thread of the room), escaped as `chat_post` is, with no approval: it is the member's own speech
   in its room. A write the member calls with the turn's token in `_meta` (`org.moqui/turn`), or with no token while it
-  has exactly one open turn (with several, the token is required, so the card goes to the right room), asks for its
+  has exactly one open turn (with several, the token is required, so the card goes to the right room; the card goes
+  to that turn's room even for a write about another room's matter), asks for its
   approval as a card in the turn's room, posted by the member and naming it as the requester, which any human member of the room
   who may post decides as a chat agent's card (a member who is not the requester approves only a write they may make
   themselves, SEC-AI-01); the member's own user, and every agent's chat user, never decides. The call answers
   `input_required` with its `requestState` and no link, and the member's retry runs it once decided.
 - **Reading.** `chat_get_timeline` and `chat_search` answer the member only for the rooms of its open turns
   (`find#AgentHiddenRooms`, reason `outsideTurn`): another room's timeline is refused with why, and a search keeps to
-  those rooms. A `screen` session made in a turn carries the turn's room only while its calls are in that turn.
+  those rooms. `chat_find_rooms` lists its rooms by name, with no message text for the others (for any agent's read,
+  the rooms `find#AgentHiddenRooms` hides show no `lastMessage.snippet`). A member whose agent or endpoint is off or
+  removed reads no room. A `screen` session made in a turn carries the turn's room only while its calls are in that turn.
 
 ### Workers
 
