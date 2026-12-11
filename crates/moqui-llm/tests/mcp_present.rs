@@ -636,7 +636,7 @@ fn a_read_only_grant_has_no_present() {
     };
     moqui_core::user::internal_login_user(HOST).unwrap();
     let names = |read_only: bool| -> Vec<String> {
-        moqui_llm::mcp::tools::list(&bed.factory, &caller(read_only), &json!({})).unwrap()["tools"]
+        moqui_llm::mcp::tools::list(&bed.factory, &caller(read_only), &json!({}), &Default::default()).unwrap()["tools"]
             .as_array()
             .unwrap()
             .iter()

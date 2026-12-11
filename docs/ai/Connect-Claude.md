@@ -89,6 +89,10 @@ permissions. The same connector serves Claude Duet and Cowork.
    always; one signed in more than five minutes before confirms their password), sees Claude named with where it sends
    them back to, and picks the access level, **Ask before changes** or **Read only**.
 
+A tool with a panel shows it in the chat beside Claude's answer ([MCP, Apps](MCP.md#apps)): `report_run_query`
+draws its result as a chart or a table, with a Refresh that runs the query again. A panel only shows; a change still
+goes through the link below.
+
 With Ask before changes a write comes as a link in the chat; the person opens it, approves or rejects it in Moqui, and
 Claude's retry runs it once. The connection shows in the person's devices as `Claude (MCP)`, where signing it out ends
 it; it lasts `oauth-refresh-days` (30), after which the person connects again.

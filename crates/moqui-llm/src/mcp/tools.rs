@@ -181,6 +181,8 @@ pub struct Listed {
     pub classification: Classification,
     pub runs: Runs,
     pub lock_version: Option<i64>,
+    /// The MCP Apps panel of its results (`AgentToolExposure.uiResourceUri`), for a client that renders apps.
+    pub ui_resource: Option<String>,
 }
 
 impl Listed {
@@ -226,7 +228,8 @@ impl Listed {
         }
     }
 
-    pub fn to_json(&self) -> Json {
+    /// The tool as `tools/list` names it; with `apps` (a client that renders MCP Apps), its panel in `_meta.ui`.
+    pub fn to_json(&self, apps: bool) -> Json {
         let read = self.classification.is_read() && !self.may_write();
         let mut annotations =
             json!({"readOnlyHint": read, "openWorldHint": self.classification == Classification::External});
@@ -237,6 +240,9 @@ impl Listed {
         let mut meta = json!({"org.moqui/classification": self.classification.as_str()});
         if let Some(version) = self.lock_version {
             meta["org.moqui/lockVersion"] = json!(version);
+        }
+        if let Some(uri) = self.ui_resource.as_ref().filter(|_| apps) {
+            meta["ui"] = json!({"resourceUri": uri, "visibility": ["model", "app"]});
         }
         let mut tool = Map::new();
         tool.insert("name".to_string(), json!(self.name));
@@ -319,6 +325,7 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             classification: spec.classification,
             runs: Runs::Tool(tool),
             lock_version: None,
+            ui_resource: None,
         }
     };
     let mut out: Vec<Listed> = READ_TOOLS
@@ -394,6 +401,7 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
                 schema: input_schema(&schema),
                 classification: entry.classification,
                 lock_version: entry.exposure().map(|exposure| exposure.lock_version),
+                ui_resource: entry.exposure().and_then(|exposure| exposure.ui_resource_uri.clone()),
                 runs: Runs::Service(Box::new(entry.clone())),
             });
         }
@@ -419,6 +427,7 @@ fn reply_listed() -> Listed {
         classification: Classification::Write,
         runs: Runs::Reply,
         lock_version: None,
+        ui_resource: None,
     }
 }
 
@@ -427,7 +436,12 @@ fn reply_listed() -> Listed {
 /// # Errors
 ///
 /// A cursor this server did not make, or no MCP agent.
-pub fn list(factory: &Arc<ExecutionContextFactory>, caller: &Caller, params: &Json) -> Result<Json, McpError> {
+pub fn list(
+    factory: &Arc<ExecutionContextFactory>,
+    caller: &Caller,
+    params: &Json,
+    meta: &Meta,
+) -> Result<Json, McpError> {
     if params
         .get("cursor")
         .is_some_and(|cursor| !cursor.is_null() && cursor.as_str() != Some(""))
@@ -442,7 +456,7 @@ pub fn list(factory: &Arc<ExecutionContextFactory>, caller: &Caller, params: &Js
     let tools: Vec<Json> = cached(&ctx)
         .iter()
         .filter(|listed| !caller.read_only || read_only_may_list(listed))
-        .map(Listed::to_json)
+        .map(|listed| listed.to_json(meta.mcp_apps()))
         .collect();
     Ok(json!({"resultType": "complete", "tools": tools,
         "ttlMs": crate::facade(factory).conf().mcp.tools_ttl_ms, "cacheScope": "private"}))
@@ -460,6 +474,15 @@ pub enum Called {
     Now(Json),
     /// The answer comes after a wait, on a thread of the host's own.
     Wait(Box<dyn FnOnce() -> Json + Send>),
+}
+
+/// What a panel's tool answered, as JSON for its panel (`structuredContent`): the text when it is a JSON object within
+/// the result cap (a service tool's `{ok, tool, result}`), else none and the panel reads the text.
+fn structured(text: &str, cap: usize) -> Option<Json> {
+    if text.len() > cap {
+        return None;
+    }
+    serde_json::from_str::<Json>(text).ok().filter(Json::is_object)
 }
 
 /// A `CallToolResult` of text.
@@ -626,7 +649,13 @@ fn fresh(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json, digest: &str, meta: &
         .tool()
         .ok_or_else(|| McpError::internal("the tool is not registered on this server"))?;
     if !listed.may_write_with(arguments) {
-        return Ok(Called::Now(direct(ctx, tool.as_ref(), &listed.tool_args(arguments))));
+        let structure = meta.mcp_apps() && listed.ui_resource.is_some();
+        return Ok(Called::Now(direct(
+            ctx,
+            tool.as_ref(),
+            &listed.tool_args(arguments),
+            structure,
+        )));
     }
     // a write is approved by its owner through a link: a client that cannot show one cannot make it (one in a remote
     // member's turn is approved by a card in the room instead)
@@ -720,7 +749,7 @@ fn missing_url_elicitation() -> McpError {
 }
 
 /// A read with no run: fenced as a READ, as the caller.
-fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json) -> Json {
+fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, structure: bool) -> Json {
     let tool_call_id = format!("mcp-{}", state::nonce().unwrap_or_default());
     let mut sink = EventSink::new(ctx.factory, &ctx.facade, "", &ctx.user.user_id).detached();
     let mut budget = Budget::default();
@@ -762,7 +791,13 @@ fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json) -> Json {
         .fit(text)
     };
     match outcome {
-        ToolOutcome::Done(result) => tool_result(&fit(&result.text), false),
+        ToolOutcome::Done(result) => {
+            let mut answer = tool_result(&fit(&result.text), false);
+            if let Some(structured) = structure.then(|| structured(&result.text, ctx.result_cap())).flatten() {
+                answer["structuredContent"] = structured;
+            }
+            answer
+        }
         ToolOutcome::Failed(text) => tool_result(&fit(&text), true),
         ToolOutcome::Pause(_) => tool_result(
             "This call needs an answer the MCP server cannot ask for, so it did not run.",
@@ -1082,6 +1117,11 @@ impl CallRun {
             ToolOutcome::Done(result) => {
                 let text = session_note(fit(&result.text));
                 let mut answer = tool_result(&text, false);
+                if meta.mcp_apps() && listed.ui_resource.is_some() {
+                    if let Some(structured) = structured(&result.text, ctx.result_cap()) {
+                        answer["structuredContent"] = structured;
+                    }
+                }
                 if listed.name == SCREEN {
                     answer["_meta"] = json!({"org.moqui/session": self.run.conversation_id});
                 }

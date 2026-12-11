@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- ui://moqui/report-chart: the frames of report_run_query (ReportServices.run#Query) as a line, bar or table, in an MCP
+     Apps host. The server puts the scripts in at the marker (mcp/apps.rs): Chart.js, bridge.js and report-chart.js. -->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moqui report</title>
+<style>
+    :root { --fg: #1f2328; --muted: #656d76; --bg: #ffffff; --line: #d0d7de; --accent: #0969da; }
+    [data-theme="dark"] { --fg: #e6edf3; --muted: #8d96a0; --bg: #0d1117; --line: #30363d; --accent: #4493f8; }
+    html, body { margin: 0; background: var(--bg); color: var(--fg);
+        font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { padding: 12px 14px; }
+    header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    header h1 { font-size: 15px; font-weight: 600; margin: 0; flex: 1; overflow: hidden; text-overflow: ellipsis;
+        white-space: nowrap; }
+    header .range { color: var(--muted); font-size: 12px; }
+    nav { display: flex; gap: 4px; }
+    button { font: inherit; font-size: 12px; color: var(--fg); background: transparent; border: 1px solid var(--line);
+        border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+    button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    button:disabled { opacity: .5; cursor: default; }
+    .chart { position: relative; height: 280px; }
+    .table { max-height: 320px; overflow: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: 12px; }
+    th, td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--bg); }
+    td.number { text-align: right; font-variant-numeric: tabular-nums; }
+    .notice { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+    .empty { color: var(--muted); padding: 24px 0; text-align: center; }
+    [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+    <header>
+        <h1 id="title">Report</h1>
+        <span class="range" id="range"></span>
+        <nav aria-label="View">
+            <button type="button" data-view="line" aria-pressed="false">Line</button>
+            <button type="button" data-view="bar" aria-pressed="false">Bar</button>
+            <button type="button" data-view="table" aria-pressed="false">Table</button>
+            <button type="button" id="refresh" title="Run the query again" disabled>Refresh</button>
+        </nav>
+    </header>
+    <div class="chart" id="chart-box"><canvas id="chart" role="img" aria-label="Chart of the report"></canvas></div>
+    <div class="table" id="table-box" hidden></div>
+    <p class="empty" id="empty" hidden>Nothing to show yet.</p>
+    <div id="notices"></div>
+</main>
+<!--moqui:scripts-->
+</body>
+</html>

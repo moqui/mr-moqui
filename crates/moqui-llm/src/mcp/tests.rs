@@ -1897,3 +1897,97 @@ fn a_rooms_wiki_space_follows_the_agent_chat_rule_and_a_remote_member_reads_no_o
     );
     assert!(!readable(OTHER, "SP_OK"), "nor a room outside its open turns");
 }
+
+/// The capabilities of a client that renders MCP Apps.
+fn apps_caps() -> Json {
+    json!({"elicitation": {"url": {}},
+        "extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}})
+}
+
+#[test]
+fn a_tools_panel_is_named_and_its_result_structured_only_for_a_client_that_renders_apps() {
+    let bed = bed(r#"public-url="https://moqui.example.com/""#);
+    let _entered = bed.ctx.enter();
+    let (key, _) = ready(&bed);
+    let mut exposure = bed
+        .facade
+        .find(crate::tools::catalog::EXPOSURE)
+        .unwrap()
+        .eq("toolName", Value::string("enum_find"))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    exposure.set("uiResourceUri", Value::string("ui://moqui/report-chart"));
+    exposure.update(&bed.facade).unwrap();
+    // a panel this server does not serve is left out
+    let mut other = bed
+        .facade
+        .find(crate::tools::catalog::EXPOSURE)
+        .unwrap()
+        .eq("toolName", Value::string("enum_update"))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    other.set("uiResourceUri", Value::string("ui://moqui/nope"));
+    other.update(&bed.facade).unwrap();
+    let tools = |caps: Json| {
+        let (status, listed) = rpc(&bed, &key, "tools/list", json!({"_meta": meta(caps)}));
+        assert_eq!(status, 200, "{listed}");
+        listed["result"]["tools"].as_array().unwrap().clone()
+    };
+    let ui_of =
+        |tools: &[Json], name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap()["_meta"]["ui"].clone();
+    let plain = tools(url_caps());
+    assert!(
+        ui_of(&plain, "enum_find").is_null(),
+        "no panel for a client without apps"
+    );
+    let apps = tools(apps_caps());
+    assert_eq!(ui_of(&apps, "enum_find")["resourceUri"], "ui://moqui/report-chart");
+    assert!(ui_of(&apps, "enum_update").is_null(), "an unknown panel is left out");
+
+    // a call: structuredContent for a client that renders apps, the text for every client
+    let structured = |caps: Json| {
+        let (status, called) = rpc(
+            &bed,
+            &key,
+            "tools/call",
+            json!({"name": "enum_find", "arguments": {"enumTypeId": "McpType"}, "_meta": meta(caps)}),
+        );
+        assert_eq!(status, 200, "{called}");
+        assert!(text_of(&called["result"]).contains("MCP_E1"), "{called}");
+        called["result"]["structuredContent"].clone()
+    };
+    assert!(structured(url_caps()).is_null());
+    let content = structured(apps_caps());
+    assert_eq!(
+        (content["ok"].as_bool(), content["tool"].as_str()),
+        (Some(true), Some("enum_find")),
+        "{content}"
+    );
+
+    // the panel: its page, of the apps MIME type, a CSP with no domain, Claude's domain of the public URL
+    let (status, read) = rpc(&bed, &key, "resources/read", json!({"uri": "ui://moqui/report-chart", "_meta": meta(apps_caps())}));
+    assert_eq!(status, 200, "{read}");
+    let page = &read["result"]["contents"][0];
+    assert_eq!(page["mimeType"], "text/html;profile=mcp-app", "{read}");
+    let csp = &page["_meta"]["ui"]["csp"];
+    for list in ["connectDomains", "resourceDomains", "frameDomains"] {
+        assert_eq!(csp[list], json!([]), "{csp}");
+    }
+    assert_eq!(
+        page["_meta"]["ui"]["domain"].as_str(),
+        super::apps::claude_domain("https://moqui.example.com").as_deref()
+    );
+    let html = page["text"].as_str().unwrap();
+    assert!(html.contains("window.moquiApp = {"), "the server's base URL is told");
+    assert!(html.contains("window.mcpApp"), "the bridge is in");
+    assert!(
+        !html.contains("<!--moqui:scripts-->") && !html.contains("<script src"),
+        "it loads nothing"
+    );
+    let (_, missing) = rpc(&bed, &key, "resources/read", json!({"uri": "ui://moqui/nope", "_meta": meta(apps_caps())}));
+    assert_eq!(missing["error"]["code"], -32602, "{missing}");
+}

@@ -58,6 +58,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="schemaOverrideJson"><default-field title="Schema Override" tooltip="A JSON schema object for the parameters, in place of the one made from the service's">
                         <text-area rows="6" cols="70"/></default-field></field>
                     <field name="disabled"><default-field><drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>
+                    <field name="uiResourceUri"><default-field title="MCP App Panel" tooltip="What a client that renders MCP Apps (claude.ai, Claude Desktop) shows beside the answer; empty for none">
+                        <drop-down allow-empty="true"><option key="ui://moqui/report-chart" text="Report chart"/></drop-down></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                 </form-single>
             </fail-widgets></section>

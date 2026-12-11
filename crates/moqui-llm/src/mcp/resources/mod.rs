@@ -412,6 +412,15 @@ pub fn read(factory: &Arc<ExecutionContextFactory>, caller: &Caller, params: &Js
         .and_then(Json::as_str)
         .filter(|uri| !uri.is_empty())
         .ok_or_else(|| McpError::invalid_params("resources/read needs the uri of a resource"))?;
+    // a panel (MCP Apps): the same page for every caller, read by a signed-in one
+    if let Some(made) = crate::mcp::apps::read(factory, uri, &caller.base_url) {
+        let content = made.map_err(|why| {
+            tracing::error!("the MCP App panel {uri} could not be made: {why}");
+            McpError::internal("the panel could not be made")
+        })?;
+        return Ok(json!({"resultType": "complete", "contents": [content],
+            "ttlMs": crate::facade(factory).conf().mcp.tools_ttl_ms, "cacheScope": "public"}));
+    }
     let parsed = MoquiUri::parse(uri).ok_or_else(|| not_found(uri))?;
     let kind = Kind::of(&parsed.kind).ok_or_else(|| not_found(uri))?;
     let ctx = Ctx::new(factory, caller)?;

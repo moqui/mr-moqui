@@ -826,6 +826,19 @@ fn the_admin_service_refuses_a_stale_exposure_edit() {
     ]);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(out.get("everyAgentUser"), Some(&Value::Bool(true)));
+    // an MCP App panel: one this server serves, and no other
+    let (out, errors) = store(&[
+        ("toolName", Value::string("enum_find_all")),
+        ("uiResourceUri", Value::string("ui://moqui/report-chart")),
+        ("lockVersion", Value::I64(1)),
+    ]);
+    assert!(errors.is_empty() && out.get("lockVersion") == Some(&Value::I64(2)), "{errors:?}");
+    let (_, errors) = store(&[
+        ("toolName", Value::string("enum_find_all")),
+        ("uiResourceUri", Value::string("ui://elsewhere/x")),
+        ("lockVersion", Value::I64(2)),
+    ]);
+    assert!(errors.iter().any(|error| error.contains("is not a panel of this server")), "{errors:?}");
     let (_, errors) = store(&[
         ("toolName", Value::string("a2a__other")),
         ("serviceName", Value::string("x")),
@@ -1225,6 +1238,7 @@ fn find_ranks_only_what_the_user_may_run() {
                 preview: approval::PreviewMode::OnDemand,
                 lock_version: 1,
                 disabled: false,
+                ui_resource_uri: None,
             }),
             allowed: true,
             refusal: None,

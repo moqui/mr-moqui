@@ -343,6 +343,43 @@ the desktop and mobile apps take for deep links, and read as the caller:
 - Built in `crates/moqui-llm/src/mcp/resources/` (a module per kind); tested in `mcp/resources/tests.rs`,
   `mcp/tests.rs` and over HTTP in `crates/moqui-host/tests/it/mcp.rs`.
 
+## Apps
+
+A client that renders MCP Apps (the `io.modelcontextprotocol/ui` extension: claude.ai and Claude Desktop) shows a
+panel beside a tool's answer: an HTML page it frames in a sandbox and talks to over `postMessage`.
+
+- A client says it renders them in its capabilities, in each request's `_meta`:
+  `extensions["io.modelcontextprotocol/ui"].mimeTypes` naming `text/html;profile=mcp-app`. Only then does a tool with
+  a panel carry `_meta.ui {resourceUri}` in `tools/list`, and its results `structuredContent` (the service's
+  `{ok, tool, result}`, when it is within `max-result-bytes`). Every result keeps its text, for the model and for
+  every other client.
+- Which tool has a panel is its exposure's `uiResourceUri` (System › LLM › Tools, **MCP App Panel**). The seed gives
+  `report_run_query` the report chart. A URI this server does not serve is refused when saved, and a row that names
+  one anyway is logged and listed without it.
+- A panel is a `ui://moqui/<name>` resource of `text/html;profile=mcp-app`, read by `resources/read` (`ttlMs` of
+  `tools-ttl-ms`, `cacheScope: "public"`: the same page for everyone). It is made from
+  `framework/template/mcp-app/<name>.html` with its scripts put in (the library from webroot's `libs`, then
+  `bridge.js` and the panel's own script), so it loads nothing. Its `_meta.ui` has a CSP that names no domain
+  (`connectDomains`, `resourceDomains` and `frameDomains` empty), `prefersBorder`, and with `public-url` set Claude's
+  `domain` (the first 32 hex digits of the SHA-256 of `<public-url>/mcp`, under `claudemcpcontent.com`). A library
+  that is missing is logged and left out, and the panel draws without it; a page over `max-result-bytes` is refused
+  rather than cut.
+- The panel reads only what the host sends it (`ui/notifications/tool-input`, `tool-result`,
+  `host-context-changed`). It asks the host for two things only: `tools/call` of its own read tool again (its Refresh
+  button), which goes through `tools/call` with the person's grant and approvals like any call, and `ui/open-link` to
+  a page of this server. It never reaches the server itself, holds no button that writes, and puts the server's
+  values into its script as escaped JSON.
+
+| Panel | URI | Tool | Shows |
+|---|---|---|---|
+| Report chart | `ui://moqui/report-chart` | `report_run_query` | the query's frames: a line over time, bars by a text field, or a table (its buttons switch), the range and the notices; Refresh runs the query again; it follows the host's light or dark theme |
+
+- Built in `crates/moqui-llm/src/mcp/apps.rs` with the templates in `runtime/components/base/framework/template/mcp-app/`;
+  tested in `mcp/apps.rs`, `mcp/tests.rs`, over HTTP in `crates/moqui-host/tests/it/mcp.rs`, and in a browser by
+  `framework/test/client/McpAppPanel.spec.js`, whose harness page frames the panel and plays the host. claude.ai and
+  Claude Desktop themselves wait for a public server ([Testing-Needed, A public
+  server](../../plans/Testing-Needed.md#a-public-server-claudeai-and-claude-code-routines)).
+
 ## Remote chat members
 
 A caller that is the chat user of an agent with a remote endpoint is a remote chat member ([Assist, Remote
@@ -472,8 +509,8 @@ legacy one with sessions and event streams, the fence and sim refusals, the SSRF
 - JWT access tokens and tokens of another authorization server (an access token is a Moqui login key of the `mcp`
   scope), more access levels than read only and ask before changes, and a `public-url` with a path for OAuth.
 - `subscriptions/listen`, `listChanged` and resource updates (the TTL is the freshness hint), `completion/complete`
-  for a prompt's arguments, progress notifications and SSE answers. MCP Apps are planned in
-  [MCP-Resources-Prompts-Apps](../../plans/MCP-Resources-Prompts-Apps.md).
+  for a prompt's arguments, progress notifications and SSE answers. The record card panel is planned in
+  [MCP-Resources-Prompts-Apps](../../plans/MCP-Resources-Prompts-Apps.md) (MA2).
 - The legacy `initialize` protocol (2025-11-25 and earlier) for older clients; such a client gets 400 HeaderMismatch or
   UnsupportedProtocolVersion and does not connect.
 - A client that cannot show a URL elicitation has no other way to have a write approved, unless it is a remote chat

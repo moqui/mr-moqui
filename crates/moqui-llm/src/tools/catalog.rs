@@ -75,6 +75,8 @@ pub struct Exposure {
     pub preview: PreviewMode,
     pub lock_version: i64,
     pub disabled: bool,
+    /// The MCP Apps panel of its results (`ui://moqui/...`); one this server does not serve is logged and left out.
+    pub ui_resource_uri: Option<String>,
 }
 
 impl Exposure {
@@ -110,6 +112,13 @@ impl Exposure {
                 Err(error) => return Err(format!("its schemaOverrideJson does not read: {error}")),
             },
         };
+        let ui_resource_uri = text_of(row, "uiResourceUri").filter(|uri| {
+            let known = crate::mcp::apps::known(uri);
+            if !known {
+                tracing::error!("the tool {tool_name} names {uri}, a panel this server does not serve; left out");
+            }
+            known
+        });
         Ok(Self {
             tool_name,
             service_name,
@@ -124,6 +133,7 @@ impl Exposure {
             preview,
             lock_version: int_of(row, "lockVersion").unwrap_or(0),
             disabled: flag_of(row, "disabled") == Some(true),
+            ui_resource_uri,
         })
     }
 }

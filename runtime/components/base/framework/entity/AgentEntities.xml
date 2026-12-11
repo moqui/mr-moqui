@@ -132,6 +132,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="previewMode" type="text-short"/>
         <field name="lockVersion" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+        <field name="uiResourceUri" type="text-medium"><description>The MCP Apps panel a client that renders apps shows
+            beside the tool's answer: ui://moqui/report-chart (docs/ai/MCP.md, Apps); empty for none</description></field>
         <relationship type="one" title="AgentClassification" related="moqui.basic.Enumeration" short-alias="classification">
             <key-map field-name="classificationEnumId"/></relationship>
     </entity>

@@ -278,6 +278,31 @@ fn the_mcp_resources_over_http() {
         .as_str()
         .unwrap_or_default()
         .contains("C01"));
+    // MCP Apps: the report chart's page with Chart.js in it, and report_run_query naming it for a client of apps
+    let apps = json!({"extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}});
+    let (status, panel) = bob.rpc(
+        "resources/read",
+        json!({"uri": "ui://moqui/report-chart", "_meta": meta(apps.clone())}),
+    );
+    assert_eq!(status, 200, "{panel}");
+    let page = &panel["result"]["contents"][0];
+    assert_eq!(page["mimeType"], "text/html;profile=mcp-app");
+    assert!(
+        page["text"].as_str().unwrap_or_default().contains("Chart.js"),
+        "Chart.js is inlined"
+    );
+    let (_, tools) = bob.rpc("tools/list", json!({"_meta": meta(apps)}));
+    let query = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "report_run_query")
+        .cloned()
+        .unwrap_or_else(|| panic!("report_run_query is listed for bob: {tools}"));
+    assert_eq!(
+        query["_meta"]["ui"]["resourceUri"], "ui://moqui/report-chart",
+        "{query}"
+    );
 }
 
 /// An open wiki space with a page, and a space whose view is restricted (ann has no WikiSpaceUser row), by bob.

@@ -1796,6 +1796,15 @@ fn store_tool_exposure(parameters: &Parameters, facade: &EntityFacade) -> Out {
             }
         }
     }
+    if let Some(uri) = text(parameters, "uiResourceUri") {
+        if !crate::mcp::apps::known(&uri) {
+            add_error(format!(
+                "{uri} is not a panel of this server ({})",
+                crate::mcp::apps::uris().join(", ")
+            ));
+            return Ok(BTreeMap::new());
+        }
+    }
     let version = stored_version.map_or(1, |stored| stored + 1);
     let mut row = match existing {
         Some(row) => row,
@@ -1815,6 +1824,7 @@ fn store_tool_exposure(parameters: &Parameters, facade: &EntityFacade) -> Out {
         "exposeMcp",
         "previewMode",
         "disabled",
+        "uiResourceUri",
     ] {
         if given(field) {
             row.set(field, text(parameters, field).map_or(Value::Null, Value::string));

@@ -125,6 +125,17 @@ impl Meta {
             .is_some_and(|url| !url.is_null())
     }
 
+    /// Whether the client renders MCP Apps: `extensions["io.modelcontextprotocol/ui"].mimeTypes` names
+    /// `text/html;profile=mcp-app` in its capabilities.
+    pub fn mcp_apps(&self) -> bool {
+        self.client_caps
+            .get("extensions")
+            .and_then(|extensions| extensions.get(super::apps::EXTENSION))
+            .and_then(|ui| ui.get("mimeTypes"))
+            .and_then(Json::as_array)
+            .is_some_and(|types| types.iter().any(|mime| mime.as_str() == Some(super::apps::MIME)))
+    }
+
     /// The client's name, for the conversation a write is shown in.
     pub fn client_name(&self) -> String {
         self.client_info
@@ -559,7 +570,7 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
         })
     };
     match rpc.method.as_str() {
-        "tools/list" => now(super::tools::list(factory, &caller, &rpc.params)),
+        "tools/list" => now(super::tools::list(factory, &caller, &rpc.params, &rpc.meta)),
         "prompts/list" => now(super::prompts::list(factory, &caller, &rpc.params)),
         "prompts/get" => now(super::prompts::get(factory, &caller, &rpc.params)),
         "resources/list" => now(super::resources::list(factory, &caller, &rpc.params)),
