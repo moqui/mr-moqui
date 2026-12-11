@@ -186,6 +186,26 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        by default a quarter of the logical CPUs. Prompts use the global pool. Decode is 65-69 tok/s.
      - Left: the plan still reserves room to copy a CPU layer up for a prompt (0.5 GB), which the CPU kernel makes
        unneeded where it applies. That room would hold one more layer's experts on the GPU.
+   - *CPU, second round, measured 2026-12-11.* At the engine's thread count (the physical cores, 12 here; tests
+     without `RAYON_NUM_THREADS` run rayon on all 24 but candle's barrier pool on 12), a 512-token prompt on the CPU
+     alone runs at 235-251 tok/s and decode at 13.8-15.4 tok/s, against llama.cpp's 166 and 16.7 here. Beside the
+     GPU, with 20 layers' experts on the CPU, a prompt runs at 750 tok/s at 12 threads (486 copying them up), and
+     decode at 71-73.
+     - Activations were quantized value by value through `roundf`, a library call in the generic x86-64 build. The
+       fork's AVX2 quantizers give the same bytes. The 8192-wide hyper-connection projection went from 2.3 ms to 1.4,
+       and every CPU model's prompt and decode gained: Qwen3-4B-Q4_K_M went from 204 to 229 tok/s for a prompt and
+       15.7 to 17.2 decoding.
+     - The experts: rows unpack straight to the lane layout, and the down projection no longer divides by `topk` for
+       every product. 16.6 ms a layer to 14.1, near the memory's bound (the weights at about 40 GB/s).
+     - Attention takes a key-value head's group of query heads as a task. The convolution runs tap by tap. The delta
+       rule runs one token on the calling thread, each head in place.
+     - Decode needs few threads. A pool of 24 threads across SMT siblings, in rayon's pool or candle's barrier pool,
+       made a CPU decode step take 96-265 ms. Decode on the CPU alone now uses the decode pool as well (6 threads):
+       64-65 ms a token against 68 on the 12 cores.
+     - Tried and dropped: 8 rows a tile pass in the 512-bit repack kernels (no change on one thread), larger decode
+       tasks, and glibc's trim thresholds.
+     - Left for decode: about 2.8 GB of weights a token, read at about 42 GB/s. llama.cpp manages about 47; the gap is
+       the serial stretches between parallel ops.
 5. **Then the engine (§5).**
 
 ## 5. Decisions for the engine (the user, 2026-12-11)

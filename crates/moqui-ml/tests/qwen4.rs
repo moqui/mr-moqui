@@ -599,7 +599,7 @@ fn placement_plans() {
 }
 
 /// A prompt on the CPU alone, as on a machine without a GPU: `MOQUI_QWEN4_PREFILL` (512) tokens, timed once whole and
-/// once with the time between traced points summed by their kind.
+/// once with the time between traced points summed by their kind; then `MOQUI_QWEN4_TOKENS` (32) greedy tokens.
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and about 24 GB of memory"]
 fn prefill_on_cpu() {
@@ -622,6 +622,25 @@ fn prefill_on_cpu() {
         "prefill {prefill} tokens on the CPU {took:.2}s ({:.0} tok/s)",
         prefill as f32 / took
     );
+    // Then greedy decoding, after a warm-up.
+    let argmax = |l: &[f32]| {
+        l.iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| i as u32)
+            .unwrap()
+    };
+    let mut logits = model.forward(&prompt[..1], &mut state).unwrap();
+    for _ in 0..8 {
+        logits = model.forward(&[argmax(&logits)], &mut state).unwrap();
+    }
+    let n = env("MOQUI_QWEN4_TOKENS", 32);
+    let started = std::time::Instant::now();
+    for _ in 0..n {
+        logits = model.forward(&[argmax(&logits)], &mut state).unwrap();
+    }
+    let took = started.elapsed().as_secs_f32();
+    println!("decode {n} tokens on the CPU {took:.2}s ({:.1} tok/s)", n as f32 / took);
 
     let mut spans: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
     let mut last = std::time::Instant::now();

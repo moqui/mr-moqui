@@ -217,8 +217,8 @@ pub struct Qwen4 {
     pub device: Device,
     /// The longest piece a prompt is run in (0 for no limit).
     pub prefill_chunk: usize,
-    /// Beside a GPU, the CPU's share of a decode step runs on this pool's few threads (see
-    /// [`Placement::decode_threads`]); prompts on the global pool.
+    /// A decode step's CPU work (the experts held there beside a GPU, or the whole step on a CPU alone) runs on this
+    /// pool's few threads (see [`Placement::decode_threads`]); prompts on the global pool.
     pub decode_pool: Option<std::sync::Arc<rayon::ThreadPool>>,
 }
 
@@ -231,9 +231,10 @@ pub struct Placement {
     pub cpu_expert_layers: usize,
     /// Bytes of RAM for the engram's row cache; 0 for none (the rows then come from the file, through the page cache).
     pub engram_cache: usize,
-    /// Beside a GPU with experts on the CPU, the threads a decode step's CPU work runs on; 0 for the global pool. A
-    /// decode step's experts are a memory-bound product of a few rows, whose bandwidth a few threads use up, and
-    /// waking more costs more than they add (here 67 tok/s on 6 threads, 43 on all 24); a prompt's products use all.
+    /// The threads a decode step's CPU work runs on (the experts held there beside a GPU, or the whole step on a CPU
+    /// alone); 0 for the global pool. A decode step's products are memory-bound products of a few rows, whose
+    /// bandwidth a few threads use up, and waking more costs more than they add: here, beside a GPU, 67 tok/s on 6
+    /// threads and 43 on all 24; on the CPU alone 64-65 ms a token on 6 and 68 on the 12 cores. A prompt uses all.
     pub decode_threads: usize,
 }
 
@@ -250,7 +251,7 @@ impl Placement {
             device: Device::Cpu,
             cpu_expert_layers: usize::MAX,
             engram_cache: 0,
-            decode_threads: 0,
+            decode_threads: default_decode_threads(),
         }
     }
 }
@@ -402,12 +403,8 @@ impl Qwen4 {
             d,
             device: placement.device.clone(),
             prefill_chunk: 0,
-            decode_pool: match (
-                placement.device.is_cpu(),
-                placement.cpu_expert_layers,
-                placement.decode_threads,
-            ) {
-                (false, 1.., threads @ 1..) => Some(std::sync::Arc::new(
+            decode_pool: match (placement.cpu_expert_layers, placement.decode_threads) {
+                (1.., threads @ 1..) => Some(std::sync::Arc::new(
                     rayon::ThreadPoolBuilder::new()
                         .num_threads(threads)
                         .thread_name(|i| format!("qwen4-decode-{i}"))

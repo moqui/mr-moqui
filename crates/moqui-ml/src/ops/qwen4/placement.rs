@@ -51,8 +51,8 @@ pub struct PlacementConfig {
     pub cpu_expert_layers: Option<usize>,
     /// Bytes of RAM for the engram's row cache; 0 for none.
     pub engram_cache: u64,
-    /// Beside a GPU, the threads a decode step's CPU work (the experts held there) runs on; `None` for a quarter of
-    /// the logical CPUs ([`super::model::default_decode_threads`]), 0 for all.
+    /// The threads a decode step's CPU work (the experts held there beside a GPU, or the whole step on a CPU alone)
+    /// runs on; `None` for a quarter of the logical CPUs ([`super::model::default_decode_threads`]), 0 for all.
     pub cpu_decode_threads: Option<usize>,
 }
 
