@@ -10,7 +10,8 @@ Connect an agent as its own user, not as a person's login:
 
 - Make a user for the agent and the job (`claude-ops`, `claude-dev`), and give it only the groups that job needs: a login
   key carries all of its user's authority.
-- Add the user to `AGENT_MCP_USERS`, which grants `McpServerUse` and `AgentUse`. A person who connects their own Claude
+- Add the user to `AGENT_MCP_USERS`, which grants `McpServerUse` and `AgentUse`, and the chat services the chat tools
+  call (each still checks the room). A person who connects their own Claude
   Code needs the same group.
 - Make a login key for it: `POST /rest/login` as that user with `createLoginKey=true` and a `deviceName` (`Claude
   Code`) answers a `loginKey`, which then shows in the user's device list, where signing it out ends it. An
@@ -51,7 +52,10 @@ export MOQUI_KEY=...   # the agent user's login key
 claude mcp add --transport http moqui https://moqui.example.com/mcp --header "Authorization: Bearer ${MOQUI_KEY}"
 ```
 
-Claude Code shows a write's approval link as a dialog; open it, approve in Moqui, and Claude Code's retry runs the write
+Claude Code's MCP client speaks this server's protocol version (2026-07-28, `server/discover` with no `initialize`):
+it connects with the header above and calls the tools. Against a development server on `https://localhost:8443`, give
+Node the development CA: `NODE_EXTRA_CA_CERTS=~/.mr-moqui/cert/dev-ca/ca.crt` (`./moq trust-dev-cert` trusts it for
+browsers and the system, not for Node). Claude Code shows a write's approval link as a dialog; open it, approve in Moqui, and Claude Code's retry runs the write
 once. For a shared project, put the server in `.mcp.json` with `"headers": {"Authorization": "Bearer ${MOQUI_KEY}"}`
 so the key stays in each developer's environment.
 
