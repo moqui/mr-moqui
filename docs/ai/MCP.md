@@ -127,8 +127,10 @@ behind it), the host the browser goes back to and the user, and offers the acces
   is refused; past `max-direct-tools`, `run_tool` is listed and runs the read services, refusing a write by name.
 
 Allow (a POST with the session's token) needs a sign-in in the last five minutes, as every lasting credential does
-(`require#RecentAuth`'s rule): otherwise the page asks for the password (and the second factor's code), or, for an
-account with no password here, signs out and back in through `/Login` with the request kept. Then it stores an
+(`require#RecentAuth`'s rule): otherwise the page asks for the password, then, when the account has a second factor,
+its code (an authenticator app's, or one the page's Send button sends to an email or SMS factor), as `/ReAuth` does;
+an account with no password here gets a code mailed to its verified address, or signs out and back in through
+`/Login` with the request kept. Then it stores an
 `AgentMcpOAuthGrant` (its id random) with a single-use code, stored hashed, bound to the client, the challenge, the
 redirect URI and the resource, and redirects with `code`, `state` and `iss`; Deny redirects with `error=access_denied`
 (the person's own answer, on a page that named where it goes). A user without `McpServerUse` and `AgentUse` is told so
@@ -138,7 +140,9 @@ and cannot allow.
 (`user::make_mcp_key`), named `<client> (MCP)` in the user's devices, whose description names its grant
 (`mcp-grant:<grantId>`), and a refresh token, `<grantId>.<random>`, stored hashed. A code used twice revokes its grant
 and ends its access token. A refresh rotates the refresh token and ends the access token it replaces; any token of the
-grant but its current one presented, or the current one used twice at once, revokes the grant. A refresh for an
+grant but its current one presented, or the current one used twice at once, revokes the grant. That is OAuth 2.1's
+reuse rule, and it also ends the grant of a client that sends two refreshes at once or retries a refresh whose answer it
+lost: the person then connects again. A refresh for an
 account disabled for good or past its end revokes the grant too. Only the MCP server's login takes a
 key of the `mcp` scope (A2A, the gateway, the REST API, the web and the sockets refuse it), and only while its grant is
 live and OAuth is on; then the grant's access level goes with each call.
@@ -147,8 +151,9 @@ live and OAuth is on; then the grant's access level goes with each call.
 key names (or the row's `grantId`) ends with every key of it, so the client cannot refresh, also when a refresh
 replaced the listed key in the meantime. A live grant whose access token ran out between refreshes is still listed
 there; an MCP key is not renewed as a device's (`renew#UserDeviceKey`), and no REST `key-scope` can name `mcp`. An admin lists the clients and grants in System › LLM › MCP OAuth (`AgentAdmin`), revokes a grant or deletes a
-client with its grants. The job `clean_McpOAuth_hourly` removes grants and access tokens that ended a day ago and clients
-no grant uses a day after they were made or last used.
+client with its grants. The job `clean_McpOAuth_hourly` removes grants that ended a day ago, the `mcp` access tokens that
+ended a day ago (a refresh or a revoke ends them; they are kept that long so a device list read before still names
+their grant), and clients no grant uses a day after they were made or last used.
 
 ## The transport
 
