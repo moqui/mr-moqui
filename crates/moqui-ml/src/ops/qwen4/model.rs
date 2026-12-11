@@ -1,0 +1,459 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Qwen4's whole text model from a GGUF's two shards (the body and the engram), on the CPU or placed across a GPU
+//! and the CPU ([`Placement`]): the loader and the forward pass, as llama.cpp's `llama_model_qwen4exp::graph` runs it.
+//!
+//! The residual starts as `hc` copies of the token's embedding; each of the 40 layers mixes it into the token mixer
+//! (Gated DeltaNet, or full attention every fourth layer) and writes the output back, then the same for the experts; the
+//! second layer first adds the per-layer n-gram embedding. A last mix with no injection is the output norm, and the
+//! output head gives the logits. The MTP block (the GGUF's last `blk`), the vision tower and the sparse attention's
+//! indexer are not loaded.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+use candle_core::quantized::gguf_file::{Content, Value};
+use candle_core::quantized::{QMatMul, QTensor};
+
+use super::attention::{Attention, AttentionState};
+use super::delta_net::{DeltaState, GatedDeltaNet};
+use super::engram::EngramTable;
+use super::hyper::{combine, HyperConnection};
+use super::moe::{Expert, Experts, Moe};
+use super::ngram::{NgramHash, NgramHistory};
+use super::ple::{Ple, PleState};
+use crate::error::{Error, OpContext, Result};
+use crate::ops::linear::{Linear, LinearWeight};
+use crate::tensor::{Device, Tensor};
+
+const OP: &str = "qwen4.model";
+
+/// A GGUF body being read: its header and its file.
+struct Gguf {
+    path: PathBuf,
+    file: File,
+    content: Content,
+    /// Where the dense weights go.
+    device: Device,
+}
+
+impl Gguf {
+    fn open(path: &Path, device: &Device) -> Result<Self> {
+        let mut file = File::open(path).map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
+        Ok(Gguf {
+            path: path.to_path_buf(),
+            file,
+            content,
+            device: device.clone(),
+        })
+    }
+
+    fn fail(&self, e: impl std::fmt::Display) -> Error {
+        Error::format(&self.path, e)
+    }
+
+    fn meta(&self, key: &str) -> Result<&Value> {
+        let key = format!("qwen4exp.{key}");
+        match self.content.metadata.get(&key) {
+            Some(v) => Ok(v),
+            None => Err(Error::NotFound {
+                what: "metadata",
+                name: key,
+            }),
+        }
+    }
+
+    fn usize(&self, key: &str) -> Result<usize> {
+        let v = self.meta(key)?;
+        int(v)
+            .map(|n| n as usize)
+            .ok_or_else(|| self.fail(format!("{key}: {v:?} is not a whole number")))
+    }
+
+    fn f64(&self, key: &str) -> Result<f64> {
+        Ok(self.meta(key)?.to_f32().map_err(|e| self.fail(e))? as f64)
+    }
+
+    fn u64s(&self, key: &str) -> Result<Vec<u64>> {
+        let values = self.meta(key)?.to_vec().map_err(|e| self.fail(e))?;
+        values
+            .iter()
+            .map(|v| int(v).ok_or_else(|| self.fail(format!("{key}: {v:?} is not a whole number"))))
+            .collect()
+    }
+
+    fn bools(&self, key: &str) -> Result<Vec<bool>> {
+        let values = self.meta(key)?.to_vec().map_err(|e| self.fail(e))?;
+        values.iter().map(|v| v.to_bool().map_err(|e| self.fail(e))).collect()
+    }
+
+    /// A tensor as stored, on `device`.
+    fn qtensor_on(&mut self, name: &str, device: &Device) -> Result<QTensor> {
+        let cpu = candle_core::Device::Cpu;
+        let device = device.as_candle().unwrap_or(&cpu);
+        self.content
+            .tensor(&mut self.file, name, device)
+            .map_err(|e| Error::format(&self.path, format!("{name}: {e}")))
+    }
+
+    /// A tensor dequantized to f32, reshaped to `dims` when given.
+    fn dense(&mut self, name: &str, dims: Option<&[usize]>) -> Result<Tensor> {
+        let q = self.qtensor_on(name, &Device::Cpu)?;
+        let t = q.dequantize(&candle_core::Device::Cpu).map_err(|e| self.fail(e))?;
+        let t = Tensor::from_candle(t)
+            .and_then(|t| t.to_device(&self.device))
+            .map_err(|e| self.fail(e))?;
+        match dims {
+            Some(dims) => t.reshape(dims).op(OP, &[(name, &t)]),
+            None => Ok(t),
+        }
+    }
+
+    /// A tensor dequantized to f32 on `device`.
+    fn dense_on(&mut self, name: &str, device: &Device) -> Result<Tensor> {
+        let t = self.dense(name, None)?;
+        t.to_device(device).op(OP, &[(name, &t)])
+    }
+
+    fn linear(&mut self, name: &str) -> Result<Linear> {
+        let q = self.qtensor_on(name, &self.device.clone())?;
+        let w = QMatMul::from_qtensor(q).map_err(|e| self.fail(e))?;
+        Ok(Linear::new(
+            LinearWeight::from_qmatmul(w).map_err(|e| self.fail(e))?,
+            None,
+        ))
+    }
+
+    /// A `(experts, out, in)` tensor whole on `device`, for candle's indexed matmul.
+    fn stacked(&mut self, name: &str, device: &Device) -> Result<QMatMul> {
+        let q = self.qtensor_on(name, device)?;
+        QMatMul::from_qtensor(q).map_err(|e| self.fail(e))
+    }
+
+    fn hyper(&mut self, prefix: &str, hc: usize, d: usize, low_rank: usize, eps: f64) -> Result<HyperConnection> {
+        let (norm, down, up) = if prefix == "output" {
+            (
+                "output_hc_norm.weight".to_string(),
+                "output_hc_down.weight".to_string(),
+                "output_hc_up.weight".to_string(),
+            )
+        } else {
+            (
+                format!("{prefix}_norm.weight"),
+                format!("{prefix}_down_inject.weight"),
+                format!("{prefix}_up.weight"),
+            )
+        };
+        Ok(HyperConnection {
+            norm: self.dense(&norm, Some(&[hc, d]))?,
+            down_inject: self.linear(&down)?,
+            up: self.linear(&up)?,
+            low_rank,
+            eps,
+        })
+    }
+}
+
+/// A metadata integer of any width and sign, when it is one and not negative.
+fn int(v: &Value) -> Option<u64> {
+    match *v {
+        Value::U8(n) => Some(n.into()),
+        Value::U16(n) => Some(n.into()),
+        Value::U32(n) => Some(n.into()),
+        Value::U64(n) => Some(n),
+        Value::I8(n) => u64::try_from(n).ok(),
+        Value::I16(n) => u64::try_from(n).ok(),
+        Value::I32(n) => u64::try_from(n).ok(),
+        Value::I64(n) => u64::try_from(n).ok(),
+        _ => None,
+    }
+}
+
+/// A layer's token mixer.
+#[derive(Debug, Clone)]
+pub enum Mixer {
+    Linear(GatedDeltaNet),
+    Full(Attention),
+}
+
+/// One decoder layer.
+#[derive(Debug, Clone)]
+pub struct Layer {
+    pub ple: Option<Ple>,
+    pub mixer_hc: HyperConnection,
+    pub mixer: Mixer,
+    pub ffn_hc: HyperConnection,
+    pub moe: Moe,
+}
+
+/// The model as loaded.
+pub struct Qwen4 {
+    pub embed: EngramTable,
+    pub engram: EngramTable,
+    pub hash: NgramHash,
+    pub layers: Vec<Layer>,
+    pub head_hc: HyperConnection,
+    pub output: Linear,
+    pub hc: usize,
+    pub d: usize,
+    /// Where the dense weights, the state and the residual are.
+    pub device: Device,
+}
+
+/// Where a load puts the weights.
+#[derive(Debug, Clone)]
+pub struct Placement {
+    /// The dense weights, the state and the activations; the routed experts of the layers not on the CPU.
+    pub device: Device,
+    /// The layers, from the first, whose routed experts stay on the CPU (all of them when `device` is the CPU).
+    pub cpu_expert_layers: usize,
+}
+
+impl Placement {
+    /// Everything on the CPU.
+    pub fn cpu() -> Self {
+        Placement {
+            device: Device::Cpu,
+            cpu_expert_layers: usize::MAX,
+        }
+    }
+}
+
+/// A layer's state between calls.
+#[derive(Debug, Clone)]
+pub enum MixerState {
+    Linear(DeltaState),
+    Full(AttentionState),
+}
+
+/// One sequence's state: the n-gram history, the PLE convolution's rows, each layer's recurrent state or cache.
+#[derive(Debug, Clone)]
+pub struct Qwen4State {
+    pub history: NgramHistory,
+    pub ple: Vec<Option<PleState>>,
+    pub mixers: Vec<MixerState>,
+}
+
+impl Qwen4 {
+    /// Loads the body `body` (the first shard) and the engram from `engram` (the second), on the CPU.
+    pub fn load(body: &Path, engram: &Path) -> Result<Self> {
+        Self::load_on(body, engram, &Placement::cpu())
+    }
+
+    /// [`Self::load`], with the weights where `placement` says.
+    pub fn load_on(body: &Path, engram: &Path, placement: &Placement) -> Result<Self> {
+        let mut g = Gguf::open(body, &placement.device)?;
+        let d = g.usize("embedding_length")?;
+        let hc = g.usize("hyper_connection.count")?;
+        let low_rank = g.usize("hyper_connection.low_rank")?;
+        let eps = g.f64("attention.layer_norm_rms_epsilon")?;
+        let recurrent = g.bools("attention.recurrent_layers")?;
+        let n_layers = g.usize("block_count")? - g.usize("nextn_predict_layers").unwrap_or(0);
+        let ple_layers: Vec<usize> = g.u64s("ple.layers")?.into_iter().map(|l| l as usize).collect();
+        let hash = NgramHash {
+            ngram_size: g.usize("ple.ngram_size")?,
+            heads_per_ngram: g.usize("ple.heads_per_ngram")?,
+            multipliers: g.u64s("ple.layer_multipliers")?,
+            head_offsets: g.u64s("ple.head_offsets")?,
+            head_sizes: g.u64s("ple.head_vocab_sizes")?,
+            eos: g.usize("ple.eos_token_id")? as u32,
+        };
+        hash.validate().map_err(|e| g.fail(e))?;
+        let (k_heads, v_heads, state) = (
+            g.usize("ssm.group_count")?,
+            g.usize("ssm.time_step_rank")?,
+            g.usize("ssm.state_size")?,
+        );
+        let (heads, kv_heads, head_dim) = (
+            g.usize("attention.head_count")?,
+            g.usize("attention.head_count_kv")?,
+            g.usize("attention.key_length")?,
+        );
+        let (rope_dims, rope_theta) = (g.usize("rope.dimension_count")?, g.f64("rope.freq_base")?);
+        let top_k = g.usize("expert_used_count")?;
+
+        let mut layers = Vec::with_capacity(n_layers);
+        for il in 0..n_layers {
+            let p = |name: &str| format!("blk.{il}.{name}");
+            let ple = if ple_layers.contains(&il) {
+                Some(Ple {
+                    key: g.linear(&p("ple_key.weight"))?,
+                    value: g.linear(&p("ple_value.weight"))?,
+                    norm_key: g.dense(&p("ple_norm_key.weight"), Some(&[hc, d]))?,
+                    norm_query: g.dense(&p("ple_norm_query.weight"), Some(&[hc, d]))?,
+                    norm_conv: g.dense(&p("ple_norm_conv.weight"), Some(&[hc, d]))?,
+                    conv: g.dense(&p("ple_conv1d.weight"), None)?,
+                    dilation: hash.ngram_size,
+                    eps,
+                })
+            } else {
+                None
+            };
+            let mixer = if recurrent.get(il).copied().unwrap_or(false) {
+                Mixer::Linear(GatedDeltaNet {
+                    qkvz: g.linear(&p("attn_qkv_gate.weight"))?,
+                    beta_alpha: g.linear(&p("ssm_beta_alpha.weight"))?,
+                    conv: g.dense(&p("ssm_conv1d.weight"), None)?,
+                    dt_bias: g.dense(&p("ssm_dt.bias"), None)?,
+                    a: g.dense(&p("ssm_a"), None)?,
+                    norm: g.dense(&p("ssm_norm.weight"), None)?,
+                    out: g.linear(&p("ssm_out.weight"))?,
+                    k_heads,
+                    v_heads,
+                    head_dim: state,
+                    eps,
+                })
+            } else {
+                Mixer::Full(Attention {
+                    q: g.linear(&p("attn_q.weight"))?,
+                    k: g.linear(&p("attn_k.weight"))?,
+                    v: g.linear(&p("attn_v.weight"))?,
+                    q_norm: g.dense(&p("attn_q_norm.weight"), None)?,
+                    k_norm: g.dense(&p("attn_k_norm.weight"), None)?,
+                    o: g.linear(&p("attn_output.weight"))?,
+                    heads,
+                    kv_heads,
+                    head_dim,
+                    rope_dims,
+                    rope_theta,
+                    eps,
+                })
+            };
+            let on_cpu = placement.device.is_cpu() || il < placement.cpu_expert_layers;
+            let at = if on_cpu { Device::Cpu } else { placement.device.clone() };
+            let experts = Experts::Stacked {
+                gate: g.stacked(&p("ffn_gate_exps.weight"), &at)?,
+                up: g.stacked(&p("ffn_up_exps.weight"), &at)?,
+                down: g.stacked(&p("ffn_down_exps.weight"), &at)?,
+                on_cpu,
+            };
+            let moe = Moe {
+                // On the CPU for experts there: they route on the host's copy of the input.
+                router: g.dense_on(
+                    &p("ffn_gate_inp.weight"),
+                    if on_cpu { &Device::Cpu } else { &placement.device },
+                )?,
+                experts,
+                top_k,
+                shared: Expert {
+                    gate: g.linear(&p("ffn_gate_shexp.weight"))?,
+                    up: g.linear(&p("ffn_up_shexp.weight"))?,
+                    down: g.linear(&p("ffn_down_shexp.weight"))?,
+                },
+                shared_gate: g.dense(&p("ffn_gate_inp_shexp.weight"), None)?,
+            };
+            layers.push(Layer {
+                ple,
+                mixer_hc: g.hyper(&p("hc_attn"), hc, d, low_rank, eps)?,
+                mixer,
+                ffn_hc: g.hyper(&p("hc_ffn"), hc, d, low_rank, eps)?,
+                moe,
+            });
+        }
+        Ok(Qwen4 {
+            embed: EngramTable::open_tensor(body, "token_embd.weight")?,
+            engram: EngramTable::open(engram)?,
+            hash,
+            head_hc: g.hyper("output", hc, d, low_rank, eps)?,
+            output: g.linear("output.weight")?,
+            layers,
+            hc,
+            d,
+            device: placement.device.clone(),
+        })
+    }
+
+    /// A sequence's state before any token, for at most `max_len` positions.
+    pub fn state(&self, max_len: usize) -> Result<Qwen4State> {
+        let mut ple = Vec::with_capacity(self.layers.len());
+        let mut mixers = Vec::with_capacity(self.layers.len());
+        for layer in &self.layers {
+            ple.push(match &layer.ple {
+                Some(p) => Some(p.state(&self.device)?),
+                None => None,
+            });
+            mixers.push(match &layer.mixer {
+                Mixer::Linear(net) => MixerState::Linear(net.state(&self.device)?),
+                Mixer::Full(_) => MixerState::Full(AttentionState::new(max_len)),
+            });
+        }
+        Ok(Qwen4State {
+            history: NgramHistory::new(),
+            ple,
+            mixers,
+        })
+    }
+
+    /// The logits `(vocab,)` after `tokens`, which follow the state's.
+    pub fn forward(&self, tokens: &[u32], state: &mut Qwen4State) -> Result<Vec<f32>> {
+        self.forward_traced(tokens, state, &mut |_, _| {})
+    }
+
+    /// [`Self::forward`], showing `trace` the intermediate tensors under llama.cpp's names for them (`hc_mixed-0`,
+    /// `l_last-0`, `result_norm`, ...), so a run can be compared with llama-eval-callback's dump.
+    pub fn forward_traced(
+        &self,
+        tokens: &[u32],
+        state: &mut Qwen4State,
+        trace: &mut dyn FnMut(&str, &Tensor),
+    ) -> Result<Vec<f32>> {
+        let t = tokens.len();
+        let ids: Vec<u64> = tokens.iter().map(|&t| t as u64).collect();
+        let emb = self.embed.gather(&ids, &self.device)?;
+        let mut res =
+            (|| emb.unsqueeze(1)?.broadcast_as((t, self.hc, self.d))?.contiguous())().op(OP, &[("embed", &emb)])?;
+        let rows = state.history.rows(&self.hash, tokens);
+        let ngram = self.engram.gather(&rows, &self.device)?;
+        let ngram = ngram.reshape((t, ())).op(OP, &[("engram", &ngram)])?;
+        trace("hc_init", &res);
+        trace("ple_embd", &ngram);
+        for (il, layer) in self.layers.iter().enumerate() {
+            if let (Some(ple), Some(ple_state)) = (&layer.ple, state.ple[il].as_mut()) {
+                res = ple.forward(&res, &ngram, ple_state)?;
+                trace(&format!("ple_out-{il}"), &res);
+            }
+            let mix = layer.mixer_hc.mix(&res)?;
+            trace(&format!("hc_mixed-{il}"), &mix.mixed);
+            let (out, name) = match (&layer.mixer, &mut state.mixers[il]) {
+                (Mixer::Linear(net), MixerState::Linear(s)) => (net.forward(&mix.mixed, s)?, "linear_attn_out"),
+                (Mixer::Full(attn), MixerState::Full(s)) => (attn.forward(&mix.mixed, s)?, "attn_output"),
+                _ => return Err(Error::op(OP, &[], format!("layer {il}'s state is not its mixer's"))),
+            };
+            trace(&format!("{name}-{il}"), &out);
+            res = combine(&res, &out, inject(&mix.inject, il)?)?;
+            let mix = layer.ffn_hc.mix(&res)?;
+            let out = layer.moe.forward(&mix.mixed)?;
+            trace(&format!("ffn_out-{il}"), &out);
+            res = combine(&res, &out, inject(&mix.inject, il)?)?;
+            trace(&format!("l_last-{il}"), &res);
+        }
+        let last = res.narrow(0, t - 1, 1).op(OP, &[("res", &res)])?;
+        let mixed = self.head_hc.mix(&last)?.mixed;
+        trace("result_norm", &mixed);
+        let logits = self.output.forward(&mixed)?;
+        trace("result_output", &logits);
+        (|| logits.squeeze(0)?.to_vec1::<f32>())().op(OP, &[("logits", &logits)])
+    }
+}
+
+fn inject(inject: &Option<Tensor>, il: usize) -> Result<&Tensor> {
+    inject
+        .as_ref()
+        .ok_or_else(|| Error::op(OP, &[], format!("layer {il}'s mix has no injection weights")))
+}

@@ -1,0 +1,107 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Qwen4's hyper-connections: the residual is `hc` parallel streams (`(T, hc, d)`, 4 of 2048 in Qwen4-35B-A3B) in place
+//! of one, with no layer norm. Before each block a gated residual mixes the streams into the block's input; after it the
+//! block's output is added back to every stream, each with its own weight.
+//!
+//! As llama.cpp's `build_hc_mix` and `build_hc_combine` (`src/models/qwen4exp.cpp`) and transformers'
+//! `Qwen4MoeTextGatedResidual` compute it:
+//! - `xn` is each stream RMS-normalized on its own and scaled by that stream's row of the norm weight (the GGUF folds
+//!   transformers' `1 + w` into the weight);
+//! - `lo = silu(down(xn) / hc)` at the low rank (256), `gate = up(lo)`;
+//! - the mix is the mean over the streams of `xn * sigmoid(gate)`;
+//! - the injection weights are `inject(xn) / hc` (the GGUF stores `down` and `inject` as one matrix, the inject rows
+//!   last), and the write-back is `residual + out * 2 * sigmoid(inject)` per stream.
+//!
+//! The final mixer before the output head is the same mix with no injection.
+
+use crate::error::{OpContext, Result};
+use crate::ops::{linear::Linear, norm::rms_norm};
+use crate::tensor::{nn, Tensor, D};
+
+const OP: &str = "qwen4.hyper";
+
+/// One gated residual: the weights of a mix before a block (or before the output head).
+#[derive(Debug, Clone)]
+pub struct HyperConnection {
+    /// Each stream's norm weight, `(hc, d)`.
+    pub norm: Tensor,
+    /// The down projection, `(low_rank, hc * d)`, with the `hc` inject rows after it when this mix feeds a block.
+    pub down_inject: Linear,
+    /// The up projection, `(hc * d, low_rank)`.
+    pub up: Linear,
+    /// The low rank (256): the rows of `down_inject` before the inject rows.
+    pub low_rank: usize,
+    pub eps: f64,
+}
+
+/// A mix's result: the block's input and, for a block, the weights its output is added back with.
+#[derive(Debug)]
+pub struct Mix {
+    /// `(T, d)`.
+    pub mixed: Tensor,
+    /// `(T, hc)`, before the `2 * sigmoid`; `None` for the final mixer.
+    pub inject: Option<Tensor>,
+}
+
+impl HyperConnection {
+    /// The streams `x`, `(T, hc, d)`, mixed into one.
+    pub fn mix(&self, x: &Tensor) -> Result<Mix> {
+        let (t, hc, d) = x.dims3().op(OP, &[("x", x)])?;
+        let xn = rms_norm(x, None, self.eps)?
+            .broadcast_mul(&self.norm)
+            .op(OP, &[("x", x), ("norm", &self.norm)])?;
+        let flat = xn.reshape((t, hc * d)).op(OP, &[("xn", &xn)])?;
+        let lo_inject = self
+            .down_inject
+            .forward(&flat)?
+            .affine(1.0 / hc as f64, 0.0)
+            .op(OP, &[("xn", &xn)])?;
+        let lo = lo_inject
+            .narrow(D::Minus1, 0, self.low_rank)
+            .and_then(|l| l.silu())
+            .op(OP, &[("down", &lo_inject)])?;
+        let inject = match lo_inject.dim(D::Minus1).op(OP, &[("down", &lo_inject)])? - self.low_rank {
+            0 => None,
+            n => Some(
+                lo_inject
+                    .narrow(D::Minus1, self.low_rank, n)
+                    .op(OP, &[("down", &lo_inject)])?,
+            ),
+        };
+        let gate = self.up.forward(&lo)?;
+        let mixed = (|| {
+            let gated = (xn.clone() * nn::sigmoid(&gate.reshape((t, hc, d))?)?)?;
+            gated.mean(1)
+        })()
+        .op(OP, &[("xn", &xn), ("gate", &gate)])?;
+        Ok(Mix { mixed, inject })
+    }
+}
+
+/// `residual + out * 2 * sigmoid(inject)`: a block's output `(T, d)` added to each stream of `residual` `(T, hc, d)`
+/// with that stream's weight from `inject` `(T, hc)`.
+pub fn combine(residual: &Tensor, out: &Tensor, inject: &Tensor) -> Result<Tensor> {
+    let operands = [("residual", residual), ("out", out), ("inject", inject)];
+    (|| {
+        let w = nn::sigmoid(inject)?.affine(2.0, 0.0)?.unsqueeze(2)?;
+        residual + out.unsqueeze(1)?.broadcast_mul(&w)?
+    })()
+    .op(OP, &operands)
+}
+
+#[cfg(test)]
+#[path = "hyper_tests.rs"]
+mod tests;

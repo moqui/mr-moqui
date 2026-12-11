@@ -1,0 +1,43 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Qwen4 (`qwen4exp` in a GGUF; Qwen4-35B-A3B) on candle (plans/Qwen4-Local.md). The blocks no other model here has: the n-gram hash and its table read from the file
+//! (`ngram`, `engram`), the hyper-connections that replace the residual and its norms (`hyper`), the per-layer n-gram
+//! embedding (`ple`), the Gated DeltaNet linear attention (`delta_net`), the gated full attention (`attention`) and the
+//! experts (`moe`); and the whole text model on the CPU from a GGUF (`model`).
+//!
+//! Each follows llama.cpp's `src/models/qwen4exp.cpp`, since a GGUF's tensors are laid out for it, and is checked
+//! against transformers' `modeling_qwen4_moe.py` where the two are written differently. They take and give the
+//! engine's tensors, `(T, ...)` with `T` the tokens of one sequence.
+
+pub mod attention;
+pub mod delta_net;
+pub mod engram;
+pub mod hyper;
+pub mod model;
+pub mod moe;
+pub mod ngram;
+pub mod ple;
+
+pub use attention::{Attention, AttentionState};
+pub use delta_net::{DeltaState, GatedDeltaNet};
+pub use engram::{EngramTable, ENGRAM_TENSOR};
+pub use hyper::{combine, HyperConnection, Mix};
+pub use model::{Placement, Qwen4, Qwen4State};
+pub use moe::{Expert, Experts, Moe};
+pub use ngram::{NgramHash, NgramHistory};
+pub use ple::{Ple, PleState};
+
+#[cfg(test)]
+mod test_util;

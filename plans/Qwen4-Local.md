@@ -1,0 +1,100 @@
+# Qwen4-35B-A3B on the built-in engine
+
+Status 2026-12-11: the spike's S0 to S2 are done. On candle (at moqui's fork) the whole text model runs on the CPU
+and on one 16 GB GPU with the rest of the experts on the CPU, and it agrees with llama.cpp. The user's decision that
+day: commit to this path for the 30B class Assist model
+([Future-Plans, Machine learning](Future-Plans.md#machine-learning)). Next is S3 (§4), closing the speed gap to
+llama.cpp, then the engine (§5).
+
+## 1. The model
+
+Qwen4-35B-A3B (`qwen4exp` in a GGUF; transformers' `qwen4_moe`) has 35B parameters in the body, about 3.3B of them
+active per token. Beside the body is a table of 20.5B parameters, the n-gram "engram". Its parts:
+
+- 40 layers. 30 use Gated DeltaNet linear attention and 10 use full attention, every fourth layer. The full attention
+  is QSA: a block indexer picks at most 2048 cached tokens per query, so up to that context dense attention is exact.
+- Hyper-connections: the residual is 4 streams of 2048, mixed before each block by a low-rank (256) gated residual,
+  with no layer norms.
+- Experts: 256 routed experts, 8 per token, plus one shared expert, each 512 wide.
+- The per-layer n-gram embedding (PLE), before the second layer: 16 rows of 128 per token, hashed from the last two
+  and three tokens into the engram, gated into each stream and passed through a dilated convolution.
+- One MTP layer, not used yet.
+
+The references are cloned in `../3p_other`:
+- transformers' `qwen4_moe`;
+- llama.cpp's `src/models/qwen4exp.cpp`, which the GGUF's layout follows;
+- Basalt (MIT), which runs Qwen4 natively with expert tiering and an O_DIRECT engram;
+- Strata (Apache-2.0), whose GLM-5.3 has the same parts.
+
+## 2. Files and hardware
+
+- The files are Unsloth's GGUFs. The UD-Q4_K_XL body (24.7 GB) uses K-quants and Q8_0, with the token embedding at
+  IQ4_NL. The engram shard (11.5 GB, IQ4_NL) is the same file for every quantization.
+- The reference box has an RTX 5070 Ti (16 GB, PCIe 5 x8), an RTX 5060 Ti (16 GB, in a gen3 x4 slot), 60 GB of RAM
+  and a Ryzen 9 9900X.
+- One card with the remaining experts on the CPU decodes within 5% of the model split across both cards (llama.cpp:
+  110 against 115 tok/s on the IQ4_NL file).
+- On the Q4_K_XL file, 18 layers' experts on the CPU is the least that fits in 16 GB.
+
+## 3. The spike (S0 to S2)
+
+- **S0, candle.** candle is at moqui's fork, branch `moqui/0.11.1` ([Build-Test, Forks](../docs/Build-Test.md#forks)):
+  - the IQ4_NL and IQ4_XS quantizations;
+  - Q8_0 weights kept off the x86 repack path, which quantized their activations at Q8_K: the hyper-connection
+    projections came out 1-3% off ggml's;
+  - a CPU path for `indexed_moe_forward`.
+- **S1, the model on the CPU** (`crates/moqui-ml/src/ops/qwen4`):
+  - one block per part, each checked by unit tests against scalar references, and the n-gram hash against rows
+    computed by transformers' algorithm;
+  - the opt-in `tests/qwen4.rs` feeds llama.cpp's CPU greedy tokens on two prompts and finds each one our first
+    choice;
+  - the top 5 log probabilities are within 0.18 (llama.cpp's own CPU and GPU runs differ by up to 0.11);
+  - `forward_traced` and `trace_against_llama_cpp` diff the layers against a `llama-eval-callback` dump.
+- **S2, one GPU.** `Placement` puts the dense weights, the state and the experts of the later layers on the GPU, and
+  the first layers' experts on the CPU. Experts are stacked on both devices and run by `indexed_moe_forward`.
+  - Layers with GPU experts route on the GPU. Layers with CPU experts copy their input to the host once, while the
+    shared expert runs on the GPU.
+  - Measured on the 5070 Ti with 18 CPU layers and `RAYON_NUM_THREADS=6`, against llama.cpp on the same file and
+    split:
+
+    | | Ours | llama.cpp |
+    |---|---:|---:|
+    | Decode | 42 tok/s | 92 tok/s |
+    | Prefill, 512 tokens | 182 tok/s | 1,329 tok/s |
+
+  - Spinning rayon workers starve the thread that launches the kernels, so fewer threads are faster.
+  - A token's time, synchronized at each block:
+
+    | Span | ms/token |
+    |---|---:|
+    | CPU experts | 10.2 |
+    | Gated DeltaNet | 5.9 |
+    | GPU experts | 4.0 |
+    | Hyper-connection mixes | 1.9 |
+    | Attention | 1.5 |
+
+  - The GPU's own kernels take about 10 ms per token; the rest is per-kernel launch and host overhead.
+
+## 4. S3: closing the gap
+
+In order of expected gain. Each step is measured with `decode_on_cuda` (`MOQUI_QWEN4_PROFILE`, `MOQUI_QWEN4_PREFILL`),
+and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
+
+1. **A fused Gated DeltaNet kernel.** One launch per layer loops over the tokens: the convolution step, the L2 norms,
+   the decay and the delta rule, as llama.cpp's `gated_delta_net.cu` does. It is the main fix for prefill (now about
+   8 launches per token per layer) and saves about 5 ms per decoded token.
+2. **Fused hyper-connection kernels**: the mix (the per-stream norm, the gate's sigmoid, the mean over streams) and
+   the write-back.
+3. **CUDA graphs** for the GPU stretches between the layers with CPU experts.
+4. **Faster CPU experts**: an AVX-512 VNNI path for the indexed matmul, pinned host buffers for the copies, and the
+   thread count.
+5. **Then the engine (§5).**
+
+## 5. Later: the engine
+
+- Devices per layer range in a load.
+- Admission across devices, including the CPU's repacked or stacked experts.
+- How the model script calls these fused blocks.
+- The engram read from the file a row at a time (as now), or held in RAM.
+- MTP drafting, and QSA beyond 2048 tokens.
+- Then measure against Assist's endpoint model, as [Future-Plans](Future-Plans.md#machine-learning) asks.

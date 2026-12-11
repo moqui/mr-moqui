@@ -57,6 +57,10 @@ with PyTorch's layouts and meaning; an `Error` names the operation, its operands
 - `src/js`: `ec.ml` and `ec.logger` on a model script's runtime.
 - `src/audio`: `rfft`/`irfft`, `stft`/`istft` (real and imaginary tensors), `hann_window`, `mel_filterbank` (HTK and
   Slaney), `mel_spectrogram` and `whisper_log_mel` (Qwen3-ASR's features).
+- `src/ops/qwen4`: Qwen4 (`qwen4exp`, Qwen4-35B-A3B) from a GGUF: the n-gram hash and its engram table read a row
+  at a time, hyper-connections, the per-layer n-gram embedding, Gated DeltaNet, gated attention and the experts
+  (stacked, on a GPU or the CPU per layer: `Placement`), and the whole text model (`model.rs`). It needs candle at
+  moqui's fork ([Build-Test, Forks](../../docs/Build-Test.md#forks)).
 - `src/ops` also has what candle lacks that `ec.ml` needs: `einsum`, `topk`, `sort` and `cumsum` along any dim,
   `tril`/`triu`, `pad`'s modes, `interpolate`, an LSTM, batch norm, weight norm, seeded `randn` and `multinomial`.
   For the speech codecs' vocoders: a `conv1d` without candle's im2col (dense and depthwise, stride 1) and
@@ -84,6 +88,7 @@ MOQUI_ML_TEST_ENGINE=burn cargo test -p moqui-ml --features burn-metal --test qw
 cargo test -p moqui-ml --features burn-metal --test kernel_cache   # Burn's kernels kept under the models location
 cargo test -p moqui-ml --release --test candle_bench -- --ignored --nocapture   # timings of candle's CPU matmul
 cargo test -p moqui-ml --release --test decoder_bench -- --ignored --nocapture  # a decoder step's projections and layer
+MOQUI_QWEN4_GGUF=<dir> cargo test -p moqui-ml --release --test qwen4 -- --ignored --nocapture # Qwen4 against llama.cpp
 ```
 
 The catalog, store, session and engine design and settings, and the framework's model scripts

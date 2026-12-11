@@ -1,0 +1,209 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Qwen4's mixture of experts: 256 routed experts, 8 per token, and one shared expert, each a SwiGLU feed-forward of
+//! width 512.
+//!
+//! As llama.cpp's `build_layer_ffn` and `build_moe_ffn` compute it for `qwen4exp`: the router's logits go through a
+//! softmax over all experts, the top 8 are kept and their weights renormalized to sum to 1 (no further scale); each
+//! chosen expert gives `down(silu(gate(x)) * up(x))`, summed by those weights; the shared expert's output is scaled by
+//! `sigmoid(x · w)` with its own gate vector and added.
+//!
+//! The routed experts are held one of two ways ([`Experts`]): each its own dense or quantized weight on the CPU, run on
+//! the rows of the tokens that chose it (the tests' small experts); or the GGUF's three stacked `(256, out, in)`
+//! tensors, run by candle's `indexed_moe_forward` for every (token, choice) at once, on a GPU or (in our candle fork)
+//! on the CPU. The router, the shared
+//! expert and the result stay on the device of the layer's input; experts on the CPU take a host copy of the input (a
+//! row of 2048 values per token) and give their sum back.
+
+use candle_core::quantized::QMatMul;
+
+use crate::error::{Error, OpContext, Result};
+use crate::ops::{linear::Linear, softmax::softmax};
+use crate::tensor::{nn, Device, Tensor, D};
+
+const OP: &str = "qwen4.moe";
+
+/// One SwiGLU feed-forward.
+#[derive(Debug, Clone)]
+pub struct Expert {
+    /// `(width, d)` each.
+    pub gate: Linear,
+    pub up: Linear,
+    /// `(d, width)`.
+    pub down: Linear,
+}
+
+impl Expert {
+    /// `down(silu(gate(x)) * up(x))` for `x` `(n, d)`.
+    pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        let g = self.gate.forward(x)?;
+        let u = self.up.forward(x)?;
+        let h = (|| g.silu()? * &u)().op(OP, &[("gate", &g), ("up", &u)])?;
+        self.down.forward(&h)
+    }
+}
+
+/// Where and how the routed experts are held.
+#[derive(Debug, Clone)]
+pub enum Experts {
+    /// Each expert its own weights, on the CPU.
+    Split(Vec<Expert>),
+    /// The `(experts, out, in)` tensors whole, for candle's indexed matmul, on a GPU or on the CPU.
+    Stacked {
+        gate: QMatMul,
+        up: QMatMul,
+        down: QMatMul,
+        on_cpu: bool,
+    },
+}
+
+/// The layer's weights.
+#[derive(Debug, Clone)]
+pub struct Moe {
+    /// `(experts, d)`.
+    pub router: Tensor,
+    pub experts: Experts,
+    pub top_k: usize,
+    pub shared: Expert,
+    /// The shared expert's gate vector, `(d,)`.
+    pub shared_gate: Tensor,
+}
+
+/// The experts each token chose, `(T, top_k)` u32, and their weights, `(T, top_k, 1)`, on the device that routed.
+struct Routes {
+    ids: candle_core::Tensor,
+    weights: candle_core::Tensor,
+}
+
+impl Moe {
+    /// The layer's output for `x` `(T, d)`.
+    pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        // The shared expert first: on a GPU it is queued, and runs while experts on the CPU work.
+        let shared = self.shared_out(x)?;
+        let routed = match &self.experts {
+            Experts::Stacked {
+                gate,
+                up,
+                down,
+                on_cpu: false,
+            } => {
+                // Routed on the GPU too, so the step does not wait on the host here.
+                let routes = self.route(x)?;
+                stacked_forward([gate, up, down], x, &routes)?
+            }
+            experts => {
+                // One copy of the input to the host, routed there by the CPU's copy of the router.
+                let host = x.to_device(&Device::Cpu).op(OP, &[("x", x)])?;
+                let routes = self.route(&host)?;
+                let out = match experts {
+                    Experts::Split(experts) => split_forward(experts, &host, &routes)?,
+                    Experts::Stacked { gate, up, down, .. } => stacked_forward([gate, up, down], &host, &routes)?,
+                };
+                out.to_device(&x.device()).op(OP, &[("routed", &out)])?
+            }
+        };
+        (shared + routed).op(OP, &[("x", x)])
+    }
+
+    /// The router's softmax over `x` (on the router's device), its top `top_k` per token and their weights
+    /// renormalized to sum to 1.
+    fn route(&self, x: &Tensor) -> Result<Routes> {
+        let logits = x
+            .matmul(&self.router.t().op(OP, &[("router", &self.router)])?)
+            .op(OP, &[("x", x)])?;
+        let probs = softmax(&logits, -1)?;
+        let Some(p) = probs.as_candle() else {
+            return Err(Error::op(OP, &[("x", x)], "routing needs candle's tensors"));
+        };
+        let fail = |e: candle_core::Error| Error::op(OP, &[("probs", &probs)], e);
+        let ids = p
+            .arg_sort_last_dim(false)
+            .and_then(|i| i.narrow(1, 0, self.top_k))
+            .and_then(|i| i.contiguous())
+            .map_err(fail)?;
+        let chosen = p.contiguous().and_then(|p| p.gather(&ids, 1)).map_err(fail)?;
+        let weights = chosen
+            .broadcast_div(&chosen.sum_keepdim(1).map_err(fail)?)
+            .and_then(|w| w.unsqueeze(2))
+            .map_err(fail)?;
+        Ok(Routes { ids, weights })
+    }
+
+    /// The shared expert scaled by `sigmoid(x · shared_gate)`.
+    fn shared_out(&self, x: &Tensor) -> Result<Tensor> {
+        let y = self.shared.forward(x)?;
+        (|| {
+            let g = nn::sigmoid(&x.broadcast_mul(&self.shared_gate)?.sum_keepdim(D::Minus1)?)?;
+            y.broadcast_mul(&g)
+        })()
+        .op(OP, &[("x", x), ("shared", &y)])
+    }
+}
+
+/// Each chosen expert once, on the rows of the tokens that chose it, summed by their weights: `(T, d)` on the CPU.
+fn split_forward(experts: &[Expert], x: &Tensor, routes: &Routes) -> Result<Tensor> {
+    let fail = |e: candle_core::Error| Error::op(OP, &[("x", x)], e);
+    let ids = routes.ids.to_vec2::<u32>().map_err(fail)?;
+    let weights = routes
+        .weights
+        .squeeze(2)
+        .and_then(|w| w.to_vec2::<f32>())
+        .map_err(fail)?;
+    let mut by_expert: Vec<Vec<(u32, f32)>> = vec![Vec::new(); experts.len()];
+    for (token, (es, ws)) in ids.iter().zip(&weights).enumerate() {
+        for (&e, &w) in es.iter().zip(ws) {
+            let Some(rows) = by_expert.get_mut(e as usize) else {
+                return Err(Error::op(OP, &[("x", x)], format!("expert {e} out of range")));
+            };
+            rows.push((token as u32, w));
+        }
+    }
+    let mut out = x.zeros_like().op(OP, &[("x", x)])?;
+    for (e, rows) in by_expert.iter().enumerate().filter(|(_, rows)| !rows.is_empty()) {
+        let tokens: Vec<u32> = rows.iter().map(|&(token, _)| token).collect();
+        let ws: Vec<f32> = rows.iter().map(|&(_, w)| w).collect();
+        let index = Tensor::from_vec(tokens, rows.len(), &Device::Cpu).op(OP, &[])?;
+        let xe = x.index_select(&index, 0).op(OP, &[("x", x)])?;
+        let ye = experts[e].forward(&xe)?;
+        out = (|| {
+            let w = Tensor::from_vec(ws, (rows.len(), 1), &Device::Cpu)?;
+            let contribution = ye.broadcast_mul(&w)?;
+            let (n, d) = contribution.dims2()?;
+            let at = index.unsqueeze(1)?.broadcast_as((n, d))?.contiguous()?;
+            out.scatter_add(&at, &contribution, 0)
+        })()
+        .op(OP, &[("expert", &ye)])?;
+    }
+    Ok(out)
+}
+
+/// Every (token, choice) through the stacked experts, on the device of `x` and of the routes: `(T, d)`.
+fn stacked_forward([gate, up, down]: [&QMatMul; 3], x: &Tensor, routes: &Routes) -> Result<Tensor> {
+    let fail = |e: candle_core::Error| Error::op(OP, &[("x", x)], e);
+    let Some(xc) = x.as_candle() else {
+        return Err(Error::op(OP, &[("x", x)], "stacked experts need candle's tensors"));
+    };
+    let x3 = xc.unsqueeze(1).and_then(|x| x.contiguous()).map_err(fail)?;
+    let g = gate.indexed_moe_forward(&x3, &routes.ids).map_err(fail)?;
+    let u = up.indexed_moe_forward(&x3, &routes.ids).map_err(fail)?;
+    let h = (g.silu().map_err(fail)? * u).map_err(fail)?;
+    let y = down.indexed_moe_forward(&h, &routes.ids).map_err(fail)?;
+    let out = y.broadcast_mul(&routes.weights).and_then(|y| y.sum(1)).map_err(fail)?;
+    Tensor::from_candle(out).op(OP, &[("x", x)])
+}
+
+#[cfg(test)]
+#[path = "moe_tests.rs"]
+mod tests;

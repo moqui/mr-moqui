@@ -612,6 +612,11 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # A dependency of a dependency (turn-server-proto's) held at moqui's fork (docs/Build-Test.md Forks). stun-types comes
 # from the same workspace, so both are patched to keep one copy in the graph.
 [patch.crates-io]
+# candle 0.11.1 at moqui's fork, branch moqui/0.11.1 (docs/Build-Test.md Forks): the IQ4_NL and IQ4_XS quantizations,
+# Q8_0 weights kept off the x86 repack path (which quantized their activations at Q8_K), and a CPU path for
+# QTensor::indexed_moe_forward; for Qwen4 (crates/moqui-ml/src/ops/qwen4). candle-nn comes from the same workspace.
+candle-core = { git = "https://github.com/moqui/candle", rev = "b61d17263e4e69c7b0a8f2399125cbf3a298cd8d" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "b61d17263e4e69c7b0a8f2399125cbf3a298cd8d" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 # yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-decode-bounds (docs/Build-Test.md Forks): an update's values nest at

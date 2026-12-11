@@ -410,7 +410,8 @@ From [Machine-Learning](archive/Machine-Learning.md), built through M11 on 2026-
 speech worker, Assist in calls, transcripts, speech on the desktop and Android, small chat models and the gateway's
 chat for them. The Burn engine's own plan, [ML-Burn-Engine](ML-Burn-Engine.md), stays open (Burn's main on the
 branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved here on 2026-12-09:
-- **A 30B class model for Assist** (D26, [§2.11](archive/Machine-Learning.md#211-chat-models)). Assist's main model
+- **A 30B class model for Assist** (D26, [§2.11](archive/Machine-Learning.md#211-chat-models); since 2026-12-11
+  Qwen4-35B-A3B on one GPU and the CPU, [Qwen4-Local](Qwen4-Local.md)). Assist's main model
   stays on an endpoint until one is measured against llama.cpp as §2.11's small models were. It needs a
   mixture-of-experts architecture in `weights/hf.rs` and `ml/lib/transformer.js` (Qwen3-30B-A3B is `qwen3moe`), and
   either a GPU of 24 GB or more (this machine's RTX 5070 Ti has 16) or a model split across devices (below).

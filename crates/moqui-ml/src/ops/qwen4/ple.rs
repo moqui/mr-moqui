@@ -1,0 +1,127 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Qwen4's per-layer embedding (PLE): before one layer (the second in Qwen4-35B-A3B), each token's n-gram embedding
+//! (its 16 engram rows joined, `(T, 2048)`) is gated into every residual stream and run through a short convolution.
+//!
+//! As llama.cpp's `build_ple` and transformers' `Qwen4MoeTextPLELayer` compute it, with `norm` a per-stream RMS norm
+//! scaled by its own `(hc, d)` weight:
+//! - `key = norm(key_proj(emb))` per stream, `query = norm(hidden)`, `value = value_proj(emb)`;
+//! - each stream's score `s = <key, query> / sqrt(d)` gates the value: `gated = value * sigmoid(sign(s) * sqrt(|s|))`
+//!   (`|s|` at least 1e-6);
+//! - `conv` is a depthwise causal convolution, dilated by the n-gram size (3), of `norm(gated)` over the tokens;
+//! - the residual becomes `hidden + gated + silu(conv)`.
+//!
+//! The convolution reads `(kernel - 1) * dilation` earlier rows (9), which [`PleState`] keeps between calls so that a
+//! prompt in pieces, or a token at a time, gives what the whole prompt does; it starts as zeros.
+
+use crate::error::{OpContext, Result};
+use crate::ops::{linear::Linear, norm::rms_norm};
+use crate::tensor::{nn, DType, Device, Tensor, D};
+
+const OP: &str = "qwen4.ple";
+
+/// The layer's weights.
+#[derive(Debug, Clone)]
+pub struct Ple {
+    /// `(hc * d, ple_dim)`.
+    pub key: Linear,
+    /// `(d, ple_dim)`.
+    pub value: Linear,
+    /// The three per-stream norm weights, each `(hc, d)`.
+    pub norm_key: Tensor,
+    pub norm_query: Tensor,
+    pub norm_conv: Tensor,
+    /// The depthwise kernel, `(hc * d, kernel)`.
+    pub conv: Tensor,
+    /// The convolution's dilation: the n-gram size.
+    pub dilation: usize,
+    pub eps: f64,
+}
+
+/// The rows the convolution reads before a call's tokens: `(history, hc * d)`.
+#[derive(Debug, Clone)]
+pub struct PleState(pub Tensor);
+
+impl Ple {
+    /// The rows of history the convolution needs.
+    pub fn history(&self) -> Result<usize> {
+        let k = self.conv.dim(1).op(OP, &[("conv", &self.conv)])?;
+        Ok((k - 1) * self.dilation)
+    }
+
+    /// A state before any token: zeros.
+    pub fn state(&self, device: &Device) -> Result<PleState> {
+        let c = self.conv.dim(0).op(OP, &[("conv", &self.conv)])?;
+        Ok(PleState(
+            Tensor::zeros((self.history()?, c), DType::F32, device).op(OP, &[])?,
+        ))
+    }
+
+    /// The residual `hidden` `(T, hc, d)` with the n-gram embeddings `emb` `(T, ple_dim)` added.
+    pub fn forward(&self, hidden: &Tensor, emb: &Tensor, state: &mut PleState) -> Result<Tensor> {
+        let (t, hc, d) = hidden.dims3().op(OP, &[("hidden", hidden)])?;
+        let streams = |x: &Tensor, w: &Tensor| -> Result<Tensor> {
+            let x = x.reshape((t, hc, d)).op(OP, &[("x", x)])?;
+            rms_norm(&x, None, self.eps)?
+                .broadcast_mul(w)
+                .op(OP, &[("x", &x), ("weight", w)])
+        };
+        let key = streams(&self.key.forward(emb)?, &self.norm_key)?;
+        let query = streams(hidden, &self.norm_query)?;
+        let value = self.value.forward(emb)?;
+        let gated = (|| {
+            let s = (key.clone() * query.clone())?
+                .sum_keepdim(D::Minus1)?
+                .affine(1.0 / (d as f64).sqrt(), 0.0)?;
+            let gate = nn::sigmoid(&(s.sign()? * s.abs()?.clamp(1e-6, f64::INFINITY)?.sqrt()?)?)?;
+            value.unsqueeze(1)?.broadcast_mul(&gate)
+        })()
+        .op(OP, &[("key", &key), ("query", &query), ("value", &value)])?;
+        let normalized = streams(&gated, &self.norm_conv)?
+            .reshape((t, hc * d))
+            .op(OP, &[("gated", &gated)])?;
+        let conv = self.conv_step(&normalized, state)?;
+        (|| (hidden + gated)? + conv.silu()?.reshape((t, hc, d))?)().op(OP, &[("hidden", hidden), ("conv", &conv)])
+    }
+
+    /// The dilated depthwise causal convolution of `x` `(T, c)` after the state's rows; the state moves on to the last
+    /// rows.
+    fn conv_step(&self, x: &Tensor, state: &mut PleState) -> Result<Tensor> {
+        let prev = state.0.clone();
+        let operands = [("x", x), ("state", &prev), ("conv", &self.conv)];
+        let hist = self.history()?;
+        (|| {
+            let t = x.dim(0)?;
+            let k = self.conv.dim(1)?;
+            let padded = Tensor::cat(&[&prev, x], 0)?;
+            let mut out: Option<Tensor> = None;
+            for j in 0..k {
+                let rows = padded.narrow(0, hist - (k - 1 - j) * self.dilation, t)?;
+                let term = rows.broadcast_mul(&self.conv.narrow(1, j, 1)?.squeeze(1)?)?;
+                out = Some(match out {
+                    Some(o) => (o + term)?,
+                    None => term,
+                });
+            }
+            state.0 = padded.narrow(0, t, hist)?.contiguous()?;
+            out.ok_or_else(|| crate::tensor::Error::msg("the kernel has no taps"))
+        })()
+        .op(OP, &operands)
+    }
+}
+
+#[cfg(test)]
+#[path = "ple_tests.rs"]
+mod tests;
