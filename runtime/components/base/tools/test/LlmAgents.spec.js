@@ -2,10 +2,13 @@
 // agent is stored only by an AgentAdmin holder, each field as the runtime reads it, refused whole when one does not
 // read; a run-as or chat user other than the caller needs ADMIN_LOGIN_AS (a trigger may run as any agent's service
 // user); a row changed since the editor read it is not overwritten; an agent's Constitution domains bring its
-// application notes into its prompt. AgentDetail renders once in qvt, and its own form's stamp saves through it.
+// application notes into its prompt. AgentDetail renders once in qvt, with a routine member's setup, and its own form's
+// stamp saves through it.
 // Run: ./moq test tools --spec LlmAgents
 const STORE = "org.moqui.agent.AgentAdminServices.store#AgentDefinition"
 const AGENT = "spec-agent"
+// the agent's remote member endpoint, a Claude Code routine: the screen shows the routine's setup
+const ENDPOINT = "SPEC_AGENT_ROUTINE"
 // an agent administrator without ADMIN_LOGIN_AS, and an account in no group; the framework ships neither
 const ADMIN_ID = "SPEC_AGENT_ADMIN", ADMIN_NAME = "spec.agent.admin"
 const OUTSIDER_ID = "SPEC_AGENT_OUTSIDER", OUTSIDER_NAME = "spec.agent.outsider"
@@ -31,6 +34,7 @@ const asUser = (username, body) => {
 function removeAll() {
     ec.artifactExecution.disableAuthz()
     ec.entity.find("moqui.agent.AgentDefinition").condition("agentId", AGENT).deleteAll()
+    ec.entity.find("moqui.agent.AgentRemoteEndpoint").condition("endpointId", ENDPOINT).deleteAll()
     ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", GROUP).deleteAll()
     ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", GROUP).deleteAll()
     ec.entity.find("moqui.security.UserGroup").condition("userGroupId", GROUP).deleteAll()
@@ -133,8 +137,14 @@ feature("an agent's Constitution domains bring their application notes into its 
     }
 })
 
-feature("System › LLM › Agents › Agent renders the agent, and its form's stamp saves through its transition", {
+feature("System › LLM › Agents › Agent renders the agent and a routine member's setup, and its form's stamp saves through its transition", {
     when() {
+        ec.artifactExecution.disableAuthz()
+        try {
+            ec.entity.makeValue("moqui.agent.AgentRemoteEndpoint").setFields({endpointId: ENDPOINT, kindEnumId: "ArekRoutine",
+                url: "https://api.anthropic.com/v1/claude_code/routines/trig_spec/fire"}, true, null, null).createOrUpdate()
+            ec.entity.find("moqui.agent.AgentDefinition").condition("agentId", AGENT).updateAll({remoteEndpointId: ENDPOINT})
+        } finally { ec.artifactExecution.enableAuthz() }
         let test = ec.screen.makeTest().rootScreen(systemRoot).renderMode("qvt").withStaticData()
         const page = test.render("Llm/Agents/AgentDetail", {agentId: AGENT, lastStandalone: "true"}, null)
         const output = String(page.output || "")
@@ -151,6 +161,9 @@ feature("System › LLM › Agents › Agent renders the agent, and its form's s
         errors == ""
         output.includes("Constitution domains") && output.includes("Runs as")
         output.includes("Fresh")
+        // a routine member: the .mcp.json to commit, its key left to the environment, and the saved prompt
+        output.includes("Routine setup") && output.includes("MOQUI_MCP_KEY") && output.includes("/mcp")
+        output.includes("routine-fire-payload")
         stamp != ""
         savedErrors == "" && after.agentName == "Saved from the form"
     }

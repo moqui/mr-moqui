@@ -1053,6 +1053,7 @@ fn deliver_one(
             &text_of(row, "payloadJson").unwrap_or_default(),
         ))
     };
+    let mut routine = false;
     if let Some(turn_id) = &remote_turn {
         let wanted = match crate::remote_member::wake_still_wanted(facade, turn_id, &url) {
             Ok(wanted) => wanted,
@@ -1070,7 +1071,7 @@ fn deliver_one(
                 return Ok(false);
             }
         };
-        if !wanted {
+        let Some(kind) = wanted else {
             in_tx(facade, || {
                 facade
                     .find(DELIVERY)?
@@ -1087,7 +1088,8 @@ fn deliver_one(
             })?;
             crate::remote_member::wake_failed(facade, turn_id)?;
             return Ok(false);
-        }
+        };
+        routine = kind == crate::remote_member::Kind::Routine;
     }
     let open = scheme_host(&url).is_some_and(|(_, host)| allowed_host(factory, &host));
     let mut call = client(open)
@@ -1124,12 +1126,39 @@ fn deliver_one(
         Err(error) => (None, Some(crate::usage::redact(&error.to_string(), &[]))),
     };
     let max_attempts = i64::from(conf.max_attempts.max(1));
+    // a routine's fire is sent again only when it cannot have started a session (remote_member::routine_may_retry)
+    let no_retry = routine
+        && error.is_some()
+        && !crate::remote_member::routine_may_retry(
+            status,
+            outcome.as_ref().err().is_some_and(moqui_lib::http::never_sent),
+        );
+    let error = error.map(|text| {
+        if no_retry {
+            format!("{text}; not sent again: the routine may have started a session")
+        } else {
+            text
+        }
+    });
+    // a 429 or 503 that names when to come back waits at least that long
+    let retry_after = outcome
+        .as_ref()
+        .ok()
+        .and_then(|response| {
+            response
+                .response_headers()
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
+                .and_then(|(_, value)| value.trim().parse::<i64>().ok())
+        })
+        .map(|seconds| seconds.clamp(0, 86_400) * 1000);
+    let gives_up = attempt >= max_attempts || no_retry;
     in_tx(facade, || {
         let mut fields = vec![(
             "lastStatus".to_string(),
             status.map_or(Value::Null, |status| Value::I64(i64::from(status))),
         )];
-        let ends = error.is_none() || attempt >= max_attempts;
+        let ends = error.is_none() || gives_up;
         if ends && remote_turn.is_some() {
             fields.push(("payloadJson".to_string(), redacted()));
         }
@@ -1137,10 +1166,11 @@ fn deliver_one(
             None => fields.push(("deliveredDate".to_string(), stamp(now_millis()))),
             Some(text) => {
                 fields.push(("lastError".to_string(), Value::string(text)));
-                if attempt >= max_attempts {
+                if gives_up {
                     fields.push(("failedDate".to_string(), stamp(now_millis())));
                 } else {
                     let wait = BACKOFF[usize::try_from(attempt - 1).unwrap_or(0).min(BACKOFF.len() - 1)];
+                    let wait = retry_after.map_or(wait, |after| wait.max(after));
                     fields.push(("nextAttemptDate".to_string(), stamp(now_millis() + wait)));
                 }
             }
@@ -1153,7 +1183,7 @@ fn deliver_one(
     })?;
     // a remote member's wake that failed for good closes its turn: the next message for the member is a new turn
     if let (Some(turn_id), Some(_)) = (&remote_turn, &error) {
-        if attempt >= max_attempts {
+        if gives_up {
             crate::remote_member::wake_failed(facade, turn_id)?;
         }
     }
