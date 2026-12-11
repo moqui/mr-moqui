@@ -175,6 +175,7 @@ fn add_to_data_model_writes_the_link_and_the_tag_together() {
         root_path: PathBuf::from("/nowhere"),
         dir: "site".into(),
         site: true,
+        own: true,
         indexed: false,
         has_hemp: true,
     };
