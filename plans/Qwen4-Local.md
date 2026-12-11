@@ -297,6 +297,11 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        within its noise.
      - What is left in the matvecs is small: MMVQ's smaller shapes (512 and 260 rows, 2.4 and 4.3 us), and an input
        quantized once for the projections that share it (q, k and v; qkvz and ba; the shared expert's gate and up).
+   - *Top-k routing, 2026-12-11.* The CUDA kernel read a row's 256 logits again for each of its 8 choices, and kept
+     the choices in arrays that spilled to local memory; its ids then went through a cast and two copies, and were cast
+     back. The fork's `topk_softmax_reg_f32` keeps a lane's logits in registers and writes the ids and weights in one
+     buffer. 10.8 us a call to 2.8, 40 fewer kernels a step, a step's kernels 6.56 ms to 6.18. Decode 73-75 tok/s to
+     77-78 (llama.cpp's with 18 CPU layers: 92).
 5. **Then the engine (§5).**
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
