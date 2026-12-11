@@ -391,3 +391,23 @@ fn one_fields_widgets_are_one_line_under_its_title() {
         "neither widget labelled with the title on its own: {laid}"
     );
 }
+
+/// The cards of a `section-iterate` in a dashboard (Gallery's Landing: one card, then a card per enumeration type) take
+/// their places in the dashboard's rows, four to a row at 120 columns, rather than stacking in one column as a single
+/// cell.
+#[test]
+fn a_dashboards_iterated_cards_flow_in_its_rows() {
+    let cards: Vec<String> = (1..=5)
+        .map(|n| format!(r#"{{"t":"numberCard","id":"C{n}","title":"Type {n}","value":"{n}","url":"/t?n={n}"}}"#))
+        .collect();
+    let landing = screen(&format!(
+        r#"{{"t":"dashboard","id":"D","c":[
+            {{"t":"numberCard","id":"All","title":"All","value":"15","url":"/t"}},
+            {{"t":"section","id":"S","name":"S","iterate":true,"c":[{}]}}]}}"#,
+        cards.join(",")
+    ));
+    let laid = outline(&landing, 120);
+    assert_eq!(laid.matches("row\n").count(), 2, "{laid}");
+    assert_eq!(laid.matches("col x=").count(), 6, "{laid}");
+    assert!(laid.contains("col x=90 "), "a fourth card on the first row: {laid}");
+}

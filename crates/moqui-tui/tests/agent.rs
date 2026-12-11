@@ -1046,3 +1046,27 @@ fn type_in_a_placed_field_types_and_key_presses_the_screen_key() {
     assert!(agent.run("key h").ok);
     assert!(held(&link));
 }
+
+/// A number card's link is named by the card's title, so cards that show the same count (Gallery's Landing has two at
+/// 35) are told apart and found by what they count; a card with no title is named by its value.
+#[test]
+fn a_number_card_is_named_by_its_title() {
+    let cards = r#"{"v":1,"screen":{"path":"/cards","title":"Cards"},"c":[{"t":"dashboard","id":"D","c":[
+        {"t":"numberCard","id":"Open","title":"Open orders","value":"35","url":"/orders?status=open"},
+        {"t":"numberCard","id":"Late","title":"Late orders","value":"35","url":"/orders?status=late"},
+        {"t":"numberCard","id":"Bare","value":"7","url":"/bare"}]}]}"#;
+    let mut agent = Agent::open(FakeLink::from_json(&[cards]).unwrap(), "/cards", 120, 40);
+    let listed = agent.run("elements");
+    assert!(listed.ok, "{}", listed.text);
+    for (id, label) in [("Open", "Open orders"), ("Late", "Late orders"), ("Bare", "7")] {
+        let line = listed
+            .text
+            .lines()
+            .find(|line| line.contains(&format!(" {id} ")) || line.ends_with(&format!(" {id}")))
+            .unwrap_or_else(|| panic!("{id}: {}", listed.text));
+        assert!(line.contains(label), "{line}");
+    }
+    let focused = agent.run("focus late orders");
+    assert!(focused.ok, "{}", focused.text);
+    assert!(focused.text.contains("focus link Late"), "{}", focused.text);
+}
