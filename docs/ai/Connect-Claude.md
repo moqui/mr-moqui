@@ -58,6 +58,14 @@ so the key stays in each developer's environment.
 - **In a cloud session** the network goes through a proxy with an allowlist: add the Moqui host to it, and give the key
   as the environment's secret. ssh is not available there.
 
+## Presenting a screen in a call
+
+When the Assist presenter is on ([Assist, Presenter in a call](Assist.md#presenter-in-a-call)), the server lists a
+`present` tool: Claude works a browser the people in a call watch as a screen share. The agent's user must be a host
+of the call to start it (`present` with `action: start` and the call's `callSessionId`), then `look`, `go`, `find` and
+`do` show the apps to the call; `stop` ends it. The browser only reads; a button pressed to save (`do` with `press`)
+waits for approval as any write does, through the link and as a card in the call's room.
+
 ## The Claude API and the Agent SDK
 
 The Messages API's MCP connector takes the server's URL and the login key as `authorization_token`; the Agent SDK takes

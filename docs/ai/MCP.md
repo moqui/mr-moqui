@@ -126,6 +126,15 @@ the error is logged and the index read before answers until it does. `dev-reload
 least recently used dropped first. A file that does not parse is logged and left out. `describe` answers a service's
 in and out parameters too, for the server's own services and a project's.
 
+`present` is listed when the Assist presenter is on and a browser worker is connected to the node
+([Assist, Presenter in a call](Assist.md#presenter-in-a-call)): the browser the people in a call watch as a screen
+share. Its `action` is `start` (`callSessionId`, `profileId`; only a host of the call), `look`, `go` (`path` or `url`),
+`find`, `do`, `size` or `stop`; `session` names the presenter when the caller directs more than one. A `do` on a `ref`
+acts in that browser, whose account only reads; a `do` with `press` (and `set`) presses a button of its screen as the
+caller, through the screen tool, so a write waits for its approval as `screen`'s do, its card also posted in the call's
+room. Only a press is a run; the other actions read with none. Tested in `crates/moqui-llm/tests/mcp_present.rs`, with
+the host's presenter faked.
+
 `screen` takes a `session`: leave it out and the call opens a new screen session, whose id the result names (in its
 text and as `_meta["org.moqui/session"]`); pass it to go on from that screen. A session is the caller's alone, and one
 waiting for an approval is busy until it is decided.

@@ -28,7 +28,9 @@
 //! the agent shows as typing every 3 seconds, with what it does as the status ("Using search…"); an approval or a
 //! question is a card message (`content.assist`, `send#AssistCard`), changed in place as it is decided
 //! (`update#AssistCard`, pushed as an update); the answer goes into the thread of the triggering message (in a direct
-//! room, the timeline) as the agent, with the run named so a client shows "View run". Steps stay out of the room.
+//! room, the timeline) as the agent, with the run named so a client shows "View run". Steps stay out of the room. An
+//! MCP client's press on a presenter it directs (the `present` tool) has its approval card in the call's room as well,
+//! posted by the presenter's chat user; nothing else of that run is.
 //!
 //! Who decides a room's approval card (answered question 12): any human user who may post in the room, through the
 //! card's button ([`decide_chat_card`], `chatAssistCard` in webroot.xml), with the decision rules of
@@ -777,7 +779,7 @@ pub(crate) fn is_node_room(facade: &EntityFacade, room_id: &str) -> Result<bool,
 }
 
 fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
-    if !matches!(run.surface, Surface::Chat | Surface::Presenter) {
+    if !matches!(run.surface, Surface::Chat | Surface::Presenter | Surface::Mcp) {
         return Ok(None);
     }
     let Some(conversation) = facade
@@ -791,6 +793,18 @@ fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
     let Some(room_id) = text_of(&conversation, "chatRoomId") else {
         return Ok(None);
     };
+    // an MCP client's press on a presenter it directs (the present tool): its card is posted by the presenter's chat
+    // user, in the call's room, beside the client's link
+    if run.surface == Surface::Mcp {
+        return Ok(
+            crate::presenter::card_sender(facade, &room_id).map(|agent_user_id| Room {
+                room_id,
+                thread_root: int_of(&conversation, "threadRootEventSeq"),
+                agent_user_id,
+                node: false,
+            }),
+        );
+    }
     if is_node_room(facade, &room_id)? {
         return Ok(Some(Room {
             room_id,
@@ -957,7 +971,7 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
         return;
     };
     let run = match run::load_run(&facade, &batch.run_id) {
-        Ok(Some(run)) if matches!(run.surface, Surface::Chat | Surface::Presenter) => run,
+        Ok(Some(run)) if matches!(run.surface, Surface::Chat | Surface::Presenter | Surface::Mcp) => run,
         Ok(_) => return,
         Err(error) => {
             tracing::error!("chat: agent run {} could not be read: {error}", batch.run_id);
@@ -973,6 +987,16 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
         }
     };
     for (_, event_type, payload) in &batch.events {
+        // an MCP call's run in a room has only its approval cards there: no typing, questions or answer
+        let mcp = run.surface == Surface::Mcp;
+        if mcp
+            && !matches!(
+                event_type.as_str(),
+                "approval.requested" | "approval.decided" | "run.done"
+            )
+        {
+            continue;
+        }
         let handled = match event_type.as_str() {
             "run.state" => {
                 match payload
@@ -1001,7 +1025,9 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
             "run.done" => {
                 stop_typing(factory, &run.run_id);
                 settle_cards(&facade, &run, &room);
-                post_answer(&facade, &run, &room, payload);
+                if !mcp {
+                    post_answer(&facade, &run, &room, payload);
+                }
                 Ok(())
             }
             _ => Ok(()),

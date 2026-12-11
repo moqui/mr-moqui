@@ -41,6 +41,7 @@ pub mod discover;
 pub mod format;
 pub mod lazy;
 pub mod mcp_client;
+pub mod present;
 pub mod remember;
 pub mod repair;
 pub mod rule;
@@ -144,6 +145,9 @@ pub mod caps {
     /// The presenter's browser (plans/archive/Assist-Presenter.md §2.7): the host installed `BrowserSessions`
     /// ([`crate::browser`]) and the run is a presenter request.
     pub const BROWSER: &str = "browser";
+    /// An MCP client may start and direct a presenter itself (the `present` tool): the host's presenter hooks say this
+    /// node can ([`crate::presenter::controls`]).
+    pub const PRESENT: &str = "presenter.control";
 }
 
 /// The capabilities in effect for a run: the surface's, lowered by what the client says it can do. A client may lower

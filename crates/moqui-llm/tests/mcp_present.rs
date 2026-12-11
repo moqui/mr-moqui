@@ -1,0 +1,497 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The MCP server's `present` tool on the in-memory database, with the host's presenter, its browser and the screen
+//! sessions faked: a binary of its own, since those are installed for the whole process. The fake presenter stands for
+//! the host's (`crates/moqui-host/src/presenter/control.rs`): only the host of the call starts, its hold is keyed by
+//! its request's key, and the browser provider takes only that key of that user. Not listed while the presenter is
+//! not available; a non-host refused; a host starts and `go` changes the page the call sees; a press that writes is
+//! held for its approval, and a client without URL elicitation is refused it with -32021.
+
+use std::sync::{Arc, Mutex};
+
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_core::entity::EntityFacade;
+use moqui_lib::object::Value;
+use moqui_llm::browser::{BrowserAnswer, BrowserCommand, BrowserError, BrowserSessions};
+use moqui_llm::mcp::{Answer, HttpRequest};
+use moqui_llm::presenter::{Control, ControlStart, PresenterHooks, RoomRequest, Routed};
+use moqui_llm::run::observe::RunEvents;
+use moqui_llm::screen::{
+    ApprovalGrant, BrowserState, FieldConflict, FollowEvent, OpenSpec, PendingWrite, ScreenAnswer, ScreenCommand,
+    ScreenError, ScreenSessions,
+};
+use serde_json::{json, Value as Json};
+
+const HOST: &str = "present.host";
+const GUEST: &str = "present.guest";
+const KEY: &str = "bWNwLXRlc3Qta2V5LW9mLWF0LWxlYXN0LTMyLWJ5dGVzLWxvbmc=";
+const CONTROL_KEY: &str = "mcp:R1";
+/// The server's error code for a client capability a call needs (`moqui_llm::mcp::code::MISSING_CLIENT_CAPABILITY`).
+const MISSING_CLIENT_CAPABILITY: i64 = -32021;
+
+/// The tests share the installed fakes.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+/// What the fake presenter and its browser hold.
+#[derive(Default)]
+struct Stage {
+    available: bool,
+    started: bool,
+    url: String,
+    commands: Vec<BrowserCommand>,
+}
+
+static STAGE: Mutex<Stage> = Mutex::new(Stage {
+    available: false,
+    started: false,
+    url: String::new(),
+    commands: Vec::new(),
+});
+
+fn stage() -> std::sync::MutexGuard<'static, Stage> {
+    STAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn control() -> Control {
+    Control {
+        key: CONTROL_KEY.to_string(),
+        presenter_session_id: "P1".to_string(),
+        call_session_id: "C1".to_string(),
+        room_id: String::new(),
+        status: "AgpnLive".to_string(),
+        url: stage().url.clone(),
+        title: "Thing".to_string(),
+    }
+}
+
+/// The host's presenter, as its checks decide: a host of call C1 starts, and only they direct it.
+struct FakePresenter;
+
+impl PresenterHooks for FakePresenter {
+    fn observe(&self, _factory: &Arc<ExecutionContextFactory>, _batch: &RunEvents) {}
+
+    fn room_request(&self, _factory: &Arc<ExecutionContextFactory>, _request: &RoomRequest) -> Routed {
+        Routed::NotPresenter
+    }
+
+    fn controls(&self, _factory: &Arc<ExecutionContextFactory>) -> bool {
+        stage().available
+    }
+
+    fn control_start(&self, _factory: &Arc<ExecutionContextFactory>, start: &ControlStart) -> Result<Control, String> {
+        if start.user_id != HOST || start.call_session_id != "C1" {
+            return Err("Call not found".to_string());
+        }
+        let mut stage = stage();
+        stage.started = true;
+        stage.url = "https://localhost:8443/Thing".to_string();
+        drop(stage);
+        Ok(control())
+    }
+
+    fn control(
+        &self,
+        _factory: &Arc<ExecutionContextFactory>,
+        user_id: &str,
+        _session: Option<&str>,
+    ) -> Result<Control, String> {
+        if user_id != HOST || !stage().started {
+            return Err("You direct no presenter: start one in a call you host with action start".to_string());
+        }
+        Ok(control())
+    }
+}
+
+/// The browser provider: only the hold's key of the host.
+struct FakeBrowser;
+
+impl BrowserSessions for FakeBrowser {
+    fn command(&self, run_id: &str, user_id: &str, command: &BrowserCommand) -> Result<BrowserAnswer, BrowserError> {
+        if run_id != CONTROL_KEY || user_id != HOST {
+            return Err(BrowserError::NoSession);
+        }
+        let mut stage = stage();
+        stage.commands.push(command.clone());
+        if let BrowserCommand::Open { url } = command {
+            stage.url = format!("https://localhost:8443{url}");
+        }
+        Ok(BrowserAnswer {
+            text: format!("[e1] button \"Save\"\n{}", stage.url),
+            url: stage.url.clone(),
+            title: "Thing".to_string(),
+            internal: true,
+        })
+    }
+}
+
+/// Screen sessions whose press of Save is held, as the transition gate holds a write.
+struct FakeScreens;
+
+impl ScreenSessions for FakeScreens {
+    fn open(&self, _spec: &OpenSpec) -> Result<String, ScreenError> {
+        Ok("S1".to_string())
+    }
+
+    fn find(&self, _owner: &str, _conversation_id: &str) -> Option<String> {
+        Some("S1".to_string())
+    }
+
+    fn command(&self, _id: &str, owner: &str, command: &ScreenCommand) -> Result<ScreenAnswer, ScreenError> {
+        let path = command.go.clone().unwrap_or_else(|| "/Thing".to_string());
+        let held = (command.press.as_deref() == Some("Save")).then(|| PendingWrite {
+            owner: owner.to_string(),
+            agent_id: command.agent_id.clone(),
+            url: "/Thing/save".to_string(),
+            method: "POST".to_string(),
+            held: json!({"transition": "save", "screenLocation": "Thing.xml", "authzAction": "update"}),
+            args_hash: "hash-of-the-save".to_string(),
+            path: path.clone(),
+            element: "Save".to_string(),
+            ..PendingWrite::default()
+        });
+        Ok(ScreenAnswer {
+            ok: held.is_none(),
+            text: "Thing\n[Save]\n--- ok".to_string(),
+            path,
+            title: "Thing".to_string(),
+            held,
+            ..ScreenAnswer::default()
+        })
+    }
+
+    fn sync(
+        &self,
+        _id: &str,
+        _owner: &str,
+        _state: &BrowserState,
+        _withheld: Option<Arc<moqui_core::user::withhold::Withheld>>,
+    ) -> Result<Vec<FollowEvent>, ScreenError> {
+        Ok(Vec::new())
+    }
+
+    fn recheck(&self, _id: &str, _owner: &str, _write: &PendingWrite) -> Result<Vec<FieldConflict>, ScreenError> {
+        Ok(Vec::new())
+    }
+
+    fn execute_approved(
+        &self,
+        _id: &str,
+        _owner: &str,
+        _write: &PendingWrite,
+        _grant: &ApprovalGrant,
+    ) -> Result<ScreenAnswer, ScreenError> {
+        Err(ScreenError::Failed("not in this test".to_string()))
+    }
+
+    fn close(&self, _id: &str) {}
+}
+
+struct Bed {
+    ctx: ExecutionContext,
+    factory: Arc<ExecutionContextFactory>,
+    _dir: Dir,
+}
+
+struct Dir(std::path::PathBuf);
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A webroot of one screen, `Thing`, open to anyone, with a `save` transition; the MCP server on, its tool lists never
+/// kept (each test turns the presenter on or off); the users and the MCP agent.
+fn bed(name: &str) -> Bed {
+    let dir = std::env::temp_dir().join(format!("moqui-mcp-present-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("Root.xml"),
+        format!(
+            r#"<screen require-authentication="false"><subscreens>
+                <subscreens-item name="Thing" location="{}"/>
+            </subscreens><widgets><subscreens-active/></widgets></screen>"#,
+            dir.join("Thing.xml").display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Thing.xml"),
+        r#"<screen require-authentication="false"><transition name="save"><default-response url="."/></transition>
+            <widgets><label text="Thing"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let conf = format!(
+        r#"<moqui-conf>
+            <webapp-list><webapp name="webroot"><root-screen host=".*" location="{root}"/></webapp></webapp-list>
+            <llm-facade>
+                <mcp server-enabled="true" request-state-key="{KEY}" approval-wait="1" tools-ttl-ms="0"/>
+            </llm-facade>
+        </moqui-conf>"#,
+        root = dir.join("Root.xml").display()
+    );
+    let ctx = ExecutionContextFactory::test_context_in(
+        &conf,
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+    );
+    let facade = moqui_core::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    for id in [HOST, GUEST] {
+        row(
+            &facade,
+            "moqui.security.UserAccount",
+            &[("userId", id), ("username", id), ("userFullName", id)],
+        );
+    }
+    row(
+        &facade,
+        "moqui.agent.AgentDefinition",
+        &[
+            ("agentId", "mcp"),
+            ("agentName", "MCP"),
+            ("surfaces", "mcp"),
+            ("exposeMcp", "Y"),
+        ],
+    );
+    moqui_llm::presenter::install_presenter_hooks(Arc::new(FakePresenter));
+    moqui_llm::browser::install_browser_sessions(Arc::new(FakeBrowser));
+    moqui_llm::screen::install_screen_sessions(Arc::new(FakeScreens));
+    *stage() = Stage::default();
+    Bed {
+        factory: Arc::clone(ctx.factory()),
+        ctx,
+        _dir: Dir(dir),
+    }
+}
+
+fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
+    let mut value = facade.make_value(entity).unwrap();
+    for (field, text) in fields {
+        value.set(*field, Value::string(*text));
+    }
+    value.create(facade).unwrap();
+}
+
+/// A login key of `user`, who may use the MCP server, made in the context entered.
+fn ready(bed: &Bed, user: &str) -> String {
+    let facade = bed.factory.entity().unwrap();
+    for permission in ["McpServerUse", "AgentUse"] {
+        let group = format!("PRESENT_{user}_{permission}");
+        row(
+            &facade,
+            "moqui.security.UserGroup",
+            &[("userGroupId", &group), ("description", &group)],
+        );
+        row(
+            &facade,
+            "moqui.security.UserGroupMember",
+            &[("userGroupId", &group), ("userId", user), ("fromDate", "1265184000000")],
+        );
+        row(
+            &facade,
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", &group),
+                ("userPermissionId", permission),
+                ("fromDate", "1265184000000"),
+            ],
+        );
+    }
+    moqui_core::user::internal_login_user(user).unwrap();
+    let key = moqui_core::user::get_login_key(None).unwrap();
+    moqui_core::user::logout().unwrap();
+    key
+}
+
+fn meta(caps: Json) -> Json {
+    json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": caps,
+        "io.modelcontextprotocol/clientInfo": {"name": "test-client", "version": "1"}})
+}
+
+/// A JSON-RPC request to `/mcp` with the headers a client sends: the status and the body.
+fn rpc(bed: &Bed, key: &str, method: &str, params: Json) -> (u16, Json) {
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let mut headers: Vec<(String, String)> = vec![
+        ("content-type".to_string(), "application/json".to_string()),
+        ("accept".to_string(), "application/json".to_string()),
+        ("mcp-protocol-version".to_string(), "2026-07-28".to_string()),
+        ("mcp-method".to_string(), method.to_string()),
+        ("authorization".to_string(), format!("Bearer {key}")),
+    ];
+    if let Some(name) = body["params"]["name"].as_str() {
+        headers.push(("mcp-name".to_string(), name.to_string()));
+    }
+    let request = HttpRequest {
+        method: "POST".to_string(),
+        headers,
+        body: body.to_string().into_bytes(),
+        secure: true,
+        client_ip: "127.0.0.1".to_string(),
+        ..HttpRequest::default()
+    };
+    let reply = match moqui_llm::mcp::serve(&bed.factory, &request) {
+        Answer::Reply(reply) => reply,
+        Answer::Later { finish, .. } => finish(&|| false),
+        Answer::Stream { .. } => panic!("the MCP server does not stream"),
+    };
+    (reply.status, serde_json::from_str(&reply.body).unwrap_or(Json::Null))
+}
+
+fn present(bed: &Bed, key: &str, arguments: Json, caps: Json) -> (u16, Json) {
+    rpc(
+        bed,
+        key,
+        "tools/call",
+        json!({"name": "present", "arguments": arguments, "_meta": meta(caps)}),
+    )
+}
+
+fn url_caps() -> Json {
+    json!({"elicitation": {"url": {}}})
+}
+
+fn text(response: &Json) -> String {
+    response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn listed(bed: &Bed, key: &str) -> Vec<String> {
+    let (status, listed) = rpc(bed, key, "tools/list", json!({"_meta": meta(json!({}))}));
+    assert_eq!(status, 200, "{listed}");
+    listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn present_is_listed_only_while_the_presenter_is_available() {
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bed = bed("listed");
+    let _entered = bed.ctx.enter();
+    let key = ready(&bed, HOST);
+    assert!(!listed(&bed, &key).contains(&"present".to_string()));
+    let (_, unknown) = present(&bed, &key, json!({"action": "look"}), url_caps());
+    assert!(
+        unknown["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Unknown tool"),
+        "{unknown}"
+    );
+    stage().available = true;
+    assert!(listed(&bed, &key).contains(&"present".to_string()));
+}
+
+#[test]
+fn a_host_starts_and_goes_and_a_non_host_is_refused() {
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bed = bed("start");
+    let _entered = bed.ctx.enter();
+    let host = ready(&bed, HOST);
+    let guest = ready(&bed, GUEST);
+    stage().available = true;
+
+    let (status, refused) = present(
+        &bed,
+        &guest,
+        json!({"action": "start", "callSessionId": "C1"}),
+        json!({}),
+    );
+    assert_eq!(status, 200, "{refused}");
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert!(text(&refused).contains("Call not found"), "{refused}");
+    assert!(!stage().started);
+    let (_, nothing) = present(&bed, &guest, json!({"action": "look"}), json!({}));
+    assert!(text(&nothing).contains("You direct no presenter"), "{nothing}");
+
+    let (_, started) = present(
+        &bed,
+        &host,
+        json!({"action": "start", "callSessionId": "C1"}),
+        json!({}),
+    );
+    assert_eq!(started["result"]["isError"], false, "{started}");
+    assert!(text(&started).contains("session P1"), "{started}");
+    let (_, went) = present(&bed, &host, json!({"action": "go", "path": "/Thing?x=1"}), json!({}));
+    assert_eq!(went["result"]["isError"], false, "{went}");
+    assert!(text(&went).contains("<untrusted from=\"record\">"), "{went}");
+    assert_eq!(stage().url, "https://localhost:8443/Thing?x=1");
+    // a read makes no run
+    let runs = bed
+        .factory
+        .entity()
+        .unwrap()
+        .find("moqui.agent.AgentRun")
+        .unwrap()
+        .disable_authz()
+        .count()
+        .unwrap();
+    assert_eq!(runs, 0, "start and go make no run");
+    // the guest's call never reaches the browser
+    let (_, guest_go) = present(&bed, &guest, json!({"action": "go", "path": "/Thing"}), json!({}));
+    assert_eq!(guest_go["result"]["isError"], true, "{guest_go}");
+    assert_eq!(stage().url, "https://localhost:8443/Thing?x=1");
+}
+
+#[test]
+fn a_press_that_writes_waits_for_its_approval_and_needs_url_elicitation() {
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bed = bed("press");
+    let _entered = bed.ctx.enter();
+    let host = ready(&bed, HOST);
+    stage().available = true;
+    let (_, started) = present(
+        &bed,
+        &host,
+        json!({"action": "start", "callSessionId": "C1"}),
+        json!({}),
+    );
+    assert_eq!(started["result"]["isError"], false, "{started}");
+
+    let save = json!({"action": "do", "press": "Save", "set": {"Name": "New"}});
+    let (status, refused) = present(&bed, &host, save.clone(), json!({}));
+    assert_eq!(
+        (status, refused["error"]["code"].as_i64()),
+        (400, Some(MISSING_CLIENT_CAPABILITY)),
+        "{refused}"
+    );
+    assert_eq!(
+        refused["error"]["data"]["requiredCapabilities"],
+        json!({"elicitation": {"url": {}}})
+    );
+
+    let (status, asked) = present(&bed, &host, save, url_caps());
+    assert_eq!(status, 200, "{asked}");
+    assert_eq!(asked["result"]["resultType"], "input_required", "{asked}");
+    assert_eq!(asked["result"]["inputRequests"]["approval"]["params"]["mode"], "url");
+    assert_eq!(
+        asked["result"]["_meta"]["org.moqui/approval"]["status"], "pending",
+        "{asked}"
+    );
+    // nothing ran, so the people in the call still see the page as it was
+    assert!(
+        stage()
+            .commands
+            .iter()
+            .all(|command| !matches!(command, BrowserCommand::Open { .. })),
+        "the browser did not move"
+    );
+}

@@ -21,13 +21,15 @@
 //! the exposure's title and description (an admin renames them for local terms) and `lockVersion`; past
 //! `max-direct-tools` services, `find_tools`, `describe_tools` and `run_tool` stand for them. Sorted by name.
 //!
+//! `present` (the presenter in a call, [`crate::tools::present`]) is listed when this node can work one.
+//!
 //! A call of a read tool runs with no run, under the read fence, as the caller. A call that may write (a write
-//! service, `run_tool`, `screen`, whose press of a saving button is held) is a run of the `mcp` surface: a conversation
-//! (for `screen` the one its `session` argument names, so a screen session goes on across calls; it answers the
-//! session with each result), one tool call, and the run's lease while it works, so its approvals, events and card are
-//! those of any run. The run ends with the call and stores the result; a write pauses it AuthRequired for its owner
-//! and answers `input_required` ([`super::state`]). The engine never steps such a run: a decision is read by the
-//! client's retry, which runs the approved call here, once.
+//! service, `run_tool`, `screen` or a `present` press, whose press of a saving button is held) is a run of the `mcp`
+//! surface: a conversation (for `screen` the one its `session` argument names, so a screen session goes on across
+//! calls; it answers the session with each result), one tool call, and the run's lease while it works, so its
+//! approvals, events and card are those of any run. The run ends with the call and stores the result; a write pauses
+//! it AuthRequired for its owner and answers `input_required` ([`super::state`]). The engine never steps such a run: a
+//! decision is read by the client's retry, which runs the approved call here, once.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -57,6 +59,7 @@ const READ_TOOLS: [&str; 5] = ["data", "discover", "screen", "search", "skill"];
 const LAZY_TOOLS: [&str; 3] = ["describe_tools", "find_tools", "run_tool"];
 const RUN_TOOL: &str = "run_tool";
 const SCREEN: &str = "screen";
+const PRESENT: &str = crate::tools::present::NAME;
 /// The argument of `screen` that names its session.
 const SESSION: &str = "session";
 /// The key of the approval's input request.
@@ -118,6 +121,10 @@ impl<'a> Ctx<'a> {
         if moqui_core::devtools::dev_aide_user(factory, &caller.user_id) {
             caps = caps.with([caps::DEV]);
         }
+        // the presenter in a call, when this node can start and work one (the `present` tool)
+        if crate::presenter::controls(factory) {
+            caps = caps.with([caps::PRESENT]);
+        }
         Ok(Self {
             factory,
             facade,
@@ -177,6 +184,11 @@ impl Listed {
             Runs::Tool(tool) => tool.spec().may_pause || !tool.spec().classification.is_read(),
             Runs::Service(entry) => !entry.classification.is_read(),
         }
+    }
+
+    /// Whether this call of it may write: `present` only when it presses a button, its other actions read.
+    fn may_write_with(&self, arguments: &Json) -> bool {
+        self.may_write() && (self.name != PRESENT || crate::tools::present::may_write(arguments))
     }
 
     /// The arguments of the registry tool: a service's go to `run_tool` by its catalog name, and `screen`'s session is
@@ -526,7 +538,7 @@ fn fresh(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json, digest: &str, meta: &
     let tool = listed
         .tool()
         .ok_or_else(|| McpError::internal("the tool is not registered on this server"))?;
-    if !listed.may_write() {
+    if !listed.may_write_with(arguments) {
         return Ok(Called::Now(direct(ctx, tool.as_ref(), &listed.tool_args(arguments))));
     }
     // a write is approved by its owner through a link: a client that cannot show one cannot make it
@@ -856,7 +868,8 @@ impl CallRun {
     fn invoke(&self, ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, input: Option<&ToolInput>) -> ToolOutcome {
         let mut sink = EventSink::new(ctx.factory, &ctx.facade, &self.run.run_id, &ctx.user.user_id);
         let mut budget = Budget::default();
-        let mut screen = (tool.spec().name == SCREEN).then(|| ScreenHandle::new(&self.run.conversation_id));
+        let mut screen =
+            matches!(tool.spec().name.as_str(), SCREEN | PRESENT).then(|| ScreenHandle::new(&self.run.conversation_id));
         let reference = ToolCallRef {
             tool_call_id: self.tool_call_id.clone(),
             provider_call_id: format!("mcp-{}", self.tool_call_id),

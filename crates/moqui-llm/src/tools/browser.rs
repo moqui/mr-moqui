@@ -109,7 +109,7 @@ impl AgentTool for BrowserTool {
 
 /// Why an `open` of `url` runs nothing: a path the screen tool would not open, or a URL that is not http or https. A
 /// web URL is left to the worker's network policy.
-fn refused_open(url: &str) -> Option<String> {
+pub(crate) fn refused_open(url: &str) -> Option<String> {
     let url = url.trim();
     if url.starts_with('/') {
         let factory: Arc<ExecutionContextFactory> = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))?;
