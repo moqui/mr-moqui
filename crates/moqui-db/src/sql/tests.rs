@@ -412,7 +412,8 @@ fn matches_uses_the_profile_fts_style() {
 }
 
 /// P3-20, Java's `FtsSql`: a `LIKE` on a `text-fts` field is the full-text predicate and a `LOWER(col) LIKE` per word of
-/// three or more characters; a prefix-only pattern, one with no such word, a field that is not `text-fts`, and a profile
+/// three or more characters; a prefix-only pattern, one with no such word, one that still contains a Han character
+/// after its wildcards are stripped (Latin mixed in stays `LIKE` too), a field that is not `text-fts`, and a profile
 /// with no `fts-style` stay SQL `LIKE`.
 #[test]
 fn like_on_a_text_fts_field_is_a_full_text_search() {
@@ -458,11 +459,19 @@ fn like_on_a_text_fts_field_is_a_full_text_search() {
     );
     assert_eq!(my.params[0], Value::string("+warehouse +big"));
 
-    for (dialect, pattern) in [(postgres, "ware%"), (postgres, "%an%"), (mysql, "%%")] {
+    for (dialect, pattern) in [
+        (postgres, "ware%"),
+        (postgres, "%an%"),
+        (postgres, "%合同管理%"),
+        (postgres, "%合同 management%"),
+        (mysql, "%%"),
+        (mysql, "%合同管理%"),
+        (mysql, "%合同 management%"),
+    ] {
         let plain = render(dialect, &Condition::like("body", Value::string(pattern)));
         assert!(
             plain.sql.contains("LIKE ?") && !plain.sql.contains("tsquery") && !plain.sql.contains("MATCH"),
-            "{}",
+            "{pattern}: {}",
             plain.sql
         );
     }
