@@ -59,7 +59,8 @@ pub struct GatedDeltaNet {
     pub eps: f64,
 }
 
-/// What the layer carries between calls: the convolution's last `taps - 1` input rows and each value head's state.
+/// What the layer carries between calls: the convolution's last `taps - 1` input rows and each value head's state. A
+/// decode step on the CPU updates `s` in place, so a clone shares it, as an attention state's clone shares its cache.
 #[derive(Debug, Clone)]
 pub struct DeltaState {
     /// `(taps - 1, channels)`.
@@ -109,18 +110,36 @@ impl GatedDeltaNet {
             scale: 1.0 / (dh as f32).sqrt(),
             gate_silu: false,
         };
-        let (out, s) = gated_delta_net(
-            &candle(&conv)?,
-            &candle(&ba)?,
-            &candle(&z)?,
-            &candle(&self.dt_bias)?,
-            &candle(&self.a)?,
-            &candle(&self.norm)?,
-            &candle(&state.s)?,
-            cfg,
-        )
-        .map_err(|e| Error::op(OP, &operands, e))?;
-        state.s = Tensor::from_candle(s).op(OP, &operands)?;
+        let s = candle(&state.s)?;
+        let out = if x.device().is_cpu() && x.dim(0).op(OP, &[("x", x)])? == 1 && s.is_contiguous() {
+            // A decode step: the state updated in place (a new 2 MB buffer each step, faulted in and written whole,
+            // cost more than the rule's arithmetic).
+            candle_nn::gated_delta_net::gated_delta_net_in_place(
+                &candle(&conv)?,
+                &candle(&ba)?,
+                &candle(&z)?,
+                &candle(&self.dt_bias)?,
+                &candle(&self.a)?,
+                &candle(&self.norm)?,
+                &s,
+                cfg,
+            )
+            .map_err(|e| Error::op(OP, &operands, e))?
+        } else {
+            let (out, s) = gated_delta_net(
+                &candle(&conv)?,
+                &candle(&ba)?,
+                &candle(&z)?,
+                &candle(&self.dt_bias)?,
+                &candle(&self.a)?,
+                &candle(&self.norm)?,
+                &s,
+                cfg,
+            )
+            .map_err(|e| Error::op(OP, &operands, e))?;
+            state.s = Tensor::from_candle(s).op(OP, &operands)?;
+            out
+        };
         let gated = Tensor::from_candle(out).op(OP, &operands)?;
         self.out.forward(&gated)
     }

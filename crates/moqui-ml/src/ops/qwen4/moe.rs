@@ -116,49 +116,61 @@ struct Routes {
 impl Moe {
     /// The layer's output for `x` `(T, d)`.
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        // The shared expert first: on a GPU it is queued, and runs while experts on the CPU work.
-        let shared = self.shared.forward(x)?;
         #[cfg(feature = "cuda")]
         let rows = x.dim(0).op(OP, &[("x", x)])?;
-        let routed = match &self.experts {
-            #[cfg(feature = "cuda")]
-            Experts::Stacked { gate, up, down, on_cpu }
-                if rows >= GROUPED_FROM && x.device().is_cuda() && !(*on_cpu && cpu_runs_prompts([gate, up, down])) =>
-            {
-                let routes = self.route(x, &self.router)?;
-                grouped_forward([gate, up, down], *on_cpu, x, &routes)?
-            }
-            Experts::Stacked {
-                gate,
-                up,
-                down,
-                on_cpu: false,
-            } => {
-                // Routed on the GPU too, so the step does not wait on the host here.
-                let routes = self.route(x, &self.router)?;
-                stacked_forward([gate, up, down], x, &routes)?
-            }
-            experts => {
-                let (host, routes) = if x.device().is_cuda() {
-                    // Routed on the GPU, which holds the router (its f32 product on the host cost a decode step 50 us
-                    // a layer); then the input and its routes to the host in one copy.
-                    self.routed_to_host(x)?
-                } else {
-                    // One copy of the input to the host, routed there by the CPU's copy of the router.
-                    let host = x.to_device(&Device::Cpu).op(OP, &[("x", x)])?;
-                    let logits = match &self.router_host {
-                        Some(router) => router.forward(&host)?,
-                        None => self.logits(&host, &self.router)?,
+        let routed = || -> Result<Tensor> {
+            Ok(match &self.experts {
+                #[cfg(feature = "cuda")]
+                Experts::Stacked { gate, up, down, on_cpu }
+                    if rows >= GROUPED_FROM
+                        && x.device().is_cuda()
+                        && !(*on_cpu && cpu_runs_prompts([gate, up, down])) =>
+                {
+                    let routes = self.route(x, &self.router)?;
+                    grouped_forward([gate, up, down], *on_cpu, x, &routes)?
+                }
+                Experts::Stacked {
+                    gate,
+                    up,
+                    down,
+                    on_cpu: false,
+                } => {
+                    // Routed on the GPU too, so the step does not wait on the host here.
+                    let routes = self.route(x, &self.router)?;
+                    stacked_forward([gate, up, down], x, &routes)?
+                }
+                experts => {
+                    let (host, routes) = if x.device().is_cuda() {
+                        // Routed on the GPU, which holds the router (its f32 product on the host cost a decode step 50 us
+                        // a layer); then the input and its routes to the host in one copy.
+                        self.routed_to_host(x)?
+                    } else {
+                        // One copy of the input to the host, routed there by the CPU's copy of the router.
+                        let host = x.to_device(&Device::Cpu).op(OP, &[("x", x)])?;
+                        let logits = match &self.router_host {
+                            Some(router) => router.forward(&host)?,
+                            None => self.logits(&host, &self.router)?,
+                        };
+                        let routes = self.top_k(&logits)?;
+                        (host, routes)
                     };
-                    let routes = self.top_k(&logits)?;
-                    (host, routes)
-                };
-                let out = match experts {
-                    Experts::Split(experts) => split_forward(experts, &host, &routes)?,
-                    Experts::Stacked { gate, up, down, .. } => fused_cpu_forward([gate, up, down], &host, &routes)?,
-                };
-                out.to_device(&x.device()).op(OP, &[("routed", &out)])?
-            }
+                    let out = match experts {
+                        Experts::Split(experts) => split_forward(experts, &host, &routes)?,
+                        Experts::Stacked { gate, up, down, .. } => fused_cpu_forward([gate, up, down], &host, &routes)?,
+                    };
+                    out.to_device(&x.device()).op(OP, &[("routed", &out)])?
+                }
+            })
+        };
+        let (shared, routed) = if x.device().is_cpu() {
+            // On the CPU the shared expert streams its weights (on candle's pool for its products) while the routing
+            // and the routed experts run (on rayon's), rather than before them.
+            let (shared, routed) = rayon::join(|| self.shared.forward(x), routed);
+            (shared?, routed?)
+        } else {
+            // The shared expert first: on a GPU it is queued, and runs while experts on the CPU work.
+            let shared = self.shared.forward(x)?;
+            (shared, routed()?)
         };
         // routed + shared * sigmoid(x . shared_gate), in one pass.
         let operands = [("x", x), ("routed", &routed), ("shared", &shared)];

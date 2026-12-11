@@ -225,6 +225,21 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        stream with the next one's start.
      - Beside the GPU, layers whose experts are on the CPU route on the GPU and bring the input and its routes to the
        host in one copy. Decode is 73-75 tok/s after warm-up (72 before).
+   - *Overlapping the weight stream in CPU decode, 2026-12-11.* A decode step (61 ms) spent 38.6 ms in the projections
+     and the head (about 90% of the memory's speed for their 2.26 GB), 12.5 ms in the routed experts (about 74%), and
+     10.6 ms in everything between, when the memory idles.
+     - Tried and dropped: a thread of its own that read the step's static weights (the packed tiles where candle had
+       made them) a window ahead of the phase the model was in. No window helped (24 MB: 15.5 against 16.3 tok/s;
+       2 MB: 16.1). On one CCD alone it cost 10%.
+       - The products already keep the memory busy, and the gaps average about 25 us.
+       - What one thread pulls in lands in one core's L2 and its own CCD's L3 (Zen's L3 is a victim cache, 32 MB a
+         CCD), while the products' threads spread over 12 cores and both CCDs.
+       - One CCD alone decodes at 15.1 tok/s, against 15.6-16.4 on both.
+     - Kept: the step's own threads stream through the gaps.
+       - The shared expert runs beside the routing and the routed experts (on candle's pool beside rayon's), about 1%.
+       - A decode step's delta rule updates its state in place (`gated_delta_net_in_place` in the fork). The new 2 MB
+         buffer each step, faulted in, zeroed and copied into, cost more than the arithmetic. 61 ms to 59 (16.8-16.9
+         tok/s, against llama.cpp's 16.7).
 5. **Then the engine (§5).**
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
