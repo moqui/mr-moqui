@@ -26,7 +26,7 @@ server beside these.
 | `tui` | `application/json` | `ScreenTui.js` | The terminal's JSON node document ([TUI](../ui/TUI.md)) |
 | `html-print`, `xsl-fo` | `text/html` | `ScreenHtmlPrint.js` | The print document, which becomes a PDF. `xsl-fo` is an alias: the macros see `html-print` |
 | `text` | `text/plain` | `ScreenText.js` | Fixed-width columns |
-| `csv` | `text/csv` | `ScreenCsv.js` | A header line and a line per row for each form-list |
+| `csv` | `text/csv` | `ScreenCsv.js` | A UTF-8 BOM, then a header line and a line per row for each form-list. The renderer writes the BOM as it opens the response (`sri::start_output`), so Excel reads the file as UTF-8 and not as the system code page; a screen whose actions sent their own response gets none |
 | `xml` | `text/xml` | `ScreenXml.js` | An element per screen, an entry per form-list row |
 | `xlsx` | the spreadsheet type | `ScreenXlsx.js` | A workbook with a sheet per form-list. A binary mode (`screen-output`): the unit fills the workbook with `sri.xlsx*` calls and writes no text |
 

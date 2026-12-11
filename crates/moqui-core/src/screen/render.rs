@@ -1427,7 +1427,7 @@ fn render_body(state: &RenderState) -> Result<(), Error> {
         wrap_json_envelope(state);
     }
     if !web::output_sent() && !state.dont_do_render.get() {
-        web::start_output(&super::sri::content_type_header(state));
+        super::sri::start_output(state);
     }
     Ok(())
 }
