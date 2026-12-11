@@ -33,6 +33,7 @@ use super::engram::EngramTable;
 use super::hyper::{combine, HyperConnection};
 use super::moe::{Expert, Experts, Moe};
 use super::ngram::{NgramHash, NgramHistory};
+use super::placement::{ModelSizes, PlacementConfig, Plan};
 use super::ple::{Ple, PleState};
 use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::{Linear, LinearWeight};
@@ -214,6 +215,8 @@ pub struct Qwen4 {
     pub d: usize,
     /// Where the dense weights, the state and the residual are.
     pub device: Device,
+    /// The longest piece a prompt is run in (0 for no limit).
+    pub prefill_chunk: usize,
 }
 
 /// Where a load puts the weights.
@@ -384,6 +387,7 @@ impl Qwen4 {
             hc,
             d,
             device: placement.device.clone(),
+            prefill_chunk: 0,
         })
     }
 
@@ -410,7 +414,46 @@ impl Qwen4 {
 
     /// The logits `(vocab,)` after `tokens`, which follow the state's.
     pub fn forward(&self, tokens: &[u32], state: &mut Qwen4State) -> Result<Vec<f32>> {
-        self.forward_traced(tokens, state, &mut |_, _| {})
+        let chunk = if self.prefill_chunk == 0 {
+            tokens.len().max(1)
+        } else {
+            self.prefill_chunk
+        };
+        let mut logits = Vec::new();
+        for piece in tokens.chunks(chunk) {
+            logits = self.forward_traced(piece, state, &mut |_, _| {})?;
+        }
+        Ok(logits)
+    }
+
+    /// Loads with the placement `config` plans for this device and model (plans/Qwen4-Local.md §5): the device by its
+    /// name, its free memory, the model's sizes from the body's header. Gives the plan too, to show.
+    pub fn load_with(body: &Path, engram: &Path, config: &PlacementConfig) -> Result<(Self, Plan)> {
+        use moqui_ml_meta::device::DeviceKind;
+        let kind = DeviceKind::parse(&config.device).map_err(|e| Error::Device(e.to_string()))?;
+        let device = crate::device::device(crate::tensor::Engine::Candle, kind)?;
+        let sizes = ModelSizes::read(body)?;
+        let plan = if device.is_cpu() {
+            Plan {
+                cpu_expert_layers: sizes.experts.len(),
+                budget: 0,
+                fixed: 0,
+                device_experts: 0,
+                host_experts: sizes.experts.iter().sum(),
+                prompt_copy: 0,
+            }
+        } else {
+            let free = crate::device::gpu_memory(&device).and_then(|m| m.available_bytes);
+            Plan::new(config, &sizes, free)?
+        };
+        let placement = Placement {
+            device,
+            cpu_expert_layers: plan.cpu_expert_layers,
+            engram_cache: config.engram_cache as usize,
+        };
+        let mut model = Self::load_on(body, engram, &placement)?;
+        model.prefill_chunk = config.prefill_chunk;
+        Ok((model, plan))
     }
 
     /// [`Self::forward`], showing `trace` the intermediate tensors under llama.cpp's names for them (`hc_mixed-0`,

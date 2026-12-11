@@ -28,6 +28,7 @@ pub mod hyper;
 pub mod model;
 pub mod moe;
 pub mod ngram;
+pub mod placement;
 pub mod ple;
 pub mod row_cache;
 
@@ -38,6 +39,7 @@ pub use hyper::{combine, HyperConnection, Mix};
 pub use model::{Placement, Qwen4, Qwen4State};
 pub use moe::{Expert, Experts, Moe};
 pub use ngram::{NgramHash, NgramHistory};
+pub use placement::{ModelSizes, PlacementConfig, Plan};
 pub use ple::{Ple, PleState};
 pub use row_cache::{CacheStats, RowCache};
 

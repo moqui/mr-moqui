@@ -549,3 +549,80 @@ fn engram_read_times() {
     run(&cached, "256 MB row cache, page cache cold");
     run(&cached, "256 MB row cache, the same tokens again");
 }
+
+/// The placement plans for several devices (plans/Qwen4-Local.md §5), from the body's header alone: an 8 GB GPU,
+/// this box's 16 GB ones (as much as is free on cuda:0 when built with CUDA), and an M1 Pro's Metal (about 24 GB).
+#[test]
+#[ignore = "needs the Qwen4 GGUF's header"]
+fn placement_plans() {
+    use moqui_ml::ops::qwen4::{ModelSizes, PlacementConfig, Plan};
+    let gib = 1u64 << 30;
+    for quant in ["UD-Q4_K_XL", "UD-IQ4_NL"] {
+        let sizes = ModelSizes::read(&shard(quant, 1)).unwrap();
+        println!(
+            "{quant}: dense {:.2} GB, experts {:.2} GB ({:.2} GB a layer at most), kv {} B a token, state {:.0} MB",
+            sizes.dense as f64 / gib as f64,
+            sizes.experts.iter().sum::<u64>() as f64 / gib as f64,
+            *sizes.experts.iter().max().unwrap() as f64 / gib as f64,
+            sizes.kv_per_token,
+            sizes.state as f64 / (1 << 20) as f64
+        );
+        for (what, budget) in [
+            ("8 GB GPU", 8 * gib - gib),
+            ("12 GB GPU", 12 * gib - gib),
+            ("16 GB GPU", 16 * gib - gib),
+            ("M1 Pro Metal, 24 GB", 24 * gib),
+        ] {
+            let config = PlacementConfig {
+                device_memory: Some(budget),
+                ..PlacementConfig::default()
+            };
+            match Plan::new(&config, &sizes, None) {
+                Ok(plan) => println!("  {what}: {}", plan.describe()),
+                Err(e) => println!("  {what}: {e}"),
+            }
+        }
+    }
+}
+
+/// Loads with the default placement on cuda:0 (`MOQUI_QWEN4_CUDA`) and runs a 512-token prompt and 64 tokens: the plan
+/// fits what the device has.
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB), a CUDA GPU and about 20 GB of memory"]
+fn default_placement_on_cuda() {
+    use moqui_ml::ops::qwen4::PlacementConfig;
+    let ordinal = std::env::var("MOQUI_QWEN4_CUDA").unwrap_or("0".into());
+    let config = PlacementConfig {
+        device: format!("cuda:{ordinal}"),
+        ..PlacementConfig::default()
+    };
+    let (model, plan) = Qwen4::load_with(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &config).unwrap();
+    println!("plan: {}", plan.describe());
+    let prompt: Vec<u32> = REFERENCE
+        .iter()
+        .flat_map(|r| r.prompt.iter().copied())
+        .cycle()
+        .take(512)
+        .collect();
+    let mut state = model.state(config.context).unwrap();
+    let started = std::time::Instant::now();
+    let mut logits = model.forward(&prompt, &mut state).unwrap();
+    let prefill = started.elapsed().as_secs_f32();
+    let started = std::time::Instant::now();
+    for _ in 0..64 {
+        let next = logits
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| i as u32)
+            .unwrap();
+        logits = model.forward(&[next], &mut state).unwrap();
+    }
+    let decode = started.elapsed().as_secs_f32();
+    println!(
+        "prefill 512 tokens {prefill:.2}s ({:.0} tok/s); decode 64 tokens {decode:.2}s ({:.1} tok/s)",
+        512.0 / prefill,
+        64.0 / decode
+    );
+}

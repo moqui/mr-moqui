@@ -161,6 +161,40 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
 - **Placement is set by config options,** tuned on the reference box (two 16 GB GPUs) and meant for other machines:
   8 GB GPUs, and an M1 Pro with 32 GB (about 24 GB for Metal).
 
+### Placement, started 2026-12-11
+
+`PlacementConfig` (`ops/qwen4/placement.rs`) has these fields:
+- `device`;
+- `device_memory`, a budget, or the device's free memory less `reserve` (512 MB);
+- `context` (8192) and `prefill_chunk` (512): prompts run in pieces of that size;
+- `cpu_expert_layers`, an override;
+- `engram_cache`.
+
+`ModelSizes` reads the dense weights, each layer's experts, the attention cache per token and the state from the
+GGUF's header. `Plan` puts the dense weights, the cache for the context, the state and a working area (384 KB per
+prompt token) on the device, then experts from the last layer down. It keeps room to copy one CPU layer's experts up
+for a prompt. `Qwen4::load_with` opens the device and loads by the plan.
+
+Plans for the two files, with the experts that stay on the CPU:
+
+| Budget | UD-Q4_K_XL | UD-IQ4_NL |
+|---|---|---|
+| 8 GB GPU (7 GB) | 34 layers on the CPU, 16.6 GB in RAM | 32 layers, 13.4 GB |
+| 12 GB GPU (11 GB) | 27 layers, 12.8 GB | 23 layers, 9.3 GB |
+| 16 GB GPU (15 GB) | 19 layers, 8.7 GB | 14 layers, 5.7 GB |
+| M1 Pro, 24 GB | all on the device | all on the device |
+
+- The 16 GB rows match what was found by trial: 19 for this file, and llama.cpp's `-ncmoe 14` for the IQ4_NL one.
+- On the 5070 Ti the default config planned 20 layers (14.5 GB budget). It peaked at 15.05 of 16.3 GB and ran a
+  512-token prompt at 463 tok/s and decode at 60 tok/s.
+- The IQ4_NL file's IQ4_XS experts have CPU kernels only so far.
+
+The M1 Pro is not there yet:
+- The fused ops (`gated_delta_net`, `hyper_connection`, `fused`) and `indexed_moe_forward` have no Metal kernels. On
+  Metal they need them, or the M1 runs everything on its CPU (which works today).
+- On 32 GB of unified memory the Q4_K_XL body (24.7 GB) is tight beside the OS. Unsloth's UD-Q3_K_XL (19.4 GB, K-quants)
+  is the likelier file.
+
 ## 6. Later: the engine
 
 - Devices per layer range in a load.
