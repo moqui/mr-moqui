@@ -948,7 +948,9 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-peek-sep::after { content:''; position:absolute; top:0; bottom:0; left:3px; width:1px; background:rgba(0,0,0,0.12); }
 .body--dark .m-peek-sep::after { background:rgba(255,255,255,0.16); }
 .m-peek-sep:hover::after { left:2px; width:3px; background:var(--q-primary); }
-.m-peek-pane { flex:none; min-width:320px; position:sticky; top:56px; max-height:calc(100vh - 64px); overflow:auto; padding:0 4px 8px 4px; }
+/* the pane's width (55%, or the width dragged to) gives way down to 320px when the list's 480px would not fit beside it
+   (a 1280px window with the menu open) */
+.m-peek-pane { flex:0 1 auto; min-width:320px; position:sticky; top:56px; max-height:calc(100vh - 64px); overflow:auto; padding:0 4px 8px 4px; }
 /* a side column of a row (the Book's chapter list and On this page): in view under the fixed header while the page
    scrolls, and scrolling inside the column when it is taller; below md the columns stack, so it must not stick over the
    text. The row's items-start keeps each column only as tall as itself, which is what gives sticky its range */
