@@ -309,7 +309,12 @@ Java to MR Moqui: a Maximal build with `llm-facade/mcp` `server-enabled` and `oa
 https base, `oauth-redirect-hosts` at its default (`claude.ai`), and its firewall open to [Anthropic's outbound
 addresses](https://platform.claude.com/docs/en/api/ip-addresses#outbound-ip-addresses). Run so far: the OAuth
 endpoints, the consent page and the MCP calls over HTTP in the tests (`V10OAuth`, `crates/moqui-host/tests/it/mcp.rs`,
-`remote_member.rs`), and Claude Code against a development server with a login key; guides [Connect-Claude](../docs/ai/Connect-Claude.md),
+`remote_member.rs`), and Claude Code against a development server with a login key. Dec 11, 2026, on a development
+server: the chat agent answered a mention in a room on Claude Haiku (the dev conf's `claude-haiku`, the key in
+`runtime/.env`), the message handed to it after its commit; and a webhook remote member on loopback (push
+`allow-http`, `allow-hosts` 127.0.0.1) was woken by a mention, its wake carrying the turn, and headless Claude Code as
+the member read the room with `chat_get_timeline` and answered in the thread with `chat_reply`, both over MCP with the
+member's login key. Guides [Connect-Claude](../docs/ai/Connect-Claude.md),
 [MCP](../docs/ai/MCP.md).
 
 | Area | Item | Source |
