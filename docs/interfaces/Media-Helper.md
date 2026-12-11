@@ -186,10 +186,16 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   `progress` whose `memory_bytes` is over it; and on macOS the helper's resident memory, read with `sysinfo` each
   second while a job runs). Past any of them, or on a crash, the helper is killed, its job fails, and the supervisor
   starts it again with backoff; a helper whose caller stopped waiting is not given to another until it is replaced. A
-  helper not installed, refused at its hello, or that ends before its hello (a moqui-gpl-helper without the `media`
-  subcommand) makes the pool unavailable: a job is answered `notAvailable` at once, never left waiting. The pool is
-  started at boot when `media@enabled`, and again when what it runs with changes (the helper's program, the workers,
-  the limits, the presets).
+  helper not installed, refused at its hello, or that ends before its hello makes the pool unavailable: a job is
+  answered `notAvailable` at once, never left waiting. The pool is started at boot when `media@enabled`, and again
+  when what it runs with changes (the helper's program, the workers, the limits, the presets).
+- **A helper without the subcommand** (`subcommand.rs`): before the pool starts, the helper's program is asked
+  `media --help` once. A moqui-gpl-helper built without FFmpeg answers `Unrecognized argument: media`, and then no
+  pool is started, so nothing starts it again and again with backoff. The startup report says "Media helpers failed:
+  moqui-gpl-helper has no media subcommand (built without FFmpeg)", one warning names the program, and
+  `get#MediaStatus`, the readiness check and every job answer unavailable with that reason. The program is asked
+  again when its file changes (path, size or time), so a helper built again with media is found without a restart.
+  Any other answer (not installed, another failure, no answer in 5 seconds) is left to the pool.
 - **A job** (`jobs.rs`, `jobdir.rs`, `resources.rs`): a helper is held first, so a caller refused `busy` or waiting
   copies nothing and the disk the jobs take is bounded by the workers; then the free disk space under the helper's root
   is checked (the source and 256 MiB; `noSpace` below it, where the system says it: Unix); then the job's directories
@@ -289,6 +295,9 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   variant made once and a new version's made again (`cargo test -p moqui-host --lib media`); and, opt in, a real probe
   and thumbnail with the built helper (`MOQUI_GPL_HELPER=<path> cargo test -p moqui-host --lib media -- --ignored`).
   `runtime/components/base/framework/test/MediaServices.spec.js`: access refused and not available without a helper.
+- `crates/moqui-host/src/media/subcommand_tests.rs`: shell scripts as the helper, one with the subcommand, one
+  without it (asked again once the file changes), and one that fails another way or is not there
+  (`cargo test -p moqui-host --lib media::subcommand`, unix only).
 - `crates/moqui-host/src/media/probe_cache_tests.rs`: a probe on the fake helper kept and answered again with no job,
   two at once sharing one job, a file the helper cannot read marked and answered so for a while, the name a listing
   computes the one a probe writes, both swept as variants. `runtime/components/base/framework/test/FilePreviewMedia.spec.js`:

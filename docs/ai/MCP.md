@@ -29,13 +29,15 @@ The server is off by default; while it is off `/mcp` and its documents answer 40
 </llm-facade>
 ```
 
-- `moqui_conf__llm_facade__mcp__server_enabled=true` turns it on. A caller needs the `McpServerUse` and `AgentUse` permissions.
+- `moqui_conf__llm_facade__mcp__server_enabled=true` turns it on. A caller needs the `McpServerUse` and `AgentUse`
+  permissions, which the seed group `AGENT_MCP_USERS` grants ([Connect-Claude](Connect-Claude.md) for Claude's clients).
 - `agent` names the `AgentDefinition` that bounds the tools: it must serve `mcp` and have `exposeMcp="Y"` (the seed's
   `mcp` agent does). Its `AgentToolPolicy` rows are the server's allowlist and its role group the MCP role group, kept
   apart from the assistant's; what a caller gets is their own authority ∩ that role group ∩ that policy (plan 4.3). The
   agent has no model: nothing is generated on the server.
 - A service becomes a tool with an `AgentToolExposure` row whose `exposeMcp="Y"` (System › LLM › Tools); `exposeAssistant`
-  is the drawer's, separately. The row's `title` and `description` are what MCP clients show and models read, so an
+  is the drawer's, separately. The framework's seed exposes a starter set of chat and report reads
+  ([Connect-Claude](Connect-Claude.md#turning-on-the-server)). The row's `title` and `description` are what MCP clients show and models read, so an
   admin renames a tool for local terms there; each edit moves `lockVersion` on, which `tools/list` gives as
   `_meta["org.moqui/lockVersion"]`.
 - `request-state-key` (standard base64, 32 bytes or more) signs the `requestState` of a write waiting for its approval;

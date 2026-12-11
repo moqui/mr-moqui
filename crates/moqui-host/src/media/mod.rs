@@ -25,7 +25,8 @@
 //!   services check the caller's view of the source first, as `get#Preview` does, and code of the server that calls
 //!   these has checked its own.
 //! - **Without a helper** (none installed, one without the `media` subcommand, `media@enabled` false) every job answers
-//!   [`JobError::NotAvailable`]; nothing else of the server waits on it.
+//!   [`JobError::NotAvailable`]; nothing else of the server waits on it. A helper known to have no `media` subcommand
+//!   ([`subcommand`]) is not started at all, so no pool starts it again and again; it is asked again when it changes.
 
 pub(crate) mod cards;
 pub(crate) mod compose;
@@ -39,6 +40,7 @@ pub(crate) mod probe_cache;
 pub(crate) mod resources;
 pub(crate) mod services;
 pub(crate) mod settings;
+pub(crate) mod subcommand;
 pub(crate) mod types;
 pub(crate) mod variant;
 
@@ -178,10 +180,27 @@ fn pool_config(settings: &MediaSettings, presets: Vec<AdminPreset>, root_base: s
     }
 }
 
-/// The pool for the settings of now, started (or started again) as they ask; `None` with `media@enabled` false.
+/// The helper's program for `settings`, as looked up.
+fn helper_program(settings: &MediaSettings) -> String {
+    moqui_helper::lookup::helper_command(&settings.helper_command, moqui_helper::lookup::GPL_HELPER)
+}
+
+/// Why no pool is started though `media@enabled`: the helper's program has no `media` subcommand.
+fn without_media(settings: &MediaSettings) -> Option<String> {
+    settings
+        .enabled
+        .then(|| subcommand::missing(&helper_program(settings)))
+        .flatten()
+}
+
+/// The pool for the settings of now, started (or started again) as they ask; `None` with `media@enabled` false, or
+/// with a helper that has no `media` subcommand ([`without_media`]).
 fn current_pool(factory: &ExecutionContextFactory, settings: &MediaSettings) -> Option<Arc<Pool>> {
+    let program = helper_program(settings);
+    // asked before the lock: asking a changed program waits up to its answer, and status and jobs take the lock too
+    let missing = settings.enabled && subcommand::missing(&program).is_some();
     let mut slot = lock(&media().current);
-    if !settings.enabled {
+    if !settings.enabled || missing {
         let old = slot.take();
         drop(slot);
         drop(old);
@@ -189,7 +208,7 @@ fn current_pool(factory: &ExecutionContextFactory, settings: &MediaSettings) -> 
     }
     let presets = presets(factory);
     let key = PoolKey {
-        program: moqui_helper::lookup::helper_command(&settings.helper_command, moqui_helper::lookup::GPL_HELPER),
+        program,
         workers: settings.workers,
         threads: settings.threads,
         queue: settings.queue,
@@ -227,9 +246,9 @@ fn current_pool(factory: &ExecutionContextFactory, settings: &MediaSettings) -> 
 /// A pool that can take a job now: started, and settled on whether it has a helper.
 fn ready_pool(factory: &ExecutionContextFactory, settings: &MediaSettings) -> Result<Arc<Pool>, JobError> {
     let Some(pool) = current_pool(factory, settings) else {
-        return Err(JobError::NotAvailable(
-            "it is turned off on this server (media@enabled)".to_string(),
-        ));
+        return Err(JobError::NotAvailable(without_media(settings).unwrap_or_else(|| {
+            "it is turned off on this server (media@enabled)".to_string()
+        })));
     };
     match pool.settle(SETTLE) {
         Availability::Unavailable(why) => Err(JobError::NotAvailable(why)),
@@ -239,14 +258,20 @@ fn ready_pool(factory: &ExecutionContextFactory, settings: &MediaSettings) -> Re
 
 /// Starts the media helpers at boot when `media@enabled`, so the status and the readiness check say at once whether
 /// one is there. Nothing fails the boot: a helper not installed is said in System › Monitor › Media and the readiness
-/// check, and looked for again with the backoff.
+/// check, and looked for again with the backoff; a helper without the `media` subcommand is not started, and the
+/// report says so.
 pub fn install(factory: &Arc<ExecutionContextFactory>) {
     let settings = MediaSettings::current();
-    let state = if settings.enabled {
+    let state = if !settings.enabled {
+        moqui_core::startup::State::off("media@enabled is false")
+    } else if without_media(&settings).is_some() {
+        moqui_core::startup::State::failed(format!(
+            "{} has no media subcommand (built without FFmpeg)",
+            moqui_helper::lookup::GPL_HELPER
+        ))
+    } else {
         current_pool(factory, &settings);
         moqui_core::startup::State::on(format!("{} media helpers started", settings.workers))
-    } else {
-        moqui_core::startup::State::off("media@enabled is false")
     };
     moqui_core::startup::integration(factory, "Media helpers", state);
 }
@@ -298,8 +323,15 @@ pub fn status(factory: &ExecutionContextFactory, settle: bool) -> MediaStatus {
     MediaStatus {
         built: BUILT,
         enabled: settings.enabled,
-        program: moqui_helper::lookup::helper_command(&settings.helper_command, moqui_helper::lookup::GPL_HELPER),
-        pool: pool.map(|pool| view(pool.status())),
+        program: helper_program(&settings),
+        pool: pool.map(|pool| view(pool.status())).or_else(|| {
+            without_media(&settings).map(|why| PoolStatusView {
+                state: "unavailable".to_string(),
+                reason: Some(why),
+                workers: settings.workers,
+                ..PoolStatusView::default()
+            })
+        }),
         settings: Some(MediaSettingsView {
             workers: settings.workers,
             queue: settings.queue,

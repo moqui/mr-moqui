@@ -1,0 +1,66 @@
+# Connecting Claude
+
+How Claude reaches a Moqui server: Claude Code and the Claude API over the [MCP server](MCP.md), each as a Moqui user
+with that user's permissions, and every write approved by a person in Moqui. claude.ai's connectors (and so Claude Duet
+and Cowork) sign in with OAuth, which the MCP server does not have yet ([MCP, Not yet](MCP.md#not-yet)).
+
+## An account for each agent
+
+Connect an agent as its own user, not as a person's login:
+
+- Make a user for the agent and the job (`claude-ops`, `claude-dev`), and give it only the groups that job needs: a login
+  key carries all of its user's authority.
+- Add the user to `AGENT_MCP_USERS`, which grants `McpServerUse` and `AgentUse`. A person who connects their own Claude
+  Code needs the same group.
+- Make a login key for it: `POST /rest/login` as that user with `createLoginKey=true` and a `deviceName` (`Claude
+  Code`) answers a `loginKey`, which then shows in the user's device list, where signing it out ends it. An
+  `LlmApiClient` row with the `mcp` scope bounds the credential further: allowed agents ([MCP,
+  Authentication](MCP.md#authentication)).
+- Every write over MCP waits for a person, who approves or rejects it in Moqui through the link the client shows; the
+  agent can never approve its own write. `AgentRun`, `AgentToolCall` and `AgentApproval` record who asked and who
+  decided.
+
+## Turning on the server
+
+`moqui_conf__llm_facade__mcp__server_enabled=true` (or `<mcp server-enabled="true"/>` in the conf), with `public-url`
+set to the server's https base when it is behind a proxy ([MCP, Turning it on](MCP.md#turning-it-on)). The server
+always lists the read tools `screen`, `data`, `search`, `skill` and `discover`; an admin exposes more services as tools
+in System › LLM › Tools.
+
+The framework's seed adds a starter set of read tools, each run as the caller with the caller's grants:
+
+| Tool | Service | What it reads |
+| --- | --- | --- |
+| `chat_find_rooms` | `ChatServices.find#Rooms` | The caller's rooms, with unread and mention counts |
+| `chat_get_timeline` | `ChatServices.get#Timeline` | A page of one room's messages, a thread, or the pinned ones |
+| `chat_search` | `ChatServices.search#ChatEvents` | Messages matching a text in the caller's rooms |
+| `chat_unread_counts` | `ChatServices.get#UnreadCounts` | The caller's unread and mention counts by room |
+| `report_run_query` | `ReportServices.run#Query` | One report engine query over a dataset the caller is granted, such as the telemetry datasets `otel_logs`, `otel_spans` and `otel_metrics` |
+
+An agent's chat read (`ec.user.agentId` set: an MCP or A2A call, a drawer, chat or job run) gets no encrypted room, whose
+text the server does not have, and no room with a member from outside the organization (`EXTERNAL_USER`), whose
+messages are not sent to an agent's model: `get#Timeline` refuses such a room and `search#ChatEvents` searches only the
+caller's other rooms (`ChatServices.find#AgentHiddenRooms`), the rule the chat agent follows when it is mentioned.
+
+## Claude Code
+
+```sh
+export MOQUI_KEY=...   # the agent user's login key
+claude mcp add --transport http moqui https://moqui.example.com/mcp --header "Authorization: Bearer ${MOQUI_KEY}"
+```
+
+Claude Code shows a write's approval link as a dialog; open it, approve in Moqui, and Claude Code's retry runs the write
+once. For a shared project, put the server in `.mcp.json` with `"headers": {"Authorization": "Bearer ${MOQUI_KEY}"}`
+so the key stays in each developer's environment.
+
+- **On a laptop** Claude Code can also drive the apps over ssh with `agent-apps` ([TUI](../ui/TUI.md)); its writes run
+  with the key's authority and are not approved, so keep it to trusted developers.
+- **In a cloud session** the network goes through a proxy with an allowlist: add the Moqui host to it, and give the key
+  as the environment's secret. ssh is not available there.
+
+## The Claude API and the Agent SDK
+
+The Messages API's MCP connector takes the server's URL and the login key as `authorization_token`; the Agent SDK takes
+the same as an HTTP MCP server with an `Authorization` header. A run with no person at hand can read, but its writes wait
+for an approval nobody sees: give such an agent read tools only, or an admin sets a service's approval mode to policy
+(System › LLM › Tools) where running it at once is acceptable.
