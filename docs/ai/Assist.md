@@ -1671,7 +1671,9 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
   `anthropic-version: 2023-06-01` and `anthropic-beta: experimental-cc-routine-2026-04-01`: the same facts in a few
   lines, the message wrapped as `<untrusted from="chat">`, and the calls to make. The shapes are `webhook_body` and
   `routine_body` in `remote_member.rs`; the routine's text keeps the room's and the sender's names inside the untrusted
-  block, on one line each. A routine's fire has no idempotency key, so a retried wake can start a second session. A
+  block, on one line each. A routine's fire has no idempotency key, so its wake is sent again only when it cannot
+  have started a session (`remote_member::routine_may_retry`): a connection never made, or a 429, 500 or 503 (not
+  before its `Retry-After`); a timeout, a connection lost after sending or another answer fails it for good. A
   wake's stored body keeps its token only while it waits: once delivered, or failed for good, the outbox keeps it as
   `mrt_[redacted]`. Changing or removing the endpoint (`store#AgentRemoteEndpoint`) fails the agent's wakes still
   waiting, and a wake is sent only while its turn is open and the endpoint is on at the URL it was made for; another

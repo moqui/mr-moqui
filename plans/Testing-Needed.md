@@ -300,6 +300,28 @@ The listener registry and its switches ([Runtime-Config](archive/Runtime-Config.
 | SIP | A SIP listener opened by the retry while a real trunk is registered and a call is up | [RC11 follow-ups](archive/Runtime-Config.md#rc11-follow-ups) |
 | Podman | The image's health check on `https://127.0.0.1:8443/health` with 8443 and 2222 published | [§3.9](archive/Runtime-Config.md#39-defaults) |
 
+### A public server: claude.ai and Claude Code routines
+
+These need an MR Moqui server on the internet with a publicly trusted certificate: claude.ai's connectors and a Claude
+Code routine's cloud session reach `/mcp` from Anthropic's addresses, never a development machine. The plan is to stage
+one on demo.moqui.org, replacing the Moqui Java demo there, and to use it as the test server while we move from Moqui
+Java to MR Moqui: a Maximal build with `llm-facade/mcp` `server-enabled` and `oauth-enabled`, `public-url` set to its
+https base, `oauth-redirect-hosts` at its default (`claude.ai`), and its firewall open to [Anthropic's outbound
+addresses](https://platform.claude.com/docs/en/api/ip-addresses#outbound-ip-addresses). Run so far: the OAuth
+endpoints, the consent page and the MCP calls over HTTP in the tests (`V10OAuth`, `crates/moqui-host/tests/it/mcp.rs`,
+`remote_member.rs`), and Claude Code against a development server with a login key; guides [Connect-Claude](../docs/ai/Connect-Claude.md),
+[MCP](../docs/ai/MCP.md).
+
+| Area | Item | Source |
+|---|---|---|
+| Server | The demo.moqui.org deployment itself: the server, its certificate and DNS, the settings above, a user in `AGENT_MCP_USERS` for each tester, and the demo data a tester may change | [Run-Deploy](../docs/Run-Deploy.md) |
+| claude.ai connector | Settings › Connectors › Add custom connector with `https://<host>/mcp`: Claude registers (DCR, or a Client ID Metadata Document: the live CIMD fetch has never run), the consent page signs in (a sign-in older than five minutes confirms by password, then a TOTP or a code sent by email or SMS), **Ask before changes** and **Read only**; a read, a `chat_post` and a `screen` save approved through the link in the chat; Read only lists no write and no `present`; the access token's refresh after 60 minutes; a revoke in the user's devices ending it; an organization owner's connector for everyone | [Connect-Claude, claude.ai](../docs/ai/Connect-Claude.md#claudeai-custom-connectors), [MCP, OAuth](../docs/ai/MCP.md#oauth) |
+| Duet, Cowork and the apps | The same connector from Claude Duet and Cowork and the desktop and mobile apps: which of them show the URL elicitation (approval) link, and what a write does where none is shown (Cowork and scheduled runs are documented to lack it) | [Connect-Claude](../docs/ai/Connect-Claude.md) |
+| Static header connector | A custom connector with a static `Authorization: Bearer <login key>` header instead of OAuth (all plans; on Team and Enterprise the owner's one key is everyone's) | [Connect-Claude](../docs/ai/Connect-Claude.md) |
+| Routine as a room member | A Claude Code routine with an API trigger as a room's remote member: the `.mcp.json` committed in its repository with `Authorization: Bearer ${MOQUI_MCP_KEY}` and the key on its own cloud environment (whether the variable fills the header in a routine's session); the account's own connectors removed from it; its saved prompt reading the `<routine-fire-payload>`; a mention waking it, `chat_get_timeline` and `chat_reply` with the turn token, a write auto-bound to its one open turn as a card a person in the room approves | [Connect-Claude, A Claude Code routine](../docs/ai/Connect-Claude.md#a-claude-code-routine-as-a-room-member), [Assist, Remote members](../docs/ai/Assist.md#remote-members) |
+| Routine fires | The fire API's answers as the wake sees them: a 429 or 503 tried again after its `Retry-After`, a timeout not sent again (no second session) and the room told; the 30 fires an hour per routine; a follow-up to a turn still waiting for its first reply folded into it, and one after a reply firing a new session | [Assist, Remote members](../docs/ai/Assist.md#remote-members) (`routine_may_retry`) |
+| Presenter from claude.ai | `present` through the connector in a call on the server: a host's Claude starts the presenter, shows screens, and a press approved in the chat and as a card in the call's room | [Connect-Claude, Presenting](../docs/ai/Connect-Claude.md#presenting-a-screen-in-a-call) |
+
 ## Tests to write
 
 | Area | Item | Source |
