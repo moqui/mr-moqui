@@ -285,6 +285,18 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        - the Q8_0 matvec's efficiency, and its input's quantizing fused into it;
        - top-k routing;
        - folding the small ops.
+   - *The Q8_0 matvec, 2026-12-11.* MMVQ (llama.cpp's kernel, quantizing the input first) is about 89% of the
+     bandwidth on the large projections (`qkvz` at 33.5 us). It falls short on short rows, with one block of threads
+     a row: the hyper-connection's 8192 by 256 projection took 8.1 us, its floor 2.5.
+     - A kernel of our own (the fork's `gemv`) reads the f32 input without the quantizing pass and puts several rows
+       in a block of threads.
+     - On long rows it lost to MMVQ. Its per-thread 2-byte loads, a Q8_0 block being 34 bytes, took `qkvz` to
+       39.6 us, and staging a block's rows in shared memory with 16-byte loads to 49.9.
+     - So it takes only rows of up to 256 values: the 8192 by 256 projection runs in 5.1 us, without its quantize
+       kernel. A decode step's kernels went from 6.86 ms to 6.56, 1,749 kernels to 1,668. Decode is about 73-75 tok/s,
+       within its noise.
+     - What is left in the matvecs is small: MMVQ's smaller shapes (512 and 260 rows, 2.4 and 4.3 us), and an input
+       quantized once for the projections that share it (q, k and v; qkvz and ba; the shared expert's gate and up).
 5. **Then the engine (§5).**
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
