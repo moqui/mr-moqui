@@ -13,11 +13,13 @@
  */
 
 //! The MCP server's `present` tool on the in-memory database, with the host's presenter, its browser and the screen
-//! sessions faked: a binary of its own, since those are installed for the whole process. The fake presenter stands for
-//! the host's (`crates/moqui-host/src/presenter/control.rs`): only the host of the call starts, its hold is keyed by
-//! its request's key, and the browser provider takes only that key of that user. Not listed while the presenter is
-//! not available; a non-host refused; a host starts and `go` changes the page the call sees; a press that writes is
-//! held for its approval, and a client without URL elicitation is refused it with -32021.
+//! sessions faked: a binary of its own, since those are installed for the whole process. The fake presenter only
+//! answers as the host's might; who may start and direct a presenter is decided, and tested, on the host's side
+//! (`crates/moqui-host/src/presenter/control_tests.rs`). Here: the tool is not listed while the presenter is not
+//! available; a refusal of the host's is said to the client and nothing reaches the browser; a start then `go`
+//! changes the page the call sees, with no run; a browser on another node is said plainly; a press that writes is held
+//! for its approval, and a client without URL elicitation is refused it with -32021; a paused presenter presses
+//! nothing.
 
 use std::sync::{Arc, Mutex};
 
@@ -51,6 +53,9 @@ struct Stage {
     started: bool,
     url: String,
     commands: Vec<BrowserCommand>,
+    /// The session's status and whether its browser is on this node.
+    status: String,
+    elsewhere: bool,
 }
 
 static STAGE: Mutex<Stage> = Mutex::new(Stage {
@@ -58,6 +63,8 @@ static STAGE: Mutex<Stage> = Mutex::new(Stage {
     started: false,
     url: String::new(),
     commands: Vec::new(),
+    status: String::new(),
+    elsewhere: false,
 });
 
 fn stage() -> std::sync::MutexGuard<'static, Stage> {
@@ -65,18 +72,25 @@ fn stage() -> std::sync::MutexGuard<'static, Stage> {
 }
 
 fn control() -> Control {
+    let stage = stage();
     Control {
         key: CONTROL_KEY.to_string(),
         presenter_session_id: "P1".to_string(),
         call_session_id: "C1".to_string(),
         room_id: String::new(),
-        status: "AgpnLive".to_string(),
-        url: stage().url.clone(),
+        status: if stage.status.is_empty() {
+            "AgpnLive".to_string()
+        } else {
+            stage.status.clone()
+        },
+        url: stage.url.clone(),
         title: "Thing".to_string(),
+        origin: "https://localhost:8443".to_string(),
+        local: !stage.elsewhere,
     }
 }
 
-/// The host's presenter, as its checks decide: a host of call C1 starts, and only they direct it.
+/// A stand-in for the host's presenter: HOST starts in call C1, and only HOST is answered a hold.
 struct FakePresenter;
 
 impl PresenterHooks for FakePresenter {
@@ -409,6 +423,7 @@ fn a_host_starts_and_goes_and_a_non_host_is_refused() {
     let guest = ready(&bed, GUEST);
     stage().available = true;
 
+    // the presenter's refusals (here the fake's) come back as the tool's error, and nothing reaches the browser
     let (status, refused) = present(
         &bed,
         &guest,
@@ -418,9 +433,9 @@ fn a_host_starts_and_goes_and_a_non_host_is_refused() {
     assert_eq!(status, 200, "{refused}");
     assert_eq!(refused["result"]["isError"], true, "{refused}");
     assert!(text(&refused).contains("Call not found"), "{refused}");
-    assert!(!stage().started);
     let (_, nothing) = present(&bed, &guest, json!({"action": "look"}), json!({}));
     assert!(text(&nothing).contains("You direct no presenter"), "{nothing}");
+    assert!(stage().commands.is_empty());
 
     let (_, started) = present(
         &bed,
@@ -445,10 +460,13 @@ fn a_host_starts_and_goes_and_a_non_host_is_refused() {
         .count()
         .unwrap();
     assert_eq!(runs, 0, "start and go make no run");
-    // the guest's call never reaches the browser
-    let (_, guest_go) = present(&bed, &guest, json!({"action": "go", "path": "/Thing"}), json!({}));
-    assert_eq!(guest_go["result"]["isError"], true, "{guest_go}");
-    assert_eq!(stage().url, "https://localhost:8443/Thing?x=1");
+    // a session whose browser another node works is said plainly, and nothing is sent
+    stage().elsewhere = true;
+    let sent = stage().commands.len();
+    let (_, elsewhere) = present(&bed, &host, json!({"action": "look"}), json!({}));
+    assert_eq!(elsewhere["result"]["isError"], true, "{elsewhere}");
+    assert!(text(&elsewhere).contains("sticky sessions"), "{elsewhere}");
+    assert_eq!(stage().commands.len(), sent);
 }
 
 #[test]
@@ -494,4 +512,9 @@ fn a_press_that_writes_waits_for_its_approval_and_needs_url_elicitation() {
             .all(|command| !matches!(command, BrowserCommand::Open { .. })),
         "the browser did not move"
     );
+    // a paused presenter stops acting at once: a press is refused before any screen runs
+    stage().status = "AgpnPaused".to_string();
+    let (_, paused) = present(&bed, &host, json!({"action": "do", "press": "Save"}), url_caps());
+    assert_eq!(paused["result"]["isError"], true, "{paused}");
+    assert!(text(&paused).contains("not live (AgpnPaused)"), "{paused}");
 }

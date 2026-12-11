@@ -102,18 +102,19 @@ pub trait PresenterHooks: Send + Sync {
         Err(NOT_AVAILABLE.to_string())
     }
 
-    /// End the presenter of `control` as `user_id`, through `end#PresenterSession` (a host of its call, or an
-    /// AgentAdmin).
+    /// Stop the presenter `session` names, else `user_id`'s only one: a host of its call (or an AgentAdmin) ends it
+    /// through `end#PresenterSession`, whoever holds it; a director lets go of their hold and it goes on. Answers what
+    /// happened, for the client.
     ///
     /// # Errors
     ///
-    /// Why it did not end, said to the client.
+    /// Why it did not stop, said to the client.
     fn control_stop(
         &self,
         _factory: &Arc<ExecutionContextFactory>,
         _user_id: &str,
-        _control: &Control,
-    ) -> Result<(), String> {
+        _session: Option<&str>,
+    ) -> Result<String, String> {
         Err(NOT_AVAILABLE.to_string())
     }
 
@@ -153,6 +154,10 @@ pub struct Control {
     /// The content tab's page.
     pub url: String,
     pub title: String,
+    /// The origin the content tab opens this server at: a page of another origin is not one of its screens.
+    pub origin: String,
+    /// The session's browser is on this node: only here do its commands reach its worker.
+    pub local: bool,
 }
 
 fn hooks() -> Result<Arc<dyn PresenterHooks>, String> {
@@ -190,9 +195,13 @@ pub fn control(
 ///
 /// # Errors
 ///
-/// Why it did not end.
-pub fn control_stop(factory: &Arc<ExecutionContextFactory>, user_id: &str, control: &Control) -> Result<(), String> {
-    hooks()?.control_stop(factory, user_id, control)
+/// Why it did not stop.
+pub fn control_stop(
+    factory: &Arc<ExecutionContextFactory>,
+    user_id: &str,
+    session: Option<&str>,
+) -> Result<String, String> {
+    hooks()?.control_stop(factory, user_id, session)
 }
 
 /// The chat user who posts an MCP presenter write's card in `room_id`, if the room has a live presenter.

@@ -957,6 +957,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="threadRootEventSeq" type="number-integer"><description>The room thread the answer goes to (a mention's)</description></field>
         <field name="narrated" type="text-indicator"><description>Its run's first line went to the room</description></field>
         <field name="outcome" type="text-medium"><description>One line of what the run found, given to later requests</description></field>
+        <field name="lastCallDate" type="date-time"><description>An MCP client's hold (agentRunId mcp:...): its last call,
+            let go after calls/presenter@mcp-hold-minutes with none</description></field>
         <field name="requestDate" type="date-time"/>
         <field name="startDate" type="date-time"/>
         <field name="endDate" type="date-time"/>

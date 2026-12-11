@@ -151,7 +151,7 @@ fn host_of(facade: &EntityFacade, call: &EntityValue, user_id: &str) -> Result<b
 }
 
 /// Whether `user_id` may control `session`: a host of its call, or an AgentAdmin.
-fn controls(facade: &EntityFacade, session: &EntityValue, user_id: &str) -> Result<bool, LibError> {
+pub(crate) fn controls(facade: &EntityFacade, session: &EntityValue, user_id: &str) -> Result<bool, LibError> {
     if moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
         return Ok(true);
     }
@@ -1334,9 +1334,9 @@ impl moqui_llm::presenter::PresenterHooks for Hooks {
         &self,
         factory: &Arc<ExecutionContextFactory>,
         user_id: &str,
-        control: &moqui_llm::presenter::Control,
-    ) -> Result<(), String> {
-        super::control::stop(factory, user_id, control)
+        session: Option<&str>,
+    ) -> Result<String, String> {
+        super::control::stop(factory, user_id, session)
     }
 
     fn card_sender(&self, facade: &EntityFacade, room_id: &str) -> Option<String> {

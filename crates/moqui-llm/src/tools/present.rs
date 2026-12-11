@@ -46,6 +46,10 @@ use moqui_lib::object::Value;
 
 pub const NAME: &str = "present";
 
+/// Why a browser command is not sent from this node.
+const OTHER_NODE: &str = "This presenter's browser is worked by another node of the cluster, and present's calls must \
+                          reach that node: route this MCP client's requests to one node (sticky sessions).";
+
 /// The actions, in the order the description gives them.
 const ACTIONS: [&str; 7] = ["start", "look", "go", "find", "do", "size", "stop"];
 
@@ -144,21 +148,18 @@ impl AgentTool for PresentTool {
         if action == "start" {
             return start(&factory, &user, &args);
         }
+        if action == "stop" {
+            // the host's own act, as the panel's End, with no hold needed: it writes the presenter's rows
+            let _lifted = fence::lift();
+            return match presenter::control_stop(&factory, &user, text(&args, "session")) {
+                Ok(said) => ToolOutcome::text(said),
+                Err(why) => ToolOutcome::Failed(why),
+            };
+        }
         let control = match held(&factory, &user, &args) {
             Ok(control) => control,
             Err(why) => return ToolOutcome::Failed(why),
         };
-        if action == "stop" {
-            // the host's own act, as the panel's End: it writes the presenter's rows
-            let _lifted = fence::lift();
-            return match presenter::control_stop(&factory, &user, &control) {
-                Ok(()) => ToolOutcome::text(format!(
-                    "The presentation ended (session {}).",
-                    control.presenter_session_id
-                )),
-                Err(why) => ToolOutcome::Failed(why),
-            };
-        }
         if action == "do" && text(&args, "press").is_some() {
             if text(&args, "ref").is_some() {
                 return ToolOutcome::Failed(
@@ -281,6 +282,9 @@ fn browse(control: &Control, user: &str, command: &BrowserCommand) -> ToolOutcom
                 .to_string(),
         );
     }
+    if !control.local {
+        return ToolOutcome::Failed(OTHER_NODE.to_string());
+    }
     match sessions.command(&control.key, user, command) {
         Ok(answer) => {
             let from = if answer.internal { "record" } else { "web" };
@@ -302,7 +306,14 @@ fn browse(control: &Control, user: &str, command: &BrowserCommand) -> ToolOutcom
 
 /// A `do` with `press`: the button pressed as the caller through the screen tool, on the content tab's screen.
 fn press(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, control: &Control, args: &Json) -> ToolOutcome {
-    let Some(path) = page_path(&control.url) else {
+    // a paused presenter stops acting at once (plans/archive/Assist-Presenter.md §2.11)
+    if control.status != "AgpnLive" {
+        return ToolOutcome::Failed(format!(
+            "The presenter is not live ({}), so nothing is pressed: a host resumes it.",
+            control.status
+        ));
+    }
+    let Some(path) = page_path(&control.url, &control.origin) else {
         return ToolOutcome::Failed(
             "The presenter's page is not one of this server's screens, so there is nothing to press as you."
                 .to_string(),
@@ -317,14 +328,20 @@ fn press(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, control: 
     follow(control, &ctx.user.user_id, outcome)
 }
 
-/// The path and query of the content tab's page on this server, from its URL.
-fn page_path(url: &str) -> Option<String> {
+/// The path and query of the content tab's page, when it is on this server: a URL of `origin` (or a bare path).
+fn page_path(url: &str, origin: &str) -> Option<String> {
     let url = url.trim();
     let path = if url.starts_with('/') {
         url.to_string()
     } else {
-        let (_, rest) = url.split_once("://")?;
-        let (_, path) = rest.split_once('/')?;
+        let origin = origin.trim().trim_end_matches('/');
+        let (scheme_host, path) = url.split_once("://").map(|(scheme, rest)| {
+            let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+            (format!("{scheme}://{host}"), path)
+        })?;
+        if origin.is_empty() || !scheme_host.eq_ignore_ascii_case(origin) {
+            return None;
+        }
         format!("/{path}")
     };
     let path = path.split_once('#').map_or(path.as_str(), |(path, _)| path);

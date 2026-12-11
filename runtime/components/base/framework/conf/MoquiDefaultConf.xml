@@ -413,10 +413,12 @@
         <!-- The Assist presenter (plans/archive/Assist-Presenter.md): enabled lets hosts start one; worker-urls, a comma list of
             browser workers' ws:// URLs this node dials with token (a secret) or token-file; empty starts a child worker
             on this machine (development: it runs as this node's user). server-url is the origin the worker's browser
-            opens the server at (empty: https://localhost and the HTTPS port). max-sessions is the child's limit. -->
+            opens the server at (empty: https://localhost and the HTTPS port). max-sessions is the child's limit.
+            mcp-hold-minutes: an MCP client's hold on a presenter (the present tool) is let go after this long with no
+            call of it, so the call's queue goes on. -->
         <presenter enabled="false" worker-urls="" token="" token-file="" server-url="" max-sessions="2"
                 act-preview-ms="600" no-host-minutes="5" idle-minutes="30" max-minutes="240" failure-limit="3"
-                external-allow="" external-block=""/>
+                external-allow="" external-block="" mcp-hold-minutes="5"/>
         <captions enabled="false" chunk-seconds="5" queue="6" workers="2" timeout-seconds="20"
                 language="" store="false" retention-days="30" prompt-audio="" prompt-text=""/>
         <queue tick-seconds="5" prompt-location=""/>

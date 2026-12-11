@@ -498,9 +498,19 @@ pub fn call(
     // counted before anything is built, every name under the method's one count
     count_hit("tools/call")?;
     let ctx = Ctx::new(factory, caller)?;
-    let Some(listed) = cached(&ctx).iter().find(|listed| listed.name == name).cloned() else {
+    let list = cached(&ctx);
+    let Some(listed) = list.iter().find(|listed| listed.name == name).cloned() else {
         return Err(McpError::invalid_params(format!("Unknown tool: {name}")));
     };
+    // a present press runs the screen tool: never for a caller the policy, role group or host does not offer it
+    if listed.name == PRESENT && crate::tools::present::may_write(&arguments) && !list.iter().any(|l| l.name == SCREEN)
+    {
+        return Ok(Called::Now(tool_result(
+            "present presses a button through the screen tool, which this MCP client is not offered, so nothing was \
+             pressed.",
+            true,
+        )));
+    }
     let digest = state::digest(name, &arguments);
     let origin = ExecutionContext::with_current(|ec| {
         let before = ec.agent_origin();

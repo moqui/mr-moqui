@@ -19,6 +19,8 @@ use serde_json::{json, Map};
 use super::{command_of, may_write, page_path, screen_url};
 use crate::browser::BrowserCommand;
 
+const ORIGIN: &str = "https://localhost:8443";
+
 #[test]
 fn only_a_press_may_write() {
     assert!(may_write(&json!({"action": "do", "press": "Save"})));
@@ -63,11 +65,19 @@ fn the_reading_actions_are_the_browsers_commands() {
 #[test]
 fn a_press_runs_on_the_content_tabs_screen_and_the_tab_follows_the_screen() {
     assert_eq!(
-        page_path("https://localhost:8443/qapps/system/Users?userId=U1#top").as_deref(),
+        page_path(
+            "https://localhost:8443/qapps/system/Users?userId=U1#top",
+            "https://LOCALHOST:8443/"
+        )
+        .as_deref(),
         Some("/qapps/system/Users?userId=U1")
     );
-    assert_eq!(page_path("/qapps").as_deref(), Some("/qapps"));
-    assert_eq!(page_path("about:blank"), None);
+    assert_eq!(page_path("/qapps", ORIGIN).as_deref(), Some("/qapps"));
+    assert_eq!(page_path("about:blank", ORIGIN), None);
+    // a page of another origin is not one of this server's screens, whatever its path
+    assert_eq!(page_path("https://example.com/qapps/system", ORIGIN), None);
+    assert_eq!(page_path("https://localhost:9443/qapps", ORIGIN), None);
+    assert_eq!(page_path("https://localhost:8443.example.com/qapps", ORIGIN), None);
     let mut parameters = Map::new();
     parameters.insert("userId".into(), json!("U 1"));
     assert_eq!(
