@@ -412,6 +412,11 @@ fn show_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
     moqui_core::user::session::set_session_attribute(PENDING, None);
     let base = request_base(&factory);
     let settings = Settings::of(&factory);
+    // the permissions first: nothing of a client is checked or fetched for one who may not connect
+    if !may_connect() {
+        not_allowed();
+        return Ok(BTreeMap::new());
+    }
     let checked = match check_authorize(facade, &base, &params, &settings) {
         Ok(checked) => checked,
         Err(refusal) => {
@@ -419,31 +424,46 @@ fn show_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return Ok(BTreeMap::new());
         }
     };
-    if !may_connect() {
-        send_page(
-            403,
-            "Not allowed",
-            "<p>Your account may not connect MCP clients: it needs the McpServerUse and AgentUse permissions (the \
-             AGENT_MCP_USERS group). Ask an administrator.</p>",
-        );
-        return Ok(BTreeMap::new());
-    }
-    let reauth = (!moqui_core::user::recent_auth(RECENT_AUTH_MILLIS)).then_some(Reauth {
-        note: None,
-        code_wanted: false,
-    });
-    consent_page(&checked, &settings, reauth.as_ref())
+    let reauth = (!moqui_core::user::recent_auth(RECENT_AUTH_MILLIS)).then(|| Reauth::asking(None, false, Vec::new()));
+    consent_page(&checked, &settings, reauth.as_ref(), ASK)
 }
 
-/// What the consent page asks of a user whose sign-in is not recent: the password, and the code when it was asked.
+fn not_allowed() {
+    send_page(
+        403,
+        "Not allowed",
+        "<p>Your account may not connect MCP clients: it needs the McpServerUse and AgentUse permissions (the \
+         AGENT_MCP_USERS group). Ask an administrator.</p>",
+    );
+}
+
+/// What the consent page asks of a user whose sign-in is not recent: the password, and the code of a second factor
+/// when it was asked, with a button to send one to each email or SMS factor (`sendable`), and for an account with no
+/// password here a code mailed to its verified address (`email_code`).
 struct Reauth {
     note: Option<String>,
     code_wanted: bool,
+    sendable: Vec<moqui_core::user::SendableFactor>,
+    email_code: bool,
+}
+
+impl Reauth {
+    fn asking(note: Option<String>, code_wanted: bool, sendable: Vec<moqui_core::user::SendableFactor>) -> Self {
+        let email_code = signed_in_user()
+            .and_then(|user_id| moqui_core::user::reauth_email_code_offered(&user_id).ok())
+            .unwrap_or(false);
+        Self {
+            note,
+            code_wanted: code_wanted || email_code,
+            sendable,
+            email_code,
+        }
+    }
 }
 
 /// The consent page: the client, where the browser goes back to, the user, the access levels, Allow and Deny; with
 /// `reauth`, the password (and code) to confirm who the user is, and a sign-out for an account with none here.
-fn consent_page(checked: &Authorize, settings: &Settings, reauth: Option<&Reauth>) -> Out {
+fn consent_page(checked: &Authorize, settings: &Settings, reauth: Option<&Reauth>, access: &str) -> Out {
     let username = moqui_core::user::current_username().ok().flatten().unwrap_or_default();
     let token = moqui_core::user::csrf_token().map_err(Error::from)?;
     let client = &checked.client;
@@ -481,12 +501,41 @@ fn consent_page(checked: &Authorize, settings: &Settings, reauth: Option<&Reauth
             } else {
                 ""
             };
+            let mut send: String = reauth
+                .sendable
+                .iter()
+                .map(|factor| {
+                    format!(
+                        "<button type=\"submit\" name=\"sendFactor\" value=\"{}\">Send a code to {}</button> ",
+                        escape(&factor.factor_id),
+                        escape(&factor.label)
+                    )
+                })
+                .collect();
+            if reauth.email_code {
+                send.push_str(
+                    "<button type=\"submit\" name=\"decision\" value=\"sendEmailCode\">Mail me a code</button>",
+                );
+            }
+            let send = if send.is_empty() {
+                send
+            } else {
+                format!("<p>{send}</p>")
+            };
+            let asked = if reauth.email_code {
+                "You signed in a while ago: confirm it is you with a code mailed to your address."
+            } else {
+                "You signed in a while ago: enter your password (and, when your account asks, the code of your \
+                 authenticator app, or one sent to your email or phone) to confirm it is you."
+            };
+            let password = if reauth.email_code {
+                ""
+            } else {
+                "<p><label>Password <input type=\"password\" name=\"password\" \
+                 autocomplete=\"current-password\"></label></p>"
+            };
             (
-                format!(
-                    "{note}<p>You signed in a while ago: enter your password to confirm it is you.</p>\
-                     <p><label>Password <input type=\"password\" name=\"password\" \
-                     autocomplete=\"current-password\"></label></p>{code}"
-                ),
+                format!("{note}<p>{asked}</p>{password}{code}{send}"),
                 format!(
                     "<form method=\"post\" action=\"{CONFIRM_PATH}\">{hidden}<p>No password here (you sign in with \
                      another provider)? <button type=\"submit\" name=\"decision\" value=\"signOut\">Sign out and \
@@ -496,16 +545,21 @@ fn consent_page(checked: &Authorize, settings: &Settings, reauth: Option<&Reauth
             )
         }
     };
+    let (ask_checked, read_checked) = if access == READ_ONLY {
+        ("", " checked")
+    } else {
+        (" checked", "")
+    };
     let body = format!(
         "<p>{who} wants to use the tools of this Moqui server as <strong>{}</strong>, with your permissions.</p>\
          <p>After you decide, your browser goes back to <strong>{}</strong>. Continue only if you started this from \
          that app.</p>\
          <form method=\"post\" action=\"{CONFIRM_PATH}\">{hidden}\
          <fieldset style=\"border:1px solid #ccc;padding:.6em 1em\"><legend>Access</legend>\
-         <p><label><input type=\"radio\" name=\"access\" value=\"{ASK}\" checked> Ask before changes: it reads what \
-         you can read; each change waits for your approval in Moqui</label></p>\
-         <p><label><input type=\"radio\" name=\"access\" value=\"{READ_ONLY}\"> Read only: no tool that may change \
-         anything</label></p></fieldset>\
+         <p><label><input type=\"radio\" name=\"access\" value=\"{ASK}\"{ask_checked}> Ask before changes: it reads \
+         what you can read; each change waits for your approval in Moqui</label></p>\
+         <p><label><input type=\"radio\" name=\"access\" value=\"{READ_ONLY}\"{read_checked}> Read only: no tool that \
+         may change anything</label></p></fieldset>\
          <p>The connection lasts up to {} days; you can end it any time in your account's devices.</p>{confirm}\
          <p><button type=\"submit\" name=\"decision\" value=\"approve\">{allow}</button> \
          <button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></p></form>{sign_out}",
@@ -560,10 +614,16 @@ fn decide_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
         );
         return Ok(BTreeMap::new());
     };
-    let decision = parameters.get("decision").map(to_plain_string).unwrap_or_default();
+    let text = |name: &str| parameters.get(name).map(to_plain_string).unwrap_or_default();
+    let decision = text("decision");
     if decision == "signOut" {
         moqui_core::user::logout().map_err(Error::from)?;
         sign_in_first(&params);
+        return Ok(BTreeMap::new());
+    }
+    // the permissions first: nothing of a client is checked or fetched for one who may not connect
+    if !may_connect() {
+        not_allowed();
         return Ok(BTreeMap::new());
     }
     let base = request_base(&factory);
@@ -575,18 +635,32 @@ fn decide_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return Ok(BTreeMap::new());
         }
     };
-    let permitted = may_connect();
-    if decision != "approve" || !permitted {
-        let description = if permitted {
-            "the user denied the request"
+    let access = if text("access") == READ_ONLY { READ_ONLY } else { ASK };
+    // a code for the confirmation, sent to a factor the page offered, or mailed to an account with no password
+    let factor = text("sendFactor");
+    if !factor.is_empty() || decision == "sendEmailCode" {
+        let sent = if factor.is_empty() {
+            moqui_core::user::send_reauth_email_code()
         } else {
-            "the user may not connect MCP clients"
+            moqui_core::user::send_reauth_code(&factor)
         };
+        let note = match sent {
+            Ok(()) => "A code was sent: enter it below.".to_string(),
+            Err(error) => error.message().to_string(),
+        };
+        return consent_page(
+            &checked,
+            &settings,
+            Some(&Reauth::asking(Some(note), true, Vec::new())),
+            access,
+        );
+    }
+    if decision != "approve" {
         // the user's own answer on a page that named where it goes: sent back for any client, so it stops waiting
         let refusal = Refusal::Redirect {
             redirect_uri: checked.redirect_uri.clone(),
             error: "access_denied",
-            description: description.to_string(),
+            description: "the user denied the request".to_string(),
             state: checked.params.state.clone(),
             verified: true,
         };
@@ -595,37 +669,23 @@ fn decide_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
     // a lasting credential needs a recent sign-in, so a session taken over long after it signed in cannot make one
     if !moqui_core::user::recent_auth(RECENT_AUTH_MILLIS) {
-        let password = parameters.get("password").map(to_plain_string).unwrap_or_default();
-        let code = parameters.get("code").map(to_plain_string).unwrap_or_default();
+        let (password, code) = (text("password"), text("code"));
         if password.is_empty() && code.trim().is_empty() {
-            let reauth = Reauth {
-                note: Some("Confirm it is you first.".to_string()),
-                code_wanted: false,
-            };
-            return consent_page(&checked, &settings, Some(&reauth));
+            let reauth = Reauth::asking(Some("Confirm it is you first.".to_string()), false, Vec::new());
+            return consent_page(&checked, &settings, Some(&reauth), access);
         }
         match moqui_core::user::reauthenticate(&password, code.trim()) {
             Ok(moqui_core::user::CodeLogin::LoggedIn) => {}
-            Ok(moqui_core::user::CodeLogin::CodeNeeded { text, .. }) => {
-                let reauth = Reauth {
-                    note: Some(text),
-                    code_wanted: true,
-                };
-                return consent_page(&checked, &settings, Some(&reauth));
+            Ok(moqui_core::user::CodeLogin::CodeNeeded { text, sendable }) => {
+                let reauth = Reauth::asking(Some(text), true, sendable);
+                return consent_page(&checked, &settings, Some(&reauth), access);
             }
             Err(error) => {
-                let reauth = Reauth {
-                    note: Some(error.message().to_string()),
-                    code_wanted: false,
-                };
-                return consent_page(&checked, &settings, Some(&reauth));
+                let reauth = Reauth::asking(Some(error.message().to_string()), false, Vec::new());
+                return consent_page(&checked, &settings, Some(&reauth), access);
             }
         }
     }
-    let access = match parameters.get("access").map(to_plain_string).as_deref() {
-        Some(READ_ONLY) => READ_ONLY,
-        _ => ASK,
-    };
     let code = issue_code(facade, &user_id, &checked, access, settings.code_seconds)?;
     send_redirect(&with_query(
         &checked.redirect_uri,

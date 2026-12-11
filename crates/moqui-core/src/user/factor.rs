@@ -110,9 +110,10 @@ pub fn totp_code_step(secret: &str, code: &str, after: Option<u64>) -> Option<u6
     super::totp::matching_step(&key, code.trim(), now, after)
 }
 
-/// The authenticator code for `secret` now, as an app shows it. For the tests that sign in with one.
-#[cfg(test)]
-pub(crate) fn totp_code_now(secret: &str) -> String {
+/// The authenticator code for `secret` now, as an app shows it. For the tests that sign in with one (other crates'
+/// through `test-support`).
+#[cfg(any(test, feature = "test-support"))]
+pub fn totp_code_now(secret: &str) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());

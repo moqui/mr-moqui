@@ -43,8 +43,8 @@ pub(crate) use authz::{
     RegisteredAuthz, StackAuthz,
 };
 pub use authz::{group_permits, permitted_own};
-#[cfg(test)]
-pub(crate) use factor::totp_code_now;
+#[cfg(any(test, feature = "test-support"))]
+pub use factor::totp_code_now;
 pub use factor::{
     login_with_code, random_code, random_string, reauth_email_code_offered, reauthenticate, second_factor_required,
     send_login_code, send_reauth_code, send_reauth_email_code, single_use_hash, totp_code_step, totp_code_valid,

@@ -1007,3 +1007,283 @@ fn oauth_is_off_when_the_public_url_has_a_path() {
     let pathed = bed(&format!(r#"{ON} public-url="https://erp.example.com/moqui""#));
     assert!(!enabled(&pathed.factory));
 }
+
+// ---- the consent page, through its services as the screen calls them ----
+
+const PASSWORD: &str = "Secret1!";
+
+/// A user with a password (and the MCP permissions unless `agent_use` is false), signed in by an internal login: no
+/// recent sign-in, as a session signed in long ago.
+fn password_user(bed: &Bed, username: &str, agent_use: bool) {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let hashed = moqui_core::user::hash_password(PASSWORD).unwrap();
+    row(
+        &bed.facade,
+        "moqui.security.UserAccount",
+        &[
+            ("userId", username),
+            ("username", username),
+            ("currentPassword", &hashed),
+            ("passwordHashType", "argon2"),
+        ],
+    );
+    crate::mcp::tests::grant(bed, username, "McpServerUse");
+    if agent_use {
+        crate::mcp::tests::grant(bed, username, "AgentUse");
+    }
+}
+
+/// Call a consent service with the web slot in place: the status, the `Location` and the page.
+fn page(name: &str, parameters: &[(&str, &str)]) -> (u16, Option<String>, String) {
+    let map: BTreeMap<String, Value> = parameters
+        .iter()
+        .map(|(key, value)| ((*key).to_string(), Value::string(*value)))
+        .collect();
+    let _web = moqui_core::web::install(map.clone());
+    let called = moqui_core::service::sync(&format!("org.moqui.agent.McpOAuthServices.{name}"), &map);
+    let errors = ExecutionContext::with_current(|ec| {
+        let text = ec.message().errors().join("\n");
+        ec.message().clear_errors();
+        text
+    })
+    .unwrap_or_default();
+    assert!(called.is_ok() && errors.is_empty(), "{name}: {called:?} {errors}");
+    let (status, headers, body, _) = moqui_core::web::take_output();
+    let location = headers
+        .iter()
+        .find(|(header, _)| header.eq_ignore_ascii_case("location"))
+        .map(|(_, value)| value.clone());
+    (status, location, String::from_utf8_lossy(&body).to_string())
+}
+
+fn request_pairs(client_id: &str) -> Vec<(&'static str, String)> {
+    let p = params(client_id);
+    vec![
+        ("response_type", p.response_type),
+        ("client_id", p.client_id),
+        ("redirect_uri", p.redirect_uri),
+        ("code_challenge", p.code_challenge),
+        ("code_challenge_method", p.code_challenge_method),
+        ("state", p.state),
+        ("scope", p.scope),
+    ]
+}
+
+fn with<'a>(base: &'a [(&'static str, String)], more: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut pairs: Vec<(&str, &str)> = base.iter().map(|(key, value)| (*key, value.as_str())).collect();
+    pairs.extend_from_slice(more);
+    pairs
+}
+
+fn grants_of(bed: &Bed, username: &str) -> usize {
+    bed.facade
+        .find(GRANT)
+        .unwrap()
+        .eq("userId", Value::string(username))
+        .disable_authz()
+        .use_cache(false)
+        .list()
+        .unwrap()
+        .values()
+        .len()
+}
+
+#[test]
+fn the_consent_page_signs_in_first_and_confirms_a_stale_sign_in_by_password() {
+    let bed = bed(ON);
+    let _entered = bed.ctx.enter();
+    password_user(&bed, "oauth.pw", true);
+    let client = client_id(&bed);
+    let request = request_pairs(&client);
+    // nobody signed in: kept, and to the sign-in
+    let (status, location, _) = page("show#Authorize", &with(&request, &[]));
+    assert_eq!(status, 302);
+    assert!(location.unwrap_or_default().starts_with("/Login?returnTo="));
+    assert!(moqui_core::user::session::session_attribute("moquiMcpOAuthPending").is_some());
+    // back after the sign-in (an internal one: not recent): the kept request, and the password asked
+    moqui_core::user::internal_login_user("oauth.pw").unwrap();
+    let (status, _, body) = page("show#Authorize", &[]);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Claude") && body.contains("name=\"password\""), "{body}");
+    // Allow with no password, and with a wrong one: the page again, no grant
+    let (status, location, body) = page("decide#Authorize", &with(&request, &[("decision", "approve")]));
+    assert_eq!((status, location), (200, None), "{body}");
+    assert!(body.contains("Confirm it is you first"));
+    let (status, location, _) = page(
+        "decide#Authorize",
+        &with(&request, &[("decision", "approve"), ("password", "wrong")]),
+    );
+    assert_eq!((status, location), (200, None));
+    assert_eq!(grants_of(&bed, "oauth.pw"), 0);
+    // the right password: the code goes to the client
+    let (status, location, _) = page(
+        "decide#Authorize",
+        &with(
+            &request,
+            &[("decision", "approve"), ("access", READ_ONLY), ("password", PASSWORD)],
+        ),
+    );
+    assert_eq!(status, 302);
+    let location = location.unwrap();
+    assert!(
+        location.starts_with(REDIRECT) && location.contains("code="),
+        "{location}"
+    );
+    assert_eq!(grants_of(&bed, "oauth.pw"), 1);
+    // signed in again now: Allow needs no password
+    let (status, location, _) = page("decide#Authorize", &with(&request, &[("decision", "approve")]));
+    assert_eq!(status, 302, "{location:?}");
+    // Sign out: the request kept, and to the sign-in
+    let (status, location, _) = page("decide#Authorize", &with(&request, &[("decision", "signOut")]));
+    assert_eq!(status, 302);
+    assert!(location.unwrap_or_default().starts_with("/Login?returnTo="));
+    assert!(moqui_core::user::current_user_id().unwrap().is_none());
+    assert!(moqui_core::user::session::session_attribute("moquiMcpOAuthPending").is_some());
+}
+
+#[test]
+fn a_stale_sign_in_with_an_authenticator_confirms_by_password_then_code() {
+    let bed = bed(ON);
+    let _entered = bed.ctx.enter();
+    password_user(&bed, "oauth.totp", true);
+    let secret = moqui_core::user::totp_secret();
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        row(
+            &bed.facade,
+            "moqui.security.UserAuthcFactor",
+            &[
+                ("factorId", "OAUTH_TOTP"),
+                ("userId", "oauth.totp"),
+                ("factorTypeEnumId", "UafTotp"),
+                ("factorOption", &secret),
+                ("fromDate", "1265184000000"),
+                ("needsValidation", "N"),
+            ],
+        );
+    }
+    let client = client_id(&bed);
+    let request = request_pairs(&client);
+    moqui_core::user::internal_login_user("oauth.totp").unwrap();
+    let (status, location, body) = page(
+        "decide#Authorize",
+        &with(&request, &[("decision", "approve"), ("password", PASSWORD)]),
+    );
+    assert_eq!((status, location), (200, None), "{body}");
+    assert!(body.contains("name=\"code\""), "the code is asked: {body}");
+    let code = moqui_core::user::totp_code_now(&secret);
+    let (status, location, body) = page(
+        "decide#Authorize",
+        &with(&request, &[("decision", "approve"), ("code", &code)]),
+    );
+    assert_eq!(status, 302, "{body}");
+    assert!(location.unwrap_or_default().contains("code="));
+}
+
+#[test]
+fn consent_needs_agent_use_before_any_client_is_looked_at() {
+    let bed = bed(ON);
+    let _entered = bed.ctx.enter();
+    password_user(&bed, "oauth.noagent", false);
+    moqui_core::user::internal_login_user("oauth.noagent").unwrap();
+    // a client that would be refused as a page (a loopback metadata document) is not even looked at
+    let mut request = request_pairs("https://127.0.0.1/client.json");
+    request.retain(|(key, _)| *key != "redirect_uri");
+    for name in ["show#Authorize", "decide#Authorize"] {
+        let (status, location, body) = page(name, &with(&request, &[("decision", "approve")]));
+        assert_eq!((status, location), (403, None), "{name}: {body}");
+        assert!(body.contains("AgentUse"), "{body}");
+    }
+}
+
+#[test]
+fn a_metadata_fetch_counts_against_the_users_tarpit() {
+    let bed = crate::mcp::tests::bed_with(
+        ON,
+        r#"<artifact-execution-facade><artifact-execution type="AT_LLM" authz-enabled="true" tarpit-enabled="true"/>
+            </artifact-execution-facade>"#,
+    );
+    let _entered = bed.ctx.enter();
+    for (entity, fields) in [
+        (
+            "moqui.security.ArtifactGroup",
+            vec![("artifactGroupId", "McpOAuthRegistrations")],
+        ),
+        (
+            "moqui.security.ArtifactGroupMember",
+            vec![
+                ("artifactGroupId", "McpOAuthRegistrations"),
+                ("artifactName", "oauth:mcp/.*"),
+                ("nameIsPattern", "Y"),
+                ("artifactTypeEnumId", "AT_LLM"),
+            ],
+        ),
+        (
+            "moqui.security.ArtifactTarpit",
+            vec![
+                ("userGroupId", "ALL_USERS"),
+                ("artifactGroupId", "McpOAuthRegistrations"),
+                ("maxHitsCount", "20"),
+                ("maxHitsDuration", "3600"),
+                ("tarpitDuration", "3600"),
+            ],
+        ),
+    ] {
+        row(&bed.facade, entity, &fields);
+    }
+    moqui_core::user::internal_login_user(USER).unwrap();
+    let settings = Settings::of(&bed.factory);
+    let mut refused = None;
+    for n in 0..22 {
+        let url = format!("https://tool{n}.example.com/client.json");
+        let document = json!({"client_id": url, "redirect_uris": ["http://127.0.0.1:9/cb"]});
+        if let Err(why) = super::clients::client_of_with(&bed.facade, &url, &settings, |_| Ok(document.clone())) {
+            refused = Some((n, why));
+            break;
+        }
+    }
+    let (n, why) = refused.expect("the fetches were limited");
+    assert!(n >= 20 && why.contains("too many"), "{n}: {why}");
+}
+
+#[test]
+fn a_device_revoke_naming_another_users_grant_ends_nothing() {
+    let bed = bed(ON);
+    let _entered = bed.ctx.enter();
+    let (_, _) = ready(&bed);
+    let client = client_id(&bed);
+    let code = consent(&bed, &client, ASK);
+    exchange_form(&bed, &code_form(&client, &code, VERIFIER)).unwrap();
+    let grant_id = text_of(&grant_row(&bed, &client), "grantId").unwrap();
+    moqui_core::user::internal_login_user(crate::mcp::tests::OTHER).unwrap();
+    let parameters = BTreeMap::from([
+        ("loginKey".to_string(), Value::string("not-a-key-of-theirs")),
+        ("grantId".to_string(), Value::string(&grant_id)),
+    ]);
+    let _ = moqui_core::service::sync("org.moqui.impl.UserServices.revoke#UserDeviceKey", &parameters);
+    let errors = ExecutionContext::with_current(|ec| {
+        let text = ec.message().errors().join("\n");
+        ec.message().clear_errors();
+        text
+    })
+    .unwrap_or_default();
+    moqui_core::user::logout().unwrap();
+    assert!(errors.contains("no such device"), "{errors}");
+    assert!(grant_row(&bed, &client).get("revokedDate").is_none_or(Value::is_null));
+}
+
+#[test]
+fn registration_with_no_execution_context_is_refused() {
+    let bed = bed(ON);
+    // not entered: the tarpit cannot be counted, so nothing is registered
+    let reply = register(
+        &bed.factory,
+        &post(
+            "/oauth/mcp/register",
+            "application/json",
+            json!({"redirect_uris": [REDIRECT]}).to_string().as_bytes(),
+        ),
+    );
+    assert_eq!(reply.status, 500, "{}", reply.body);
+    assert_eq!(json_of(&reply)["error"], "server_error");
+}

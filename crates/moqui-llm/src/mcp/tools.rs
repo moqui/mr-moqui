@@ -583,7 +583,17 @@ fn read_only_may_call(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json) -> bool 
     let name = arguments.get("name").and_then(Json::as_str).unwrap_or_default();
     Catalog::for_mcp(&ctx.facade, &ctx.caps, &ctx.policy, &ctx.agent.role_groups())
         .get(name)
-        .is_some_and(|entry| entry.classification.is_read())
+        .is_some_and(entry_reads)
+}
+
+/// Whether a catalog entry only reads, as [`Listed::may_write`] judges a tool: a read service, or an add-on tool that is a
+/// read and never pauses (`save_skill`, a READ that waits for its user, may not run under a read-only grant).
+pub(super) fn entry_reads(entry: &Entry) -> bool {
+    entry.classification.is_read()
+        && match &entry.target {
+            tools::catalog::Target::AddOn(tool) => !tool.spec().may_pause && tool.spec().classification.is_read(),
+            tools::catalog::Target::Service(_) => true,
+        }
 }
 
 /// Whether the call is a write known before it runs that waits for its approval: a write service, or `run_tool` naming

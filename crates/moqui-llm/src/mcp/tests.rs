@@ -643,7 +643,7 @@ fn discover_is_public_and_tools_list_is_the_callers_sorted_with_its_ttl() {
     );
 }
 
-fn grant(bed: &Bed, user: &str, permission: &str) {
+pub(super) fn grant(bed: &Bed, user: &str, permission: &str) {
     let group = format!("MCP_{user}_{permission}");
     row(
         &bed.facade,
@@ -1363,4 +1363,32 @@ fn an_agents_chat_read_leaves_out_encrypted_rooms_and_rooms_with_outside_members
         Some(json!([])),
         "{out:?}"
     );
+}
+
+/// A read-only grant runs through `run_tool` only what [`super::tools::entry_reads`] calls a read: a read service, or
+/// an add-on read that never pauses; `save_skill`, a READ that waits for its user, is not one.
+#[test]
+fn a_read_that_pauses_is_not_a_read_for_a_read_only_grant() {
+    let entry = |name: &str| {
+        let tool = crate::tools::registered()
+            .iter()
+            .find(|tool| tool.spec().name == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} is registered"));
+        crate::tools::catalog::Entry {
+            name: name.to_string(),
+            title: String::new(),
+            description: String::new(),
+            classification: tool.spec().classification,
+            target: crate::tools::catalog::Target::AddOn(tool),
+            allowed: true,
+            refusal: None,
+        }
+    };
+    assert!(
+        entry("save_skill").classification.is_read(),
+        "save_skill is classed a read"
+    );
+    assert!(!super::tools::entry_reads(&entry("save_skill")));
+    assert!(super::tools::entry_reads(&entry("search")));
 }

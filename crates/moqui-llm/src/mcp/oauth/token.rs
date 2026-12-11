@@ -348,8 +348,9 @@ pub(super) fn after_rotation(
 fn access_key(facade: &EntityFacade, grant: &EntityValue, settings: &Settings) -> Result<(String, String), OAuthError> {
     let user_id = text_of(grant, "userId").unwrap_or_default();
     let grant_id = text_of(grant, "grantId").unwrap_or_default();
-    // an account disabled for good or past its end gets no token, and its grant ends
-    if !account_open(facade, &user_id) {
+    // an account disabled for good or past its end gets no token, and its grant ends; one that cannot be read now
+    // keeps its grant
+    if !account_open(facade, &user_id)? {
         revoke_grant(facade, &grant_id);
         return Err(OAuthError::grant("the account may not sign in; the grant is revoked"));
     }
@@ -373,14 +374,26 @@ fn access_key(facade: &EntityFacade, grant: &EntityValue, settings: &Settings) -
 }
 
 /// Whether `user_id`'s account is open: known, not disabled for good, not past its end date.
-fn account_open(facade: &EntityFacade, user_id: &str) -> bool {
-    let username = facade
+///
+/// # Errors
+///
+/// `server_error` when the account cannot be read: not a closed account, so its grant stays.
+fn account_open(facade: &EntityFacade, user_id: &str) -> Result<bool, OAuthError> {
+    let unread = |error: Error| {
+        tracing::error!("the account of an MCP OAuth grant could not be read: {error}");
+        OAuthError::server("the account could not be read")
+    };
+    let Some(row) = facade
         .find("moqui.security.UserAccount")
         .and_then(|find| find.eq("userId", Value::string(user_id)).one())
-        .ok()
-        .flatten()
-        .and_then(|row| text_of(&row, "username"));
-    username.is_some_and(|username| moqui_core::user::account_open(&username).unwrap_or(false))
+        .map_err(unread)?
+    else {
+        return Ok(false);
+    };
+    let Some(username) = text_of(&row, "username") else {
+        return Ok(false);
+    };
+    moqui_core::user::account_open(&username).map_err(|error| unread(error.into()))
 }
 
 /// End a login key by its hash.

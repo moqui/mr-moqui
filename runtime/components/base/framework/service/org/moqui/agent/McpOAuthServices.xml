@@ -20,11 +20,15 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="show" noun="Authorize" type="rust" location="moqui_llm::mcp::oauth::consent::show_authorize"
             authenticate="anonymous-all">
         <description>The authorization request of an MCP OAuth client (RFC 6749 4.1.1 with PKCE S256 and RFC 8707's
-            resource): checks the client and its exact redirect URI (a refusal of either is shown, never redirected),
-            then the rest (sent back to the client with error and state); signs the browser in through /Login when it is
-            not, the request kept in the session; then a page, never framed, that names the client, where the browser goes
-            back to and the user, with the access level (read only, or ask before changes) and Allow and Deny, posting to
-            /oauth/mcp/authorizeConfirm with the session's token. 404 while OAuth is off.</description>
+            resource). With nobody signed in nothing is checked or fetched: the request is kept in the session and the
+            browser goes through /Login (its second factor and identity providers) and back. Then, for a user with
+            McpServerUse and AgentUse, it checks the client and its exact redirect URI (a refusal of either is shown, never
+            redirected) and the rest (sent back with error, state and iss for a metadata document client, shown for a
+            registered one); then a page, never framed, that names the client, where the browser goes back to and the
+            user, with the access level (read only, or ask before changes) and Allow and Deny, posting to
+            /oauth/mcp/authorizeConfirm with the session's token. When the user signed in more than five minutes before,
+            the page asks for the password (and a second factor's code, with Send buttons for email and SMS factors; a code
+            mailed to an account with no password), or offers to sign out and in again. 404 while OAuth is off.</description>
         <in-parameters>
             <parameter name="response_type"/><parameter name="client_id"/><parameter name="redirect_uri"/>
             <parameter name="code_challenge"/><parameter name="code_challenge_method"/><parameter name="state"/>
@@ -33,15 +37,24 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="decide" noun="Authorize" type="rust" location="moqui_llm::mcp::oauth::consent::decide_authorize"
             authenticate="anonymous-all">
-        <description>The signed-in user's answer to the consent page, the request checked again: decision approve makes a
-            grant at the access level (AgoaRead or AgoaAsk) with a single-use code (oauth-code-seconds), stored hashed, and
-            sends the browser to the redirect URI with code, state and iss; anything else sends error=access_denied.</description>
+        <description>The signed-in user's answer to the consent page, the permissions and the request checked again.
+            decision approve, after a sign-in in the last five minutes or with password and code confirming it here
+            (reauthenticate as /ReAuth does; a page again when a code is needed), makes a grant at the access level
+            (AgoaRead or AgoaAsk) with a single-use code (oauth-code-seconds), stored hashed, and sends the browser to the
+            redirect URI with code, state and iss. sendFactor sends a code to that email or SMS factor, decision
+            sendEmailCode mails one to an account with no password, each showing the page again; decision signOut signs
+            the browser out and back in through /Login with the request kept; any other decision sends
+            error=access_denied.</description>
         <in-parameters>
             <parameter name="response_type"/><parameter name="client_id"/><parameter name="redirect_uri"/>
             <parameter name="code_challenge"/><parameter name="code_challenge_method"/><parameter name="state"/>
             <parameter name="resource"/><parameter name="scope"/>
-            <parameter name="decision"><description>approve or deny</description></parameter>
+            <parameter name="decision"><description>approve, deny, signOut or sendEmailCode</description></parameter>
             <parameter name="access"><description>AgoaRead or AgoaAsk (the default)</description></parameter>
+            <parameter name="password"><description>The user's password, confirming a sign-in that is not recent</description></parameter>
+            <parameter name="code"><description>The code of the account's second factor (or the mailed code of an account
+                with no password)</description></parameter>
+            <parameter name="sendFactor"><description>An email or SMS factor to send a code to</description></parameter>
         </in-parameters>
     </service>
     <service verb="clean" noun="McpOAuth" type="rust" location="moqui_llm::mcp::oauth::clean_mcp_oauth"
