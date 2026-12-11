@@ -345,12 +345,24 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        - The experts' MMQ: about 27 ms of ours against llama.cpp's. Its MMQ is a later version, which runs only the
          (expert, column range) tiles that exist, with 16-column tiles, and fuses the gate and up products into one
          call (2 expert calls a layer to our 3). Ours spends 2.2 ms a layer on the 5070 Ti against its 1.4, and 2.9
-         against 2.4 on the 5060 Ti. Porting that MMQ is the next large step.
+         against 2.4 on the 5060 Ti. Done below.
        - The residual crossing between the GPUs, through the host: about 6 ms of copies a 512-token prompt (16 MB,
          mostly the 5060 Ti's x4 gen3 link to the host).
        - The delta rule: 190 against 140 us a call on the 5070 Ti, 390 against 260 on the 5060 Ti, about 3 ms a prompt
          (2%). llama.cpp's chunked tensor-core form (`gdn_single`, bf16 with a high and residual split of the state
          to keep it accurate) would recover at most that. Looked into and left for after the MMQ.
+     - *The experts' MMQ scheduled by tiles, 2026-12-11.* Rather than port llama.cpp's later MMQ whole (about 6,000
+       lines with ggml's common headers), its scheduling of mul_mat_id went into ours.
+       - `moe_fwd` lists the column tiles that hold rows, each expert's together, on the host, where the experts'
+         bounds already are.
+       - `mul_mat_q_moe` runs a block per (listed tile, row tile) through the same per-tile code, with no stream-k
+         and no fixup.
+       - The tile width is twice the mean rows an expert: 32 here. 16 gave 3,500 and 48-64 3,600-3,620.
+       - Our expert products now take 210-320 us a call on the 5070 Ti, 2.07 ms a layer all told against llama.cpp's
+         1.96. Fusing gate and up would gain little now: its fused call takes 487 us against our two of 248.
+       - A 512-token prompt over two GPUs 3,080 to 3,650-3,660 tok/s, past llama.cpp's 3,361. On one GPU 1,460-1,720
+         (from about 1,500; that run's CPU experts make it noisy). Decode unchanged.
+       - What is left on the 5060 Ti side is mostly its own speed: about 4.3 ms a layer against llama.cpp's 3.4 there.
      - Found on the way, in candle: moving a tensor between the two GPUs used a peer copy, which these cards (no peer
        access) have the driver stage through the host. At a few megabytes it was not ordered on the destination's
        stream, so a kernel there read the previous layer's buffer. The fork now moves tensors between GPUs through the
