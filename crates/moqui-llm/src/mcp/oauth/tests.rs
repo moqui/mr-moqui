@@ -1287,3 +1287,175 @@ fn registration_with_no_execution_context_is_refused() {
     assert_eq!(reply.status, 500, "{}", reply.body);
     assert_eq!(json_of(&reply)["error"], "server_error");
 }
+
+/// A code of a re-authentication from `factor_id` (an email factor, or `UserAccountEmail`), as the send made one: the
+/// sent code is kept only hashed, so the test makes another the same way to type.
+fn email_factor_code(user_id: &str, factor_id: &str) -> String {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let made = moqui_core::service::sync(
+        "org.moqui.impl.UserServices.create#SingleUseAuthcFactor",
+        &BTreeMap::from([
+            ("userId".to_string(), Value::string(user_id)),
+            ("fromFactorId".to_string(), Value::string(factor_id)),
+        ]),
+    )
+    .unwrap();
+    to_plain_string(&made["code"])
+}
+
+#[test]
+fn a_code_sent_to_an_email_factor_confirms_and_the_send_keeps_its_own_form() {
+    // the code's mail is sent asynchronously: an inline pool takes it
+    let bed = crate::mcp::tests::bed_with_pools(ON, "", moqui_core::service::ServicePools::inline());
+    let _entered = bed.ctx.enter();
+    password_user(&bed, "oauth.email", true);
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        row(
+            &bed.facade,
+            "moqui.security.UserAuthcFactor",
+            &[
+                ("factorId", "OAUTH_EMAIL"),
+                ("userId", "oauth.email"),
+                ("factorTypeEnumId", "UafEmail"),
+                ("factorOption", "oauth.email@example.com"),
+                ("fromDate", "1265184000000"),
+                ("needsValidation", "N"),
+            ],
+        );
+    }
+    let client = client_id(&bed);
+    let request = request_pairs(&client);
+    moqui_core::user::internal_login_user("oauth.email").unwrap();
+    // the access chosen survives the confirmation's rounds
+    let (status, _, body) = page(
+        "decide#Authorize",
+        &with(&request, &[("decision", "approve"), ("access", READ_ONLY)]),
+    );
+    assert_eq!(status, 200);
+    assert!(body.contains(&format!("value=\"{READ_ONLY}\" checked")), "{body}");
+    let (status, location, body) = page(
+        "decide#Authorize",
+        &with(
+            &request,
+            &[("decision", "approve"), ("access", READ_ONLY), ("password", PASSWORD)],
+        ),
+    );
+    assert_eq!((status, location), (200, None), "{body}");
+    let send = body.find("name=\"sendFactor\"").expect("a Send button");
+    let allow = body.find("value=\"approve\"").expect("Allow");
+    assert!(
+        allow < send,
+        "Send comes after Allow, in its own form: Enter in the code submits Allow"
+    );
+    assert!(body.contains(&format!("value=\"{READ_ONLY}\" checked")));
+    // a send: the code asked, the Send buttons still there, the access kept in the send form
+    let (status, _, body) = page(
+        "decide#Authorize",
+        &with(&request, &[("sendFactor", "OAUTH_EMAIL"), ("access", READ_ONLY)]),
+    );
+    assert_eq!(status, 200);
+    assert!(body.contains("A code was sent"), "{body}");
+    assert!(
+        body.contains("name=\"code\"") && body.contains("name=\"sendFactor\""),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!("name=\"access\" value=\"{READ_ONLY}\"")),
+        "{body}"
+    );
+    let code = email_factor_code("oauth.email", "OAUTH_EMAIL");
+    let (status, location, body) = page(
+        "decide#Authorize",
+        &with(
+            &request,
+            &[("decision", "approve"), ("access", READ_ONLY), ("code", &code)],
+        ),
+    );
+    assert_eq!(status, 302, "{body}");
+    assert!(location.unwrap_or_default().contains("code="));
+    let grant = grant_row(&bed, &client);
+    assert_eq!(text_of(&grant, "accessLevelEnumId").as_deref(), Some(READ_ONLY));
+}
+
+#[test]
+fn an_account_with_no_password_confirms_by_a_mailed_code() {
+    // the code's mail is sent asynchronously: an inline pool takes it
+    let bed = crate::mcp::tests::bed_with_pools(ON, "", moqui_core::service::ServicePools::inline());
+    let _entered = bed.ctx.enter();
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        row(
+            &bed.facade,
+            "moqui.security.UserAccount",
+            &[
+                ("userId", "oauth.sso"),
+                ("username", "oauth.sso"),
+                ("emailAddress", "oauth.sso@example.com"),
+            ],
+        );
+        row(
+            &bed.facade,
+            "moqui.security.public.VerifiedAddress",
+            &[
+                ("userId", "oauth.sso"),
+                ("emailAddress", "oauth.sso@example.com"),
+                ("verifiedAt", "1265184000000"),
+            ],
+        );
+    }
+    crate::mcp::tests::grant(&bed, "oauth.sso", "McpServerUse");
+    crate::mcp::tests::grant(&bed, "oauth.sso", "AgentUse");
+    let client = client_id(&bed);
+    let request = request_pairs(&client);
+    moqui_core::user::internal_login_user("oauth.sso").unwrap();
+    let (status, _, body) = page("show#Authorize", &with(&request, &[]));
+    assert_eq!(status, 200);
+    assert!(
+        body.contains("Mail me a code") && !body.contains("name=\"password\""),
+        "{body}"
+    );
+    let (status, _, body) = page("decide#Authorize", &with(&request, &[("decision", "sendEmailCode")]));
+    assert_eq!(status, 200);
+    assert!(body.contains("A code was sent"), "{body}");
+    let code = email_factor_code("oauth.sso", "UserAccountEmail");
+    let (status, location, body) = page(
+        "decide#Authorize",
+        &with(&request, &[("decision", "approve"), ("code", &code)]),
+    );
+    assert_eq!(status, 302, "{body}");
+    assert!(location.unwrap_or_default().contains("code="));
+}
+
+#[test]
+fn an_account_that_cannot_be_read_keeps_its_grant_and_the_token_presented() {
+    let bed = bed(ON);
+    let _entered = bed.ctx.enter();
+    let (_, _) = ready(&bed);
+    let client = client_id(&bed);
+    let failing = |on: bool| super::token::FAIL_ACCOUNT_READ.with(|cell| cell.set(on));
+    // the code exchange: refused for now, the code not taken, so the retry is a first use
+    let code = consent(&bed, &client, ASK);
+    failing(true);
+    let refused = exchange_form(&bed, &code_form(&client, &code, VERIFIER)).unwrap_err();
+    failing(false);
+    assert_eq!(refused.error, "server_error");
+    let tokens = exchange_form(&bed, &code_form(&client, &code, VERIFIER)).unwrap();
+    // a refresh: refused for now, the grant and the token presented kept
+    let refresh = |token: &str| {
+        exchange_form(
+            &bed,
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", &client),
+                ("refresh_token", token),
+            ],
+        )
+    };
+    failing(true);
+    let refused = refresh(&tokens.refresh_token).unwrap_err();
+    failing(false);
+    assert_eq!(refused.error, "server_error");
+    assert!(grant_row(&bed, &client).get("revokedDate").is_none_or(Value::is_null));
+    refresh(&tokens.refresh_token).unwrap();
+}

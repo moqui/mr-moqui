@@ -517,10 +517,15 @@ fn consent_page(checked: &Authorize, settings: &Settings, reauth: Option<&Reauth
                     "<button type=\"submit\" name=\"decision\" value=\"sendEmailCode\">Mail me a code</button>",
                 );
             }
+            // a form of their own, after Allow: Enter in the code field submits Allow, never a send
             let send = if send.is_empty() {
                 send
             } else {
-                format!("<p>{send}</p>")
+                format!(
+                    "<form method=\"post\" action=\"{CONFIRM_PATH}\">{hidden}\
+                     <input type=\"hidden\" name=\"access\" value=\"{}\"><p>{send}</p></form>",
+                    escape(access)
+                )
             };
             let asked = if reauth.email_code {
                 "You signed in a while ago: confirm it is you with a code mailed to your address."
@@ -535,11 +540,11 @@ fn consent_page(checked: &Authorize, settings: &Settings, reauth: Option<&Reauth
                  autocomplete=\"current-password\"></label></p>"
             };
             (
-                format!("{note}<p>{asked}</p>{password}{code}{send}"),
+                format!("{note}<p>{asked}</p>{password}{code}"),
                 format!(
-                    "<form method=\"post\" action=\"{CONFIRM_PATH}\">{hidden}<p>No password here (you sign in with \
-                     another provider)? <button type=\"submit\" name=\"decision\" value=\"signOut\">Sign out and \
-                     sign in again</button></p></form>"
+                    "{send}<form method=\"post\" action=\"{CONFIRM_PATH}\">{hidden}<p>No password here (you sign in \
+                     with another provider)? <button type=\"submit\" name=\"decision\" value=\"signOut\">Sign out \
+                     and sign in again</button></p></form>"
                 ),
                 "Confirm and allow",
             )
@@ -591,6 +596,11 @@ fn refuse(base: &str, refusal: &Refusal) {
         },
         Refusal::Redirect { description, error, .. } => shown(description, Some(error)),
     }
+}
+
+/// `text` in the user's language, as `/ReAuth` answers its errors.
+fn localized(text: &str) -> String {
+    moqui_core::l10n::localize(text).unwrap_or_else(|_| text.to_string())
 }
 
 fn url_encode(text: &str) -> String {
@@ -645,13 +655,18 @@ fn decide_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
             moqui_core::user::send_reauth_code(&factor)
         };
         let note = match sent {
-            Ok(()) => "A code was sent: enter it below.".to_string(),
-            Err(error) => error.message().to_string(),
+            Ok(()) => localized("A code was sent: enter it below."),
+            Err(error) => localized(error.message()),
         };
+        // the Send buttons stay while the password checked holds, for another factor or another try
+        let sendable = moqui_core::user::reauth_sendable_factors().unwrap_or_else(|error| {
+            tracing::warn!("the factors a code can be sent to could not be read: {error}");
+            Vec::new()
+        });
         return consent_page(
             &checked,
             &settings,
-            Some(&Reauth::asking(Some(note), true, Vec::new())),
+            Some(&Reauth::asking(Some(note), true, sendable)),
             access,
         );
     }
@@ -671,7 +686,7 @@ fn decide_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !moqui_core::user::recent_auth(RECENT_AUTH_MILLIS) {
         let (password, code) = (text("password"), text("code"));
         if password.is_empty() && code.trim().is_empty() {
-            let reauth = Reauth::asking(Some("Confirm it is you first.".to_string()), false, Vec::new());
+            let reauth = Reauth::asking(Some(localized("Confirm it is you first.")), false, Vec::new());
             return consent_page(&checked, &settings, Some(&reauth), access);
         }
         match moqui_core::user::reauthenticate(&password, code.trim()) {
@@ -681,7 +696,7 @@ fn decide_authorize(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 return consent_page(&checked, &settings, Some(&reauth), access);
             }
             Err(error) => {
-                let reauth = Reauth::asking(Some(error.message().to_string()), false, Vec::new());
+                let reauth = Reauth::asking(Some(localized(error.message())), false, Vec::new());
                 return consent_page(&checked, &settings, Some(&reauth), access);
             }
         }

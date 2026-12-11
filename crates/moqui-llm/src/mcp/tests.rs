@@ -49,15 +49,17 @@ pub(super) fn bed(extra: &str) -> Bed {
 
 /// [`bed`] with more conf, the children of `moqui-conf`.
 pub(super) fn bed_with(extra: &str, conf: &str) -> Bed {
+    bed_with_pools(extra, conf, moqui_core::service::ServicePools::idle())
+}
+
+/// [`bed_with`] on `pools`: [`moqui_core::service::ServicePools::inline`] for a test whose services call others
+/// asynchronously (a code mailed for a re-authentication).
+pub(super) fn bed_with_pools(extra: &str, conf: &str, pools: moqui_core::service::ServicePools) -> Bed {
     let conf = format!(
         r#"<moqui-conf><llm-facade><mcp server-enabled="true" request-state-key="{KEY}" approval-wait="1"
             tools-ttl-ms="120000" {extra}/></llm-facade>{conf}</moqui-conf>"#
     );
-    let ctx = ExecutionContextFactory::test_context_in(
-        &conf,
-        moqui_core::service::ServicePools::idle(),
-        moqui_core::context::framework_dir(),
-    );
+    let ctx = ExecutionContextFactory::test_context_in(&conf, pools, moqui_core::context::framework_dir());
     let facade = moqui_core::testing::open();
     ctx.factory().set_entity(facade.clone());
     for id in [USER, OTHER] {

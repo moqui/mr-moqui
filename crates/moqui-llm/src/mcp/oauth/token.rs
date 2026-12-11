@@ -162,6 +162,11 @@ fn exchange_code(
     };
     let grant_id = text_of(&grant, "grantId").unwrap_or_default();
     let at = now();
+    // what can fail for this server's own reasons first, with the code not taken yet: a server_error then leaves the
+    // client's retry a first use, not a reuse that would revoke the grant
+    let issued_to = grant_client_id(facade, &grant)?;
+    let open = account_open(facade, &text_of(&grant, "userId").unwrap_or_default())?;
+    let (access, access_hash) = access_key(facade, &grant, settings)?;
     // used once: the update that marks it is the one that takes it, kept whatever happens after
     let taken = facade
         .transactions_for(GRANT)
@@ -174,32 +179,52 @@ fn exchange_code(
                     .update_all([("codeUsedDate".to_string(), stamp(at))])
             })
         })
-        .map_err(|error| OAuthError::server(format!("the code could not be taken: {error}")))?;
+        .map_err(|error| {
+            end_key(facade, &access_hash);
+            OAuthError::server(format!("the code could not be taken: {error}"))
+        })?;
+    // the token made above is kept only when every check below passes
+    let refused = |error: OAuthError| {
+        end_key(facade, &access_hash);
+        error
+    };
     if taken == 0 {
         // a code used again: whoever has it, the grant it made is no longer trusted (RFC 6749 §4.1.2)
         revoke_grant(facade, &grant_id);
-        return Err(OAuthError::grant("the code was used already; its grant is revoked"));
+        return Err(refused(OAuthError::grant(
+            "the code was used already; its grant is revoked",
+        )));
     }
     if millis(&grant, "revokedDate").is_some() {
-        return Err(OAuthError::grant("the grant is revoked"));
+        return Err(refused(OAuthError::grant("the grant is revoked")));
     }
     if millis(&grant, "codeExpireDate").is_none_or(|expire| at > expire) {
-        return Err(OAuthError::grant("the code expired"));
+        return Err(refused(OAuthError::grant("the code expired")));
     }
-    if grant_client_id(facade, &grant)? != client_id {
-        return Err(OAuthError::grant("the code was issued to another client"));
+    if issued_to != client_id {
+        return Err(refused(OAuthError::grant("the code was issued to another client")));
     }
     let redirect = field("redirect_uri");
     if !redirect.is_empty() && Some(redirect) != text_of(&grant, "redirectUri").as_deref() {
-        return Err(OAuthError::grant("the redirect_uri is not the authorization request's"));
+        return Err(refused(OAuthError::grant(
+            "the redirect_uri is not the authorization request's",
+        )));
     }
     let challenge = text_of(&grant, "codeChallenge").unwrap_or_default();
     // in constant time, so the time does not tell how much of the challenge a guessed verifier matched
     if !moqui_lib::codec::constant_time_eq(challenge_of(verifier).as_bytes(), challenge.as_bytes()) {
-        return Err(OAuthError::grant("the code_verifier does not match the code_challenge"));
+        return Err(refused(OAuthError::grant(
+            "the code_verifier does not match the code_challenge",
+        )));
     }
-    let (refresh, refresh_hash) = refresh_token(&grant_id)?;
-    let (access, access_hash) = access_key(facade, &grant, settings)?;
+    // an account disabled for good or past its end gets no token, and its grant ends
+    if !open {
+        revoke_grant(facade, &grant_id);
+        return Err(refused(OAuthError::grant(
+            "the account may not sign in; the grant is revoked",
+        )));
+    }
+    let (refresh, refresh_hash) = refresh_token(&grant_id).map_err(refused)?;
     let issued = facade
         .transactions_for(GRANT)
         .and_then(|tx| {
@@ -280,6 +305,12 @@ fn exchange_refresh(
     if grant_client_id(facade, &grant)? != client_id {
         return Err(OAuthError::grant("the refresh token was issued to another client"));
     }
+    // an account disabled for good or past its end gets no token, and its grant ends; one that cannot be read now
+    // keeps its grant, and the token presented stays good for a retry
+    if !account_open(facade, &text_of(&grant, "userId").unwrap_or_default())? {
+        revoke_grant(facade, grant_id);
+        return Err(OAuthError::grant("the account may not sign in; the grant is revoked"));
+    }
     let (next, next_hash) = refresh_token(grant_id)?;
     let (access, access_hash) = access_key(facade, &grant, settings)?;
     let rotated = rotate(facade, grant_id, &hashed, &next_hash, &access_hash, at)?;
@@ -344,16 +375,11 @@ pub(super) fn after_rotation(
     ))
 }
 
-/// A new access token of the grant's user, named for its client in the user's devices; the key and its hash.
+/// A new access token of the grant's user, named for its client in the user's devices; the key and its hash. The
+/// caller checked the account.
 fn access_key(facade: &EntityFacade, grant: &EntityValue, settings: &Settings) -> Result<(String, String), OAuthError> {
     let user_id = text_of(grant, "userId").unwrap_or_default();
     let grant_id = text_of(grant, "grantId").unwrap_or_default();
-    // an account disabled for good or past its end gets no token, and its grant ends; one that cannot be read now
-    // keeps its grant
-    if !account_open(facade, &user_id)? {
-        revoke_grant(facade, &grant_id);
-        return Err(OAuthError::grant("the account may not sign in; the grant is revoked"));
-    }
     let name = facade
         .find(CLIENT)
         .and_then(|find| {
@@ -373,6 +399,12 @@ fn access_key(facade: &EntityFacade, grant: &EntityValue, settings: &Settings) -
     Ok((key, hash))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's account read that fails ([`account_open`]).
+    pub(super) static FAIL_ACCOUNT_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Whether `user_id`'s account is open: known, not disabled for good, not past its end date.
 ///
 /// # Errors
@@ -383,6 +415,10 @@ fn account_open(facade: &EntityFacade, user_id: &str) -> Result<bool, OAuthError
         tracing::error!("the account of an MCP OAuth grant could not be read: {error}");
         OAuthError::server("the account could not be read")
     };
+    #[cfg(test)]
+    if FAIL_ACCOUNT_READ.with(std::cell::Cell::get) {
+        return Err(unread(Error::new("a test's failed read")));
+    }
     let Some(row) = facade
         .find("moqui.security.UserAccount")
         .and_then(|find| find.eq("userId", Value::string(user_id)).one())
