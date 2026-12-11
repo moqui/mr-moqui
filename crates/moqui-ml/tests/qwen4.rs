@@ -631,3 +631,4 @@ fn default_placement_on_cuda() {
         64.0 / decode
     );
 }
+

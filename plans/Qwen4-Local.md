@@ -148,6 +148,21 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      - The CPU experts went from 10.1 to 8.7 ms per decoded token, and decode reached 58 tok/s.
      - An AVX-512 VNNI kernel for the indexed matmul is what is left there.
    - `RAYON_NUM_THREADS` 6 or 12 is faster than 24 when a GPU is in use.
+   - *AVX-512, measured 2026-12-11.*
+     - The AVX2 dot products of the K-quants already reach the memory's speed with six threads (65-70 GB/s, against
+       67 GB/s for a plain read), and Q8_0's does at six threads too. So VNNI kernels would not speed up a
+       memory-bound matvec.
+     - Qwen4's fused CPU expert pass runs at 0.28 ms a layer (54 GB/s) alone. Its span in decode, 0.44 ms, is the
+       rest: the host's routing, the copies and the wait on the GPU.
+     - What AVX-512 did pay for was Q8_0. Taking Q8_0 off the repack path had cost every Q8_0 model's batched CPU
+       work: Qwen3-1.7B-Q8_0's prompt fell from 523 to 66 tok/s, and an ASR model's real-time factor went from 0.10
+       to as much as 1.6.
+     - The fork's repack path now quantizes Q8_0's activations at Q8_0 (a scale per 32, as ggml) for a new 512-bit
+       kernel. The Qwen3 Q8_0 prompts run at 381, 174 and 133 tok/s (1.7B, 4B, 8B; the imprecise kernel's were 523,
+       204 and 145), and the ASR real-time factor is 0.11 to 0.13.
+     - Qwen4 on the CPU uses it for its Q8_0 projections, and its first-step check came in at 0.23.
+     - Left: the repack path keeps its tiles beside the blocks (8B Q8_0 at 31 GB resident; Future-Plans), and an
+       expert-major CPU kernel for prompts on a machine without a GPU (each expert's rows read once for its tokens).
 5. **Then the engine (§5).**
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
