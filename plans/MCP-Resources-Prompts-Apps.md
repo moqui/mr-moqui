@@ -76,8 +76,8 @@ key or OAuth 2.1, each caller with their own permissions.
 - `parse_skill` reads `arguments`; `front_matter_json` keeps it.
 - `prompts/list`: each procedure skill as `{name, title, description, arguments: [{name, description, required}]}`.
 - `prompts/get {name, arguments}`: one `user` message, a header naming the skill and its `versionNum`, then the body
-  with its arguments filled (D2); an unknown name or a missing required argument is `-32602`. The use is recorded as
-  the `skill` tool's is where that needs no run.
+  with its arguments filled (D2); an unknown name or a missing required argument is `-32602`. A learned skill is no
+  prompt; the use is not recorded (`AgentSkillUse` is a run's).
 - `completion/complete` is not built (MCP Not yet).
 
 ### 3.3 Resources

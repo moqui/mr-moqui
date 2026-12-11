@@ -295,15 +295,18 @@ The server offers the caller's procedure skills as prompts, which Claude Code sh
 (`/moqui:<skill>`, or `/mcp__moqui__<skill>` with its arguments): the skills of kind `procedure` that the caller sees
 with the MCP agent on the `mcp` surface, as the `skill` tool resolves them (a personal skill shadows the site's unless
 that one is locked; published rows only; an agent's or surface's own skills only for it). Reference and guide skills
-are not prompts.
+are not prompts, and neither is a learned skill (`save_skill`, model-written text): a prompt reaches the model as the
+user's own message, where a learned skill's text is only ever given wrapped as untrusted.
 
 - `prompts/list` gives each as `{name, title, description, arguments}`, 100 to a page (`nextCursor`), with `ttlMs`
   (`tools-ttl-ms`) and `cacheScope: "private"`. A skill's `arguments` come from its front matter
   ([Assist, Skills](Assist.md#skills)): a map of name to what it is, a name ending in `?` optional.
-- `prompts/get {name, arguments}` answers one `user` message: `Moqui procedure <name> (version <n>): <title>`, then the
-  body with each `{{name}}` filled by its argument in one pass (a value that holds `{{other}}` stays as it is), then
-  `With:` and the arguments the body did not use. An unknown prompt, arguments that are not an object, or a required
-  argument missing or empty is `-32602`. The text is cut to `max-result-bytes`.
+- `prompts/get {name, arguments}` reads the skill again (never the list's cache) and answers one `user` message:
+  `Moqui procedure <name> (version <n>): <title>`, then the body with each `{{name}}` filled by its argument in one
+  linear pass (a value that holds `{{other}}` stays as it is), then `With:` and the arguments the body did not use.
+  Each argument is a string of at most 16 KB; the filling stops at `max-result-bytes`, so a value placed many times
+  never makes more. An unknown prompt, arguments that are not an object, a value that is not a string or is too long,
+  or a required argument missing or empty is `-32602`. A skill's `requires` are not loaded with it.
 - Prompts are reads: a read-only OAuth grant uses them, and the tarpit counts them (`mcp:prompts/list`,
   `mcp:prompts/get`). Their use is not recorded as a skill's use (`AgentSkillUse` is a run's).
 - Built in `crates/moqui-llm/src/mcp/prompts.rs` (the cache and paging in `mcp/lists.rs`); tested in

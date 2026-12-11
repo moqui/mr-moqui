@@ -1562,6 +1562,22 @@ fn prompts_are_the_callers_procedure_skills_with_their_arguments_filled() {
         json!({}),
     );
 
+    // a learned (model-written) procedure is never a prompt
+    row(
+        &bed.facade,
+        "moqui.agent.AgentSkill",
+        &[
+            ("skillId", "P8"),
+            ("skillName", "spec-learned"),
+            ("description", "Use when testing prompts."),
+            ("skillKind", "procedure"),
+            ("body", "Model-written steps."),
+            ("statusId", "AgskPublished"),
+            ("provenance", "learned"),
+            ("ownerUserId", USER),
+        ],
+    );
+
     let (status, listed) = rpc(&bed, &key, "prompts/list", json!({"_meta": meta(json!({}))}));
     assert_eq!(status, 200, "{listed}");
     let prompts = listed["result"]["prompts"].as_array().unwrap();
@@ -1577,6 +1593,10 @@ fn prompts_are_the_callers_procedure_skills_with_their_arguments_filled() {
     assert!(
         !names.contains(&"spec-others"),
         "another user's skill is not listed: {names:?}"
+    );
+    assert!(
+        !names.contains(&"spec-learned"),
+        "a learned skill is no prompt: {names:?}"
     );
     let ship = prompts.iter().find(|prompt| prompt["name"] == "spec-ship").unwrap();
     assert_eq!(ship["arguments"], args["arguments"], "{ship}");
@@ -1616,6 +1636,9 @@ fn prompts_are_the_callers_procedure_skills_with_their_arguments_filled() {
         ("spec-ship", json!({"orderId": "  "})),
         ("spec-reference", json!({})),
         ("spec-others", json!({})),
+        ("spec-learned", json!({})),
+        ("spec-ship", json!({"orderId": 7})),
+        ("spec-ship", json!({"orderId": "x".repeat(20_000)})),
         ("no-such-skill", json!({})),
     ] {
         let (_, refused) = get(name, arguments);
