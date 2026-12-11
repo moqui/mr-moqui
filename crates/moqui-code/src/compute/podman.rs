@@ -511,7 +511,7 @@ impl PodmanAdapter {
     }
 
     /// Lose the adapter like a host crash: live `podman exec` clients keep running with no handle (tests).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn crash(self) {
         self.inner.crash();
     }
