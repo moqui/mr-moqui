@@ -330,6 +330,27 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        - A 512-token prompt: split 2,430 to 2,705-2,750 tok/s, one GPU 1,380 to 1,450-1,545; decode unchanged.
        - Still 1.3x llama.cpp's MMA version. The rest is about 4 FP32 ops a state element a token; the chunked
          tensor-core form would remove most of them.
+     - *Prompt attention and the experts' MMQ tile, 2026-12-11.*
+       - Attention ran a block per (token, head), each reading every key it sees: about 4 GB from L2 for a 512-token
+         prompt, 600 us. Prompts of 16 tokens or more now run it as flash attention on the tensor cores: 64 query rows
+         a block (8 tokens of a key/value head's 8 query heads), f16 products with f32 sums, the keys and transposed
+         values copied to f16 once and staged by cp.async in two buffers. 82 + 7 us (llama.cpp, with its f16 cache:
+         80); 170 us before fixing bank conflicts and block order, 100 before the f16 pre-pass.
+       - The experts' MMQ took the column tile that gives the busiest expert fewest tiles (112-128 columns where the
+         mean expert has 16 rows). It is now capped at four times the mean: 64 here. 16 and 32 were slower in our
+         MMQ's version, where each tile loads its weights.
+       - A 512-token prompt over two GPUs 2,720 to 3,075-3,080 tok/s; on one GPU about 1,500 (unchanged within the
+         noise). Decode unchanged.
+     - *Where the prompt's gap is now (nsys, 512 tokens over two GPUs, against llama.cpp's same split).*
+       - The experts' MMQ: about 27 ms of ours against llama.cpp's. Its MMQ is a later version, which runs only the
+         (expert, column range) tiles that exist, with 16-column tiles, and fuses the gate and up products into one
+         call (2 expert calls a layer to our 3). Ours spends 2.2 ms a layer on the 5070 Ti against its 1.4, and 2.9
+         against 2.4 on the 5060 Ti. Porting that MMQ is the next large step.
+       - The residual crossing between the GPUs, through the host: about 6 ms of copies a 512-token prompt (16 MB,
+         mostly the 5060 Ti's x4 gen3 link to the host).
+       - The delta rule: 190 against 140 us a call on the 5070 Ti, 390 against 260 on the 5060 Ti, about 3 ms a prompt
+         (2%). llama.cpp's chunked tensor-core form (`gdn_single`, bf16 with a high and residual split of the state
+         to keep it accurate) would recover at most that. Looked into and left for after the MMQ.
      - Found on the way, in candle: moving a tensor between the two GPUs used a peer copy, which these cards (no peer
        access) have the driver stage through the host. At a few megabytes it was not ordered on the destination's
        stream, so a kernel there read the previous layer's buffer. The fork now moves tensors between GPUs through the
