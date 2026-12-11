@@ -45,6 +45,13 @@ says "No site component yet", and Repositories has Create site component. Settin
 upstream components turns the lock off for the full tier, for working on the framework or an app itself; while it is on,
 `moqui check` still reports an in-place edit of an upstream component as a problem.
 
+**Developed here.** When the instance is where an app (or the framework) is built, Settings › Roots › Developed here
+marks its repository's root (instance-wide, the full tier; `DevAideRoot.developed`). Its components are then the
+work: written in place by the extend tier and up without the upstream switch, no fork in `moqui check`, opened in
+place by the screen and entity views, shown "developed here" in the lists, and side `developed` in the agent's
+`artifact` answers, which the dev prompt and `site-customizing` tell Dev Assist to change in place. They are not site
+components: an extension of another, upstream component still goes to the site component.
+
 ## The menu
 
 The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide/book/README.md) in the component
