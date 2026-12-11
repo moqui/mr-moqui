@@ -244,7 +244,10 @@ fn exchange_code(
                     ])
             })
         })
-        .map_err(|error| OAuthError::server(format!("the grant could not be written: {error}")))?;
+        .map_err(|error| {
+            end_key(facade, &access_hash);
+            OAuthError::server(format!("the grant could not be written: {error}"))
+        })?;
     if issued == 0 {
         end_key(facade, &access_hash);
         return Err(OAuthError::grant("the grant is revoked"));
