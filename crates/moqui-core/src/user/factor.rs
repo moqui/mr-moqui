@@ -110,9 +110,10 @@ pub fn totp_code_step(secret: &str, code: &str, after: Option<u64>) -> Option<u6
     super::totp::matching_step(&key, code.trim(), now, after)
 }
 
-/// The authenticator code for `secret` now, as an app shows it. For the tests that sign in with one.
-#[cfg(test)]
-pub(crate) fn totp_code_now(secret: &str) -> String {
+/// The authenticator code for `secret` now, as an app shows it. For the tests that sign in with one (other crates'
+/// through `test-support`).
+#[cfg(any(test, feature = "test-support"))]
+pub fn totp_code_now(secret: &str) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
@@ -297,16 +298,10 @@ pub fn login_with_code(username: &str, password: &str, code: &str) -> Result<Cod
     code_needed(wrong)
 }
 
-/// The answer that asks for a code: which factors take one (or that the code given was not valid), and the factors a
-/// code can be sent to. The user is the pre-authenticated one, else the signed-in one.
-fn code_needed(wrong: bool) -> Result<CodeLogin, Error> {
-    let info = factor_service(FACTOR_INFO, &[])?;
-    let kinds: Vec<String> = list_of(info.get("factorTypeDescriptions"))
-        .iter()
-        .map(moqui_lib::object::to_plain_string)
-        .filter(|text| !text.is_empty())
-        .collect();
-    let sendable = list_of(info.get("sendableFactors"))
+/// The email and SMS factors of a factor info answer (`get#ExternalUserAuthcFactorInfo`), each with its address or
+/// number to show.
+fn sendable_of(info: &std::collections::BTreeMap<String, Value>) -> Vec<SendableFactor> {
+    list_of(info.get("sendableFactors"))
         .iter()
         .filter_map(|factor| {
             let Value::Map(map) = factor else {
@@ -324,7 +319,34 @@ fn code_needed(wrong: bool) -> Result<CodeLogin, Error> {
                 factor_id,
             })
         })
+        .collect()
+}
+
+/// The factors a code for [`reauthenticate`] can be sent to ([`send_reauth_code`]), while the signed-in user's password
+/// checked there still holds (five minutes); none otherwise.
+///
+/// # Errors
+///
+/// Returns the factor service's errors.
+pub fn reauth_sendable_factors() -> Result<Vec<SendableFactor>, Error> {
+    let user_id = signed_in()?;
+    if !super::login::reauth_password_checked(&user_id) {
+        return Ok(Vec::new());
+    }
+    let _authz = ExecutionContext::with_current(|ctx| ctx.disable_authz());
+    Ok(sendable_of(&factor_service(FACTOR_INFO, &[])?))
+}
+
+/// The answer that asks for a code: which factors take one (or that the code given was not valid), and the factors a
+/// code can be sent to. The user is the pre-authenticated one, else the signed-in one.
+fn code_needed(wrong: bool) -> Result<CodeLogin, Error> {
+    let info = factor_service(FACTOR_INFO, &[])?;
+    let kinds: Vec<String> = list_of(info.get("factorTypeDescriptions"))
+        .iter()
+        .map(moqui_lib::object::to_plain_string)
+        .filter(|text| !text.is_empty())
         .collect();
+    let sendable = sendable_of(&info);
     let text = if wrong {
         crate::l10n::localize(CODE_NOT_VALID).unwrap_or_else(|_| CODE_NOT_VALID.to_string())
     } else if kinds.is_empty() {

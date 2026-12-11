@@ -34,6 +34,8 @@ const USERS = [
     // the security proofs' password users (test/proofs/V6Authentication), whose passwords they change: set again below
     { username: "sec.pw.proof", password: "SecPwProof1!!", group: "SEC_NONE_GROUP" },
     { username: "sec.pw.long", password: "SecPwLong1!!", group: "SEC_NONE_GROUP" },
+    // the MCP OAuth proofs' user (test/proofs/V10OAuth), in the seed's group that may use the MCP server
+    { username: "sec.mcp.oauth", password: "SecMcpOAuth1!!", group: "AGENT_MCP_USERS" },
 ]
 
 // hash_login_key("sec-test-login-key-fixed-40-chars-value"): SHA-256 hex, empty salt (login-key/@encrypt-hash-type,

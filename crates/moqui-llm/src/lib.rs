@@ -96,6 +96,7 @@ fn register_services(
 ) -> Result<(), String> {
     services::register(map)?;
     call_assist::register(map)?;
+    mcp::oauth::register_services(map)?;
     assist::register(map)
 }
 
@@ -524,6 +525,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
     approval::handoff::install(factory);
     a2a::push::start(factory);
     call_assist::listen(factory);
+    mcp::oauth::check_conf(factory);
     if let Some(facade) = factory.entity() {
         skills::sync::ensure_synced(factory, &facade);
     }

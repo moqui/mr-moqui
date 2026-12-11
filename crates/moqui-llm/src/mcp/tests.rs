@@ -33,31 +33,33 @@ use crate::run::{self, RunState};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 
-const USER: &str = "mcp.tester";
-const OTHER: &str = "mcp.other";
+pub(super) const USER: &str = "mcp.tester";
+pub(super) const OTHER: &str = "mcp.other";
 const KEY: &str = "bWNwLXRlc3Qta2V5LW9mLWF0LWxlYXN0LTMyLWJ5dGVzLWxvbmc=";
 
-struct Bed {
-    ctx: ExecutionContext,
-    factory: Arc<ExecutionContextFactory>,
-    facade: EntityFacade,
+pub(super) struct Bed {
+    pub(super) ctx: ExecutionContext,
+    pub(super) factory: Arc<ExecutionContextFactory>,
+    pub(super) facade: EntityFacade,
 }
 
-fn bed(extra: &str) -> Bed {
+pub(super) fn bed(extra: &str) -> Bed {
     bed_with(extra, "")
 }
 
 /// [`bed`] with more conf, the children of `moqui-conf`.
-fn bed_with(extra: &str, conf: &str) -> Bed {
+pub(super) fn bed_with(extra: &str, conf: &str) -> Bed {
+    bed_with_pools(extra, conf, moqui_core::service::ServicePools::idle())
+}
+
+/// [`bed_with`] on `pools`: [`moqui_core::service::ServicePools::inline`] for a test whose services call others
+/// asynchronously (a code mailed for a re-authentication).
+pub(super) fn bed_with_pools(extra: &str, conf: &str, pools: moqui_core::service::ServicePools) -> Bed {
     let conf = format!(
         r#"<moqui-conf><llm-facade><mcp server-enabled="true" request-state-key="{KEY}" approval-wait="1"
             tools-ttl-ms="120000" {extra}/></llm-facade>{conf}</moqui-conf>"#
     );
-    let ctx = ExecutionContextFactory::test_context_in(
-        &conf,
-        moqui_core::service::ServicePools::idle(),
-        moqui_core::context::framework_dir(),
-    );
+    let ctx = ExecutionContextFactory::test_context_in(&conf, pools, moqui_core::context::framework_dir());
     let facade = moqui_core::testing::open();
     ctx.factory().set_entity(facade.clone());
     for id in [USER, OTHER] {
@@ -130,7 +132,7 @@ fn bed_with(extra: &str, conf: &str) -> Bed {
     }
 }
 
-fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
+pub(super) fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
     let mut value = facade.make_value(entity).unwrap();
     for (field, text) in fields {
         value.set(*field, Value::string(*text));
@@ -146,17 +148,17 @@ fn login_key(username: &str) -> String {
     key
 }
 
-fn meta(caps: Json) -> Json {
+pub(super) fn meta(caps: Json) -> Json {
     json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": caps,
         "io.modelcontextprotocol/clientInfo": {"name": "test-client", "version": "1"}})
 }
 
-fn url_caps() -> Json {
+pub(super) fn url_caps() -> Json {
     json!({"elicitation": {"url": {}}})
 }
 
 /// A request to `/mcp` with the headers a client sends, `headers` over them (an empty value drops one).
-fn request(key: &str, body: &Json, headers: &[(&str, &str)]) -> HttpRequest {
+pub(super) fn request(key: &str, body: &Json, headers: &[(&str, &str)]) -> HttpRequest {
     let method = body["method"].as_str().unwrap_or_default().to_string();
     let mut list: Vec<(String, String)> = vec![
         ("content-type".to_string(), "application/json".to_string()),
@@ -199,7 +201,7 @@ fn serve(bed: &Bed, request: &HttpRequest) -> (u16, Json) {
     (reply.status, body)
 }
 
-fn rpc(bed: &Bed, key: &str, method: &str, params: Json) -> (u16, Json) {
+pub(super) fn rpc(bed: &Bed, key: &str, method: &str, params: Json) -> (u16, Json) {
     let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
     serve(bed, &request(key, &body, &[]))
 }
@@ -643,7 +645,7 @@ fn discover_is_public_and_tools_list_is_the_callers_sorted_with_its_ttl() {
     );
 }
 
-fn grant(bed: &Bed, user: &str, permission: &str) {
+pub(super) fn grant(bed: &Bed, user: &str, permission: &str) {
     let group = format!("MCP_{user}_{permission}");
     row(
         &bed.facade,
@@ -666,7 +668,7 @@ fn grant(bed: &Bed, user: &str, permission: &str) {
     );
 }
 
-fn ready(bed: &Bed) -> (String, String) {
+pub(super) fn ready(bed: &Bed) -> (String, String) {
     let key = login_key(USER);
     let other = login_key(OTHER);
     for user in [USER, OTHER] {
@@ -1450,4 +1452,32 @@ fn an_mcp_writes_room_card_is_decided_by_its_requester_alone() {
         Ok(ApprovalStatus::Approved),
         "the requester decides it from the room"
     );
+}
+
+/// A read-only grant runs through `run_tool` only what [`super::tools::entry_reads`] calls a read: a read service, or
+/// an add-on read that never pauses; `save_skill`, a READ that waits for its user, is not one.
+#[test]
+fn a_read_that_pauses_is_not_a_read_for_a_read_only_grant() {
+    let entry = |name: &str| {
+        let tool = crate::tools::registered()
+            .iter()
+            .find(|tool| tool.spec().name == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} is registered"));
+        crate::tools::catalog::Entry {
+            name: name.to_string(),
+            title: String::new(),
+            description: String::new(),
+            classification: tool.spec().classification,
+            target: crate::tools::catalog::Target::AddOn(tool),
+            allowed: true,
+            refusal: None,
+        }
+    };
+    assert!(
+        entry("save_skill").classification.is_read(),
+        "save_skill is classed a read"
+    );
+    assert!(!super::tools::entry_reads(&entry("save_skill")));
+    assert!(super::tools::entry_reads(&entry("search")));
 }

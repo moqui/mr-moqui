@@ -1613,6 +1613,7 @@ pub fn get_scoped_key(scope: &str, device: &str) -> Result<String, Error> {
         policy::login_key_device_expire_hours(),
         Some(device.as_str()),
         Some(scope),
+        None,
     )
 }
 
@@ -1683,6 +1684,49 @@ pub fn get_scoped_key_for(user_id: &str, scope: &str, device: &str) -> Result<St
         policy::login_key_device_expire_hours(),
         Some(device.as_str()),
         Some(scope),
+        None,
+    )
+}
+
+/// The scope of an MCP OAuth access token ([`make_mcp_key`]): the MCP server's login takes it, and every other refuses it,
+/// as for any scoped key ([`check_login_key`]). Not one of [`KEY_SCOPES`]: such a key is made only by the MCP server's
+/// token endpoint, for a user's consent, never by `create#UserScopedKey`.
+pub const MCP_KEY_SCOPE: &str = "mcp";
+
+/// The `description` of an MCP access token before the id of the grant it belongs to (`AgentMcpOAuthGrant`): every key
+/// of a grant, the current one and those a refresh ended, names it, so signing any of them out revokes the grant.
+pub const MCP_GRANT_MARK: &str = "mcp-grant:";
+
+/// A new access token of `user_id` for the OAuth grant `grant_id` of the MCP server, a key that opens only the MCP
+/// server ([`MCP_KEY_SCOPE`]), named `device` in the user's device list (where signing it out revokes its grant,
+/// [`MCP_GRANT_MARK`]) and good for `minutes`. Made by the token endpoint for a grant the user consented to, with
+/// nobody signed in; the key itself is returned once and stored hashed.
+///
+/// # Errors
+///
+/// Returns an error for no user or grant, minutes that are not positive, or when the row cannot be written.
+pub fn make_mcp_key(user_id: &str, grant_id: &str, device: &str, minutes: i64) -> Result<String, Error> {
+    if user_id.is_empty() || grant_id.is_empty() || minutes <= 0 {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::BadRequest,
+            "an MCP access token needs a user and a lifetime",
+        ));
+    }
+    let device: String = device.trim().chars().take(255).collect();
+    let device = if device.is_empty() {
+        "MCP client".to_string()
+    } else {
+        device
+    };
+    #[allow(clippy::cast_precision_loss)] // minutes of a token's life, far below 2^52
+    let hours = minutes as f64 / 60.0;
+    let description = format!("{MCP_GRANT_MARK}{grant_id}");
+    make_key(
+        user_id,
+        hours,
+        Some(device.as_str()),
+        Some(MCP_KEY_SCOPE),
+        Some(description.as_str()),
     )
 }
 
@@ -1788,10 +1832,15 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     else {
         return Ok(None);
     };
-    // A find by the primary key alone: the owner and the device are checked here.
+    // A find by the primary key alone: the owner and the device are checked here. A key made for one service alone
+    // (an MCP access token, a gateway key) is not a device's: it is renewed by its own service, or not at all
     let device = text_field(&old, "deviceName");
     let old_thru = field_millis(&old, "thruDate");
-    if text_field(&old, "userId") != user_id || device.is_empty() || old_thru.is_some_and(|thru| thru <= now) {
+    if text_field(&old, "userId") != user_id
+        || device.is_empty()
+        || !key_scope(&old).is_empty()
+        || old_thru.is_some_and(|thru| thru <= now)
+    {
         return Ok(None);
     }
     let hours = policy::login_key_device_expire_hours();
@@ -1913,10 +1962,16 @@ fn make_login_key(hours: f64, device: Option<&str>) -> Result<String, Error> {
 }
 
 fn make_login_key_for(user_id: &str, hours: f64, device: Option<&str>) -> Result<String, Error> {
-    make_key(user_id, hours, device, None)
+    make_key(user_id, hours, device, None, None)
 }
 
-fn make_key(user_id: &str, hours: f64, device: Option<&str>, scope: Option<&str>) -> Result<String, Error> {
+fn make_key(
+    user_id: &str,
+    hours: f64,
+    device: Option<&str>,
+    scope: Option<&str>,
+    description: Option<&str>,
+) -> Result<String, Error> {
     let login_key = super::factor::random_string(40)?;
     let hashed = password::hash_login_key(&login_key)?;
     let from = now_millis();
@@ -1935,6 +1990,9 @@ fn make_key(user_id: &str, hours: f64, device: Option<&str>, scope: Option<&str>
     if let Some(scope) = scope {
         row.set("scope", Value::string(scope));
     }
+    if let Some(description) = description {
+        row.set("description", Value::string(description));
+    }
     // A device's key made right after a strong sign-in of this session (a second factor, SSO) is a strong one: it
     // counts toward strong_recent_auth with a recent sign-in on the device. One made after a password alone is not,
     // until a strong re-authentication in a request it signs in (note_strong_auth_at).
@@ -1948,10 +2006,16 @@ fn make_key(user_id: &str, hours: f64, device: Option<&str>, scope: Option<&str>
     tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
         row.create(&facade)
     })?;
+    // an MCP access token's ended keys stay a day, each naming its grant, so a device list read before a refresh still
+    // revokes it (`moqui_llm::mcp::oauth` `clean` removes them)
     let expired = facade
         .find(USER_LOGIN_KEY)?
         .eq("userId", Value::string(user_id))
         .condition(moqui_db::sql::Condition::less("thruDate", stamp_value(from)))
+        .condition(moqui_db::sql::Condition::or(vec![
+            moqui_db::sql::Condition::is_null("scope"),
+            moqui_db::sql::Condition::not_equals("scope", Value::string(MCP_KEY_SCOPE)),
+        ]))
         .list()?;
     for old in expired.iter() {
         old.delete(&facade)?;

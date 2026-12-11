@@ -1,8 +1,8 @@
 # Connecting Claude
 
 How Claude reaches a Moqui server: Claude Code and the Claude API over the [MCP server](MCP.md), each as a Moqui user
-with that user's permissions, and every write approved by a person in Moqui. claude.ai's connectors (and so Claude Duet
-and Cowork) sign in with OAuth, which the MCP server does not have yet ([MCP, Not yet](MCP.md#not-yet)).
+with that user's permissions, and every write approved by a person in Moqui. claude.ai's custom connectors (and so
+Claude Duet and Cowork) sign each person in with OAuth ([below](#claudeai-custom-connectors)).
 
 ## An account for each agent
 
@@ -27,7 +27,7 @@ set to the server's https base when it is behind a proxy ([MCP, Turning it on](M
 always lists the read tools `screen`, `data`, `search`, `skill` and `discover`; an admin exposes more services as tools
 in System › LLM › Tools.
 
-The framework's seed adds a starter set of read tools, each run as the caller with the caller's grants:
+The framework's seed adds a starter set of tools, each run as the caller with the caller's grants:
 
 | Tool | Service | What it reads |
 | --- | --- | --- |
@@ -35,12 +35,14 @@ The framework's seed adds a starter set of read tools, each run as the caller wi
 | `chat_get_timeline` | `ChatServices.get#Timeline` | A page of one room's messages, a thread, or the pinned ones |
 | `chat_search` | `ChatServices.search#ChatEvents` | Messages matching a text in the caller's rooms |
 | `chat_unread_counts` | `ChatServices.get#UnreadCounts` | The caller's unread and mention counts by room |
+| `chat_post` | `ChatServices.send#TextMessage` | Posts plain text as the caller in one of the caller's rooms; a write, so each post waits for the caller's approval |
 | `report_run_query` | `ReportServices.run#Query` | One report engine query over a dataset the caller is granted, such as the telemetry datasets `otel_logs`, `otel_spans` and `otel_metrics` |
 
 An agent's chat read (`ec.user.agentId` set: an MCP or A2A call, a drawer, chat or job run) gets no encrypted room, whose
 text the server does not have, and no room with a member from outside the organization (`EXTERNAL_USER`), whose
 messages are not sent to an agent's model: `get#Timeline` refuses such a room and `search#ChatEvents` searches only the
-caller's other rooms (`ChatServices.find#AgentHiddenRooms`), the rule the chat agent follows when it is mentioned.
+caller's other rooms (`ChatServices.find#AgentHiddenRooms`), the rule the chat agent follows when it is mentioned. `chat_post`
+refuses the same rooms.
 
 ## Claude Code
 
@@ -57,6 +59,30 @@ so the key stays in each developer's environment.
   with the key's authority and are not approved, so keep it to trusted developers.
 - **In a cloud session** the network goes through a proxy with an allowlist: add the Moqui host to it, and give the key
   as the environment's secret. ssh is not available there.
+
+## claude.ai custom connectors
+
+A connector on claude.ai is each person's own: they sign in to Moqui as themselves, and Claude works with their
+permissions. The same connector serves Claude Duet and Cowork.
+
+1. Turn on the server and its OAuth: `moqui_conf__llm_facade__mcp__server_enabled=true` and
+   `moqui_conf__llm_facade__mcp__oauth_enabled=true`, with `public-url` set to the server's https base (required in
+   production, and at the root of its host). The redirect hosts are claude.ai's by default
+   (`oauth-redirect-hosts="claude.ai"`; Claude's callback is `https://claude.ai/api/mcp/auth_callback`), and loopback
+   for Claude Code on a person's own computer ([MCP, OAuth](MCP.md#oauth)).
+2. Add each person who will connect to `AGENT_MCP_USERS`.
+3. claude.ai connects from `160.79.104.0/21`: a server behind a firewall must let that range reach `/mcp`, `/oauth/mcp/`
+   and `/.well-known/`. The person's browser reaches the consent page as it reaches Moqui.
+4. In claude.ai, **Settings › Connectors › Add custom connector**, with the server's `/mcp` URL
+   (`https://moqui.example.com/mcp`); an organization's owner adds it for everyone in the organization's settings. Leave
+   the OAuth client fields empty: Claude registers itself.
+5. On Connect, Claude opens Moqui's consent page: the person signs in (with their second factor or identity provider, as
+   always; one signed in more than five minutes before confirms their password), sees Claude named with where it sends
+   them back to, and picks the access level, **Ask before changes** or **Read only**.
+
+With Ask before changes a write comes as a link in the chat; the person opens it, approves or rejects it in Moqui, and
+Claude's retry runs it once. The connection shows in the person's devices as `Claude (MCP)`, where signing it out ends
+it; it lasts `oauth-refresh-days` (30), after which the person connects again.
 
 ## Presenting a screen in a call
 

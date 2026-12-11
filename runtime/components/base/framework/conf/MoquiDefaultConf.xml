@@ -1234,11 +1234,18 @@
         <!-- The MCP server (docs/ai/MCP.md): agent names the AgentDefinition whose tool policy and role group bound its
             tools; request-state-key (standard base64, 32 bytes or more) signs the requestState of a write waiting for
             its approval, else a key derived from the session cookie key (webapp session-config cookie-key) does; approval-wait is the seconds a retry waits
-            for the owner's decision. -->
+            for the owner's decision. oauth-enabled serves OAuth 2.1 for it (docs/ai/MCP.md "OAuth"): the metadata
+            documents, client registration, the consent page and the token endpoint; an access token lasts
+            oauth-access-minutes, a grant's refresh tokens oauth-refresh-days from its consent, a code oauth-code-seconds;
+            oauth-registration is open (registration and metadata document clients), cimd-only (metadata documents only)
+            or off (no new clients); oauth-redirect-hosts, comma separated, are the hosts a client's https redirect URI may
+            name (claude.ai; empty for none), beside loopback (127.0.0.1, [::1], localhost), which is always taken. OAuth
+            needs public-url in production (its issuer and resource), and is off when public-url has a path. -->
         <mcp server-enabled="false" protocol-version="2026-07-28" tools-ttl-ms="300000" call-timeout="60"
                 client-enabled="true" max-result-bytes="1000000" agent="mcp" public-url=""
                 trust-forwarded-headers="false" request-state-key="" approval-wait="20"
-                max-direct-tools="40"/>
+                max-direct-tools="40" oauth-enabled="false" oauth-access-minutes="60" oauth-refresh-days="30"
+                oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai"/>
         <!-- the OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md): each alias names a model or a feature; callers
             use a login key or app password that an LlmApiClient with the gateway scope names
         <gateway enabled="true" require-client="true" timeout="300">
