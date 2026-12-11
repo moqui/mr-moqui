@@ -560,6 +560,27 @@ archived plan:
 - **Peek and the palette's walk** (from [MR-Upgrade-Framework](archive/MR-Upgrade-Framework.md), F5): the terminal has
   no peek pane, and its palette's provider rows start no record walk (`[`/`]`); its walk starts from a list's row open
   only. The browser has both.
+- **Row actions in a tree view** (from Marble's MR Upgrade round 3, mr-marble `plan/impl-r3-catalog.md`): the terminal's
+  `view-tree` draws a row's field cells but not its row actions (a dialog button in a row) and no drag move, so Marble's
+  category tree offers Move in its list view (`v`) there. Draw a tree row's actions as a list row's are, on F10 and the
+  row's keys.
+
+## Screens and services for applications
+
+From Marble's MR Upgrade round 3 (mr-marble `plan/MR-Upgrade.md` §11, `plan/impl-r3-reports.md`):
+
+- **Wiki members and restricted pages.** `WikiServices` has move, restore and search but no service for a space's members
+  or a page's restriction, so Marble's wiki screens offer neither: writing `WikiSpaceUser` and `WikiPageUser` from a
+  screen would bypass the rules BOSS keeps in `ironstone.commons.KnowledgeServices` (a space keeps an administrator,
+  restricting a page adds its restricter). Framework services equivalent to its `store#`/`remove#SpaceMember`,
+  `set#PageRestriction` and `store#`/`remove#PageMember`, each checking `get#WikiPageAccess` `canAdmin`, would serve both
+  apps.
+- **Record panels from a screen's `context` line.** mr-boss adds its Chatter and RecordFiles panels to eleven of Marble's
+  record screens with one `screen-extend` each, anchored on an element of the screen, because a `widgets-extend` anchors
+  only by name or id, the `context` element has neither, and nothing on the server reads a screen's context record (a
+  renamed anchor drops the box silently; mr-boss `MarbleRecordPanels` checks the eleven). A panel element that takes the
+  screen's context record, placed by an app root's provider, or a `screen-extend` that targets screens by their context,
+  would make it one declaration.
 
 ## Component JavaScript libraries
 Built ([JS-Build](archive/JS-Build.md#component-javascript-libraries-in-dev-aide-built-2026-11-23); guide [Build-Test](../docs/Build-Test.md#add-a-component-library)). Next: removing a library (`add-js` adds and `update-js --component` changes a pin, but taking one out of `js-build.json`, its pin and lock, its outputs and its `.gitignore` lines is by hand), and client libraries in the desktop shell's bundled screens (`precompiled_qvue` registers no library list, so a bundled `.qvue` that declares one does not load it).
