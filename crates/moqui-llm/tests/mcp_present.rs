@@ -617,3 +617,46 @@ fn a_press_is_refused_when_the_policy_does_not_offer_screen() {
     assert_eq!(refused["result"]["isError"], true, "{refused}");
     assert!(text(&refused).contains("is not offered"), "{refused}");
 }
+
+#[test]
+fn a_read_only_grant_has_no_present() {
+    // an OAuth grant for reading only (AgoaRead) sees and runs no tool that may change data: present presses and
+    // starts, so it is not listed and not run, whatever the action
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bed = bed("readonly");
+    let _entered = bed.ctx.enter();
+    ready(&bed, HOST);
+    stage().available = true;
+    stage().started = true;
+    let caller = |read_only: bool| moqui_llm::mcp::Caller {
+        user_id: HOST.to_string(),
+        username: HOST.to_string(),
+        base_url: "https://localhost:8443".to_string(),
+        read_only,
+    };
+    moqui_core::user::internal_login_user(HOST).unwrap();
+    let names = |read_only: bool| -> Vec<String> {
+        moqui_llm::mcp::tools::list(&bed.factory, &caller(read_only), &json!({})).unwrap()["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(names(false).contains(&"present".to_string()));
+    assert!(!names(true).contains(&"present".to_string()));
+    let meta = moqui_llm::mcp::server::Meta {
+        version: "2026-07-28".to_string(),
+        client_caps: url_caps(),
+        client_info: None,
+    };
+    let looked = moqui_llm::mcp::tools::call(
+        &bed.factory,
+        &caller(true),
+        &json!({"name": "present", "arguments": {"action": "look"}}),
+        &meta,
+    );
+    assert!(looked.is_err(), "a read-only grant does not run present");
+    assert!(stage().commands.is_empty());
+    moqui_core::user::logout().unwrap();
+}

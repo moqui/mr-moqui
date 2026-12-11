@@ -123,8 +123,9 @@ behind it), the host the browser goes back to and the user, and offers the acces
 
 - **Ask before changes** (`AgoaAsk`, the default): the reads run; each write waits for the person's approval in Moqui,
   through a link in the chat ([Calls and approvals](#calls-and-approvals)).
-- **Read only** (`AgoaRead`): no tool that may change data (a write service, `screen`) is listed, and one called by name
-  is refused; past `max-direct-tools`, `run_tool` is listed and runs the read services, refusing a write by name.
+- **Read only** (`AgoaRead`): no tool that may change data (a write service, `screen`, `present`) is listed, and one
+  called by name is refused; past `max-direct-tools`, `run_tool` is listed and runs the read services, refusing a write
+  by name.
 
 Allow (a POST with the session's token) needs a sign-in in the last five minutes, as every lasting credential does
 (`require#RecentAuth`'s rule): otherwise the page asks for the password, then, when the account has a second factor,

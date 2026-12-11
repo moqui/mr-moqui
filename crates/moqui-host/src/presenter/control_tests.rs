@@ -641,18 +641,19 @@ fn the_queue_starts_nothing_beside_a_hold() {
 fn fake_start(
     _factory: &Arc<ExecutionContextFactory>,
     run: &moqui_llm::presenter::PresenterRun,
-) -> Result<String, String> {
-    if run.text == "fail to start" {
-        return Err("no model".to_string());
+) -> Result<(String, moqui_llm::run::RunState), String> {
+    match run.text.as_str() {
+        "fail to start" => Err("no model".to_string()),
+        "over the quota" => Ok((format!("RUN-{}", run.request_id), moqui_llm::run::RunState::Rejected)),
+        _ => Ok((format!("RUN-{}", run.request_id), moqui_llm::run::RunState::Submitted)),
     }
-    Ok(format!("RUN-{}", run.request_id))
 }
 
 /// A start during which a host cancels the request.
 fn cancelled_while_starting(
     factory: &Arc<ExecutionContextFactory>,
     run: &moqui_llm::presenter::PresenterRun,
-) -> Result<String, String> {
+) -> Result<(String, moqui_llm::run::RunState), String> {
     let facade = factory.entity().unwrap();
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     facade
@@ -661,7 +662,7 @@ fn cancelled_while_starting(
         .eq("presenterRequestId", s(&run.request_id))
         .update_all([("statusId".to_string(), s("AgpqCancelled"))])
         .unwrap();
-    Ok(format!("RUN-{}", run.request_id))
+    Ok((format!("RUN-{}", run.request_id), moqui_llm::run::RunState::Submitted))
 }
 
 /// `(status, agentRunId, outcome)` of the request `id`.
@@ -935,10 +936,21 @@ fn the_minute_check_settles_a_request_whose_run_ended_unseen() {
     let bed = bed();
     let _entered = bed.ctx.enter();
     agent_run(&bed, "RUN-DONE", HOST, moqui_llm::run::RunState::Completed);
+    agent_run(&bed, "RUN-JUST-DONE", HOST, moqui_llm::run::RunState::Failed);
     agent_run(&bed, "RUN-WORKING", HOST, moqui_llm::run::RunState::Working);
+    for (run, minutes_ago) in [("RUN-DONE", 2), ("RUN-JUST-DONE", 0)] {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        bed.facade
+            .find("moqui.agent.AgentRun")
+            .unwrap()
+            .eq("runId", s(run))
+            .update_all([("endedDate".to_string(), stamp(minutes_ago))])
+            .unwrap();
+    }
     for (id, run, minutes_ago) in [
         ("R-GONE", "RUN-GONE", 0),
         ("R-DONE", "RUN-DONE", 0),
+        ("R-JUST-DONE", "RUN-JUST-DONE", 0),
         ("R-STUCK", "", 3),
         ("R-CLAIMED", "", 0),
         ("R-WORKING", "RUN-WORKING", 0),
@@ -963,6 +975,7 @@ fn the_minute_check_settles_a_request_whose_run_ended_unseen() {
     for (id, status) in [
         ("R-GONE", "AgpqFailed"),
         ("R-DONE", "AgpqDone"),
+        ("R-JUST-DONE", "AgpqRunning"),
         ("R-STUCK", "AgpqFailed"),
         ("R-CLAIMED", "AgpqRunning"),
         ("R-WORKING", "AgpqRunning"),
@@ -970,4 +983,39 @@ fn the_minute_check_settles_a_request_whose_run_ended_unseen() {
     ] {
         assert_eq!(request_of(&bed, id).0, status, "{id}");
     }
+}
+
+#[test]
+fn a_run_is_tied_to_its_request_before_it_is_submitted_and_one_refused_as_made_fails_it() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    for (id, text_of, minutes_ago) in [("Q1", "over the quota", 2), ("Q2", "go on", 1)] {
+        row(
+            &bed.facade,
+            REQUEST,
+            &[
+                ("presenterRequestId", s(id)),
+                ("presenterSessionId", s("P1")),
+                ("requestedByUserId", s(HOST)),
+                ("requestText", s(text_of)),
+                ("statusId", s("AgpqQueued")),
+                ("requestDate", stamp(minutes_ago)),
+            ],
+        );
+    }
+    crate::presenter::services::TEST_SUBMITTED.with(|submitted| submitted.borrow_mut().clear());
+    crate::presenter::services::TEST_START.with(|start| start.set(Some(fake_start)));
+    crate::presenter::services::start_next_here(&bed.factory, &bed.facade, "P1");
+    crate::presenter::services::TEST_START.with(|start| start.set(None));
+    // refused as it was made: the request fails at once and is never submitted; the next one starts
+    let (status, _, outcome) = request_of(&bed, "Q1");
+    assert_eq!(status, "AgpqFailed");
+    assert!(outcome.contains("AgrRejected"), "{outcome}");
+    assert_eq!(request_of(&bed, "Q2").0, "AgpqRunning");
+    let submitted = crate::presenter::services::TEST_SUBMITTED.with(|submitted| submitted.borrow().clone());
+    assert_eq!(
+        submitted,
+        [("RUN-Q2".to_string(), Some("Q2".to_string()))],
+        "only Q2's run is submitted, and its request names it already"
+    );
 }

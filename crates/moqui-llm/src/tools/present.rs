@@ -199,7 +199,7 @@ impl AgentTool for PresentTool {
             let approval_id = view.approval_id.clone();
             // the presenter's rows could not be read now: this retry runs nothing, and the approval waits for the next
             if let Err(why) = &control {
-                if why == presenter::UNREADABLE || why == presenter::NOT_AVAILABLE {
+                if why == presenter::UNREADABLE {
                     return ToolOutcome::Pause(Pause {
                         kind: PauseKind::Approval,
                         reference: approval_id,

@@ -494,9 +494,10 @@ pub(crate) fn settle_request(
     Ok(())
 }
 
-/// The minute check's part (`super::call`): a request of the session still Running whose run is gone or ended (a node
-/// that stopped, a settle that failed) is settled, so it does not hold the queue until the session ends. A claim with
-/// no run yet is left for `STUCK_CLAIM_MINUTES`; an MCP client's hold is the lease's ([`super::control`]).
+/// The minute check's part (`super::call`): a request of the session still Running whose run is gone, or ended more
+/// than `ENDED_UNSEEN_MILLIS` ago (a node that stopped, a settle that failed; one that ended just now is the
+/// observer's, with its outcome and usage), is settled, so it does not hold the queue until the session ends. A claim
+/// with no run yet is left for `STUCK_CLAIM_MINUTES`; an MCP client's hold is the lease's ([`super::control`]).
 pub(crate) fn settle_orphaned(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
@@ -527,14 +528,29 @@ pub(crate) fn settle_orphaned(
             let stuck = started.is_some_and(|at| moqui_core::user::now_millis() - at >= STUCK_CLAIM_MINUTES * 60_000);
             stuck.then_some("AgpqFailed")
         } else {
-            match moqui_llm::run::load_run(facade, &run_id)? {
+            let run = one(facade, "moqui.agent.AgentRun", "runId", &run_id)?;
+            match run {
                 None => Some("AgpqFailed"),
-                Some(run) if run.state.is_terminal() => Some(if run.state == moqui_llm::run::RunState::Completed {
-                    "AgpqDone"
-                } else {
-                    "AgpqFailed"
-                }),
-                Some(_) => None,
+                Some(run) => {
+                    let state = moqui_llm::run::RunState::from_status_id(&text(&run, "statusId"));
+                    // one that ended just now is the observer's to settle, with its outcome and its usage
+                    let ended_since = run
+                        .get("endedDate")
+                        .filter(|value| !value.is_null())
+                        .and_then(moqui_core::user::value_millis)
+                        .map(|at| moqui_core::user::now_millis() - at);
+                    let unseen = ended_since.is_none_or(|millis| millis >= ENDED_UNSEEN_MILLIS);
+                    match state {
+                        Some(state) if state.is_terminal() && unseen => {
+                            Some(if state == moqui_llm::run::RunState::Completed {
+                                "AgpqDone"
+                            } else {
+                                "AgpqFailed"
+                            })
+                        }
+                        _ => None,
+                    }
+                }
             }
         };
         if let Some(status) = status {
@@ -558,6 +574,9 @@ pub(crate) fn settle_orphaned(
 
 /// How long a claimed request may wait for its run to be made before the minute check fails it.
 const STUCK_CLAIM_MINUTES: i64 = 2;
+
+/// How long after its run ended a request still Running is taken as unseen by the observer.
+const ENDED_UNSEEN_MILLIS: i64 = 60_000;
 
 /// Cancel the session's running request, if one runs.
 pub(crate) fn cancel_running(facade: &EntityFacade, session_id: &str) -> Result<(), LibError> {
@@ -995,15 +1014,18 @@ pub(crate) fn start_next(factory: &Arc<ExecutionContextFactory>, facade: &Entity
     }
 }
 
-/// How a claimed request's run starts in a test: a stand-in for the presenter's run, answering its run id.
+/// How a claimed request's run starts in a test: a stand-in for the presenter's run, answering its run id and state.
 #[cfg(test)]
-pub(crate) type Starter =
-    fn(&Arc<ExecutionContextFactory>, &moqui_llm::presenter::PresenterRun) -> Result<String, String>;
+pub(crate) type Starter = fn(
+    &Arc<ExecutionContextFactory>,
+    &moqui_llm::presenter::PresenterRun,
+) -> Result<(String, moqui_llm::run::RunState), String>;
 
-/// A request's run, made and not yet submitted: its id, and what [`moqui_llm::presenter::submit`] takes (none for a
-/// test's stand-in).
+/// A request's run, made and not yet submitted: its id, its state as made (a run refused at its start, as over a
+/// quota, is already ended), and what [`moqui_llm::presenter::submit`] takes (none for a test's stand-in).
 struct MadeRun {
     run_id: String,
+    state: moqui_llm::run::RunState,
     started: Option<moqui_llm::run::Started>,
 }
 
@@ -1013,14 +1035,39 @@ fn start_run(
 ) -> Result<MadeRun, String> {
     #[cfg(test)]
     if let Some(start) = TEST_START.with(std::cell::Cell::get) {
-        return start(factory, run).map(|run_id| MadeRun { run_id, started: None });
+        return start(factory, run).map(|(run_id, state)| MadeRun {
+            run_id,
+            state,
+            started: None,
+        });
     }
     moqui_llm::presenter::start(factory, run)
         .map(|started| MadeRun {
             run_id: started.run_id.clone(),
+            state: started.state,
             started: Some(started),
         })
         .map_err(|err| err.to_string())
+}
+
+/// Submit a run tied to its request.
+fn submit_run(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, made: &MadeRun) -> Result<(), String> {
+    #[cfg(test)]
+    if made.started.is_none() {
+        // a stand-in's submit: what its request names as its run at that moment, for the test to read
+        let tied = one(facade, REQUEST, "agentRunId", &made.run_id)
+            .ok()
+            .flatten()
+            .map(|request| text(&request, "presenterRequestId"));
+        TEST_SUBMITTED.with(|submitted| submitted.borrow_mut().push((made.run_id.clone(), tied)));
+        return Ok(());
+    }
+    // the facade is the stand-in's only
+    let _ = facade;
+    match &made.started {
+        Some(started) => moqui_llm::presenter::submit(factory, started).map_err(|err| err.to_string()),
+        None => Ok(()),
+    }
 }
 
 /// Cancel a request's run that will not go on (failure tolerant: logged).
@@ -1034,6 +1081,9 @@ fn cancel_run_of(factory: &Arc<ExecutionContextFactory>, session_id: &str, run_i
 thread_local! {
     /// A test's stand-in for a request's run, on its thread.
     pub(crate) static TEST_START: std::cell::Cell<Option<Starter>> = const { std::cell::Cell::new(None) };
+    /// The stand-in runs submitted, each with the request that named it as its run then.
+    pub(crate) static TEST_SUBMITTED: std::cell::RefCell<Vec<(String, Option<String>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Start the first queued request of a live session when none runs, on this node, its owner (failure tolerant: a
@@ -1090,11 +1140,13 @@ pub(crate) fn start_next_here(factory: &Arc<ExecutionContextFactory>, facade: &E
                 cancel_run_of(factory, session_id, &made.run_id);
                 return Ok(());
             }
-            if let Some(started) = &made.started {
-                if let Err(err) = moqui_llm::presenter::submit(factory, started) {
-                    cancel_run_of(factory, session_id, &made.run_id);
-                    return Err(err.to_string());
-                }
+            if made.state.is_terminal() {
+                // refused as it was made (a quota): the request fails now, not when no end ever comes
+                return Err(format!("its run ended as it was made ({})", made.state.status_id()));
+            }
+            if let Err(err) = submit_run(factory, facade, &made) {
+                cancel_run_of(factory, session_id, &made.run_id);
+                return Err(err);
             }
             Ok(())
         });
