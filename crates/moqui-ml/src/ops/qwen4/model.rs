@@ -196,6 +196,8 @@ pub enum Mixer {
 /// One decoder layer.
 #[derive(Debug, Clone)]
 pub struct Layer {
+    /// Where the layer's weights and state are: the main device, or a second GPU holding the first layers whole.
+    pub device: Device,
     pub ple: Option<Ple>,
     pub mixer_hc: HyperConnection,
     pub mixer: Mixer,
@@ -236,8 +238,10 @@ pub struct Placement {
     /// bandwidth a few threads use up, and waking more costs more than they add: here, beside a GPU, 67 tok/s on 6
     /// threads and 43 on all 24; on the CPU alone 64-65 ms a token on 6 and 68 on the 12 cores. A prompt uses all.
     pub decode_threads: usize,
-    /// Where the experts of the first `cpu_expert_layers` layers are held: a second GPU, or the CPU when `None`.
-    pub expert_device: Option<Device>,
+    /// A second GPU holding the first `n` layers whole (their weights, experts and state): `(device, n)`. The
+    /// residual then crosses between the GPUs once a forward pass, where a second GPU holding only experts has it
+    /// cross twice a layer.
+    pub split: Option<(Device, usize)>,
 }
 
 /// A quarter of the logical CPUs, at least one: about where a decode step's expert products use up the memory's
@@ -254,7 +258,7 @@ impl Placement {
             cpu_expert_layers: usize::MAX,
             engram_cache: 0,
             decode_threads: default_decode_threads(),
-            expert_device: None,
+            split: None,
         }
     }
 }
@@ -315,6 +319,10 @@ impl Qwen4 {
         let mut layers = Vec::with_capacity(n_layers);
         for il in 0..n_layers {
             let p = |name: &str| format!("blk.{il}.{name}");
+            // The layer's device: the second GPU for the first layers of a split, else the main device.
+            let split = placement.split.as_ref().filter(|(_, n)| il < *n);
+            let layer_device = split.map_or_else(|| placement.device.clone(), |(d, _)| d.clone());
+            g.device = layer_device.clone();
             let ple = if ple_layers.contains(&il) {
                 Some(Ple {
                     key: g.linear(&p("ple_key.weight"))?,
@@ -355,16 +363,16 @@ impl Qwen4 {
                     kv_heads,
                     head_dim,
                     rope_dims,
-                    inv_freq: Attention::inv_freq(rope_dims, rope_theta, &placement.device)?,
+                    inv_freq: Attention::inv_freq(rope_dims, rope_theta, &layer_device)?,
                     eps,
                 })
             };
             // The layers the main device has no room for hold their experts on the expert device (a second GPU), or
             // on the CPU.
-            let at = match (placement.device.is_cpu(), il < placement.cpu_expert_layers) {
-                (true, _) => Device::Cpu,
-                (false, true) => placement.expert_device.clone().unwrap_or(Device::Cpu),
-                (false, false) => placement.device.clone(),
+            let at = if placement.device.is_cpu() || il < placement.cpu_expert_layers {
+                Device::Cpu
+            } else {
+                layer_device.clone()
             };
             let on_cpu = at.is_cpu();
             let experts = Experts::Stacked {
@@ -394,6 +402,7 @@ impl Qwen4 {
                 shared_gate: g.dense(&p("ffn_gate_inp_shexp.weight"), None)?,
             };
             layers.push(Layer {
+                device: layer_device,
                 ple,
                 mixer_hc: g.hyper(&p("hc_attn"), hc, d, low_rank, eps)?,
                 mixer,
@@ -401,6 +410,7 @@ impl Qwen4 {
                 moe,
             });
         }
+        g.device = placement.device.clone();
         Ok(Qwen4 {
             embed: EngramTable::open_tensor(body, "token_embd.weight")?,
             engram: EngramTable::open(engram)?.with_cache(placement.engram_cache),
@@ -431,12 +441,12 @@ impl Qwen4 {
         let mut mixers = Vec::with_capacity(self.layers.len());
         for layer in &self.layers {
             ple.push(match &layer.ple {
-                Some(p) => Some(p.state(&self.device)?),
+                Some(p) => Some(p.state(&layer.device)?),
                 None => None,
             });
             mixers.push(match &layer.mixer {
-                Mixer::Linear(net) => MixerState::Linear(net.state(&self.device)?),
-                Mixer::Full(attn) => MixerState::Full(attn.state(max_len, &self.device)?),
+                Mixer::Linear(net) => MixerState::Linear(net.state(&layer.device)?),
+                Mixer::Full(attn) => MixerState::Full(attn.state(max_len, &layer.device)?),
             });
         }
         Ok(Qwen4State {
@@ -475,17 +485,17 @@ impl Qwen4 {
         let kind = DeviceKind::parse(&config.device).map_err(|e| Error::Device(e.to_string()))?;
         let device = crate::device::device(crate::tensor::Engine::Candle, kind)?;
         let mut sizes = ModelSizes::read(body)?;
-        // A second GPU for the experts the device has no room for, where the config names one.
-        let expert_device = match &config.expert_device {
+        // A second GPU for the first layers, where the config names one.
+        let second = match &config.second_device {
             Some(name) if !device.is_cpu() => {
                 let kind = DeviceKind::parse(name).map_err(|e| Error::Device(e.to_string()))?;
                 Some(crate::device::device(crate::tensor::Engine::Candle, kind)?)
             }
             _ => None,
         };
-        if !device.is_cuda() || expert_device.is_some() {
+        if !device.is_cuda() {
             // Only CUDA copies experts held on the CPU up for a prompt (the grouped GEMM); elsewhere they always run
-            // the prompt on the CPU, and on a second GPU they run it there.
+            // the prompt on the CPU.
             sizes.cpu_prompts.fill(true);
         }
         let plan = if device.is_cpu() {
@@ -496,36 +506,27 @@ impl Qwen4 {
                 device_experts: 0,
                 host_experts: sizes.experts.iter().sum(),
                 prompt_copy: 0,
-                expert_device: None,
+                second_layers: 0,
+                second_used: 0,
             }
         } else {
             let free = crate::device::gpu_memory(&device).and_then(|m| m.available_bytes);
-            let mut plan = Plan::new(config, &sizes, free)?;
-            if let Some(second) = &expert_device {
-                // The experts off the main device all go to the second; they and its working area must fit there.
-                let free = crate::device::gpu_memory(second)
-                    .and_then(|m| m.available_bytes)
-                    .unwrap_or(0);
-                let need = plan.host_experts + super::placement::RUNTIME + (512 << 20);
-                if need > free.saturating_sub(config.reserve) {
-                    return Err(Error::Device(format!(
-                        "the experts of {} layers need {:.1} GB of {}, which has {:.1} GB free",
-                        plan.cpu_expert_layers,
-                        need as f64 / (1u64 << 30) as f64,
-                        config.expert_device.as_deref().unwrap_or(""),
-                        free as f64 / (1u64 << 30) as f64
-                    )));
+            match &second {
+                Some(s) => {
+                    let second_free = crate::device::gpu_memory(s).and_then(|m| m.available_bytes);
+                    Plan::split(config, &sizes, free, second_free)?
                 }
-                plan.expert_device = config.expert_device.clone();
+                None => Plan::new(config, &sizes, free)?,
             }
-            plan
         };
         let placement = Placement {
             device,
             cpu_expert_layers: plan.cpu_expert_layers,
             engram_cache: config.engram_cache as usize,
             decode_threads: config.cpu_decode_threads.unwrap_or_else(default_decode_threads),
-            expert_device,
+            split: second
+                .filter(|_| plan.second_layers > 0)
+                .map(|d| (d, plan.second_layers)),
         };
         let mut model = Self::load_on(body, engram, &placement)?;
         model.prefill_chunk = config.prefill_chunk;
@@ -542,7 +543,8 @@ impl Qwen4 {
     ) -> Result<Vec<f32>> {
         let t = tokens.len();
         let ids: Vec<u64> = tokens.iter().map(|&t| t as u64).collect();
-        let emb = self.embed.gather(&ids, &self.device)?;
+        let first = self.layers.first().map_or(&self.device, |l| &l.device);
+        let emb = self.embed.gather(&ids, first)?;
         let mut res =
             (|| emb.unsqueeze(1)?.broadcast_as((t, self.hc, self.d))?.contiguous())().op(OP, &[("embed", &emb)])?;
         let rows = state.history.rows(&self.hash, tokens);
@@ -556,15 +558,24 @@ impl Qwen4 {
                 let _ = sent.send(self.engram.gather(&rows, &Device::Cpu));
             });
             for (il, layer) in self.layers.iter().enumerate() {
+                if !res.device().same_device(&layer.device) {
+                    // The split's boundary: the residual crosses to this layer's GPU.
+                    res = res.to_device(&layer.device).op(OP, &[("res", &res)])?;
+                }
                 if let (Some(ple), Some(ple_state)) = (&layer.ple, state.ple[il].as_mut()) {
                     let embedded = match &ngram {
-                        Some(n) => n.clone(),
+                        Some(n) if n.device().same_device(&layer.device) => n.clone(),
+                        Some(n) => {
+                            let n = n.to_device(&layer.device).op(OP, &[("engram", n)])?;
+                            ngram = Some(n.clone());
+                            n
+                        }
                         None => {
                             let host = received
                                 .recv()
                                 .map_err(|_| Error::op(OP, &[], "the engram's reader stopped"))??;
                             let n =
-                                (|| host.to_device(&self.device)?.reshape((t, ())))().op(OP, &[("engram", &host)])?;
+                                (|| host.to_device(&layer.device)?.reshape((t, ())))().op(OP, &[("engram", &host)])?;
                             trace("ple_embd", &n);
                             ngram = Some(n.clone());
                             n
@@ -590,7 +601,10 @@ impl Qwen4 {
             }
             Ok(())
         })?;
-        let last = res.narrow(0, t - 1, 1).op(OP, &[("res", &res)])?;
+        let last = res
+            .narrow(0, t - 1, 1)
+            .and_then(|r| r.to_device(&self.device))
+            .op(OP, &[("res", &res)])?;
         let mixed = self.head_hc.mix(&last)?.mixed;
         trace("result_norm", &mixed);
         let logits = self.output.forward(&mixed)?;

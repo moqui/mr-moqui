@@ -302,17 +302,23 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      back. The fork's `topk_softmax_reg_f32` keeps a lane's logits in registers and writes the ids and weights in one
      buffer. 10.8 us a call to 2.8, 40 fewer kernels a step, a step's kernels 6.56 ms to 6.18. Decode 73-75 tok/s to
      77-78 (llama.cpp's with 18 CPU layers: 92).
-   - *Two GPUs, 2026-12-11.* `PlacementConfig::expert_device` (`cuda:1`, the 5060 Ti in its x4 gen3 slot) holds the
-     experts the 5070 Ti has no room for, in place of the CPU.
-     - Each such layer routes on the main GPU and sends the input and its routes over together (one copy). The experts
-       run on the second GPU (MMQ for a prompt, the indexed products for a decode step), and the result comes back.
-     - The plan checks the second GPU has room. It reserves no copy room, since prompts run where the experts are.
-     - With 19 layers' experts there: decode 107-110 tok/s warm (97-98 on the first tokens), a 512-token prompt
-       2,130-2,160 tok/s warm (1,700 cold). llama.cpp splits this file across the two cards (`-ngl 99`) at 112.7 and
-       3,361.
-     - llama.cpp puts whole layers on each card, so the activations cross once a token. Ours cross twice a layer, 19
-       times a token, through the host. For a prompt that is about 8 MB a layer over the second card's x4 gen3 link.
-       Splitting by whole layers is the next step for prompts.
+   - *Two GPUs, 2026-12-11.* `PlacementConfig::second_device` (`cuda:1`, the 5060 Ti in its x4 gen3 slot) holds the
+     first layers whole (their weights, experts, cache and state); the 5070 Ti holds the rest and the head.
+     - `Plan::split` puts as many layers on the main device as fit, from the last down, since fewer on the slower card
+       is faster both ways (16 layers there: 2,450 / 106; 20: 2,340 / 101.5). It sizes each layer's cache and state
+       with it, and errors when the two cards do not hold the model together. With the default 8,192 context it puts
+       17 layers on the 5060 Ti.
+     - The residual crosses once a forward pass, at the boundary (through the host, see below).
+     - 17 layers there: a 512-token prompt 2,415-2,437 tok/s warm (1,890 cold), decode 106 tok/s warm (97.5 on the
+       first tokens). llama.cpp splits this file across the two cards (`-ngl 99`) at 3,361 and 112.7.
+     - Tried first and dropped: the second GPU holding only the experts the first has no room for, with the input and
+       routes copied over and back each such layer. Prompt 2,160, decode 105-107. The split replaced it.
+     - The prompt gap is not the copies: the two cards run one after the other, 6.1 ms a layer on the 5060 Ti and 4.1
+       on the 5070 Ti, against llama.cpp's 3.4 and 2.0. On the 5070 Ti per call, from nsys:
+       - the delta-rule kernel: 0.53 ms against llama.cpp's `gdn_single` 0.14 (about 17 of our 90 ms);
+       - prompt attention: 0.6 ms against its flash attention's 0.08;
+       - MMQ: 23.5 calls a layer against 12, 2.1 ms a layer against 1.3.
+       These are the single-GPU prompt items.
      - Found on the way, in candle: moving a tensor between the two GPUs used a peer copy, which these cards (no peer
        access) have the driver stage through the host. At a few megabytes it was not ordered on the destination's
        stream, so a kernel there read the previous layer's buffer. The fork now moves tensors between GPUs through the

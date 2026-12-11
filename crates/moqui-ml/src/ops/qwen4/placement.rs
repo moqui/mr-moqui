@@ -15,7 +15,8 @@
 //! Where a Qwen4 load puts its weights (plans/Qwen4-Local.md §5): a [`PlacementConfig`] (the device, its memory budget,
 //! the context and prompt chunk to leave room for, overrides) and the model's sizes read from its GGUF's header
 //! ([`ModelSizes`]) give a [`Plan`]: the dense weights, the state and a working area on the device, then as many
-//! layers' routed experts as fit, from the last layer down; the rest stay on the CPU.
+//! layers' routed experts as fit, from the last layer down; the rest stay on the CPU. With a second GPU the first
+//! layers go there whole instead ([`Plan::split`]).
 //!
 //! The working area per prompt token and the fixed reserve are calibrated on the reference box (an RTX 5070 Ti of 16
 //! GB); an 8 GB GPU and an M1 Pro's Metal (about 24 of its 32 GB) are the other configurations it is meant for.
@@ -58,9 +59,9 @@ pub struct PlacementConfig {
     /// The threads a decode step's CPU work (the experts held there beside a GPU, or the whole step on a CPU alone)
     /// runs on; `None` for a quarter of the logical CPUs ([`super::model::default_decode_threads`]), 0 for all.
     pub cpu_decode_threads: Option<usize>,
-    /// A second GPU (`cuda:N`) for the experts the main device has no room for, in place of the CPU; `None` for the
-    /// CPU.
-    pub expert_device: Option<String>,
+    /// A second GPU (`cuda:N`) that holds the first layers whole (their weights, experts and state), as many as the
+    /// device has no room for; `None` to hold those layers' experts on the CPU.
+    pub second_device: Option<String>,
 }
 
 impl Default for PlacementConfig {
@@ -74,7 +75,7 @@ impl Default for PlacementConfig {
             cpu_expert_layers: None,
             engram_cache: 0,
             cpu_decode_threads: None,
-            expert_device: None,
+            second_device: None,
         }
     }
 }
@@ -91,6 +92,11 @@ pub struct ModelSizes {
     pub kv_per_token: u64,
     /// The recurrent and convolution states of one sequence.
     pub state: u64,
+    /// By layer: its weights other than the experts (included in `dense`), its attention cache per token and its
+    /// recurrent state (included in `kv_per_token` and `state`).
+    pub layer_dense: Vec<u64>,
+    pub layer_kv_per_token: Vec<u64>,
+    pub layer_state: Vec<u64>,
     /// Per layer, whether its experts, held on the CPU, run a prompt's tokens there rather than being copied up to the
     /// device: where our candle fork has the CPU kernel for their dtypes (and on a device with no grouped expert GEMM,
     /// always). Those layers need no room on the device to be copied into.
@@ -120,6 +126,9 @@ impl ModelSizes {
             experts: vec![0; layers],
             kv_per_token: 0,
             state: 0,
+            layer_dense: vec![0; layers],
+            layer_kv_per_token: vec![0; layers],
+            layer_state: vec![0; layers],
             cpu_prompts: vec![false; layers],
         };
         let mut dtypes: Vec<[Option<GgmlDType>; 3]> = vec![[None; 3]; layers];
@@ -147,7 +156,11 @@ impl ModelSizes {
                 }
                 _ => {
                     let dequantized = matches!(info.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16);
-                    sizes.dense += if dequantized { elems * 4 } else { stored };
+                    let size = if dequantized { elems * 4 } else { stored };
+                    sizes.dense += size;
+                    if let Some(l) = layer {
+                        sizes.layer_dense[l] += size;
+                    }
                 }
             }
         }
@@ -156,13 +169,29 @@ impl ModelSizes {
                 *cpu = candle_core::quantized::QTensor::moe_swiglu_cpu_prompt_kernel(g, u, dn);
             }
         }
-        let attention = layers as u64 / meta("full_attention_interval").unwrap_or(4);
+        // Which layers are recurrent: the header's list, else every one but each `full_attention_interval`th.
+        let interval = meta("full_attention_interval").unwrap_or(4) as usize;
+        let listed: Option<Vec<bool>> = content
+            .metadata
+            .get("qwen4exp.attention.recurrent_layers")
+            .and_then(|v| v.to_vec().ok())
+            .and_then(|v| v.iter().map(|b| b.to_bool().ok()).collect());
+        let recurrent = |l: usize| match &listed {
+            Some(r) => r.get(l).copied().unwrap_or(false),
+            None => !(l + 1).is_multiple_of(interval),
+        };
         let (kv_heads, head) = (meta("attention.head_count_kv")?, meta("attention.key_length")?);
-        sizes.kv_per_token = attention * 2 * kv_heads * head * 4;
-        let recurrent = layers as u64 - attention;
         let (v_heads, state) = (meta("ssm.time_step_rank")?, meta("ssm.state_size")?);
         let channels = 2 * meta("ssm.group_count")? * state + v_heads * state;
-        sizes.state = recurrent * (v_heads * state * state + 3 * channels) * 4;
+        for l in 0..layers {
+            if recurrent(l) {
+                sizes.layer_state[l] = (v_heads * state * state + 3 * channels) * 4;
+            } else {
+                sizes.layer_kv_per_token[l] = 2 * kv_heads * head * 4;
+            }
+        }
+        sizes.kv_per_token = sizes.layer_kv_per_token.iter().sum();
+        sizes.state = sizes.layer_state.iter().sum();
         Ok(sizes)
     }
 }
@@ -184,8 +213,10 @@ pub struct Plan {
     /// Room for one CPU layer's experts copied up for a prompt (0 when none stay on the CPU, or all that may run
     /// prompts there).
     pub prompt_copy: u64,
-    /// Where the experts the device has no room for are: a second GPU's name, or `None` for the CPU.
-    pub expert_device: Option<String>,
+    /// The layers, from the first, held whole on [`PlacementConfig::second_device`] (0 without one).
+    pub second_layers: usize,
+    /// What they take there: their weights, cache and state, a working area and the run's own.
+    pub second_used: u64,
 }
 
 impl Plan {
@@ -249,20 +280,91 @@ impl Plan {
             device_experts,
             host_experts,
             prompt_copy: if cpu_layers > 0 { largest } else { 0 },
-            expert_device: None,
+            second_layers: 0,
+            second_used: 0,
+        })
+    }
+
+    /// Places `sizes` on two GPUs: on the device all the layers it has room for, from the last down, with the output
+    /// head and the weights outside the layers; the first layers whole on the second GPU (`second_free` its free
+    /// memory, less the reserve). The device takes as many as it can since it is meant to be the faster card; the
+    /// residual then crosses between them once a forward pass. An error when the two do not hold the model together.
+    pub fn split(
+        config: &PlacementConfig,
+        sizes: &ModelSizes,
+        free: Option<u64>,
+        second_free: Option<u64>,
+    ) -> Result<Self> {
+        let layers = sizes.experts.len();
+        let budget = match (config.device_memory, free) {
+            (Some(b), _) => b,
+            (None, Some(f)) => f.saturating_sub(config.reserve),
+            (None, None) => {
+                return Err(Error::Device(
+                    "the device's free memory is not known: give the placement a device_memory".to_string(),
+                ));
+            }
+        };
+        let second_budget = second_free.unwrap_or(0).saturating_sub(config.reserve);
+        let context = config.context as u64;
+        let layer = |l: usize| {
+            sizes.layer_dense[l] + sizes.experts[l] + sizes.layer_kv_per_token[l] * context + sizes.layer_state[l]
+        };
+        let working = WORK_PER_TOKEN * config.prefill_chunk as u64 + RUNTIME;
+        let outside = sizes.dense - sizes.layer_dense.iter().sum::<u64>();
+        // From the last layer down, while they fit on the device.
+        let mut used = outside + working;
+        let mut first = layers;
+        while first > 0 && used + layer(first - 1) <= budget {
+            used += layer(first - 1);
+            first -= 1;
+        }
+        let second_used = if first > 0 {
+            working + (0..first).map(layer).sum::<u64>()
+        } else {
+            0
+        };
+        if used > budget || second_used > second_budget {
+            return Err(Error::Device(format!(
+                "Qwen4 needs {:.1} GB of the device and {:.1} GB of {}, which have {:.1} and {:.1} GB for it",
+                used as f64 / GIB as f64,
+                second_used as f64 / GIB as f64,
+                config.second_device.as_deref().unwrap_or("the second GPU"),
+                budget as f64 / GIB as f64,
+                second_budget as f64 / GIB as f64
+            )));
+        }
+        Ok(Plan {
+            cpu_expert_layers: 0,
+            budget,
+            fixed: outside + working + (first..layers).map(|l| layer(l) - sizes.experts[l]).sum::<u64>(),
+            device_experts: sizes.experts[first..].iter().sum(),
+            host_experts: 0,
+            prompt_copy: 0,
+            second_layers: first,
+            second_used,
         })
     }
 
     /// The plan as one line of GB.
     pub fn describe(&self) -> String {
         let gb = |b: u64| b as f64 / GIB as f64;
+        if self.second_layers > 0 {
+            return format!(
+                "budget {:.1} GB: fixed {:.1} GB and experts {:.1} GB on the device, the first {} layers whole on the second GPU ({:.1} GB there)",
+                gb(self.budget),
+                gb(self.fixed),
+                gb(self.device_experts),
+                self.second_layers,
+                gb(self.second_used)
+            );
+        }
         format!(
-            "budget {:.1} GB: fixed {:.1} GB, experts {:.1} GB on the device ({} layers on {}, {:.1} GB there), {:.1} GB to copy a CPU layer up for a prompt",
+            "budget {:.1} GB: fixed {:.1} GB, experts {:.1} GB on the device ({} layers on the CPU, {:.1} GB in RAM), {:.1} GB to copy a CPU layer up for a prompt",
             gb(self.budget),
             gb(self.fixed),
             gb(self.device_experts),
             self.cpu_expert_layers,
-            self.expert_device.as_deref().unwrap_or("the CPU"),
             gb(self.host_experts),
             gb(self.prompt_copy)
         )

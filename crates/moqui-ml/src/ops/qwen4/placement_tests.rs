@@ -14,13 +14,16 @@
 
 use super::*;
 
-/// Four layers of experts, 1 GB each, behind 2 GB of dense weights.
+/// Four layers of experts, 1 GB each, behind 2 GB of dense weights: a quarter of a GB in each layer, 1 GB outside them.
 fn sizes() -> ModelSizes {
     ModelSizes {
         dense: 2 * GIB,
         experts: vec![GIB; 4],
         kv_per_token: 0,
         state: 0,
+        layer_dense: vec![GIB / 4; 4],
+        layer_kv_per_token: vec![0; 4],
+        layer_state: vec![0; 4],
         cpu_prompts: vec![false; 4],
     }
 }
@@ -84,4 +87,60 @@ fn layers_that_run_prompts_on_the_cpu_need_no_room_to_be_copied_up() {
     };
     let plan = Plan::new(&config(GIB * 11 / 2), &one, None).unwrap();
     assert_eq!((plan.cpu_expert_layers, plan.prompt_copy), (2, GIB));
+}
+
+#[test]
+fn a_second_gpu_takes_the_first_layers_whole_and_the_device_as_many_as_it_can() {
+    // 1 GB outside the layers and 1.25 GB a layer: the device holds the last two, the second GPU the first two.
+    let two = PlacementConfig {
+        second_device: Some("cuda:1".to_string()),
+        ..config(GIB * 7 / 2 + RUNTIME)
+    };
+    let plan = Plan::split(&two, &sizes(), None, Some(4 * GIB)).unwrap();
+    assert_eq!(
+        (plan.second_layers, plan.cpu_expert_layers, plan.host_experts),
+        (2, 0, 0)
+    );
+    assert_eq!(plan.device_experts, 2 * GIB);
+    assert_eq!(plan.second_used, GIB * 5 / 2 + RUNTIME);
+    assert!(
+        plan.describe().contains("the first 2 layers whole"),
+        "{}",
+        plan.describe()
+    );
+    // All on the device: nothing on the second.
+    let plan = Plan::split(&config(6 * GIB + RUNTIME), &sizes(), None, Some(GIB)).unwrap();
+    assert_eq!((plan.second_layers, plan.second_used), (0, 0));
+}
+
+#[test]
+fn a_layers_cache_and_state_go_where_the_layer_does() {
+    // The first layer's state, and the last's cache for the context (1 GB): the budget that holds the last two layers
+    // without the cache holds only the last with it, and the second GPU takes the state with the first three.
+    let sizes = ModelSizes {
+        layer_state: vec![GIB / 2, 0, 0, 0],
+        layer_kv_per_token: vec![0, 0, 0, 1 << 10],
+        ..sizes()
+    };
+    let long = PlacementConfig {
+        context: 1 << 20,
+        ..config(GIB * 7 / 2 + RUNTIME)
+    };
+    let plan = Plan::split(&long, &sizes, None, Some(8 * GIB)).unwrap();
+    assert_eq!(plan.second_layers, 3);
+    assert_eq!(plan.second_used, GIB * 17 / 4 + RUNTIME);
+}
+
+#[test]
+fn two_gpus_too_small_together_say_what_each_needs() {
+    let two = PlacementConfig {
+        second_device: Some("cuda:1".to_string()),
+        reserve: 0,
+        ..config(GIB * 7 / 2 + RUNTIME)
+    };
+    // The first two layers and the run's own quarter: 2.8 GB of the second GPU's 2.
+    let err = Plan::split(&two, &sizes(), None, Some(2 * GIB))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("2.8 GB of cuda:1") && err.contains("and 2.0 GB"), "{err}");
 }
