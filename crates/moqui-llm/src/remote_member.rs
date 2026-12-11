@@ -458,27 +458,28 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ),
     };
     let secret = text_of(&prepared.endpoint, "token");
-    let (payload, outgoing_token, authentication, headers): (
-        Json,
-        Option<&str>,
-        Option<(&str, &str)>,
-        &[(&str, &str)],
-    ) = match kind {
-        Kind::Webhook => (webhook_body(&wake), secret.as_deref(), None, &[]),
-        Kind::Routine => (
-            routine_body(&wake),
-            None,
-            secret.as_deref().map(|secret| ("Bearer", secret)),
-            &ROUTINE_HEADERS,
-        ),
+    // the body and the headers by the endpoint's kind
+    let payload = match kind {
+        Kind::Webhook => webhook_body(&wake),
+        Kind::Routine => routine_body(&wake),
     };
-    let outgoing = crate::a2a::push::Outgoing {
-        url: &url,
-        token: outgoing_token,
-        authentication,
-        headers,
-        payload: &payload,
-        remote_turn_id: &turn_id,
+    let outgoing = match kind {
+        Kind::Webhook => crate::a2a::push::Outgoing {
+            url: &url,
+            token: secret.as_deref(),
+            authentication: None,
+            headers: &[],
+            payload: &payload,
+            remote_turn_id: &turn_id,
+        },
+        Kind::Routine => crate::a2a::push::Outgoing {
+            url: &url,
+            token: None,
+            authentication: secret.as_deref().map(|secret| ("Bearer", secret)),
+            headers: &ROUTINE_HEADERS,
+            payload: &payload,
+            remote_turn_id: &turn_id,
+        },
     };
     let config_id = match quietly(|| crate::a2a::push::enqueue(&factory, facade, &outgoing)) {
         Ok(config_id) => config_id,
