@@ -604,6 +604,9 @@ pub fn reply(
     };
     // count it first, conditionally, so two replies at once take two of the turn's places
     let cap = turn_replies(factory);
+    if turn.replied >= cap {
+        return Err("the turn has no replies left".to_string());
+    }
     let counted = quietly(|| {
         in_tx(facade, || {
             let mut fields = vec![("repliedCount".to_string(), Value::I64(turn.replied + 1))];
@@ -623,8 +626,8 @@ pub fn reply(
         tracing::error!("turn {} could not be counted: {error}", turn.turn_id);
         "the reply could not be counted".to_string()
     })?;
-    if counted == 0 || turn.replied >= cap {
-        return Err("the turn has no replies left, or another reply took its place: call again".to_string());
+    if counted == 0 {
+        return Err("another reply of the turn was posted meanwhile: call again".to_string());
     }
     let posted = chat::chat_call(
         "send#TextMessage",
