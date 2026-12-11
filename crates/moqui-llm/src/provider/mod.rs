@@ -335,14 +335,34 @@ impl ModelRequest {
 /// A normalized event of a model's stream. Tool events carry the call's index within the reply.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProviderEvent {
-    Started { model: Option<String>, id: Option<String> },
-    Text { index: u32, delta: String },
-    Reasoning { delta: String },
+    Started {
+        model: Option<String>,
+        id: Option<String>,
+    },
+    Text {
+        index: u32,
+        delta: String,
+    },
+    Reasoning {
+        delta: String,
+    },
     Replay(ReplayItem),
-    ToolStart { index: u32, call_id: String, name: String },
-    ToolArgs { index: u32, delta: String },
-    ToolEnd { index: u32 },
+    ToolStart {
+        index: u32,
+        call_id: String,
+        name: String,
+    },
+    ToolArgs {
+        index: u32,
+        delta: String,
+    },
+    ToolEnd {
+        index: u32,
+    },
     Usage(Usage),
+    /// The usage reported is an estimate (the built-in engine's chat that its caller stopped and its script did not
+    /// answer).
+    UsageEstimated,
     Finish(Finish),
 }
 
@@ -367,6 +387,7 @@ impl ProviderEvent {
                 "output": usage.output,
                 "reasoning": usage.reasoning,
             }),
+            ProviderEvent::UsageEstimated => json!({"type": "usage_estimated"}),
             ProviderEvent::Finish(finish) => match finish.error() {
                 Some(error) => json!({
                     "type": "finish",
@@ -693,6 +714,8 @@ pub struct Reply {
     pub replay: Option<ReplayBag>,
     /// All attempts together.
     pub usage: Usage,
+    /// The last attempt's usage was an estimate ([`ProviderEvent::UsageEstimated`]).
+    pub usage_estimated: bool,
     /// The cost of all attempts, when the model has prices.
     pub cost: Option<Decimal>,
     pub finish: Finish,
@@ -720,6 +743,7 @@ impl Reply {
             cut_tool_calls: 0,
             replay: None,
             usage: Usage::default(),
+            usage_estimated: false,
             cost: None,
             finish: Finish::Empty,
             attempts: 0,
@@ -751,6 +775,7 @@ pub struct Assembler {
     tools: BTreeMap<u32, (String, String, String)>,
     replay: Vec<ReplayItem>,
     usage: Usage,
+    usage_estimated: bool,
     finish: Option<Finish>,
     text_deltas: u32,
 }
@@ -788,6 +813,7 @@ impl Assembler {
             ProviderEvent::ToolArgs { index, delta } => self.tools.entry(*index).or_default().2.push_str(delta),
             ProviderEvent::ToolEnd { .. } => {}
             ProviderEvent::Usage(usage) => self.usage = *usage,
+            ProviderEvent::UsageEstimated => self.usage_estimated = true,
             ProviderEvent::Finish(finish) => self.finish = Some(finish.clone()),
         }
     }
@@ -843,6 +869,7 @@ impl Assembler {
         reply.text = self.text;
         reply.reasoning = self.reasoning;
         reply.usage = self.usage;
+        reply.usage_estimated = self.usage_estimated;
         reply.text_deltas = self.text_deltas;
         if !self.replay.is_empty() {
             reply.replay = Some(ReplayBag {
@@ -1166,7 +1193,7 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
                 length_retried = true;
                 let more = request
                     .max_output(target)
-                    .unwrap_or(4096)
+                    .unwrap_or(crate::tokens::DEFAULT_MAX_OUTPUT)
                     .saturating_mul(2)
                     .min(131_072);
                 request.to_mut().max_output = Some(more);
@@ -1528,6 +1555,7 @@ fn exchange(
         record.error_text = Some(error.to_string());
     }
     record.usage = reply.usage;
+    record.usage_estimated = reply.usage_estimated && !reply.usage.is_zero();
     if log_content && record.response_json.is_none() {
         record.response_json = Some(events_log.into_json());
     }
@@ -1610,7 +1638,7 @@ fn admit_attempt(
     };
     let chars = crate::tokens::RequestChars::sent(request, target).total();
     let input = crate::tokens::Estimator::for_model(&target.model).tokens_of_chars(chars);
-    let output = u64::from(request.max_output(target).unwrap_or(4096));
+    let output = u64::from(request.max_output(target).unwrap_or(crate::tokens::DEFAULT_MAX_OUTPUT));
     let most = Usage {
         input,
         output,
@@ -1742,6 +1770,52 @@ pub(crate) fn open_body(
         pump::Opened::Ended(end) => Err(ProviderError::new(
             ErrorClass::Timeout,
             format!("no response headers from the model server ({end:?})"),
+        )),
+    }
+}
+
+/// Open `call` on `target`'s in-process protocol (the built-in engine, `local`) for a caller that reads the response
+/// itself (the gateway's chat): the endpoint's slot, the protocol's own [`Protocol::open`] on a reader thread that keeps
+/// the slot until it ends, and the response headers waited for as [`open_json`] waits for them. Once `cancel` is set, or
+/// the caller drops the stream, the engine's call is stopped and the slot given back. `None` when `cancel` was set first.
+///
+/// # Errors
+///
+/// Returns the error of a call that could not be opened or got no response headers.
+pub(crate) fn open_in_process(
+    target: &Target,
+    call: &HttpCall,
+    limits: &pump::Limits,
+    cancel: &CancelToken,
+) -> Result<Option<OpenedJson>, ProviderError> {
+    let Some(slot) = Slot::acquire(target, cancel, limits.deadline)? else {
+        return Ok(None);
+    };
+    let limit = limits.deadline.map_or(DEFAULT_CALL_LIMIT, |deadline| {
+        deadline.saturating_duration_since(Instant::now())
+    });
+    let protocol = protocol(target.endpoint.protocol);
+    let opener: pump::Opener = {
+        let call = call.clone();
+        let target = target.clone();
+        Box::new(move |abort| {
+            protocol
+                .open(&call, &target, limit, &abort)
+                .map(|opened| (opened.status, opened.headers, opened.reader))
+                .map_err(|error| error.to_string())
+        })
+    };
+    match pump::open(opener, slot, limits, cancel) {
+        pump::Opened::Head {
+            status,
+            headers,
+            stream,
+        } => Ok(Some((status, headers, stream))),
+        pump::Opened::Failed(message) => Err(ProviderError::new(ErrorClass::Server, message)),
+        pump::Opened::Ended(pump::End::Canceled) => Ok(None),
+        pump::Opened::Ended(end) => Err(ProviderError::new(
+            ErrorClass::Timeout,
+            format!("the built-in engine did not start its answer ({end:?})"),
         )),
     }
 }

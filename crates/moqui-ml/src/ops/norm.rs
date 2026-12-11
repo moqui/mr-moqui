@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The norms (plans/Machine-Learning.md §2.1.1; §2.1.2, `F.rms_norm`, `F.layer_norm`, `F.group_norm`): PyTorch's
-//! meaning over the last dim (RMS and layer norm) or over groups of channels (group norm), each computed in f32 for half
-//! precision inputs and given back in the input's dtype. RMS and layer norm run on candle-nn's fused kernels.
+//! The norms (plans/archive/Machine-Learning.md §2.1.1; §2.1.2, `F.rms_norm`, `F.layer_norm`, `F.group_norm`):
+//! PyTorch's meaning over the last dim (RMS and layer norm) or over groups of channels (group norm), each computed in
+//! f32 for half precision inputs and given back in the input's dtype. RMS and layer norm run on candle-nn's fused
+//! kernels.
 
 use crate::tensor::{self, Tensor, D};
 

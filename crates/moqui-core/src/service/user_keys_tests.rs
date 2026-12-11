@@ -692,3 +692,79 @@ fn an_app_password_for_this_device_follows_its_key() {
     crate::user::logout().unwrap();
     assert!(device_of(&second_id).1, "revoked at the device's sign-out");
 }
+
+/// A renewed device (MD3-4 on a Mac, 2026-12-10): its old key, still signing in for its grace, is the same device, so
+/// `get#UserDeviceKeys` lists the device once, by its new key; revoking the new key, from Apps and devices or by the
+/// device's sign-out, ends the keys it replaced too, a chain of renewals within one grace included.
+#[test]
+fn a_renewed_device_is_listed_once_and_its_old_key_ends_with_the_new_one() {
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    crate::service::load_definitions().unwrap();
+    {
+        let _authz = context.disable_authz();
+        let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
+        row.set("userId", Value::string("keys.renew"));
+        row.set("username", Value::string("keys.renew"));
+        row.create(&facade).unwrap();
+    }
+    let _web = crate::web::install(BTreeMap::new());
+    let signed_by = |key: &str| {
+        let mut request = crate::web::WebRequest::new("POST", "/qapps/renewClientDevice");
+        request.set_header("login_key", key);
+        crate::web::set_request(std::sync::Arc::new(request), bytes::Bytes::new());
+    };
+    let hash = |key: &str| crate::user::hash_login_key(key).unwrap();
+    // whether a key (as the client holds it) still signs in by its thruDate
+    let live = |key: &str| {
+        let _authz = context.disable_authz();
+        let row = facade
+            .find("moqui.security.UserLoginKey")
+            .unwrap()
+            .eq("loginKey", Value::string(hash(key)))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .unwrap();
+        row.get("thruDate")
+            .and_then(crate::user::value_millis)
+            .is_none_or(|thru| thru > crate::user::now_millis())
+    };
+    let renew = |key: &str| {
+        crate::user::internal_login_user("keys.renew").unwrap();
+        let (renewed, _) = crate::user::renew_device_key(key).unwrap().unwrap();
+        crate::user::logout().unwrap();
+        renewed
+    };
+
+    let key = crate::user::issue_device_key("keys.renew", "Laptop").unwrap();
+    let renewed = renew(&key);
+    assert!(live(&key), "the old key signs in for its grace");
+    signed_by(&renewed);
+    let listed = call_as("keys.renew", "get#UserDeviceKeys", &[]).0;
+    let devices = maps(&listed, "deviceList");
+    assert_eq!(devices.len(), 1, "one device: {devices:?}");
+    assert_eq!(devices[0]["loginKey"], hash(&renewed));
+    assert_eq!(devices[0]["current"], "true");
+    // signed out from Apps and devices by its listed key: the old key ends with it
+    let (_, errors) = call_as(
+        "keys.renew",
+        "revoke#UserDeviceKey",
+        &[("loginKey", Value::string(hash(&renewed)))],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    assert!(!live(&renewed) && !live(&key), "the device keeps no key signing in");
+
+    // renewed twice within a grace, then the device signs itself out: the whole chain ends
+    let phone = crate::user::issue_device_key("keys.renew", "Phone").unwrap();
+    let once = renew(&phone);
+    let twice = renew(&once);
+    assert!(live(&phone) && live(&once) && live(&twice));
+    crate::user::internal_login_user("keys.renew").unwrap();
+    assert!(crate::user::revoke_login_key(&twice).unwrap());
+    crate::user::logout().unwrap();
+    assert!(
+        !live(&twice) && !live(&once) && !live(&phone),
+        "each key the sign-out's key replaced ended"
+    );
+}

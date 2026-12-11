@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Arguments and data across the boundary (plans/Machine-Learning.md §2.1.2, rules 1 and 5): tensors, numbers, dims,
-//! option objects, dtype and device names, and typed arrays in and out with one copy each way (`bytemuck` reads a
+//! Arguments and data across the boundary (plans/archive/Machine-Learning.md §2.1.2, rules 1 and 5): tensors, numbers,
+//! dims, option objects, dtype and device names, and typed arrays in and out with one copy each way (`bytemuck` reads a
 //! buffer's bytes as the elements without an intermediate copy, and a CPU tensor's storage is given to the new
 //! `ArrayBuffer` as bytes).
 
@@ -345,7 +345,7 @@ pub(crate) fn is_dtype_name(name: &str) -> bool {
 /// The device named (`cpu`, `metal`, `cuda:1`, `vulkan`, `auto`) of the session's engine; the session's own when it is
 /// the same.
 pub(crate) fn parse_device(ml: &Ml, name: &str) -> Res<Device> {
-    let kind = crate::device::DeviceKind::parse(name)?;
+    let kind = crate::device::DeviceKind::parse(name).map_err(crate::Error::from)?;
     let device = crate::device::device(ml.env.device.engine(), kind)?;
     if device.same_device(&ml.env.device) {
         return Ok(ml.env.device.clone());

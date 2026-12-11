@@ -1,4 +1,4 @@
-# The opt-in reference of ml/qwen3_tts.js (plans/Machine-Learning.md §2.1.3, §2.6; D32): what
+# The opt-in reference of ml/qwen3_tts.js (plans/archive/Machine-Learning.md §2.1.3, §2.6; D32): what
 # Qwen3-TTS-12Hz-0.6B-CustomVoice computes for a short sentence in the voice "ryan", made once with the reference
 # environment and written as a small JSON summary to testdata/qwen3_audio/tts.json:
 #
@@ -8,6 +8,7 @@
 #   it, so a script fed the same codes (teacher forcing) must give the same logits whatever its sampler.
 # - a greedy run (do_sample and subtalker_dosample off, the repetition penalty kept): its first GREEDY frames.
 #
+# MOQUI_ML_TTS_MODEL names another model of runtime/models (qwen3-tts-1.7b-customvoice), written to tts-<model>.json.
 # Needs runtime/models/qwen3-tts-0.6b-customvoice. Run:
 #   target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/qwen3_tts.py
 # CC0 1.0 Universal (see LICENSE.md).
@@ -24,6 +25,8 @@ from common import TESTDATA
 from qwen3_audio_libs import find_up
 
 OUT = os.path.join(TESTDATA, "qwen3_audio")
+MODEL = os.environ.get("MOQUI_ML_TTS_MODEL") or "qwen3-tts-0.6b-customvoice"
+REFERENCE = "tts.json" if MODEL == "qwen3-tts-0.6b-customvoice" else f"tts-{MODEL}.json"
 SENTENCE = "Hello, this is a test of the built-in voice."
 SPEAKER = "ryan"
 LANGUAGE = "English"
@@ -44,7 +47,7 @@ def main():
     from qwen_tts import Qwen3TTSModel
 
     tts = Qwen3TTSModel.from_pretrained(
-        find_up("runtime/models/qwen3-tts-0.6b-customvoice"), dtype=torch.float32, device_map="cpu"
+        find_up(f"runtime/models/{MODEL}"), dtype=torch.float32, device_map="cpu"
     )
     talker = tts.model.talker
     heads = []
@@ -80,7 +83,7 @@ def main():
     greedy = caught["codes"][:GREEDY]
     tts.model.speech_tokenizer.decode = decode
     os.makedirs(OUT, exist_ok=True)
-    with open(os.path.join(OUT, "tts.json"), "w") as f:
+    with open(os.path.join(OUT, REFERENCE), "w") as f:
         json.dump(
             {
                 "sentence": SENTENCE,

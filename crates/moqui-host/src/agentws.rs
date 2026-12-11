@@ -298,6 +298,16 @@ async fn still_signed_in(factory: &Arc<ExecutionContextFactory>, credential: &Cr
     }
 }
 
+/// A close's code by its reason: going away (1001) as the server stops, an internal error (1011) for a server error, so
+/// a client tries again rather than takes it as a refusal, and a policy violation (1008) for a refusal.
+fn close_code(reason: &str) -> u16 {
+    match reason {
+        "server stopping" => 1001,
+        "server error" => 1011,
+        _ => 1008,
+    }
+}
+
 async fn close(socket: &mut WebSocket, code: u16, reason: &str) {
     let mut end = reason.len().min(123);
     while !reason.is_char_boundary(end) {
@@ -340,8 +350,15 @@ async fn run_socket(
     let hello = {
         let waker = Arc::clone(&waker);
         as_user(&factory, &session, move |session, env| {
-            if !moqui_core::user::has_permission(moqui_code::USE_PERMISSION).unwrap_or(false) {
-                return Step::Close(format!("this needs permission {}", moqui_code::USE_PERMISSION));
+            // a check that fails is a server error, not a refusal: told apart, so a user who has the permission is
+            // never told they lack it
+            match moqui_core::user::has_permission(moqui_code::USE_PERMISSION) {
+                Ok(true) => {}
+                Ok(false) => return Step::Close(format!("this needs permission {}", moqui_code::USE_PERMISSION)),
+                Err(err) => {
+                    tracing::warn!("Agent Code socket: {} not checked: {err}", moqui_code::USE_PERMISSION);
+                    return Step::Close("server error".to_string());
+                }
             }
             moqui_code::change::on_change(env.facade, &waker);
             match session.hello(env) {
@@ -361,7 +378,7 @@ async fn run_socket(
             }
         }
         Step::Close(reason) => {
-            close(&mut socket, 1008, &reason).await;
+            close(&mut socket, close_code(&reason), &reason).await;
             return;
         }
     }
@@ -430,8 +447,7 @@ async fn run_socket(
                 }
             }
             Step::Close(reason) => {
-                let code = if reason == "server stopping" { 1001 } else { 1008 };
-                close(&mut socket, code, &reason).await;
+                close(&mut socket, close_code(&reason), &reason).await;
                 return;
             }
         }

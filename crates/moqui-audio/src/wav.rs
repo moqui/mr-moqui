@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! WAV files of 16-bit PCM (plans/Machine-Learning.md §2.1.1): read at their own rate ([`read`]) or resampled to
-//! another ([`read_at`], [`read_48k`] for the call audio's rate), and written mono at any rate ([`write`]). A phone
+//! WAV files of 16-bit PCM (plans/archive/Machine-Learning.md §2.1.1): read at their own rate ([`read`]) or resampled
+//! to another ([`read_at`], [`read_48k`] for the call audio's rate), and written mono at any rate ([`write`]). A phone
 //! prompt or greeting is read here (docs/interfaces/SIP.md, "Notices"; Voicemail), a caption chunk written here for the
 //! speech provider, and a speech model's clip read and written at 16 or 24 kHz.
 

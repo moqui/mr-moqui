@@ -50,6 +50,24 @@ fn duration_histogram(meter: &opentelemetry::metrics::Meter, name: &str) -> open
         .build()
 }
 
+/// Sizes in bytes, from 1 MiB to 1 GiB, so documents of one series merge: the script heap peaks of
+/// `moqui.script.heap_peak` against the heap cap (64 MiB by default).
+fn bytes_histogram(meter: &opentelemetry::metrics::Meter, name: &str) -> opentelemetry::metrics::Histogram<f64> {
+    const MIB: f64 = 1024.0 * 1024.0;
+    meter
+        .f64_histogram(name.to_string())
+        .with_unit("By")
+        .with_boundaries(
+            [
+                1.0, 2.0, 4.0, 8.0, 16.0, 24.0, 32.0, 48.0, 64.0, 96.0, 128.0, 256.0, 512.0, 1024.0,
+            ]
+            .iter()
+            .map(|mib| mib * MIB)
+            .collect(),
+        )
+        .build()
+}
+
 pub(super) struct Runtime {
     provider: SdkTracerProvider,
     tracer: SdkTracer,
@@ -332,6 +350,26 @@ impl Runtime {
             }
         };
         instrument.record(seconds, &self.metric_attributes(name, attributes));
+    }
+
+    /// A size in bytes on the bytes histogram named `name` ([`bytes_histogram`]), made at its first use; nothing past
+    /// the cap of 32 histograms.
+    pub(super) fn record_bytes(&self, name: &str, bytes: u64, attributes: Document) {
+        let instrument = {
+            let mut histograms = lock(&self.histograms);
+            if let Some(instrument) = histograms.get(name) {
+                instrument.clone()
+            } else {
+                if histograms.len() >= 32 {
+                    return;
+                }
+                let instrument = bytes_histogram(&self.meter, name);
+                histograms.insert(name.to_string(), instrument.clone());
+                instrument
+            }
+        };
+        #[allow(clippy::cast_precision_loss)] // A heap size fits a double.
+        instrument.record(bytes as f64, &self.metric_attributes(name, attributes));
     }
 
     /// `moqui.operation.duration` (for a run that ended) and `moqui.operation.runs` of one run, with the attribute sets
@@ -934,6 +972,7 @@ fn safe_key(key: &str) -> bool {
             | "moqui.visit.id"
             | "http.route"
             | "moqui.operation.name"
+            | "moqui.job.name"
             | "moqui.edgelink.kind"
             | "moqui.edgelink.direction"
             | "moqui.edgelink.set"
@@ -1064,6 +1103,8 @@ const ALLOWED_ATTRIBUTES: &[&str] = &[
     // a transaction's cache mode: off, hold or read-through (moqui.transaction.duration)
     "moqui.transaction.cache",
     "moqui.operation.name",
+    // a ServiceJob's name (moqui.script.heap_peak): from its record, with a queued call's id cut off
+    "moqui.job.name",
     // the edge link's queue and replication (plans/archive/Edge-Node.md §5.9): names from its conf, never from a request
     "moqui.edgelink.kind",
     "moqui.edgelink.direction",

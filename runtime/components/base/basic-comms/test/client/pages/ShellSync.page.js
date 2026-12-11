@@ -840,7 +840,7 @@ test("Compose: offline, an internal message waits in the outbox where the server
     server.compose = null;
 });
 
-test("Compose: an email draft saved online is read once as it is left, by Close or by another screen (Back), so the app keeps it and Drafts reopens it offline (MD4 check 4 on the phone)", async () => {
+test("Compose: an email draft saved online is read once for each save, after it or as it is left (Close, Back), so the app keeps it and Drafts reopens it offline (MD4 check 4)", async () => {
     server.online = true;
     server.compose = null;
     const draftRead = (id) => asked("/apps/BasicComms/Inbox/Compose/composeData").filter((request) => request.params.emailMessageId === id);
@@ -891,7 +891,20 @@ test("Compose: an email draft saved online is read once as it is left, by Close 
         await settle();
         assert.ok(draftRead("E44")[0].at >= saves("First offline")[0].answeredAt, "read after the first save was answered");
         assert.equal(draftRead("E44").length, 1, "read once");
-        // a draft on the server left with a save in flight: read after that save, not one save behind
+        // saved online, then the server lost with Compose still open (MD4-4 on a Mac): read after its save, before it is
+        // left, so the app has it; left offline, nothing more is asked
+        server.draftId = "E47";
+        const kept = await write("Kept before");
+        assert.equal(await kept.save(true), true, "saved");
+        await until(() => draftRead("E47").length, "the draft read after its save, Compose still open");
+        assert.ok(draftRead("E47")[0].at >= saves("Kept before offline")[0].answeredAt, "read after the save was answered");
+        server.online = false;
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await settle();
+        assert.equal(draftRead("E47").length, 1, "read once: its save was kept already");
+        server.online = true;
+        // a draft on the server left with a save in flight: read after each save, the last after that save, not one
+        // save behind
         server.saveDelay = 0;
         server.draftId = "E45";
         const flight = await write("Flight");
@@ -903,9 +916,10 @@ test("Compose: an email draft saved online is read once as it is left, by Close 
         await open("/qapps/BasicComms/Inbox/Mail", "mail");
         await until(() => draftRead("E45").length, "the draft read as Compose is left");
         await settle();
-        assert.ok(draftRead("E45")[0].at >= saves("Flight again")[0].answeredAt, "read after the save in flight was answered");
-        assert.equal(draftRead("E45").length, 1, "read once");
+        assert.ok(draftRead("E45").slice(-1)[0].at >= saves("Flight again")[0].answeredAt, "read after the save in flight was answered");
+        assert.equal(draftRead("E45").length, 2, "read once for each of its two saves");
     } finally {
+        server.online = true;
         server.draftId = null;
         server.saveDelay = 0;
     }

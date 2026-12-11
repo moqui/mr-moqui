@@ -61,7 +61,14 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 | **Review** | `Review` | Its page (`Summary`), Implementation Review (`Review/Implementation`) and Test Scenario (`Review/TestScenarios`: the High Level Test Scenarios, and the component's specs below them) ([Review](#review)) |
 | **Boards** | `Boards` | Its page (`Summary`), the component's boards and layout sketches (`Boards/List`) and the board editor (`Boards/Board`) ([Boards](#boards)) |
 | Workspace, Repositories, Artifacts, Tasks, Settings | `Workspace`, `Repositories`, `Artifacts`, `Tasks`, `Settings` | The tools |
-| **Book** | `Book` | The HEMP book, a chapter a page |
+| **Book** | `Book` | The HEMP book, a chapter a page, in English, Chinese or both (`?lang=`) |
+
+The Book shows a chapter in English, in Chinese or both, a paragraph of each (`?lang=en`, `?lang=zh` or `?lang=both`;
+with none, both for a user whose locale is Chinese and English for everyone else): each chapter has its Chinese text beside it, `book/<chapter>.zh.md`, and the English file is the one the book is
+and the dev agent's skills read. The two are kept block for block alike; a block the two share word for word is printed
+once in the both view. `book/TRANSLATION.md` has the conventions and the glossary (`./moq test dev-aide --spec Book`
+checks them). To the right of the chapter, On this page lists that chapter's headings below its title, and choosing
+one scrolls the page to it. On a wide page the chapter list and On this page stay in view while the chapter scrolls.
 
 A phase's page quotes the high-level activity chapter 2 of the book gives it, says who does it, lists its artifacts
 (each linking its screen where Dev AIDE has one, with its count and coverage line for the component picked, the
@@ -475,7 +482,10 @@ On a dev instance a Save reloads exactly what the file defines: its services (th
 screen, the ECA rule set of its kind, its REST API or skill, and its entities (the model relinked, the missing columns
 added: no restart). A file that does not parse keeps its previous definitions loaded and shows as a problem. A change
 from outside the app (another editor, an agent in a terminal) reloads the same way through the framework's file watcher
-(`dev-reload`, `enabled` and `debounce-ms` in the conf), so the open tabs take it.
+(`dev-reload`, `enabled` and `debounce-ms` in the conf), so the open tabs take it. It watches each directory of the
+components on Linux and Windows, and each component's tree as one recursive watch on macOS, where FSEvents holds a
+descriptor on every ancestor of each watched path: a watch per directory held thousands, and the server could no longer
+start a helper.
 
 Some changes wait for a restart: a part of the conf not applied live, a `component.xml`, a component not loaded live, a
 Rust change. The Overview's and the Workspace's banner then has **Restart** (`restart#Server`, for `DEV_AIDE` or
@@ -645,6 +655,11 @@ section, a button that calls a service, a list and detail, a spec from a Try). A
 or entity asks for its trace first, and one that starts from a design (a data statement and an outline element for a
 field, a Screen Outline for a list and detail) writes the design's link with its tag in the same change set.
 
+Development work takes more turns and context than app use: the agent's row sets 200 turns, an hour a run and a
+window of 128k tokens (`maxSteps`, `maxRunSeconds`, `minContextWindow`), and a model with a smaller window is flagged
+in the context meter ([Assist, Turns and the window](../ai/Assist.md#turns-and-the-window)). A large change may need
+far more than 128k.
+
 **The role skills** (`skill/hemp-*.md`, [plans/Dev-HEMP.md §10](../../plans/Dev-HEMP.md#10-agents)) do or draft the
 HEMP steps, each citing the sections of the [book](../../runtime/components/dev/dev-aide/book/README.md) it works from,
 which the agent reads with `source`, and each writing only through `propose_edit` change sets:
@@ -677,6 +692,11 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   the lock is on comes back as a problem with nothing proposed.
 - **`try_service`** runs a service in the sim, as it is saved, as a change set of yours defines it, or as files it
   names.
+- **`run_specs`** runs a component's regression specs (`test/`, not acceptance, client, load or agent specs; at most
+  five a call) as `moqui test <component> --spec ...` does, in a scratch database of the run's own, on the files as
+  saved, and answers each feature's result and each failure's text. A dev instance only; one run on the server at a
+  time, stopped at five minutes or when the agent's run is; the server's `moqui_conf__` settings are left out of the
+  child's environment.
 - `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
   activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are) and **`hosting`**: a
   connected group server's merge requests, review threads, checks, a job's log and failed tests, and an issue, as
@@ -767,7 +787,9 @@ and Replace across files are off. Remove takes the root away (who added it, or t
 
 With `dev-aide shared="true"`, one dev instance serves a team:
 
-- commits carry the signed-in user as their author;
+- commits carry the signed-in user as their author (on a dev instance of one developer, `shared` off, a commit's author
+  is the repository's git identity, `user.name` and `user.email`: the developer's, which the release audit's
+  `AUTHORS.md` check knows, where the signed-in user may be a demo account);
 - fetch, pull and push are off until an admin turns on Settings › Shared dev server › Network git commands; Settings ›
   Git tokens then stores a root's deploy token or a user's own token, encrypted, given to git only for the host it was
   stored for;

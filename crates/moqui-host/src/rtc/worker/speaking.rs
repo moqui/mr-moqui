@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The worker's speaking thread (plans/Machine-Learning.md §2.7): the says in the order they came, each spoken
+//! The worker's speaking thread (plans/archive/Machine-Learning.md §2.7): the says in the order they came, each spoken
 //! sentence by sentence ([`sentences`]) through the `speak` model, as 20 ms frames of 24 kHz audio on the worker's out
 //! clock.
 //!
@@ -28,7 +28,16 @@
 //! checked (`say.error` `quotaExceeded`), and before each sentence the say waits while more audio than the session's
 //! bound ([`super::MAX_AHEAD`]) is sent and not yet played, never inside a sentence. A panic here ends the session
 //! (`session.error` `failed`).
+//!
+//! On a device that speaks slower than real time a sentence is held back at its start until enough is made that the
+//! rest of the say plays without a gap ([`Pace`], plans/archive/Machine-Learning.md D38): the lead is the say's
+//! remaining estimated length times `(rtf - 1) / rtf`, at most the session's bound of audio ahead, counting what is
+//! still playing, where `rtf` is the speech's measured time per second of audio (the session's so far, else the
+//! sentence's first pushes). So a say's first sentence waits longest and its later ones follow on. Faster than real
+//! time nothing is held. Held frames go with a barge or a clear, as a stale say's do; `say.first_audio` comes when they
+//! go out.
 
+use std::cell::Cell;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -52,6 +61,56 @@ pub(crate) const MAX_SENTENCE_CHARS: usize = 400;
 const PACE_POLL: Duration = Duration::from_millis(100);
 /// A `say.visemes` event this often, in frames (200 ms).
 pub(crate) const VISEME_FRAMES: usize = 10;
+/// The frames after a sentence's first push that measure its speed when the session has no measure yet (one push).
+const PACE_FRAMES: u64 = 4;
+/// Spoken audio a character of text gives, in seconds, before a session has measured its own (Qwen3-TTS's ryan says
+/// about 14 characters a second).
+const SECONDS_PER_CHAR: f64 = 0.07;
+
+/// How fast this session's speech is made, and how long its text speaks: measured sentence by sentence.
+#[derive(Clone, Copy)]
+pub(crate) struct Pace {
+    /// Seconds of compute a second of audio takes after a sentence's first frame (over 1: slower than real time).
+    pub(crate) rtf: Option<f64>,
+    /// Seconds of audio a character of text gives.
+    pub(crate) seconds_per_char: f64,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Pace {
+            rtf: None,
+            seconds_per_char: SECONDS_PER_CHAR,
+        }
+    }
+}
+
+impl Pace {
+    /// The audio to have made before a sentence of `chars` starts to play, so that it plays to its end, at `rtf`.
+    pub(crate) fn lead(&self, rtf: f64, chars: usize) -> Duration {
+        if rtf <= 1.0 {
+            return Duration::ZERO;
+        }
+        let length = chars as f64 * self.seconds_per_char;
+        Duration::from_secs_f64(length * (rtf - 1.0) / rtf)
+    }
+
+    /// The pace with a sentence's measure (`rtf` when it had one, its audio for its characters) folded in.
+    pub(crate) fn after(self, rtf: Option<f64>, audio: Duration, chars: usize) -> Pace {
+        let blend = |old: f64, new: f64| 0.5 * old + 0.5 * new;
+        Pace {
+            rtf: match (self.rtf, rtf) {
+                (Some(old), Some(new)) => Some(blend(old, new)),
+                (old, new) => new.or(old),
+            },
+            seconds_per_char: if chars >= 10 && !audio.is_zero() {
+                blend(self.seconds_per_char, audio.as_secs_f64() / chars as f64)
+            } else {
+                self.seconds_per_char
+            },
+        }
+    }
+}
 
 /// A say to speak.
 pub(crate) struct Say {
@@ -119,6 +178,7 @@ pub(super) fn spawn(
                 cancel: &cancel,
                 options: &options,
                 ahead,
+                pace: Cell::new(Pace::default()),
             };
             let spoke = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| speaker.speak_all(&queue)));
             if spoke.is_err() {
@@ -139,6 +199,8 @@ struct Speaker<'a> {
     cancel: &'a CancelToken,
     options: &'a Options,
     ahead: Duration,
+    /// The speech's measured pace, for the lead a sentence is held back by.
+    pace: Cell<Pace>,
 }
 
 impl Speaker<'_> {
@@ -212,7 +274,10 @@ impl Speaker<'_> {
             }
             true
         };
-        for sentence in sentences(&say.text) {
+        let parts = sentences(&say.text);
+        // the characters of the say from each sentence on: what its lead covers
+        let mut remaining: usize = parts.iter().map(|part| part.chars().count()).sum();
+        for sentence in parts {
             // between sentences, never inside one: the audio ahead of the play stays under the bound
             if !self.wait_for_room(generation) {
                 interrupted = true;
@@ -225,15 +290,58 @@ impl Speaker<'_> {
                 speed: say.speed.or(options.speed),
             };
             let call = Call::new(Some(Instant::now() + SENTENCE_TIMEOUT), Some(cancel));
+            let pace = self.pace.get();
+            let chars = sentence.chars().count();
+            // the lead covers the rest of the say, so its later sentences follow without a silence, within the bound of
+            // audio sent ahead
+            let rest = remaining;
+            let lead = |rtf: f64| pace.lead(rtf, rest).min(self.ahead);
+            remaining = remaining.saturating_sub(chars);
+            // the sentence's frames: held at its start while the lead is not made, then sent as they come
+            let mut held: Vec<Vec<i16>> = Vec::new();
+            let mut holding = pace.rtf.is_none_or(|rtf| rtf > 1.0);
+            // the first push's time and the frames it gave: the speed is the time since over the audio made since
+            let mut first: Option<(Instant, u64)> = None;
+            let mut made: u64 = 0;
+            let measured = |first: Option<(Instant, u64)>, made: u64| {
+                let (at, base) = first?;
+                let since = made.saturating_sub(base);
+                (since >= PACE_FRAMES).then(|| at.elapsed().as_secs_f64() / (since as f64 * FRAME_MS as f64 / 1000.0))
+            };
             let spoken = self.voices.speak(
                 &speech,
                 &mut |pcm: &[f32]| {
                     carry.extend(pcm.iter().map(|sample| to_i16(*sample)));
+                    if first.is_none() {
+                        first = Some((Instant::now(), made + (carry.len() / OUT_FRAME) as u64));
+                    }
                     while carry.len() >= OUT_FRAME {
                         let frame: Vec<i16> = carry.drain(..OUT_FRAME).collect();
-                        if !send(&frame, &mut progress) {
+                        made += 1;
+                        if holding {
+                            held.push(frame);
+                        } else if !send(&frame, &mut progress) {
                             interrupted = true;
                             return false;
+                        }
+                    }
+                    if holding {
+                        if out.generation() != generation {
+                            interrupted = true;
+                            return false;
+                        }
+                        // once a push, when its frames are all in: the measure counts whole pushes
+                        let ready = measured(first, made).or(pace.rtf).is_some_and(|rtf| {
+                            out.ahead() + Duration::from_millis(held.len() as u64 * FRAME_MS) >= lead(rtf)
+                        });
+                        if ready {
+                            holding = false;
+                            for frame in held.drain(..) {
+                                if !send(&frame, &mut progress) {
+                                    interrupted = true;
+                                    return false;
+                                }
+                            }
                         }
                     }
                     true
@@ -244,6 +352,18 @@ impl Speaker<'_> {
                 interrupted = true;
                 break;
             }
+            // what was held to the sentence's end goes out now
+            for frame in held.drain(..) {
+                if !send(&frame, &mut progress) {
+                    interrupted = true;
+                    break;
+                }
+            }
+            if interrupted {
+                break;
+            }
+            let audio = Duration::from_millis(made * FRAME_MS);
+            self.pace.set(pace.after(measured(first, made), audio, chars));
             if let Err(error) = spoken {
                 tracing::warn!("the built-in call agent worker did not speak a sentence: {error}");
                 return json!({"type": "say.error", "id": id, "error": error.code, "message": error.message});

@@ -540,7 +540,7 @@ fn a_jmp_numbers_jingle_calls_ring_and_are_heard_each_way() {
 
     gateway.stop();
     drop(gate);
-    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    moqui_lib::test_budget::assert_within(started);
 }
 
 #[test]
@@ -720,5 +720,5 @@ fn a_jmp_number_at_a_jid_elsewhere_takes_and_places_its_calls_on_the_bridges_ses
 
     moqui_core::comms::remove_bridge_link("JINGLE_JMPC", &link);
     drop(gate);
-    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    moqui_lib::test_budget::assert_within(started);
 }

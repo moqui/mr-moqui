@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Chat templates (plans/Machine-Learning.md §2.1.2, Generating): a Hugging Face `chat_template` rendered as
+//! Chat templates (plans/archive/Machine-Learning.md §2.1.2, Generating): a Hugging Face `chat_template` rendered as
 //! transformers' `apply_chat_template` renders it, through minijinja: `trim_blocks` and `lstrip_blocks`, loop
 //! controls, `namespace`, Python's string and dict methods (minijinja-contrib's pycompat), `raise_exception`,
 //! `strftime_now`, and a `tojson` that writes what Python's `json.dumps(x, ensure_ascii=False)` writes (`", "` and

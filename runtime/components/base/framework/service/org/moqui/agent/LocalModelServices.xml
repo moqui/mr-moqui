@@ -12,8 +12,8 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The services of System › LLM and Agents › Models › Built-in (plans/Machine-Learning.md §2.4, §2.3 "A model added by
-    hand", D13, D16; docs/ai/Built-In-Models.md "The Built-in page"). The bodies are Rust:
+<!-- The services of System › LLM and Agents › Models › Built-in (plans/archive/Machine-Learning.md §2.4, §2.3 "A model
+    added by hand", D13, D16; docs/ai/Built-In-Models.md "The Built-in page"). The bodies are Rust:
     crates/moqui-llm/src/local/admin.rs and admin_engine.rs; a build without the ml feature says it has no built-in
     engine (Bind and Try it on the fake engine still work). Every service needs AgentAdmin; Download, Remove, Add from
     disk and Confirm also need ML_MODEL_ADMIN. A refusal is an error message naming the permission. -->
@@ -119,7 +119,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="store" noun="LocalModelSettings" type="rust" location="moqui_llm::local::admin::store_local_model_settings">
         <description>The settings of a built-in model, on its LlmLocalModel row (made with no location for a catalog
-            model): contextLength (the script's max_tokens), device (cpu, metal, cuda or auto), dtype (f32, f16 or bf16),
+            model): contextLength (the script's max_tokens), device (cpu, metal, cuda, vulkan or auto, as ml@device takes
+            them), dtype (f32, f16 or bf16),
             idleUnloadMinutes (unloads it sooner than ml@idle-unload-minutes) and settingsJson (a JSON object merged over
             the catalog entry's settings). An empty value clears it. Refuses a model that is neither in a catalog nor
             added from disk, and a value that does not read.</description>
@@ -139,8 +140,9 @@ along with this software (see the LICENSE.md file). If not, see
             embedder embeds text (a text a line) and answers its dimensions and the first values of a vector; a
             classifier classifies text among labels (comma or line separated); speech to text transcribes audioFile (WAV
             or Ogg Opus); text to speech speaks text, kept as a WAV at audioLocation (one per user, under the runtime);
-            chat is not built yet. The rate (texts/s or times real time) is kept per model and device in
-            LlmLocalModelSpeed.</description>
+            a chat model answers text as a message (at most 128 tokens, no thinking) with its reply, the time to its
+            first token and its tokens a second. The rate (texts/s, times real time or tokens/s) is kept per model and
+            device in LlmLocalModelSpeed.</description>
         <in-parameters>
             <parameter name="localModelId" required="true"/>
             <parameter name="text"/>
@@ -159,6 +161,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="transcript"/>
             <parameter name="audioSeconds" type="Double"/>
             <parameter name="audioLocation"/>
+            <parameter name="reply"/>
+            <parameter name="firstTokenMs" type="Integer"/>
         </out-parameters>
     </service>
 

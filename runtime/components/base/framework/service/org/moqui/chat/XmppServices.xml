@@ -964,6 +964,15 @@ along with this software (see the LICENSE.md file). If not, see
             row.setFields({chatRoomId: chatRoomId, location: upload.location, fileName: upload.fileName, contentType: upload.contentType,
                 fileSize: upload.fileSize, uploadedByUserId: ec.user.userId, uploadedDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
+            // a HEIC photo gets a JPEG rendition the room shows (plans/archive/Media.md §2.1), under the chat root
+            ec.service.sync().name('org.moqui.chat.ChatServices.make#AttachmentRendition').parameter('chatAttachmentId', chatAttachmentId).call()
+            // a sound's or a video's media (make#AttachmentMedia, plans/archive/Media.md §2.5), after the commit, under the chat root
+            if (ec.factory.hasFeature('chat-media') && /^(audio|video)\//i.test(String(upload.contentType || ''))) {
+                const authzWasDisabled = ec.artifactExecution.disableAuthz()
+                try { ec.service.special().name('org.moqui.chat.ChatServices.make#AttachmentMedia').parameter('chatAttachmentId', chatAttachmentId).registerOnCommit() }
+                catch (err) { ec.logger.warn(`Chat file ${chatAttachmentId} gets no media: ${err && err.message ? err.message : err}`) }
+                finally { if (!authzWasDisabled) ec.artifactExecution.enableAuthz() }
+            }
         ]]></script></actions>
     </service>
 

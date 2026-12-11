@@ -82,17 +82,25 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 - [IronStone THREE](../runtime/components/addon/mr-three/plan/concept.md) (`mr-three`, Three-d Hosted-Roleplay Enterprise Ensuite): the 3D add-on on the three.js ecosystem, kept in its own component: 3D previews and later editors inside the business apps, and a game-like village UI laid over the qvt UI, with each division a building (a PASS front office open to the world, the BOSS back office behind a lock and privacy glass), a world grant for internal and external users, decorations that show real state, avatars, meeting rooms on the existing calls and distance audio. Its [technical design](../runtime/components/addon/mr-three/plan/design-technical.md) lists what the framework must gain, kept small and reusable (a socket for a component's own messages, a shell layer, model media types, changes to calls); the [world design](../runtime/components/addon/mr-three/plan/design-world.md) is a skeleton. Plan; nothing built.
 
 **Media and machine learning**
-- [Media.md](Media.md): files, photos and recordings the framework can show, play and convert (plan, 2026-12-05, not
-  built): HEIC and HEIF by a pure-Rust decoder in the image module; FFmpeg in `mr-gpl-helper`'s `media` subcommand
-  behind a typed protocol and presets; media jobs and variants on the server; call recordings exported as audio and as
-  a composited video; previews, playback variants and phone audio for business media; groundwork for streaming in
-  mr-home; phases M0a, M0c, M1 to M4 and M10.
-- [Machine-Learning.md](Machine-Learning.md): a built-in ML engine as an alternative to an external one (plan,
-  2026-12-05, not built): candle in a crate `moqui-ml`, each model a JavaScript model script on `ec.ml` with PyTorch's
-  names; built-in models as a `local` protocol of the LLM facade, set up in System › LLM and Agents › Models with a
-  catalog, models added from disk and the hardware found; embeddings for Semantic Find and classification models
-  first, then speech to text and text to speech, the built-in speech worker, Assist in calls, transcripts of calls in
-  Knowledge or Files, the desktop and Android apps, and small chat models; phases M0b, M5, M5a, M5b, M6 to M9 and M11.
+- [ML-Burn-Engine.md](ML-Burn-Engine.md): the built-in engine on Burn beside candle (plan, 2026-12-07; B1 to B5 and
+  BE1 to BE10): `ec.ml` on Burn's Flex, Vulkan, CUDA and Metal, measured against candle; candle stays the default
+  engine and Burn's backends are build options (BE5); Burn's main tracked on the branch `burn-update-0-23` (BE10);
+  open: `ring` under `burn-cuda`, admission's estimate on a GPU.
+- Media is built: [Media](archive/Media.md) (M0a to M4, 2026-12-05 to 2026-12-10) is archived, with HEIC and HEIF read
+  by a pure-Rust decoder in the image module, FFmpeg in the GPL helper's `media` subcommand (`moqui-gpl-helper`) behind
+  a typed protocol and presets, media jobs and variants, call recordings exported as audio and video, and previews,
+  playback variants and phone audio for business media; the packages carry the helper and the source release its
+  source (D30). Its checks ran on macOS arm64 and Linux x86-64; what is after it (aarch64, Windows, hardware video, the
+  codec-patent read, M10's streaming) is in [Future-Plans](Future-Plans.md#media).
+- The built-in engine's helper binaries are built: [ML-Helper](archive/ML-Helper.md) (H-0 to H-7, 2026-12-09 to
+  2026-12-10) is archived, with the engine in a CPU helper and optional candle CUDA and Burn Vulkan ones, each session
+  on its device's engine, the 1.7B speech models as the GPU default, GPU memory in admission, a cheaper end of a live
+  turn and the gateway's cache key; what is after it is in [Future-Plans](Future-Plans.md#machine-learning).
+- The built-in ML engine is built: [Machine-Learning](archive/Machine-Learning.md) (M0b to M11, 2026-12-05 to
+  2026-12-09) is archived, with `moqui-ml` and `ec.ml` on candle, the Qwen3 embedder, reranker, speech to text and
+  text to speech, the speech worker, Assist in calls, transcripts, speech on the desktop and Android, and small chat
+  models through the gateway; what is after it is in [Future-Plans](Future-Plans.md#machine-learning). Guide
+  [Built-in models](../docs/ai/Built-In-Models.md).
 
 **Comms as a messaging app**
 - [JMP-Chat2.md](JMP-Chat2.md): a JMP (jmp.chat) number after [JMP-Chat](archive/JMP-Chat.md) (plan, Dec 2, 2026): the XMPP client adapter (J6) ready for a live account (self-service for a JID elsewhere, files out by the account's HTTP upload, texts from the person's own phone, catch-up across a restart, refused sends failing their deliveries, the bot's commands over the session), Jingle calls over that session (STUN, DTMF, the ring timeout), and the live run on a real number; phases JC0 to JC5.
@@ -134,7 +142,7 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   [iMessage](../docs/interfaces/iMessage.md), [Sync](../docs/interfaces/Sync.md),
   [Mobile-Client](../docs/ui/Mobile-Client.md)), [Chat-Mesh](archive/Chat-Mesh.md) (Mesh, chat over a radio mesh without an IP network: a companion
   radio on a server, a desktop app or a phone over USB, TCP or Bluetooth, MeshCore as one more chat bridge and a radio
-  running Meshtastic through mr-gpl-helper; rooms and direct messages from the mesh's own apps and handhelds,
+  running Meshtastic through moqui-gpl-helper; rooms and direct messages from the mesh's own apps and handhelds,
   registered addresses, outbound policy and an airtime budget, commands over chat and admin commands over a mesh with a
   second-factor unlock, the apps' own radio as a second path for the outbox, LAN-only operation, positions, radio key
   custody and health, rooms that relay between networks; CM0 to CM11 and CM13 to CM16 built without radios 2026-12-01

@@ -1963,6 +1963,8 @@ fn a_status_bar_and_expression_styles_are_bound_in_a_static_template() {
         r#"stages="EsNotStarted,EsRunning,EsComplete""#,
         r#":allowed-status-ids="(['EsComplete'])""#,
         r#"parameter-name="toStatusId""#,
+        // the keys of its buttons, a prop of m-status-bar (its buttons' data-shortcut)
+        r#"shortcuts="EsComplete:p, EsOtherError:Q, EsNotStarted:?""#,
     ] {
         assert!(status.contains(expected), "{expected} in {status}");
     }
@@ -2009,11 +2011,11 @@ fn a_row_selection_condition_and_a_move_condition_are_bound_in_a_static_template
         r#":selection-id-field="(() =&gt; { try { return !!(canBulk); } catch { return false; } })() ? 'taskId' : null""#,
         r#":selection-id-field="(() =&gt; { try { return !!(!canBulk); } catch { return false; } })() ? 'taskId' : null""#,
         r#":selection-id-field="(() =&gt; { try { return !!(noSuchThing.call()); } catch { return false; } })() ? 'taskId' : null""#,
-        r#"<div class="td" v-if="mqSel"><q-checkbox"#,
+        r#"<div role="gridcell" class="td" v-if="mqSel"><q-checkbox"#,
         r#"<template v-if="(() =&gt; { try { return !!(canBulk); } catch { return false; } })()"><span class="q-my-md">"#,
         r#"<template v-if="(() =&gt; { try { return !!(!canBulk); } catch { return false; } })()"><span class="q-my-md">"#,
         r#"<template v-if="(() =&gt; { try { return !!(noSuchAction.call()); } catch { return false; } })()"><span class="q-my-md">"#,
-        r#"<div class="tr first"><div class="td" v-if="(() =&gt; { try { return !!(canBulk); } catch { return false; } })()">&nbsp;</div>"#,
+        r#"<div role="row" class="tr first"><div role="gridcell" class="td" v-if="(() =&gt; { try { return !!(canBulk); } catch { return false; } })()">&nbsp;</div>"#,
         "'transition':((() =&gt; { try { return !!(!canBulk); } catch { return false; } })() ? '/moveTask' : null)",
         "'transition':((() =&gt; { try { return !!(canBulk); } catch { return false; } })() ? '/moveTask' : null)",
     ] {

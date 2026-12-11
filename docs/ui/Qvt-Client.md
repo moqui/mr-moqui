@@ -13,7 +13,9 @@ The client of the `qvt` render mode and of the `/qapps` shell: Vue 3.5 (the buil
 
 | File | What |
 |---|---|
-| `MoquiLib.js` | the `moqui` object: type checks, `deepCopy`, field comparison, `objToSearch` / `searchToObj` / `parseHref` / `makeHref`, `request` (fetch with the session token; it hands a response's `X-CSRF-Token` to `moqui.onSessionToken` and its `X-Moqui-Preferences` to `moqui.onPreferences`), `loadScript` / `loadStylesheet`, `parseVue` and `evalComponentJs` (the `qvue` and `qjs` text), `NotificationClient` (with `send`, below, Notification listeners), `LruMap`. Its page spec is `test/client/MoquiLib.spec.js`. `loadScript(src, callback, validate)` loads a script once (`moqui.scriptLoads`, one promise per src): a call while it loads waits for it; when it fails every waiter is rejected (and the callback gets the error) and the element is removed, so a later call loads it again; a `validate` that never sees its library rejects after its retries (about 20 s). |
+| `MoquiLib.js` | the `moqui` object: type checks, `deepCopy`, field comparison, `objToSearch` / `searchToObj` / `parseHref` / `makeHref`, `request` (fetch with the session token; it hands a response's `X-CSRF-Token` to `moqui.onSessionToken` and its `X-Moqui-Preferences` to `moqui.onPreferences`), `loadScript` / `loadStylesheet` (a path of this server with the page's `?v=`, `assetVersion`, the client's: the header's and
+footer's scripts and style sheets carry their content's version, `sri.assetVersion`, so a changed file is fetched at once and
+an unchanged one kept; a file loaded later ships with the client and changes its URL with it), `parseVue` and `evalComponentJs` (the `qvue` and `qjs` text), `NotificationClient` (with `send`, below, Notification listeners), `LruMap`. Its page spec is `test/client/MoquiLib.spec.js`. `loadScript(src, callback, validate)` loads a script once (`moqui.scriptLoads`, one promise per src): a call while it loads waits for it; when it fails every waiter is rejected (and the callback gets the error) and the element is removed, so a later call loads it again; a `validate` that never sees its library rejects after its retries (about 20 s). |
 | `MoquiL10n.js` | `moqui.l10n`: `format`, `formatCurrency`, `formatCurrencyNoSymbol` and `localize`. A copy of `crates/moqui-lib` `format.rs` and `datefmt.rs`: Java `DecimalFormat` and date pattern subset, HALF_EVEN on decimal text. `test/client/pages/MoquiL10n.page.js` runs `crates/moqui-lib/testdata/format-vectors.json`. |
 | `WebrootVue.qvt.js` | the `m-*` components and the application. `moqui.qvt.components` holds the definitions. |
 | `WebrootPublic.qvt.js` | the public shell of the anonymous token routes (`/s/<token>`; `docs/data/Revision-Management.md`, Token routes): on the page `webroot/PublicShell.xml` makes, with its own settings block `moqui-public-config` (`route {name, basePath, title, renderModes}`, `context`, the locale and the theme's Quasar configuration), it mounts the route's screen (loaded as `basePath.qvt`, `.qvue` or `.qjs`) with the `m-*` components of `WebrootVue.qvt.js`, which loads before it and starts nothing there. Its page and island roots are render functions, so it mounts on the runtime build of Vue too, where a `.qvue` loads as its bundle (Bundled qvue, below). The root offers the parts of `m-qapps-root` the components call; a link under the route stays on the page, any other leaves it. |
@@ -192,8 +194,8 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-check`, `m-radio`, `m-file`, `m-field`, `m-text-find`, `m-range-find` | the other widgets |
 | `m-editable` | click to edit, `QPopupEdit`, `url`, `url-parameters`, `parameter-name`, `widget-type` (`textarea`, `text-line`, `select`, `date`, `date-time`), `load-url`, `options` (a select's `{value, label}` list, from the `option`, `list-options` and `entity-options` of the element; else what `load-url` answers: a list, or a map of key to label with `selected`, `moqui.editableOptions`), `value` (a select's current key; by default the option whose label is the text), `placeholder` (an empty text with `display-if-empty` shows it, so there is something to click). A select shows the chosen option's label after a save; a date edits in `QDate` (and `QTime`) as `yyyy-MM-dd` (`yyyy-MM-dd HH:mm`) |
 | `m-link` | a screen link: `href`, `load-id`, `confirmation`, `target`; an external `href` (another scheme or host, `moqui.isExternalLink`) is a plain anchor the browser follows. A `target` other than `_self` (`target-window="_blank"`) is the browser's too: it opens a document (a `renderMode` of `html-print`, `xsl-fo`, `csv`, `xlsx`, `text` or `xml`, or a `saveFilename`; `qvt.isDocumentUrl`) at its `/apps` address, the standalone document, and any other screen at its `/qapps` address. `/qapps` answers a GET with such a `renderMode`, or of a path that ends in a transition (a PDF or download link opened in a new tab: `/qapps/<screen>/<transition>`), with a redirect to the same path and query under `/apps` (`qapps.xml` always-actions), so a print URL a screen builds under `/qapps`, or a transition link the shell opened at its `/qapps` address, reaches the document or the transition; a screen's path stays in the shell. A link to a transition whose default response is `type="none"` is already a plain anchor to its `/apps` address (`isScreenUrl` is false). A `data-confirm` attribute on any button or link is asked first. A plain anchor in server-rendered content (a wiki page's markdown, an HTML text) to a screen under `basePath` is followed in the shell at its `getLinkPath` address too (`qvt.onScreenAnchorClick`, on the document after the components), unless it has a target or `download`, goes to another origin, or a component already handled the click |
-| `m-container-box`, `m-box-body`, `m-container-dialog`, `m-dialog` | boxes and dialogs. A draggable `m-dialog` (the default) moves by its header with any pointer, mouse, touch or pen (`moqui.pointer`, MoquiLib.js), kept inside the window; not from a button in the header, and not while it fills a phone's screen. `m-container-dialog` (`container-dialog`) registers with the root by its `id` while mounted (`addContainer`, taken back with `removeContainer` when unmounted), so a form's `background-hide-id` (`submit-hide-id`) and `$root.hideContainer(id)` close it; its `reload` and `load` do nothing (the content is the page's). `tooltip` (the `container-dialog` attribute) is a `q-tooltip` on its button, the slot button of a list cell too |
-| `m-dynamic-container`, `m-dynamic-dialog` | a screen loaded into a container, or a dialog, with `load`, `reload` and `hide`, in the screen's best client mode (Loading a screen); each provides `mScreen` (the loaded screen's `url`, `path` and `parameters`) to the screen; the container's `shellRefresh()` calls the screen's own `shellRefresh()` when it has one, else reloads; the dialog's button takes `button-text`, `button-class`, `color` and `button-icon` (default `open_in_new`), as `m-container-dialog` does |
+| `m-container-box`, `m-box-body`, `m-container-dialog`, `m-dialog` | boxes and dialogs. A draggable `m-dialog` (the default) moves by its header with any pointer, mouse, touch or pen (`moqui.pointer`, MoquiLib.js), kept inside the window; not from a button in the header, and not while it fills a phone's screen. `m-container-dialog` (`container-dialog`) registers with the root by its `id` while mounted (`addContainer`, taken back with `removeContainer` when unmounted), so a form's `background-hide-id` (`submit-hide-id`) and `$root.hideContainer(id)` close it; its `reload` and `load` do nothing (the content is the page's). `tooltip` (the `container-dialog` attribute) is a `q-tooltip` on its button, the slot button of a list cell too; `keep-open` and `keep-values`: Dialogs that stay open, below; `data-dialog-id` on what opens it (a list's row keys press it) |
+| `m-dynamic-container`, `m-dynamic-dialog` | a screen loaded into a container, or a dialog, with `load`, `reload` and `hide`, in the screen's best client mode (Loading a screen); each provides `mScreen` (the loaded screen's `url`, `path` and `parameters`) to the screen; the container's `shellRefresh()` calls the screen's own `shellRefresh()` when it has one, else reloads; the dialog's button takes `button-text`, `button-class`, `color` and `button-icon` (default `open_in_new`), as `m-container-dialog` does, and `data-dialog-id`; `keep-open` and `keep-values` as there |
 | `m-tree-top`, `m-tree-item` | tree: `items` is the node list or its URL (`<screen>/actions/<tree>`, posted `treeNodeId`, `treeNodeName`, `treeOpenPath`). A node's `children` is a list when it came inline (on `open-path`), `true` to load from the URL when the node is opened, `false` for a leaf |
 | `m-subscreens-tabs` (also `m-subscreens-menu`), `m-subscreens-active`, `m-subscreens-panel` | the subscreen menu and the place of the active subscreen |
 | `m-subscreens-wizard` | `subscreens-panel type="wizard"`: a header-only `q-stepper` with a step per subscreen of the menu data (titles, menu order; a done step's header goes back to it), the `m-subscreens-active` below it, and Back and Next (`finish-text` on the last step); `id`, `finish-text`, `next-text`, `back-text`. It provides `mWizard` to the step's forms; while the step form posts a spinner covers the step (see Layout panels below) |
@@ -218,6 +220,93 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-map` | a map (plans/archive/Maps.md §3.2): `js/WebrootMap.js`, the vendored OpenLayers bundle (`libs/openlayers`, ES modules named by their hash: `moqui.map.loadOpenLayers` reads `ol-map.json` for the entries, imports the main one and sets the global `MoquiOl`; the raster and projection entry is imported only by a map with a COG layer or a registered projection) and `ol.css` loaded on first use, then its `m-map-view` drawn; until then, and when it cannot load, the places as a list. `config` (an object or its JSON), `config-url` (a transition answering the effective configuration, asked with `profileId`, `layerIds`, `adapterKey`, `recordKey` and `addressPurpose`; the map-view's own view, places and pick win over it), `height` (`360px`), `pick`. The configuration: `profile` (`profileId`, `basemaps` `[{id, label, kind, url, styleUrl, attribution, attributionUrls, minZoom, maxZoom, raster}]` with `kind` `outline` (a countries TopoJSON), `style` (a MapLibre style through ol-mapbox-style), `xyz` (raster tiles), `pmtiles` (an archive of this server, its style's vector source bound to it) or `cog` (a Cloud Optimized GeoTIFF with its `raster` bands, CRS and band settings, drawn with WebGL), `basemap`, `allowedOrigins`, `notice` `{text, href, linkText}`), `layers` (IDs asked for, or `[{id, label, kind, url, attribution, visible}]` with kind geojson, gpx, kml, topojson, xyz or pmtiles), `center` `[lon, lat]`, `zoom`, `extent` `[west, south, east, north]`, `projection` (EPSG:3857, EPSG:4326 or a code of `projections`, the registered projections `[{code, label, proj4, extent, bounds}]` it registers with proj4, never fetching one; vector tiles are drawn only in EPSG:3857), `points` `[{id, lon, lat, label, precisionEnumId, precision, source}]`, `features` (GeoJSON), `pick` and `pickForm` (the name of a form of the page whose `latitude` and `longitude` fields a choice fills: the local-map dialog's Choose location), a record's `adapter`, `recordKey` and `addressPurpose`, and from the effective configuration `layerErrors` `[{id, label, reasonCode, message}]` (each named under the map with Retry when it came from `config-url`; `id` `record` is the record's place), `featuresTruncated` and `units` (`metric` or `imperial`, the scale line's), and `locationShares` (Maps › Browse's live layer, plans/archive/Location-Sharing.md §3.3: `[{shareId, role, label, ownerName, thruDate, approximate, keepTrail, latest {latitude, longitude, accuracy, ageSeconds}, trail}]`, each with a position drawn as a marker with its label and age as canvas text, its accuracy ring and kept trail, grey and dashed after five minutes without a report, and listed as text under the map; each followed on `locationShare:<shareId>` of the shell's `notificationClient` while it is shown, its `position`, `changed`, `ended` and a viewer's `revoked` pushes applied, its topic let go when it ends or the map unmounts; a configuration whose shares alone changed changes the layer without drawing the map again). Without a basemap it draws the Natural Earth outline of this server. WGS84 degrees, longitude first wherever a pair or list (text shows latitude, longitude). A scale line, the attribution (escaped; links only to http addresses), a coordinate readout, keyboard pan and zoom on the focused map, Locate me (the browser's position when pressed: never automatic, kept or sent), the places as buttons that go to them, each with Copy (its latitude, longitude), a failed layer named with Retry while the others draw, and with `pick` a click, Enter at the crosshair or a typed latitude and longitude; without `pick` a click on a feature of a record or an overlay layer selects it, and so does Enter on the focused map for the feature at its center (within 12 pixels; the crosshair shows while the map has focus), the selection announced. No request outside the page's and the profile's hosts: a `mapbox://` URL is refused, a style is loaded by m-map, checked, its attributions escaped and given the local fonts' absolute template (the page's origin and `/libs/mapfonts/...`) as its `ol:webfonts` metadata and the `webfonts` option, ol-mapbox-style's requests pass a `transformRequest` allow-list (a TileJSON handed on with its attribution escaped), KML is read with an `iconUrlFunction` answering a blank icon, a PMTiles archive must be of this server (plans/archive/Maps.md §3.2). Emits `pick` (`{lon, lat}`, also the bubbling DOM event `m-map-pick`), `select` (`{id, lon, lat, label}`, with `layerId` for a record layer's feature; an overlay layer's is `kind` `overlay` with `layerId`, `layerLabel` and `description`, its label and description plain text, tags and scripts removed, shown as text, never as markup) and `view-change` (`{center, zoom, extent}`), and `live-change` (`{shares, removed}`, the live shares as the map holds them after a change, and the share an `ended` or a viewer's `revoked` push took off; a live marker selected is a `select` of `kind` `liveShare` with its `shareId`; `m-map` passes it on with its other listeners); the `notice` slot replaces the profile's notice. **Package mode** (the apps' offline Maps screen, plans/archive/Maps-Offline.md §2.5): a configuration of `{packageBase, manifest}` (an offline package's path on the shell's origin, `/__moqui-app/maps/<packageId>/`, and its `manifest.json`) is the manifest's frozen configuration with every package-relative URL resolved under that path (one that is absolute, rooted or leaves it is dropped and its layer named as failed), no allowed origin but that path (the page's own origin outside it is refused too), the label fonts and a style's sprite the package's, its PMTiles archives read by range from it, its `outline.json` the outline, and each basemap's attribution the manifest's with its source's own notice (an archive's metadata, often HTML) as plain text: no outside request; the page's view and places still win. `showPlace({lon, lat, label})` marks and shows a place a page found. In XML the `map-view` element (html and print: the places and attribution as text; the text modes: a line a place; tui: the `map` component, the places over a braille land mask). The pure part is `moqui.map` (`normalizeConfig`, `mergeConfig`, `configParameters`, `allowedOrigins`, `urlAllowed`, `refusedStyleUrls`, `localStyle`, `attributionHtml`, `sanitizeSource`, `kmlOptions`, `webfonts`, `safeHref`, `wrapExtent`, `formatCoordinates`, `parseLatLon`, `normalizeLayerErrors`, `scaleUnits`, `fillPickForm`, `plainText`, `normalizeLiveShares`, `applyLiveMessage`, `mergeLiveShares`, `liveAgeText`, `liveStale`, `accuracyRing`, `featureDetails`, `nearestFeature`, `packageBase`, `packageUrl`, `fromManifest`, `packageStyle`, `packageFonts`, `packageSources`, `loadOpenLayers`, `needsRaster`, `loadRaster`, `normalizeRaster`, `rasterStyle`, `normalizeProjections`, `registerProjections`, `drawableIn`) |
 | `m-chart`, `m-mermaid` | Chart.js 4 and Mermaid 12, loaded on first use. Mermaid 12 lays diagrams out with ELK by default and needs a browser with ES2024 (Safari 17.4 or later, current Chromium and Firefox). `m-chart` takes `config`; `m-mermaid` takes the diagram in its `text` attribute (the compiler condenses the line breaks of slot content), `height` and `config`. Both it and `m-markdown` draw through `moqui.mermaid.run(nodes, config)` (loads Mermaid, `securityLevel: "strict"` unless the config says otherwise, one call at a time). A drawn diagram of either opens in `m-diagram-zoom` from the button in its corner (fit) or a click on it (100% where clicked): the cloned SVG in a dialog nearly the window's size on `m-pan-zoom` (`js/WebrootCode.js`, loaded then), where the wheel zooms at the pointer, a drag pans, and buttons zoom out, to 100%, in and to fit. `m-pan-zoom` takes `wheel-zoom` (a plain wheel zooms, Shift+wheel pans) and `controls` (those buttons), as the Artifact Browser uses it |
 | `m-script`, `m-stylesheet` | `<script>` and `<link>` of a screen's text |
+
+**Dialogs that stay open** (`keep-open` on `container-dialog` and `dynamic-dialog`; plans/archive/MR-Upgrade-Framework.md F7), for
+entering several records in a row. The macros pass `keep-open` and `keep-values` to `m-container-dialog` and `m-dynamic-dialog`,
+which provide themselves as `mKeepOpen` to the forms in them. A form there (`m-form`) whose answer has no errors does not go to
+the answer's `screenUrl` or `redirectUrl`, and a `submit-hide-id` naming the dialog does not close it: `moqui.keepOpen.submitted`
+starts the form again (its first values, but the fields named in `keep-values` as the user left them), focuses its first field
+(the `focus-field` first), shows the answer's message, and loads the screen behind again as a reload of the same URL
+(`reloadTarget`, so a cached server-static screen is made again too, and `reloadSubscreens`), so its list shows the new record;
+a form with a `submit-reload-id` loads only that container, and the dialog stays as it is. A link's hidden form
+(`m-link-form`) and a row form of a list in the dialog take no part. The screen loading again makes the dialog anew, so the
+dialog leaves its id, the kept values and the screen's URL in `moqui.keepOpen.entries`, and as it goes (`beforeUnmount`,
+`leaving`) what the user typed since the save; the dialog made with that id on the same screen within 30 s takes them
+(`take`), opens and gives them to its forms (`keptValues` as first values, `keptTyped` as typed, read in `m-form`'s
+`created`), and a dynamic dialog asks for its screen again. The form started again shows no validation (Quasar's
+`resetValidation` after the emptied fields are drawn, so a required one is not marked Required). The dialog made again opens with
+no opening transition (`reopened`, `m-dialog`'s `instant`: `transition-duration` 0), so it shows as it was, with no flicker, until
+it is closed. Esc or the close button ends the run (the entry is dropped). Plain html ignores the attributes.
+
+**`_openDialog`**: a dialog whose id the screen's query names (`moqui.openDialogAsked`: the `mScreen` parameters of a dynamic
+dialog's or container's screen, else the page's `currentParameters`) opens as it is made, after a transition's answer or from
+a link; the server-merged macros also write `open-dialog` for it, and a server-static screen, whose template holds no request
+data, relies on this. A dialog opens so once for the page's URL (`moqui.openedDialogs`, until the next `setUrl`): the shell
+loading the screen again in place (the menu data after the screen, a keep-open save) does not open it again after the user
+closed it, and one the reload took away open opens again. The URL keeps the parameter: taking it out of `currentParameters`
+made the screen load again, which closed the dialog just opened.
+
+**A form's `focus-field`** (`moqui.formFocus`): the field is the dialog's default focus (`.default-focus`), and the form
+focuses it when drawn on a screen gone to, or by a dynamic container's or dialog's load. A reload of the same screen (the
+same URL again, a keep-open dialog's save, the phone width) draws its forms anew without taking the focus for 15 s, except
+the form whose submit the screen answered (the entry row:
+a `form-single` posting to a transition that answers `url="."`), whose field takes the cursor again, so the next line is
+typed at once. The element is the shown control of that name (a drop-down's name is on a hidden select, so its search
+input). As a screen is drawn the cursor goes there without scrolling the page (`preventScroll`): a record's entry row far
+down leaves the header, its status and actions, in view, and the screen's keys act from the field wherever it is; in a
+dialog, or after the form's own submit, the field is scrolled to as usual. A submit the server answered with its screen again
+(`screenAgain`, a transition's `url="."`, whose parameters need not be the address's) is the screen again too for the first
+navigation after it (`formFocus.navigate`), so no other form takes the cursor; a copy that lands on another record at the same
+path is another screen. A field a form focused itself and the cursor leaves untouched shows no error (`formFocus.quiet`: its
+validation is reset as the blur comes, before Quasar's first-blur check runs); a submit, or an error already shown, ends that,
+so the submit's Required stays. A form-single's text field a `focus-field` put the cursor in as a screen was drawn (not after its own submit, not in a
+dialog, not a list's row or add row, where the first letter is the entry's) lets
+the screen's keys act while it is empty and untouched (`formFocus.placed`; see Keys).
+
+**A form-list's `focus-field`** (plans/archive/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
+a first or second row with a transition of its own (`transition-first-row`), else the first data row (its row form's
+`focus-field`, or `name_0` of a multi form), else a last row with its transition (the add row of an entry list); a display in a
+row does not count. A first, second or last row with its transition is an `m-form` of its own (`<list>_last`) whose
+`refocus-field` is the list's `focus-field`, or `*` (its first field) when it has none of that name: after its own save is
+answered with the screen (`formFocus.again`) the cursor goes back there, so the next line is typed at once; it takes no focus
+as the page is drawn. `m-static-form-list` takes `focus-field` and `focus-rows` (the rows that draw the field, in that order)
+and gives the row forms it makes the same.
+
+**A box remembers** (`moqui.boxMemory`): a `container-box` with an id opens as the user left it, by the screen that holds the
+box and the box's id in `localStorage` (`moqui.boxOpen`, the latest 500), over its `initial`. The macros write the holding
+screen as `m-container-box`'s `memory-key` (a short hash of the location of the screen rendering the box, `screenKey`), so a
+record header's box, which the record's screen holds, is remembered across the record's subscreens; without it the key is the
+page's path.
+
+**Home pins and recent records** (plans/archive/MR-Upgrade-Framework.md, Round 2; `mr-xml-screen.xsd`): two widgets for an app's
+home, which the screen's load writes as a section of links (`screen/home_widgets.rs`), so every mode draws them, the terminal
+as a line of links. `<saved-find-pins screen-root="component://my-app/screen/MyApp.xml" link-base=".." under="..."/>`: the
+user's saved finds whose form is in a screen under `screen-root`, by description, each a link with its `formListFindId` and
+the count of rows it gives (`org.moqui.ui.HomeServices.get#SavedFindPins`). The count is the list's own `actions/<form>`
+request with the find, rendered as the user from `screen-root` in a transaction of its own that is rolled back, so the
+list's authorization, entity filters and always-actions apply (a refusal is a pin with no count) and a refusal never marks
+the home's transaction (nor keeps its authorization failure row); the first 12 pins are counted, within 3 s; counts are kept
+60 s per user, active organization and find, in bounded caches with an idle expiry (MoquiDefaultConf.xml). A find whose form
+name in its location is not a plain name has no pin. `<recent-records app="my-app" screen-root="component://my-app/screen/MyApp.xml"
+link-base=".."/>`: the records the user last opened in the app, newest first. The shell posts the record of the screen shown
+(`screenRecord`, from its `m-screen-context`) to `/apps/recentRecord` once for each record and screen, with the screen's
+path under the apps root and its parameters (a peek or tree level and any credential-like name left out); `note#RecentRecord` keeps it in
+`moqui.screen.UserRecentRecord` (written again only after a minute, or when its title or screen changed; the latest 50 per
+user). A record is listed only while its screen still shows it to the user: `get#RecentRecords` renders the screen at its path
+under `screen-root` with its parameters as the user, in the terminal's mode and a transaction rolled back (the screen's own
+authorization, its always-actions, its actions read under the user's entity filters), the leaf and then each level above it on
+its own, at most 6 levels, and lists the record only when a level has its `context`; a level refused shows nothing. Each render
+is fenced (`ec.screen.render`'s `fenced`: the read fence, every writing transition held, so nothing it runs writes, calls out
+or sends) and may only show a screen (`screensOnly`): a stored path that reaches a transition is never rendered, and
+`note#RecentRecord` refuses one the webroot resolves to a transition (`ec.screen.pathTarget`). No entity the client named is
+read, so the list is no oracle of what exists; a refusal keeps no authorization failure row. A record of another organization,
+one deleted, or one behind a screen the user may no longer open is left out; the answers are kept 60 s per user and record,
+and one listing's checks take at most 3 s. Each user reads only their own rows.
+
+**A record's band and action rows** (MR-Upgrade §5.4): the style names `m-record-band` (on a `label`, one line of what the
+record is) and `m-action-row` (on a `container` of the record's buttons) have CSS of their own in `WebrootVue.qvt.css`: the band
+a heading's weight at little more than body size, inset as a box's content; a row a wrapping line of buttons with small gaps,
+rows close under each other; tighter under compact density.
 
 `m-form-list` takes `rows` (a list, or the URL of the rows, else `<current screen>/actions/<name>`), `search`, `list-name`, `action`, `multi`,
 `skip-form`, `skip-header`, `header-form`, `selection` and the buttons, and slots `rowForm` (`fields`, `rowIndex`), `row` (`fields`, `rowIndex`,
@@ -442,7 +531,7 @@ latest counts). The header, left to right (IronStone style-guide §2.2, design �
   (`m-counter-tray`, the Notifications icon) whose badge is their sum and that opens the tray on its last tab (its tabs switch), and the app
   title gives way to the launcher, so a phone header holds menu, launcher, Search, `+`, the tray, Mail, the theme plugins and the account. Badges are `shellCounts.today`, `chat`,
   `email`, `messages` and `notifications` (a number, or a map's `total`); `updates` has no badge. Without a Notifications tab the
-  notify-history menu stays. The screen history is the palette's Recent.
+  notify-history menu stays. The screen history is the palette's Recent while the server lists no recent record.
 - **Account menu**: the user's avatar with their presence dot as its button; in the menu, the status (`m-user-status-menu`, below) after the user's
   name, then the `accountMenuItems` of every app, Dark/Light, **Theme** (see Themes) and **Appearance…**. The Chat button has the user's own dot
   too. The right `q-drawer` slot stays free for Assist (R1).
@@ -468,7 +557,7 @@ topics, `reloadTrayTab`); Esc still closes the tray and never a float; its links
 is kept with the float places and comes back at a load; the tray's open state stays in `sessionStorage`.
 
 **Palette** (`m-shell-palette`, id `m-palette`): a `q-dialog` at the top, Ctrl+K or Cmd+K anywhere but in a rich-text editor (which keeps
-Ctrl+K). Groups (`moqui.shellPalette.groups`): Recent (the screens of this page before the current one) before any text; then Screens (the
+Ctrl+K). Groups (`moqui.shellPalette.groups`): Recent before any text; then Screens (the
 apps' menus by title), Saved finds (the current menu data's), Actions (the apps' `paletteActions`), and the `shellSearch` groups, asked
 250 ms after the text stops changing, each up to five rows with a "more" row to its `moreUrl`. `>` shows the actions alone, `:` the screens
 alone, and a source's prefix (`@`, `#`, `~`) only its sources' groups (`groups` of the request). The current app's switchers, its
@@ -478,6 +567,18 @@ Enter opens the selected row (the first by default), Ctrl+Enter or Cmd+Enter ope
 lead group may still answer, asks the search at once and opens its first row when the answer comes. Each opening starts empty. The
 desktop and mobile shell has the same palette ([Desktop-Client](Desktop-Client.md#bundled-screens-and-app-windows)).
 
+**The palette's Recent** (round 3; `moqui.shellPalette.recentRows`) is the records the user last opened that they may still see, as an
+app home's `recent-records` lists them (Home pins and recent records, above), so the palette and the home agree across tabs, sessions
+and the terminal: `/apps/recentRecords` answers `HomeServices.get#ShellRecentRecords`, the user's records in every app under the apps
+root, newest first (15), each checked with its app's root (the apps root's subscreen of that name) as the screen root, so the two
+share the kept checks. A row is the record's title under its app's title, to its screen with its parameters. The palette never waits
+for it: the shell asks as the palette opens once the answer is a minute old (`recentDue`), in the background, and shows the answer it
+has; a page asks a moment after its shell data only once the palette has been opened in the browser session (`recentUsed`,
+`sessionStorage`). An answer that comes while the palette is open is shown from its next opening, so no row moves under the user.
+While the answer is fresh an open asks nothing, and the server's checks are kept a minute too, so no screen is rendered on each
+open. A record the tab shows goes first at once (`recentNoted`), before the next ask lists it, and the record of the screen shown is
+left out. With no answer yet, or an empty one, Recent is the screens of this page before the current one.
+
 **Keys** (`moqui.keymap`, design §1.7): `registerScope(scope, bindings)` returns the function that takes them back; a binding is
 `{keys, label, run(event), action, when(), notInEditor}`, keys like `Mod+K` (Ctrl or Cmd), `Ctrl+Shift+A`, `Esc`, `?` or the chord `g c`
 (1.5 s). A screen's or `.qvue` component's scope is tried before `global`; a text input, select or editable element keeps the single keys it
@@ -485,6 +586,82 @@ types; while a dialog is open single keys wait. The shell's own: Mod+K the palet
 dialog or menu is open (Quasar closes those), `?` the overlay of the keys on now, `c` the current app's first `+` kind. The apps' `keymap` providers: an empty or `global`
 scope everywhere, another while its app is the current one. The `KEYMAP` user preference (`config.preferences`) changes keys:
 `{"global": {"palette": "Mod+P", "g c": "g x"}}`, by scope, the binding's `action` or else its keys.
+
+**The screen's keys** (`shortcut` on a `link`, `container-dialog`, `dynamic-dialog` or `submit`; plans/archive/MR-Upgrade-Framework.md
+F2): the screen macros (`ScreenQvt.js`, `ScreenQvtStatic.js`) give the element that is pressed `data-shortcut` and
+`aria-keyshortcuts`, and show the key in the button as a small `m-kbd m-shortcut`; a dialog takes it as its `shortcut`
+property and puts both on its button. A key in a form-list row, or one that is not one character, is left out.
+`moqui.keymap.screenBindings()` reads them from `keymap.screenDoc` (the page's document, set by the shell) at each key: the
+elements in the open dialog or menu (the last `.q-dialog` or `.q-menu`), else those outside them, shown and enabled, the
+first of each key, in the scope `screen` (the `?` overlay's "This screen"). A capital letter is the letter with Shift. A
+letter typed alone (no Ctrl, Alt or Cmd) with Caps Lock off is matched by the character typed (`KeyboardEvent.key`), so a
+key event of `B` with no Shift (an automation's) is `B`; with Caps Lock on (`getModifierState("CapsLock")`) the letter and
+the Shift key decide, so Caps Lock changes no key: `g` chords, the row keys and `b` act as `g` and `b`, and Shift+b is `B`
+(what Shift does with Caps Lock to the character is the system's, so the key is not read then). With Ctrl, Alt or Cmd the
+Shift key counts. The terminal reads the character its terminal sends, where Caps Lock with b is `B` (TUI, Keys). A `status-bar`'s `shortcuts` (`OrderApproved:a, OrderCompleted:F`) put a key on the button of each status
+it may move to (`m-status-bar`'s `shortcuts`, `moqui.statusShortcuts`), pressed as its click, with the button's confirmation.
+Precedence: a registered binding always wins (the shell's, an app's keymap, a screen's or a `.qvue` component's scope): the
+screen's keys are tried only when no binding used the key or started a chord with it, so `g` stays the go-to prefix and `c`
+the shell's create; the `?` overlay leaves out a screen key that a binding takes. Like the other single keys they never act
+while focus is in a text field; unlike them they act in an open dialog (on that dialog's keys). A press is a click on the
+element, so a confirmation, a disabled state and the dialog's opening are the element's own. Plain html writes the key as
+the element's `accesskey` (a link, a submit, a dialog's button, a status-bar's button), and does nothing else. A record
+screen whose form has a `focus-field` starts with the focus in that field: while it is empty and untouched (no character
+typed, no click in it, not left and come back to) the screen's keys act there too (`formFocus.placed`), so its first
+character, when it is a screen key, presses the key; once the user has typed or clicked in it, it types. A field the cursor
+came back to after its own submit (an entry row) and a dialog's field type as always.
+
+**Next and previous record** (`moqui.recordWalk`; plans/archive/MR-Upgrade-Framework.md F5). A click on a link in a list row (a
+div table's `.tbody .tr`, without a modifier) keeps, for the tab (`sessionStorage`), the links at the same place (column
+and link) in every row of the page shown that go to the same screen as the one clicked, in the list's order, with the
+list's count and page (the table's `data-count`, `data-page-index` and `data-page-size`, which `ScreenQvt.js` and the
+list components write). A link to the list's own screen (a filter) keeps nothing. While the screen shown is one of
+those links (its path, or a subscreen of it, with the link's parameters), the header shows where it is after the
+breadcrumbs (`#m-record-walk`: `5 of 212` between a previous and a next button), and `[` and `]` (the shell's
+`recordPrevious` and `recordNext`, on only then) open the one before and after it on the same subscreen. Past the
+first or last row of the page the list's page before or after is asked for (round 2: `recordWalk.otherPage`, the list's url
+with `pageIndex` in the terminal's render, `renderMode=tui`, whose rows are JSON the shell reads without drawing the screen;
+`recordWalk.fromModel` keeps each row's first link to the same screen) and its last or first record opens, the walk going on
+over that page (its `list` that page's url); a page the server answers as another one, or one with no such record, is a
+message. The list's url is the page's with the list's own query of an in-place sort or find over it (`m-static-form-list`
+writes it on its table as `data-list-query`; `recordWalk.listOf`), so the other pages come in the order shown. When the links kept are fewer than the page's rows (a column whose rows link different screens), "n of m" counts
+the links kept, not the list, and no other page is asked for; fewer than two keep nothing. A walk also starts from the peek
+pane's Open full (the page's rows by their peek key, when every row has one) and from a row of a palette group the server answered (a find, as
+Marble's record codes: the group's rows to the same screen, `moqui.shellPalette.walkOf`). A screen neither in the walk nor the list as it was (another screen, or the list
+filtered, sorted or paged; the list's `peekId` and `treeLevel`, which it writes into its own URL, do not count) drops the walk,
+and so do a sign-out (`moqui.beforeLogoutHooks`) and a session the server ended or that expired (a 401: `moqui.handleAjaxError`
+and the re-login dialog). A screen needs nothing
+declared. Plain html has no such keys.
+
+**A list's row keys** (`moqui.listKeys`; plans/archive/MR-Upgrade-Framework.md F3), as the terminal has them. The rows of a form-list
+(a div table's `.tbody .tr`, not its first, second, last, sub or total rows, nor a tree's) are focusable with a roving
+tabindex: the macros (`ScreenQvt.js`, `ScreenQvtStatic.js`) and `m-form-list` and `m-static-form-list` write `tabindex="0"` on
+the first row and `-1` on the others, a row focused by a click or Tab becomes the one Tab comes back to (the shell's `focusin`,
+`listKeys.rove`), and a key moves the focus. After a list component draws its rows again (a sort, a page, a fetch) it keeps
+exactly one row at `0` (`listKeys.settle`: the focused row, else the first). The div tables are grids (round 2):
+`role="grid"` on the table, `rowgroup` on its head and body, `row` on each row, `columnheader` and `gridcell` on the cells, in
+the macros, `m-static-form-list` and `m-form-list` (round 3: its cells are a `.qvue`'s slots, so after each draw
+`listKeys.cellRoles` gives a child of a row with no role its own, a `th` or a cell of the head's row `columnheader`, else
+`gridcell`; its header find form is before the grid); the row the keys act on, the one at tabindex 0, is
+`aria-selected="true"` and the others `false` (`listKeys.mark`). A list with selection (`row-selection` in the macros and
+`m-static-form-list`, `selection` in `m-form-list`) is `aria-multiselectable` instead: its checked rows are `aria-selected`,
+bound to their check boxes, and the row the keys act on is `aria-current`, which `listKeys.mark` moves. A focused row is described by a hidden hint of its keys (`aria-describedby`, `labels.listKeysHint`). The focus ring
+is a transparent outline too, so forced colors draw it. Roving tabindex rather than `aria-activedescendant`: the focus is on
+the row itself, so the browser scrolls it into view, `:focus-visible` draws its ring (a line above and below its cells), a
+screen reader reads the row, and Tab goes on into its links and fields; the Quasar controls in a row take the focus
+themselves. While a row itself has the focus (never a field or a control in
+it): Up and Down, or `k` and `j`, move to the row before and after; Home and End to the first and last; Enter opens the row
+(the link in the cell of the list's `row-open-field`, which the macros mark `data-row-open`, or that cell's button when the
+link posts, a hidden-form-link, its confirmation asked; else its first link to another screen, a link to this screen's path
+or under it, a transition, not counting; else its first link; with none it edits; with nothing to open or edit a message says so, `labels.listNothingToOpen`, as the terminal's); `e` edits it (its first field, for a list
+with a `transition`; else its edit dialog, else its edit link, an action whose dialog id or text has the word edit or update,
+`EditDialog`, `Edit_3`, "Update item"; else the button of its first dialog, `data-dialog-id`); Space selects it (`row-selection`'s check box); `f` goes to the list's find (the
+first find field of its head, else its Find Options dialog, `<list>_hdialog`). The keys are tried last of all
+(`moqui.keymap.handle`): after every registered binding (the shell's, an app's keymap, a component's, `[` and `]`) and the
+screen's own keys, so they shadow none, and they never act in a field. The `?` overlay lists them under "A list row" while the
+page shows such a list. A move fires the bubbling `m-row-current` on the row; with the peek pane open `m-list-views` shows that
+row in it, and its own Up and Down from elsewhere in the list view peek the next row and focus it, so the keys after are the
+row's. Plain html has no such keys.
 
 **Back layers** (`moqui.back`): what Back closes, one layer at a time. A component pushes a function that closes a layer it
 opened (a sheet, a details pane, a thread, a room opened in a list): `push(close, el)` returns the function that takes it off,
@@ -585,6 +762,24 @@ the shell reads: `QUASAR_DARK` (`$q.dark`; `auto` follows the system), `QUASAR_L
 `SHELL_DENSITY` (`moqui.applyDensity`: `compact` puts `m-density-compact` on the body, whose rules in `../css/WebrootVue.qvt.css`
 tighten the page, boxes, list rows, fields and menu items; anything else is the comfortable default) and the `THEME_*` keys of the
 Appearance below. Another key is only kept.
+
+**Fields as text under compact** (plans/archive/MR-Upgrade-Framework.md F1). A form-single field that only shows a value (a
+`display`, a `display-entity`, an anchor `link`; the macros give its box `m-field-ro`) is its label and value as text
+while compact is on (`moqui.densityState.compact`): the macros give its widgets `compact-text`, and `m-display` and
+`m-field` with it draw a `dl` of one `dt`, the
+label, muted, and one `dd`, the value (an id field's own value, `m-id`, in the mono font; a number right aligned in
+tabular figures). A run of them in a form or a field group flows into columns of at least 22rem, three at 1440 px; a
+field with an input keeps its box and a row of its own. Comfortable draws the read-only box as before. Plain html draws
+every display as its label and text already.
+
+**Fields and list rows under compact.** A field with an input is 34 px with its label and 32 px without (a list's row editor):
+the label small at the top of the box and the value (a text, a date, a drop-down's chosen option) on its own line under it,
+both inside the box (a single drop-down's long option cut on its line beside its search input); a labeled field of a form (not
+a list header's filter) is at least 6rem wide, so a short label over a narrow input is not cut. A form-list's row is 24 px and
+reads as lines of text: its cells start on the row's first line (`vertical-align: baseline`), every line 18 px, so a row whose
+long name wraps grows a line at a time; a row's dense buttons (20 px, on the text's line) and its selection checkbox fit
+the 24 px. How a list's text wraps, and which columns a narrow list leaves out, is in
+[Lists by width](#lists-by-width).
 
 **A screen's density wins over the preference.** `density="handheld"` on a screen (an app root or any screen; the screens below it
 inherit it) is in that screen's entry of the menu data (`density`), and the root's `screenDensity` is that of the deepest screen of
@@ -883,6 +1078,70 @@ template text, so nothing in a message is compiled; a server-static screen binds
 HTML on the server (`StringUtilities.cleanHtml`, the safe set without styles) into a frame sandboxed without scripts that loads
 no image but `data:`; the text and print modes write the text (or the HTML's text).
 
+## Lists by width
+
+A form-list in the browser shows the columns that fit its width, and wraps its text rather than cutting it
+(plans/archive/MR-Upgrade-Framework.md, Round 3).
+
+**Text wraps.** A list cell's text wraps: a long name takes a second line, nothing is hidden behind an ellipsis. What reads as
+one token keeps its line whole, neither wrapped nor cut: an id (`m-id`, which the macros give a display of a field named
+`...Id`), a date or a time (`m-date`, a display whose `format` is a date's in a server-static screen; the value classes
+`Timestamp`, `Date`, `Time` in a merged one), a number or an amount (right aligned, `currency`, a number's value class), a
+status word (`m-status`, which the macros give a `display-entity` of `moqui.basic.StatusItem`; a chip) and a button. In the
+field's `style`: `m-wrap` lets such a field wrap after all; `m-clip` keeps a long text to one line of at most
+`--m-clip-width` (24rem), cut with an ellipsis, for a free text in a dense list where a line a row matters more than the text.
+A cut `m-clip` text shows whole on hover (`moqui.clippedCell` sets its title) and, on a touch screen, on a tap of it that is
+not a link (`moqui.clippedTap`, `m-clip-open`); a tap again closes it. Plain html (`moqui-html.css`) keeps the same tokens on
+their line and wraps the rest, `m-clip` too (it has no script to show a cut text).
+
+**Columns by width** (`moqui.listColumns`, the `v-m-columns` directive). ScreenQvt.js writes `v-m-columns` on a list's grid
+(its value `{fields, priorities}`: the field names of each column and the priorities they declare) and `m-static-form-list`
+adds it to its own (from `columnPriorities` and `columnNames`, or the columns it lays out); the shell registers the directive
+(`qvt.columnsDirective`). As the list narrows, the column of the largest priority number goes first, of one priority the
+rightmost first, until the rest fit; as it widens they come back, a column only with 24 px more room than it needs (so a page
+scroll bar that comes and goes with the rows' height does not flip it). A column the list is filtered by (a find parameter of
+one of its fields, its `_from`, `_thru`, `_period` or `_pdate`, in the page's address or the list's in-place query) is never
+left out. A column's priority:
+
+| Priority | Column |
+|---|---|
+| declared | `priority` on a form-list `field` (mr-xml-form.xsd): 1 is kept longest; a column of several fields takes the smallest of theirs; the first column too |
+| 1 | the first column (the record link), never left out |
+| 2 | a column whose data rows hold a link, a button, an input, a number or an amount, a status or a chip; and the first column of text that wraps (a name) |
+| 3 | a column no wider than 10rem on one line: an id, a code, a date, a short name |
+| 4 | a text up to 20rem on one line |
+| 5 | a longer text |
+
+What a column holds is read from its data rows, not the first, second or last (add) rows nor the total row. A column needs its
+width on one line; one whose text wraps needs half that, at least 10rem and at least its narrowest (its longest word, its
+title), so a long name takes a second line before a column goes. The widths are measured once for the rows drawn (each column on
+one line, then each at its narrowest: the classes `m-cols-natural` and `m-cols-least` on the grid for the measure, read as
+layout widths, `offsetWidth`, so a dialog's opening scale does not change them), and again when the rows or their text change
+or the density does; a resize only plans again, and a fit that leaves the room, the rows and the columns left out as they were
+writes nothing. Every list waiting is measured together in the next frame, with each layout written for all of them before it
+is read, and the scroll places around the lists are put back after it. The columns left out are `m-col-off` in every row of as
+many cells as the head (not a sub-row); the selection column's width is kept out of the room.
+
+The room is read while the grid is as wide as it could be (`m-cols-probe`): its `q-table__container`'s inner width, which a
+box with a max-width (a dialog's card) then gives, and no more than the inner width of the box that keeps its width as columns
+are left out: the container, or the box above the highest one whose width follows its content (an inline or table box, a
+float, a `col-auto`), as for a list in a panel's table cell. Both are observed (a ResizeObserver).
+
+The columns are those the list draws: the user's choice (`select-columns`, a saved find's columns) is applied by the server
+before, so width leaves out only of what the user chose, and a column the user did not choose never comes back by width. While
+any column is left out the header row ends in a `+n` control (`m-cols-more`, kept the last cell of the head): its title names
+the columns left out, and a click shows them all, the list then scrolling sideways in its box, until a click on it (now `−n`)
+fits them again; when it goes while it has the focus, the focus goes to the head row. The values of every row are then side by
+side, which a row's tooltip or expansion would not give, and the control works by keyboard and on a touch screen; the record
+itself (its row's link, or peek beside the list) shows every value too. A list without a header row is not fitted.
+`m-form-list` (a `.qvue`'s list) is fitted by the defaults: its cells are the `.qvue`'s slots, which declare no priority and
+name no fields, so no filter keeps a column of it; a slot's cell is a column only with the class `td` (`th` in the header), as
+a div table needs.
+
+The terminal does not read `priority`: it lays out a list's columns in order and scrolls a wide one sideways with its first
+column kept (Shift+Right, [TUI](TUI.md)), so every column stays in reach in the order of the titles; leaving some out by
+priority would make Shift+Right's order differ from the screen's. Plain html shows every column, its table scrolling.
+
 ## List views: board, calendar and tree
 
 style-guide §3.6, §3.7 and §8.2: `<form-list views="board,list,calendar">` with a `view-board` and a `view-calendar` (mr-xml-form.xsd)
@@ -960,8 +1219,10 @@ rest of the pure part is `moqui.listTree` (`keyOf`, `placed`, `missing`, `within
 (kept as the `LIST_PEEK_` preference) puts a pane at the right of the views, 55% of the width until its separator is dragged (320 px to
 what leaves the views 480 px; kept for the tab): a click on a list row (`data-row`), a card or a tree row, not on a control of it, loads
 `url` with the row's `keyField` and `peek=true` there (`m-dynamic-container`), Up and Down (not in a field) open the previous and next row
-of the view, Escape closes it; Open full goes to the detail. The key is in the URL as `peekId` (`replaceState`, the screen not loaded
-again), so a peeked row is a link; the peeked row is the list's selected row.
+of the view (on a focused list row its row keys move, `j` and `k` too, and the pane follows: Keys), Escape closes it; Open full goes to the detail. The key is in the URL as `peekId` (`replaceState`, the screen not loaded
+again), so a peeked row is a link; the peeked row is the list's selected row. A record screen may declare `<parameter name="peek"/>`
+to draw a compact form in the pane, but no URL the server builds carries `peek` (`NEVER_CARRIED` in `screen/url.rs`): a form's
+answer in the pane and a link out of it open the full screen.
 
 ## Scan input
 

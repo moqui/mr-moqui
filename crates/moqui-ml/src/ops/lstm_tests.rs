@@ -17,7 +17,7 @@
 use crate::tensor::{DType, Tensor};
 
 use super::*;
-use crate::testdata::test_device;
+use crate::testdata::{test_device, tf32_atol};
 
 fn cell(input: usize, hidden: usize) -> LstmCell {
     LstmCell {
@@ -52,5 +52,5 @@ fn two_steps_in_one_call_equal_two_calls_with_the_state() {
         .unwrap()
         .to_scalar::<f32>()
         .unwrap();
-    assert!(d < 1e-5, "{d}");
+    assert!(d < tf32_atol(1e-5, &test_device()), "{d}");
 }

@@ -901,6 +901,9 @@ fn screen_package(
     path_context: &BTreeSet<String>,
 ) -> Result<(), Error> {
     let mut allowed = prepare_screen(state, def)?;
+    if super::render::send_refusal_if_errors() {
+        return Ok(());
+    }
     allowed.extend(path_context.iter().cloned());
     allowed.extend(CLIENT_READS.iter().map(|name| (*name).to_string()));
     allowed.extend(reads.iter().cloned());
@@ -1117,6 +1120,11 @@ fn kept_row(row: serde_json::Value, keep: &BTreeSet<String>) -> serde_json::Valu
 fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeSet<String>) -> Result<(), Error> {
     let Some(definition) = def.forms.get(name) else {
         if let Some(tree) = def.trees.get(name) {
+            // the screen's actions run first, as for a form-list's rows, so their guard refuses the nodes too
+            prepare::run_screen_actions(def)?;
+            if super::render::send_refusal_if_errors() {
+                return Ok(());
+            }
             let nodes = super::tree::sub_node_json(state, tree, &def.location)?;
             web::send_json_response(nodes);
         } else {
@@ -1134,10 +1142,20 @@ fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeS
         );
         return Ok(());
     }
+    // The screen's actions run first, as for the render, whose guard (a record-scope check that leaves an error)
+    // refuses the rows, before the form is made: a form with a find of its own reads no list of the actions, but its
+    // rows are refused all the same.
+    prepare::run_screen_actions(def)?;
+    if super::render::send_refusal_if_errors() {
+        return Ok(());
+    }
     let instance = form::assemble(&state.facade, &state.factory, def, name)?;
     // A form without a find of its own shows a list the screen's actions prepare.
     if instance.entity_find.is_none() {
-        prepare_screen(state, def)?;
+        prepare::prepare_widgets(state, def)?;
+        if super::render::send_refusal_if_errors() {
+            return Ok(());
+        }
     }
     let node = instance.shared_node()?;
     let (handle, _) = sri::open_form_list(state, name, false)?;
@@ -1599,6 +1617,10 @@ pub(crate) fn run_actions_transition(state: &RenderState, path: &str) -> Result<
     let info = &state.url_info;
     let defs = &info.path_defs;
     let last = defs.len().saturating_sub(1);
+    // an error of the always-actions (which ran with the transition's path) refuses the request before anything is read
+    if super::render::send_refusal_if_errors() {
+        return Ok(());
+    }
     let static_screen = sends_package(state);
     let template = if static_screen {
         package_template(state, path)?
@@ -1623,6 +1645,9 @@ pub(crate) fn run_actions_transition(state: &RenderState, path: &str) -> Result<
                 actions.run()?;
             }
         }
+    }
+    if super::render::send_refusal_if_errors() {
+        return Ok(());
     }
     state.screen_path_index.set(last);
     let target = Arc::clone(&info.target_screen);

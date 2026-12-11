@@ -31,8 +31,8 @@
 //! The prompts are tone patterns; the deployment's recorded speech plays after each when `voicemail@prompt-location`
 //! names a folder with `greeting.wav`, `enter-box.wav`, `enter-pin.wav`, `pin-refused.wav`, `menu.wav`,
 //! `no-messages.wav` and `goodbye.wav` (any resource location; 16-bit PCM WAV). Moqui ships no recorded speech. A
-//! greeting may be text (plans/Machine-Learning.md §2.6): the box's `greetingText` when it has no recording, and the
-//! deployment's `voicemail@greeting-text` when there is no `greeting.wav`, spoken by the model bound to `speak`
+//! greeting may be text (plans/archive/Machine-Learning.md §2.6): the box's `greetingText` when it has no recording,
+//! and the deployment's `voicemail@greeting-text` when there is no `greeting.wav`, spoken by the model bound to `speak`
 //! ([`super::prompt::text_audio`]); one that cannot be spoken plays as before.
 //!
 //! [`Machine`] is the call's state, with no I/O, so its tests need no SIP; the engine runs its actions (`impl Engine`

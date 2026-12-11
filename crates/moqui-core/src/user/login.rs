@@ -1712,6 +1712,8 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
         .eq("userId", Value::string(&user_id))
         .update_all([("thruDate".to_string(), now_value())])?;
     if updated > 0 {
+        // and the key it replaced, still in its grace: a device signing out leaves no key of its own signing in
+        end_replaced_keys(&facade, &user_id, &hashed)?;
         // a device signing out gets no more pushes (plans/archive/Mobile-Desktop.md §5, native push), and the location shares
         // it sends stop (plans/archive/Location-Sharing.md §3.4)
         crate::service::web_push::forget_device_key(&facade, &hashed);
@@ -1724,6 +1726,41 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
 
 /// How long a renewed device's old key still signs in, so a request already on its way with it is not refused.
 const RENEW_GRACE_MILLIS: i64 = 10 * 60 * 1000;
+
+/// The `description` of a device's key that a renewal replaced, before the new key's stored hash: such a key is not
+/// listed as a device of its own (`get#UserDeviceKeys`; it is the same device, for the rest of its grace), and it ends
+/// when the key that replaced it is revoked ([`end_replaced_keys`]). A device's key is a device by its `deviceName`
+/// whatever its description, so the mark changes nothing of how it signs in.
+pub const RENEWED_MARK: &str = "renewed:";
+
+/// End the user's keys that `hashed` (a key's stored hash) replaced, and those they replaced, while their grace lasts:
+/// a revoked device keeps no key signing in. A few renewals at most fall in one grace.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be written.
+pub(crate) fn end_replaced_keys(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<(), Error> {
+    let now = now_millis();
+    let mut successor = hashed.to_string();
+    for _ in 0..8 {
+        let replaced = facade
+            .find(USER_LOGIN_KEY)?
+            .eq("userId", Value::string(user_id))
+            .eq("description", Value::string(format!("{RENEWED_MARK}{successor}")))
+            .use_cache(false)
+            .one()?;
+        let Some(mut replaced) = replaced else {
+            return Ok(());
+        };
+        let key = text_field(&replaced, "loginKey");
+        if field_millis(&replaced, "thruDate").is_none_or(|thru| thru > now) {
+            replaced.set("thruDate", now_value());
+            replaced.update(facade)?;
+        }
+        successor = key;
+    }
+    Ok(())
+}
 
 /// A new key for the logged-in user's device whose key is `key` (as the client holds it), with the same `deviceName`
 /// and a full `login-key/@device-expire-hours`; the old key ends a few minutes later (plans/archive/Mobile-Desktop.md §4,
@@ -1760,10 +1797,12 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     let hours = policy::login_key_device_expire_hours();
     let renewed = make_login_key_for(&user_id, hours, Some(device.as_str()))?;
     let grace = now.saturating_add(RENEW_GRACE_MILLIS);
+    let renewed_hash = password::hash_login_key(&renewed)?;
     old.set("thruDate", stamp_value(old_thru.map_or(grace, |thru| thru.min(grace))));
+    // marked as replaced by the new key: the same device, not listed apart, and ended with it (RENEWED_MARK)
+    old.set("description", Value::string(format!("{RENEWED_MARK}{renewed_hash}")));
     old.update(&facade)?;
     // the device's push registration goes with it to the new key (plans/archive/Mobile-Desktop.md §5, native push)
-    let renewed_hash = password::hash_login_key(&renewed)?;
     crate::service::web_push::move_device_key(&facade, &hashed, &renewed_hash);
     // and so do the location shares it sends (plans/archive/Location-Sharing.md §3.4: a share's device, LocationShare.userLoginKeyId)
     move_location_shares(&facade, &hashed, &renewed_hash);

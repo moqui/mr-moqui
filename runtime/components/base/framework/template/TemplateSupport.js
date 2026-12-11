@@ -228,9 +228,18 @@
     // A table of noop macros by element name.
     const noops = (names) => Object.fromEntries(names.map((name) => [name, noop]));
 
+    // A form-single field sub whose widgets only show a value: display, display-entity, an anchor link. Under compact density
+    // the qvt client draws it as label and value text, and a run of them flows into columns (plans/archive/MR-Upgrade-Framework.md F1).
+    // The server-merged and server-static qvt modules both read it.
+    const showsOnly = (sub) => {
+        const widgets = ((sub && sub.children) || []).filter((kid) => kid.name && kid.name !== "set" && kid.name !== "visible-when" && kid.name !== "require-when");
+        return widgets.length > 0 && widgets.every((kid) => kid.name === "display" || kid.name === "display-entity" ||
+            (kid.name === "link" && attr(kid, "link-type") === "anchor"));
+    };
+
     return {
         options, attr, has, attrOrNull, jsString, child, childrenNamed, sourcesOf, bodyOf, joinPresent,
-        raw, unraw, js, noop, noops,
+        raw, unraw, js, noop, noops, showsOnly,
         stmt: kind("stmt"), expr: kind("expr"), chain: kind("chain"), macro: kind("macro")
     };
 })()

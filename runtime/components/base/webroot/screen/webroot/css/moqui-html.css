@@ -388,6 +388,12 @@ table.form-list .field > .widget > p, table.form-list .field > .widget > span.te
 table.form-list .field > .widget > a:not(.btn):not([data-btn]) { min-height: 10px; padding-top: 0; padding-bottom: 0; }
 table.form-list td[data-align="right"], td > [data-align="right"], th > [data-align="right"] { text-align: right; }
 td > [data-align="center"], th > [data-align="center"] { text-align: center; }
+/* A list cell's text wraps; what reads as one token keeps its line whole (an id, a date or a time, a number or an amount, a status
+   word, a button), unless its field is styled m-wrap, as in the qvt client (docs/ui/Qvt-Client.md, Lists by width). m-clip is the
+   qvt client's: here, with no script to show a cut text whole, the text wraps. */
+table.form-list td :is(.m-id, .m-date, .Timestamp, .Date, .Time, .currency, .BigDecimal, .Long, .Integer, .Double, .m-status, button, [data-btn]),
+    table.form-list td[data-align="right"], table.form-list td > [data-align="right"] { white-space: nowrap; }
+table.form-list td .m-wrap { white-space: normal; }
 .title { font-weight: bold; white-space: nowrap; }
 .title .order-by { margin: 0; white-space: nowrap; height: 18px; display: inline-block; vertical-align: top; }
 .title .order-by a { display: block; height: 10px; font-size: 14px; margin: -2px 0; }

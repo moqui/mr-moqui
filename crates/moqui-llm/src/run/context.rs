@@ -66,6 +66,9 @@ pub struct AgentDef {
     pub max_tokens: Option<u64>,
     pub max_cost: Option<Decimal>,
     pub max_run_seconds: Option<u64>,
+    /// The window its work needs (`minContextWindow`): assumed for a model that gives none, and a model with less is
+    /// flagged in the drawer's context meter.
+    pub min_context_window: Option<u64>,
     pub local_only: bool,
     pub disabled: bool,
     /// The canvas dialects it may write (`canvasDialects`); empty is OpenUI Lang only.
@@ -114,6 +117,7 @@ impl AgentDef {
             max_tokens: positive("maxTokens").and_then(|n| u64::try_from(n).ok()),
             max_cost: decimal_of(row, "maxCost").filter(|cost| *cost > Decimal::ZERO),
             max_run_seconds: positive("maxRunSeconds").and_then(|n| u64::try_from(n).ok()),
+            min_context_window: positive("minContextWindow").and_then(|n| u64::try_from(n).ok()),
             local_only: flag_of(row, "localOnly") == Some(true),
             disabled: flag_of(row, "disabled") == Some(true),
             canvas_dialects: text_of(row, "canvasDialects")
@@ -165,7 +169,8 @@ impl AgentDef {
     }
 }
 
-/// The caps a run starts with: the agent's, else the conf's; a caller may lower them, never raise them.
+/// The caps a run starts with: the agent's, else the conf's, with the user's turns in place of the step cap on their own
+/// surfaces; a caller may lower them, never raise them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RunLimits {
     pub max_steps: Option<u32>,
@@ -176,8 +181,9 @@ pub struct RunLimits {
 }
 
 impl RunLimits {
-    /// The agent's caps, else the conf's (steps, run seconds), each lowered to `asked` when that is lower.
-    pub fn of(agent: &AgentDef, limits: &LimitsConf, asked: &RunLimits) -> Self {
+    /// The agent's caps, else the conf's (steps, run seconds), each lowered to `asked` when that is lower. `user_steps`
+    /// (the user's turns, [`crate::turns::user_turns`]) replaces the agent's or the conf's step cap.
+    pub fn of(agent: &AgentDef, limits: &LimitsConf, asked: &RunLimits, user_steps: Option<u32>) -> Self {
         fn lower<T: PartialOrd + Copy>(base: Option<T>, asked: Option<T>) -> Option<T> {
             match (base, asked) {
                 (Some(base), Some(asked)) if asked < base => Some(asked),
@@ -186,7 +192,10 @@ impl RunLimits {
             }
         }
         Self {
-            max_steps: lower(agent.max_steps.or(Some(limits.max_steps)), asked.max_steps),
+            max_steps: lower(
+                user_steps.or(agent.max_steps).or(Some(limits.max_steps)),
+                asked.max_steps,
+            ),
             max_tool_calls: lower(agent.max_tool_calls, asked.max_tool_calls),
             max_tokens: lower(agent.max_tokens, asked.max_tokens),
             max_cost: lower(agent.max_cost, asked.max_cost),
@@ -211,6 +220,9 @@ pub struct Budget {
     /// Tokens and cost a tool spent on its own (a delegate's model calls), which the run adds to its totals.
     pub tool_tokens: u64,
     pub tool_cost: Decimal,
+    /// The tool calls an interactive run on a standard model may make before it asks to go on, when it has no tool-call
+    /// cap of its own: its step cap, so one limit (the user's turns) bounds both.
+    pub turn_tool_calls: Option<u32>,
 }
 
 /// The cap a run reached.
@@ -245,7 +257,9 @@ impl Budget {
         if caps.max_steps.is_some_and(|max| self.steps >= max) {
             return Some(Exhausted::Steps);
         }
-        if caps.max_tool_calls.is_some_and(|max| self.tool_calls >= max) {
+        if caps.max_tool_calls.is_some_and(|max| self.tool_calls >= max)
+            || self.turn_tool_calls.is_some_and(|max| self.tool_calls >= max)
+        {
             return Some(Exhausted::ToolCalls);
         }
         if caps.max_tokens.is_some_and(|max| self.tokens >= max) {

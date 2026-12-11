@@ -1,0 +1,4 @@
+<screen require-authentication="false">
+    <subscreens default-item="Order"/>
+    <widgets><subscreens-active/></widgets>
+</screen>

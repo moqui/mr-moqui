@@ -6,7 +6,7 @@ as it does for its agents. The same configured models make embeddings for semant
 LLM embedder). The design is [plans/archive/LLM-A2A-Assist.md](../../plans/archive/LLM-A2A-Assist.md) (4.17, 4.2, D10, 4.19). As of Oct
 22, 2026 (13.13 built).
 
-The code: `crates/moqui-llm/src/gateway.rs` (routes, auth, the allowlists, aliases, admission, the pass-through),
+The code: `crates/moqui-llm/src/gateway/mod.rs` (routes, auth, the allowlists, aliases, admission, the pass-through),
 `crates/moqui-llm/src/embed.rs` (embeddings and `LlmEmbedder`), the host adapter
 `crates/moqui-host/src/llm/gateway.rs`, and the embedder choice in `crates/moqui-host/src/search.rs`. Tests: the unit
 tests in both core files, and `crates/moqui-host/tests/it/gateway.rs` (over HTTP on embedded Postgres against a fake
@@ -59,10 +59,10 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
 
 | Path | |
 | --- | --- |
-| `GET /models`, `GET /models/{alias}` | The aliases the caller may use whose model can take a call |
-| `POST /chat/completions` | Whole or streamed, to a `chat-completions` endpoint |
-| `POST /responses` | Whole or streamed (the event names kept), to a `responses` endpoint, with `store: false` |
-| `POST /embeddings` | To the `/v1/embeddings` of a `chat-completions` or `responses` endpoint, or answered in the server's own process by a model on the built-in engine's `local` endpoint ([Machine-Learning](../../plans/Machine-Learning.md) §2.2), with the same list, usage row and quotas; text input only, `dimensions` only as the model's own size, `encoding_format` `float` or `base64` |
+| `GET /models`, `GET /models/{alias}` | The aliases the caller may use whose model can take a call; a chat model on the built-in engine with its `context_length` once known |
+| `POST /chat/completions` | Whole or streamed, to a `chat-completions` endpoint, or answered in the server's own process by a chat model on the built-in engine ([Chat on the built-in engine](#chat-on-the-built-in-engine)) |
+| `POST /responses` | Whole or streamed (the event names kept), to a `responses` endpoint, with `store: false`, or by a chat model on the built-in engine |
+| `POST /embeddings` | To the `/v1/embeddings` of a `chat-completions` or `responses` endpoint, or answered in the server's own process by a model on the built-in engine's `local` endpoint ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.2), with the same list, usage row and quotas; text input only, `dimensions` only as the model's own size, `encoding_format` `float` or `base64` |
 | `POST /audio/transcriptions` | Speech to text, OpenAI's `multipart/form-data` form ([Audio](#audio)), to the `/v1/audio/transcriptions` of a `chat-completions` or `responses` endpoint or to a model on the built-in engine |
 | `POST /audio/speech` | Text to speech, OpenAI's JSON, audio back ([Audio](#audio)), to the `/v1/audio/speech` of such an endpoint or to a model on the built-in engine |
 
@@ -73,9 +73,10 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
 - **What passes**: only the request fields of the API's allowlist (Chat Completions: `messages`, `stream`,
   `stream_options.include_usage`, `temperature`, `top_p`, `n`, `stop`, `max_tokens`, `max_completion_tokens`,
   `presence_penalty`, `frequency_penalty`, `logit_bias`, `logprobs`, `top_logprobs`, `seed`, `response_format`, `tools`,
-  `tool_choice`, `parallel_tool_calls`, `reasoning_effort`, `user`; Responses: `input`, `instructions`, `stream`,
-  `temperature`, `top_p`, `max_output_tokens`, `tools`, `tool_choice`, `parallel_tool_calls`, `text`, `reasoning`,
-  `truncation`, `include` (only `reasoning.encrypted_content`), `store` (only false), `user`; embeddings: `input`,
+  `tool_choice`, `parallel_tool_calls`, `reasoning_effort`, `prompt_cache_key`, `user`; Responses: `input`,
+  `instructions`, `stream`, `temperature`, `top_p`, `max_output_tokens`, `tools`, `tool_choice`, `parallel_tool_calls`,
+  `text`, `reasoning`, `truncation`, `include` (only `reasoning.encrypted_content`), `store` (only false),
+  `prompt_cache_key`, `user`; embeddings: `input`,
   `encoding_format`, `dimensions`, `user`). Any other field is 400 `unsupported_parameter` naming it, so a caller
   cannot change the base URL, reach another API, or use stored responses (`previous_response_id`). `n` must be 1 (more
   choices are more calls), and `max_tokens`, `max_completion_tokens` and `max_output_tokens` are clamped to the model's
@@ -104,12 +105,100 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
   key, a failure or a bad response 502, a timeout 504. `/llm/v1` is exempt from the webapp's `request-timeout`: the
   gateway's own `timeout` bounds a call and answers 504 in this shape.
 
+## Chat on the built-in engine
+
+A chat model on the `local` endpoint ([Built-In-Models](Built-In-Models.md), plans/archive/Machine-Learning.md §2.11)
+answers
+`/chat/completions` and `/responses` in the server's own process, as the audio routes do (§2.6): a desktop in client
+mode, an agent, another node or another server uses this server's small models with its own key, client and quotas.
+The keys, `require-client`, the aliases (a request names an alias, never a model's file), the allowlists, admission and
+the `LlmCall` row are the other routes'. The code is `crates/moqui-llm/src/gateway/local_chat.rs`.
+
+**The request** is read into the local protocol's chat (the messages, tools and options a chat script takes) and sent
+through the protocol's own open, so the endpoint's slot, the engine's permits and the call's deadline and cancel apply:
+
+| Chat Completions | Responses | To the engine |
+| --- | --- | --- |
+| `messages`: `system`, `developer`, `user`, `assistant` (its `tool_calls`), `tool` | `instructions`, then `input`: a text, or `message`, `function_call` and `function_call_output` items (`reasoning` items left out) | Hugging Face's messages, text only: a `developer` message is a system one, a call's arguments the object they hold, a tool result named by its call. A content part that is not text (an image, audio, a file) is 400 `unsupported_content` |
+| `tools`, `tool_choice` | the same, flat | the tools (names of 1 to 64 `A-Z a-z 0-9 _ -`), offered to the template only for `auto` with no response format; none for `none`; `required` or a named function holds the reply to `{"name", "arguments"}` of the tool(s) by the script's grammar, read back as the call, and the template is not given the tools (their call format, such as `<tool_call>` tags, is not what the grammar holds to): the system message tells the function(s) and the JSON to answer instead |
+| `response_format` (`json_schema`, `json_object`) | `text.format` | `schema`: the whole reply is held to it (so with no required call no tool is offered) |
+| `max_tokens`, `max_completion_tokens` | `max_output_tokens` | `max_tokens`: the request's, else the model's `max-output`, else 1024; at most the model's context (the engine's once a call has asked it, else the model's `context-window`, else 32,768) |
+| `temperature`, `top_p`, `seed`, `stop` (at most 4) | `temperature`, `top_p` | the same |
+| `reasoning_effort` | `reasoning.effort` | `enable_thinking` (Qwen3): medium or more thinks; else the model's `api-config` `enable_thinking`, else the alias feature's level |
+| `parallel_tool_calls` false | the same | only the reply's first call is kept |
+
+`presence_penalty`, `frequency_penalty`, `logit_bias` and Responses' `truncation` are taken and not applied;
+`logprobs` and `top_logprobs` are 400 (the engine gives none).
+
+**The key/value cache is kept per conversation.** The chat script keeps a conversation's computed prompt and reply,
+and reuses them for the next request that carries all of that conversation's messages: its next turn computes only
+the new messages, which shows in `cached_tokens` and in the time to the first token. The caches are kept in the
+caller's namespace (its user and client, and the request's `prompt_cache_key`, 1 to 128 of `A-Z a-z 0-9 _ - . : @ /
++ =` else 400, or its `user`), several conversations in each. A request reuses a kept cache only when its prompt
+starts with all of that conversation's messages, then the generation prompt's tokens, and the reply's only when all
+of the reply follows. Another conversation that starts the same way (the same system message and first question)
+and guesses at what was said next reuses nothing of it, so nothing tells one end user of a proxy what another wrote
+or was told. A `prompt_cache_key` or `user` keeps a proxy's end users in namespaces of their own, as with OpenAI;
+without one they share the namespace, never a conversation's cache.
+
+**Bounds**: at most 2,048 messages and 1 MiB of prompt text, 128 tools, a tool or a schema at most 64 KiB of JSON and
+16 deep (as are a call's arguments sent back) and with no object of more than 64 required properties (the most the
+grammar holds), 4 stop strings of at most 256 characters; each is a 400 `invalid_request_error` naming the parameter. A
+prompt over the model's context is 400 `context_length_exceeded`.
+
+**Special tokens.** The chat script makes an added token's text (`<|im_end|>`, Qwen's `<tool_call>`, `<think>`) in
+the messages ordinary text, so it is never read as the token: in system, user and tool messages, in the tools' names,
+descriptions and schemas and in call arguments, as for every caller, and for the gateway in the assistant's messages
+too (`neutral_assistant`), since its caller writes them.
+
+**The answer** is the facade's events in the API's shape: Chat Completions' `chat.completion` (`message.content`,
+`tool_calls` with JSON-text `arguments`, `finish_reason`, `usage`) or its `chat.completion.chunk` stream (the role
+first, `content` deltas, `tool_calls` deltas with the call's `index`, `id` and name first and its `arguments` after,
+the finish, the usage chunk when `stream_options.include_usage` asks for it, and then `"usage": null` on the other
+chunks, `[DONE]`); Responses' `response` (output
+items `reasoning`, `message`, `function_call`) or its events (`response.created` to `response.completed`, each with
+its `event:` name and `sequence_number`). `model` is the model's name on the engine.
+
+- **Reasoning** (Qwen3's `<think>`) is `reasoning_content` on the message and in the deltas (as llama.cpp, vLLM and
+  DeepSeek give it) and a `reasoning` item in Responses; its tokens are `completion_tokens_details.reasoning_tokens`.
+- **Finish**: `stop`, `tool_calls` (a call, a required one too), `length` (Responses: `incomplete` with
+  `max_output_tokens`); a prompt over the context (the engine's `context_overflow`) is the error 400
+  `context_length_exceeded`, before anything streams; `content_filter` does not occur.
+- **Errors**: a model the engine cannot run now (not built in, not downloaded) is 503 `model_not_available`; a model on
+  the local endpoint that is not a chat model 400 `unsupported_model`; the engine's other refusals and failures as a
+  model server's (400, 502, 504). A stream starts with its first piece, so a call refused first is an error with its
+  status (the `LlmCall` row's `httpStatus` too); one that fails after ends with Chat Completions' error frame
+  (`data: {"error": ...}`, no `[DONE]`) or Responses' `error` event (`type`, `code`, `message`, `param`,
+  `sequence_number`) and `response.failed`.
+- **Use**: the reserve is the prompt's estimate and the call's `max_tokens`; the row's usage is the script's (the
+  prompt, the cached part, the reply and its reasoning), estimated (`usageEstimated`) when the caller stopped the
+  reply and the script did not report it. A context overflow ran nothing, so it is logged with no usage and counts
+  against no quota.
+- **Loading**: the model's info (its tool format and context) is asked by the call itself, within the endpoint's slot
+  and the engine's permit, so concurrent cold calls load the model within those bounds; a model whose session does not
+  open is not asked again for 30 seconds (its call answers why).
+
+```sh
+curl https://erp.example.com/llm/v1/chat/completions -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"model": "small", "messages": [{"role": "user", "content": "Title this: the deploy failed on disk space"}]}'
+```
+
 ## Audio
 
-The two audio routes serve endpoint models and models on the built-in engine alike ([Machine-Learning](../../plans/Machine-Learning.md)
+The two audio routes serve endpoint models and models on the built-in engine alike ([Machine-Learning](../../plans/archive/Machine-Learning.md)
 §2.6), so a desktop in client mode, an agent, another node or another server uses this server's speech with its own key,
 client and quotas. The code is `prepare_transcription`, `check_audio` and the audio half of `Upstream` in
-`crates/moqui-llm/src/gateway.rs`.
+`crates/moqui-llm/src/gateway/mod.rs`.
+
+The apps' shell (`moqui.speech`, [Desktop-Client](../ui/Desktop-Client.md#speech-on-this-computer)) asks these routes
+for the aliases `transcribe` and `speak` when the device has no model of its own, with the account's device key as the
+bearer: a server that offers its speech to the apps names them, for example `<alias name="transcribe"
+feature="transcribe"/>` and `<alias name="speak" feature="speak"/>`. With `require-client` on (the default) a device's
+key is refused unless an `LlmApiClient` with the gateway scope names it. The apps' client config says so beforehand
+(`/qapps/clientConfig` `server.features.speech`: `gateway` is true only when the gateway is on, the user has
+`LlmGatewayUse` and the key passes `require-client`, which it carries as `requireClient`), so the shell goes past a
+server that would refuse the key without asking it; a refusal it meets anyway (no such alias) sends it to the next way
+(the browser's, where allowed) for the rest of the session.
 
 **`POST /audio/transcriptions`** takes a `multipart/form-data` body: `file` (the audio), `model` (an alias), and
 optionally `language` (a tag such as `en` or `pt-BR`), `prompt`, `response_format` (`json`, the default, `text` or

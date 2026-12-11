@@ -118,7 +118,9 @@ counts commit:
 Moqui ships no recorded speech. Each prompt is a tone pattern, then the deployment's recording when
 `voicemail@prompt-location` names a folder (any resource location, such as `dbresource://voicemail/prompts`,
 uploaded through the Resources screen, or `component://my-component/prompts`). The files are 16-bit PCM WAV, mono or
-stereo, 8 to 48 kHz, at most a minute. A file that is missing plays the tones only.
+stereo, 8 to 48 kHz, at most a minute (Ogg Opus plays too: the engine decodes both). A file that is missing plays the
+tones only. These files are the deployment's, put there as they are: no upload converts them, so a recording in another
+format is made WAV first (with the media helper, as an IVR prompt upload does, [SIP, IVR](SIP.md#ivr)).
 
 | File | Played | Tones |
 | --- | --- | --- |
@@ -133,9 +135,9 @@ stereo, 8 to 48 kHz, at most a minute. A file that is missing plays the tones on
 
 ### Prompts from text
 
-A greeting may be text instead of a recording (plans/Machine-Learning.md §2.6): the box's own (`greetingText`, at most
-900 characters, about the greeting's minute when spoken; set under Settings, Phone, beside Record, when the box has no
-recorded greeting, and spoken ahead then, counted against the box's user) and the deployment's default
+A greeting may be text instead of a recording (plans/archive/Machine-Learning.md §2.6): the box's own (`greetingText`,
+at most 900 characters, about the greeting's minute when spoken; set under Settings, Phone, beside Record, when the box
+has no recorded greeting, and spoken ahead then, counted against the box's user) and the deployment's default
 (`voicemail@greeting-text`, when there is no `greeting.wav`). The greeting played is the first of: the box's recording,
 the box's text, `greeting.wav`, `voicemail@greeting-text`. A text is spoken by the model bound to the `speak` feature
 (an endpoint's `/v1/audio/speech` or a built-in model, [Built-In-Models](../ai/Built-In-Models.md)) in the voice
@@ -153,6 +155,17 @@ kept). `store#VoicemailGreeting` checks the file's kind by its first bytes, then
 feature) decodes it and keeps it as Ogg Opus under `dbresource://moqui/call/voicemail/greeting/<box>/`, which the
 browser plays and the engine decodes for callers. A build without phone calls keeps the upload as it is. Use the
 default greeting removes it.
+
+With the media helper ([Media-Helper](Media-Helper.md); plans/archive/Media.md §2.5 "Phone audio") an upload may be any audio
+file (MP3, M4A, FLAC, AMR, ...; still at most 10 MB): `convert#GreetingAudio` gives what it does not read itself to the
+helper (`transcode#Media`, preset `voice-ogg` with its loudness made even, EBU R128, the first minute kept), reads the
+Ogg Opus back as the engine will, and keeps it; a file that is not sound is `badAudio`, a job that did not run (busy,
+its time limit) `mediaFailed`. WAV (16-bit PCM) and Ogg Opus keep the in-process path and need no helper; a WAV this
+reader refuses (mu-law, A-law, 24-bit, float, over 48 kHz or two channels) goes to the helper too. Without a helper the
+rule stays WAV or Ogg Opus (`notAvailable` from the conversion; such a WAV `badAudio` with the reader's reason, refused
+as before). `get#AudioUploadRule` (`anyAudio`) says
+which rule holds, and the upload screens' help says it: Settings › Phone, and System › Voice's ring groups, IVR menus and
+queues; IVR prompts and a queue's hold music and position prompt are converted the same way (Ivr.js `storePromptFile`).
 
 ## Access
 

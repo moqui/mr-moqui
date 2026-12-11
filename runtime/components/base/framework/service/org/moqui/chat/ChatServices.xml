@@ -257,7 +257,8 @@ along with this software (see the LICENSE.md file). If not, see
                 lastEventSeq: Number(row.lastEventSeq || 0), lastEventDate: toMillis(row.lastEventDate), lastChangeSeq: Number(row.lastChangeSeq || 0),
                 lastMessageSeq: row.lastMessageSeq != null ? Number(row.lastMessageSeq) : null, lastMessageUserId: row.lastMessageUserId ?? null,
                 lastMessageDate: toMillis(row.lastMessageDate), lastMessageSnippet: row.lastMessageSnippet ?? null,
-                callE2eeRequired: row.callE2eeRequired === 'Y', encrypted: row.encrypted === 'Y', verifiedDevicesOnly: row.verifiedDevicesOnly === 'Y',
+                callE2eeRequired: row.callE2eeRequired === 'Y', keepCallTranscript: row.keepCallTranscript === 'Y',
+                encrypted: row.encrypted === 'Y', verifiedDevicesOnly: row.verifiedDevicesOnly === 'Y',
                 federationEnabled: row.federationEnabled === 'Y', rcsOnly: row.rcsOnly === 'Y' ? true : row.rcsOnly === 'N' ? false : null}
             if (memberRow) member = {chatRoomId: memberRow.chatRoomId, userId: memberRow.userId, chatActorId: memberRow.chatActorId ?? null,
                 roleEnumId: memberRow.roleEnumId ?? null,
@@ -2884,9 +2885,22 @@ along with this software (see the LICENSE.md file). If not, see
                         copy.setSequencedIdPrimary()
                         const location = `${chatRoot}/${chatRoomId}/${copy.chatAttachmentId}/${file.fileName || 'file'}`
                         try { ec.resource.getLocationReference(location).putStream(stream) } finally { stream.close() }
+                        // a sound's length and waveform go with the copy; a video's poster or a variant is made again beside it
+                        // after the commit (make#AttachmentMedia, plans/archive/Media.md §2.5)
+                        const remake = !!(file.posterLocation || file.variantLocation)
                         copy.setFields({chatRoomId: chatRoomId, location: location, fileName: file.fileName ?? null, contentType: file.contentType ?? null,
-                            fileSize: file.fileSize ?? null, uploadedByUserId: sender, uploadedDate: ec.user.nowTimestamp}, true, null, null)
+                            fileSize: file.fileSize ?? null, uploadedByUserId: sender, uploadedDate: ec.user.nowTimestamp,
+                            durationMs: remake ? null : file.durationMs ?? null, peaks: remake ? null : file.peaks ?? null}, true, null, null)
                         copy.create()
+                        if (remake && ec.factory.hasFeature('chat-media')) {
+                            const authzWasDisabled = ec.artifactExecution.disableAuthz()
+                            try { ec.service.special().name('org.moqui.chat.ChatServices.make#AttachmentMedia').parameter('chatAttachmentId', copy.chatAttachmentId).registerOnCommit() }
+                            catch (err) { ec.logger.warn(`The forwarded chat file ${copy.chatAttachmentId} gets no poster: ${err && err.message ? err.message : err}`) }
+                            finally { if (!authzWasDisabled) ec.artifactExecution.enableAuthz() }
+                        }
+                        // a HEIC's JPEG rendition for the copy (make#AttachmentRendition, which passes over any other file)
+                        copy.renditionLocation = ec.service.sync().name('org.moqui.chat.ChatServices.make#AttachmentRendition')
+                                .parameter('chatAttachmentId', copy.chatAttachmentId).call()?.renditionLocation ?? null
                         attachmentRows.push(copy)
                     } catch (err) {
                         ec.logger.error(`Could not copy chat file ${file.chatAttachmentId} (${file.location}) for a forward to room ${chatRoomId}: ${err && err.message ? err.message : err}`)
@@ -2942,10 +2956,15 @@ along with this software (see the LICENSE.md file). If not, see
                     emptyBody: emptyBody, attachmentRows: attachmentRows, recordCount: (recordList || []).length, forward: !!forwardOf, encrypted: !!ciphertext}).reasonCode || null)) return
             if (mentionIds.length && sender) { const blockers = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockersOf', {senderUserId: sender, userIdList: mentionIds}).userIdList || []); mentionIds = mentionIds.filter((id) => !blockers.has(id)) }
 
-            // an encrypted room's files are opaque: their names and types are in the ciphertext
+            // an encrypted room's files are opaque: their names and types are in the ciphertext. A sound's or video's media
+            // made by now (make#AttachmentMedia, plans/archive/Media.md §2.5) go with the message: its length, waveform, poster
+            const mediaOf = (row) => Object.assign({}, row.durationMs != null ? {durationMs: Number(row.durationMs)} : {},
+                row.peaks ? {peaks: row.peaks} : {}, row.posterLocation ? {poster: true} : {}, row.variantLocation ? {variant: true} : {},
+                row.mediaWidth != null && row.mediaHeight != null ? {width: Number(row.mediaWidth), height: Number(row.mediaHeight)} : {})
             const attachments = attachmentRows.map((row, index) => ({chatAttachmentId: row.chatAttachmentId, attachmentSeq: index + 1,
                 fileName: ciphertext ? null : row.fileName ?? null, contentType: ciphertext ? null : row.contentType ?? null,
-                fileSize: row.fileSize != null ? Number(row.fileSize) : null}))
+                fileSize: row.fileSize != null ? Number(row.fileSize) : null, ...(!ciphertext && row.renditionLocation ? {rendition: true} : {}),
+                ...(!ciphertext ? mediaOf(row) : {})}))
             const content = ciphertext ? {encrypted: ciphertext, mentions: mentionIds, attachments: attachments, records: []}
                     : {body: html || null, mentions: mentionIds, attachments: attachments, records: records}
             if (forwardOf) content.forwardOf = forwardOf
@@ -3848,11 +3867,15 @@ along with this software (see the LICENSE.md file). If not, see
             was uploaded (its name and type travel in the encrypted message). uploadId in place of file is a file the user sent
             in chunks (ClientSyncServices.upload#Chunk), complete. A file is at most chat@attachment-max-bytes (25 MB by
             default, as a chunked upload), and a user uploads at most chat@attachment-daily-bytes (1 GB by default) to chat in
-            a day (SEC-COM-03).</description>
+            a day (SEC-COM-03). A HEIC or HEIF photo of a room that is not encrypted gets a JPEG rendition
+            (make#AttachmentRendition). A sound or a video of a room that is not encrypted gets its media
+            (make#AttachmentMedia: a length, a waveform, a poster) after the upload commits; a voice note (voiceNote) at
+            once, kept as Ogg Opus, so the answer (its file name, type and size, durationMs and peaks) is what is sent.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="file" type="FileItem"/>
             <parameter name="uploadId"/>
+            <parameter name="voiceNote" type="Boolean" default="false"><description>A voice note recorded in the room</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="chatAttachmentId"/>
@@ -3860,6 +3883,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fileName"/>
             <parameter name="contentType"/>
             <parameter name="fileSize" type="Long"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="peaks"/>
         </out-parameters>
         <actions><script><![CDATA[
             const me = ec.user.userId
@@ -3889,16 +3914,118 @@ along with this software (see the LICENSE.md file). If not, see
             if (fileSize > most) { chatAttachmentId = null; location = null; ec.message.addError(`The file is larger than ${Math.floor(most / 1048576) || most + ' bytes'}${most >= 1048576 ? ' MB' : ''}`); return }
             const daily = Number(ec.factory.getConfValue('chat@attachment-daily-bytes') || 1073741824)
             const dayAgo = new Date(Number(ec.user.nowTimestamp) - 86400000)
+            // a HEIC's JPEG rendition (make#AttachmentRendition), a video's poster and a variant (make#AttachmentMedia) count too
             const today = Array.from(ec.entity.find('moqui.chat.ChatAttachment').condition('uploadedByUserId', me)
-                    .condition('uploadedDate', '>=', dayAgo).selectField('fileSize').disableAuthz().list())
-                    .reduce((sum, one) => sum + Number(one.fileSize || 0), 0)
+                    .condition('uploadedDate', '>=', dayAgo).selectField('fileSize').selectField('renditionSize').selectField('mediaSize').disableAuthz().list())
+                    .reduce((sum, one) => sum + Number(one.fileSize || 0) + Number(one.renditionSize || 0) + Number(one.mediaSize || 0), 0)
             if (today + fileSize > daily) { chatAttachmentId = null; location = null; ec.message.addError(ec.l10n.localize('Too many files today; try again later')); return }
             if (sent) ec.resource.getLocationReference(location).copyFrom(sent.location)
             else file.write(location)
             row.setFields({chatRoomId: chatRoomId, location: location, fileName: fileName, contentType: contentType, fileSize: fileSize,
                 uploadedByUserId: me, uploadedDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
+            // a HEIC photo gets a JPEG rendition the room shows (plans/archive/Media.md §2.1); it never fails the upload
+            if (!sealed && (/^image\/hei[cf]/i.test(contentType) || /\.hei[cf]$/i.test(name)))
+                ec.service.sync().name('org.moqui.chat.ChatServices.make#AttachmentRendition').parameter('chatAttachmentId', chatAttachmentId).call()
+            // a sound's or a video's media (plans/archive/Media.md §2.5 "Chat"); never failing the upload
+            if (!sealed && ec.factory.hasFeature('chat-media') && (/^(audio|video)\//i.test(contentType) || /\.(mp3|m4a|aac|ogg|opus|oga|wav|flac|amr|weba|webm|mp4|m4v|mov|mkv|avi|3gp|3g2)$/i.test(name))) {
+                const MEDIA = 'org.moqui.chat.ChatServices.make#AttachmentMedia'
+                ec.message.pushErrors()
+                try {
+                    // a voice note: only what is done in process now (a WebM remuxed to Ogg Opus, its waveform), so the
+                    // message carries it; anything needing the media helper (Safari's MP4) is the job after the commit
+                    let later = !voiceNote
+                    if (voiceNote) {
+                        const made = ec.service.sync().name(MEDIA).parameters({chatAttachmentId: chatAttachmentId, voiceNote: true, inProcessOnly: true})
+                                .disableAuthz().call() || {}
+                        if (!ec.message.hasError() && made.location) {
+                            location = made.location; fileName = made.fileName; contentType = made.contentType
+                            fileSize = made.fileSize != null ? Number(made.fileSize) : fileSize
+                            durationMs = made.durationMs != null ? Number(made.durationMs) : null
+                            peaks = made.peaks || null
+                        }
+                        later = contentType !== 'audio/ogg'
+                    }
+                    if (later) {
+                        // the framework's own work on a file this upload checked
+                        const authzWasDisabled = ec.artifactExecution.disableAuthz()
+                        try { ec.service.special().name(MEDIA).parameters({chatAttachmentId: chatAttachmentId, voiceNote: !!voiceNote}).registerOnCommit() }
+                        finally { if (!authzWasDisabled) ec.artifactExecution.enableAuthz() }
+                    }
+                } catch (err) {
+                    ec.logger.warn(`Chat file ${chatAttachmentId} gets no media: ${err && err.message ? err.message : err}`)
+                } finally {
+                    ec.message.clearErrors()
+                    ec.message.popErrors()
+                }
+            }
         ]]></script></actions>
+    </service>
+
+    <service verb="make" noun="AttachmentRendition" type="rust" location="moqui_core::service::chat_rendition::make_attachment_rendition"
+            allow-remote="false">
+        <description>Internal: the JPEG rendition of a chat file that is a HEIC or HEIF photo, which most browsers cannot
+            show (plans/archive/Media.md §2.1), kept beside it as (file name).jpg and recorded as its renditionLocation: upright,
+            in sRGB, at most 2560 px a side, with no EXIF. get#Attachment gives it for the room to show; the file downloads
+            as it came. Its bytes (renditionSize) count against the uploader's chat@attachment-daily-bytes. None for a file
+            of an encrypted room, one that has one, or one that is not a HEIC; none past the uploader's bytes left today, or
+            when no image slot comes free in a few seconds. One not made is logged and the file stays as it is, so it never
+            fails its caller (upload#Attachment, a forward's copy, XmppServices attach#Upload).</description>
+        <in-parameters><parameter name="chatAttachmentId" required="true"/></in-parameters>
+        <out-parameters><parameter name="renditionLocation"/></out-parameters>
+    </service>
+
+    <service verb="make" noun="AttachmentMedia" type="rust" location="moqui_host::chat_media::make_attachment_media"
+            allow-remote="false" transaction="ignore">
+        <description>Internal: the media of a chat file that is a sound or a video (plans/archive/Media.md §2.5 "Chat"), recorded on
+            its row: a sound's durationMs and its waveform (peaks: 64, each 0 to 255, as base64), a video's durationMs,
+            mediaWidth, mediaHeight and poster (a JPEG of a frame from its first seconds, beside it as (file
+            name).poster.jpg), and for AMR audio or 3GP video (what MMS brings) a variant a browser plays (the media
+            helper's web-audio or web-video, beside it as (file name).play.(its extension)), which the room plays while the
+            file downloads as it came. voiceNote: a voice note recorded in the room, kept as Ogg Opus: a WebM remuxed in
+            process (never re-encoded) and its first second decoded back before it replaces the original; anything else
+            (Safari's MP4 and AAC) through the helper's voice-ogg, by the job after the upload, which replaces the file
+            and its row (the message plays what came until then); it keeps what came when neither works, and a recording
+            over 15 minutes is kept as an ordinary sound. inProcessOnly: only what is done in process (the upload's call),
+            never a media helper job. A WAV's or Ogg Opus file's waveform up to 15 minutes is read in process; the rest
+            needs the media helper (org.moqui.media.MediaServices), and without one is left out. What the helper made is
+            kept under media@variant-location only until the copies are beside the file, then taken away
+            (forget#AttachmentMedia's rule). The poster's and variant's bytes
+            (mediaSize) count against the uploader's chat@attachment-daily-bytes, or with chatBridgeId a bridged file's
+            against channels@inbound-media-bytes-per-day when it is set; one past what is left is not made. None for a file
+            of an encrypted room, one that has its media, or one that is neither a sound nor a video. It never fails its
+            caller: upload#Attachment (at once and in process only for a voice note, after its commit for the rest),
+            store#BridgeMedia, the attachment transition when a playable copy is not there yet, and a forward's copy (after
+            the commit), XmppServices attach#Upload. Out: the file as it is now, with its media.</description>
+        <in-parameters>
+            <parameter name="chatAttachmentId" required="true"/>
+            <parameter name="voiceNote" type="Boolean" default="false"/>
+            <parameter name="inProcessOnly" type="Boolean" default="false"/>
+            <parameter name="chatBridgeId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatAttachmentId"/>
+            <parameter name="location"/>
+            <parameter name="fileName"/>
+            <parameter name="contentType"/>
+            <parameter name="fileSize" type="Long"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="peaks"/>
+            <parameter name="poster" type="Boolean"/>
+            <parameter name="variant" type="Boolean"/>
+        </out-parameters>
+    </service>
+
+    <service verb="forget" noun="AttachmentMedia" type="rust" location="moqui_host::chat_media::forget_attachment_media"
+            allow-remote="false" transaction="ignore">
+        <description>Internal (remove#AttachmentFile, before the file goes): what the media helper made of a chat file and
+            kept under media@variant-location (its probe, poster, web-audio and web-video variants, peaks and their failure
+            marks, named by the keyed scheme of org.moqui.media.MediaServices; no link followed) is removed, so nothing of a
+            deleted chat file is left there. removedCount.</description>
+        <in-parameters><parameter name="chatAttachmentId" required="true"/></in-parameters>
+        <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
 
     <service verb="get" noun="Attachment">
@@ -3914,6 +4041,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="chatRoomId"/>
             <parameter name="eventSeq" type="Integer"/>
             <parameter name="expiring" type="Boolean"><description>Its message disappears: the download is not to be cached</description></parameter>
+            <parameter name="renditionLocation"><description>A JPEG of a HEIC or HEIF photo, for the room to show in its
+                place (make#AttachmentRendition); the file itself downloads</description></parameter>
+            <parameter name="posterLocation"><description>A video's poster (make#AttachmentMedia)</description></parameter>
+            <parameter name="variantLocation"><description>A copy a browser plays of AMR audio or 3GP video
+                (make#AttachmentMedia), for the room to play in its place; the file itself downloads</description></parameter>
+            <parameter name="variantPreset"><description>web-audio or web-video for a file a browser cannot play (AMR, 3GP)
+                whose variant is not made yet, so a player may ask for one (MediaServices get#MediaVariant)</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             const row = ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', chatAttachmentId).one()
@@ -3928,6 +4062,15 @@ along with this software (see the LICENSE.md file). If not, see
             if (kind.viewOnce || kind.due) { missing(); return }
             expiring = !!kind.expiring
             location = row.location; fileName = row.fileName; contentType = row.contentType
+            renditionLocation = row.renditionLocation || null
+            posterLocation = row.posterLocation || null
+            variantLocation = row.variantLocation || null
+            // AMR audio and 3GP video, as MMS brings them (moqui-host chat_media/process.rs variant_preset)
+            const type = String(row.contentType || '').split(';')[0].trim().toLowerCase()
+            const ext = (/\.([a-z0-9]+)$/i.exec(String(row.fileName || '')) || [])[1]?.toLowerCase() || ''
+            const threeGp = /^video\/3gpp2?$/.test(type) || ['3gp', '3g2'].includes(ext)
+            variantPreset = variantLocation ? null : threeGp ? (type.startsWith('audio/') ? 'web-audio' : 'web-video')
+                : (/^audio\/(amr|amr-wb|3gpp2?)$/.test(type) || ext === 'amr') ? 'web-audio' : null
             fileSize = row.fileSize != null ? Number(row.fileSize) : null
             chatRoomId = row.chatRoomId
             eventSeq = row.eventSeq != null ? Number(row.eventSeq) : null
@@ -4007,7 +4150,8 @@ along with this software (see the LICENSE.md file). If not, see
             before its ChatAttachment row is deleted. A file under the chat root (chat@attachment-root) is deleted; a file
             put over XMPP, under the upload root (xmpp-server/upload@root, attach#Upload), is deleted when no other chat file is on
             it, with the XmppUpload rows of its location (SEC-COM-14). The text of a voice note (CallTranscript) goes too. The XmppUpload rows made to serve this chat file to
-            XMPP clients (get#AttachmentUrls) go either way, so no upload URL outlives it.</description>
+            XMPP clients (get#AttachmentUrls) go either way, so no upload URL outlives it. Its JPEG rendition, poster and playable variant, under the
+            chat root, goes too.</description>
         <in-parameters><parameter name="chatAttachmentId" required="true"/></in-parameters>
         <actions><script><![CDATA[
             const file = ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', chatAttachmentId).disableAuthz().one()
@@ -4018,6 +4162,22 @@ along with this software (see the LICENSE.md file). If not, see
             ec.entity.find('moqui.xmpp.XmppUpload').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
             // the text of a voice note (transcribe#VoiceNote) goes with it
             ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
+            // what the media helper kept of it under media@variant-location, named by its version, so while it is there (a
+            // host with chat media: moqui-host)
+            if (ec.factory.hasFeature('chat-media')) {
+                ec.message.pushErrors()
+                try { ec.service.sync().name('org.moqui.chat.ChatServices.forget#AttachmentMedia').parameter('chatAttachmentId', chatAttachmentId).disableAuthz().call() }
+                catch (err) { ec.logger.warn(`The media cache of chat file ${chatAttachmentId} was not cleared: ${err && err.message ? err.message : err}`) }
+                finally { ec.message.clearErrors(); ec.message.popErrors() }
+            }
+            // the JPEG rendition of a HEIC (make#AttachmentRendition), always under the chat root, and a video's poster and
+            // a variant a browser plays (make#AttachmentMedia), also under it
+            for (const derived of [file.renditionLocation, file.posterLocation, file.variantLocation]) {
+                const at = derived ? String(derived) : ''
+                if (!at.startsWith(chatRoot)) continue
+                const ref = ec.resource.getLocationReference(at)
+                if (ref && ref.exists) ref.delete()
+            }
             if (location.startsWith(chatRoot)) {
                 ec.resource.getLocationReference(location).delete()
             } else if (location.startsWith(uploadRoot) && !ec.entity.find('moqui.chat.ChatAttachment').condition('location', location)
@@ -4273,6 +4433,14 @@ along with this software (see the LICENSE.md file). If not, see
                     fileName: sealed ? null : row.fileName ?? null, contentType: sealed ? null : row.contentType ?? null, encrypted: sealed, fileSize: row.fileSize != null ? Number(row.fileSize) : null,
                     senderUserId: event.senderUserId ?? null, senderName: event.senderUserId ? names[event.senderUserId] || event.senderUserId : null,
                     sentDate: toMillis(event.sentDate), threadRootEventSeq: event.threadRootEventSeq != null ? Number(event.threadRootEventSeq) : null}
+                if (!sealed && row.renditionLocation) file.rendition = true
+                // a sound's or video's media (make#AttachmentMedia, plans/archive/Media.md §2.5)
+                if (!sealed) {
+                    if (row.durationMs != null) file.durationMs = Number(row.durationMs)
+                    if (row.peaks) file.peaks = row.peaks
+                    if (row.posterLocation) file.poster = true
+                    if (row.variantLocation) file.variant = true
+                }
                 if (sealed) {
                     const summary = summaries[String(row.eventSeq)] || {}
                     Object.assign(file, {encryptedContent: summary.encrypted ?? null, encryptedEventSeq: summary.encryptedEventSeq ?? null,

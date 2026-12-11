@@ -40,8 +40,9 @@ use serde_json::Value;
 use super::{Client, APP_ORIGIN, SHELL_ORIGIN};
 
 /// The shell's commands, as `allow-<command>` (build.rs), the sockets, the node page bridge's, the offline map
-/// packages' (plans/archive/Maps-Offline.md §2.4), and the notification plugin's check its `window.Notification` makes.
-const SHELL_PERMISSIONS: [&str; 51] = [
+/// packages' (plans/archive/Maps-Offline.md §2.4), speech on the device (plans/archive/Machine-Learning.md §2.10), and
+/// the notification plugin's check its `window.Notification` makes.
+const SHELL_PERMISSIONS: [&str; 54] = [
     "allow-client-state",
     "allow-client-sign-in",
     "allow-client-send-code",
@@ -92,6 +93,9 @@ const SHELL_PERMISSIONS: [&str; 51] = [
     "allow-packages-delete",
     "allow-packages-status",
     "allow-packages-addresses",
+    "allow-speech-transcribe",
+    "allow-speech-speak",
+    "allow-speech-models",
     "notification:allow-is-permission-granted",
 ];
 

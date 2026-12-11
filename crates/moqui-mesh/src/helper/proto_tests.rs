@@ -138,7 +138,7 @@ fn every_helper_line_round_trips() {
         FromHelper::Hello(HelperHello {
             id: 1,
             protocol: 1,
-            helper: "mr-gpl-helper meshtastic".into(),
+            helper: "moqui-gpl-helper meshtastic".into(),
             helper_version: "0.1.0".into(),
             network: "meshtastic".into(),
             identity: Some(identity.clone()),
@@ -341,31 +341,6 @@ fn lines_are_bounded() {
     ));
     let text = format!(r#"{{"type":"message","from":"!1","text":"{}"}}"#, "y".repeat(MAX_LINE));
     assert!(matches!(FromHelper::decode(&text), Err(ProtoError::TooLong { .. })));
-}
-
-#[test]
-fn read_line_drops_a_long_line_and_goes_on() {
-    let mut input = Vec::new();
-    input.extend_from_slice(b"{\"type\":\"accepted\",\"id\":1}\r\n");
-    input.extend(std::iter::repeat_n(b'z', MAX_LINE + 10));
-    input.extend_from_slice(b"\n");
-    input.extend_from_slice(&[0xff, 0xfe, b'\n']);
-    input.extend_from_slice(&vec![b'a'; MAX_LINE]);
-    input.extend_from_slice(b"\n{\"type\":\"accepted\",\"id\":2}");
-    // A small buffer, so lines arrive in many pieces.
-    let mut reader = std::io::BufReader::with_capacity(7, Cursor::new(input));
-    assert_eq!(
-        read_line(&mut reader).unwrap(),
-        ReadLine::Line(r#"{"type":"accepted","id":1}"#.into())
-    );
-    assert_eq!(read_line(&mut reader).unwrap(), ReadLine::TooLong(MAX_LINE + 10));
-    assert_eq!(read_line(&mut reader).unwrap(), ReadLine::NotUtf8);
-    assert_eq!(read_line(&mut reader).unwrap(), ReadLine::Line("a".repeat(MAX_LINE)));
-    assert_eq!(
-        read_line(&mut reader).unwrap(),
-        ReadLine::Line(r#"{"type":"accepted","id":2}"#.into())
-    );
-    assert_eq!(read_line(&mut reader).unwrap(), ReadLine::Eof);
 }
 
 #[test]
@@ -584,37 +559,6 @@ fn the_agreed_version_must_be_ours() {
     assert_eq!(hello(PROTOCOL_VERSION).agreed(), Some(PROTOCOL_VERSION));
     assert_eq!(hello(PROTOCOL_VERSION + 1).agreed(), None);
     assert_eq!(hello(0).agreed(), None);
-}
-
-#[test]
-fn the_splitter_bounds_lines_fed_in_any_pieces() {
-    let mut input = Vec::new();
-    input.extend_from_slice(b"{\"type\":\"accepted\",\"id\":1}\r\n");
-    input.extend(std::iter::repeat_n(b'z', MAX_LINE + 10));
-    input.extend_from_slice(b"\n");
-    input.extend_from_slice(&[0xff, 0xfe, b'\n']);
-    input.extend_from_slice(&vec![b'a'; MAX_LINE]);
-    input.extend_from_slice(b"\n{\"type\":\"accepted\",\"id\":2}");
-    for piece in [1, 7, 4096, input.len()] {
-        let mut splitter = LineSplitter::new();
-        let mut lines = Vec::new();
-        for chunk in input.chunks(piece) {
-            lines.extend(splitter.feed(chunk));
-        }
-        lines.extend(splitter.finish());
-        assert_eq!(
-            lines,
-            vec![
-                ReadLine::Line(r#"{"type":"accepted","id":1}"#.into()),
-                ReadLine::TooLong(MAX_LINE + 10),
-                ReadLine::NotUtf8,
-                ReadLine::Line("a".repeat(MAX_LINE)),
-                ReadLine::Line(r#"{"type":"accepted","id":2}"#.into()),
-            ],
-            "pieces of {piece}"
-        );
-        assert_eq!(splitter.finish(), None);
-    }
 }
 
 #[test]

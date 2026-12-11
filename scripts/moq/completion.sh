@@ -256,8 +256,9 @@ complete_task() {
         build)
             case $prev in
                 --embed) filter_prefix "$cur" framework production all ;;
+                --ml-helper) filter_prefix "$cur" cuda vulkan cuda,vulkan ;;
                 *) filter_prefix "$cur" --lite --debug --release --enterprise --embed --embed-opensearch --embed-chromium \
-                    --no-gpl-helper --gpl-helper ;;
+                    --no-gpl-helper --gpl-helper --no-ml-helper --ml-helper ;;
             esac
             ;;
         run | run-production)
@@ -360,13 +361,24 @@ complete_task() {
             ;;
         opensearch-download) filter_prefix "$cur" -f --force --cache-only "$OPENSEARCH_VERSION" ;;
         chromium-download) filter_prefix "$cur" --latest --cache-only ;;
-        desktop) filter_prefix "$cur" dev build --release ;;
-        android) filter_prefix "$cur" emulator init dev build --release --phone --window ;;
+        desktop) filter_prefix "$cur" dev build --release --no-gpl-helper ;;
+        android) filter_prefix "$cur" emulator init dev build --release --phone --no-speech --window ;;
         test-all | test-apps | test-framework) filter_prefix "$cur" --lite --debug --release --enterprise --nobuild ;;
         test-clients) filter_prefix "$cur" client tauri mobile desktop --nobuild ;;
+        test-baseline) filter_prefix "$cur" --record ;;
         accept) filter_prefix "$cur" $(spec_components test/acceptance "${COMPONENT_SETS[@]}") --spec --junit \
             --lite --debug --release --enterprise --nobuild ;;
         accept-all) filter_prefix "$cur" --junit --lite --debug --release --enterprise --nobuild ;;
+        release-audit) filter_prefix "$cur" --version ;;
+        release-test)
+            case $prev in
+                --dir) echo @dirs; return ;;
+                --skip) filter_prefix "$cur" $RELEASE_TEST_STEPS; return ;;
+            esac
+            filter_prefix "$cur" --version --skip --dir --lite --debug --release --enterprise --nobuild
+            ;;
+        release-version) filter_prefix "$cur" --check $(component_names_local) ;;
+        release-tag) filter_prefix "$cur" --version --push --sign ;;
         autodoc)
             case $prev in
                 --out | --templates | --project | --java) echo @dirs; return ;;
@@ -432,7 +444,7 @@ complete_task() {
             case $cur in
                 -*)
                     filter_prefix "$cur" --lite --debug --release --enterprise --nobuild -c --conf --tgz --with-save --with-tests --with-dev \
-                        --no-data -f --force --binary --embed --embed-opensearch --embed-chromium
+                        --no-data --no-gpl-helper -f --force --binary --embed --embed-opensearch --embed-chromium
                     ;;
                 *) echo @files ;;
             esac

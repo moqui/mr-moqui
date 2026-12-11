@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The rows of the built-in models beyond their catalog entries (plans/Machine-Learning.md §2.3 "A model added by
-//! hand", §2.4, D13): `moqui.llm.LlmLocalModel`, read by the engine when it resolves a model's name and written by the
-//! Built-in page's services ([`super::admin`]), and `moqui.llm.LlmLocalModelSpeed`, what a model did when it was tried
-//! here. Reference: docs/ai/Built-In-Models.md, "The Built-in page".
+//! The rows of the built-in models beyond their catalog entries (plans/archive/Machine-Learning.md §2.3 "A model added
+//! by hand", §2.4, D13): `moqui.llm.LlmLocalModel`, read by the engine when it resolves a model's name and written by
+//! the Built-in page's services ([`super::admin`]), and `moqui.llm.LlmLocalModelSpeed`, what a model did when it was
+//! tried here. Reference: docs/ai/Built-In-Models.md, "The Built-in page".
 //!
 //! A row with a `location` is a model added by hand: its directory or weight file, mode and script. A row without one
 //! holds only the settings of the catalog model of its id. The settings, for either: `settingsJson` merged over the

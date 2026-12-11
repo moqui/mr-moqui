@@ -1,0 +1,28 @@
+# What the built-in machine learning engine knows of its models and the machine without the engine itself
+# (plans/archive/ML-Helper.md §2.1, H-3): the model catalog, the model store (listed, verified, fetched, removed, added
+# by hand), a model's memory need from its weight files' headers, hardware detection and the device names. No candle, no
+# Burn: the server reads these when the engine runs in a helper, and moqui-ml re-exports them at their old paths.
+
+[package]
+name = "moqui-ml-meta"
+description = "The built-in ML engine's catalog, model store, memory need and hardware detection, without candle."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The catalog, the store's listings, the need and the hardware report are serialisable.
+serde = { workspace = true }
+serde_json = { workspace = true }
+# A file's SHA-256 (the store's checks).
+sha2 = { workspace = true }
+# A catalog entry skipped (failure tolerance: logged, not fatal).
+tracing = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# The store's free-space check (statvfs).
+rustix = { workspace = true, features = ["fs"] }
+
+[lints]
+workspace = true

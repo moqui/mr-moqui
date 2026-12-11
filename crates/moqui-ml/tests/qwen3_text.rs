@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Qwen3 text model scripts (plans/Machine-Learning.md §2.1.3, §2.3, §2.5; phase M5a): `lib/transformer.js`,
+//! The Qwen3 text model scripts (plans/archive/Machine-Learning.md §2.1.3, §2.3, §2.5; phase M5a):
+//! `lib/transformer.js`,
 //! `qwen3_embed.js` and `qwen3_rerank.js` in the framework's `ml/`, run through the session engine as the server runs
 //! them, and the framework's `ml/catalog.json`.
 //!
@@ -163,6 +164,7 @@ fn spec(id: &str, mode: Mode, script: PathBuf, dir: &Path, settings: Value, work
             .map(|f| (*f).to_string())
             .collect(),
         file_sha256: Vec::new(),
+        file_loads: Vec::new(),
         need: Need {
             weights_bytes: 1 << 20,
             working_bytes: working_mb << 20,
@@ -170,6 +172,7 @@ fn spec(id: &str, mode: Mode, script: PathBuf, dir: &Path, settings: Value, work
         },
         dtype: None,
         device: None,
+        engine: None,
         lib_roots: vec![ml_dir()],
     }
 }
@@ -271,7 +274,7 @@ fn the_embedder_on_tiny_weights_gives_transformers_vectors_batched_or_not() {
         assert_eq!(v.len(), 32, "the hidden size");
         assert!((norm(v) - 1.0).abs() < 1e-5, "unit length: {}", norm(v));
         assert!(
-            max_diff(v, &expected[i]) < 1e-4,
+            max_diff(v, &expected[i]) < common::tf32_tol(1e-4),
             "document {i}: {v:?} vs {:?}",
             expected[i]
         );
@@ -279,14 +282,14 @@ fn the_embedder_on_tiny_weights_gives_transformers_vectors_batched_or_not() {
     for (i, text) in documents.iter().enumerate() {
         let alone = embed(&session, std::slice::from_ref(text), EmbedKind::Document);
         assert!(
-            max_diff(&alone[0], &batched[i]) < 1e-5,
+            max_diff(&alone[0], &batched[i]) < common::tf32_tol(1e-5),
             "document {i} alone and in a batch"
         );
     }
     let query = reference["query"].as_str().expect("query").to_string();
     let as_query = embed(&session, std::slice::from_ref(&query), EmbedKind::Query);
     assert!(
-        max_diff(&as_query[0], &expected[3]) < 1e-4,
+        max_diff(&as_query[0], &expected[3]) < common::tf32_tol(1e-4),
         "the query with its instruction"
     );
     let as_document = embed(&session, std::slice::from_ref(&query), EmbedKind::Document);
@@ -308,7 +311,10 @@ fn the_embedder_on_tiny_weights_gives_transformers_vectors_batched_or_not() {
     let session = engine.open(&small, "test", json!({})).expect("opens");
     let one_by_one = embed(&session, &documents, EmbedKind::Document);
     for (i, v) in one_by_one.iter().enumerate() {
-        assert!(max_diff(v, &batched[i]) < 1e-5, "document {i} in batches of one");
+        assert!(
+            max_diff(v, &batched[i]) < common::tf32_tol(1e-5),
+            "document {i} in batches of one"
+        );
     }
     drop(session);
     let cut = spec("tiny-embed", Mode::Embed, script, &model, json!({"dims": 16}), 256);
@@ -321,7 +327,10 @@ fn the_embedder_on_tiny_weights_gives_transformers_vectors_batched_or_not() {
         .collect();
     for (i, v) in embed(&session, &documents, EmbedKind::Document).iter().enumerate() {
         assert_eq!(v.len(), 16);
-        assert!(max_diff(v, &expected16[i]) < 1e-4, "document {i} at 16 dims");
+        assert!(
+            max_diff(v, &expected16[i]) < common::tf32_tol(1e-4),
+            "document {i} at 16 dims"
+        );
     }
     drop(session);
 
@@ -415,11 +424,11 @@ fn the_transformer_pads_either_side_decodes_over_its_cache_and_chunks_attention_
         .collect();
     let got = embed(&session, &texts, EmbedKind::Document);
     let c = &got[0];
-    assert!(c[0] < 1e-4, "left and right padding: {c:?}");
-    assert!(c[1] < 1e-4, "a decode step over the cache: {c:?}");
-    assert!(c[2] < 1e-3, "its logits: {c:?}");
-    assert!(c[3] < 1e-5, "attention in chunks: {c:?}");
-    assert!(c[4] < 1e-5, "logits of chosen token ids: {c:?}");
+    assert!(c[0] < common::tf32_tol(1e-4), "left and right padding: {c:?}");
+    assert!(c[1] < common::tf32_tol(1e-4), "a decode step over the cache: {c:?}");
+    assert!(c[2] < common::tf32_tol(1e-3), "its logits: {c:?}");
+    assert!(c[3] < common::tf32_tol(1e-5), "attention in chunks: {c:?}");
+    assert!(c[4] < common::tf32_tol(1e-5), "logits of chosen token ids: {c:?}");
     assert_eq!(c[5], 430.0, "the full vocabulary");
     assert_eq!(c[6], 2.0, "two token ids");
     assert_eq!(c[7], c[8], "the cache holds every position");
@@ -452,7 +461,7 @@ fn the_reranker_on_tiny_weights_scores_labels_and_yes_or_no_as_transformers() {
     assert_eq!(scores.len(), labels.len());
     for (i, l) in labels.iter().enumerate() {
         assert!(
-            (scores[l] as f32 - expected[i]).abs() < 1e-4,
+            (scores[l] as f32 - expected[i]).abs() < common::tf32_tol(1e-4),
             "{l}: {} vs {}",
             scores[l],
             expected[i]
@@ -501,7 +510,11 @@ fn the_reranker_on_tiny_weights_scores_labels_and_yes_or_no_as_transformers() {
         .expect("opens");
     let (answer, scores) = classify(&session, text, &[], Some(json!({"type": "boolean"})));
     assert_eq!(answer, json!(if p >= 0.5 { "yes" } else { "no" }));
-    assert!((scores["yes"] - p).abs() < 1e-4, "P(yes) {} vs {p}", scores["yes"]);
+    assert!(
+        (scores["yes"] - p).abs() < common::tf32_tol(1e-4),
+        "P(yes) {} vs {p}",
+        scores["yes"]
+    );
     assert!((scores["yes"] + scores["no"] - 1.0).abs() < 1e-6);
     drop(session);
 
@@ -571,7 +584,7 @@ fn truncation_keeps_the_embedders_end_token_and_cuts_only_the_rerankers_middle()
     let spelled = embed(&session, &[head, long.clone()], EmbedKind::Document);
     drop(session);
     assert!(
-        max_diff(&cut[0], &spelled[0]) < 1e-5,
+        max_diff(&cut[0], &spelled[0]) < common::tf32_tol(1e-5),
         "the cut text is its head and the end token"
     );
     assert!(max_diff(&cut[0], &spelled[1]) > 1e-3, "the cap applied");
@@ -638,6 +651,8 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
         "qwen3-reranker-0.6b",
         "qwen3-asr-0.6b",
         "qwen3-tts-0.6b-customvoice",
+        "qwen3-1.7b-q8_0",
+        "qwen3-4b-q4_k_m",
     ] {
         assert!(ids.contains(&id), "{id} in {ids:?}");
     }
@@ -655,11 +670,14 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
                 format!("https://huggingface.co/{repository}/resolve/{revision}/{}", file.path)
             );
         }
-        assert!(
-            entry.files.iter().any(|f| f.path == "model.safetensors"),
-            "{}",
-            entry.id
-        );
+        // a chat model is its publisher's GGUF, the others safetensors (one file, or shards with their index: the 1.7B
+        // speech to text)
+        let weights = if entry.mode == Mode::Chat {
+            ".gguf"
+        } else {
+            ".safetensors"
+        };
+        assert!(entry.files.iter().any(|f| f.path.ends_with(weights)), "{}", entry.id);
         assert_eq!(
             (entry.licence.code.as_str(), entry.licence.weights.as_str()),
             ("Apache-2.0", "Apache-2.0")
@@ -683,6 +701,14 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
     assert_eq!(tts.mode, Mode::Tts);
     assert_eq!(tts.script, "component://framework/ml/qwen3_tts.js");
     assert_eq!(tts.settings["voice"], "ryan");
+    for id in ["qwen3-1.7b-q8_0", "qwen3-4b-q4_k_m"] {
+        let chat = catalog.get(id).expect("a chat model");
+        assert_eq!(
+            (chat.mode, chat.script.as_str()),
+            (Mode::Chat, "component://framework/ml/chat.js")
+        );
+        assert_eq!(chat.settings["max_tokens"], 8192, "{id}: its context");
+    }
 }
 
 // The opt-in tests on the real models.
@@ -691,8 +717,15 @@ fn real() -> Value {
     read_json(&testdata("real.json"))
 }
 
+/// The model's directory under `runtime/models`, found walking up (a worktree's checkout has none of its own).
 fn models(id: &str) -> PathBuf {
-    crate_dir().join("../../runtime/models").join(id)
+    let mut dir = crate_dir();
+    loop {
+        let candidate = dir.join("runtime/models").join(id);
+        if candidate.join("model.safetensors").is_file() || !dir.pop() {
+            return candidate;
+        }
+    }
 }
 
 fn real_spec(id: &str, mode: Mode, script: &str, settings: Value) -> ModelSpec {

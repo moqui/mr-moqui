@@ -88,6 +88,20 @@ pub enum MenuAct {
     Assist(crate::assist::Act),
     /// Use this key scheme, and keep it as the user's `TUI_KEYS`.
     KeyScheme(KeyScheme),
+    /// Submit the form of a submit button, by its field id.
+    Submit(String),
+    /// A screen action with its key (`shortcut`): the menu shows the key beside the label, and the key picks it.
+    Key(char, Box<MenuAct>),
+}
+
+impl MenuAct {
+    /// The key a menu shows beside the entry, and picks it with.
+    pub fn key(&self) -> Option<char> {
+        match self {
+            Self::Key(key, _) => Some(*key),
+            _ => None,
+        }
+    }
 }
 
 /// The palette: what is typed, the highlighted row, and whether it is `g`'s go to.
@@ -106,6 +120,25 @@ pub struct PaletteRow {
     pub subtitle: String,
     pub act: MenuAct,
 }
+
+/// A record of the palette's Recent (`/apps/recentRecords`, the records the user last opened that they may still see, as an
+/// app home's `recent-records` checks them): the record, its title, and its screen under the apps root with its parameters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RecentRecord {
+    pub entity: String,
+    pub id: String,
+    pub title: String,
+    /// The app's name under the apps root.
+    pub app: String,
+    /// The url to open: `/apps/<app>/<path>?<parameters>`.
+    pub url: String,
+}
+
+/// How long the server's Recent is shown before the palette asks for it again (the server keeps each record's check as
+/// long).
+const RECENT_FRESH: Duration = Duration::from_secs(60);
+/// The most rows of the palette's Recent.
+const RECENT_ROWS: usize = 8;
 
 /// A click-to-edit value being edited: the text, and for a select the option chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,11 +189,13 @@ pub enum PromptThen {
     AssistCode(crate::assist::Secret),
     /// The user's name for Assist (Settings › General): `POST settings` with `kind` `name`; empty clears it.
     AssistName,
+    /// The user's Turns allowed (Settings › General): `POST settings` with `kind` `turns`; empty goes back to the agent's.
+    AssistTurns,
 }
 
 /// The shared shell publishes browser links; terminal screens live under the matching apps mount.
 /// Only the local Material root changes, leaving other mounts, relative links and outside addresses intact.
-pub(super) fn terminal_url(url: &str) -> String {
+pub(crate) fn terminal_url(url: &str) -> String {
     match url.strip_prefix("/qapps") {
         Some(rest) if rest.is_empty() || rest.starts_with('/') || rest.starts_with('?') || rest.starts_with('#') => {
             format!("/apps{rest}")
@@ -198,6 +233,132 @@ impl Session {
     /// The badge counts, by name.
     pub fn counts(&self) -> &BTreeMap<String, i64> {
         &self.counts
+    }
+
+    /// The title line's chips: the `shell-indicator` providers' answer for the user (Marble's organization).
+    pub fn indicators(&self) -> &[crate::link::Indicator] {
+        &self.indicators
+    }
+
+    /// The screen's record: the last `context` of the levels shown, the leaf's after its parents', as (entity, id,
+    /// title). Quick create sends it, and offers the kinds that need one only while there is one.
+    pub fn screen_record(&self) -> Option<(String, String, String)> {
+        let mut found = None;
+        for model in self.nav.models() {
+            crate::model::walk(&model.c, &mut |node| {
+                if let Node::Context {
+                    entity, record, title, ..
+                } = node
+                {
+                    if !entity.is_empty() && !record.is_empty() {
+                        found = Some((entity.clone(), record.clone(), title.clone()));
+                    }
+                }
+            });
+        }
+        found
+    }
+
+    /// The record of the screen shown is posted once for each record and screen (`/apps/recentRecord`, which keeps it for an
+    /// app home's `recent-records`, as the browser's shell posts it): the screen's path under the apps root and its
+    /// parameters, the client's own state left out.
+    pub(super) fn note_recent_record(&mut self) {
+        let Some((entity, id, title)) = self.screen_record() else {
+            return;
+        };
+        let path = self.path().trim_start_matches('/');
+        let under = path.strip_prefix("apps/").unwrap_or(path).to_string();
+        let key = format!("{entity}\u{1}{id}\u{1}{under}");
+        if under.is_empty() || key == self.recent_key {
+            return;
+        }
+        self.recent_key = key;
+        let parameters: serde_json::Map<String, serde_json::Value> = self
+            .parameters()
+            .iter()
+            .filter(|(name, _)| !["peekId", "treeLevel", "_openDialog", "pageIndex"].contains(&name.as_str()))
+            .map(|(name, value)| (name.clone(), serde_json::Value::String(value.clone())))
+            .collect();
+        // first in the palette's Recent at once (the server lists it from its next ask); none answered yet stays none
+        if let Some(records) = self.recent_records.as_mut() {
+            let (app, _) = under.split_once('/').unwrap_or((under.as_str(), ""));
+            let query: Vec<String> = parameters
+                .iter()
+                .map(|(name, value)| format!("{}={}", encode(name), encode(value.as_str().unwrap_or_default())))
+                .collect();
+            let url = if query.is_empty() {
+                format!("/apps/{under}")
+            } else {
+                format!("/apps/{under}?{}", query.join("&"))
+            };
+            records.retain(|one| !(one.entity == entity && one.id == id));
+            records.insert(
+                0,
+                RecentRecord {
+                    entity: entity.clone(),
+                    id: id.clone(),
+                    title: if title.is_empty() { id.clone() } else { title.clone() },
+                    app: app.to_string(),
+                    url,
+                },
+            );
+        }
+        self.lanes.push(
+            Purpose::RecentRecord,
+            LinkCall::Json {
+                url: "/apps/recentRecord".to_string(),
+                method: "post".to_string(),
+                parameters: BTreeMap::from([
+                    ("recordEntity".to_string(), entity),
+                    ("recordId".to_string(), id),
+                    ("recordTitle".to_string(), title),
+                    ("screenPath".to_string(), under),
+                    (
+                        "screenParameters".to_string(),
+                        serde_json::Value::Object(parameters).to_string(),
+                    ),
+                ]),
+            },
+        );
+    }
+
+    /// The quick create kinds on now: every app's, but one that needs a record while the screen has none.
+    pub(super) fn quick_create_items(&self) -> Vec<crate::link::ShellAction> {
+        let record = self.screen_record().is_some();
+        self.shell
+            .quick_create
+            .iter()
+            .filter(|action| record || !action.requires_record)
+            .cloned()
+            .collect()
+    }
+
+    /// A quick create kind's url with the screen's record as the browser's + menu sends it (`recordEntity`, `recordId`,
+    /// `recordTitle`), so its form starts from the record.
+    pub(super) fn quick_create_url(&self, url: &str) -> String {
+        let Some((entity, id, title)) = self.screen_record() else {
+            return url.to_string();
+        };
+        let mut query = vec![
+            format!("recordEntity={}", encode(&entity)),
+            format!("recordId={}", encode(&id)),
+        ];
+        if !title.is_empty() {
+            query.push(format!("recordTitle={}", encode(&title)));
+        }
+        let (path, fragment) = url
+            .split_once('#')
+            .map_or((url, ""), |(path, fragment)| (path, fragment));
+        let joined = format!(
+            "{path}{}{}",
+            if path.contains('?') { "&" } else { "?" },
+            query.join("&")
+        );
+        if fragment.is_empty() {
+            joined
+        } else {
+            format!("{joined}#{fragment}")
+        }
     }
 
     /// The last messages, oldest first.
@@ -275,14 +436,44 @@ impl Session {
                 rows.push(row("Apps", &app.title, &url, MenuAct::Url(url.clone())));
             }
         }
-        let mut seen = BTreeSet::new();
-        for location in self.nav.history().rev() {
-            let url = location_text(location);
-            if hit(&url) && seen.insert(url.clone()) && seen.len() <= 8 {
-                rows.push(row("Recent", &location.path, &url, MenuAct::Url(url.clone())));
+        // Recent: the records the server lists (as an app home's recent-records) but the screen's own, else the screens this
+        // session went to
+        match self.recent_records.as_deref() {
+            Some(records) if !records.is_empty() => {
+                let shown = self.screen_record();
+                let others = records.iter().filter(|record| {
+                    shown
+                        .as_ref()
+                        .is_none_or(|(entity, id, _)| !(*entity == record.entity && *id == record.id))
+                });
+                for record in others {
+                    let app = self.app_title(&record.app);
+                    if hit(&record.title) || hit(&app) {
+                        rows.push(row("Recent", &record.title, &app, MenuAct::Url(record.url.clone())));
+                    }
+                    if rows.iter().filter(|row| row.group == "Recent").count() >= RECENT_ROWS {
+                        break;
+                    }
+                }
+            }
+            _ => {
+                let mut seen = BTreeSet::new();
+                for location in self.nav.history().rev() {
+                    let url = location_text(location);
+                    if hit(&url) && seen.insert(url.clone()) && seen.len() <= RECENT_ROWS {
+                        rows.push(row("Recent", &location.path, &url, MenuAct::Url(url.clone())));
+                    }
+                }
             }
         }
-        for action in self.shell.actions.iter().chain(&self.shell.quick_create) {
+        let creates = self.quick_create_items();
+        for (action, create) in self
+            .shell
+            .actions
+            .iter()
+            .map(|action| (action, false))
+            .chain(creates.iter().map(|action| (action, true)))
+        {
             if hit(&action.label) {
                 rows.push(row(
                     "Actions",
@@ -290,9 +481,25 @@ impl Session {
                     &action.app,
                     MenuAct::Load {
                         title: action.label.clone(),
-                        url: action.url.clone(),
+                        url: if create {
+                            self.quick_create_url(&action.url)
+                        } else {
+                            action.url.clone()
+                        },
                     },
                 ));
+            }
+        }
+        // the title line's chips, each to its screen
+        for chip in &self.indicators {
+            let text = if chip.title.is_empty() {
+                &chip.label
+            } else {
+                &chip.title
+            };
+            if !chip.url.is_empty() && hit(text) {
+                let url = terminal_url(&chip.url);
+                rows.push(row("Actions", text, &chip.label, MenuAct::Url(url)));
             }
         }
         // The client's own action, after the apps': the other key scheme.
@@ -315,6 +522,97 @@ impl Session {
             text: if go { "/".to_string() } else { String::new() },
             at: 0,
         }));
+        if !go {
+            // an answer that came while the palette was open is shown from this opening
+            if let Some(records) = self.recent_pending.take() {
+                self.recent_records = Some(records);
+            }
+            self.ask_recent_records();
+        }
+    }
+
+    /// The palette's Recent is asked as the palette opens, once the answer is a minute old (or none came): in the
+    /// background, so the palette shows what it has (else the screens gone to) and never waits, and an open renders no
+    /// screen on the server while the answer is fresh. An answer that comes while the palette is open waits for its next
+    /// opening, so no row moves under the user. A failure keeps what was there until the next minute.
+    fn ask_recent_records(&mut self) {
+        let now = Instant::now();
+        if self.recent_at.is_some_and(|at| now.duration_since(at) < RECENT_FRESH) {
+            return;
+        }
+        self.recent_at = Some(now);
+        self.lanes.push(
+            Purpose::RecentRecords,
+            LinkCall::Json {
+                url: "/apps/recentRecords".to_string(),
+                method: "get".to_string(),
+                parameters: BTreeMap::new(),
+            },
+        );
+    }
+
+    /// The records come: each a row to its screen under the apps root, with its parameters.
+    pub(super) fn recent_records_reply(&mut self, result: Result<serde_json::Value, LinkError>) {
+        let Ok(value) = result else {
+            return;
+        };
+        let Some(list) = value.get("records").and_then(serde_json::Value::as_array) else {
+            return;
+        };
+        let records = list
+            .iter()
+            .filter_map(|record| {
+                let app = json_text(record, "app");
+                let title = json_text(record, "title");
+                if app.is_empty() || title.is_empty() {
+                    return None;
+                }
+                let path = json_text(record, "path");
+                let query: Vec<String> = record
+                    .get("parameters")
+                    .and_then(serde_json::Value::as_object)
+                    .into_iter()
+                    .flatten()
+                    .map(|(name, value)| {
+                        let value = value.as_str().map_or_else(|| value.to_string(), str::to_string);
+                        format!("{}={}", encode(name), encode(&value))
+                    })
+                    .collect();
+                let mut url = format!("/apps/{app}");
+                if !path.is_empty() {
+                    url = format!("{url}/{path}");
+                }
+                if !query.is_empty() {
+                    url = format!("{url}?{}", query.join("&"));
+                }
+                Some(RecentRecord {
+                    entity: json_text(record, "recordEntity"),
+                    id: json_text(record, "recordId"),
+                    title,
+                    app,
+                    url,
+                })
+            })
+            .collect();
+        if self
+            .overlays
+            .iter()
+            .any(|overlay| matches!(overlay, Overlay::Palette(_)))
+        {
+            self.recent_pending = Some(records);
+        } else {
+            self.recent_records = Some(records);
+        }
+    }
+
+    /// The title of the app of that name under the apps root, else the name.
+    fn app_title(&self, name: &str) -> String {
+        let url = format!("/apps/{name}");
+        self.shell
+            .apps
+            .iter()
+            .find(|app| terminal_url(&app.url).split(['?', '#']).next() == Some(url.as_str()))
+            .map_or_else(|| name.to_string(), |app| app.title.clone())
     }
 
     pub(super) fn palette_key(&mut self, mut palette: Palette, press: &KeyPress) {
@@ -465,14 +763,17 @@ impl Session {
                 }
                 return;
             }
-            // The first letter of an entry picks it.
+            // An entry's key (`shortcut`) picks it; else the first letter of an entry.
             Key::Char(ch) if press.is_plain() => {
-                let found = menu.items.iter().position(|entry| {
-                    entry
-                        .label
-                        .chars()
-                        .next()
-                        .is_some_and(|first| first.eq_ignore_ascii_case(ch))
+                let keyed = menu.items.iter().position(|entry| entry.act.key() == Some(*ch));
+                let found = keyed.or_else(|| {
+                    menu.items.iter().position(|entry| {
+                        entry
+                            .label
+                            .chars()
+                            .next()
+                            .is_some_and(|first| first.eq_ignore_ascii_case(ch))
+                    })
                 });
                 if let Some(at) = found {
                     let act = menu.items[at].act.clone();
@@ -488,6 +789,8 @@ impl Session {
     pub(super) fn run_menu(&mut self, act: MenuAct) {
         match act {
             MenuAct::Link(id) => self.follow_link(&id),
+            MenuAct::Submit(id) => self.submit_form_of(&id, None, false),
+            MenuAct::Key(_, act) => self.run_menu(*act),
             MenuAct::Url(url) => self.follow_url(&terminal_url(&url)),
             MenuAct::Dialog(id) => self.open_dialog(&id),
             MenuAct::Load { title, url } => self.open_extra(QUICK, &title, &url),
@@ -545,19 +848,26 @@ impl Session {
             .filter(|link| !link.disabled)
             .map(|link| MenuEntry {
                 label: link.text.clone(),
-                act: MenuAct::Link(link.id.clone()),
+                act: self.keyed(MenuAct::Link(link.id.clone()), &link.id),
             })
-            .chain(menu.dialogs.iter().map(|(id, label)| MenuEntry {
+            .chain(menu.dialogs.iter().map(|(dialog, label)| MenuEntry {
                 label: label.clone(),
-                act: MenuAct::Dialog(id.clone()),
+                act: self.keyed(MenuAct::Dialog(dialog.clone()), dialog),
             }))
             .collect();
         self.open_menu_at(if menu.text.is_empty() { "More" } else { &menu.text }, items, id);
     }
 
-    /// F10: the screen's button menus, then the focused list's row actions and tools.
+    /// F10: the screen's actions with a key, its button menus, then the focused list's row actions and tools.
     pub(super) fn open_actions(&mut self) {
-        let mut items = Vec::new();
+        let mut items: Vec<MenuEntry> = self
+            .shortcuts()
+            .into_iter()
+            .map(|shortcut| MenuEntry {
+                label: shortcut.label.clone(),
+                act: Self::shortcut_act(shortcut),
+            })
+            .collect();
         for menu in self.index.menus.values() {
             for link in menu.links.iter().filter_map(|link| self.index.links.get(link)) {
                 if !link.disabled {
@@ -567,7 +877,7 @@ impl Session {
                         } else {
                             format!("{} ▸ {}", menu.text, link.text)
                         },
-                        act: MenuAct::Link(link.id.clone()),
+                        act: self.keyed(MenuAct::Link(link.id.clone()), &link.id),
                     });
                 }
             }
@@ -578,7 +888,7 @@ impl Session {
                     } else {
                         format!("{} ▸ {}", menu.text, label)
                     },
-                    act: MenuAct::Dialog(id.clone()),
+                    act: self.keyed(MenuAct::Dialog(id.clone()), id),
                 });
             }
         }
@@ -688,14 +998,13 @@ impl Session {
     /// F6: the apps' quick create items, each a form in a dialog.
     pub(super) fn open_quick_create(&mut self) {
         let items = self
-            .shell
-            .quick_create
+            .quick_create_items()
             .iter()
             .map(|action| MenuEntry {
                 label: action.label.clone(),
                 act: MenuAct::Load {
                     title: action.label.clone(),
-                    url: action.url.clone(),
+                    url: self.quick_create_url(&action.url),
                 },
             })
             .collect();
@@ -798,6 +1107,27 @@ impl Session {
         }
     }
 
+    /// The title line's chips are asked: when the shell data comes, and on a push one of them names.
+    pub(super) fn read_indicators(&mut self) {
+        self.lanes.push(
+            Purpose::Indicators,
+            LinkCall::Json {
+                url: "/shellIndicators".to_string(),
+                method: "get".to_string(),
+                parameters: BTreeMap::new(),
+            },
+        );
+    }
+
+    /// The chips come back; a failure keeps the ones shown (the browser asks again later; here the next push or shell).
+    pub(super) fn indicators_reply(&mut self, result: Result<serde_json::Value, LinkError>) {
+        if let Ok(value) = result {
+            let (chips, topics) = crate::link::indicators_of(&value);
+            self.indicators = chips;
+            self.indicator_topics = topics;
+        }
+    }
+
     /// How long until the counters are read again: a minute, or ten while the link pushes.
     pub(super) fn counts_every(&self) -> Duration {
         Duration::from_secs(if self.pushed {
@@ -820,6 +1150,13 @@ impl Session {
             return;
         }
         self.read_counts();
+        if self
+            .indicator_topics
+            .iter()
+            .any(|prefix| push.topic.starts_with(prefix.as_str()))
+        {
+            self.read_indicators();
+        }
         if !push.title.is_empty() && !self.message_is_error() {
             self.set_message(push.title.clone(), false);
         }

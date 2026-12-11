@@ -1593,6 +1593,11 @@ fn a_status_bar_shows_the_stages_and_the_transitions_of_the_flow() {
         out.contains(r#"action="/setStatus" :parameters="{'entitySyncId':'S1'}" title="Sync S1""#),
         "{out}"
     );
+    // the keys of its buttons by status, which m-status-bar puts on them as data-shortcut (moqui.statusShortcuts)
+    assert!(
+        out.contains(r#"shortcuts="EsComplete:p, EsOtherError:Q, EsNotStarted:?""#),
+        "{out}"
+    );
     let read_only = bar("ReadOnly");
     assert_eq!(states(&read_only).len(), 3);
     assert!(buttons(&read_only).is_empty());
@@ -1635,8 +1640,10 @@ fn a_status_bar_shows_the_stages_and_the_transitions_of_the_flow() {
         r#"<div id="SyncStatus" class="status-bar" data-status="EsRunning">"#,
         r#"<span class="status-chip" data-state="done" data-color="grey-7" data-stage="EsNotStarted">&check; Not Started</span>"#,
         r#"data-state="current" data-color="primary" data-stage="EsRunning" aria-current="step">Running</span>"#,
-        r#"<input type="hidden" name="entitySyncId" value="S1"><input type="hidden" name="statusId" value="EsComplete"><button type="submit" data-btn="primary" data-to-status="EsComplete" data-confirm="Complete: Sync S1?">Complete</button>"#,
-        r#"data-btn="danger" data-to-status="EsOtherError""#,
+        r#"<input type="hidden" name="entitySyncId" value="S1"><input type="hidden" name="statusId" value="EsComplete"><button type="submit" data-btn="primary" data-to-status="EsComplete" data-confirm="Complete: Sync S1?" accesskey="p">Complete</button>"#,
+        r#"data-btn="danger" data-to-status="EsOtherError" data-confirm="Error: Sync S1?" accesskey="Q""#,
+        // a key the shortcuts give is written as it is: the lint reports a reserved one (?), which never acts
+        r#"data-to-status="EsNotStarted" data-confirm="Reset Not Started: Sync S1?" accesskey="?""#,
     ] {
         assert!(html.contains(expected), "{expected} in {html}");
     }
@@ -1921,12 +1928,12 @@ fn form_list_views_and_the_markdown_view() {
         "'groups':[{'field':'owner','label':'owner','columns':[],'flow':{}},{'field':'stage','label':'Stage'}]",
         "'allRows':true,'rowsUrl':'/actions/Grouped','listName':'taskList','maxRows':50",
         r#":peek="{'url':'/open','parameters':{},'keyField':'taskId'}""#,
-        r#"<div class="tr" data-row="0">"#,
+        r#"<div role="row" class="tr" data-row="0" tabindex="0" aria-selected="true">"#,
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
     }
     assert!(
-        out.contains(r#"<div class="tr"><m-form name="Tasks_0""#),
+        out.contains(r#"<div role="row" class="tr" tabindex="0" aria-selected="true"><m-form name="Tasks_0""#),
         "no index without a peek-url: {out}"
     );
     // view-tree: its settings (the columns less the roll-up, the roll-up's title, the transitions), the rows' parent, child count
@@ -1940,7 +1947,7 @@ fn form_list_views_and_the_markdown_view() {
         "'transition':'/moveTask'",
         "{'nodeId':'N2','label':'Sign-in','parentId':'N1','kids':0,'totalPoints':8}",
         r#"<template v-slot:tree_1="mqTree"><m-form name="Outline_t1" id="Outline_t1" action="/open""#,
-        r#"<div class="td"><div class="m-tree-cell row no-wrap items-center"><m-tree-lead :t="mqTree.t"></m-tree-lead><div class="m-tree-label">"#,
+        r#"<div role="gridcell" class="td"><div class="m-tree-cell row no-wrap items-center"><m-tree-lead :t="mqTree.t"></m-tree-lead><div class="m-tree-label">"#,
         r#"<m-text-line id="Outline_points_t1""#,
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
@@ -2005,7 +2012,9 @@ fn a_row_selection_condition_and_a_view_move_condition_turn_them_off() {
         );
         // the rows as a list's with no row-selection: the row's form first
         assert!(
-            off.contains(&format!(r#"<div class="tr"><m-form name="{name}_0""#)),
+            off.contains(&format!(
+                r#"<div role="row" class="tr" tabindex="0" aria-selected="true"><m-form name="{name}_0""#
+            )),
             "{off}"
         );
     }
@@ -2048,6 +2057,8 @@ fn a_status_board_has_the_columns_and_flow_of_the_status_type() {
         "'colors':{'EsNotStarted':'grey-7','EsRunning':'primary','EsComplete':'positive','EsOtherError':'negative'}",
         "'columnOrder':['EsComplete','EsRunning']",
         "'statusId':'EsRunning','statusId_display':'Running'",
+        // a status word, which a list cell keeps on its line
+        r#"class="m-status""#,
         // status-flow-id: that flow's transitions are the drag hints, not Default's
         "'statusFlowId':'FastSync'",
         "'flow':{'EsNotStarted':['EsComplete']}",
@@ -2274,4 +2285,180 @@ fn a_qvue_only_screen_asked_for_in_html_under_apps_opens_in_material() {
     let elsewhere = get("/Only", &[]);
     assert_eq!(elsewhere.status, 404, "{}", elsewhere.body_text());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// F2: a link, a dialog's button and a submit with a `shortcut` carry `data-shortcut` (which the shell's keymap clicks)
+/// and show the key in an m-kbd; a dialog takes it as its `shortcut` property; a key that is not one character and one in
+/// a list row are left out. html writes the key as the accesskey.
+#[test]
+fn a_shortcut_marks_its_element_and_shows_its_key() {
+    let out = render_mode("keys", "", "qvt", &[]);
+    for expected in [
+        r#"data-shortcut="h" aria-keyshortcuts="h""#,
+        r#"<span class="m-kbd m-shortcut" aria-hidden="true">h</span>"#,
+        r#"data-shortcut="R" aria-keyshortcuts="Shift+R""#,
+        r#"shortcut="d""#,
+        r#"shortcut="l""#,
+        r#"data-shortcut="w""#,
+        r#"data-shortcut="y""#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    for absent in [r#"data-shortcut="x""#, "ctrl+s", r#"shortcut="x""#] {
+        assert!(!out.contains(absent), "{absent} in {out}");
+    }
+    let html = render_mode("keys", "", "html", &[]);
+    // a container-dialog's and a dynamic-dialog's button too
+    for expected in [
+        r#"accesskey="h""#,
+        r#"accesskey="R""#,
+        r#"accesskey="w""#,
+        r#"accesskey="d""#,
+        r#"accesskey="l""#,
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    assert!(!html.contains(r#"accesskey="x""#), "{html}");
+}
+
+/// F3 and F7 (plans/archive/MR-Upgrade-Framework.md): a list's rows take a roving tabindex (the first 0, the others -1), the cell
+/// of its `row-open-field` is `data-row-open` (Enter on a row follows its link), and a dialog with `keep-open` passes it and
+/// its `keep-values` to its component; one without keep-open passes neither.
+#[test]
+fn a_list_row_takes_the_row_keys_and_a_keep_open_dialog_says_so() {
+    let out = render_mode("entry", "", "qvt", &[]);
+    for expected in [
+        // a grid: its rows and cells by their roles, the row the keys act on aria-selected (round 2)
+        r#"<div role="grid" class="table q-table" id="Lines_table""#,
+        r#"<div role="row" class="tr" tabindex="0" aria-selected="true">"#,
+        r#"<div role="row" class="tr" tabindex="-1" aria-selected="false">"#,
+        r#"<div role="rowgroup" class="tbody">"#,
+        r#"<m-container-dialog id="AddLineDialog""#,
+        r#"keep-open keep-values="partyId, fromDate">"#,
+        r#"<m-dynamic-dialog id="QuickAdd""#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    assert_eq!(out.matches(r#"tabindex="0""#).count(), 1, "{out}");
+    assert_eq!(
+        out.matches("data-row-open").count(),
+        2,
+        "the Line cell of each row: {out}"
+    );
+    let open = out.find("data-row-open").unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        out[open..]
+            .find("lineId=L1")
+            .is_some_and(|at| at < out[open..].find("partyId=P2").unwrap_or(usize::MAX)),
+        "{out}"
+    );
+    let quick = out.find("<m-dynamic-dialog").unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        out[quick..]
+            .split('>')
+            .next()
+            .is_some_and(|tag| tag.contains(" keep-open") && !tag.contains("keep-values")),
+        "{out}"
+    );
+    let once = out
+        .find(r#"<m-container-dialog id="OnceDialog""#)
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(!out[once..].split('>').next().unwrap_or("").contains("keep-"), "{out}");
+    assert_compiles(&["entry".to_string()], std::slice::from_ref(&out));
+}
+
+/// A form-list's `focus-field` (plans/archive/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
+/// the first data row's form (Counts) or, when only the add row takes input in it, that row's form (Lines); an add row whose
+/// form does not have it comes back to it, or to its first field, after its own save (`refocus-field`).
+#[test]
+fn a_list_focus_field_goes_to_the_first_row_that_takes_it_and_an_add_row_comes_back_to_it() {
+    let out = render_mode("entry-list", "", "qvt", &[]);
+    let tag = |id: &str| {
+        let at = out
+            .find(&format!(r#"<m-form name="{id}""#))
+            .unwrap_or_else(|| panic!("{id} in {out}"));
+        out[at..].split('>').next().unwrap_or("").to_string()
+    };
+    assert!(tag("Lines_last").contains(r#"focus-field="productId""#), "{out}");
+    assert!(!tag("Lines_last").contains("refocus-field"), "{out}");
+    assert!(!tag("Lines_0").contains("focus-field"), "{out}");
+    assert!(tag("Counts_0").contains(r#"focus-field="quantity""#), "{out}");
+    assert!(!tag("Counts_1").contains("focus-field"), "{out}");
+    assert!(tag("Counts_last").contains(r#"refocus-field="quantity""#), "{out}");
+    assert_eq!(out.matches(r#" focus-field="#).count(), 2, "{out}");
+    // a box with an id is remembered by the screen that holds it: a hash of its location, the same each render
+    let memory = |out: &str| {
+        let at = out
+            .find(r#"<m-container-box id="Notes""#)
+            .unwrap_or_else(|| panic!("{out}"));
+        let tag = out[at..].split('>').next().unwrap_or("").to_string();
+        tag.split("memory-key=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or("")
+            .to_string()
+    };
+    assert!(memory(&out).starts_with('s') && memory(&out).len() > 2, "{out}");
+    assert_eq!(memory(&out), memory(&render_mode("entry-list", "", "qvt", &[])));
+    assert_compiles(&["entry-list".to_string()], std::slice::from_ref(&out));
+}
+
+/// F1 (plans/archive/MR-Upgrade-Framework.md): a form-single field that only shows a value (a display, an anchor link) has the box
+/// `m-field-ro`, and its widgets `compact-text`, which compact density draws as label and value text in columns; an id
+/// field's display is `m-id` (the mono font). A display beside a button, one in a field-row-big and a field with an input
+/// keep their boxes, and a box-less widget after a shows-only box is not drawn as text. html draws every display as its
+/// label and text already.
+#[test]
+fn a_field_that_only_shows_a_value_is_marked_for_the_compact_text_form() {
+    let out = render_mode("fields-text", "", "qvt", &[]);
+    assert_eq!(out.matches(r#"class="q-ma-sm m-field-ro""#).count(), 3, "{out}");
+    assert_eq!(out.matches("compact-text").count(), 3, "{out}");
+    for expected in [
+        r#"<m-display name="orderId" id="OrderHeader_orderId_display" label="Order" label-wrapper compact-text class="String m-id""#,
+        r#"<m-display name="grandTotal" id="OrderHeader_grandTotal_display" label="Total" label-wrapper compact-text class="Double""#,
+        r#"<m-field label="Placed by" compact-text>"#,
+        r#"<m-display name="statusId" id="OrderHeader_statusId_display" label="Status" label-wrapper class="String m-id""#,
+        r#"<div class="big-row-item"><m-display name="customerNote" id="OrderHeader_customerNote_display" label="Customer note" label-wrapper class="String""#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    // a field with no box (a hidden and a display) after a shows-only box is not drawn as text: the box's close ends it
+    let currency = out
+        .find(r#"id="OrderHeader_currencyUomId_display""#)
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        !out[currency..].split('>').next().unwrap_or("").contains("compact-text"),
+        "{out}"
+    );
+    let note = out.find(r#"name="note""#).unwrap_or_else(|| panic!("{out}"));
+    let note_box = out[..note].rfind("<div class=").unwrap_or(0);
+    assert!(
+        out[note_box..note].starts_with(r#"<div class="q-ma-sm">"#),
+        "{}",
+        &out[note_box..note]
+    );
+    let html = render_mode("fields-text", "", "html", &[]);
+    assert!(html.contains(r#"<span class="display String">SO100</span>"#), "{html}");
+}
+
+/// A record screen that declares `peek` (the compact form its peek pane asks for) renders with it, but no URL built in
+/// the render carries it: a form's answer and a link out of the pane open the full screen.
+#[test]
+fn a_url_built_in_a_peek_render_does_not_carry_peek() {
+    let out = render_mode(
+        "Peek",
+        "/Order",
+        "qvt",
+        &[("orderId", "O7"), ("peek", "true"), ("lastStandalone", "true")],
+    );
+    for expected in [
+        r#"href="/Order/update?orderId=O7""#,
+        r#"href="/Order?orderId=O7""#,
+        r#"action="/Order/update""#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    // the screen still reads it
+    assert!(out.contains("compact: true"), "{out}");
+    assert!(!out.contains("&amp;peek") && !out.contains("?peek"), "{out}");
 }

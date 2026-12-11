@@ -44,7 +44,7 @@ pub use decode::{Decoded, Decoder};
 pub use edit::{row_col, Edited, Limits};
 pub use forms::{
     field_keys, parameter_keys, ComponentInfo, DynamicInfo, Extra, FieldInfo, FocusItem, FocusKind, FormInfo, Index,
-    LinkInfo, MenuInfo, RowInfo, Scope, TabInfo, TreeInfo, WizardInfo,
+    LinkInfo, MenuInfo, RowInfo, Scope, Shortcut, TabInfo, TreeInfo, WizardInfo,
 };
 pub use keys::{
     merge_keys, scheme_keys, Action, Key, KeyMap, KeyPress, KeyScheme, MergeSkip, Mouse, MouseKind, Target, ACTIONS,
@@ -56,9 +56,10 @@ pub use layout::{
     LaidOut, Piece, Plain, Shown, TreeMark, TreeRow, WidthClass, DRAWER_DOCK_AT, DRAWER_WIDTH, PAGE_ROWS,
 };
 pub use link::{
-    counts_of, gallery_link, row_link, row_link_target, AdminAccount, AdminSetup, CodeAsk, FakeLink, LinkCall,
-    LinkError, MenuItem, Push, PushSink, Pushes, RawBody, Reply, ScreenLink, Sendable, ShellAction, ShellInfo,
-    Subscription, TransitionOutcome, GALLERY_DETAIL_JSON, GALLERY_DETAIL_PATH, GALLERY_LIST_JSON, GALLERY_LIST_PATH,
+    counts_of, gallery_link, indicators_of, row_link, row_link_target, AdminAccount, AdminSetup, CodeAsk, FakeLink,
+    Indicator, LinkCall, LinkError, MenuItem, Push, PushSink, Pushes, RawBody, Reply, ScreenLink, Sendable,
+    ShellAction, ShellInfo, ShellKey, Subscription, TransitionOutcome, GALLERY_DETAIL_JSON, GALLERY_DETAIL_PATH,
+    GALLERY_LIST_JSON, GALLERY_LIST_PATH,
 };
 pub use markdown::blocks as markdown_blocks;
 pub use model::{

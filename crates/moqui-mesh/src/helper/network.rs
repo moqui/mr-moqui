@@ -13,16 +13,17 @@
  */
 
 //! A radio driven by a helper process (plans/archive/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Mesh-Helper.md): the
-//! [`MeshNetwork`] over [`super::proto`], by starting and watching the helper as a process of its own. mr-moqui links
-//! nothing of the helper's: it starts the program the operator installed (`mr-gpl-helper meshtastic --serial ...`) and
-//! speaks JSON lines to it.
+//! [`MeshNetwork`] over [`super::proto`], a [`Layer`] over moqui-helper's supervisor, which starts and watches the
+//! helper as a process of its own. mr-moqui links nothing of the helper's: it starts the program the operator installed
+//! (`moqui-gpl-helper meshtastic --serial ...`) and speaks JSON lines to it.
 //!
-//! - **The process** ([`Spawn`]): started with the radio's link on its command line ([`HelperLaunch`]); its standard
-//!   input carries the commands, its standard output the answers and events, read a bounded line at a time
-//!   ([`read_line`]), and its standard error its log, kept as the radio's log lines ([`HelperNetwork::log_tail`], at
-//!   most [`LOG_LINES`] of at most [`LOG_LINE_MAX`] bytes, and each to `tracing`, at most [`LOG_RATE`] a second). A
-//!   program that is not installed (its spawn fails with `NotFound`) is said as such ([`NOT_INSTALLED`]) and looked for
-//!   again with the backoff; nothing else of the server waits on it.
+//! - **The process** is moqui-helper's ([`Supervisor`], plans/archive/Media.md §2.3): started with the radio's link on its
+//!   command line ([`HelperLaunch`]), its input written by a thread of its own through a bounded queue
+//!   ([`WRITE_QUEUE`]: a helper that does not read fills the queue, never a caller's thread or a lock, and a full queue
+//!   counts as no answer), its output read a bounded line at a time, its standard error kept as the radio's log lines
+//!   ([`HelperNetwork::log_tail`]), its environment cut to the path, home, locale and log filter, killed with its process
+//!   group. A program that is not installed is said as such ([`NOT_INSTALLED`]) and looked for again with the backoff;
+//!   nothing else of the server waits on it.
 //! - **The hello** first: the helper's version agreed must be one this side speaks and its network the radio's, else
 //!   the link is refused ([`Refusal`]) and the helper stopped. Commands carry ids of this link's own; each answer comes to
 //!   the caller waiting for its id, and one with no answer in its time is a [`MeshError::Timeout`], its late answer
@@ -30,14 +31,11 @@
 //! - **Restart with backoff.** The helper ending (its output closed) is the radio's link lost: every command waiting is
 //!   answered not connected, and the helper is started again after `backoff_min`, doubling to `backoff_max`, the wait
 //!   back at its least after a run that lasted. A helper that stops answering ([`HUNG_TIMEOUTS`] commands in a row with
-//!   no answer in their time, its input not read, or its hello not answered) is killed and started again the same way,
-//!   the row saying why. Its arguments are made again at each start, so a TCP host is resolved and checked again.
-//! - **Writing** goes through a writer thread of its own, fed by a bounded queue ([`WRITE_QUEUE`]): a helper that does
-//!   not read its input fills the queue, never a caller's thread or a lock, and a full queue counts as no answer.
+//!   no answer in their time, its input not read, or its hello not answered: this layer's watchdog, moqui-helper's
+//!   `NoAnswerCount`) is killed and started again the same way, the row saying why. Its arguments are made again at
+//!   each start, so a TCP host is resolved and checked again.
 //! - **Stop** ([`HelperNetwork::close`], or dropping it): its standard input closed, which ends the helper, then a kill
 //!   of its process group after [`STOP_GRACE`] (at once for a hung one), so close never hangs.
-//! - **The environment** of the helper is the server's `PATH`, `HOME`, `LANG`, `LC_*` and `RUST_LOG` only: no secret of
-//!   the server's environment reaches it.
 //! - **Bounded state.** At most [`MAX_CONTACTS`] nodes are kept (the least recently heard go), and a send's wait for
 //!   its delivery is forgotten past the network's acknowledgement wait. Events before the hello are dropped.
 //! - **Who sent a message.** A direct message's sender is its node (`from`, the node number); `sender_key` is set only
@@ -52,17 +50,17 @@
 //!   index and name, the nodes heard with their positions.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{self, BufReader, Read, Write};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use moqui_helper::process::{Backoff, Ended, Handshake, HangPolicy, Layer, Link, NoAnswerCount, SendError, Supervisor};
+pub use moqui_helper::process::{
+    CommandSpawn, HelperChild, HelperProcess, Spawn, LOG_LINES, LOG_LINE_MAX, LOG_RATE, NOT_INSTALLED, STOP_GRACE,
+    WRITE_QUEUE,
+};
+
 use super::proto::{
-    self, read_line, write_line, ClientHello, Collected, ContactsCollector, ErrorCode, FromHelper, Outcome, ReadLine,
-    Request, MAX_CONTACTS,
+    self, ClientHello, Collected, ContactsCollector, ErrorCode, FromHelper, Outcome, Request, MAX_CONTACTS,
 };
 use crate::meshcore::ConnectOptions;
 use crate::network::{
@@ -70,151 +68,23 @@ use crate::network::{
     NetworkTraits, NodeKey, NodeKind, RadioSettings, RadioState,
 };
 
-/// What a radio's row says when its helper's program is not installed.
-pub const NOT_INSTALLED: &str = "needs mr-gpl-helper installed";
-/// How long a helper has to end after its standard input closes, before it is killed.
-pub const STOP_GRACE: Duration = Duration::from_secs(3);
-/// The helper's log lines kept.
-pub const LOG_LINES: usize = 50;
-/// The bytes of a log line kept (the helper writes at most 400).
-pub const LOG_LINE_MAX: usize = 400;
-/// The log lines a second passed on to `tracing`; past them they are only kept.
-pub const LOG_RATE: u32 = 50;
 /// The wait for the hello's answer, at least (the helper answers at once).
 const HELLO_WAIT: Duration = Duration::from_secs(5);
 /// How long a send waits for the radio to take it, past the command timeout (the helper answers `accepted` from the
 /// radio's queue, or after 3 seconds).
 const ACCEPT_SLACK: Duration = Duration::from_secs(5);
-/// A run of the helper this long sets the backoff back to its least.
-const RUN_LASTED: Duration = Duration::from_secs(60);
 /// Commands in a row with no answer in their time, after which the helper is taken as hung: killed and started again.
 pub const HUNG_TIMEOUTS: u32 = 3;
-/// The lines waiting for the writer thread; past them the helper is not reading its input.
-pub const WRITE_QUEUE: usize = 64;
 /// How long a node list read stands for a key it did not have, unless a node was heard since.
 pub const CONTACTS_REREAD: Duration = Duration::from_secs(60);
 /// The keys a public key's address is kept for, at most.
 const ADDRESSES_MAX: usize = 2 * MAX_CONTACTS;
-/// The server's environment the helper keeps (and every `LC_*`): nothing else reaches it.
-const KEPT_ENV: [&str; 4] = ["PATH", "HOME", "LANG", "RUST_LOG"];
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// ---- the process ----
-
-/// A helper process as it runs: its pipes and a handle to end it.
-pub struct HelperProcess {
-    pub stdin: Box<dyn Write + Send>,
-    pub stdout: Box<dyn Read + Send>,
-    pub stderr: Option<Box<dyn Read + Send>>,
-    pub child: Box<dyn HelperChild>,
-}
-
-/// The handle of a running helper.
-pub trait HelperChild: Send {
-    /// Its exit, when it has ended: `Some(code)`, `Some(None)` for one ended by a signal; `None` while it runs.
-    fn try_exit(&mut self) -> Option<Option<i32>>;
-    /// Ends it now.
-    fn kill(&mut self);
-}
-
-/// Starts a helper: the real program ([`CommandSpawn`]), or a test's fake.
-pub trait Spawn: Send + Sync {
-    /// Starts it with `args`.
-    ///
-    /// # Errors
-    ///
-    /// The program could not be started (`NotFound` when it is not installed).
-    fn spawn(&self, args: &[String]) -> io::Result<HelperProcess>;
-    /// The program, for the log (`mr-gpl-helper`).
-    fn program(&self) -> String;
-}
-
-/// The program the operator installed, found on the `PATH` or by its path: a program alone, never a command line (no
-/// arguments are read from it).
-#[derive(Clone, Debug)]
-pub struct CommandSpawn {
-    pub program: String,
-}
-
-struct ProcessChild(std::process::Child);
-
-impl HelperChild for ProcessChild {
-    fn try_exit(&mut self) -> Option<Option<i32>> {
-        match self.0.try_wait() {
-            Ok(Some(status)) => Some(status.code()),
-            Ok(None) => None,
-            // nothing more is known of it: as ended
-            Err(_) => Some(None),
-        }
-    }
-
-    /// Its whole process group (it leads one of its own, `process_group(0)`), so nothing it started outlives it. The
-    /// group is signalled only while the child is not reaped: once reaped its pid, and so its group id, may be another
-    /// process's.
-    fn kill(&mut self) {
-        #[cfg(unix)]
-        if matches!(self.0.try_wait(), Ok(None)) {
-            // The child was found not reaped just now, and nothing else reaps it (the `Child` is ours alone):
-            // running, or a zombie, its pid stays reserved, so its group is still its own, never another's.
-            if let Some(pid) = i32::try_from(self.0.id())
-                .ok()
-                .filter(|pid| *pid > 1)
-                .and_then(rustix::process::Pid::from_raw)
-            {
-                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-            }
-        }
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-impl Spawn for CommandSpawn {
-    fn spawn(&self, args: &[String]) -> io::Result<HelperProcess> {
-        let mut command = Command::new(&self.program);
-        // the server's environment is not the helper's: only the path, home, locale and log filter
-        command.env_clear();
-        for (name, value) in std::env::vars_os() {
-            let kept = name
-                .to_str()
-                .is_some_and(|name| KEPT_ENV.contains(&name) || name.starts_with("LC_"));
-            if kept {
-                command.env(name, value);
-            }
-        }
-        command
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        // its own process group: a terminal's interrupt reaches the server, which closes the helper's input itself
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command.spawn()?;
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::other("the helper's pipes were not opened"));
-        };
-        let stderr = child
-            .stderr
-            .take()
-            .map(|stderr| Box::new(stderr) as Box<dyn Read + Send>);
-        Ok(HelperProcess {
-            stdin: Box::new(stdin),
-            stdout: Box::new(stdout),
-            stderr,
-            child: Box::new(ProcessChild(child)),
-        })
-    }
-
-    fn program(&self) -> String {
-        self.program.clone()
-    }
-}
+// ---- the launch ----
 
 /// How a radio's helper is started: the program, its arguments (the subcommand and the radio's link), the network it
 /// must say it drives, and how the link is described.
@@ -302,13 +172,6 @@ enum Lookup {
 
 #[derive(Default)]
 struct State {
-    child: Option<Box<dyn HelperChild>>,
-    /// The current process's output closed.
-    ended: bool,
-    /// Commands in a row that had no answer in their time.
-    timeouts: u32,
-    /// Taken as hung: it is killed and started again.
-    hung: bool,
     next_id: u64,
     waiting: HashMap<u64, Waiter>,
     /// The send each awaited delivery answers, by its command id: when it was sent.
@@ -328,74 +191,64 @@ struct State {
     /// When the node list was last read, and whether a node was heard since.
     contacts_read: Option<Instant>,
     nodes_changed: bool,
+    /// When the radio's status was last read, for the keepalive.
+    status_read: Option<Instant>,
     connects: u32,
     last_frame: Option<Instant>,
     last_error: Option<String>,
     /// The last reason said in a `Disconnected`, so one not changing is said once.
     said_down: Option<String>,
-    log: VecDeque<String>,
-    log_second: Option<(Instant, u32)>,
-    spawns: u32,
 }
 
 struct Shared {
     launch: HelperLaunch,
     options: ConnectOptions,
+    /// The helper's process as moqui-helper's supervisor runs it: lines written to it, its end, its log.
+    link: Arc<Link>,
     state: Mutex<State>,
-    /// The queue of the writer thread that owns the helper's standard input: a write that blocks holds no lock.
-    writer: Mutex<Option<SyncSender<String>>>,
     answered: Condvar,
     events: Mutex<VecDeque<MeshEvent>>,
     arrived: Condvar,
-    stop: AtomicBool,
+    /// This layer's watchdog: hung after [`HUNG_TIMEOUTS`] commands in a row with no answer.
+    watchdog: NoAnswerCount,
 }
 
 /// A radio reached through its helper. See the module notes.
 pub struct HelperNetwork {
     shared: Arc<Shared>,
-    supervisor: Mutex<Option<JoinHandle<()>>>,
+    supervisor: Supervisor,
 }
 
 impl HelperNetwork {
     /// Starts the helper `launch` names, in the background, and again after each end.
     pub fn start(launch: HelperLaunch, options: ConnectOptions) -> HelperNetwork {
+        let link = Link::new(format!("Mesh helper ({})", launch.link));
+        let spawn = Arc::clone(&launch.spawn);
+        let backoff = Backoff::new(options.backoff_min, options.backoff_max);
         let shared = Arc::new(Shared {
             launch,
             options,
+            link: Arc::clone(&link),
             state: Mutex::new(State {
                 next_id: 1,
                 ..State::default()
             }),
-            writer: Mutex::new(None),
             answered: Condvar::new(),
             events: Mutex::new(VecDeque::new()),
             arrived: Condvar::new(),
-            stop: AtomicBool::new(false),
+            watchdog: NoAnswerCount::new(HUNG_TIMEOUTS),
         });
-        let running = Arc::clone(&shared);
-        let supervisor = std::thread::Builder::new()
-            .name("moqui-mesh-helper".to_string())
-            .spawn(move || supervise(&running))
-            .map_err(|error| tracing::error!("Mesh helper: its supervisor did not start: {error}"))
-            .ok();
-        HelperNetwork {
-            shared,
-            supervisor: Mutex::new(supervisor),
-        }
+        let layer: Arc<dyn Layer> = Arc::clone(&shared) as Arc<dyn Layer>;
+        let supervisor = Supervisor::start(link, layer, spawn, backoff, "moqui-mesh-helper");
+        HelperNetwork { shared, supervisor }
     }
 
     /// Stops the helper: its input closed, killed after [`STOP_GRACE`]; nothing starts it again.
     pub fn close(&self) {
-        self.shared.stop.store(true, Ordering::SeqCst);
+        self.shared.link.begin_stop();
         self.shared.answered.notify_all();
         self.shared.arrived.notify_all();
-        stop_process(&self.shared, STOP_GRACE);
-        let handle = lock(&self.supervisor).take();
-        if let Some(handle) = handle {
-            if handle.thread().id() != std::thread::current().id() {
-                let _ = handle.join();
-            }
-        }
+        self.supervisor.close();
     }
 
     /// The radio's state as the helper last said it.
@@ -405,12 +258,12 @@ impl HelperNetwork {
 
     /// The helper's last log lines, oldest first.
     pub fn log_tail(&self) -> Vec<String> {
-        lock(&self.shared.state).log.iter().cloned().collect()
+        self.shared.link.log_tail()
     }
 
     /// How many times the helper was started (for a test of the restart).
     pub fn spawns(&self) -> u32 {
-        lock(&self.shared.state).spawns
+        self.shared.link.spawns()
     }
 
     /// The radio's identity as the helper said it: its address and public key.
@@ -640,7 +493,7 @@ impl Shared {
         let mut events = lock(&self.events);
         if events.len() >= self.options.event_capacity.max(1) {
             events.pop_front();
-            tracing::warn!("Mesh helper ({}): an event was dropped, unread", self.launch.link);
+            tracing::warn!("{}: an event was dropped, unread", self.link.label());
         }
         events.push_back(event);
         drop(events);
@@ -687,24 +540,21 @@ impl Shared {
         let written = Request::new(id, command)
             .encode()
             .map_err(|error| MeshError::Refused(error.to_string()))
-            .and_then(|line| match lock(&self.writer).as_ref() {
-                Some(queue) => queue.try_send(line).map_err(|error| match error {
+            .and_then(|line| {
+                self.link.send(line).map_err(|error| match error {
                     // the helper does not read its input: as a command with no answer
-                    TrySendError::Full(_) => MeshError::Timeout,
-                    TrySendError::Disconnected(_) => MeshError::NotConnected,
-                }),
-                None => Err(MeshError::NotConnected),
+                    SendError::Full => MeshError::Timeout,
+                    SendError::Closed => MeshError::NotConnected,
+                })
             });
         if let Err(error) = written {
             let mut state = lock(&self.state);
             state.waiting.remove(&id);
             state.sends.remove(&id);
+            drop(state);
             if error == MeshError::Timeout {
-                tracing::warn!(
-                    "Mesh helper ({}): its input is full; it is not reading",
-                    self.launch.link
-                );
-                self.no_answer(&mut state);
+                tracing::warn!("{}: its input is full; it is not reading", self.link.label());
+                self.no_answer();
             }
             return Err(error);
         }
@@ -712,11 +562,9 @@ impl Shared {
     }
 
     /// A command with no answer in its time: past [`HUNG_TIMEOUTS`] in a row the helper is taken as hung.
-    fn no_answer(&self, state: &mut State) {
-        state.timeouts += 1;
-        if state.timeouts >= HUNG_TIMEOUTS && !state.hung {
-            state.hung = true;
-            self.answered.notify_all();
+    fn no_answer(&self) {
+        if self.watchdog.no_answer() {
+            self.link.nudge();
         }
     }
 
@@ -728,7 +576,7 @@ impl Shared {
             if let Some(answer) = state.waiting.get_mut(&id).and_then(|waiter| waiter.answer.take()) {
                 state.waiting.remove(&id);
                 if answer != Err(MeshError::NotConnected) {
-                    state.timeouts = 0;
+                    self.watchdog.answered();
                 }
                 return answer;
             }
@@ -736,11 +584,13 @@ impl Shared {
                 return Err(MeshError::NotConnected);
             }
             let now = Instant::now();
-            if now >= deadline || self.stop.load(Ordering::SeqCst) {
+            let stopping = self.link.is_stopping();
+            if now >= deadline || stopping {
                 // a late answer is dropped
                 state.waiting.remove(&id);
-                if !self.stop.load(Ordering::SeqCst) {
-                    self.no_answer(&mut state);
+                drop(state);
+                if !stopping {
+                    self.no_answer();
                 }
                 return Err(MeshError::Timeout);
             }
@@ -769,45 +619,19 @@ impl Shared {
         self.answered.notify_all();
     }
 
-    /// A log line of the helper's standard error: kept, and to `tracing` within [`LOG_RATE`] a second.
-    fn log_line(&self, line: &str) {
-        let mut cut = line.trim_end().to_string();
-        if cut.len() > LOG_LINE_MAX {
-            let mut at = LOG_LINE_MAX;
-            while !cut.is_char_boundary(at) {
-                at -= 1;
-            }
-            cut.truncate(at);
-        }
-        let mut state = lock(&self.state);
-        let now = Instant::now();
-        let second = match state.log_second {
-            Some((since, count)) if now.duration_since(since) < Duration::from_secs(1) => (since, count + 1),
-            _ => (now, 1),
-        };
-        state.log_second = Some(second);
-        if second.1 <= LOG_RATE {
-            tracing::info!("Mesh helper ({}): {cut}", self.launch.link);
-        }
-        if state.log.len() >= LOG_LINES {
-            state.log.pop_front();
-        }
-        state.log.push_back(cut);
-    }
-
     /// A line the helper wrote.
     fn dispatch(&self, line: FromHelper) {
         let mut state = lock(&self.state);
         state.last_frame = Some(Instant::now());
         // any line answering a command, late or a delivery, shows the helper alive: a slow one is not taken as hung
         if line.request_id().is_some() {
-            state.timeouts = 0;
+            self.watchdog.answered();
         }
         // a helper sends no event before it answered the hello: one that does is not believed
         if !state.hello_done && line.request_id().is_none() {
             tracing::debug!(
-                "Mesh helper ({}): an event before its hello dropped ({})",
-                self.launch.link,
+                "{}: an event before its hello dropped ({})",
+                self.link.label(),
                 line.type_name()
             );
             return;
@@ -815,7 +639,7 @@ impl Shared {
         match line {
             FromHelper::Delivery(delivery) => {
                 let Some(sent) = state.sends.remove(&delivery.id) else {
-                    tracing::debug!("Mesh helper ({}): a delivery for no send of ours", self.launch.link);
+                    tracing::debug!("{}: a delivery for no send of ours", self.link.label());
                     return;
                 };
                 drop(state);
@@ -868,12 +692,12 @@ impl Shared {
                     match identity {
                         Some(identity) => {
                             state.identity = Some(identity.clone());
-                            // said once its details are read ([`supervise`])
+                            // said once its details are read (the watch's tick)
                             state.up_pending = Some(identity);
                             drop(state);
-                            self.answered.notify_all();
+                            self.link.nudge();
                         }
-                        None => tracing::warn!("Mesh helper ({}): its link came up with no identity", self.launch.link),
+                        None => tracing::warn!("{}: its link came up with no identity", self.link.label()),
                     }
                 } else {
                     let reason = link.reason.unwrap_or_else(|| "the radio's link is down".to_string());
@@ -883,19 +707,16 @@ impl Shared {
                 }
             }
             FromHelper::Error(error) if error.id.is_none() => {
-                tracing::warn!("Mesh helper ({}): {}: {}", self.launch.link, error.code, error.message);
+                tracing::warn!("{}: {}: {}", self.link.label(), error.code, error.message);
             }
             FromHelper::Unknown { type_name, .. } => {
-                tracing::debug!(
-                    "Mesh helper ({}): a line of type {type_name} passed over",
-                    self.launch.link
-                );
+                tracing::debug!("{}: a line of type {type_name} passed over", self.link.label());
             }
             answer => {
                 let Some(id) = answer.request_id() else { return };
                 let traits = self.launch.traits;
                 let Some(waiter) = state.waiting.get_mut(&id) else {
-                    tracing::debug!("Mesh helper ({}): a late answer to {id} dropped", self.launch.link);
+                    tracing::debug!("{}: a late answer to {id} dropped", self.link.label());
                     return;
                 };
                 waiter.answer = match answer {
@@ -921,7 +742,7 @@ impl Shared {
     /// A message received: direct (with its sender's key only when `pkc`), or on a channel.
     fn message(&self, message: proto::Message) {
         let Some(from) = number_of(&message.from) else {
-            tracing::debug!("Mesh helper ({}): a message from an address not read", self.launch.link);
+            tracing::debug!("{}: a message from an address not read", self.link.label());
             return;
         };
         let sent_at = message
@@ -966,6 +787,126 @@ impl Shared {
                 });
             }
         }
+    }
+
+    /// A link that came up, said once its status, channels and nodes are read: what the session reads at once at a
+    /// connect, the region and preset, the channels and the nodes.
+    fn connect(&self, identity: &proto::Identity) {
+        if let Err(error) = refresh_status(self) {
+            tracing::warn!("{}: the radio's status was not read: {error}", self.link.label());
+        }
+        match self.request(proto::Command::ListChannels, self.options.command_timeout) {
+            Ok(FromHelper::Channels(answer)) => lock(&self.state).status.channels = answer.channels,
+            Ok(_) => {}
+            Err(error) => tracing::warn!("{}: its channels were not read: {error}", self.link.label()),
+        }
+        if let Err(error) = refresh_contacts(self) {
+            tracing::warn!("{}: its nodes were not read: {error}", self.link.label());
+        }
+        if self.link.is_ended() || self.watchdog.hung().is_some() {
+            return;
+        }
+        let mut state = lock(&self.state);
+        state.connected = true;
+        state.connects += 1;
+        state.last_error = None;
+        state.said_down = None;
+        drop(state);
+        self.push(MeshEvent::Connected {
+            identity: identity_of(identity),
+        });
+    }
+}
+
+/// The mesh's side of moqui-helper's supervisor: its arguments and hello, its lines dispatched, its watchdog, and a
+/// link that came up read and said, the status read again each `keepalive`.
+impl Layer for Shared {
+    fn args(&self) -> Result<Vec<String>, String> {
+        (self.launch.args)()
+    }
+
+    fn started(&self) {
+        let mut state = lock(&self.state);
+        state.status.not_installed = false;
+        state.hello_done = false;
+        drop(state);
+        self.watchdog.reset();
+    }
+
+    fn line(&self, line: &str) {
+        match FromHelper::decode(line) {
+            Ok(read) => self.dispatch(read),
+            Err(error) => tracing::warn!("{}: a line dropped: {error}", self.link.label()),
+        }
+    }
+
+    fn handshake(&self) -> Handshake {
+        match hello(self) {
+            Ok(()) => Handshake::Ready,
+            Err(Some(refusal)) => {
+                let reason = match &refusal {
+                    Refusal::Version(text) => format!("the helper speaks another protocol version: {text}"),
+                    Refusal::Network(network) => {
+                        format!("the helper drives {network}, not {}", self.launch.network)
+                    }
+                };
+                lock(&self.state).status.refused = Some(refusal);
+                Handshake::Refused(reason)
+            }
+            Err(None) => Handshake::NoAnswer,
+        }
+    }
+
+    fn hung(&self) -> Option<String> {
+        self.watchdog.hung()
+    }
+
+    fn tick(&self) {
+        let pending = {
+            let mut state = lock(&self.state);
+            if let Some(identity) = state.up_pending.take() {
+                Some(Some(identity))
+            } else {
+                let keepalive_due = state.connected
+                    && self
+                        .options
+                        .keepalive
+                        .is_some_and(|every| state.status_read.is_none_or(|read| read.elapsed() >= every));
+                keepalive_due.then_some(None)
+            }
+        };
+        let Some(pending) = pending else { return };
+        lock(&self.state).status_read = Some(Instant::now());
+        match pending {
+            Some(identity) => self.connect(&identity),
+            None => {
+                if let Err(error) = refresh_status(self) {
+                    tracing::debug!("{}: its status was not read: {error}", self.link.label());
+                }
+            }
+        }
+    }
+
+    fn lost(&self) {
+        let mut state = lock(&self.state);
+        state.hello_done = false;
+        state.up_pending = None;
+        self.fail_waiting(&mut state);
+        state.sends.clear();
+    }
+
+    fn ended(&self, ended: &Ended) {
+        let mut state = lock(&self.state);
+        match ended {
+            Ended::NotInstalled { .. } => state.status.not_installed = true,
+            // the link is lost: said again, though the reason is the last one's
+            Ended::Killed(_) | Ended::Exited(_) => {
+                state.connected = false;
+                state.said_down = None;
+            }
+            Ended::NotStarted(_) | Ended::NotSpawned(_) | Ended::Refused(_) => {}
+        }
+        self.say_down(&mut state, &ended.reason());
     }
 }
 
@@ -1025,210 +966,6 @@ fn refresh_contacts(shared: &Shared) -> Result<Vec<proto::Contact>, MeshError> {
     }
 }
 
-/// Stops the current process: its input closed (the writer's queue dropped), killed after `grace` (a hung one at once).
-/// A writer blocked on a full pipe ends when the kill closes it, so this does not wait past `grace` but for the kill's
-/// own reaping: a helper stuck in uninterruptible sleep (D state, a wedged USB driver) is reaped only once the kernel lets
-/// it go, and a descendant that left its process group (`setsid`) is not killed with it.
-fn stop_process(shared: &Shared, grace: Duration) {
-    *lock(&shared.writer) = None;
-    let mut child = lock(&shared.state).child.take();
-    let Some(child) = child.as_mut() else { return };
-    let until = Instant::now() + grace;
-    while Instant::now() < until {
-        if child.try_exit().is_some() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    if !grace.is_zero() {
-        tracing::warn!(
-            "Mesh helper ({}): it did not end {} seconds after its input closed; killing it",
-            shared.launch.link,
-            grace.as_secs()
-        );
-    }
-    child.kill();
-}
-
-/// Waits `wait` unless stopped.
-fn pause(shared: &Shared, wait: Duration) {
-    let until = Instant::now() + wait;
-    while Instant::now() < until && !shared.stop.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(20).min(until.saturating_duration_since(Instant::now())));
-    }
-}
-
-/// Starts the helper, and again with backoff after each end, until stopped.
-fn supervise(shared: &Arc<Shared>) {
-    let mut backoff = shared.options.backoff_min;
-    while !shared.stop.load(Ordering::SeqCst) {
-        let started = Instant::now();
-        let refused = run_once(shared);
-        if shared.stop.load(Ordering::SeqCst) {
-            break;
-        }
-        if started.elapsed() >= RUN_LASTED {
-            backoff = shared.options.backoff_min;
-        }
-        // a helper refused at its hello waits the longest: starting it again changes nothing until it is replaced
-        let wait = if refused { shared.options.backoff_max } else { backoff };
-        pause(shared, wait);
-        backoff = (backoff * 2).min(shared.options.backoff_max);
-    }
-    stop_process(shared, STOP_GRACE);
-}
-
-/// One run of the helper: started, its hello, then its link watched until its output closes. True when it was
-/// refused at its hello.
-fn run_once(shared: &Arc<Shared>) -> bool {
-    let launch = &shared.launch;
-    // made again at each start: a TCP host resolved and checked again
-    let args = match (launch.args)() {
-        Ok(args) => args,
-        Err(reason) => {
-            tracing::warn!("Mesh helper ({}): not started: {reason}", launch.link);
-            let mut state = lock(&shared.state);
-            shared.say_down(&mut state, &reason);
-            return false;
-        }
-    };
-    let process = match launch.spawn.spawn(&args) {
-        Ok(process) => process,
-        Err(error) => {
-            let mut state = lock(&shared.state);
-            let reason = if error.kind() == io::ErrorKind::NotFound {
-                state.status.not_installed = true;
-                tracing::warn!(
-                    "Mesh helper ({}): {} was not found: {NOT_INSTALLED} (cargo install --git https://github.com/moqui/mr-gpl-helper)",
-                    launch.link,
-                    launch.spawn.program()
-                );
-                format!("{NOT_INSTALLED}: {} was not found", launch.spawn.program())
-            } else {
-                tracing::warn!("Mesh helper ({}): it did not start: {error}", launch.link);
-                format!("the helper did not start: {error}")
-            };
-            shared.say_down(&mut state, &reason);
-            return false;
-        }
-    };
-    let HelperProcess {
-        stdin,
-        stdout,
-        stderr,
-        child,
-    } = process;
-    {
-        let mut state = lock(&shared.state);
-        state.spawns += 1;
-        state.status.not_installed = false;
-        state.child = Some(child);
-        state.ended = false;
-        state.hello_done = false;
-        state.timeouts = 0;
-        state.hung = false;
-    }
-    // the writer thread owns the helper's input: it ends when its queue is dropped, or the pipe is closed by a kill
-    let (queue, lines) = sync_channel::<String>(WRITE_QUEUE);
-    let writer = {
-        let link = launch.link.clone();
-        std::thread::Builder::new()
-            .name("moqui-mesh-helper-in".to_string())
-            .spawn(move || {
-                let mut stdin = stdin;
-                for line in lines {
-                    if let Err(error) = write_line(&mut stdin, &line) {
-                        tracing::debug!("Mesh helper ({link}): its input closed: {error}");
-                        return;
-                    }
-                }
-            })
-    };
-    if let Err(error) = writer {
-        tracing::error!("Mesh helper ({}): its writer did not start: {error}", launch.link);
-        stop_process(shared, Duration::ZERO);
-        return false;
-    }
-    *lock(&shared.writer) = Some(queue);
-    let reader = {
-        let shared = Arc::clone(shared);
-        std::thread::Builder::new()
-            .name("moqui-mesh-helper-out".to_string())
-            .spawn(move || read_output(&shared, stdout))
-    };
-    if let Err(error) = reader {
-        tracing::error!("Mesh helper ({}): its reader did not start: {error}", launch.link);
-        stop_process(shared, Duration::ZERO);
-        return false;
-    }
-    if let Some(stderr) = stderr {
-        let shared = Arc::clone(shared);
-        let _ = std::thread::Builder::new()
-            .name("moqui-mesh-helper-log".to_string())
-            .spawn(move || read_log(&shared, stderr));
-    }
-    // why it ended, when this side ended it
-    let mut ended_why: Option<String> = None;
-    let refused = match hello(shared) {
-        Ok(()) => {
-            ended_why = watch(shared);
-            false
-        }
-        Err(Some(refusal)) => {
-            let reason = match &refusal {
-                Refusal::Version(text) => format!("the helper speaks another protocol version: {text}"),
-                Refusal::Network(network) => {
-                    format!("the helper drives {network}, not {}", launch.network)
-                }
-            };
-            tracing::error!("Mesh helper ({}): refused: {reason}", launch.link);
-            let mut state = lock(&shared.state);
-            state.status.refused = Some(refusal);
-            shared.say_down(&mut state, &reason);
-            drop(state);
-            stop_process(shared, STOP_GRACE);
-            true
-        }
-        Err(None) => {
-            if !lock(&shared.state).ended {
-                ended_why = Some("the helper did not answer its hello".to_string());
-            }
-            false
-        }
-    };
-    // a helper that stopped answering is killed at once, not given the grace to end by itself
-    let grace = if ended_why.is_some() {
-        Duration::ZERO
-    } else {
-        STOP_GRACE
-    };
-    // its output closed (or it was refused): the link is lost
-    let exit = {
-        *lock(&shared.writer) = None;
-        let mut state = lock(&shared.state);
-        state.hello_done = false;
-        state.up_pending = None;
-        shared.fail_waiting(&mut state);
-        state.sends.clear();
-        state.child.as_mut().and_then(|child| child.try_exit())
-    };
-    stop_process(shared, grace);
-    if !refused && !shared.stop.load(Ordering::SeqCst) {
-        let reason = match (ended_why, exit) {
-            (Some(why), _) => format!("{why}: killed and started again"),
-            (None, Some(Some(2))) => "the helper ended: it speaks another protocol version (exit 2)".to_string(),
-            (None, Some(Some(code))) => format!("the helper ended (exit {code})"),
-            (None, _) => "the helper ended".to_string(),
-        };
-        tracing::warn!("Mesh helper ({}): {reason}; started again with backoff", launch.link);
-        let mut state = lock(&shared.state);
-        state.connected = false;
-        state.said_down = None;
-        shared.say_down(&mut state, &reason);
-    }
-    refused
-}
-
 /// The hello and its answer. `Err(Some)` refused, `Err(None)` no answer (the helper ended or did not answer).
 fn hello(shared: &Shared) -> Result<(), Option<Refusal>> {
     let (client, version) = &shared.launch.client;
@@ -1239,7 +976,7 @@ fn hello(shared: &Shared) -> Result<(), Option<Refusal>> {
         Ok(_) => return Err(None),
         Err(MeshError::Refused(text)) if text.starts_with("version") => return Err(Some(Refusal::Version(text))),
         Err(error) => {
-            tracing::warn!("Mesh helper ({}): no answer to its hello: {error}", shared.launch.link);
+            tracing::warn!("{}: no answer to its hello: {error}", shared.link.label());
             return Err(None);
         }
     };
@@ -1250,8 +987,8 @@ fn hello(shared: &Shared) -> Result<(), Option<Refusal>> {
         return Err(Some(Refusal::Network(hello.network)));
     }
     tracing::info!(
-        "Mesh helper ({}): {} {} speaks protocol {} for {}",
-        shared.launch.link,
+        "{}: {} {} speaks protocol {} for {}",
+        shared.link.label(),
         hello.helper,
         hello.helper_version,
         hello.protocol,
@@ -1259,6 +996,7 @@ fn hello(shared: &Shared) -> Result<(), Option<Refusal>> {
     );
     let mut state = lock(&shared.state);
     state.hello_done = true;
+    state.status_read = Some(Instant::now());
     state.status.refused = None;
     state.status.helper = Some((hello.helper.clone(), hello.helper_version.clone()));
     state.status.limits = hello.limits.clone();
@@ -1267,116 +1005,6 @@ fn hello(shared: &Shared) -> Result<(), Option<Refusal>> {
         state.up_pending = Some(identity);
     }
     Ok(())
-}
-
-/// The link watched until the helper's output closes, or it is taken as hung (why, then): a link that came up said
-/// once its status, channels and nodes are read; the status read again each `keepalive`.
-fn watch(shared: &Shared) -> Option<String> {
-    let mut status_read = Instant::now();
-    loop {
-        let pending = {
-            let mut state = lock(&shared.state);
-            loop {
-                if state.ended || shared.stop.load(Ordering::SeqCst) {
-                    return None;
-                }
-                if state.hung {
-                    tracing::warn!(
-                        "Mesh helper ({}): {HUNG_TIMEOUTS} commands in a row had no answer; it is taken as hung",
-                        shared.launch.link
-                    );
-                    return Some(format!(
-                        "the helper stopped answering ({HUNG_TIMEOUTS} commands in a row had no answer in their time)"
-                    ));
-                }
-                if let Some(identity) = state.up_pending.take() {
-                    break Some(identity);
-                }
-                let keepalive_due = state.connected
-                    && shared
-                        .options
-                        .keepalive
-                        .is_some_and(|every| status_read.elapsed() >= every);
-                if keepalive_due {
-                    break None;
-                }
-                state = shared
-                    .answered
-                    .wait_timeout(state, Duration::from_millis(200))
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0;
-            }
-        };
-        status_read = Instant::now();
-        let Some(identity) = pending else {
-            if let Err(error) = refresh_status(shared) {
-                tracing::debug!("Mesh helper ({}): its status was not read: {error}", shared.launch.link);
-            }
-            continue;
-        };
-        // what the session reads at once at a connect: the region and preset, the channels and the nodes
-        if let Err(error) = refresh_status(shared) {
-            tracing::warn!(
-                "Mesh helper ({}): the radio's status was not read: {error}",
-                shared.launch.link
-            );
-        }
-        match shared.request(proto::Command::ListChannels, shared.options.command_timeout) {
-            Ok(FromHelper::Channels(answer)) => lock(&shared.state).status.channels = answer.channels,
-            Ok(_) => {}
-            Err(error) => tracing::warn!(
-                "Mesh helper ({}): its channels were not read: {error}",
-                shared.launch.link
-            ),
-        }
-        if let Err(error) = refresh_contacts(shared) {
-            tracing::warn!("Mesh helper ({}): its nodes were not read: {error}", shared.launch.link);
-        }
-        let mut state = lock(&shared.state);
-        if state.ended || state.hung {
-            continue;
-        }
-        state.connected = true;
-        state.connects += 1;
-        state.last_error = None;
-        state.said_down = None;
-        drop(state);
-        shared.push(MeshEvent::Connected {
-            identity: identity_of(&identity),
-        });
-    }
-}
-
-/// The helper's output, a bounded line at a time, each dispatched; its end marks the process ended.
-fn read_output(shared: &Shared, stdout: Box<dyn Read + Send>) {
-    let mut reader = BufReader::new(stdout);
-    loop {
-        match read_line(&mut reader) {
-            Ok(ReadLine::Line(line)) => match FromHelper::decode(&line) {
-                Ok(read) => shared.dispatch(read),
-                Err(error) => tracing::warn!("Mesh helper ({}): a line dropped: {error}", shared.launch.link),
-            },
-            Ok(ReadLine::TooLong(len)) => {
-                tracing::warn!("Mesh helper ({}): a line of {len} bytes dropped", shared.launch.link)
-            }
-            Ok(ReadLine::NotUtf8) => tracing::warn!("Mesh helper ({}): a line not UTF-8 dropped", shared.launch.link),
-            Ok(ReadLine::Eof) | Err(_) => break,
-        }
-    }
-    lock(&shared.state).ended = true;
-    shared.answered.notify_all();
-}
-
-/// The helper's standard error, its log.
-fn read_log(shared: &Shared, stderr: Box<dyn Read + Send>) {
-    let mut reader = BufReader::new(stderr);
-    loop {
-        match read_line(&mut reader) {
-            Ok(ReadLine::Line(line)) => shared.log_line(&line),
-            Ok(ReadLine::TooLong(_) | ReadLine::NotUtf8) => shared.log_line("(a log line not read)"),
-            Ok(ReadLine::Eof) | Err(_) => return,
-        }
-    }
 }
 
 // ---- the network ----
@@ -1523,7 +1151,7 @@ impl MeshNetwork for HelperNetwork {
             .shared
             .arrived
             .wait_timeout_while(events, wait, |events| {
-                events.is_empty() && !self.shared.stop.load(Ordering::SeqCst)
+                events.is_empty() && !self.shared.link.is_stopping()
             })
             .unwrap_or_else(PoisonError::into_inner);
         events.pop_front()

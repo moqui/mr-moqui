@@ -469,7 +469,8 @@ fn the_workspace_saves_checks_commits_and_publishes() {
     };
     assert!(audits >= 4, "{audits} audit rows");
 
-    // commit: the user as author, the server as committer, the task trailer
+    // commit: on a dev instance of one developer the repository's git identity as author (here the process's), the
+    // server as committer, the task trailer
     call(
         &factory,
         "john.doe",
@@ -484,7 +485,11 @@ fn the_workspace_saves_checks_commits_and_publishes() {
         &[("rootId", "my-site")],
     )
     .unwrap();
-    assert_eq!(text(&status, "authorName"), "John Doe");
+    assert_eq!(
+        text(&status, "authorName"),
+        "Setup",
+        "the identity git will use, not the signed-in user"
+    );
     let committed = call(
         &factory,
         "john.doe",
@@ -495,7 +500,7 @@ fn the_workspace_saves_checks_commits_and_publishes() {
     let id = text(&committed, "commitId");
     assert_eq!(
         git(&site, &["log", "-1", "--format=%an|%cn|%s"]).trim(),
-        "John Doe|Dev Server|Add a service"
+        "Setup|Dev Server|Add a service"
     );
     assert!(git(&site, &["log", "-1", "--format=%B"]).contains("Task: PROJ-12"));
     assert_eq!(git(&site, &["rev-parse", "HEAD"]).trim(), id);
@@ -551,6 +556,35 @@ fn the_workspace_saves_checks_commits_and_publishes() {
     )
     .unwrap_err();
     assert!(shared.contains("off on this shared dev server"), "{shared}");
+
+    // a shared server names the signed-in user as a commit's author
+    std::fs::write(site.join("data.txt"), "five\r\n").unwrap();
+    call(
+        &factory,
+        "john.doe",
+        &format!("{VCS}stage#Files"),
+        &[("rootId", "my-site"), ("paths", "data.txt")],
+    )
+    .unwrap();
+    let status = call(
+        &factory,
+        "john.doe",
+        &format!("{VCS}get#Status"),
+        &[("rootId", "my-site")],
+    )
+    .unwrap();
+    assert_eq!(text(&status, "authorName"), "John Doe");
+    call(
+        &factory,
+        "john.doe",
+        &format!("{VCS}commit#Changes"),
+        &[("rootId", "my-site"), ("summary", "Shared commit")],
+    )
+    .unwrap();
+    assert_eq!(
+        git(&site, &["log", "-1", "--format=%an|%cn"]).trim(),
+        "John Doe|Dev Server"
+    );
 
     // shared mode: who has which files open, told to the others; an admin's stored tokens, never answered back
     call(

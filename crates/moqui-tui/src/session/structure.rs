@@ -157,7 +157,11 @@ impl Shown for Session {
     }
 
     fn collapsed(&self, id: &str, initial: &str) -> bool {
-        self.collapsed.get(id).copied().unwrap_or(initial == "closed")
+        self.collapsed
+            .get(id)
+            .or_else(|| self.box_memory.get(&self.box_key(id)))
+            .copied()
+            .unwrap_or(initial == "closed")
     }
 
     fn tree_rows(&self, id: &str) -> Vec<TreeRow> {
@@ -305,9 +309,20 @@ impl Session {
 
     // ---- boxes ----
 
+    /// What a box is remembered by: the screen that holds it (its `memory`, a record header's box on each of the record's
+    /// subscreens), else the screen's path, and its id.
+    pub(super) fn box_key(&self, id: &str) -> String {
+        match self.index.box_memory.get(id).filter(|memory| !memory.is_empty()) {
+            Some(memory) => format!("{memory}#{id}"),
+            None => format!("{}#{id}", self.path()),
+        }
+    }
+
     pub(super) fn toggle_box(&mut self, id: &str) {
         let closed = self.is_collapsed(id);
         self.collapsed.insert(id.to_string(), !closed);
+        let key = self.box_key(id);
+        self.box_memory.insert(key, !closed);
         self.rebuild_focus();
     }
 

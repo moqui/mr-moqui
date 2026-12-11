@@ -36,6 +36,17 @@ pub fn tiny_device() -> DeviceKind {
     DeviceKind::parse(&name).expect("MOQUI_ML_TEST_DEVICE: a device name")
 }
 
+/// A tiny-weight test's bound on a difference, widened to 1e-2 where the tiny tests run on Burn's CUDA (also as
+/// `auto`), which multiplies f32 matrices in TF32 (plans/ML-Burn-Engine.md §5, open point 5); elsewhere the bound.
+pub fn tf32_tol<T: From<f32> + PartialOrd + Copy>(bound: T) -> T {
+    let widened = T::from(1e-2);
+    if test_engine() == Engine::Burn && device(tiny_device()).is_cuda() && widened > bound {
+        widened
+    } else {
+        bound
+    }
+}
+
 /// The test engine's device for `kind`, opened.
 pub fn device(kind: DeviceKind) -> moqui_ml::tensor::Device {
     moqui_ml::device::device(test_engine(), kind).expect("the test device")
@@ -60,7 +71,7 @@ fn real(name: &str, kind: DeviceKind, settings: Value, strict: bool) -> RealDevi
 }
 
 /// The devices the real models run on, of the test engine and as this test binary was built: on candle the CPU (with
-/// Accelerate in an `accelerate` build) and Metal at f32 and the checkpoint's bf16; on Burn Flex, Metal at f32 and
+/// Accelerate in an `accelerate` build), Metal and CUDA at f32 and the checkpoint's bf16; on Burn Flex, Metal at f32 and
 /// bf16, Vulkan at f32 and f16 (NVIDIA's has no bf16), CUDA at f32 (TF32, so not strict) and bf16. `MOQUI_ML_TEST_DEVICE`,
 /// when set to a GPU, keeps that GPU's alone.
 pub fn real_devices() -> Vec<RealDevice> {
@@ -76,6 +87,10 @@ pub fn real_devices() -> Vec<RealDevice> {
             if cfg!(feature = "metal") {
                 list.push(real("metal f32", DeviceKind::Metal(0), json!({"dtype": "f32"}), true));
                 list.push(real("metal bf16", DeviceKind::Metal(0), json!({}), false));
+            }
+            if cfg!(feature = "cuda") {
+                list.push(real("cuda f32", DeviceKind::Cuda(0), json!({"dtype": "f32"}), true));
+                list.push(real("cuda bf16", DeviceKind::Cuda(0), json!({}), false));
             }
         }
         Engine::Burn => {

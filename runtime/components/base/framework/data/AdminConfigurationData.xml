@@ -644,7 +644,7 @@ along with this software (see the LICENSE.md file). If not, see
             description="A browser worker may take a presenter, and in production none runs as a child of this server"
             healthGroupEnumId="AdmHgBusiness" scopeEnumId="AdmScInstance" serviceName="org.moqui.agent.PresenterServices.check#PresenterReadiness"
             requiredPermission="ADMIN_OVERVIEW_VIEW" sequenceNum="145"/>
-    <!-- The built-in models (plans/Machine-Learning.md §2.6), org.moqui.agent.AgentAdminServices.check#LocalModelReadiness
+    <!-- The built-in models (plans/archive/Machine-Learning.md §2.6), org.moqui.agent.AgentAdminServices.check#LocalModelReadiness
         (crates/moqui-llm/src/local/readiness.rs; its grant is data/AgentTypeData.xml LocalModelReadiness): a warning
         for each feature bound to a model on the local endpoint that cannot answer (not built in, in no catalog, not
         downloaded) -->
@@ -652,6 +652,18 @@ along with this software (see the LICENSE.md file). If not, see
             description="Each feature bound to a model on the built-in engine has its model in a catalog and downloaded"
             healthGroupEnumId="AdmHgBusiness" scopeEnumId="AdmScInstance" serviceName="org.moqui.agent.AgentAdminServices.check#LocalModelReadiness"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="llmModels" sequenceNum="146"/>
+    <!-- The media helper (plans/archive/Media.md §2.3), org.moqui.media.MediaServices.check#MediaReadiness
+        (crates/moqui-host/src/media/services.rs), which checks ADMIN_OVERVIEW_VIEW itself: a warning when media@enabled
+        is on and no media helper answers (not installed, or one without the media subcommand) -->
+    <moqui.server.ReadinessProvider providerKey="media.helper" version="1" ownerApp="System" title="Media helper"
+            description="With media processing on, a media helper (moqui-gpl-helper media) answers"
+            healthGroupEnumId="AdmHgBusiness" scopeEnumId="AdmScInstance" serviceName="org.moqui.media.MediaServices.check#MediaReadiness"
+            requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="monitorMedia" sequenceNum="147"/>
+    <moqui.security.ArtifactGroup artifactGroupId="MediaReadiness" description="Media helper: its readiness check"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="MediaReadiness" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N"
+            artifactName="org.moqui.media.MediaServices.check#MediaReadiness"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="MediaReadinessALL" userGroupId="ALL_USERS" artifactGroupId="MediaReadiness"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     <moqui.server.ReadinessProvider providerKey="admin.reportAlertTopic" version="1" ownerApp="System" title="Report alerts"
             healthGroupEnumId="AdmHgObservability" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="adminTopic" fixId="ReportAlert" sequenceNum="40"/>

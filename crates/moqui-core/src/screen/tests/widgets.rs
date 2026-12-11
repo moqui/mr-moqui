@@ -793,3 +793,53 @@ fn csv_guards_formula_text_and_quotes_a_carriage_return() {
         "Text,Amount\n\"'=HYPERLINK(\"\"http://x\"\")\",-12.50\n'+A1,3.00\n+1,2.00\n'@SUM(A1),0.00\n'-cmd,\"-1,234.50\"\n\"line\rbreak\",1.00\n"
     );
 }
+
+/// A link text that names a LocalizedMessage template whose text holds `${}` (Mantle's ProductNameTemplate) is expanded on
+/// each row of a list, in qvt and html, for a link followed and one disabled: the macros' cache of the texts that are the
+/// same on every row held the first row's.
+#[test]
+fn a_localized_template_link_text_is_each_rows_own() {
+    let world = World::open("");
+    let mut row = world.facade.make_value("moqui.basic.LocalizedMessage").unwrap();
+    row.set("original", Value::string("RowNameTemplate"));
+    row.set("locale", Value::string("default"));
+    row.set("localized", Value::string("${id}: ${name}"));
+    row.create(&world.facade).unwrap();
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    for mode in ["qvt", "html"] {
+        let out = body(&world.factory, &format!("/RowTemplates.{mode}"), &[]);
+        for text in ["R1: First", "R2: Second"] {
+            assert_eq!(out.matches(text).count(), 2, "{text} twice in {mode}: {out}");
+        }
+    }
+    // a server-static template expands it in the browser over each row, the localized pattern's expressions in its
+    // table
+    let guard = crate::screen::statics::ReportGuard::start(true);
+    let location = format!(
+        "{}/src/screen/testdata/Render/Render/RowTemplates.xml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    make_render(&world.factory)
+        .root_screen(location.clone())
+        .screen_path("")
+        .render_mode("qvt")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"));
+    let report = guard.finish();
+    let def = crate::screen::ScreenFacade::of(&world.factory)
+        .screen_def(&world.factory, &location)
+        .unwrap();
+    let template = def
+        .generated()
+        .static_template("")
+        .unwrap_or_else(|| panic!("no template: {report:?}"));
+    assert!(
+        template
+            .html
+            .contains("ec.resource.expand('RowNameTemplate',{'id':()=&gt;(id),'name':()=&gt;(name)})"),
+        "{}",
+        template.html
+    );
+}

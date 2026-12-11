@@ -159,22 +159,23 @@ session is found only by its own user. It ends on `close`, or after 10 minutes w
 | Command | |
 | --- | --- |
 | `look` | the screen again |
-| `key <chord>...` | keys, as `F10`, `Enter`, `Esc`, `Tab`, `Shift+Tab`, `Down`, `Ctrl+K`, `Alt+M`, `F4` |
+| `key <chord>...` | keys, as `F10`, `Enter`, `Esc`, `Tab`, `Shift+Tab`, `Down`, `Ctrl+K`, `Alt+M`, `F4`; a letter keeps its case, so `key L` (or `key Shift+L`) presses a screen's capital key and `key l` its small one |
 | `type <text>` | characters as typed; `\r` is Enter, `\t` is Tab, `\s` a space; the text is trimmed, so a space at its start or end is `\s` (or `\ ` at the start) |
 | `go <path[?query]>` | go to a screen |
 | `focus <element>` | move the focus |
-| `set <element> <value>` | replace a field's value; a drop-down takes a choice's value or label and chooses it as a person does, so its dependent fields follow. `set <element>` alone, or with `""` as its value, empties it (over ssh, quote it from the local shell: `'""'`) |
+| `set <element> <value>` | replace a field's value; a drop-down takes a choice's value or label and chooses it as a person does, so its dependent fields follow; a radio takes an option's value or label. `set <element>` alone, or with `""` as its value, empties it (over ssh, quote it from the local shell: `'""'`) |
 | `do <element>` | focus and press Enter: a button, link, dialog button, menu (a submit button by its text); a subscreen tab by its title (one past the ninth too, which has no number key); with a confirm open, `do Yes` answers it |
 | `do Find [list]` | open a list's find fields (as `f` on the list), and with the find open, find: the list again with the fields set, each with its own operator, and none of an empty field's flags |
 | `find <text>` | move to the text on the screen, a list or tree row's included (it becomes the current row), and a button menu by its items; then `key Right` follows the row's link (an agent's keys are Classic unless `--keys modern`). A subscreen tab is no stop: `find` names it and how it opens |
-| `elements` | the focusable elements: number, kind, id, label, value, and required, changed or error marks |
+| `elements` | the focusable elements: number, kind, id, label, value, and required, changed or error marks, and the screen's key that presses one (`[key h]`, `"key"` in JSON) |
 | `size <cols>x<rows>` | the drawing size; a tall one shows a long list whole (the page size follows the rows) |
 | `format text\|json` | the answers' form; `--json` on one command for that one |
-| `help`, `close` | the commands and the screen's keys; end the session |
+| `help`, `close` | the commands, the keys of the scheme on this screen, and the screen's own keys (its links', dialogs' and submits' `shortcut`), with `[ ]` and where the record is (`2 of 5`) on a record opened from a list; end the session. `key [` and `key ]` step through that list, its other pages included |
 
 An element is its id, its number from `elements` (`#3`), or its label: the same label first, then the one label that
 holds the text as whole words, ignoring case (`No` does not name `Notify`; words held by two labels name neither, and
-the answer lists them). `do` on a check or radio is refused: set it. `set` takes the longest run of leading words that names an element, so `set Thru Date 2026-10-21
+the answer lists them). `do` on a check or radio is refused: set it. A multiple drop-down takes its choices' values or labels separated by
+commas, and `set` closes the list it opened whatever it chose, in the row editor too. `set` takes the longest run of leading words that names an element, so `set Thru Date 2026-10-21
 00:53` needs no quotes. An answer is:
 
 ```
@@ -271,10 +272,55 @@ The keys that differ:
 | Previous / next page | PgUp / PgDn | F7 / F8, PgUp / PgDn |
 | Prompt: a drop-down's list, a date's picker, a text find's operator | F4, Alt+Down | F4 |
 | The palette | Ctrl+K, Ctrl+P, `:` | Ctrl+K, `:` |
-| Go to a path (`/apps/...`) or a menu title | `g`, Ctrl+G | `g` |
+| Go to a path (`/apps/...`) or a menu title; with the apps' go-to chords, `g` then the chord's key (`g /` the path) | `g`, Ctrl+G | `g` |
 | Find text on the screen, then the next and previous match | Ctrl+F, `/`; F3, `n`; Shift+F3, `N` | `/`; `n`; `N` |
-| Quick create | `+` | F6, `+` |
+| Quick create (with the screen's record, as the browser's +: `recordEntity`, `recordId`, `recordTitle` from its `context`; a kind that needs a record only on a screen with one) | `+` | F6, `+` |
 | Select all rows | Ctrl+A, `*` | `*` |
+
+**Screen keys** (plans/archive/MR-Upgrade-Framework.md F2). A `link`, `container-dialog`, `dynamic-dialog` or `submit` with a
+`shortcut` (one character; a capital is the letter with Shift) is pressed by that key, as Enter on it would: the link
+followed, the dialog opened, the form submitted, with its confirmation. The keys of the screen act on the screen; those in a
+dialog act while that dialog is open; an item of a button menu is picked by its key while the menu (or F10) is open. The
+screen's keys show on the key line after Back (`h=Hold`), in F1 under "This screen", and in F10 first, each with its key at
+the right, where the key picks it. They come after every other layer: a key of the scheme or a theme (`j`, `k`, `e`, `f`,
+`s`, `v`, `o`, `n`, the digits, `g`, `?` and the rest), a list's, a field's or a component's keeps what it does, so a
+shortcut on one never acts, and neither does one typed in a text field. `moqui lint --screens` reports a shortcut that never
+acts: not one character, on a key a client keeps (`moqui_lib::shortcut::RESERVED`), in a form-list row (left out), or the
+second of a key in its scope, or a key a screen above it on the same page has (its parent by directory or by
+`subscreens-item`; in the browser the first on the page acts). The same in both schemes. A key is the character the
+terminal sends: Shift+b and Caps Lock with b are both `B`, and a terminal does not say which (a plain byte; a terminal that
+reports keys as `CSI u` sends the letter with its Shift and Caps Lock bits, read the same way). So that Caps Lock changes no
+key, as in the browser, a capital letter typed alone that nothing takes (no layer, no key of the scheme or a theme, no
+screen key; after `g`, no chord) acts as its small letter for the layers and the scheme's keys: with Caps Lock on, `j`, the
+row keys and a `g o` chord act. It never acts as a screen action's key, since it may be Shift (Shift+d is no `d` Delete), so
+under Caps Lock the screen's small-letter keys do not act; a capital that something takes (a screen's `R`, the scheme's `N`,
+a `g O` chord) keeps its own, and a text field types the capital. With Caps Lock on, a letter whose capital is bound acts as
+the capital (the terminal cannot tell it from Shift). A `status-bar`'s `shortcuts` (`OrderApproved:a`) give the link of each status it moves
+to that key.
+
+**Go-to chords** (F4). The apps' `keymap` keys of the form `g` and one key (`<key keys="g o" label="Orders" screen="..."/>`
+in `shell-providers`) are read from the shell data, as the browser reads them: a global one (no scope, or `global`) in
+every app, another while its app is the current one (the first name of the path under `/apps`), the app's own before a
+global one of the same key. With chords for the current app, `g` waits for the next key and lists them on the message line
+(`Go to:  o=Orders  i=Invoices  /=Path`) for 3 seconds, or until a click or another screen: a chord's key goes to its
+screen (or runs its `palette` or `quickCreate` action); `/`, `g` again or Enter opens the path prompt; another character
+opens the prompt with it typed; Esc leaves it;
+a key with Ctrl or Alt, or a function key, does what it always does. With no chords `g` opens the prompt as before, and
+Modern's Ctrl+G always opens it. F1 lists the chords. Other keys of a keymap (`ctrl+k`, a single letter) are the
+browser's alone. Both schemes.
+
+**Next and previous record** (F5). A row opened from a list (Enter, Right, a click) keeps the open links of the list's
+page: each row's link that Enter would follow, the ones to the same screen as the row opened, in the list's order, with
+the page's place in the whole list. While the screen shown is one of them (that screen, or a tab under it, with the
+link's parameters), the title line says where it is (`5 of 212`), the key line offers `[ ]=Prev/Next`, and `[` and `]`
+open the record before and after it, on the same tab. Past the first or last row of the page the list showed, the list's
+page before or after is asked for (the list screen with its `pageIndex`, as a model) and its last or first record opens,
+the walk going on over that page; a page answered as another one, or with no record of that screen, leaves the walk and
+says so. When fewer rows than the page has open the same screen (rows that open an order or an invoice), `n of m` counts
+those rows and no other page is asked for. Another screen, or the list found, sorted or paged again,
+drops the walk, as a login does; on a screen not in one `[` and `]` only say what they do. They are keys of
+the scheme (`record-prev`, `record-next` for a theme), so, like the other single keys, they are typed in a text field.
+Both schemes; the browser has the same keys ([Qvt-Client](Qvt-Client.md#the-shell-in-the-client)).
 
 **Enter.** In a field it submits the field's form (a find form finds). On a link it follows the link, and on a button it
 presses it. On a menu button it opens the items, and on a box title it opens or closes the box. In a text area it is a
@@ -314,7 +360,7 @@ The keys both schemes share:
 | F5, Ctrl+R | Refresh the screen |
 | Shift+Left / Shift+Right | Scroll a list wider than the screen; its first column stays |
 | F9 | Show the drawer and focus it; again to hide it. The choice is kept for the user (`TUI_DRAWER_OPEN`) |
-| F10 | Actions: the screen's button menus, then the focused list's row actions, the row's links as `column ▸ text`, Edit row, Find, Saved finds, Columns and exports |
+| F10 | Actions: the screen's keyed actions (`shortcut`), its button menus, then the focused list's row actions, the row's links as `column ▸ text`, Edit row, Find, Saved finds, Columns and exports |
 | Space | On a list: select the row. On a check box: toggle |
 | `f`, `s`, `e` | On a list: the find dialog of its header fields, cycle the sort, edit the row |
 | `v` | On a list with `views`, or its board or calendar: the next view (list, board, calendar), kept for the user |
@@ -358,6 +404,13 @@ search drop-down over its screen's `scanResolve` transition: the code typed or s
 and the form posts the id with a scan id the screen made when it rendered ([Qvt-Client](Qvt-Client.md#scan-input)). In the date
 picker the arrows move a day or a week, PgUp and PgDn a month, Home is today and Enter picks.
 
+A drop-down with no value takes its first choice as the browser's does: one that may not be empty (no `allow-empty`), is
+not multiple and whose first choice has a value, from its own options as the screen comes, and a dynamic one from the
+options it loads (a `required-manual-select` takes it only when it has one choice, and does not submit on select). The
+value is where the screen starts, not an edit. A dynamic drop-down that depends on another field loads its options as the
+screen comes, as the browser's `options-load-init` does: one with no value, so it takes its first, and one whose value the
+render could not label (a search asking for the value as its term), so the label shows before anything is searched.
+
 A `date-period` field is a period choice, then from and thru. The choice lists the common periods by the range each
 names ("Today", "Last 30 Days", "Last Month", "Last 90 Days"; `ec.user.getPeriodLabel`), and the field's own when it is
 another; with one chosen the form posts `_period`, `_poffset` and `_pdate`, and the from and thru are not drawn. The first
@@ -376,8 +429,8 @@ columns drawn. A cell's row actions (an icon or button link, a link that posts, 
 is not counted in the footer. A `pre` text in a dialog wraps at the dialog's edge rather than being cut, and a dialog
 blanks a column and a row around its frame.
 
-A list row with fields (a list with a `transition`) opens in the row editor with Enter or `e`: its fields under their
-column titles; Enter or Ctrl+S saves the row, or every row of a `multi` list. A row action (`row-selection` `action`)
+A list row with fields (a list with a `transition`) opens in the row editor with Enter or `e`: its fields labelled by
+their column titles (a field with no title of its own takes its column's: the default-field's, not the field's name); Enter or Ctrl+S saves the row, or every row of a `multi` list. A row action (`row-selection` `action`)
 with a `dialog` is on F10; one without is its form after the list. Either form posts the rows selected with Space. F10 also offers the current row's dialogs and write links,
 including those inside a cell container; each keeps its own row's values and confirmation. It then lists the row's
 navigation links as `column ▸ text` (a dashboard row's Name, Receivable, Payable and Settings), since Enter and Right
@@ -386,7 +439,11 @@ lists them, each under its own name. In the Columns dialog Space shows or hides 
 Enter saves and `r` puts back the list's own columns. An export saves a file to `XDG_DOWNLOAD_DIR` (else
 `~/Downloads`), with its path on the message line; the text export shows in a dialog.
 
-The title line shows the counters (`Today 3  Chat 1  Notif 2`) when the server has a count service. They change when a
+The title line shows the shell's indicators first on its right, as chips (`[ACME]`, Marble's active organization): what
+the `shell-indicator` providers answer the user (`/shellIndicators`, asked when the shell data comes and again on a push
+whose topic one of their `refreshOn` prefixes starts), each a link to its screen (a click opens it; the palette lists it
+under Actions by its title). They give way first, with the user, when the crumbs need the room. The title line shows the
+counters (`Today 3  Chat 1  Notif 2`) when the server has a count service. They change when a
 notification comes for the user (in process, and over `--server` through `/notws`), with its title on the message
 line, and are read again every ten minutes besides; a client that cannot be told reads them each minute. Below the md
 width, or when the long form would cut the breadcrumb, the middle form with three-letter words (`Tdy 3 Cht 1 Ntf 2`: a
@@ -423,6 +480,42 @@ each section starts its own line.
 
 Leaving a changed form (a link, Back, Ctrl+Q) asks: Stay, Discard or Save. A button or link with a `confirmation` asks
 No or Yes, starting at No.
+
+A form in a dialog closes the dialog when it saves, and the screen loads again or goes where the answer says. A dialog
+with `keep-open` (plans/archive/MR-Upgrade-Framework.md F7), for a run of entries, stays: the form's fields go back to their
+first values but those named in `keep-values` (a party, a date), the form's `focus-field` (else its first field) takes
+the focus, the answer's message is
+on the message line, and the screen loads again on the screen shown (never the answer's), so its list shows the new
+record; a form with a `background-reload-id` loads only that container. A dynamic dialog asks for its body again. Esc
+ends the run. The browser does the same ([Qvt-Client](Qvt-Client.md), Dialogs that stay open).
+
+A form-single's `focus-field` puts the cursor in its field as the screen comes; while that field is empty and untouched
+(no key since), the screen's own keys act there, as the browser's do (Edit Product's New price and the record's letters).
+Not in a list's add row, where a word typed would press its first letter's key, and not after the form's own save.
+
+A form whose submit is answered with the screen shown (the entry row: a transition with `url="."`) puts the cursor back in
+its `focus-field` when the screen comes (the form node's `focusField`); another form's save on the same screen, and any
+other reload, leaves the cursor where it was. A screen gone to with `_openDialog=<dialog id>` (a transition's answer, a
+"Review" step handing back what to review, or a link) opens that dialog as it comes, as the browser does; its reloads,
+which keep the parameter, do not open it again. A box opens as the user left it when its screen comes again in the session,
+over its `initial`: by the screen that holds it (the box node's `memory`, a hash of that screen's location, so a record
+header's box is remembered on each of the record's subscreens) and the box's id, else by the screen's path.
+
+A screen with a record (its `context`) is posted once for each record and screen to `/apps/recentRecord`, as the browser's
+shell posts it, so an app home's `recent-records` lists what the user opened in either client; `saved-find-pins` and
+`recent-records` draw as a section of links ([Qvt-Client](Qvt-Client.md), Home pins and recent records). The palette's
+Recent is the same list (`/apps/recentRecords`, the records the user may still see, newest first; at most 8 rows, each the
+record's title under its app's title, to its screen), asked as the palette opens once the answer is a minute old, in the
+background: the palette shows what it has and never waits, and an answer that comes while it is open is shown from its next
+opening. A record shown goes first at once; the record of the screen shown is left out. With no answer yet, or an empty
+one, Recent is the screens the session went to.
+
+A form-list's first, second and last rows with a transition of their own (`transition-last-row`: an entry list's add row)
+are forms after the list, their fields on one line under the columns' titles, posting to that transition with the row's
+map and hidden values (in the browser they are rows of the table). The list's `focus-field` takes the cursor as the screen
+comes in the first row that takes input in it: such an add row's field, else the list itself (its rows are edited in their
+own scope, `e`); after an add row's save is answered with the screen, the cursor goes back to that field, or to the row's
+first field when it has none of that name, so the next line is typed at once.
 
 A wizard's Next (and PgDn on a step with no list) posts the step's form, changed or not, so its validation runs, and
 the next step follows the answer; a step with no form goes on at once. The step's form is the first form inside the
@@ -485,8 +578,8 @@ The client measures the canvas: the terminal less a docked drawer. The width cla
 
 | Class | Canvas columns | What changes |
 | --- | --- | --- |
-| xs | under 80 | Labels sit above values; dialogs are full screen; the mobile column set is asked for |
-| sm | 80–119 | One column of boxes; a `field-row` keeps its cells side by side while each has its label and 24 columns |
+| xs | under 80 | A form narrower than 40 columns puts its labels above the values (one of 40 or more keeps label and value on a line); dialogs are full screen; the mobile column set is asked for |
+| sm | 80–119 | One column of boxes; a `field-row` keeps its cells side by side while each has its label and 24 columns; a row of short parts (a `field-row-big`'s title, label widgets, untitled inputs: a phone's `+ [1] - [702] - [555-1234]`) is one line, the title in the label column, wrapping where it does not fit; so is one field's widgets (an input and a label widget, `Pick . . : [4] of 4 · scan or type`), its title once in the label column |
 | md | 120–179 | Two columns: `row-col md` and `lg` sizes apply; panels and splits show their sides |
 | lg | 180–239 | As md, three columns where `row-col lg="4"` asks |
 | xl | 240 and up | As lg |
@@ -499,7 +592,9 @@ menu data, `menuData`), so Payroll's runs and settings are there though Payroll 
 subscreen on the path has its own title gives way to it. The arrows walk every row. Where rows share a screen, as a saved find (`?formListFindId=`) does its Find
 screen, the one whose parameters the screen shown holds is marked, and the plain row only when none is. A box narrower
 than 40 columns goes on a line of its own rather than squeeze, where it stands among the others (a label column stays
-above its value). A word too long for its line, a URL, is broken across lines rather than cut. A list's page size
+above its value). A box's toolbar wraps inside the box, as a row of buttons does. A `field-row-big`'s title is drawn only
+when a field of its row is (a row of ignored or hidden fields draws nothing). Going back up to the first thing to focus
+scrolls the lines above it into view too, as far as it stays shown. A word too long for its line, a URL, is broken across lines rather than cut. A list's page size
 follows the rows of the terminal (10 to 100).
 
 ## Themes
@@ -516,7 +611,9 @@ A screen theme (the user's `STT_INTERNAL_QUASAR` theme, else `DEFAULT_QUASAR`) c
 
 A value that does not read is logged and the built-in one stays. Esc, Enter and Tab keep what they do whatever a theme
 binds. A `STRT_TUI_KEYS` row replaces the action's chords in the scheme in use. A row for one scheme (`modern.find-next
-= f7`) wins over the same action's row without one, and a row for the other scheme is left out.
+= f7`) wins over the same action's row without one, and a row for the other scheme is left out. A letter in a chord keeps
+its case, as the agent's `key` reads it: `R` (or `shift+r`) is the capital, `r` the small letter, and with `ctrl` or `alt`
+case does not matter (`ctrl+K` is `ctrl+k`).
 
 - **Brand colors.** The theme's browser brand colors (`STRT_QUASAR_CONFIG`, `{"brand": {"primary": …}}`) are the
   terminal's `primary`, `secondary`, `positive`, `negative`, `warning` and `info` too; a `STRT_TUI_COLORS` row wins.
@@ -544,7 +641,7 @@ the browser.
 A list whose row has no single record to open, where its first link to another screen is not what the row is about,
 names the field whose link opens it: `<form-list row-open-field="context">` (the XSD documents it). Enter and Right on
 the row, and a card or event of its views, open that link; when the field has no link on a row, the row opens as
-without it. The browser does not open rows by a link and ignores it. A label with a `condition` beside such a link (the text shown when
+without it. The browser's row keys open the same link with Enter on a focused row ([Qvt-Client](Qvt-Client.md#the-shell-in-the-client), Keys). A label with a `condition` beside such a link (the text shown when
 there is nothing to link to) adds no line when its condition fails.
 
 A screen's `menu-group` (or its `default-menu-group`) is a heading in the drawer above the first of each run of menu

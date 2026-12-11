@@ -137,6 +137,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="admissionStatusId" type="id"/>
         <field name="admittedDate" type="date-time"/>
         <field name="revokedDate" type="date-time"/>
+        <field name="assistDirector" type="text-indicator"><description>Y: a host switched this member on in the call's
+            people list, so their spoken requests to their own assistant are heard (Assist in calls,
+            plans/archive/Machine-Learning.md §2.8, D39; set#CallAssistDirector). A host always directs; a guest never.</description></field>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="CallIdentityKind" related="moqui.basic.Enumeration" short-alias="identityKind">
@@ -398,6 +401,22 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endedDate" type="date-time"/>
         <field name="retentionUntilDate" type="date-time"/>
         <field name="lastErrorText" type="text-long"/>
+        <!-- its transcript (transcribe#Recording, plans/archive/Machine-Learning.md §2.9): a job of the transcripts' drain, one at a
+            time for a recording, as an export is (CallRecordingExport) -->
+        <field name="transcriptStatusId" type="id"><description>CrxPending (waiting for the transcripts' drain), CrxRunning
+            (transcriptProgress 0 to 1), CrxDone (its CallTranscript rows made: transcriptTurnCount, perhaps none, and
+            transcriptFailedCount stretches or segments not transcribed) or CrxFailed (transcriptReasonCode,
+            transcriptErrorText; stale for one that waited a day or ran past its time limit); empty when never asked</description></field>
+        <field name="transcriptUserId" type="id"><description>Who asked for the transcript: the job runs as them, against
+            their speech quota</description></field>
+        <field name="transcriptRequestedDate" type="date-time"/>
+        <field name="transcriptRunDate" type="date-time"/>
+        <field name="transcriptEndedDate" type="date-time"/>
+        <field name="transcriptProgress" type="number-float"/>
+        <field name="transcriptTurnCount" type="number-integer"/>
+        <field name="transcriptFailedCount" type="number-integer"/>
+        <field name="transcriptReasonCode" type="text-short"/>
+        <field name="transcriptErrorText" type="text-long"/>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount" short-alias="owner">
             <key-map field-name="ownerUserId" related="userId"/></relationship>
@@ -412,6 +431,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CALL_REC_SESSION"><index-field name="callSessionId"/><index-field name="statusId"/></index>
         <index name="CALL_REC_OWNER"><index-field name="ownerUserId"/><index-field name="startedDate"/></index>
         <index name="CALL_REC_RETENTION"><index-field name="retentionUntilDate"/></index>
+        <index name="CALL_REC_TRANSCRIPT"><index-field name="transcriptStatusId"/><index-field name="transcriptRequestedDate"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Call Recording Kind" enumTypeId="CallRecordingKind"/>
             <moqui.basic.Enumeration description="Each track and the mixed audio" enumId="CrkPerTrack" enumCode="perTrack" enumTypeId="CallRecordingKind" sequenceNum="1"/>
@@ -428,6 +448,12 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CrsPaused" toStatusId="CrsStopped" transitionName="Stop"/>
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CrsRecording" toStatusId="CrsFailed" transitionName="Fail"/>
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CrsPaused" toStatusId="CrsFailed" transitionName="Fail"/>
+
+            <moqui.basic.StatusType description="Call Recording Transcript" statusTypeId="CallRecordingTranscript"/>
+            <moqui.basic.StatusItem statusId="CrxPending" statusTypeId="CallRecordingTranscript" sequenceNum="1" description="Waiting"/>
+            <moqui.basic.StatusItem statusId="CrxRunning" statusTypeId="CallRecordingTranscript" sequenceNum="2" description="Transcribing"/>
+            <moqui.basic.StatusItem statusId="CrxDone" statusTypeId="CallRecordingTranscript" sequenceNum="3" description="Transcribed"/>
+            <moqui.basic.StatusItem statusId="CrxFailed" statusTypeId="CallRecordingTranscript" sequenceNum="4" description="Failed"/>
         </seed-data>
     </entity>
 
@@ -492,6 +518,45 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.StatusItem statusId="CrgStored" statusTypeId="CallRecordingSegment" sequenceNum="1" description="Stored"/>
             <moqui.basic.StatusItem statusId="CrgFailed" statusTypeId="CallRecordingSegment" sequenceNum="2" description="Not stored"/>
             <moqui.basic.StatusItem statusId="CrgDeleted" statusTypeId="CallRecordingSegment" sequenceNum="3" description="Deleted"/>
+        </seed-data>
+    </entity>
+
+    <entity entity-name="CallRecordingExport" package="moqui.call" use="transactional" cache="never">
+        <description>A recording exported to its requester's Files (plans/archive/Media.md §2.4, export#Recording): exportKind
+            video (composed by the media helper: the cameras in a grid or a screen share large, the names under them, a
+            person's card in a gap, the mixed sound) or audio (the mixed sound as MP3, or M4A); layout (grid or
+            screenLarge), format (webm or mp4), segmentPeriod (one period, or empty for all). Run by the exports' drain:
+            statusId CrePending, CreRunning (progress 0 to 1; driveId and path where it is being written), CreDone (the
+            file in the requester's personal drive at driveId and path, byteSize) or CreFailed (reasonCode, errorText;
+            stale for one that waited a day or ran past its time limit). Deleting the recording deletes these rows;
+            a running export sees its row gone and is cancelled, and a file already saved stays in its owner's Files.</description>
+        <field name="callRecordingExportId" type="id" is-pk="true"/>
+        <field name="callRecordingId" type="id"/>
+        <field name="userId" type="id"/>
+        <field name="exportKind" type="text-short"/>
+        <field name="layout" type="text-short"/>
+        <field name="format" type="text-short"/>
+        <field name="segmentPeriod" type="number-integer"/>
+        <field name="durationMs" type="number-integer"><description>The length of what it exports, for its time limit</description></field>
+        <field name="statusId" type="id"/>
+        <field name="progress" type="number-float"/>
+        <field name="driveId" type="id"/>
+        <field name="path" type="text-medium"/>
+        <field name="byteSize" type="number-integer"/>
+        <field name="reasonCode" type="text-short"/>
+        <field name="errorText" type="text-long"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="startedDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <relationship type="one" related="moqui.call.CallRecording" short-alias="recording"/>
+        <relationship type="one" title="CallRecordingExport" related="moqui.basic.StatusItem" short-alias="status"/>
+        <index name="CALL_REC_EXP"><index-field name="callRecordingId"/><index-field name="userId"/></index>
+        <seed-data>
+            <moqui.basic.StatusType description="Call Recording Export" statusTypeId="CallRecordingExport"/>
+            <moqui.basic.StatusItem statusId="CrePending" statusTypeId="CallRecordingExport" sequenceNum="1" description="Waiting"/>
+            <moqui.basic.StatusItem statusId="CreRunning" statusTypeId="CallRecordingExport" sequenceNum="2" description="Making"/>
+            <moqui.basic.StatusItem statusId="CreDone" statusTypeId="CallRecordingExport" sequenceNum="3" description="Saved"/>
+            <moqui.basic.StatusItem statusId="CreFailed" statusTypeId="CallRecordingExport" sequenceNum="4" description="Failed"/>
         </seed-data>
     </entity>
 
@@ -569,6 +634,32 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="stoppedDate" type="date-time"/>
         <field name="providerLabel" type="text-medium"><description>The endpoint and model the notice named</description></field>
         <field name="providerLocal" type="text-indicator"><description>Y: the endpoint is on this deployment's own network</description></field>
+        <field name="assistOn" type="text-indicator"><description>Y: Assist listens in the call (start#CallAssist, by a
+            host): the captions hand what each leg said to hear#CallAssist, and the notice says so. Off with the captions.</description></field>
+        <field name="assistStartedByUserId" type="id"><description>The host who turned Assist on: its voice's speech
+            counts against them, as the captions' against who turned them on</description></field>
+        <field name="assistLegId" type="id"><description>The call's Assist leg (CltAgent) that says the answers; when it
+            leaves the call, however, Assist is off (note#AssistLeft)</description></field>
+        <field name="assistAddedMember" type="text-indicator"><description>Y: start#CallAssist added Assist's chat user to
+            the call's room, so turning Assist off takes it out again; a member before keeps its membership</description></field>
+        <field name="assistStartedDate" type="date-time"><description>When Assist last came on in the call: each time it
+            does every leg is told (a CallCaptionsNotice of that assistStartedDate), even within one captions run; kept
+            when it goes off</description></field>
+        <field name="assistNodeId" type="id"><description>The cluster member that hears the call while Assist listens
+            (hear#CallAssist, call_assist.rs route): taken by the first hearing, and by another member when that one is
+            not live; what another member is given is sent there, so one node keeps the call's "Yes?" turns and
+            speaking order. Cleared when Assist goes off</description></field>
+        <field name="transcriptOn" type="text-indicator"><description>Y: a host keeps a transcript of the call
+            (start#CallTranscript, or the room's keepCallTranscript when its call starts; plans/archive/Machine-Learning.md §2.9):
+            the captions are kept as CallTranscript rows while every current leg allows it. Off with the captions.</description></field>
+        <field name="transcriptUserId" type="id"><description>The host who keeps it: the notice names them, and the
+            transcript is theirs to save</description></field>
+        <field name="transcriptStartedDate" type="date-time"><description>When it was last turned on; its notices
+            (CallTranscriptConsent) belong to it. Set once, a room's default does not turn it on again in the call.</description></field>
+        <field name="transcriptAckRequired" type="text-indicator"><description>Y: each leg acknowledges the notice
+            (calls/transcript@ack-required when it was turned on)</description></field>
+        <field name="transcriptPauseReason" type="text-short"><description>Why nothing is kept now, while it is on: ack (a
+            current leg has not acknowledged) or withdrawn (one withdrew); empty while it is kept</description></field>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" title="StartedBy" related="moqui.security.UserAccount" short-alias="startedBy">
             <key-map field-name="startedByUserId" related="userId"/></relationship>
@@ -588,6 +679,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="noticeMethodEnumId" type="id"/>
         <field name="providerLabel" type="text-medium"/>
         <field name="providerLocal" type="text-indicator"/>
+        <field name="assist" type="text-indicator"><description>Y: the notice said Assist listens (Assist in calls); a leg
+            told of captions before Assist came on gets a second notice with it</description></field>
+        <field name="assistStartedDate" type="date-time"><description>With assist Y, the CallCaptions.assistStartedDate the
+            notice told of: a leg gets one notice each time Assist comes on</description></field>
+        <field name="phonePrompts" type="text-short"><description>The prompts a phone leg was played with this notice, in
+            order, comma separated: captions (its tones and calls/captions@prompt-audio or prompt-text), assist (Assist's
+            own, calls/assist@prompt-audio or prompt-text); empty for a browser's leg</description></field>
         <relationship type="one-nofk" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" related="moqui.call.CallLeg" short-alias="leg"/>
         <relationship type="one" title="CallRecordingNoticeMethod" related="moqui.basic.Enumeration" short-alias="noticeMethod">
@@ -595,13 +693,73 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CALL_CAPT_NOTICE_SES"><index-field name="callSessionId"/><index-field name="callLegId"/></index>
     </entity>
 
+    <entity entity-name="CallAssistNamed" package="moqui.call" use="transactional" cache="never">
+        <description>Assist in calls (plans/archive/Machine-Learning.md §2.8): a leg whose person said their assistant's name alone,
+            answered "Yes?", and until when that leg's next words are the request (hear#CallAssist, call_assist.rs). One
+            member hears a call (CallCaptions.assistNodeId); kept here, not in its memory, so a member that takes the
+            call's hearing over still has the window. hear#CallAssist reads and deletes the leg's row; one past its untilDate (the database's clock) counts for
+            nothing and goes when the call's next name alone is heard; Assist going off takes the call's rows, the leg
+            leaving its own, and the hourly expire#Recordings any left an hour past its untilDate.</description>
+        <field name="callSessionId" type="id" is-pk="true"/>
+        <field name="callLegId" type="id" is-pk="true"/>
+        <field name="untilDate" type="date-time"><description>When the window ends: the name alone and ten seconds</description></field>
+        <relationship type="one-nofk" related="moqui.call.CallSession" short-alias="session"/>
+        <relationship type="one-nofk" related="moqui.call.CallLeg" short-alias="leg"/>
+    </entity>
+
+    <entity entity-name="CallTranscriptConsent" package="moqui.call" use="transactional" cache="never">
+        <description>The notice one leg got that a host keeps a transcript of the call (plans/archive/Machine-Learning.md §2.9, D7:
+            the recording's notice and consent), and its answer: one per leg each time the transcript is turned on
+            (transcriptStartedDate, as CallCaptions has it), for every leg then in the call and each that joins while it is
+            on. keptByUserId: whom the notice named; noticeMethodEnumId CnmWeb or CnmVoice; ackRequired
+            (calls/transcript@ack-required); ackDate and ackMethodEnumId (CamClick, CamDtmf) once it did; withdrawnDate when
+            it withdrew, which stops the keeping while it is in the call. An acknowledgement after a withdrawal keeps the
+            answer it replaces as a CallTranscriptConsentHistory row.</description>
+        <field name="callTranscriptConsentId" type="id" is-pk="true"/>
+        <field name="callSessionId" type="id"/>
+        <field name="callParticipantId" type="id"/>
+        <field name="callLegId" type="id"/>
+        <field name="transcriptStartedDate" type="date-time"/>
+        <field name="keptByUserId" type="id"/>
+        <field name="noticeDate" type="date-time"/>
+        <field name="noticeMethodEnumId" type="id"/>
+        <field name="ackRequired" type="text-indicator"/>
+        <field name="ackDate" type="date-time"/>
+        <field name="ackMethodEnumId" type="id"/>
+        <field name="withdrawnDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.call.CallSession" short-alias="session"/>
+        <relationship type="one-nofk" related="moqui.call.CallLeg" short-alias="leg"/>
+        <relationship type="one" title="CallRecordingNoticeMethod" related="moqui.basic.Enumeration" short-alias="noticeMethod">
+            <key-map field-name="noticeMethodEnumId"/></relationship>
+        <relationship type="one" title="CallRecordingAckMethod" related="moqui.basic.Enumeration" short-alias="ackMethod">
+            <key-map field-name="ackMethodEnumId"/></relationship>
+        <index name="CALL_TRANS_CONSENT"><index-field name="callSessionId"/><index-field name="callLegId"/></index>
+    </entity>
+    <entity entity-name="CallTranscriptConsentHistory" package="moqui.call" use="transactional" cache="never">
+        <description>A leg's earlier answer to a transcript notice, kept when it acknowledges again after a withdrawal, as
+            CallRecordingConsentHistory keeps the recording's.</description>
+        <field name="callTranscriptConsentHistoryId" type="id" is-pk="true"/>
+        <field name="callTranscriptConsentId" type="id"/>
+        <field name="callSessionId" type="id"/>
+        <field name="callLegId" type="id"/>
+        <field name="ackDate" type="date-time"/>
+        <field name="ackMethodEnumId" type="id"/>
+        <field name="withdrawnDate" type="date-time"/>
+        <relationship type="one" related="moqui.call.CallTranscriptConsent" short-alias="consent"/>
+        <index name="CALL_TRANS_CONSENT_H"><index-field name="callTranscriptConsentId"/></index>
+    </entity>
+
     <entity entity-name="CallTranscript" package="moqui.call" use="transactional" cache="never">
         <description>Text transcribed from a call's audio: a live caption kept by the media node (callSessionId and
-            callLegId, only with calls/captions@store), a segment of a recording (callRecordingId, W5), a voicemail
-            (voicemailId, V2) or a chat voice note (chatAttachmentId: ChatServices.transcribe#VoiceNote). segment orders a source's pieces (for a live caption, the speaker's chunk number); speaker
-            is the name shown. A transcript has its source's access policy: only those who may read the recording,
-            voicemail or call reach it. statusId: CtsPending (waiting for the provider), CtsDone, CtsFailed (lastErrorText
-            says why; the audio is kept).</description>
+            callLegId: with calls/captions@store, or while the call's hosts keep a transcript and that leg allows it, then
+            with transcriptStartedDate), a turn of a recording (callRecordingId, offsetMs), a voicemail (voicemailId, V2) or a
+            chat voice note (chatAttachmentId: ChatServices.transcribe#VoiceNote). segment orders a source's pieces (for a
+            live caption, the speaker's chunk number); speaker is the name shown. Who reaches them: a kept transcript's rows
+            the call's hosts (its admitted hosts and the owner of its call link; plans/archive/Machine-Learning.md §2.9,
+            D8), a recording's its owner and the call's hosts, a voicemail's or a voice note's whoever may read the
+            voicemail or the message; captions kept by calls/captions@store alone no one (only their expiry). statusId:
+            CtsPending (waiting for the provider), CtsDone, CtsFailed (lastErrorText says why; the audio is
+            kept).</description>
         <field name="callTranscriptId" type="id" is-pk="true"/>
         <field name="callSessionId" type="id"/>
         <field name="callLegId" type="id"/>
@@ -613,6 +771,12 @@ along with this software (see the LICENSE.md file). If not, see
             message); its transcripts are deleted with the file (ChatServices remove#AttachmentFile)</description></field>
         <field name="segment" type="number-integer"/>
         <field name="speaker" type="text-medium"/>
+        <field name="transcriptStartedDate" type="date-time"><description>A live caption kept for the call's transcript:
+            the CallCaptions transcriptStartedDate it was kept under, set only by store#CallTranscript while the transcript
+            was on and that leg allowed it (noticed, not withdrawn, acknowledged under ack-required). The transcript's
+            document reads only these; a caption kept by calls/captions@store alone has none and is never in one</description></field>
+        <field name="offsetMs" type="number-integer"><description>A recording's turn: when it was said, from the
+            recording's start (CallTranscripts.js transcribe#Recording merges the legs' turns by it)</description></field>
         <field name="statusId" type="id"/>
         <field name="text" type="text-very-long"/>
         <field name="lastErrorText" type="text-long"/>
@@ -640,6 +804,44 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <!-- ========== end W6 ========== -->
 
+    <entity entity-name="CallFileTranscript" package="moqui.call" use="transactional" cache="never">
+        <description>A transcript of an audio or video file in Files being made, or made and not yet saved
+            (CallTranscriptServices transcribe#File, plans/archive/Machine-Learning.md §2.9): a job of the files' transcripts' drain,
+            run as its requester (userId), at most one waiting or running for a user. statusId uses the recording's
+            transcript states: CrxPending (waiting for the drain), CrxRunning (progress 0 to 1, the part of its sound
+            transcribed), CrxDone (document, the Markdown, with title, baseName, turnCount, failedCount and durationMs) or
+            CrxFailed (reasonCode, errorText; stale for one that waited or ran past a day). Only its requester sees it
+            (get#FileTranscript). save#Transcript takes its document and deletes it; discard#FileTranscript deletes it (a
+            running one stops at its next progress); an ended one is deleted at expireDate (calls/transcript@file-job-days
+            after it ended) by the hourly expire#Recordings.</description>
+        <field name="fileTranscriptId" type="id" is-pk="true"/>
+        <field name="userId" type="id"><description>Who asked: the job runs as them, against their speech quota, and
+            only they see or save it</description></field>
+        <field name="driveId" type="id"/>
+        <field name="path" type="text-medium"/>
+        <field name="fileName" type="text-medium"/>
+        <field name="statusId" type="id"/>
+        <field name="requestedDate" type="date-time"/>
+        <field name="runDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="progress" type="number-float"/>
+        <field name="durationMs" type="number-integer"/>
+        <field name="turnCount" type="number-integer"/>
+        <field name="failedCount" type="number-integer"/>
+        <field name="reasonCode" type="text-short"/>
+        <field name="errorText" type="text-long"/>
+        <field name="title" type="text-medium"/>
+        <field name="baseName" type="text-medium"/>
+        <field name="document" type="text-very-long"/>
+        <relationship type="one-nofk" title="Requester" related="moqui.security.UserAccount" short-alias="requester">
+            <key-map field-name="userId"/></relationship>
+        <relationship type="one" title="CallRecordingTranscript" related="moqui.basic.StatusItem" short-alias="status">
+            <key-map field-name="statusId"/></relationship>
+        <index name="CALL_FILE_TX_USER"><index-field name="userId"/><index-field name="statusId"/></index>
+        <index name="CALL_FILE_TX_STATUS"><index-field name="statusId"/><index-field name="requestedDate"/></index>
+    </entity>
+
     <!-- ========== Encrypted calls (W8; plans/archive/Comms-Framework.md §6.4, D-W3; docs/interfaces/WebRTC.md "Encrypted calls") ==========
         A call whose encryptionMode is e2ee-sframe: each leg in a browser names the crypto device (C7 core, ChatDevice) its
         page holds, and the server publishes the roster of those legs and devices; each sender sends its own SFrame key to
@@ -653,6 +855,9 @@ along with this software (see the LICENSE.md file). If not, see
     <extend-entity entity-name="ChatRoom" package="moqui.chat">
         <field name="callE2eeRequired" type="text-indicator"><description>Y: every call of the room is end-to-end encrypted
             (W8); set by an owner or moderator (CallServices set#RoomCallEncryption)</description></field>
+        <field name="keepCallTranscript" type="text-indicator"><description>Y: a call of the room keeps a transcript from its
+            start, kept by its host, with the notice and consent a host's "Keep a transcript" has (plans/archive/Machine-Learning.md
+            §2.9); set by an owner or moderator (CallCaptionServices set#RoomCallTranscript)</description></field>
     </extend-entity>
     <!-- ========== end W8 ========== -->
 </entities>

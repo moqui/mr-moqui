@@ -1555,7 +1555,8 @@ fn a_list_gives_its_exports_and_columns() {
 
 /// A list's column chooser offers no field its hide condition hides, as the list shows no column for it (477f9e89; a
 /// money column for a user without financial read), in each mode's own chooser: ScreenHtml's dialog, ScreenQvt's tree
-/// and ScreenTui's `selectColumns`.
+/// and ScreenTui's `selectColumns`. A column titled "" is offered by its field's name, not as a blank (round 2 terminal
+/// fixes).
 #[test]
 fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
     let xml = format!(
@@ -1564,6 +1565,7 @@ fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
                 <field name="name"><header-field title="Name"/><default-field><display/></default-field></field>
                 <field name="extra"><default-field title="Offered field"><display/></default-field></field>
                 <field name="rate" hide="1 == 1"><default-field title="Hidden rate"><display/></default-field></field>
+                <field name="unitCost"><default-field title=""><display/></default-field></field>
                 <form-list-column><field-ref name="name"/></form-list-column>
             </form-list>
         </widgets></screen>"#
@@ -1577,7 +1579,7 @@ fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
     let columns = &list_named(&doc, "Cols")["selectColumns"];
     assert_eq!(
         columns["hidden"],
-        json!([{"name": "extra", "title": "Offered field"}]),
+        json!([{"name": "extra", "title": "Offered field"}, {"name": "unitCost", "title": "Unit Cost"}]),
         "{columns}"
     );
 }
@@ -2238,10 +2240,17 @@ fn a_status_bar_has_its_stages_and_a_link_per_transition() {
     for part in ["setStatus", "entitySyncId=S1", "statusId=EsComplete"] {
         assert!(url.contains(part), "{part} in {url}");
     }
+    // the bar's shortcuts give each link its key by the status it moves to, which the terminal presses as a link's
+    let keys: Vec<&str> = links
+        .iter()
+        .map(|link| link["shortcut"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(keys, ["p", "?", "Q"]);
     let read_only = bar("ReadOnly");
     assert_eq!(stages(read_only).len(), 3);
     assert!(read_only["c"].as_array().unwrap().is_empty(), "{read_only:?}");
     let staged = bar("Staged");
+    assert!(staged["c"][0].get("shortcut").is_none(), "{staged:?}");
     assert_eq!(staged["c"][0]["id"], json!("Staged.EsRunning"));
     assert!(staged["c"][0].get("confirm").is_none(), "{staged:?}");
     let allowed = bar("Allowed");
@@ -2261,6 +2270,17 @@ fn a_status_bar_has_its_stages_and_a_link_per_transition() {
         node,
         moqui_tui::Node::StatusBar { stages, c, .. } if stages.len() == 3 && c.len() == 3
     )));
+    // the terminal's index takes the keys the clients do not keep (? is help, so it never acts)
+    let index = moqui_tui::Index::of([&model]);
+    let keyed: Vec<(char, &str)> = index
+        .shortcuts
+        .iter()
+        .map(|key| (key.key, key.label.as_str()))
+        .collect();
+    assert!(
+        keyed.contains(&('p', "Complete")) && keyed.contains(&('Q', "Error")),
+        "{keyed:?}"
+    );
 }
 
 /// A status-bar's labels title its stages, its text and the link of a transition without a name of its own (its confirmation
@@ -2434,6 +2454,44 @@ fn a_transition_asked_for_in_tui_answers_its_redirect_as_json() {
         "{body}"
     );
     assert!(body.contains("Ran it"), "{body}");
+    // url="." is the screen again, which the browser tells from another screen or record by this, not by the address
+    assert_eq!(doc["screenAgain"], json!(true), "{body}");
+}
+
+/// Only a `url="."` answer says `screenAgain`: one to another screen path (a copy landing on its new record) does not.
+#[test]
+fn only_a_dot_url_answer_is_the_screen_again() {
+    let dir = std::env::temp_dir().join(format!("moqui-tui-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root")).unwrap();
+    std::fs::write(
+        dir.join("Root.xml"),
+        r#"<screen require-authentication="false"><subscreens default-item="Detail"/>
+            <widgets><subscreens-active/></widgets></screen>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root/Detail.xml"),
+        r#"<screen require-authentication="false">
+            <transition name="copyIt"><default-response url="../Detail"><parameter name="orderId" value="B"/></default-response></transition>
+            <widgets><label text="Detail"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let context = ExecutionContextFactory::test_context();
+    let output = make_render(context.factory())
+        .root_screen(dir.join("Root.xml").to_string_lossy().into_owned())
+        .screen_path("Detail/copyIt")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let body = output.body_text();
+    let doc: Json = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    assert!(
+        doc["screenUrl"].as_str().is_some_and(|url| url.contains("orderId=B")),
+        "{body}"
+    );
+    assert!(doc.get("screenAgain").is_none(), "{body}");
 }
 
 #[test]
@@ -3013,4 +3071,266 @@ fn submit_columns_are_untitled_align_is_read_and_an_empty_title_is_none() {
     let note = field_named(&doc, "note");
     assert_eq!(note["title"], json!(""), "{note:?}");
     client_model(&output.body_text());
+}
+
+/// F7 (plans/archive/MR-Upgrade-Framework.md): `keep-open` and `keep-values` reach the terminal on a container dialog and a dynamic
+/// dialog, and the index knows the dialogs that stay open with the fields they keep.
+#[test]
+fn a_keep_open_dialog_reaches_the_terminal_with_the_fields_it_keeps() {
+    let context = ExecutionContextFactory::test_context();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("entry.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .body_text();
+    let model = client_model(&body);
+    let index = moqui_tui::Index::of([&model]);
+    let kept: Vec<(String, Vec<String>)> = index.keep_open.into_iter().collect();
+    assert_eq!(
+        kept,
+        [
+            (
+                "AddLineDialog".to_string(),
+                vec!["partyId".to_string(), "fromDate".to_string()]
+            ),
+            ("QuickAdd".to_string(), Vec::new()),
+        ],
+        "{body}"
+    );
+}
+
+/// A form-list's add row and its `focus-field` (plans/archive/MR-Upgrade-Framework.md, Round 2): a last row with a transition of its
+/// own is a form after the list, its fields on one row under their column titles, its hidden values posted; the screen's
+/// focus is the add row's field when only it takes input in the focus-field (Lines), and the form comes back to that field,
+/// or to the field the list names, after its own save (`focusField`).
+#[test]
+fn a_list_add_row_is_a_form_after_the_list_and_takes_the_focus_field() {
+    let context = ExecutionContextFactory::test_context();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("entry-list.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .body_text();
+    let doc: serde_json::Value = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    assert_eq!(doc["focus"], json!("Lines.productId.last"), "{body}");
+    // the box's memory: the screen that holds it (a hash of its location), as the browser's memory-key
+    let notes = doc["c"]
+        .as_array()
+        .and_then(|nodes| nodes.iter().find(|node| node["t"] == json!("box")))
+        .unwrap_or_else(|| panic!("{body}"));
+    assert!(
+        notes["memory"]
+            .as_str()
+            .is_some_and(|key| key.starts_with('s') && key.len() > 2),
+        "{body}"
+    );
+    let forms: Vec<&serde_json::Value> = doc["c"]
+        .as_array()
+        .map(|nodes| nodes.iter().filter(|node| node["t"] == json!("form")).collect())
+        .unwrap_or_default();
+    let names: Vec<&str> = forms.iter().filter_map(|form| form["name"].as_str()).collect();
+    assert_eq!(names, ["Lines_last", "Counts_last"], "{body}");
+    assert_eq!(forms[0]["focusField"], json!("productId"), "{body}");
+    assert_eq!(forms[1]["focusField"], json!("quantity"), "{body}");
+    assert!(
+        forms[1]["transitionUrl"]
+            .as_str()
+            .is_some_and(|url| url.ends_with("/addLine")),
+        "{body}"
+    );
+    assert!(
+        forms[1]["hidden"]
+            .as_array()
+            .is_some_and(|hidden| hidden.contains(&json!({"name": "lineId", "value": "NEW"}))),
+        "{body}"
+    );
+    let row = &forms[0]["c"][0];
+    assert_eq!(row["t"], json!("row"), "{body}");
+    let titles: Vec<&str> = row["c"]
+        .as_array()
+        .map(|fields| fields.iter().filter_map(|field| field["title"].as_str()).collect())
+        .unwrap_or_default();
+    assert_eq!(titles, ["Product", "Qty", "Add"], "{body}");
+    let model = client_model(&body);
+    let index = moqui_tui::Index::of([&model]);
+    let form = index.forms.get("Counts.last").unwrap_or_else(|| panic!("{body}"));
+    assert_eq!(form.focus_field, "Counts.quantity.last", "{body}");
+}
+
+/// Round 2 (plans/archive/MR-Upgrade-Framework.md): a `context` element reaches the terminal as its record (entity, id, the title
+/// expanded) for quick create; one whose id comes to nothing sends nothing, and neither draws.
+#[test]
+fn a_screen_context_reaches_the_terminal_as_its_record() {
+    let context = ExecutionContextFactory::test_context();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("shell.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .body_text();
+    let doc: Json = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    let records: Vec<&Json> = doc["c"]
+        .as_array()
+        .map(|nodes| nodes.iter().filter(|node| node["t"] == json!("context")).collect())
+        .unwrap_or_default();
+    assert_eq!(records.len(), 1, "{body}");
+    assert_eq!(records[0]["entity"], json!("moqui.test.Order"), "{body}");
+    assert_eq!(records[0]["record"], json!("SO10023"), "{body}");
+    assert_eq!(records[0]["title"], json!("Order {{x}} & more"), "{body}");
+    let model = client_model(&body);
+    assert!(
+        model
+            .c
+            .iter()
+            .any(|node| matches!(node, moqui_tui::Node::Context { record, .. } if record == "SO10023")),
+        "{body}"
+    );
+}
+
+/// F2: the `shortcut` of a link, a container-dialog, a dynamic-dialog and a submit reaches the terminal's model, and its
+/// index keeps each key with its scope: the screen's, the dialog's submit, the button menu's item; a key that is not one
+/// character is dropped, and a list row's is not a key of the screen.
+#[test]
+fn a_shortcut_reaches_the_terminal_with_its_scope() {
+    let context = ExecutionContextFactory::test_context();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("keys.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .body_text();
+    let model = client_model(&body);
+    assert!(
+        !body.contains("ctrl+s") && !body.contains(r#""shortcut":"x""#),
+        "{body}"
+    );
+    let index = moqui_tui::Index::of([&model]);
+    let keys: Vec<(char, String, moqui_tui::Scope, bool)> = index
+        .shortcuts
+        .iter()
+        .map(|key| (key.key, key.label.clone(), key.scope.clone(), key.menu.is_some()))
+        .collect();
+    let main = moqui_tui::Scope::Main;
+    let dialog = keys
+        .iter()
+        .find(|key| key.0 == 'w')
+        .map(|key| key.2.clone())
+        .unwrap_or_else(|| panic!("{keys:?}"));
+    assert!(matches!(dialog, moqui_tui::Scope::Dialog(_)), "{keys:?}");
+    assert_eq!(
+        keys,
+        [
+            ('h', "Hold".to_string(), main.clone(), false),
+            ('R', "Release".to_string(), main.clone(), false),
+            ('d', "Edit".to_string(), main.clone(), false),
+            ('w', "Save".to_string(), dialog, false),
+            ('l', "Look".to_string(), main.clone(), false),
+            ('y', "Clone".to_string(), main, true),
+        ]
+    );
+}
+
+/// The terminal pass (plans/archive/MR-Upgrade-Framework.md, Fixes from the record passes): a `display text=" "` between a list
+/// cell's links adds no line of its own (the cell is its two links on one line); a `field-row-big`'s title is drawn as
+/// its row's label, for fields with no titles of their own, and only when a field of the row shows.
+#[test]
+fn a_blank_cell_text_adds_no_line_and_a_big_rows_title_is_its_label() {
+    let context = ExecutionContextFactory::test_context();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("tui-rows.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .body_text();
+    let doc: Json = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    let list = nodes(&doc)
+        .into_iter()
+        .find(|node| node.get("t").and_then(Json::as_str) == Some("formList"))
+        .unwrap();
+    let cell = &list["rows"][0]["cells"][0];
+    let parts = cell.as_array().unwrap_or_else(|| panic!("{cell}"));
+    assert_eq!(parts.len(), 2, "two links and no blank line: {cell}");
+    assert!(parts.iter().all(|part| part["t"] == json!("link")), "{cell}");
+    let row = nodes(&doc)
+        .into_iter()
+        .find(|node| node.get("t").and_then(Json::as_str) == Some("row"))
+        .unwrap_or_else(|| panic!("no row in {doc}"));
+    assert_eq!(row["c"][0]["t"], json!("text"), "{row:?}");
+    assert_eq!(row["c"][0]["text"], json!("Card:"), "{row:?}");
+    // a row whose fields are all ignored or hidden has no title (round 2 terminal fixes), and keeps its hidden value
+    assert!(!body.contains("Phone:"), "{body}");
+    let rows: Vec<_> = nodes(&doc)
+        .into_iter()
+        .filter(|node| node.get("t").and_then(Json::as_str) == Some("row"))
+        .collect();
+    assert_eq!(rows.len(), 2, "{body}");
+    assert_eq!(rows[1]["c"][0]["name"], json!("contactNumber"), "{body}");
+    client_model(&body);
+}
+
+/// Round 2 terminal fixes (plans/archive/MR-Upgrade-Framework.md): a list field whose conditional-field has no title is titled as
+/// its column is, by its default-field ("Type"), not by its name ("Item Type Enum ID"), so the row editor labels it so;
+/// and a drop-down's `required-manual-select` reaches the client, which then leaves a choice of several to the user.
+#[test]
+fn a_rows_field_is_titled_as_its_column_and_a_manual_select_is_marked() {
+    let output = render(
+        "row-titles",
+        &format!(
+            r#"<screen require-authentication="false">
+            <transition name="saveRow"><default-response type="none"/></transition>
+            <actions><script>{ROWS}</script></actions><widgets>
+            <form-list name="Items" list="rows" transition="saveRow">
+                <field name="id"><default-field><hidden/></default-field></field>
+                <field name="itemTypeEnumId">
+                    <header-field><drop-down allow-empty="true"><option key="A" text="A"/></drop-down></header-field>
+                    <conditional-field condition="true"><drop-down><option key="A" text="A"/></drop-down></conditional-field>
+                    <default-field title="Type"><display/></default-field>
+                </field>
+                <field name="go"><default-field title="Go"><submit/></default-field></field>
+            </form-list>
+            <form-single name="Pick" transition="saveRow">
+                <field name="kind"><default-field><drop-down required-manual-select="true">
+                    <option key="A" text="A"/><option key="B" text="B"/></drop-down></default-field></field>
+            </form-single>
+        </widgets></screen>"#
+        ),
+        BTreeMap::new(),
+    );
+    let doc = document(&output);
+    let items = list_named(&doc, "Items");
+    assert_eq!(items["columns"][0]["title"], json!("Type"), "{items:?}");
+    let cell = &items["rows"][0]["cells"][0];
+    assert_eq!(cell["t"], json!("field"), "{cell}");
+    assert_eq!(cell["title"], json!("Type"), "{cell}");
+    let kind = field_named(&doc, "kind");
+    assert_eq!(kind["w"]["requiredManualSelect"], json!(true), "{kind:?}");
+}
+
+/// Round 2 terminal fixes, after review: qvt's render gives a drop-down with no value its first option only as the
+/// browser's m-drop-down does when mounted: a `required-manual-select` of more than one option is left for the user.
+#[test]
+fn a_qvt_manual_select_of_several_options_is_left_empty() {
+    let xml = format!(
+        r#"<screen require-authentication="false"><actions><script>{ROWS}</script></actions><widgets>
+            <form-list name="Picks" list="rows" skip-form="true">
+                <field name="several"><default-field><drop-down required-manual-select="true">
+                    <option key="SevA" text="Several A"/><option key="SevB" text="Several B"/></drop-down></default-field></field>
+                <field name="single"><default-field><drop-down required-manual-select="true">
+                    <option key="OneA" text="One A"/></drop-down></default-field></field>
+                <field name="plain"><default-field><drop-down>
+                    <option key="PlainA" text="Plain A"/><option key="PlainB" text="Plain B"/></drop-down></default-field></field>
+            </form-list>
+        </widgets></screen>"#
+    );
+    let body = render_in("manual-select", "qvt", &xml).body_text();
+    assert!(!body.contains(r#"model-value="SevA""#), "{body}");
+    assert!(body.contains(r#"model-value="OneA""#), "{body}");
+    assert!(body.contains(r#"model-value="PlainA""#), "{body}");
 }

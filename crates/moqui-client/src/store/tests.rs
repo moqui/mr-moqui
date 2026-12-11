@@ -1240,3 +1240,108 @@ fn each_accounts_store_keeps_its_own_servers_clock() {
     drop((a, b));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// MD4 check 9: a personal store is held to `mirror-days` after each mirror run, not only what the mirror reads next.
+#[test]
+fn the_store_is_pruned_to_the_mirror_bound_and_an_offline_page_stops_where_it_was() {
+    let dir = dir("prune");
+    let store = Store::open(&dir, "a", 1 << 20).unwrap();
+    let sent = |room: &str, seq: i64, sent_ms: Option<i64>| ChatEvent {
+        chat_room_id: room.to_string(),
+        event_seq: seq,
+        event: match sent_ms {
+            Some(ms) => format!("{{\"eventSeq\":{seq},\"sentDate\":{ms}}}"),
+            None => format!("{{\"eventSeq\":{seq}}}"),
+        },
+        thread_seq: None,
+    };
+    // R1: the whole timeline, 1..=6 sent long ago and 7..=10 lately; R2: three old events, its latest page;
+    // R3: an event with no date, then an old one, then two new; R4: an old event with no date alone among new ones
+    let r1: Vec<ChatEvent> = (1..=10)
+        .map(|seq| sent("R1", seq, Some(if seq <= 6 { 100 } else { 1_000 })))
+        .collect();
+    store
+        .put_chat_page("R1", &page(None, None, 10), &r1, false, false)
+        .unwrap();
+    let r2: Vec<ChatEvent> = (1..=3).map(|seq| sent("R2", seq, Some(100))).collect();
+    store
+        .put_chat_page("R2", &page(None, None, 10), &r2, false, false)
+        .unwrap();
+    let r3 = [
+        sent("R3", 1, None),
+        sent("R3", 2, Some(100)),
+        sent("R3", 3, Some(1_000)),
+        sent("R3", 4, Some(1_000)),
+    ];
+    store
+        .put_chat_page("R3", &page(None, None, 10), &r3, false, false)
+        .unwrap();
+    let r4 = [
+        sent("R4", 1, Some(1_000)),
+        sent("R4", 2, None),
+        sent("R4", 3, Some(1_000)),
+        sent("R4", 4, Some(1_000)),
+    ];
+    store
+        .put_chat_page("R4", &page(None, None, 10), &r4, false, false)
+        .unwrap();
+    // mail: INBOX's T1 and T2 old, T3 new; T2 is also in Archive, alone there
+    store
+        .put_mail_threads(&[
+            thread("INBOX", "T1", 100),
+            thread("INBOX", "T2", 200),
+            thread("INBOX", "T3", 1_000),
+            thread("Archive", "T2", 200),
+        ])
+        .unwrap();
+    store
+        .put_mail_messages(&[
+            message("T1", "M1", 100),
+            message("T2", "M2", 200),
+            message("T3", "M3", 1_000),
+        ])
+        .unwrap();
+
+    // the bound at 500, each room's newest 2 events and each folder's newest thread kept
+    let pruned = store.prune_mirror(500, 2, 1).unwrap();
+    assert_eq!(
+        pruned,
+        Pruned {
+            events: 6 + 1 + 2,
+            threads: 2
+        }
+    );
+    // R1: 1..=6 gone; the stretch held starts at 7, so a page before 9 stops at a gap, not at the timeline's start
+    let r1_left = store.chat_events("R1", &page(None, None, 20));
+    assert_eq!(seqs(&r1_left), (7..=10).collect::<Vec<_>>());
+    let edge = store.chat_events("R1", &page(Some(9), None, 10));
+    assert_eq!(seqs(&edge), [7, 8]);
+    assert!(
+        edge.gap_before && !edge.has_more_before,
+        "older events are on the server, not gone"
+    );
+    // R2: all old, but its newest 2 stay (the latest page the mirror reads anyway); 1 goes
+    assert_eq!(seqs(&store.chat_events("R2", &page(None, None, 20))), [2, 3]);
+    // R3: up to the old dated event goes, the undated one before it too (the timeline is by seq, and the stretch held
+    // now starts at 3); R4: an event with no date sets no bound, so nothing of R4 goes
+    assert_eq!(seqs(&store.chat_events("R3", &page(None, None, 20))), [3, 4]);
+    assert_eq!(seqs(&store.chat_events("R4", &page(None, None, 20))), [1, 2, 3, 4]);
+    // mail: INBOX keeps T3 (the newest) and loses T1 and T2; Archive keeps T2 (its newest), so M2 stays, M1 goes
+    let ids = |folder: &str| -> Vec<String> {
+        store
+            .mail_threads(folder, None, 10)
+            .into_iter()
+            .map(|kept| kept.thread_id)
+            .collect()
+    };
+    assert_eq!(ids("INBOX"), ["T3"]);
+    assert_eq!(ids("Archive"), ["T2"]);
+    assert!(
+        store.mail_message("M1").is_none(),
+        "a thread's messages go with its last row"
+    );
+    assert!(store.mail_message("M2").is_some() && store.mail_message("M3").is_some());
+    // again: nothing more
+    assert_eq!(store.prune_mirror(500, 2, 1).unwrap(), Pruned::default());
+    let _ = std::fs::remove_dir_all(&dir);
+}

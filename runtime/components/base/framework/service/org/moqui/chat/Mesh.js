@@ -30,7 +30,7 @@
  *  whether its radio is driven through a helper the operator installs. */
 const NETWORKS = {
     MnMeshCore: {bridgeType: "CbtMeshCore", adapter: "meshcore", port: 5000, directMax: 160, helper: null},
-    MnMeshtastic: {bridgeType: "CbtMeshtastic", adapter: "meshtastic", port: 4403, directMax: 200, helper: "mr-gpl-helper"}
+    MnMeshtastic: {bridgeType: "CbtMeshtastic", adapter: "meshtastic", port: 4403, directMax: 200, helper: "moqui-gpl-helper"}
 }
 /** The network of a radio added with none named, and of an address linked through no bridge. */
 const DEFAULT_NETWORK = "MnMeshCore"
@@ -1093,7 +1093,7 @@ function storeRadio(p) {
         ec.message.addMessage(
             ec.resource.expand(
                 L(
-                    "This radio needs ${helper} installed on the server (GPL-3.0, not bundled): cargo install --git https://github.com/moqui/mr-gpl-helper"
+                    "This radio needs ${helper} on the server (GPL-3.0, beside moqui in the packages; otherwise cargo install --git https://github.com/moqui/mr-gpl-helper)"
                 ),
                 "",
                 {helper: NETWORKS[network].helper}

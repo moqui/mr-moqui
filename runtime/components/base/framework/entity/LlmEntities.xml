@@ -128,7 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="LlmLocalModel" package="moqui.llm" use="configuration" cache="true">
-        <description>A model of the built-in engine (the local endpoint) beyond its catalog entry (plans/Machine-Learning.md
+        <description>A model of the built-in engine (the local endpoint) beyond its catalog entry (plans/archive/Machine-Learning.md
             §2.3 "A model added by hand", §2.4, D13; crates/moqui-llm/src/local/rows.rs). localModelId is the engine's name
             of it, which LlmModel.providerModel on the local endpoint names. A model added by hand has its location (a
             directory or a weight file under ml@models-location or ml@model-roots, resolved), its mode and its script: a
@@ -150,7 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="confirmedDate" type="date-time"/>
         <field name="settingsJson" type="text-long"/>
         <field name="contextLength" type="number-integer"/>
-        <field name="device" type="text-short"><description>cpu, metal, cuda or auto; empty is ml@device</description></field>
+        <field name="device" type="text-short"><description>cpu, metal, cuda, vulkan or auto (an ordinal after a colon, cuda:1); empty is ml@device</description></field>
         <field name="dtype" type="text-short"><description>f32, f16 or bf16; empty is the catalog's or the file's</description></field>
         <field name="idleUnloadMinutes" type="number-integer"/>
         <field name="lastUpdatedByUserId" type="id"/>

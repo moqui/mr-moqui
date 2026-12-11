@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Sessions and the engine around them (plans/Machine-Learning.md §2.1.3, §2.1.4; D14): a model in use by one caller,
-//! on a thread and a script runtime of its own, behind an interface shaped as messages. Reference:
+//! Sessions and the engine around them (plans/archive/Machine-Learning.md §2.1.3, §2.1.4; D14): a model in use by one
+//! caller, on a thread and a script runtime of its own, behind an interface shaped as messages. Reference:
 //! docs/ai/Built-In-Models.md.
 //!
 //! - **A session** ([`Session`]) is opened by the [`Engine`] for a [`ModelSpec`] and a caller. Its thread makes a
@@ -37,9 +37,10 @@
 //!   [`pool`]), admission against free memory and `ml@max-memory-mb` before a load, load at first use, sessions of a
 //!   model kept warm for reuse and unloaded after `ml@idle-unload-minutes`.
 
-mod convert;
+pub(crate) mod convert;
 mod engine;
 pub mod pool;
+mod reply;
 mod worker;
 
 use std::collections::BTreeMap;
@@ -49,8 +50,8 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::catalog::Mode;
 pub use engine::{
-    DownloadPolicy, Engine, EngineConfig, EngineHooks, Fit, Isolation, LoadedModel, ModelSpec, OpenBounds, Pending,
-    Refusal, Session,
+    DeviceMemory, DownloadPolicy, Engine, EngineConfig, EngineHooks, Fit, FitReport, Isolation, LoadedModel, ModelSpec,
+    OnGpu, OpenBounds, Pending, Refusal, Session,
 };
 
 /// PCM samples into a model: 16 kHz mono for speech to text and voice activity.

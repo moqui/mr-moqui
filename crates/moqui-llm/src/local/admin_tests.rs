@@ -378,7 +378,7 @@ fn a_model_added_from_disk_is_held_to_the_roots_and_its_script_runs_only_while_c
         &settings,
         Sources::new(&dir.join("fw"), &[], dir.join("tmp")),
         |_| std::sync::Arc::new(crate::local::models::HttpFetch::default()),
-        EngineHooks::default(),
+        Some(crate::local::remote::in_process::in_process(EngineHooks::default())),
     )
     .with_rows(std::sync::Arc::new(move |name| {
         rows::read(&facade, name).ok().flatten()
@@ -624,8 +624,15 @@ fn try_answers_each_mode_on_the_fake_engine() {
         &input("Hi"),
         &within,
     )
-    .unwrap_err();
-    assert!(chat.message().contains("not built yet"), "{chat}");
+    .unwrap();
+    assert_eq!(chat.reply.as_deref(), Some("Fake local reply to: Hi"));
+    assert_eq!(chat.unit, "tokens/s");
+    assert!(chat.rate > 0.0 && chat.first_token_ms.is_some(), "{chat:?}");
+    assert!(
+        chat.summary.contains("tokens/s") && chat.summary.ends_with("Fake local reply to: Hi"),
+        "{}",
+        chat.summary
+    );
     let empty = try_model(
         &FakeEngine,
         &ModelConf::new("e", "local", "fake:embed"),
@@ -772,4 +779,52 @@ fn remove_takes_only_files_no_other_model_uses_and_nothing_still_referred_to() {
     let (_, refused) = remove("ref-b");
     assert!(refused.contains("gateway alias my-alias"), "{refused}");
     assert!(local_model(&bed.facade, "ref-a").is_some() && local_model(&bed.facade, "ref-b").is_some());
+
+    // a catalog variant's files go, saying what still uses it: a binding of its family opens another variant
+    write(&bed.dir.join("models/qwen3-asr-0.6b/config.json"), b"{}");
+    row(
+        &bed.facade,
+        "moqui.llm.LlmModel",
+        &[
+            ("modelId", "stt-family"),
+            ("endpointId", "local"),
+            ("providerModel", "qwen3-asr"),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.llm.LlmFeatureBinding",
+        &[("featureId", "transcribe"), ("modelId", "stt-family")],
+    );
+    let (removed, errors) = remove("qwen3-asr-0.6b");
+    assert!(errors.is_empty(), "{errors}");
+    let text = out_text(&removed, "removedText");
+    assert!(
+        text.contains("feature transcribe uses its family qwen3-asr, which opens another of its variants"),
+        "{text}"
+    );
+    assert!(!bed.dir.join("models/qwen3-asr-0.6b").exists());
+}
+
+/// A model's device is any name `ml@device` takes, Burn's Vulkan with its ordinal included, or one of Burn's named with
+/// its engine (plans/archive/ML-Helper.md H7).
+#[test]
+fn a_models_device_is_any_name_ml_device_takes() {
+    for device in [
+        "cpu",
+        "metal",
+        "metal:1",
+        "cuda",
+        "cuda:1",
+        "vulkan",
+        "vulkan:1",
+        "auto",
+        "burn-cpu",
+        "burn-cuda:1",
+    ] {
+        assert!(valid_device(device), "{device}");
+    }
+    for device in ["", "opencl", "vulkan:x", "cuda:-1", "rocm:0"] {
+        assert!(!valid_device(device), "{device}");
+    }
 }

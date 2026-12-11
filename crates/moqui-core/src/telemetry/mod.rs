@@ -932,6 +932,18 @@ impl Telemetry {
         let _ = (name, seconds, attributes);
     }
 
+    /// A size in bytes on a histogram with byte boundaries from 1 MiB to 1 GiB (`moqui.script.heap_peak`).
+    pub fn record_bytes(&self, name: &str, bytes: u64, attributes: Document) {
+        #[cfg(feature = "telemetry")]
+        if self.shared.config.enabled && !is_suppressed() {
+            if let Some(sdk) = &self.sdk {
+                sdk.record_bytes(name, bytes, attributes);
+                return;
+            }
+        }
+        let _ = (name, bytes, attributes);
+    }
+
     pub fn add_counter(&self, name: &str, value: u64, attributes: Document) {
         #[cfg(feature = "telemetry")]
         if self.shared.config.enabled && !is_suppressed() {

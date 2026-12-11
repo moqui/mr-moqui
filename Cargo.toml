@@ -24,7 +24,8 @@ members = [
     "crates/moqui-calc",
     # Optional Overture data for Maps (plans/archive/Maps-Overture.md); the host links it under its overture feature.
     "crates/moqui-maps",
-    # Audio shared by calls, phone calls and moqui-ml: Opus, resampling, Ogg, WAV (plans/Machine-Learning.md §2.1.1).
+    # Audio shared by calls, phone calls and moqui-ml: Opus, resampling, Ogg, WAV (plans/archive/Machine-Learning.md
+    # §2.1.1).
     "crates/moqui-audio",
     "crates/moqui-rtc",
     "crates/moqui-sip",
@@ -33,9 +34,21 @@ members = [
     # Mesh radios for Chat: the MeshCore codec, serial and TCP links, the fake radio (plans/archive/Chat-Mesh.md §4.1,
     # CM2).
     "crates/moqui-mesh",
+    # Helper processes speaking JSON lines: the framing and the supervisor the mesh and media helpers share
+    # (plans/archive/Media.md §2.3).
+    "crates/moqui-helper",
+    # The media helper's protocol (CC0, which moqui-gpl-helper links) and its fake (plans/archive/Media.md §2.2, M2).
+    "crates/moqui-media",
     # The machine learning engine's native core: candle, weights, tokenizers, fused blocks, audio analysis
-    # (plans/Machine-Learning.md §2.1, M5); no framework dependency.
+    # (plans/archive/Machine-Learning.md §2.1, M5); no framework dependency.
     "crates/moqui-ml",
+    # Without candle: the engine's catalog, model store, memory need and hardware detection, and the wire protocol of
+    # an engine helper process (plans/archive/ML-Helper.md §2.1, H-3).
+    "crates/moqui-ml-meta",
+    "crates/moqui-ml-proto",
+    # The engine in a helper process the server supervises (plans/archive/ML-Helper.md §2.1, H-4): the server links no
+    # candle.
+    "crates/moqui-ml-helper",
     "crates/moqui-dav",
     "crates/moqui-devkit",
     "crates/moqui-embedded",
@@ -51,6 +64,9 @@ members = [
     "crates/moqui-tui",
     # The client of a remote server for the desktop app's client mode (plans/archive/Mobile-Desktop.md, MD3); no Tauri.
     "crates/moqui-client",
+    # Release tools, run by ./moq release-audit, release-test, release-version and release-tag (docs/Build-Test.md,
+    # Releasing); not linked into moqui.
+    "crates/moqui-release",
     # The framework's dev components, linked by crates/moqui under devtools; see crates/moqui/src/main.rs.
     "runtime/components/dev/dev-aide",
     "runtime/components/dev/example",
@@ -63,8 +79,6 @@ exclude = [
     "runtime/components/test",
     "runtime/components/dev",
     "crates/moqui-desktop",
-    # The Burn spike (plans/Machine-Learning.md §8): a workspace and lockfile of its own, out of every lint and test.
-    "crates/moqui-ml-burn-spike",
 ]
 
 [workspace.package]
@@ -87,6 +101,9 @@ unexpected_cfgs = { level = "deny", priority = -1 }
 # (target/moqui-app, its own workspace) builds the same way as this one.
 
 [workspace.dependencies]
+# The apps' client, for moqui-host's tests and its own (its dev-dependency on itself turns on mesh and speech); the apps
+# outside the workspace name it by path.
+moqui-client = { path = "crates/moqui-client" }
 moqui-lib = { path = "crates/moqui-lib" }
 moqui-db = { path = "crates/moqui-db" }
 # The entity facade, the transaction manager and DbDriver, below moqui-core (plans/archive/Crate-Split.md).
@@ -125,11 +142,18 @@ moqui-vault-server = { path = "crates/moqui-vault-server" }
 # the host links it under its instances feature.
 moqui-instance = { path = "crates/moqui-instance" }
 # Audio shared by calls, phone calls and the machine learning engine: Opus, the resampler, Ogg and WAV read and
-# written (plans/Machine-Learning.md §2.1.1); no framework dependency and no SFU, so moqui-rtc, the host and moqui-ml
-# link it, and it builds for Android.
+# written (plans/archive/Machine-Learning.md §2.1.1); no framework dependency and no SFU, so moqui-rtc, the host and
+# moqui-ml link it, and it builds for Android.
 moqui-audio = { path = "crates/moqui-audio" }
-# The machine learning engine (plans/Machine-Learning.md §2.1); moqui-llm links it under its ml feature (§2.2).
+# The machine learning engine (plans/archive/Machine-Learning.md §2.1); moqui-llm links it under its ml feature (§2.2).
 moqui-ml = { path = "crates/moqui-ml" }
+# The engine's catalog, model store, memory need and hardware detection without candle, and the protocol between the
+# server and an engine helper (plans/archive/ML-Helper.md §2.1, H-3).
+moqui-ml-meta = { path = "crates/moqui-ml-meta" }
+moqui-ml-proto = { path = "crates/moqui-ml-proto" }
+# The engine's helper binary and its serve loop (plans/archive/ML-Helper.md §2.1, H-4); moqui-llm's tests run its loop
+# in their own process.
+moqui-ml-helper = { path = "crates/moqui-ml-helper" }
 # Calls: the WebRTC endpoint and the selective forwarding unit on str0m, sans-IO (plans/archive/Comms-Framework.md §6); the host
 # links it under its rtc feature and owns the sockets.
 moqui-rtc = { path = "crates/moqui-rtc" }
@@ -146,6 +170,18 @@ moqui-xmpp = { path = "crates/moqui-xmpp" }
 # radio (plans/archive/Chat-Mesh.md §4.1, CM2); no framework dependency, so the server, the desktop app and Android link
 # it. default-features off so Android (moqui-client) leaves out the serial port.
 moqui-mesh = { path = "crates/moqui-mesh", default-features = false }
+# Helper processes speaking JSON lines: the line framing and version agreement (proto, which a helper links through its
+# protocol's crate) and the process supervisor (process) the mesh and media helpers share (plans/archive/Media.md §2.3); no
+# framework dependency.
+moqui-helper = { path = "crates/moqui-helper", default-features = false }
+# The media helper's protocol (helper-proto, CC0, which moqui-gpl-helper links) and a fake media helper (fake)
+# (plans/archive/Media.md §2.2, docs/interfaces/Media-Helper.md); no framework dependency.
+moqui-media = { path = "crates/moqui-media", default-features = false }
+# A media helper's resident memory, read where the system does not hold the helper to its limit (moqui-host's media
+# feature): the process figures alone (system), MIT; in the lock already under Burn's cubecl-cpu.
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+# The names and cards a composed call recording shows (moqui-host src/media/cards.rs): glyphs drawn from a TTF.
+ab_glyph = "0.2"
 # The DAV server, the VCard and ICalendar tools and the elFinder connector, on moqui-core
 # (plans/archive/Crate-Split.md); the host links it in every build.
 moqui-dav = { path = "crates/moqui-dav" }
@@ -176,6 +212,9 @@ datamatrix = { version = "0.3.3", default-features = false }
 # Dates, times and zones everywhere. 1.0: gix, russh-sftp, revue and huskarl are on it too, so the graph has one jiff.
 jiff = "1"
 regex = "1"
+# The release tools (crates/moqui-release): JUnit reports and component.xml, and version numbers. Already in the graph.
+quick-xml = "0.42"
+semver = "1"
 # serde is already in the crate's default set. Named so it stays if defaults change.
 rust_decimal = { version = "1", features = ["serde"] }
 indexmap = "2"
@@ -183,6 +222,14 @@ indexmap = "2"
 foldhash = "0.2"
 # The thread's CPU clock for the operation profile (moqui-core telemetry/profile.rs); already in the tree.
 rustix = { version = "1", default-features = false, features = ["std", "time"] }
+# The machine learning helper holds itself to its directories on Linux (crates/moqui-ml-helper src/sandbox.rs,
+# plans/archive/ML-Helper.md §2.1), as moqui-gpl-helper's media does. MIT OR Apache-2.0; its enumflags2 is already in the
+# tree.
+landlock = "0.4"
+libc = "0.2"
+# And makes no socket once confined, which Landlock before its ABI 9 does not cover for pathname Unix sockets (a local
+# database's): a seccomp filter (rust-vmm's, Apache-2.0 OR BSD-3-Clause, on libc alone; its JSON front end left out).
+seccompiler = { version = "0.5", default-features = false }
 # A terminal session's screen as text (crates/moqui-host/src/term/screen.rs, plans/archive/Terminal-Fancy2.md §4.2), MIT; it
 # brings vte, unicode-width and itoa, of which unicode-width and itoa are in the tree already.
 vt100 = { version = "0.18.1", default-features = false, features = ["std"] }
@@ -295,8 +342,9 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # hyper-rustls client with the OS trust store, as reqwest verifies with; ring stays off. Its rcgen feature stays off: the
 # certificate's key and request are made with the rcgen above.
 instant-acme = { version = "0.8", default-features = false, features = ["aws-lc-rs", "hyper-rustls"] }
-# No std feature on 0.6. Defaults are alloc, getrandom, and password-hash.
-argon2 = { version = "0.6", features = ["password-hash"] }
+# No std feature on 0.6. Defaults are alloc, getrandom, and password-hash. None here: each member names its features,
+# since a member cannot turn off one the workspace entry turns on (moqui-vault's wasm build leaves out getrandom).
+argon2 = { version = "0.6", default-features = false }
 csv = "1"
 # html only. The default set also links getopts for the crate's CLI.
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
@@ -352,8 +400,15 @@ calamine = { version = "0.39", default-features = false }
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
 # The moqui-image port. Defaults (rayon, and every format including avif and exr) stay off; these are the formats the
 # Java component read and wrote through ImageIO and TwelveMonkeys, less wbmp and SVG. rayon itself comes in with candle
-# for moqui-ml (plans/Machine-Learning.md §2.1), not through image.
+# for moqui-ml (plans/archive/Machine-Learning.md §2.1), not through image.
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+# HEIC and HEIF read by the image module (plans/archive/Media.md §2.1, M0a): heifer's container and its own HEVC decoder, all
+# forbid(unsafe_code), MIT OR Apache-2.0. Pinned, since it releases often: review an upgrade. No encoder, no AVIF.
+# heifer-isobmff is named for the item properties (irot, imir), to know when the EXIF orientation applies.
+heifer = { version = "=1.2.0", default-features = false, features = ["heic"] }
+heifer-isobmff = "=1.2.0"
+# ICC profiles to sRGB for a HEIC (Display P3 on an iPhone); the version image already links.
+moxcms = "0.8.1"
 
 # Line diffs for DbResource version history (stored reverse deltas) and the version compare view. Apache-2.0, no
 # required dependencies; `inline` is the word-level highlight of a changed line.
@@ -382,8 +437,9 @@ gix-pack = { version = "0.78", default-features = false, features = ["generate",
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 
 # --- moqui-host ---
-# rt-multi-thread is for axum. The database clients are blocking and use no runtime (crates/moqui-host/src/db).
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util"] }
+# rt-multi-thread is for axum. The database clients are blocking and use no runtime (crates/moqui-host/src/db). No
+# features here: each member names its own (moqui-lib's abortable HTTP open takes only rt, net and time).
+tokio = { version = "1" }
 # Defaults are tls-native-tls and theseus. No feature downloads or bundles the archive: crates/moqui-host/build.rs
 # stages it and db/embedded.rs unpacks it, so the crate's build script links no TLS stack.
 postgresql_embedded = { version = "0.22", default-features = false, features = ["blocking"] }
@@ -437,8 +493,9 @@ russh-sftp = "4"
 http = "1"
 bytes = "1"
 form_urlencoded = "1"
-# Apple's client secret JWT (ES256). The same p256 huskarl-crypto-native and russh link.
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "pem", "std"] }
+# Apple's client secret JWT (ES256). The same p256 huskarl-crypto-native and russh link. No features here: each member
+# names its own (moqui-vault's wasm build leaves out std and pem).
+p256 = { version = "0.14", default-features = false }
 # OIDC and OAuth 2 client. Default feature is the native JWS verifier.
 # Loopback, metrics, and the experimental key-binding feature stay off. Upstream main ahead of its next release, for
 # jiff 1 (huskarl-rs/huskarl#398); back to crates.io at that release (docs/Build-Test.md, Forks).
@@ -510,9 +567,9 @@ sasl = { version = "0.5", default-features = false }
 # default-features off leaves out libudev (a C library); Linux lists ports from sysfs.
 serialport = { version = "4.10", default-features = false }
 
-# --- moqui-ml (plans/Machine-Learning.md §2.1, §2.1.1) ---
-# The inference runtime, the only one (D9): tensors, CPU kernels on gemm and rayon's global pool, the GGUF and k-quant
-# loaders. MIT OR Apache-2.0, pure Rust. Defaults are empty; moqui-ml forwards metal, cuda and accelerate, never mkl.
+# --- moqui-ml (plans/archive/Machine-Learning.md §2.1, §2.1.1) ---
+# The inference runtime, the default one (D9 as revised by plans/ML-Burn-Engine.md BE5; Burn's is a build option):
+# tensors, CPU kernels on gemm and rayon's global pool, the GGUF and k-quant loaders. MIT OR Apache-2.0, pure Rust. Defaults are empty; moqui-ml forwards metal, cuda and accelerate, never mkl.
 # candle-transformers is not linked: its models are references for model scripts, not code we call.
 candle-core = { version = "0.11.1", default-features = false }
 # The fused norms, softmax and RoPE kernels candle has (moqui-ml src/ops). The same release as candle-core.

@@ -19,7 +19,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use moqui_tui::{
-    FakeLink, Key, KeyPress, KeyScheme, LinkCall, MenuItem, Overlay, RawBody, Session, ShellAction, ShellInfo, Timer,
+    FakeLink, Key, KeyPress, KeyScheme, LinkCall, MenuAct, MenuItem, Overlay, RawBody, Session, ShellAction, ShellInfo,
+    ShellKey, Timer,
 };
 
 const MAIN_JSON: &str = r#"{
@@ -121,6 +122,7 @@ fn shell() -> ShellInfo {
             label: "New task".to_string(),
             url: "/qapps/app/QuickTask".to_string(),
             app: "App".to_string(),
+            requires_record: false,
         }],
         tray: vec![
             ("Today".to_string(), "/qapps/hub/Today".to_string()),
@@ -133,10 +135,14 @@ fn shell() -> ShellInfo {
 }
 
 fn started() -> (Session, FakeLink) {
+    started_with(shell())
+}
+
+fn started_with(shell: ShellInfo) -> (Session, FakeLink) {
     let sales =
         r#"{ "v": 1, "screen": { "path": "/apps/sales", "pathList": ["apps", "sales"], "title": "Sales" }, "c": [] }"#;
     let link = FakeLink::from_json(&[MAIN_JSON, QUICK_JSON, TODAY_JSON, CHAT_JSON, sales]).unwrap();
-    link.answer_shell(shell());
+    link.answer_shell(shell);
     link.answer_json(
         "/menuData/apps/app/Main",
         BTreeMap::new(),
@@ -1097,4 +1103,350 @@ fn the_drawer_nests_the_deeper_levels_of_the_path() {
     assert_eq!(session.drawer_focus(), Some(4), "{:?}", session.overlays());
     press(&mut session, &link, Key::Enter);
     assert_eq!(session.path(), "/apps/people/Payroll/Runs/Closed");
+}
+
+fn chord(key: char, label: &str, url: &str, action: &str, app: &str, scope: &str) -> ShellKey {
+    ShellKey {
+        key,
+        label: label.to_string(),
+        url: url.to_string(),
+        action: action.to_string(),
+        app: app.to_string(),
+        scope: scope.to_string(),
+    }
+}
+
+fn chorded(scheme: KeyScheme) -> (Session, FakeLink) {
+    let mut with_keys = shell();
+    with_keys.keymap = vec![
+        chord('o', "Orders", "/qapps/app/Orders", "", "app", "app"),
+        chord('t', "Tools", "/qapps/tools", "", "hub", ""),
+        // another app's own key does not act here, and the app's own key wins over a global one of the same key
+        chord('x', "Elsewhere", "/qapps/sales/X", "", "sales", "sales"),
+        chord('o', "Global orders", "/qapps/sales/Orders", "", "sales", "global"),
+        chord('k', "Search", "", "palette", "hub", "global"),
+    ];
+    let (mut session, link) = started_with(with_keys);
+    session.set_key_scheme_override(Some(scheme));
+    (session, link)
+}
+
+/// F4: `g` then a chord's key goes to its screen, in either scheme; `g /` and `g g` open the path prompt, another key
+/// opens it with the key typed, Esc leaves it, and Ctrl+G opens the prompt at once.
+#[test]
+fn the_apps_go_to_chords_go_to_their_screens_and_the_path_prompt_stays() {
+    for scheme in [KeyScheme::Modern, KeyScheme::Classic] {
+        let (mut session, link) = chorded(scheme);
+        assert_eq!(session.current_app(), "app");
+        let keys: Vec<(char, &str)> = session
+            .go_keys()
+            .into_iter()
+            .map(|key| (key.key, key.label.as_str()))
+            .collect();
+        assert_eq!(keys, [('o', "Orders"), ('t', "Tools"), ('k', "Search")], "{scheme:?}");
+        press(&mut session, &link, Key::Char('g'));
+        assert!(session.go_pending());
+        assert!(session.message().contains("o=Orders"), "{}", session.message());
+        press(&mut session, &link, Key::Char('o'));
+        assert!(!session.go_pending());
+        assert!(
+            calls(&link)
+                .iter()
+                .any(|call| matches!(call, LinkCall::Level { path, .. } if path == "/apps/app/Orders")),
+            "{scheme:?}"
+        );
+    }
+    let (mut session, link) = chorded(KeyScheme::Modern);
+    press(&mut session, &link, Key::Char('g'));
+    press(&mut session, &link, Key::Char('k'));
+    assert!(matches!(session.top_overlay(), Some(Overlay::Palette(palette)) if !palette.go));
+    press(&mut session, &link, Key::Escape);
+    for second in ['/', 'g'] {
+        press(&mut session, &link, Key::Char('g'));
+        press(&mut session, &link, Key::Char(second));
+        assert!(matches!(session.top_overlay(), Some(Overlay::Palette(palette)) if palette.go && palette.text == "/"));
+        press(&mut session, &link, Key::Escape);
+    }
+    press(&mut session, &link, Key::Char('g'));
+    press(&mut session, &link, Key::Char('a'));
+    assert!(matches!(session.top_overlay(), Some(Overlay::Palette(palette)) if palette.go && palette.text == "/a"));
+    press(&mut session, &link, Key::Escape);
+    press(&mut session, &link, Key::Char('g'));
+    press(&mut session, &link, Key::Escape);
+    assert!(session.top_overlay().is_none() && !session.go_pending());
+    // the hint is not kept in the history, and the wait ends with its time or a click
+    assert!(!session
+        .history()
+        .iter()
+        .any(|message| message.text.starts_with("Go to:")));
+    press(&mut session, &link, Key::Char('g'));
+    session.on_time(Instant::now() + Duration::from_secs(4));
+    assert!(!session.go_pending() && session.message().is_empty());
+    press(&mut session, &link, Key::Char('o'));
+    assert!(session.top_overlay().is_none());
+    press(&mut session, &link, Key::Char('g'));
+    session.click(&moqui_tui::Target::Block, 1);
+    assert!(!session.go_pending());
+    session.press(&KeyPress::with_ctrl(Key::Char('g')), &link);
+    assert!(matches!(session.top_overlay(), Some(Overlay::Palette(palette)) if palette.go));
+}
+
+const RECORD_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/apps/app/Record", "pathList": ["apps", "app", "Record"], "title": "Record" },
+  "c": [ { "t": "context", "id": "ctx", "entity": "mantle.order.OrderHeader", "record": "SO 1", "title": "Order SO 1" },
+         { "t": "text", "id": "t", "text": "An order" } ]
+}"#;
+
+/// Round 2 (plans/archive/MR-Upgrade-Framework.md): the title line draws the shell's indicators (`/shellIndicators`, Marble's
+/// organization) as chips that open their screens, asked again on a push their `refreshOn` names; quick create offers a
+/// kind that needs a record only on a screen with one (its `context`), and sends the record as the browser's + does.
+/// It draws the shell, so it needs the `ui` feature.
+#[cfg(feature = "ui")]
+#[test]
+fn the_shell_indicators_are_chips_and_quick_create_takes_the_screens_record() {
+    let mut with_note = shell();
+    with_note.quick_create.push(ShellAction {
+        label: "Note".to_string(),
+        url: "/qapps/app/QuickTask".to_string(),
+        app: "App".to_string(),
+        requires_record: true,
+    });
+    let link = FakeLink::from_json(&[MAIN_JSON, QUICK_JSON, RECORD_JSON]).unwrap();
+    link.answer_shell(with_note);
+    link.answer_json(
+        "/shellIndicators",
+        BTreeMap::new(),
+        serde_json::json!({ "indicators": [{ "key": "org", "label": "ACME", "title": "Active organization: Acme",
+            "url": "/qapps/app/Org", "icon": "x" }, { "key": "nolabel" }],
+            "refreshOn": [{ "topicPrefix": "MarbleActiveOrganization" }] }),
+    );
+    let snapshot = moqui_tui::snapshot(link.clone(), "/apps/app/Main", 120, 10, moqui_tui::Theme::default());
+    let title = snapshot.lines().next().unwrap_or("");
+    assert!(title.contains("[ACME]"), "{snapshot}");
+    let mut session = Session::start("/apps/app/Main");
+    session.run_now(&link);
+    let chips: Vec<&str> = session.indicators().iter().map(|chip| chip.label.as_str()).collect();
+    assert_eq!(chips, ["ACME"]);
+    // no record here: the kind that needs one is not offered
+    press(&mut session, &link, Key::Char('+'));
+    let Some(Overlay::Menu(menu)) = session.top_overlay() else {
+        panic!("{:?}", session.overlays());
+    };
+    let labels: Vec<&str> = menu.items.iter().map(|item| item.label.as_str()).collect();
+    assert_eq!(labels, ["New task"]);
+    press(&mut session, &link, Key::Escape);
+    // a push of another topic does not ask again; one the answer names does
+    let asked = |link: &FakeLink| {
+        calls(link)
+            .iter()
+            .filter(|call| matches!(call, LinkCall::Json { url, .. } if url == "/shellIndicators"))
+            .count()
+    };
+    let before = asked(&link);
+    let push = |topic: &str| moqui_tui::Push {
+        topic: topic.to_string(),
+        title: String::new(),
+        message: serde_json::Value::Null,
+        frame: false,
+    };
+    link.answer_json("/shellCounts", BTreeMap::new(), serde_json::json!({ "counts": {} }));
+    session.on_push(&push("chatRoom:1"));
+    session.run_now(&link);
+    assert_eq!(asked(&link), before);
+    link.answer_json(
+        "/shellIndicators",
+        BTreeMap::new(),
+        serde_json::json!({ "indicators": [{ "key": "org", "label": "BETA", "url": "/qapps/app/Org" }] }),
+    );
+    session.on_push(&push("MarbleActiveOrganization"));
+    session.run_now(&link);
+    assert_eq!(asked(&link), before + 1);
+    assert_eq!(session.indicators()[0].label, "BETA");
+    // a record screen: both kinds, and the one picked is asked with the record
+    let mut session = Session::start("/apps/app/Record");
+    session.run_now(&link);
+    assert_eq!(
+        session.screen_record(),
+        Some((
+            "mantle.order.OrderHeader".to_string(),
+            "SO 1".to_string(),
+            "Order SO 1".to_string()
+        ))
+    );
+    press(&mut session, &link, Key::Char('+'));
+    let Some(Overlay::Menu(menu)) = session.top_overlay() else {
+        panic!("{:?}", session.overlays());
+    };
+    let labels: Vec<&str> = menu.items.iter().map(|item| item.label.as_str()).collect();
+    assert_eq!(labels, ["New task", "Note"]);
+    press(&mut session, &link, Key::Down);
+    press(&mut session, &link, Key::Enter);
+    let fragment = calls(&link)
+        .into_iter()
+        .filter_map(|call| match call {
+            LinkCall::Fragment { url, .. } => Some(url),
+            _ => None,
+        })
+        .next_back();
+    assert_eq!(
+        fragment.as_deref(),
+        Some("/apps/app/QuickTask?recordEntity=mantle.order.OrderHeader&recordId=SO%201&recordTitle=Order%20SO%201")
+    );
+}
+
+/// Round 2 home: a screen with a record (its `context`) is posted once as one the user opened (`/apps/recentRecord`), its
+/// path under the apps root and its parameters without the client's own state; the same record and screen again is not
+/// posted, and a screen with no record posts nothing.
+#[test]
+fn a_record_shown_is_posted_once_as_a_recent_record() {
+    let link = FakeLink::from_json(&[MAIN_JSON, RECORD_JSON]).unwrap();
+    link.answer_shell(shell());
+    link.answer_json(
+        "/apps/recentRecord",
+        BTreeMap::new(),
+        serde_json::json!({ "written": true }),
+    );
+    let posted = |link: &FakeLink| -> Vec<BTreeMap<String, String>> {
+        calls(link)
+            .into_iter()
+            .filter_map(|call| match call {
+                LinkCall::Json {
+                    url,
+                    method,
+                    parameters,
+                } if url == "/apps/recentRecord" && method == "post" => Some(parameters),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut session = Session::start("/apps/app/Main");
+    session.run_now(&link);
+    assert!(posted(&link).is_empty());
+    session.navigate("/apps/app/Record?orderId=SO1&peekId=X", true);
+    session.run_now(&link);
+    let sent = posted(&link);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        sent[0],
+        map(&[
+            ("recordEntity", "mantle.order.OrderHeader"),
+            ("recordId", "SO 1"),
+            ("recordTitle", "Order SO 1"),
+            ("screenPath", "app/Record"),
+            ("screenParameters", r#"{"orderId":"SO1"}"#),
+        ])
+    );
+    session.navigate("/apps/app/Record?orderId=SO1", true);
+    session.run_now(&link);
+    assert_eq!(posted(&link).len(), 1);
+}
+
+/// Round 3: the palette's Recent is the server's recent records (`/apps/recentRecords`, as an app home's recent-records
+/// lists them), each to its screen under the apps root with its app's title, asked as the palette opens and not again
+/// while the answer is a minute old, an answer shown from the next opening; a record shown goes first at once; an empty
+/// answer leaves the screens gone to.
+#[test]
+fn the_palettes_recent_is_the_servers_records_else_the_screens_gone_to() {
+    let link = FakeLink::from_json(&[MAIN_JSON, RECORD_JSON]).unwrap();
+    link.answer_shell(shell());
+    link.answer_json(
+        "/apps/recentRecord",
+        BTreeMap::new(),
+        serde_json::json!({ "written": true }),
+    );
+    link.answer_json(
+        "/apps/recentRecords",
+        BTreeMap::new(),
+        serde_json::json!({ "records": [
+            { "app": "sales", "recordEntity": "mantle.order.OrderHeader", "recordId": "SO-9", "title": "Order SO-9",
+              "path": "Order", "parameters": { "orderId": "SO-9" } },
+            { "app": "gone", "recordEntity": "mantle.party.Party", "recordId": "P1", "title": "Acme", "path": "", "parameters": {} }
+        ] }),
+    );
+    let asked = |link: &FakeLink| {
+        calls(link)
+            .iter()
+            .filter(|call| matches!(call, LinkCall::Json { url, .. } if url == "/apps/recentRecords"))
+            .count()
+    };
+    let recent = |session: &Session| -> Vec<(String, String, String)> {
+        session
+            .palette_rows()
+            .into_iter()
+            .filter(|row| row.group == "Recent")
+            .map(|row| {
+                let url = match row.act {
+                    MenuAct::Url(url) => url,
+                    other => format!("{other:?}"),
+                };
+                (row.title, row.subtitle, url)
+            })
+            .collect()
+    };
+    let mut session = Session::start("/apps/app/Main");
+    session.run_now(&link);
+    assert_eq!(asked(&link), 0, "asked only as the palette opens");
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    assert!(
+        recent(&session).is_empty(),
+        "an answer that comes while the palette is open waits for its next opening"
+    );
+    press(&mut session, &link, Key::Escape);
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    assert_eq!(
+        recent(&session),
+        [
+            (
+                "Order SO-9".to_string(),
+                "Sales".to_string(),
+                "/apps/sales/Order?orderId=SO-9".to_string()
+            ),
+            ("Acme".to_string(), "gone".to_string(), "/apps/gone".to_string()),
+        ]
+    );
+    press(&mut session, &link, Key::Escape);
+    assert_eq!(asked(&link), 1, "not asked again while the answer is fresh");
+    // a record shown is first at once, before the server lists it, but not on its own screen
+    session.navigate("/apps/app/Record?orderId=SO1", true);
+    session.run_now(&link);
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    assert_eq!(recent(&session).len(), 2);
+    press(&mut session, &link, Key::Escape);
+    session.press(&KeyPress::with_alt(Key::Left), &link);
+    assert_eq!(session.path(), "/apps/app/Main");
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    assert_eq!(
+        recent(&session)[0],
+        (
+            "Order SO 1".to_string(),
+            "app".to_string(),
+            "/apps/app/Record?orderId=SO1".to_string()
+        )
+    );
+    assert_eq!(recent(&session).len(), 3);
+    press(&mut session, &link, Key::Down);
+    press(&mut session, &link, Key::Escape);
+
+    // none listed (a new sign-in, nothing opened that the user may still see): the screens this session went to
+    link.answer_json(
+        "/apps/recentRecords",
+        BTreeMap::new(),
+        serde_json::json!({ "records": [] }),
+    );
+    let mut session = Session::start("/apps/app/Main");
+    session.run_now(&link);
+    session.navigate("/apps/app/Record?orderId=SO1", true);
+    session.run_now(&link);
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    press(&mut session, &link, Key::Escape);
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    assert_eq!(
+        recent(&session),
+        [(
+            "/apps/app/Main".to_string(),
+            "/apps/app/Main".to_string(),
+            "/apps/app/Main".to_string()
+        )]
+    );
 }

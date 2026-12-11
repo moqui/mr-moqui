@@ -103,7 +103,8 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
     assert_eq!(conf.bind("assist").unwrap().reasoning, ReasoningLevel::Medium);
     assert_eq!(conf.limits.user_daily_tokens, 1000);
     assert_eq!(conf.limits.user_daily_cost, Some(dec("0.5")));
-    assert_eq!(conf.limits.max_steps, 40);
+    assert_eq!(conf.limits.max_steps, 100);
+    assert_eq!(conf.limits.user_max_steps, 400);
     assert!(conf.content_log.enabled && conf.content_log.redact);
     assert_eq!(conf.content_log.redact_keys, ["ssn"]);
     assert!(!conf.a2a.enabled && !conf.mcp.server_enabled && !conf.gateway.enabled);
@@ -1121,6 +1122,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::ai_task::run_generate",
         "moqui_llm::ai_task::run_summarize",
         "moqui_llm::ai_task::run_translate",
+        "moqui_llm::call_assist::hear_call_assist",
         "moqui_llm::chat::decide_chat_card",
         "moqui_llm::chat::decide_mesh_approval",
         "moqui_llm::chat::handle_chat_message",

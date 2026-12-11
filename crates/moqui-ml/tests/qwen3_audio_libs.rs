@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The audio libraries of the framework's model scripts (plans/Machine-Learning.md §2.1.3 Shared libraries, §2.3,
-//! §4): `ml/lib/audio_encoder.js` (Qwen3-ASR's audio tower) and `ml/lib/codec/qwen3_tts_tokenizer.js` (the decoder of
-//! Qwen3-TTS's 12 Hz speech tokenizer), run through `ec.ml.require` on a runtime with `js::install`.
+//! The audio libraries of the framework's model scripts (plans/archive/Machine-Learning.md §2.1.3 Shared libraries,
+//! §2.3, §4): `ml/lib/audio_encoder.js` (Qwen3-ASR's audio tower) and `ml/lib/codec/qwen3_tts_tokenizer.js` (the
+//! decoder of Qwen3-TTS's 12 Hz speech tokenizer), run through `ec.ml.require` on a runtime with `js::install`.
 //!
 //! - The regression tests build tiny random weights with the checkpoints' names and small shapes, written as
 //!   safetensors to a temporary directory: shapes and token counts, the encoder's windows being independent, the
@@ -548,14 +548,14 @@ fn the_codec_stream_equals_the_whole_decode() {
     let streamed = floats(&out["streamed"]);
     assert_eq!(streamed.len(), 20 * CODEC_HOP);
     let d = max_abs_diff(&whole, &streamed);
-    assert!(d < 1e-5, "stream vs whole: {d}");
+    assert!(d < common::tf32_tol(1e-5), "stream vs whole: {d}");
     let d = max_abs_diff(&whole, &floats(&out["sliced"]));
-    assert!(d < 1e-5, "decode in slices vs one pass: {d}");
+    assert!(d < common::tf32_tol(1e-5), "decode in slices vs one pass: {d}");
     assert_eq!(out["frames"].as_u64(), Some(20));
     assert_eq!(out["rest"].as_u64(), Some(0));
     let again = floats(&out["again"]);
     assert!(
-        max_abs_diff(&again, &whole[..4 * CODEC_HOP]) < 1e-5,
+        max_abs_diff(&again, &whole[..4 * CODEC_HOP]) < common::tf32_tol(1e-5),
         "a finished stream starts again"
     );
     assert_eq!(out["empty"].as_u64(), Some(0), "no frames, no samples");
@@ -563,11 +563,14 @@ fn the_codec_stream_equals_the_whole_decode() {
     assert_eq!(errors.len(), 2, "{errors:?}");
     assert!(errors[1].as_str().unwrap().contains("past its codebook"), "{errors:?}");
     assert!(
-        max_abs_diff(&floats(&out["guarded"]), &whole) < 1e-5,
+        max_abs_diff(&floats(&out["guarded"]), &whole) < common::tf32_tol(1e-5),
         "a failed push leaves the stream as it was"
     );
     let single = floats(&out["single"]);
-    assert!(max_abs_diff(&single, &whole[..8 * CODEC_HOP]) < 1e-5, "frame by frame");
+    assert!(
+        max_abs_diff(&single, &whole[..8 * CODEC_HOP]) < common::tf32_tol(1e-5),
+        "frame by frame"
+    );
 }
 
 #[test]
@@ -591,7 +594,11 @@ fn a_long_codec_stream_stays_one_pass() {
     ));
     assert_eq!(out["n"].as_u64(), Some(240 * CODEC_HOP as u64));
     let d = out["diff"].as_f64().unwrap();
-    assert!(d < 1e-4, "long stream vs one pass: {d} (scale {})", out["scale"]);
+    assert!(
+        d < common::tf32_tol(1e-4),
+        "long stream vs one pass: {d} (scale {})",
+        out["scale"]
+    );
 }
 
 #[test]
@@ -615,11 +622,11 @@ fn the_codec_decodes_in_the_references_chunks() {
     let h = CODEC_HOP;
     assert_eq!(chunked.len(), 20 * h);
     assert!(
-        max_abs_diff(&chunked[..8 * h], &whole[..8 * h]) < 1e-6,
+        max_abs_diff(&chunked[..8 * h], &whole[..8 * h]) < common::tf32_tol(1e-6),
         "the first chunk is the whole decode's"
     );
-    assert!(max_abs_diff(&chunked[8 * h..16 * h], &floats(&out["second"])) < 1e-6);
-    assert!(max_abs_diff(&chunked[16 * h..], &floats(&out["third"])) < 1e-6);
+    assert!(max_abs_diff(&chunked[8 * h..16 * h], &floats(&out["second"])) < common::tf32_tol(1e-6));
+    assert!(max_abs_diff(&chunked[16 * h..], &floats(&out["third"])) < common::tf32_tol(1e-6));
 }
 
 #[test]
@@ -694,10 +701,10 @@ fn relative(a: f64, b: f64) -> f64 {
 }
 
 #[test]
-#[ignore = "needs runtime/models/qwen3-asr-0.6b and target/ml-ref/audio/fox16k.wav"]
+#[ignore = "needs runtime/models/qwen3-asr-0.6b"]
 fn the_encoder_matches_the_reference_on_the_real_weights() {
     let model = find_up("runtime/models/qwen3-asr-0.6b").expect("runtime/models/qwen3-asr-0.6b");
-    let (pcm, rate) = read_wav(&find_up("target/ml-ref/audio/fox16k.wav").expect("fox16k.wav"));
+    let (pcm, rate) = read_wav(&Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/audio/fogg16k.wav"));
     assert_eq!(rate, 16000);
     let config = std::fs::read_to_string(model.join("config.json")).expect("config.json");
     let reference = fixture("encoder.json");
@@ -731,21 +738,22 @@ fn the_encoder_matches_the_reference_on_the_real_weights() {
     let seconds = pcm.len() as f64 / 16000.0;
     assert_eq!(out["frames"], reference["frames"]);
     assert_eq!(out["shape"], reference["shape"]);
+    let (mean, mean_ref) = (out["mean"].as_f64().unwrap(), reference["mean"].as_f64().unwrap());
+    let (std, std_ref) = (out["std"].as_f64().unwrap(), reference["std"].as_f64().unwrap());
+    // TF32 on Burn's CUDA widens the bounds (ML-Burn-Engine BE3)
+    let bound = common::tf32_tol(1e-3);
+    // the mean is near zero beside the spread, so it is held to the spread, as the per-token checks are
     assert!(
-        relative(out["mean"].as_f64().unwrap(), reference["mean"].as_f64().unwrap()) < 1e-2,
-        "mean"
+        (mean - mean_ref).abs() < bound * std_ref,
+        "mean {mean} against {mean_ref}"
     );
-    assert!(
-        relative(out["std"].as_f64().unwrap(), reference["std"].as_f64().unwrap()) < 1e-3,
-        "std"
-    );
-    let std_ref = reference["std"].as_f64().unwrap();
+    assert!(relative(std, std_ref) < bound, "std {std} against {std_ref}");
     for key in ["token_mean", "token_std", "token_probe"] {
         let (a, b) = (floats(&out[key]), floats(&reference[key]));
         let scale = if key == "token_probe" { std_ref * 32.0 } else { std_ref };
         let d = max_abs_diff(&a, &b);
         assert!(
-            d < 1e-3 * scale.max(b.iter().fold(0.0f64, |m, v| m.max(v.abs()))),
+            d < bound * scale.max(b.iter().fold(0.0f64, |m, v| m.max(v.abs()))),
             "{key}: {d}"
         );
     }

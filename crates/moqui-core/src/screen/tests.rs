@@ -1447,6 +1447,7 @@ fn a_screen_and_an_any_transition_refuse_other_methods_and_sign_in_takes_post_on
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+mod always_errors;
 mod anonymous;
 mod authc;
 mod boxes;

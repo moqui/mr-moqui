@@ -378,7 +378,8 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   which does not post a row-selection's checked rows. A row-selection action that opens another screen with the
   selection needs at least one action in its transition (Products' `bulkPrice` normalizes the id list).
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
-  the page with the row selected.
+  the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
+  `parameter-map`) hands back what to review: both clients open it, a server-static screen too.
 - **Links:** `target-window="_blank"`, not `target`. Other screens of the app through `sharedLinks`, not literal
   paths.
 - **A `conditional-default` reads only parameters and permissions**, never a value an app root's `always-actions` set
@@ -449,6 +450,12 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   would crowd every row or the menu, phone and terminal-only compact screens, and links into an app the user does not have.
 - **Ends and deletes** use `btn-type="danger"` and a `confirmation` that names the record. Activate, publish and generate
   confirm too.
+- **Action keys** (`shortcut="h"` on a `link`, a dialog or a `submit`) are for apps whose users work from the keyboard:
+  one letter an action, the same letter for the same action on every screen of the app, never a key the clients keep
+  (`moqui lint --screens` reports one). The browser shows the key in the button and the terminal on its key line
+  ([TUI, Keys](../ui/TUI.md#keys)). A `status-bar`'s status moves take theirs in `shortcuts="OrderApproved:a,
+  OrderCompleted:F"`. An entry row is a `form-single` with `focus-field` posting to a transition that answers `url="."`:
+  the cursor comes back to that field after each save, in both clients.
 - **Landing** screens use `number-card`s in a `dashboard`, each linking to a filtered list, shortcut buttons with one
   primary, and an empty state that offers the first steps (Create, Import). The screens an app home features are
   `nav-card`s in a `dashboard`: an icon, a title, one line of text and up to three child `link`s.
@@ -483,6 +490,15 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   fields by hand to fake one page: Accounting P2 had sixty such lines.
 - **A row action's dialog id carries the row's key** (`EditLine_${acctgTransEntrySeqId}`); a fixed id repeats on
   every row.
+- **Columns by width.** The browser leaves out a list's lowest-priority columns as the window narrows and puts them back as
+  it widens, within the columns the user chose and never a column the list is filtered by ([Qvt-Client, Lists by
+  width](../ui/Qvt-Client.md#lists-by-width)). Order the columns by importance and let the default decide: the first column
+  stays; links (a party, a product), buttons, numbers, statuses and the first column of names next; then short columns (ids,
+  dates, codes); long text goes first. Where that is wrong for a list, give its field a `priority` (1 kept longest).
+- **Text wraps; tokens do not.** A long name in a cell wraps to a second line; an id, a date, an amount and a status word keep
+  their line. Give a field's widget the style `m-clip` only for a free text whose whole value belongs to the record (a long
+  description, a note in a dense list): it keeps to one line, whole on hover or a tap. `m-wrap` lets a field that would keep its
+  line wrap.
 
 ### Inputs
 

@@ -1,0 +1,51 @@
+# moqui-ml-helper
+
+The built-in machine learning engine as a helper process the server starts and supervises
+([ML-Helper](../../plans/archive/ML-Helper.md) §2.1, H1, H-4): one [moqui-ml](../moqui-ml/README.md) engine, many
+sessions, over its standard input and output in [moqui-ml-proto](../moqui-ml-proto/README.md)'s frames. The server
+(moqui-llm's
+`local::remote`) links no candle or Burn. The protocol is [Ml-Helper](../../docs/interfaces/Ml-Helper.md); the
+settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it ends are in
+[Built-in models](../../docs/ai/Built-In-Models.md#the-helper-process).
+
+- `src/serve.rs`: the helper's life, a library function the binary and the tests run: its hello, the welcome and the
+  configure, then the server's messages read on one thread that never waits on a call (an open on a thread of its
+  own, each session's calls on its session's thread, every answer through one writer thread and a bounded queue).
+- `src/hello.rs`: the devices this build computes on, each GPU opened and probed, its memory as admission measures it
+  (the status measures it again).
+- `src/sandbox.rs`: no core dump; on Linux Landlock to the configure's directories, its own executable and the few
+  system files a CPU or GPU stack reads, and a seccomp filter against new sockets
+  ([Ml-Helper, The boundary](../../docs/interfaces/Ml-Helper.md#the-boundary)).
+- `src/log.rs`: the engine's own log to standard error, which the server keeps.
+- `src/main.rs`: the binary; standard output taken aside for the protocol.
+
+## Builds
+
+| Build | Features | Installed as | `./moq build` |
+| --- | --- | --- | --- |
+| CPU (Metal and Accelerate on macOS) | none | `moqui-ml-helper` | always, for a package with `ml` |
+| candle's CUDA | `cuda` ([A CUDA build](../../docs/Build-Test.md#a-cuda-build)) | `moqui-ml-helper-cuda` | `--ml-helper cuda` |
+| Burn's Vulkan | `burn-vulkan` ([A Burn build](../../docs/Build-Test.md#a-burn-build)) | `moqui-ml-helper-vulkan` | `--ml-helper vulkan` |
+
+Every build makes one binary, `moqui-ml-helper`, which `./moq build` puts beside moqui under its name. Where each is
+built, what the packages carry, sizes and what each needs at run time:
+[Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers); installing one and how the server chooses:
+[Built-in models, The helper process](../../docs/ai/Built-In-Models.md#the-helper-process). Its hello carries its
+version and the commit it was built from (`build.rs`), which the server compares with its own.
+
+```sh
+./moq build                                             # moqui and the CPU helper, target/release
+PATH=/usr/local/cuda-13.1/bin:$PATH ./moq build --ml-helper cuda   # and moqui-ml-helper-cuda beside them
+./moq build --ml-helper vulkan                          # and moqui-ml-helper-vulkan
+cargo build -p moqui-ml-helper                          # the CPU helper alone, beside target/debug/moqui
+```
+
+## Test
+
+```sh
+cargo test -p moqui-ml-helper                                       # its loop over pipes, the real engine, tiny weights
+cargo build -p moqui-ml-helper && cargo test -p moqui-llm --features ml --test ml_helper   # the binary, killed and restarted
+# a GPU build under its sandbox: tiny weights on its device
+MOQUI_ML_HELPER=<target>/debug/moqui-ml-helper MOQUI_ML_HELPER_DEVICE=cuda cargo test -p moqui-llm --features ml --test ml_helper
+MOQUI_ML_HELPER_DEVICE=metal cargo test -p moqui-llm --features ml --test ml_helper   # on a Mac, the plain build's Metal
+```

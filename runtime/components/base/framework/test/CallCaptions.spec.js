@@ -1,9 +1,11 @@
 // Call captions (org.moqui.call.CallCaptionServices and CallCaptions.js; plans/archive/Comms-Framework.md §6.4, W6): the policy
 // switch, someone not in the call, an end-to-end encrypted call, turning captions on and off (their provider is the
 // transcribe-live binding, else transcribe), and a fake model on the built-in engine's local endpoint answering
-// transcribe-live (plans/Machine-Learning.md §2.2, §2.6). Every refusal uses the same parameters as the case that works. The media node's side (chunking, order, timeouts, backpressure) is
-// crates/moqui-host rtc/captions_tests.rs; this spec's media node is a row, so no audio goes anywhere.
-// Run: ./moq test framework --spec CallCaptions
+// transcribe-live (plans/archive/Machine-Learning.md §2.2, §2.6), and Assist in calls (§2.8): a host lets it listen and
+// chooses who may ask it, and a phone leg hears Assist's own prompt. Every refusal uses the same parameters as the case
+// that works. The media node's side (chunking, order, timeouts, backpressure) is crates/moqui-host
+// rtc/captions_tests.rs; this spec's media node is a row, so no audio goes anywhere. Run: ./moq test framework --spec
+// CallCaptions
 const A = "CAPTIONS_SPEC_A"
 const B = "CAPTIONS_SPEC_B"
 const C = "CAPTIONS_SPEC_C"
@@ -305,5 +307,270 @@ feature("a fake model on the built-in engine's local endpoint transcribes for ca
         heard.text == "Hello from the fake engine"
         webm.reasonCode == "invalid"
         webm.errorText.includes("WAV or Ogg")
+    }
+})
+
+// Assist in calls (plans/archive/Machine-Learning.md §2.8, D39): only a host lets Assist listen, in a call with a chat room and a
+// voice (calls/agent@url); captions come on with it and their state says Assist listens; Assist's chat user joins the
+// room as an agent and its voice is an agent leg; a host switches a signed-in member on as a director, never a guest or
+// a host; turning Assist off leaves the captions on, and turning the captions off turns Assist off. What a director says
+// (hear#CallAssist) is moqui-llm call_assist_tests.rs; the media node's side is moqui-host rtc/captions_tests.rs.
+feature("a host lets Assist listen and chooses the members who may ask it, never a guest", {
+    requires: ["llm"],
+    when() {
+        provider(true)
+        const id = theCall.callSessionId
+        const row = () => sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", id).one())
+        const participant = (userId) => sys(() => ec.entity.find("moqui.call.CallParticipant").condition({callSessionId: id, userId}).one())
+        const agentLegs = () => sys(() => Array.from(ec.entity.find(LEG).condition({callSessionId: id, legTypeEnumId: "CltAgent", statusId: "ClsAnswered"}).list()))
+        return on(() => withConf("calls/agent@url", "local:", () => {
+            // this call's room is the direct room of A and B, which takes no other member: Assist cannot answer there
+            const noRoom = captions(A, "start#CallAssist", theCall)
+            // a room Assist can join: where it answers and asks for approvals
+            ec.user.internalLoginUser("captions.spec.a")
+            const room = sys(() => ec.service.sync().name("org.moqui.chat.ChatServices.create#Room")
+                .parameters({roomTypeEnumId: "CrtPrivate", roomName: "Captions spec", memberUserIdList: [B, C]}).call()).chatRoomId
+            ec.message.clearErrors()
+            sys(() => {
+                const session = ec.entity.find(SESSION).condition("callSessionId", id).one()
+                session.set("chatRoomId", room)
+                session.update()
+            })
+            const byMember = captions(B, "start#CallAssist", theCall)
+            const noVoice = withConf("calls/agent@url", "", () => captions(A, "start#CallAssist", theCall))
+            const started = captions(A, "start#CallAssist", theCall)
+            const again = captions(A, "start#CallAssist", theCall)
+            const seenByB = captions(B, "get#CaptionState", theCall)
+            const seenByA = captions(A, "get#CaptionState", theCall)
+            const member = sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: room, userId: "_AGENT_ASSIST_"}).one())
+            const legs = agentLegs()
+            const switchedByMember = captions(B, "set#CallAssistDirector", {callSessionId: id, callParticipantId: participant(C).callParticipantId, director: true})
+            const switched = captions(A, "set#CallAssistDirector", {callSessionId: id, callParticipantId: participant(C).callParticipantId, director: true})
+            const view = as(A, "org.moqui.call.CallServices.get#Call", theCall)
+            const host = captions(A, "set#CallAssistDirector", {callSessionId: id, callParticipantId: participant(A).callParticipantId, director: true})
+            // a guest admitted to the call, as a guest link makes one
+            const guestId = sys(() => {
+                const guest = ec.entity.makeValue("moqui.call.CallParticipant")
+                guest.setSequencedIdPrimary()
+                guest.setFields({callSessionId: id, identityKindEnumId: "CikGuest", displayName: "A guest", roleEnumId: "CprGuest",
+                    admissionStatusId: "CasAdmitted"}, true, null, null)
+                guest.create()
+                return guest.callParticipantId
+            })
+            const guest = captions(A, "set#CallAssistDirector", {callSessionId: id, callParticipantId: guestId, director: true})
+            const stoppedByMember = captions(B, "stop#CallAssist", theCall)
+            const stopped = captions(A, "stop#CallAssist", theCall)
+            const afterStop = {row: row(), legs: agentLegs(),
+                member: sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: room, userId: "_AGENT_ASSIST_"}).one())}
+            const restarted = captions(A, "start#CallAssist", theCall)
+            const captionsOff = captions(B, "stop#Captions", theCall)
+            const afterCaptionsOff = {row: row(), legs: agentLegs()}
+            sys(() => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", guestId).deleteAll())
+            return {noRoom, byMember, noVoice, started, again, seenByA, seenByB, member, legs, switchedByMember, switched, view,
+                host, guest, stoppedByMember, stopped, afterStop, restarted, captionsOff, afterCaptionsOff}
+        }))
+    },
+    then({noRoom, byMember, noVoice, started, again, seenByA, seenByB, member, legs, switchedByMember, switched, view, host, guest,
+          stoppedByMember, stopped, afterStop, restarted, captionsOff, afterCaptionsOff}) {
+        noRoom.reasonCode == "noRoom"
+        byMember.reasonCode == "notAllowed"
+        noVoice.reasonCode == "noVoice"
+        started.errors == ""
+        started.captions.on == true
+        started.captions.assist == true
+        again.repeated == true
+        seenByA.captions.assistAllowed == true
+        seenByB.captions.assistAllowed == false
+        seenByB.captions.assist == true
+        member.roleEnumId == "CmrAgent"
+        legs.length == 1
+        switchedByMember.reasonCode == "notAllowed"
+        switched.errors == ""
+        switched.assistDirector == true
+        view.call.participants.find(p => p.userId === C).assistDirector == true
+        view.call.participants.find(p => p.userId === B).assistDirector == false
+        host.reasonCode == "notAllowed"
+        guest.reasonCode == "notAllowed"
+        stoppedByMember.reasonCode == "notAllowed"
+        stopped.captions.assist == false
+        stopped.captions.on == true
+        afterStop.row.assistOn == "N"
+        afterStop.legs.length == 0
+        afterStop.member.leftDate != null
+        restarted.captions.assist == true
+        captionsOff.captions.on == false
+        afterCaptionsOff.row.assistOn == "N"
+        afterCaptionsOff.legs.length == 0
+    }
+})
+
+// Assist's leg is its life in the call: when the leg leaves (its worker gone, a host's removal) Assist is off and the
+// membership it added is taken back; a row left saying it is on with a leg gone is joined again, not "repeated". Assist
+// coming on while captions are on tells every leg again (a notice logged with assist Y), and Assist's own participant
+// is never a director.
+feature("Assist goes off with its leg, starts again with a new one, and tells the legs when it comes on", {
+    requires: ["llm"],
+    when() {
+        provider(true)
+        const id = theCall.callSessionId
+        const row = () => sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", id).one())
+        const room = sys(() => ec.entity.find(SESSION).condition("callSessionId", id).one()).chatRoomId
+        const member = () => sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: room, userId: "_AGENT_ASSIST_"}).one())
+        const legOf = (userId) => sys(() => Array.from(ec.entity.find(LEG).condition({callSessionId: id, statusId: "ClsAnswered"}).list())
+            .find((leg) => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", leg.callParticipantId).one()?.userId === userId))
+        const assistNotices = (callLegId) => sys(() => ec.entity.find("moqui.call.CallCaptionsNotice")
+            .condition({callSessionId: id, callLegId, assist: "Y"}).count())
+        return on(() => withConf("calls/agent@url", "local:", () => {
+            // captions first, then Assist: the legs are told again
+            const captionsOn = captions(A, "start#Captions", theCall)
+            const beforeAssist = assistNotices(legOf(A).callLegId)
+            const started = captions(A, "start#CallAssist", theCall)
+            const afterAssist = assistNotices(legOf(A).callLegId)
+            const agentParticipant = sys(() => ec.entity.find("moqui.call.CallParticipant").condition({callSessionId: id, userId: "_AGENT_ASSIST_"}).one())
+            const agentDirector = captions(A, "set#CallAssistDirector", {callSessionId: id, callParticipantId: agentParticipant.callParticipantId, director: true})
+            // its worker goes: the media node leaves its leg
+            const firstLeg = row().assistLegId
+            sys(() => ec.service.sync().name("org.moqui.call.CallAgentServices.leave#AgentLeg").parameters({callLegId: firstLeg}).call())
+            ec.message.clearErrors()
+            const afterLeave = {row: row(), member: member(), state: captions(B, "get#CaptionState", theCall)}
+            // started again; then its leg is gone with the row not told (a stale row)
+            const restarted = captions(A, "start#CallAssist", theCall)
+            const secondLeg = row().assistLegId
+            sys(() => {
+                const leg = ec.entity.find(LEG).condition("callLegId", secondLeg).one()
+                leg.set("statusId", "ClsLeft")
+                leg.update()
+            })
+            const rejoined = captions(A, "start#CallAssist", theCall)
+            const afterRejoin = row()
+            const captionsOff = captions(A, "stop#Captions", theCall)
+            return {captionsOn, beforeAssist, started, afterAssist, agentDirector, firstLeg, afterLeave, restarted, secondLeg,
+                rejoined, afterRejoin, captionsOff, memberAfter: member()}
+        }))
+    },
+    then({captionsOn, beforeAssist, started, afterAssist, agentDirector, firstLeg, afterLeave, restarted, secondLeg, rejoined,
+          afterRejoin, captionsOff, memberAfter}) {
+        captionsOn.errors == ""
+        started.errors == ""
+        afterAssist == beforeAssist + 1
+        agentDirector.reasonCode == "notAllowed"
+        firstLeg != null
+        afterLeave.row.assistOn == "N"
+        afterLeave.row.assistLegId == null
+        afterLeave.row.captionsOn == "Y"
+        afterLeave.member.leftDate != null
+        afterLeave.state.captions.assist == false
+        restarted.repeated == false
+        secondLeg != firstLeg
+        rejoined.errors == ""
+        rejoined.repeated == false
+        afterRejoin.assistOn == "Y"
+        afterRejoin.assistLegId != secondLeg
+        captionsOff.captions.on == false
+        memberAfter.leftDate != null
+    }
+})
+
+// A phone leg's own notice that Assist listens (§2.8): Assist coming on with the captions plays the captions' prompt
+// then Assist's; Assist coming on while captions are on plays Assist's alone, and so does each time it comes on again
+// in the same captions (off, on, off, on: a notice for each start, by its assistStartedDate); a phone that joins while
+// Assist listens hears both. Each notice logs the prompts the phone was played; a browser's leg has none. The "Yes?"
+// windows (CallAssistNamed) go with Assist off, a leg's with its leaving, and any left with the hourly expiry.
+feature("a phone leg hears Assist's own prompt each time Assist starts and when it joins while Assist listens", {
+    requires: ["llm"],
+    when() {
+        provider(true)
+        const id = theCall.callSessionId
+        const phoneLeg = (n) => sys(() => {
+            const participant = ec.entity.makeValue("moqui.call.CallParticipant")
+            participant.setFields({callParticipantId: "CAPTIONS_SPEC_PHONE" + n, callSessionId: id, roleEnumId: "CprMember",
+                admissionStatusId: "CasAdmitted", displayName: "+1 555 010" + n}, true, null, null)
+            participant.create()
+            const leg = ec.entity.makeValue(LEG)
+            leg.setFields({callLegId: "CAPTIONS_SPEC_PHONE_LEG" + n, callSessionId: id, callParticipantId: participant.callParticipantId,
+                legTypeEnumId: "CltPstn", statusId: "ClsAnswered", answeredDate: ec.user.nowTimestamp}, true, null, null)
+            leg.create()
+            return leg.callLegId
+        })
+        const notices = (callLegId) => sys(() => Array.from(ec.entity.find("moqui.call.CallCaptionsNotice")
+            .condition({callSessionId: id, callLegId}).orderBy("noticeDate").orderBy("callCaptionsNoticeId").list()))
+        const prompts = (callLegId) => notices(callLegId).map((n) => n.phonePrompts)
+        const NAMED = "moqui.call.CallAssistNamed"
+        const open = (callLegId, untilMs) => sys(() => {
+            const row = ec.entity.makeValue(NAMED)
+            row.setFields({callSessionId: id, callLegId, untilDate: untilMs}, true, null, null)
+            row.createOrUpdate()
+        })
+        const windows = () => sys(() => Array.from(ec.entity.find(NAMED).condition("callSessionId", id).list()).map((w) => w.callLegId).sort())
+        const legOf = (userId) => sys(() => Array.from(ec.entity.find(LEG).condition({callSessionId: id, statusId: "ClsAnswered"}).list())
+            .find((leg) => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", leg.callParticipantId).one()?.userId === userId))
+        return on(() => withConf("calls/agent@url", "local:", () => {
+            const first = phoneLeg(1)
+            // Assist with the captions: the captions' prompt, then Assist's
+            const together = captions(A, "start#CallAssist", theCall)
+            const withCaptions = prompts(first)
+            captions(A, "stop#Captions", theCall)
+            // captions first, then Assist: Assist's alone
+            captions(A, "start#Captions", theCall)
+            const assisted = captions(A, "start#CallAssist", theCall)
+            const afterAssist = prompts(first)
+            // a phone that joins while Assist listens hears both
+            const second = phoneLeg(2)
+            const joined = sys(() => call("org.moqui.call.CallCaptionServices.note#CaptionsLeg", {callSessionId: id, callLegId: second}))
+            const browserLeg = sys(() => Array.from(ec.entity.find(LEG).condition({callSessionId: id, legTypeEnumId: "CltWeb", statusId: "ClsAnswered"}).list())[0])
+            const browserNotices = browserLeg ? prompts(browserLeg.callLegId) : []
+            // off and on again, twice, in the same captions: each start tells the phone again; off takes the windows
+            open(first, Date.now() + 10000)
+            open(second, Date.now() + 10000)
+            const offOn = []
+            for (let i = 0; i < 2; i++) {
+                const off = captions(A, "stop#CallAssist", theCall)
+                const windowsOff = windows()
+                const again = captions(A, "start#CallAssist", theCall)
+                offOn.push({off: off.errors, windowsOff, again: again.errors, assist: again.captions?.assist})
+            }
+            const afterOffOn = notices(first)
+            // a leg that leaves takes its window; one left behind goes an hour past its end
+            const legA = legOf(A).callLegId
+            open(legA, Date.now() + 10000)
+            captions(A, "stop#Captions", theCall)
+            const left = as(A, "org.moqui.call.CallServices.leave#Call", theCall)
+            const afterLeave = windows()
+            open("CAPTIONS_SPEC_GONE_LEG", Date.now() - 2 * 3600000)
+            open("CAPTIONS_SPEC_NEW_LEG", Date.now() + 10000)
+            const expired = sys(() => call("org.moqui.call.CallRecordingServices.expire#RecordingItem", {itemKind: "assistNamed"}))
+            const afterExpiry = windows()
+            sys(() => ec.entity.find(NAMED).condition("callSessionId", id).deleteAll())
+            sys(() => {
+                for (const callLegId of [first, second]) {
+                    const leg = ec.entity.find(LEG).condition("callLegId", callLegId).one()
+                    leg.set("statusId", "ClsLeft")
+                    leg.update()
+                }
+            })
+            return {together, withCaptions, assisted, afterAssist, joined, browserNotices, offOn, afterOffOn, left,
+                afterLeave, expired, afterExpiry, legA}
+        }))
+    },
+    then({together, withCaptions, assisted, afterAssist, joined, browserNotices, offOn, afterOffOn, left, afterLeave, expired,
+          afterExpiry, legA}) {
+        together.errors == ""
+        withCaptions.length == 1
+        withCaptions[0] == "captions,assist"
+        assisted.errors == ""
+        afterAssist.length == 3
+        afterAssist[1] == "captions"
+        afterAssist[2] == "assist"
+        Array.from(joined.phonePrompts).join(",") == "captions,assist"
+        browserNotices.every(p => p == null)
+        offOn.every(o => o.off == "" && o.again == "" && o.assist == true && o.windowsOff.length == 0)
+        afterOffOn.length == 5
+        afterOffOn.slice(3).every(n => n.phonePrompts == "assist" && n.assist == "Y")
+        new Set(afterOffOn.slice(2).map(n => String(n.assistStartedDate))).size == 3
+        left.errors == ""
+        !afterLeave.includes(legA)
+        expired.done == true
+        afterExpiry.length == 1
+        afterExpiry[0] == "CAPTIONS_SPEC_NEW_LEG"
     }
 })

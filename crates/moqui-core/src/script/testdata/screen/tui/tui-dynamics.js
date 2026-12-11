@@ -332,7 +332,7 @@ if ($buttons.length) $list.buttons = $buttons;
         try {
             const $columnsUrl = sri.buildUrl("formSelectColumns");
             if ($columnsUrl && !$columnsUrl.getDisableLink()) {
-                $list.selectColumns = {url:$columnsUrl.path,formLocation:"Rows",parameters:$findParameters(),shown:($set === 1 ? [[{name:"name",title:String(ec.l10n.localize("Name") || "")}]].map(($col) => $col.filter(($choice) => $choice)).filter(($col) => $col.length) : [[{name:"name",title:String(ec.l10n.localize("Name") || "")},{name:"qty",title:String(ec.l10n.localize("Qty") || "")}],[{name:"when",title:String(ec.l10n.localize("When") || "")}],[{name:"go",title:String(ec.l10n.localize("Go") || "")}]].map(($col) => $col.filter(($choice) => $choice)).filter(($col) => $col.length)),hidden:($set === 1 ? [{name:"qty",title:String(ec.l10n.localize("Qty") || "")},{name:"when",title:String(ec.l10n.localize("When") || "")},{name:"go",title:String(ec.l10n.localize("Go") || "")}].filter(($choice) => $choice) : [].filter(($choice) => $choice))};
+                $list.selectColumns = {url:$columnsUrl.path,formLocation:"Rows",parameters:$findParameters(),shown:($set === 1 ? [[{name:"name",title:(String(ec.l10n.localize("Name") || "")) || String(ec.l10n.localize("Name") || "")}]].map(($col) => $col.filter(($choice) => $choice)).filter(($col) => $col.length) : [[{name:"name",title:(String(ec.l10n.localize("Name") || "")) || String(ec.l10n.localize("Name") || "")},{name:"qty",title:(String(ec.l10n.localize("Qty") || "")) || String(ec.l10n.localize("Qty") || "")}],[{name:"when",title:(String(ec.l10n.localize("When") || "")) || String(ec.l10n.localize("When") || "")}],[{name:"go",title:(String(ec.l10n.localize("Go") || "")) || String(ec.l10n.localize("Go") || "")}]].map(($col) => $col.filter(($choice) => $choice)).filter(($col) => $col.length)),hidden:($set === 1 ? [{name:"qty",title:(String(ec.l10n.localize("Qty") || "")) || String(ec.l10n.localize("Qty") || "")},{name:"when",title:(String(ec.l10n.localize("When") || "")) || String(ec.l10n.localize("When") || "")},{name:"go",title:(String(ec.l10n.localize("Go") || "")) || String(ec.l10n.localize("Go") || "")}].filter(($choice) => $choice) : [].filter(($choice) => $choice))};
             }
         } catch ($err) {
             ec.logger.error("Leaving the column choice of form-list Rows out: " + $err);
@@ -439,12 +439,14 @@ $closeChildren();
         if ($made && !$made.getDisableLink()) {
             const $title = String(ec.resource.expand("Order ${orderId}") || "");
             const $confirm = String("") !== "false";
+            const $barKeys = {};
             for (const $tr of $bar.transitions) {
                 const $to = $tr.toStatusId == null ? "" : String($tr.toStatusId);
                 if (!$to) continue;
                 const $label = $tr.label == null || $tr.label === "" ? $to : String($tr.label);
                 const $link = {t:"link",id:$uid($barId + "." + $to),text:$label,url:$made.cloneUrlInstance().addParameter("statusId", $to).getUrlWithParams() || "",method:"post",kind:"hidden-form-link",btnType:$tr.isNext ? "primary" : ($tr.isDanger ? "danger" : "")};
                 if ($confirm) $link.confirm = $label + ($title ? ": " + $title : "") + "?";
+                if (Object.prototype.hasOwnProperty.call($barKeys, $to)) $link.shortcut = $barKeys[$to];
                 if ($writes($made)) $link.writes = true;
                 $emit($link);
             }

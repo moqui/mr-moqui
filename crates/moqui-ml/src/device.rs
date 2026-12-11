@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Devices (plans/Machine-Learning.md §2.1.1, Hardware; §2.1.4, `ml@device`; plans/ML-Burn-Engine.md §2, `ml@engine`):
-//! of the engine `ml@engine` names, the CPU always, and each GPU when this binary was built with its feature and the
-//! device is present: on candle Metal and CUDA, on Burn CUDA and Vulkan (the CPU there is Flex); and `auto`, which takes
-//! the best one there is. What hardware the machine has beyond what this binary can use is hardware detection's, not
-//! this module's.
+//! Devices (plans/archive/Machine-Learning.md §2.1.1, Hardware; §2.1.4, `ml@device`; plans/ML-Burn-Engine.md §2,
+//! `ml@engine`): of the engine `ml@engine` names, the CPU always, and each GPU when this binary was built with its
+//! feature and the device is present: on candle Metal and CUDA, on Burn CUDA and Vulkan (the CPU there is Flex); and
+//! `auto`, which takes the best one there is. What hardware the machine has beyond what this binary can use is hardware
+//! detection's, not this module's.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,76 +27,8 @@ use crate::tensor::{self, DType, Device, Tensor};
 
 use crate::error::{Error, Result};
 
-/// Which device a caller asks for, as `ml@device` and `ec.ml`'s `{device}` name it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DeviceKind {
-    Cpu,
-    Metal(usize),
-    Cuda(usize),
-    /// A Vulkan GPU (Burn's), by its index among the discrete GPUs.
-    Vulkan(usize),
-    /// The best device the engine has: on candle CUDA if built and present, then Metal, then the CPU; on Burn CUDA,
-    /// then Vulkan's discrete GPU, then Flex.
-    Auto,
-}
-
-impl DeviceKind {
-    /// Parses `cpu`, `metal`, `metal:1`, `cuda`, `cuda:1`, `vulkan`, `vulkan:1` or `auto`.
-    pub fn parse(text: &str) -> Result<Self> {
-        let text = text.trim();
-        let (name, ordinal) = match text.split_once(':') {
-            Some((name, n)) => {
-                let Ok(n) = n.parse::<usize>() else {
-                    return Err(Error::Device(format!("bad device ordinal in '{text}'")));
-                };
-                (name, n)
-            }
-            None => (text, 0),
-        };
-        match name.to_ascii_lowercase().as_str() {
-            "cpu" => Ok(DeviceKind::Cpu),
-            "metal" | "mps" => Ok(DeviceKind::Metal(ordinal)),
-            "cuda" | "gpu" => Ok(DeviceKind::Cuda(ordinal)),
-            "vulkan" => Ok(DeviceKind::Vulkan(ordinal)),
-            "auto" | "" => Ok(DeviceKind::Auto),
-            _ => Err(Error::Device(format!(
-                "unknown device '{text}': cpu, metal, cuda, vulkan or auto"
-            ))),
-        }
-    }
-}
-
-/// What this binary was built with: the CPU always, and each optional backend of each engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BuiltWith {
-    pub cpu: bool,
-    pub metal: bool,
-    pub cuda: bool,
-    pub accelerate: bool,
-    /// Burn, on Flex.
-    pub burn: bool,
-    pub burn_cuda: bool,
-    pub burn_vulkan: bool,
-    pub burn_metal: bool,
-}
-
-impl BuiltWith {
-    /// The names of what is built in, in a fixed order (`cpu`, `metal`, `cuda`, `accelerate`, `burn`, `burn-cuda`,
-    /// `burn-vulkan`, `burn-metal`).
-    pub fn names(&self) -> Vec<&'static str> {
-        let all = [
-            ("cpu", self.cpu),
-            ("metal", self.metal),
-            ("cuda", self.cuda),
-            ("accelerate", self.accelerate),
-            ("burn", self.burn),
-            ("burn-cuda", self.burn_cuda),
-            ("burn-vulkan", self.burn_vulkan),
-            ("burn-metal", self.burn_metal),
-        ];
-        all.iter().filter(|(_, on)| *on).map(|(name, _)| *name).collect()
-    }
-}
+/// The device names and the build flags are moqui-ml-meta's, which has no candle (plans/archive/ML-Helper.md §2.1).
+pub use moqui_ml_meta::device::{BuiltWith, DeviceError, DeviceKind};
 
 /// What this binary was built with.
 pub fn built_with() -> BuiltWith {
@@ -120,6 +52,43 @@ pub fn device(engine: Engine, kind: DeviceKind) -> Result<Device> {
         Engine::Candle => candle_device(kind),
         Engine::Burn => burn_device(kind),
     }
+}
+
+/// The device a session on `kind` opens (plans/archive/ML-Helper.md H7): of `asked` when its model names an engine (a
+/// row's
+/// `burn-cpu`); of `engine` alone unless `per_device` (`ml@engine` `candle` or `burn`); else (`auto`) of the engine its
+/// device needs (`moqui_ml_proto::types::session_engine`): the CPU on candle's, where q8_0's quantizing loads are,
+/// whatever this binary's other backends; a GPU on the engine this binary runs it on, `engine`'s first where both do;
+/// `auto` the best GPU of either engine (`engine`'s first), else candle's CPU.
+pub fn session_device(engine: Engine, per_device: bool, asked: Option<Engine>, kind: DeviceKind) -> Result<Device> {
+    if let Some(asked) = asked {
+        return device(asked, kind);
+    }
+    if !per_device {
+        return device(engine, kind);
+    }
+    if kind == DeviceKind::Auto {
+        let other = match engine {
+            Engine::Candle => Engine::Burn,
+            Engine::Burn => Engine::Candle,
+        };
+        let gpu = [engine, other]
+            .into_iter()
+            .find_map(|engine| device(engine, DeviceKind::Auto).ok().filter(|d| !d.is_cpu()));
+        return Ok(gpu.unwrap_or(Device::Cpu));
+    }
+    let on = moqui_ml_proto::types::session_engine(engine.into(), true, None, kind, &built_with());
+    device(on.into(), kind)
+}
+
+/// Whether `device` is an integrated GPU (Burn's Vulkan tells; the others are taken as not).
+pub fn is_integrated_gpu(device: &Device) -> bool {
+    #[cfg(feature = "burn")]
+    if let Device::Burn(burn) = device {
+        return burn.is_integrated_gpu();
+    }
+    let _ = device;
+    false
 }
 
 fn candle_device(kind: DeviceKind) -> Result<Device> {
@@ -180,6 +149,16 @@ fn burn_device(kind: DeviceKind) -> Result<Device> {
             }
             if built.burn_vulkan {
                 match burn_gpu::vulkan(0) {
+                    // an integrated GPU can be slower than the CPU (and short of memory): asked for by name alone
+                    Ok(Device::Burn(d)) if d.is_integrated_gpu() => {
+                        static SAID: AtomicBool = AtomicBool::new(false);
+                        if !SAID.swap(true, Ordering::Relaxed) {
+                            tracing::info!(
+                                "ml@device auto: the one Vulkan GPU is integrated, which can be slower than the CPU: \
+                                 the CPU is used (ml@device vulkan takes the GPU)"
+                            );
+                        }
+                    }
                     Ok(d) => return Ok(d),
                     Err(e) => said_once(&e),
                 }
@@ -217,14 +196,34 @@ mod burn_gpu {
         Err(Error::Device("this binary was not built with burn-cuda".to_string()))
     }
 
+    /// The discrete GPU `ordinal` through Vulkan; where there is none, `vulkan:0` is the first integrated GPU (most of
+    /// Intel's, AMD's APUs), the machine's one GPU.
     #[cfg(feature = "burn-vulkan")]
     pub(super) fn vulkan(ordinal: usize) -> Result<Device> {
         super::shared_gpu(super::Engine::Burn, super::DeviceKind::Vulkan(ordinal), || {
-            let device = Device::Burn(crate::tensor::burn_arm::BurnDevice::new(burn::tensor::Device::vulkan(
-                burn::tensor::DeviceKind::DiscreteGpu(ordinal),
-            )));
-            super::probe(&device).map_err(|e| Error::Device(format!("vulkan:{ordinal} is not available: {e}")))?;
-            Ok(device)
+            // wgpu panics for a GPU kind the machine has none of: caught here, so the integrated one is tried next
+            let open = |kind| -> std::result::Result<Device, String> {
+                std::panic::catch_unwind(|| {
+                    let device = Device::Burn(crate::tensor::burn_arm::BurnDevice::new(burn::tensor::Device::vulkan(
+                        kind,
+                    )));
+                    super::probe(&device).map(|()| device).map_err(|e| e.to_string())
+                })
+                .unwrap_or_else(|_| Err("not a device here".to_string()))
+            };
+            match open(burn::tensor::DeviceKind::DiscreteGpu(ordinal)) {
+                Ok(device) => Ok(device),
+                Err(discrete) if ordinal == 0 => match open(burn::tensor::DeviceKind::IntegratedGpu(0)) {
+                    Ok(device) => {
+                        tracing::info!("vulkan:0 names the integrated GPU, as there is no discrete one ({discrete})");
+                        Ok(device)
+                    }
+                    Err(e) => Err(Error::Device(format!(
+                        "vulkan:0 is not available: no discrete GPU ({discrete}) and no integrated one ({e})"
+                    ))),
+                },
+                Err(e) => Err(Error::Device(format!("vulkan:{ordinal} is not available: {e}"))),
+            }
         })
     }
 
@@ -287,6 +286,126 @@ pub fn set_kernel_cache(dir: &std::path::Path) {
     let _ = dir;
 }
 
+/// What a GPU has free now and in all, for admission (plans/archive/ML-Helper.md H-6): candle's CUDA by its driver
+/// (`cuMemGetInfo`, for the whole device, other processes' use included); candle's Metal by its working set
+/// (`recommendedMaxWorkingSetSize` less what the device has allocated; compiled only on macOS); Burn's GPUs, whose
+/// runtimes say nothing of the device's free memory, an estimate: what the system reported free when the helper looked
+/// ([`set_reported_memory`]: nvidia-smi or amdgpu's sysfs, before it confined itself) less what CubeCL's pools reserve
+/// now beyond what they did then. `None` for a CPU, or what cannot be read.
+pub fn gpu_memory(device: &Device) -> Option<crate::hardware::Memory> {
+    if device.is_cpu() {
+        return None;
+    }
+    #[cfg(feature = "burn")]
+    if let Device::Burn(burn) = device {
+        let reserved = burn
+            .as_burn()
+            .memory_pool_usage()
+            .map_or(0, |usage| usage.bytes_reserved);
+        let name = device_name(device);
+        let reported = reported().get(&name).copied();
+        let Some(reported) = reported.filter(|reported| reported.free.is_some()) else {
+            unknown_once(&name);
+            return reported.map(|reported| crate::hardware::Memory {
+                total_bytes: reported.total,
+                available_bytes: None,
+            });
+        };
+        let free = reported
+            .free
+            .map(|free| free.saturating_sub(reserved.saturating_sub(reported.reserved)));
+        return Some(crate::hardware::Memory {
+            total_bytes: reported.total,
+            available_bytes: free,
+        });
+    }
+    candle_gpu_memory(device.as_candle()?)
+}
+
+#[cfg(feature = "cuda")]
+fn cuda_memory(cuda: &candle_core::CudaDevice) -> Option<crate::hardware::Memory> {
+    let (free, total) = cuda.cuda_stream().context().mem_get_info().ok()?;
+    Some(crate::hardware::Memory {
+        total_bytes: Some(total as u64),
+        available_bytes: Some(free as u64),
+    })
+}
+
+#[cfg_attr(
+    not(any(feature = "cuda", all(feature = "metal", target_vendor = "apple"))),
+    allow(unused_variables)
+)]
+fn candle_gpu_memory(device: &candle_core::Device) -> Option<crate::hardware::Memory> {
+    #[cfg(feature = "cuda")]
+    if let candle_core::Device::Cuda(cuda) = device {
+        return cuda_memory(cuda);
+    }
+    #[cfg(all(feature = "metal", target_vendor = "apple"))]
+    if let candle_core::Device::Metal(metal) = device {
+        let raw = metal.metal_device();
+        let total = raw.recommended_max_working_set_size() as u64;
+        let allocated = raw.current_allocated_size() as u64;
+        return Some(crate::hardware::Memory {
+            total_bytes: Some(total),
+            available_bytes: Some(total.saturating_sub(allocated)),
+        });
+    }
+    None
+}
+
+/// What the system said of a Burn GPU's memory, and what its pools reserved then.
+#[derive(Debug, Clone, Copy)]
+#[cfg(feature = "burn")]
+struct Reported {
+    total: Option<u64>,
+    free: Option<u64>,
+    reserved: u64,
+}
+
+/// Logs once per GPU that its free memory is not known, so admission does not check it.
+#[cfg(feature = "burn")]
+fn unknown_once(name: &str) {
+    static SAID: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    let said = SAID.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+    if said
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(name.to_string())
+    {
+        tracing::warn!(
+            "the free memory of {name} is not known (the system reported none when the ML helper started): a load on \
+             it is not checked against its memory, and one that does not fit fails in the driver"
+        );
+    }
+}
+
+#[cfg(feature = "burn")]
+fn reported() -> std::sync::MutexGuard<'static, HashMap<String, Reported>> {
+    static REPORTED: OnceLock<Mutex<HashMap<String, Reported>>> = OnceLock::new();
+    REPORTED
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The memory the system reports for `device` (nvidia-smi, amdgpu's sysfs), the base of [`gpu_memory`]'s estimate on
+/// Burn's GPUs; nothing for the others, which measure their own. The helper says it when it opens its GPUs, before it
+/// confines itself (it cannot run nvidia-smi after).
+pub fn set_reported_memory(device: &Device, total: Option<u64>, free: Option<u64>) {
+    #[cfg(feature = "burn")]
+    if let Device::Burn(burn) = device {
+        if !burn.is_cpu() {
+            let reserved = burn
+                .as_burn()
+                .memory_pool_usage()
+                .map_or(0, |usage| usage.bytes_reserved);
+            reported().insert(device_name(device), Reported { total, free, reserved });
+        }
+    }
+    #[cfg(not(feature = "burn"))]
+    let _ = (device, total, free);
+}
+
 /// The name of a device as [`DeviceKind::parse`] reads it (`cpu`, `metal:0`, `cuda:1`, `vulkan:0`), so that a name
 /// passed back gives the same device of the same engine. A GPU is named by the ordinal it was opened with: candle's own
 /// `gpu_id` for Metal is the device's registry id, not its ordinal.
@@ -324,13 +443,7 @@ pub fn device_key(device: &Device) -> String {
 }
 
 fn kind_name(kind: DeviceKind) -> String {
-    match kind {
-        DeviceKind::Cpu => "cpu".to_string(),
-        DeviceKind::Metal(n) => format!("metal:{n}"),
-        DeviceKind::Cuda(n) => format!("cuda:{n}"),
-        DeviceKind::Vulkan(n) => format!("vulkan:{n}"),
-        DeviceKind::Auto => "auto".to_string(),
-    }
+    kind.name()
 }
 
 /// The GPU devices opened so far, by engine, kind and ordinal, and why each one that could not be used could not.

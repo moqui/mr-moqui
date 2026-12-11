@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A model's own text files (plans/Machine-Learning.md §2.1.3, "What a script can reach"): `read_text(file)` and
+//! A model's own text files (plans/archive/Machine-Learning.md §2.1.3, "What a script can reach"): `read_text(file)`
+//! and
 //! `read_json(file)`, so a script's `load` reads its checkpoint's `config.json` (and the like) as the weights and the
 //! tokenizer are read. Held to the model's directory as `load` and `tokenizer` are (symlinks followed), at most
 //! [`MAX_BYTES`], UTF-8 only.

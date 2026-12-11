@@ -28,7 +28,7 @@ rsipstack = { workspace = true }
 rustls = { workspace = true }
 sha2 = { workspace = true }
 str0m = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util"] }
 # The TLS listener is accepted here, with a handshake deadline, and handed to rsipstack (ua.rs).
 tokio-rustls = { workspace = true }
 tokio-util = { workspace = true }

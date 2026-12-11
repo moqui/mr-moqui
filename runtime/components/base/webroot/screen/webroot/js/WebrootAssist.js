@@ -41,7 +41,7 @@
     const CLOSED_TYPES = ["hidden", "password", "file"];
     const PAUSED = ["TASK_STATE_INPUT_REQUIRED", "TASK_STATE_AUTH_REQUIRED"];
     const ENDED = ["TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_REJECTED"];
-    const DEFAULT_LIMITS = { maxMessageChars: 16000, maxForms: 20, maxFormValues: 100, maxValueChars: 4000, maxAttachmentBytes: 10485760, maxAttachments: 5,
+    const DEFAULT_LIMITS = { maxMessageChars: 64000, maxForms: 20, maxFormValues: 100, maxValueChars: 4000, maxAttachmentBytes: 10485760, maxAttachments: 5,
         attachmentTypes: ["text/*", "application/json", "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "application/xml"],
         maxTextActionChars: 8000, maxAudioBytes: 10485760 };
     // the media types a browser leaves empty for some text files, by extension
@@ -61,6 +61,8 @@
     // whatever assistReach lists.
     const SELF = "[data-assist-self]";
     const MAX_CHIPS = 5;
+    // how often the drawer asks the device again for its speech to text model (a download in the shell's Speech dialog)
+    const DEVICE_RECHECK_MS = 5000;
 
     const assist = {
         labels: { assist: "Assist", askAssist: "Ask {name}", newConversation: "New conversation", history: "History", tasks: "Tasks",
@@ -89,7 +91,7 @@
             attach: "Attach a file", remove: "Remove", attachTooMany: "At most {n} files", attachTooBig: "{name} is larger than {size}",
             attachType: "{name}: this kind of file cannot be attached", attachFailed: "{name} was not attached", uploading: "Uploading",
             waitUploads: "Wait for the files to upload", dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
-            dictationFailed: "The dictation did not work", edit: "Edit", cancel: "Cancel", save: "Save", canceled: "Canceled",
+            dictationFailed: "The dictation did not work", readAloud: "Read aloud", stopReading: "Stop reading", readFailed: "The answer could not be read aloud", edit: "Edit", cancel: "Cancel", save: "Save", canceled: "Canceled",
             contextUsed: "Context used", estimated: "estimated", suggested: "Suggested", download: "Download as Markdown",
             summarizeEarlier: "Summarize earlier messages", summarizeNext: "Earlier messages will be summarized with your next message.",
             undo: "Undo",
@@ -106,6 +108,9 @@
             textTooLong: "At most {n} characters", learned: "learned",
             settings: "Settings…", settingsTitle: "Assist settings",
             settingsName: "Your assistant's name", settingsNameNote: "What you call your assistant. Its replies use it from your next conversation.",
+            contextShort: "this model's window is less than the {n} tokens this assistant needs",
+            settingsTurns: "Turns allowed", settingsTurnsDefault: "Default ({n})",
+            settingsTurnsNote: "The steps a request may take before Assist asks whether to go on. More lets it finish larger tasks, and can cost more.",
             settingsNote: "Applies to Assist in the browser and the terminal from the next message. Tools turned off leave the tool list at the next conversation. An authorization turned off is that one grant: what another of your grants opens (such as the same screens in another app) stays open. MCP, A2A and chat agents keep your full access.",
             settingsGeneral: "General", settingsTools: "Tools", settingsPermissions: "Permissions", settingsAuthorizations: "Authorizations",
             settingsFilter: "Filter", settingsCount: "{on} on · {off} off", settingsAllOn: "Turn all on", settingsAllOff: "Turn all off",
@@ -1257,13 +1262,31 @@
             if (ids.length) params.attachments = ids;
             return params;
         },
-        // How the composer dictates: "transcribe" (recorded and sent to the server's model), "browser" (the browser's speech API,
-        // only when the admin allows it and there is no transcription model), or null (no button).
+        // How the composer dictates, in the order of plans/archive/Machine-Learning.md §2.10: "device" (recorded and transcribed by this
+        // device's own model, moqui.speech, where the app has one downloaded), "transcribe" (recorded and sent to the server's
+        // model), "browser" (the browser's speech API, only when the admin allows it and there is no transcription model), or
+        // null (no button).
         dictationMode(features, env) {
             const f = features || {};
             const e = env || {};
+            if (e.device && e.mediaRecorder) return "device";
             if (f.transcribe) return e.mediaRecorder ? "transcribe" : null;
             return f.browserDictation && e.speech ? "browser" : null;
+        },
+        // An answer's markdown as text to read aloud: code blocks, images, links' targets and the marks left out, each line
+        // (a heading, an item) a sentence of its own.
+        speakableText(markdown) {
+            const lines = String(markdown || "")
+                .replace(/```[\s\S]*?(```|$)/g, "\n")
+                .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+                .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+                .replace(/`([^`]*)`/g, "$1")
+                .replace(/^\s*([-*_]\s*){3,}$/gm, "")
+                .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
+                .replace(/\*+|~~/g, "")
+                .replace(/(^|[^\w])_+|_+(?=[^\w]|$)/g, "$1")
+                .split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter((line) => line);
+            return lines.map((line) => (/[.!?:;。！？]$/.test(line) ? line : line + ".")).join(" ");
         },
         // the dictated text after the draft, never sent by itself
         insertDictation(draft, text) {
@@ -1304,8 +1327,9 @@
             const before = String(draft || "");
             return { send: false, draft: before.trim() ? before.replace(/\s+$/, "") + " " + text : text };
         },
-        // The context meter (conversation.context): the percent of the budget used, "warning" (amber) from 80%, and its tooltip
-        // with the tokens used, the budget and the model; null before any model call.
+        // The context meter (conversation.context): the percent of the budget used, "warning" (amber) from 80% or when the
+        // model's window is less than the agent needs (short), and its tooltip with the tokens used, the budget, the model and
+        // that shortfall; null before any model call.
         contextMeter(context) {
             if (!context || typeof context !== "object") return null;
             const used = Number(context.usedTokens) || 0;
@@ -1315,9 +1339,11 @@
             percent = Math.max(0, Math.round(percent));
             const labels = assist.labels;
             const number = (value) => (value.toLocaleString ? value.toLocaleString() : String(value));
-            return { percent, value: Math.min(100, percent), level: percent >= 80 ? "warning" : "normal", used, budget, modelId: context.modelId || "",
+            const short = !!context.short && Number(context.agentWindowTokens) > 0;
+            return { percent, value: Math.min(100, percent), level: percent >= 80 || short ? "warning" : "normal", used, budget, modelId: context.modelId || "", short,
                 tooltip: labels.contextUsed + ": " + number(used) + " / " + number(budget) + " " + labels.tokens + " (" + percent + "%)" +
-                    (context.modelId ? " · " + context.modelId : "") + (context.estimated ? " · " + labels.estimated : "") };
+                    (context.modelId ? " · " + context.modelId : "") + (context.estimated ? " · " + labels.estimated : "") +
+                    (short ? " · " + labels.contextShort.replace("{n}", number(Number(context.agentWindowTokens))) : "") };
         },
         // The response actions an answer shows (GET prompts' responseActions): the builtin download; an app's with a url, but one
         // that requires a record only when the page has one.
@@ -1564,7 +1590,7 @@
         webContext: null,
         memoryPane: { memories: [], lessons: [], loading: false, error: "" }, skillsPane: { list: [], loading: false, error: "" }, skillEditor: null,
         // the Settings dialog: its tab, the lists GET settings answered, each list's filter, and the error of the last change
-        settings: { open: false, tab: "tools", loading: false, error: "", nameError: "", data: null, filter: { tools: "", permissions: "", authorizations: "" },
+        settings: { open: false, tab: "tools", loading: false, error: "", nameError: "", turnsError: "", data: null, filter: { tools: "", permissions: "", authorizations: "" },
             seq: 0, posting: 0, raced: false },
         // the page's modal dialogs open (m-dialog counts them): Assist stays usable beside them (issue 206, beside())
         pageModals: 0 });
@@ -1745,6 +1771,7 @@
                 keep("sessionStorage", "moqui.assist.open", "true");
             }
             assist.schedulePrompts();
+            assist.checkDeviceDictation();
             if (focus) assist.focusComposer();
         },
         closeDrawer() { S().open = false; S().folded = false; S().canvasPage = false; keep("sessionStorage", "moqui.assist.open", "false"); },
@@ -2826,26 +2853,47 @@
             if (assist.pageAiOff(root.document)) return null;
             const features = S().available ? assist.features() : {};
             const nav = root.navigator;
+            // whether this device has its own speech to text model (moqui.speech, the apps' shell): asked here first, again as
+            // the drawer opens and at each Dictate (checkDeviceDictation)
+            if (S().deviceDictation === undefined) assist.checkDeviceDictation();
             return assist.dictationMode(Object.assign({}, features, { transcribe: features.transcribe && !S().off.transcribe }),
-                { mediaRecorder: !!(root.MediaRecorder && nav && nav.mediaDevices && nav.mediaDevices.getUserMedia), speech: !!(root.SpeechRecognition || root.webkitSpeechRecognition) });
+                { mediaRecorder: !!(root.MediaRecorder && nav && nav.mediaDevices && nav.mediaDevices.getUserMedia), speech: !!(root.SpeechRecognition || root.webkitSpeechRecognition),
+                    device: !!S().deviceDictation });
         },
         // the page's language ("en"), for transcribe and the browser's recognizer
         language() {
             const doc = root.document;
             return String((doc && doc.documentElement && doc.documentElement.lang) || (root.navigator && root.navigator.language) || "");
         },
+        // Ask the device again whether it has a speech to text model (a download in the shell, or a removal, since the last
+        // ask), at most every DEVICE_RECHECK_MS: the answer is S().deviceDictation, false until it comes and without the app.
+        checkDeviceDictation() {
+            const speech = moqui.speech;
+            if (S().deviceDictation === undefined) S().deviceDictation = false;
+            if (!speech || !speech.onDevice || !speech.onDevice()) return Promise.resolve(false);
+            const now = Date.now();
+            if (assist.deviceCheckedAt && now - assist.deviceCheckedAt < DEVICE_RECHECK_MS) return Promise.resolve(S().deviceDictation);
+            assist.deviceCheckedAt = now;
+            return Promise.resolve(speech.models(true)).then(() => speech.how("transcribe"))
+                .then((way) => { S().deviceDictation = way === "device"; return S().deviceDictation; }, () => S().deviceDictation);
+        },
         toggleDictation() {
             if (S().dictation.recording) { assist.stopDictation(); return; }
+            assist.checkDeviceDictation();
             const mode = assist.dictationNow();
-            if (mode === "transcribe") assist.record();
+            if (mode === "transcribe" || mode === "device") assist.record(mode);
             else if (mode === "browser") assist.listen();
         },
-        // the microphone recorded until Stop (or maxAudioBytes), then POST transcribe; the text goes into the draft
-        record() {
+        // the microphone recorded until Stop (or maxAudioBytes), then POST transcribe (or this device's model); the text goes
+        // into the draft
+        record(mode) {
             const dictation = S().dictation;
             const max = assist.limits().maxAudioBytes;
             root.navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
                 const recorder = new root.MediaRecorder(stream);
+                // the device's model takes at most moqui.speech.maxDictationMs: the recording stops there and is transcribed
+                const longest = mode === "device" ? Number(moqui.speech && moqui.speech.maxDictationMs) || 0 : 0;
+                const timer = longest ? root.setTimeout(() => { if (recorder.state !== "inactive") recorder.stop(); }, longest) : null;
                 const chunks = [];
                 let bytes = 0;
                 recorder.ondataavailable = (event) => {
@@ -2856,20 +2904,34 @@
                     bytes += event.data.size;
                 };
                 recorder.onstop = () => {
+                    if (timer) root.clearTimeout(timer);
                     stream.getTracks().forEach((track) => track.stop());
                     dictation.recording = false;
                     assist.recorder = null;
                     const type = String(recorder.mimeType || "audio/webm").split(";")[0];
-                    if (chunks.length) assist.transcribe(new root.Blob(chunks, { type }), type);
+                    if (!chunks.length) return;
+                    if (mode === "device") assist.transcribeOnDevice(new root.Blob(chunks, { type }));
+                    else assist.transcribe(new root.Blob(chunks, { type }), type);
                 };
                 assist.recorder = recorder;
                 dictation.recording = true;
                 recorder.start(1000);
             }, (err) => { S().error = assist.labels.dictationFailed; console.info("Assist dictation: no microphone", err); });
         },
-        transcribe(blob, type) {
+        transcribe(recorded, recordedType) {
             const dictation = S().dictation;
             dictation.busy = true;
+            // sent as a 16 kHz WAV made in the page where it has moqui.speech (the built-in engine reads no browser's
+            // recording as it is), and not sent when silent
+            const prepared = moqui.speech && moqui.speech.prepare ? moqui.speech.prepare(recorded, assist.limits().maxAudioBytes) : Promise.resolve(recorded);
+            return prepared.then((blob) => assist.sendDictation(blob, blob.type || recordedType), (err) => {
+                dictation.busy = false;
+                S().error = assist.labels.dictationFailed + (err && err.message ? ": " + err.message : "");
+            });
+        },
+        // a recording posted to transcribe: its text into the draft
+        sendDictation(blob, type) {
+            const dictation = S().dictation;
             const form = new root.FormData();
             const ext = /ogg/.test(type) ? "ogg" : /mp4/.test(type) ? "m4a" : /wav/.test(type) ? "wav" : /mpeg/.test(type) ? "mp3" : "webm";
             form.append("audio", blob, "dictation." + ext);
@@ -2882,6 +2944,22 @@
             }, (err) => {
                 dictation.busy = false;
                 if (!assist.turnOff("transcribe", err)) S().error = assist.labels.dictationFailed + (err.errors ? ": " + err.errors : "");
+            });
+        },
+        // a recording's text by this device's own model (moqui.speech); one that fails turns the device off for the drawer, so
+        // the next dictation goes to the server, until the device is asked again (checkDeviceDictation)
+        transcribeOnDevice(blob) {
+            const dictation = S().dictation;
+            dictation.busy = true;
+            const language = assist.language().split(/[-_]/)[0].toLowerCase();
+            return moqui.speech.transcribe(blob, { language: language || null }).then((heard) => {
+                dictation.busy = false;
+                S().draft = assist.insertDictation(S().draft, heard.text);
+                assist.focusComposer();
+            }, (err) => {
+                dictation.busy = false;
+                S().deviceDictation = false;
+                S().error = assist.labels.dictationFailed + (err && err.message ? ": " + err.message : "");
             });
         },
         // the browser's speech API (sends the audio to the browser's vendor; only when the admin allows it)
@@ -2968,6 +3046,7 @@
             S().settings.open = true;
             S().settings.error = "";
             S().settings.nameError = "";
+            S().settings.turnsError = "";
             return assist.loadSettings();
         },
         // GET settings: only the newest read is taken, and none while a change is in flight (its answer or a read after
@@ -3034,6 +3113,20 @@
                 assist.applyName(json.general && json.general.name);
                 return true;
             }, (err) => { settings.nameError = err.errors; return false; }));
+        },
+        // the General tab: Turns allowed (POST settings kind=turns; empty goes back to the agent's). The bootstrap's maxSteps
+        // follows it.
+        setTurns(value) {
+            const settings = S().settings;
+            settings.turnsError = "";
+            const params = { kind: "turns", value: value ? String(value) : "", agentId: settings.data ? settings.data.agentId : S().agentId };
+            return assist.busy("settings", assist.call("settings", params, "POST").then((json) => {
+                settings.data = json;
+                const turns = json.general && json.general.turns;
+                const limits = S().bootstrap && S().bootstrap.limits;
+                if (turns && limits) limits.maxSteps = turns.value || turns.default;
+                return true;
+            }, (err) => { settings.turnsError = err.errors; return false; }));
         },
         // the settings answer's name ({value, default}) as the assist agent's in the bootstrap
         applyName(name) {
@@ -3460,9 +3553,11 @@
     // place of their step, and the empty state.
     components["m-assist-thread"] = {
         name: "mAssistThread",
-        data() { return { openSteps: {}, pinned: true, editing: null, editText: "" }; },
+        data() { return { openSteps: {}, pinned: true, editing: null, editText: "", reading: null }; },
         computed: {
             labels() { return labelsOf(this); },
+            // reading an answer aloud where the page has moqui.speech (the apps' shell, plans/archive/Machine-Learning.md §2.10)
+            canRead() { return !!(moqui.speech && moqui.speech.speak); },
             convo() { return st().convo; },
             rows() { return assist.threadRows(this.convo); },
             prompts() { return st().prompts.list; },
@@ -3556,6 +3651,17 @@
             drop(row) { assist.dropLocal(row.clientMessageId); },
             retry() { assist.retry(); },
             copy(text) { if (root.navigator && root.navigator.clipboard) root.navigator.clipboard.writeText(text); },
+            // Read aloud an answer (moqui.speech: this device's model, the server's, or the browser's where allowed); again
+            // stops it
+            readAloud(row) {
+                if (this.reading && this.reading.key === row.key) { this.reading.handle.stop(); return; }
+                const text = assist.speakableText(row.text);
+                if (!text || !moqui.speech) return;
+                const handle = moqui.speech.speak(text, { language: assist.language() || undefined });
+                const reading = this.reading = { key: row.key, handle };
+                handle.done.catch((err) => { st().error = this.labels.readFailed + (err && err.message ? ": " + err.message : ""); })
+                    .finally(() => { if (this.reading === reading) this.reading = null; });
+            },
             rate(row, rating) { assist.feedback(row.messageId, row.feedback && row.feedback.rating === rating ? "" : rating); },
             doneText(row) { return assist.doneText(row); },
             earlier() { assist.loadEarlier(); },
@@ -3601,6 +3707,8 @@
                         '<m-assist-markdown :text="row.text" :invented="row.invented" :chips="row.chips" :streaming="row.streaming" :run-id="row.runId ? String(row.runId) : null"></m-assist-markdown>' +
                         '<div v-if="!row.streaming && row.messageId && row.text" class="row items-center no-wrap m-assist-actions">' +
                             '<q-btn flat round dense size="xs" icon="sym_o_content_copy" :aria-label="labels.copy" @click="copy(row.text)"></q-btn>' +
+                            '<q-btn v-if="canRead" flat round dense size="xs" :icon="reading && reading.key === row.key ? \'sym_o_stop_circle\' : \'sym_o_volume_up\'" data-assist-action="read-aloud"' +
+                                ' :aria-label="reading && reading.key === row.key ? labels.stopReading : labels.readAloud" @click="readAloud(row)"><q-tooltip>{{reading && reading.key === row.key ? labels.stopReading : labels.readAloud}}</q-tooltip></q-btn>' +
                             '<q-btn flat round dense size="xs" icon="sym_o_thumb_up" :color="row.feedback && row.feedback.rating === \'up\' ? \'primary\' : undefined" :aria-label="labels.up" @click="rate(row, \'up\')"></q-btn>' +
                             '<q-btn flat round dense size="xs" icon="sym_o_thumb_down" :color="row.feedback && row.feedback.rating === \'down\' ? \'negative\' : undefined" :aria-label="labels.down" @click="rate(row, \'down\')"></q-btn>' +
                             '<q-btn v-for="action in responseActions" :key="action.key" flat round dense size="xs" :icon="action.icon || \'sym_o_bolt\'" :aria-label="action.label"' +
@@ -4245,6 +4353,17 @@
             canvasOn() { return assist.featureOn("canvas"); },
             nameInfo() { return (this.data.general && this.data.general.name) || null; },
             nameValue() { return this.nameDraft !== null ? this.nameDraft : (this.nameInfo && this.nameInfo.value) || ""; },
+            turnsInfo() { return (this.data.general && this.data.general.turns) || null; },
+            // Default (the agent's), then the choices; a value set another way is kept in the list
+            turnsOptions() {
+                const info = this.turnsInfo;
+                if (!info) return [];
+                const values = (info.choices || []).slice();
+                if (info.value && values.indexOf(info.value) < 0) values.push(info.value);
+                values.sort((a, b) => a - b);
+                return [{ value: 0, label: this.labels.settingsTurnsDefault.replace("{n}", info.default) }]
+                    .concat(values.map((value) => ({ value: value, label: String(value) })));
+            },
             canvasExternal() { return !!(this.data.general ? this.data.general.canvasExternal : assist.features().canvasExternal); },
             surfaces() { const names = { drawer: this.labels.settingsSurfaceDrawer, tui: this.labels.settingsSurfaceTui };
                 return ((this.data.general && this.data.general.surfaces) || []).map((surface) => names[surface] || surface).join(", "); }
@@ -4273,6 +4392,7 @@
             },
             setMemory(on) { assist.setMemory(on, "always"); },
             setCanvasExternal(on) { assist.setCanvasExternal(on); },
+            setTurns(value) { assist.setTurns(value); },
             editName(text) { this.nameDraft = text || ""; st().settings.nameError = ""; },
             // saved when it is left or Enter is pressed, if it changed
             saveName() {
@@ -4306,6 +4426,11 @@
                                         ' :label="labels.settingsName" :placeholder="nameInfo.default" maxlength="32" for="m-assist-settings-name"' +
                                         ' :error="!!st.nameError" :error-message="st.nameError"></q-input>' +
                                     '<div class="text-caption m-muted">{{labels.settingsNameNote}}</div></div>' +
+                                '<div v-if="turnsInfo" class="q-mb-md" style="max-width:360px;">' +
+                                    '<q-select dense outlined emit-value map-options :model-value="turnsInfo.value || 0" :options="turnsOptions" :disable="busy"' +
+                                        ' :label="labels.settingsTurns" id="m-assist-settings-turns" @update:model-value="setTurns"' +
+                                        ' :error="!!st.turnsError" :error-message="st.turnsError"></q-select>' +
+                                    '<div class="text-caption m-muted">{{labels.settingsTurnsNote}}</div></div>' +
                                 '<div v-if="memoryOn"><q-toggle :model-value="memory.preference" :label="labels.remember" id="m-assist-settings-memory" @update:model-value="setMemory"></q-toggle></div>' +
                                 '<div class="text-caption m-muted q-ml-xl q-mb-sm">{{labels.memoryNote}}</div>' +
                                 '<div v-if="canvasOn"><q-toggle :model-value="canvasExternal" :label="labels.settingsCanvasExternal" id="m-assist-settings-canvas-external" @update:model-value="setCanvasExternal"></q-toggle></div>' +

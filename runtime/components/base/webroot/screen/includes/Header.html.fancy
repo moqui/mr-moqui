@@ -25,13 +25,15 @@
 </#list>
 <#list Array.from(new Set(sri.getThemeValues("STRT_STYLESHEET").concat(Array.from(html_stylesheets || [])))) as sheet>
 <#assign sheetUrl = sheet.indexOf("http") === 0 ? sheet : sri.buildUrl(sheet).url>
-<link rel="stylesheet" href="${sheetUrl}${(sheet.indexOf("http") !== 0 && sheetUrl.indexOf("?") < 0) ? "?v=" + ec.web.getResourceDistinctValue() : ""}">
+<#assign sheetV = sheetUrl.indexOf("?") < 0 ? sri.assetVersion(sheet) : "">
+<link rel="stylesheet" href="${sheetUrl}${sheetV ? "?v=" + sheetV : ""}">
 </#list>
 <#-- The html client is not deferred, so moqui.request is there when a custom element in the body (mr-calendar) connects while the
      page parses; it binds the page at DOMContentLoaded. The other head scripts stay deferred. -->
 <#list Array.from(new Set(Array.from(html_scripts || []).concat(sri.getThemeValues("STRT_SCRIPT")))) as script>
 <#assign scriptUrl = script.indexOf("http") === 0 ? script : sri.buildUrl(script).url>
-<script src="${scriptUrl}${(script.indexOf("http") !== 0 && scriptUrl.indexOf("?") < 0) ? "?v=" + ec.web.getResourceDistinctValue() : ""}"<#if script != "/js/moqui-html.js"> defer</#if>></script>
+<#assign scriptV = scriptUrl.indexOf("?") < 0 ? sri.assetVersion(script) : "">
+<script src="${scriptUrl}${scriptV ? "?v=" + scriptV : ""}"<#if script != "/js/moqui-html.js"> defer</#if>></script>
 </#list>
 </head>
 <body class="${ec.factory.getConfValue("instance@purpose") || "production"}${sri.getThemeValues("STRT_BODY_CLASS").map((item) => " " + item).join("")} ${sri.getScreenUrlInfo().targetScreen.screenName || ""}${hideNav == "true" ? " hide-nav" : ""}${sri.getScreenUrlInfo().density ? " density-" + sri.getScreenUrlInfo().density : ""}">

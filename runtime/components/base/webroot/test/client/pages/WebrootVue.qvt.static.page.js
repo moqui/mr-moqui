@@ -203,6 +203,31 @@ test("the screen is fetched from actions, and renders with the package and the f
     assert.match(text, /textContent='Item ID'/);
 });
 
+// plans/archive/MR-Upgrade-Framework.md, Always-actions errors: a package the screen's guard refused shows its errors in place,
+// not a spinner that never ends
+test("a refused package shows its errors in place of the screen", async () => {
+    await setup();
+    const realRequest = moqui.request;
+    const realHandle = moqui.handleLoadError;
+    const handled = [];
+    moqui.request = () => Promise.reject({ status: 400, json: { errorCode: 400, errors: "RECORD_UNAVAILABLE: the record is not available" } });
+    moqui.handleLoadError = (err) => handled.push(err.status);
+    try {
+        const { app, container } = await mountStatic("");
+        try {
+            const text = html(container);
+            assert.match(text, /role='alert'/);
+            assert.ok(text.includes("RECORD_UNAVAILABLE: the record is not available"), text);
+            assert.ok(!text.includes("spinner"), text);
+            assert.deepEqual(handled, [400]);
+        } finally { app.unmount(); }
+    } finally {
+        moqui.request = realRequest;
+        moqui.handleLoadError = realHandle;
+    }
+    assert.equal(qvt.packageFailure({ status: 503, statusText: "Unavailable" }), "Error 503: Unavailable");
+});
+
 test("paging and sorting a static form-list change the request and fetch again", async () => {
     await setup();
     answers["/Items/actions/ItemList"] = Object.assign({}, formPkg, { itemListCount: 45, itemListPageIndex: 1, itemListPageSize: 20, itemListPageMaxIndex: 2, itemListPageRangeLow: 21, itemListPageRangeHigh: 40 });
@@ -294,6 +319,9 @@ test("the column picker lays out the user's columns from the package, and its di
     const { container } = await mountStatic("");
     const list = captured.lists.ItemList;
     assert.deepEqual(list.shownColumns(), [["name", "itemId"], ["price"]]);
+    // the priorities of the columns chosen by width are those of the user's columns, each the smallest its fields declare, so width
+    // leaves out only of what the user chose (name 4, price 2; itemId and go declare none)
+    assert.deepEqual(list.columnsInfo(), { fields: [["name", "itemId"], ["price"]], priorities: [4, 2] });
     const tree = list.columnsTree();
     assert.deepEqual(tree.map((column) => column.id), ["hidden", "column_0", "column_1"]);
     assert.deepEqual(tree[0].children.map((field) => field.id), ["go"]);
@@ -301,7 +329,7 @@ test("the column picker lays out the user's columns from the package, and its di
     // a row is a td for each column: the name's text-line comes before the id's display in the first, and the save button is not shown
     const text = html(container);
     const row = text.slice(text.indexOf("<m-form name='ItemList_0'"));
-    const firstTd = row.slice(row.indexOf("<div class='td'>"), row.indexOf("</div></div>"));
+    const firstTd = row.slice(row.indexOf("<div role='gridcell' class='td'>"), row.indexOf("</div></div>"));
     assert.ok(firstTd.indexOf("<m-text-line") >= 0 && firstTd.indexOf("<m-text-line") < firstTd.indexOf("<m-display"), firstTd);
     assert.ok(!/ItemList_go/.test(row.slice(0, row.indexOf("<m-form name='ItemList_1'"))), "the go field is not in a shown column");
     // the row form starts from the row's values, with the form name
@@ -313,7 +341,7 @@ test("the show-total row of the form request is drawn after the rows, in bold", 
     assert.ok(formPkg.itemListTotal, "the form request answers the total row");
     const { container } = await mountStatic("");
     const text = html(container);
-    assert.match(text, /<div class='tr text-weight-bold'><m-form name='ItemList_2' fields='[^']*"price_display":"15.50"/);
+    assert.match(text, /<div role='row' class='tr text-weight-bold m-total-row'><m-form name='ItemList_2' fields='[^']*"price_display":"15.50"/);
     // the data rows stay two: the total is not a row of the list
     assert.equal(formPkg.itemList.length, 2);
 });
@@ -366,7 +394,7 @@ test("Parity: an aggregated list writes the sub-list titles once in the head and
     await setup();
     const { container } = await mountStatic("", "Parity");
     const text = html(container);
-    const table = text.slice(text.indexOf("<div class='table q-table' id='OrderList_table'>"));
+    const table = text.slice(text.indexOf("<div role='grid' class='table q-table' id='OrderList_table'>"));
     assert.equal((table.match(/class='tr sub-header'/g) || []).length, 1, table);
     assert.match(table, /class='tr sub-header'.*Item.*Qty/);
     assert.equal((table.match(/class='tr sub-rows'/g) || []).length, 2);
@@ -381,7 +409,7 @@ test("Parity: the first row is a form of its own over map-first-row, and the las
     await setup();
     const { container } = await mountStatic("", "Parity");
     const text = html(container);
-    const table = text.slice(text.indexOf("<div class='table q-table' id='EditList_table'>"));
+    const table = text.slice(text.indexOf("<div role='grid' class='table q-table' id='EditList_table'>"));
     const firstForm = table.match(/<m-form name='EditList_first' fields='([^']*)'/);
     assert.ok(firstForm, table);
     const fields = JSON.parse(firstForm[1]);
@@ -405,7 +433,9 @@ test("Parity: row selection is a checkbox set over the rows' ids, a checkbox for
     assert.deepEqual(set.checkboxValues, ["E1", "E2"]);
     assert.equal(set.checkboxParameter, "itemId");
     assert.equal(set.checkboxCount, 2);
-    const table = text.slice(text.indexOf("<div class='table q-table' id='PickList_table'>"));
+    // a grid of checked rows: aria-multiselectable (the rows' aria-selected follow their check boxes)
+    const table = text.slice(text.indexOf("<div role='grid' class='table q-table' aria-multiselectable='true' id='PickList_table'>"));
+    assert.ok(table.length < text.length, text);
     assert.equal((table.match(/<q-checkbox dense='' size='sm'/g) || []).length, 2, table);
     // the menu of the head holds the action: its dialog and the form-single that posts the selected rows
     assert.match(table, /<m-container-dialog[^>]*button-text='Archive'/);
@@ -566,6 +596,37 @@ test("a number field's rule runs over the scope, as the compiled template does",
     assert.equal(rule("12"), true);
     assert.equal(rule("1,234.50"), true);
     assert.equal(rule("1a"), "Please enter a valid number");
+});
+
+// Lists by width (docs/ui/Qvt-Client.md): the pure rules of moqui.listColumns, with no layout.
+test("a list's columns: default priorities, a column's need, and the columns a room leaves out", () => {
+    const L = moqui.listColumns;
+    const rem = 16;
+    const col = (more) => Object.assign({ declared: 0, stays: false, link: false, wraps: false, natural: 100 }, more);
+    // the first column 1 unless it declares another; a link, a button or a number 2; the first column of wrapping text 2, the next
+    // by its width; a short token 3, a text to 20rem 4, a longer one 5; a declared priority wins everywhere
+    assert.deepEqual(L.priorities([col(), col({ link: true }), col({ stays: true }), col({ wraps: true, natural: 300 }), col({ wraps: true, natural: 300 }),
+        col({ natural: 120 }), col({ wraps: true, natural: 400 }), col({ declared: 7, link: true })], rem), [1, 2, 2, 2, 4, 3, 5, 7]);
+    assert.deepEqual(L.priorities([col({ declared: 3 }), col({ wraps: true, declared: 4, natural: 300 }), col({ wraps: true, natural: 300 })], rem), [3, 4, 4],
+        "the first column takes its declared priority, and a declared first text column takes the default's place");
+    // a column that does not wrap needs its width; one that wraps half of it, at least 10rem and its narrowest
+    assert.equal(L.needOf(90, 90, rem), 90);
+    assert.equal(L.needOf(400, 60, rem), 200);
+    assert.equal(L.needOf(200, 60, rem), 160);
+    assert.equal(L.needOf(140, 60, rem), 140);
+    assert.equal(L.needOf(400, 260, rem), 260);
+    // the largest number goes first, of one number the rightmost; never a 1 nor a filtered column; the control's room kept
+    const cols = [{ priority: 1, need: 100 }, { priority: 3, need: 100 }, { priority: 5, need: 100 }, { priority: 3, need: 100 }, { priority: 2, need: 100 }];
+    assert.deepEqual(L.plan(cols, 500), []);
+    assert.deepEqual(L.plan(cols, 460), [2], "the 5 goes, and the room left keeps the control");
+    assert.deepEqual(L.plan(cols, 350), [2, 3]);
+    assert.deepEqual(L.plan(cols, 50), [1, 2, 3, 4], "the 1 stays whatever the room");
+    assert.deepEqual(L.plan(cols.map((c, i) => Object.assign({ keep: i === 2 }, c)), 350), [1, 3], "a filtered column stays");
+    assert.deepEqual(L.plan(cols.map((c, i) => Object.assign({ was: i === 2 }, c)), 500), [2], "a column left out needs the slack to come back");
+    // a find parameter of a column's field, its range or its period, keeps it; a modifier alone does not
+    const params = new URLSearchParams("statusId=Held&total_from=5&placedDate_period=7d&kind_op=equals&note=");
+    assert.deepEqual([["statusId"], ["total"], ["placedDate"], ["kind"], ["note"], ["a", "total"]].map((fields) => L.filters(fields, params)),
+        [true, true, true, false, false, true]);
 });
 
 test("the helpers a template calls", () => {

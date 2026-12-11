@@ -23,6 +23,28 @@ the page asks for the one picked by its desktop media id (`getUserMedia` with `c
   Chrome style, refused under Alloy style.
 - `src/lib.rs`, `src/cef_impl/client/mod.rs`: the function exported.
 
+The application decides a page's camera, microphone and screen capture by the page's origin. Tauri's permission
+callback gives it the webview and the kind alone, and the webview's URL getter blocks until the event loop answers: CEF
+calls the permission handler on the UI thread from its message pump, outside any winit callback, so the getter waited
+on the loop that thread runs and the app froze at a call's first `getUserMedia` (macOS, 2026-12-10).
+
+- `src/cef_impl/client/permission.rs`: `requesting_origin()` is the origin CEF gave for the request the application's
+  handler is deciding, held on that thread while it decides (media access and the other permission prompts), `None`
+  outside it.
+- `src/lib.rs`, `src/cef_impl/client/mod.rs`: the function exported.
+
+On macOS Chromium captures in its sandboxed audio and video services, whose own access request does not reach the
+user's permission daemon (`tccd`), so macOS may never ask the person and the microphone gives only silence. Chrome asks
+from its browser process before it captures; so does the app now.
+
+- `src/cef_impl/client/media_access.rs` (new, macOS): `ask(audio, video, done)` asks AVFoundation
+  (`authorizationStatusForMediaType`, and `requestAccessForMediaType` where the person has not answered: its prompt),
+  `done` getting the answers at once or when the person answered, never blocking the UI thread.
+- `src/cef_impl/client/permission.rs`, `src/web_hooks.rs`: `grant_media` answers a page's grant of the camera and
+  microphone (the application's `Allow`, Alloy style's blanket grant, a web tab's ask allowed) with what macOS grants
+  the app too, the device it refuses left out; elsewhere it grants at once.
+- `Cargo.toml`: `block2` (already in the tree) for the answer's block.
+
 Offline Maps reads a packaged PMTiles archive by ranges through the app's protocol handler, which answers each with the
 slice alone (206). CEF then asks the resource handler to skip to the range's start, which the published handler refused,
 and for an open-ended range it was told no length.

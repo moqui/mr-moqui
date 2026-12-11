@@ -4,13 +4,15 @@
 // here, so a check may use any JavaScript RegExp.
 (function (g) {
     const define = (name, value) => Object.defineProperty(g, name, { value, writable: true, configurable: true });
-    const SPEC_FIELDS = ["agent", "surface", "user", "tasks", "timeout", "requires", "setup", "cleanup"];
-    const TASK_FIELDS = ["name", "start", "user", "say", "turns", "approvals", "answers", "expect", "verify", "setup",
+    const SPEC_FIELDS = ["agent", "surface", "user", "role", "tasks", "timeout", "requires", "setup", "cleanup"];
+    const TASK_FIELDS = ["name", "start", "user", "role", "say", "turns", "approvals", "answers", "expect", "verify", "setup",
         "cleanup", "timeout", "ignore", "judge"];
     const TURN_FIELDS = ["say", "expect"];
     const EXPECT_FIELDS = ["path", "parameters", "values", "answer", "answerNot", "called", "notCalled", "results",
         "held", "noWrite", "maxWrongCalls", "maxToolCalls", "questions", "state", "noInvented"];
     const SURFACES = ["drawer", "chat", "tui", "job", "a2a", "mcp"];
+    // the work a task stands for, which the summary reports apart: app navigation and use, development, analysis
+    const ROLES = ["nav", "dev", "analysis"];
 
     const A = {};
     define("__agentEval", A);
@@ -38,12 +40,14 @@
         if (!spec || typeof spec !== "object") { A.errors.push("agentSpec() needs an object"); return; }
         checkFields("agentSpec()", spec, SPEC_FIELDS);
         if (spec.surface && !SURFACES.includes(spec.surface)) A.errors.push(`agentSpec() surface ${spec.surface} is not one of ${SURFACES.join(", ")}`);
+        if (spec.role && !ROLES.includes(spec.role)) A.errors.push(`agentSpec() role ${spec.role} is not one of ${ROLES.join(", ")}`);
         if (!Array.isArray(spec.tasks) || !spec.tasks.length) A.errors.push("agentSpec() needs tasks, an array of task objects");
         const names = new Set();
         (spec.tasks || []).forEach((task, index) => {
             const where = `task ${task && task.name ? `"${task.name}"` : index + 1}`;
             if (!task || typeof task !== "object") { A.errors.push(`${where} is not an object`); return; }
             checkFields(where, task, TASK_FIELDS);
+            if (task.role && !ROLES.includes(task.role)) A.errors.push(`${where} role ${task.role} is not one of ${ROLES.join(", ")}`);
             if (typeof task.name !== "string" || !task.name) A.errors.push(`${where} needs a name`);
             else if (names.has(slug(task.name))) A.errors.push(`${where}: another task has the same name`);
             names.add(slug(task.name || ""));
@@ -103,6 +107,8 @@
             slug: slug(task.name),
             start: start(task.start),
             user: task.user || null,
+            // the task's, else the spec's, else the dev agent's dev and any other's nav
+            role: task.role || spec.role || (spec.agent === "dev" ? "dev" : "nav"),
             turns: task.turns ? task.turns.map((turn) => ({ say: turn.say }))
                 : (Array.isArray(task.say) ? task.say : [task.say]).map((say) => ({ say: String(say) })),
             approvals: (task.approvals || []).map(approval).filter((answer) => answer != null),

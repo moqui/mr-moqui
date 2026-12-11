@@ -22,9 +22,11 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use moqui_ml::store::{Fetch, Sink};
+use moqui_ml::session::EngineHooks;
+use moqui_ml_meta::store::{Fetch, Sink};
 
 use super::*;
+use crate::local::Opened;
 use crate::provider::CancelToken;
 
 const CONFIG: &[u8] = br#"{"hidden_size": 4}"#;
@@ -101,6 +103,32 @@ const TTS: &str = r"
 })
 ";
 
+/// A chat script: it answers with the newest message's words, a token each, keeps per conversation (`cache`) how
+/// many messages it has seen, and gives its context and tool format from its settings. To `deaf` it streams until it
+/// is interrupted, whatever its callback answers.
+const CHAT: &str = r"
+;({
+  load(weights, conf) { return {context: conf.max_tokens || 2048, seen: new Map()}; },
+  info(model) { return {context: model.context, template: 'chatml', tool_format: 'llama3'}; },
+  // the next caller gets the conversations it keeps
+  reset(model) { return model; },
+  generate(model, messages, opts, onToken) {
+    const last = messages[messages.length - 1].content;
+    if (last === 'deaf') for (;;) onToken('x');
+    const earlier = opts.cache ? model.seen.get(opts.cache) || 0 : 0;
+    if (opts.cache) model.seen.set(opts.cache, messages.length);
+    let text = '';
+    for (const word of last.split(' ')) {
+      const piece = (text ? ' ' : '') + word;
+      text += piece;
+      if (onToken(piece) === false) return {text, finish: 'stop', usage: {input: messages.length, cached: earlier, output: 1}};
+    }
+    return {text, finish: opts.max_tokens < 3 ? 'length' : 'stop', usage: {input: messages.length * 10, cached: earlier * 10,
+      output: text.split(' ').length}, timings: {first_token_ms: 3}};
+  },
+})
+";
+
 /// A temporary directory with a framework component holding the catalog and the scripts, and a store.
 struct Scratch(PathBuf);
 
@@ -126,11 +154,12 @@ impl Scratch {
             )
         };
         let catalog = format!(
-            r#"{{"format": 1, "models": [{}, {}, {}, {}]}}"#,
+            r#"{{"format": 1, "models": [{}, {}, {}, {}, {}]}}"#,
             entry("tiny-embed", "embed", "tiny_embed.js", r#", "embedding": {"dims": 4}"#),
             entry("tiny-classify", "classify", "tiny_classify.js", ""),
             entry("tiny-stt", "stt", "tiny_stt.js", ""),
             entry("tiny-tts", "tts", "tiny_tts.js", r#", "voices": [{"id": "c"}]"#),
+            entry("tiny-chat", "chat", "tiny_chat.js", ""),
         );
         for (path, text) in [
             ("fw/ml/catalog.json", catalog.as_str()),
@@ -139,6 +168,7 @@ impl Scratch {
             ("fw/ml/lib/tiny_lib.js", LIB),
             ("fw/ml/tiny_stt.js", STT),
             ("fw/ml/tiny_tts.js", TTS),
+            ("fw/ml/tiny_chat.js", CHAT),
         ] {
             scratch.write(path, text.as_bytes());
         }
@@ -157,13 +187,16 @@ impl Scratch {
     }
 
     fn engine(&self, download: &str, fetch: Arc<dyn Fetch + Send + Sync>) -> BuiltIn {
-        self.engine_with(download, "3", move |_| fetch)
+        self.engine_with(download, "3", "", move |_| fetch)
     }
 
+    /// An engine of these settings; an empty `device` is `ml@device`'s default (auto: a GPU when the build and the
+    /// machine have one).
     fn engine_with(
         &self,
         download: &str,
         max_concurrent: &str,
+        device: &str,
         fetch: impl FnOnce(Arc<std::sync::atomic::AtomicBool>) -> Arc<dyn Fetch + Send + Sync>,
     ) -> BuiltIn {
         let dir = self.0.clone();
@@ -171,6 +204,7 @@ impl Scratch {
             match name {
                 "download" => download,
                 "max-concurrent" => max_concurrent,
+                "device" => device,
                 "threads" => "2",
                 "idle-unload-minutes" => "1",
                 _ => "",
@@ -178,7 +212,12 @@ impl Scratch {
             .to_string()
         });
         let sources = Sources::new(&dir.join("fw"), &[], dir.join("tmp"));
-        BuiltIn::new(&settings, sources, fetch, EngineHooks::default())
+        BuiltIn::new(
+            &settings,
+            sources,
+            fetch,
+            Some(crate::local::remote::in_process::in_process(EngineHooks::default())),
+        )
     }
 }
 
@@ -274,6 +313,97 @@ fn a_catalog_model_embeds_and_classifies_through_the_local_engine_and_says_how_i
     assert!(unknown.message().contains("in no model catalog"), "{unknown}");
     assert_eq!(engine.status(&model("m", "no-such-model")), ModelStatus::default());
     engine.shutdown();
+}
+
+#[test]
+fn a_chat_model_streams_its_reply_keeps_a_conversation_and_reports_its_context() {
+    let scratch = Scratch::new("chat");
+    scratch.downloaded("tiny-chat");
+    let engine = scratch.engine("ask", Arc::new(MemoryFetch::default()));
+    let chat = model("chat-model", "tiny-chat");
+    assert_eq!(engine.context(&chat, &within()), Some(2048), "the script's info");
+    let request = |messages: serde_json::Value, cache: Option<&str>| ChatRequest {
+        messages,
+        options: serde_json::json!({"max_tokens": 64, "cache": cache}),
+        affinity: cache.map(str::to_string),
+        caller: Some("user-1".to_string()),
+    };
+    let mut pieces = Vec::new();
+    let first = request(
+        serde_json::json!([{"role": "user", "content": "one two three"}]),
+        Some("c1"),
+    );
+    let reply = engine
+        .chat(
+            &chat,
+            &first,
+            &mut |text| {
+                pieces.push(text.to_string());
+                true
+            },
+            &within(),
+        )
+        .unwrap();
+    assert_eq!(pieces, ["one", " two", " three"]);
+    assert_eq!(
+        (
+            reply.text.as_str(),
+            reply.finish.as_str(),
+            reply.input,
+            reply.cached,
+            reply.output,
+            reply.first_token_ms
+        ),
+        ("one two three", "stop", 10, 0, 3, Some(3))
+    );
+    // the conversation's next turn goes to the session that kept it
+    let second = request(
+        serde_json::json!([{"role": "user", "content": "one two three"}, {"role": "assistant", "content": "one two three"},
+            {"role": "user", "content": "four"}]),
+        Some("c1"),
+    );
+    let reply = engine.chat(&chat, &second, &mut |_| true, &within()).unwrap();
+    assert_eq!((reply.input, reply.cached), (30, 10));
+    // a caller that stops it ends the call well
+    let mut got = 0;
+    let reply = engine
+        .chat(
+            &chat,
+            &first,
+            &mut |_| {
+                got += 1;
+                got < 2
+            },
+            &within(),
+        )
+        .unwrap();
+    // the script ends the call itself and reports its use
+    assert_eq!((got, reply.finish.as_str()), (2, "stop"));
+    assert!(reply.input > 0 && reply.output > 0 && !reply.estimated, "{reply:?}");
+    // one that does not is interrupted at the deadline: its use counted from what streamed, estimated
+    let mut got = 0;
+    let deaf = request(serde_json::json!([{"role": "user", "content": "deaf"}]), None);
+    let reply = engine
+        .chat(
+            &chat,
+            &deaf,
+            &mut |_| {
+                got += 1;
+                got < 3
+            },
+            &Call::within(Duration::from_millis(600)),
+        )
+        .unwrap();
+    assert_eq!((reply.finish.as_str(), reply.text.as_str()), ("stop", "xxx"));
+    assert!(reply.estimated && reply.output >= 3 && reply.input > 0, "{reply:?}");
+    // the tool format the script's info says
+    assert_eq!(engine.tool_format(&chat, &first, &within()).as_deref(), Some("llama3"));
+    // a model of another mode does not chat
+    scratch.downloaded("tiny-embed");
+    let error = engine
+        .chat(&model("e", "tiny-embed"), &first, &mut |_| true, &within())
+        .unwrap_err();
+    assert_eq!(error.code(), "invalid", "{error}");
 }
 
 #[test]
@@ -490,7 +620,7 @@ fn a_call_waiting_for_a_session_thread_ends_at_its_deadline_or_cancel() {
     scratch.downloaded("tiny-embed");
     scratch.downloaded("tiny-stt");
     // one session thread, held by an open transcription stream
-    let engine = scratch.engine_with("ask", "1", |_| Arc::new(MemoryFetch::default()));
+    let engine = scratch.engine_with("ask", "1", "", |_| Arc::new(MemoryFetch::default()));
     let stream = engine
         .open_transcribe(
             &model("stt-model", "tiny-stt"),
@@ -604,7 +734,7 @@ impl Fetch for StallFetch {
 #[test]
 fn a_stalled_automatic_fetch_stops_at_shutdown_and_lets_its_locks_go() {
     let scratch = Scratch::new("stall");
-    let engine = scratch.engine_with("auto", "3", |stop| Arc::new(StallFetch(stop)));
+    let engine = scratch.engine_with("auto", "3", "", |stop| Arc::new(StallFetch(stop)));
     let embedder = model("embed-model", "tiny-embed");
     let started = engine
         .embed(&embedder, &["ab".to_string()], EmbedKind::Query, &within())
@@ -624,7 +754,7 @@ fn a_stalled_automatic_fetch_stops_at_shutdown_and_lets_its_locks_go() {
     loop {
         match store.fetch(&entry, &served, &mut |_| true) {
             Ok(()) => break,
-            Err(moqui_ml::store::StoreError::Busy { .. }) if Instant::now() < until => {
+            Err(moqui_ml_meta::store::StoreError::Busy { .. }) if Instant::now() < until => {
                 std::thread::sleep(Duration::from_millis(10));
             }
             Err(error) => panic!("the stalled fetch did not let go: {error}"),
@@ -633,19 +763,28 @@ fn a_stalled_automatic_fetch_stops_at_shutdown_and_lets_its_locks_go() {
 }
 
 #[test]
-fn the_engine_stopping_is_not_built_in_and_a_queue_wait_past_the_deadline_is_a_timeout() {
+fn the_engine_stopping_is_not_built_in_its_helper_ending_a_failure_and_a_queue_wait_past_the_deadline_a_timeout() {
     let error = |kind| SessionError {
         model: "m".to_string(),
         mode: Mode::Embed,
         kind,
     };
     let call = within();
+    // the helper ended (a crash, killed as hung, not started in time): a failure the caller may try again
     let closed = local_error(
-        &error(ErrorKind::Closed("the engine has shut down".into())),
+        &error(ErrorKind::Closed("the ML helper ended during the call".into())),
         &call,
         false,
     );
-    assert_eq!(closed.code(), "notBuiltIn", "{closed}");
+    assert_eq!(closed.code(), "failed", "{closed}");
+    assert_eq!(closed.to_provider().class, crate::provider::ErrorClass::Server);
+    // not installed, refused, the engine off: not built in, not tried again
+    let missing = local_error(
+        &error(ErrorKind::Config("the ML helper moqui-ml-helper was not found".into())),
+        &call,
+        false,
+    );
+    assert_eq!(missing.code(), "notBuiltIn", "{missing}");
     let interrupted = local_error(&error(ErrorKind::Interrupted("stopped".into())), &call, true);
     assert_eq!(interrupted.code(), "notBuiltIn", "{interrupted}");
     assert_eq!(
@@ -679,4 +818,614 @@ fn a_rows_settings_go_over_the_catalogs_and_its_context_length_and_dtype_over_bo
     );
     // a row with no settings of its own leaves the catalog's as they are
     assert_eq!(merged_settings(&base, &LocalModelRow::default()), base);
+}
+
+/// A safetensors file of one bf16 matrix, 4 rows of 64: 512 bytes on disk, 1024 at f32, 272 at q8_0.
+fn one_matrix() -> Vec<u8> {
+    let header =
+        br#"{"model.layers.0.mlp.up_proj.weight": {"dtype": "BF16", "shape": [4, 64], "data_offsets": [0, 512]}}"#;
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend_from_slice(header);
+    bytes.extend_from_slice(&[0u8; 512]);
+    bytes
+}
+
+/// A row that names a device or a dtype measures the need again as the store measures the catalog's own: the
+/// entry's `quantize` holds a linear weight at q8_0 on candle's CPU, not dense at f32.
+#[test]
+fn a_rows_device_or_dtype_keeps_the_models_quantize_in_its_need() {
+    let scratch = Scratch::new("row-quantize");
+    let weights = one_matrix();
+    let sha: String = Sha256::digest(&weights)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let catalog = format!(
+        r#"{{"format": 1, "models": [{{"id": "tiny-q", "mode": "embed", "script": "component://framework/ml/tiny_embed.js",
+        "settings": {{"dims": 4, "quantize": "q8_0"}}, "embedding": {{"dims": 4}},
+        "files": [{{"path": "model.safetensors", "url": "https://models.example/tiny-q/model.safetensors",
+        "sha256": "{sha}", "size": {size}}}], "licence": {{"code": "Apache-2.0", "weights": "Apache-2.0"}},
+        "attribution": "Tiny test models", "working_memory_mb": 1}}]}}"#,
+        size = weights.len()
+    );
+    scratch.write("fw/ml/catalog.json", catalog.as_bytes());
+    scratch.write("models/tiny-q/model.safetensors", &weights);
+    let q8 = 256 / 32 * 34;
+    for (device, dtype) in [(Some("cpu"), None), (None, Some("f16")), (Some("cpu"), Some("bf16"))] {
+        let row = LocalModelRow {
+            id: "tiny-q".to_string(),
+            device: device.map(str::to_string),
+            dtype: dtype.map(str::to_string),
+            ..LocalModelRow::default()
+        };
+        let given = row.clone();
+        // the engine's own device is the CPU (ml@device cpu, whatever GPU the build and the machine have): candle's,
+        // which quantizes
+        let engine = scratch
+            .engine_with("ask", "3", "cpu", |_| Arc::new(MemoryFetch::default()))
+            .with_rows(Arc::new(move |name| (name == "tiny-q").then(|| given.clone())));
+        assert_eq!(engine.held_on_for(None, None), HeldOn::CandleCpu);
+        let spec = engine.spec(&model("q", "tiny-q"), Mode::Embed).expect("a spec");
+        assert_eq!(spec.need.weights_bytes, q8, "{device:?} {dtype:?}");
+        assert_eq!(spec.need.working_bytes, 1 << 20);
+        let need = need_for(&engine.store, &engine.catalog, "tiny-q", Some(&row), &|kind, asked| {
+            engine.held_on_for(kind, asked)
+        })
+        .expect("a need");
+        assert_eq!(need.weights_bytes, q8, "{device:?} {dtype:?}");
+        // a row whose own settings turn quantize off holds it dense: at f32 on the CPU, or the row's dtype
+        let dense_bytes = if dtype.is_some() { 256 * 2 } else { 256 * 4 };
+        let dense = LocalModelRow {
+            settings: Some(serde_json::json!({"quantize": false})),
+            ..row
+        };
+        let need = need_for(
+            &engine.store,
+            &engine.catalog,
+            "tiny-q",
+            Some(&dense),
+            &|kind, asked| engine.held_on_for(kind, asked),
+        )
+        .expect("a need");
+        assert_eq!(need.weights_bytes, dense_bytes, "{device:?} {dtype:?}");
+        engine.shutdown();
+    }
+}
+
+/// The scratch's catalog with a family of two speech variants (plans/archive/ML-Helper.md H-6): `tiny-tts` for a CPU
+/// and a GPU,
+/// `tiny-tts-gpu` for a GPU alone, both run by the tiny speech script.
+fn family_catalog(scratch: &Scratch) {
+    family_catalog_of(scratch, &["tiny-tts", "tiny-tts-gpu"]);
+}
+
+/// [`family_catalog`] with only `downloaded` of its variants downloaded.
+fn family_catalog_of(scratch: &Scratch, downloaded: &[&str]) {
+    let sha: String = Sha256::digest(CONFIG)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let entry = |id: &str, devices: &str| {
+        format!(
+            r#"{{"id": "{id}", "mode": "tts", "script": "component://framework/ml/tiny_tts.js", "family": "tiny-voice",
+            "devices": {devices}, "files": [{{"path": "config.json", "url": "https://models.example/{id}/config.json",
+            "sha256": "{sha}", "size": {size}}}], "licence": {{"code": "Apache-2.0", "weights": "Apache-2.0"}},
+            "attribution": "Tiny test models", "working_memory_mb": 1}}"#,
+            size = CONFIG.len()
+        )
+    };
+    // a chat model of no family, its working memory a call agent's conversation cache (never opened here)
+    let chat = format!(
+        r#"{{"id": "tiny-chat", "mode": "chat", "script": "component://framework/ml/tiny_tts.js",
+        "devices": ["cpu", "gpu"], "files": [{{"path": "config.json", "url": "https://models.example/c/config.json",
+        "sha256": "{sha}", "size": {size}}}], "licence": {{"code": "Apache-2.0", "weights": "Apache-2.0"}},
+        "attribution": "Tiny test models", "working_memory_mb": 8192}}"#,
+        size = CONFIG.len()
+    );
+    let catalog = format!(
+        r#"{{"format": 1, "models": [{}, {}, {chat}]}}"#,
+        entry("tiny-tts", r#"["cpu", "gpu"]"#),
+        entry("tiny-tts-gpu", r#"["gpu"]"#)
+    );
+    scratch.write("fw/ml/catalog.json", catalog.as_bytes());
+    for id in downloaded {
+        scratch.downloaded(id);
+    }
+}
+
+/// A GPU a test's helper claims in its hello.
+fn claimed_gpu(total: u64) -> moqui_ml_proto::message::DeviceInfo {
+    moqui_ml_proto::message::DeviceInfo {
+        kind: DeviceKind::Cuda(0).into(),
+        name: "a claimed GPU".to_string(),
+        total_bytes: Some(total),
+        free_bytes: Some(total),
+        bf16: Some(true),
+        integrated: None,
+    }
+}
+
+/// An engine whose in-process helper names `gpus` after its CPU.
+fn engine_claiming(scratch: &Scratch, device: &str, gpus: Vec<moqui_ml_proto::message::DeviceInfo>) -> BuiltIn {
+    let dir = scratch.0.clone();
+    let settings = MlSettings::read(&dir, |name| {
+        match name {
+            "device" => device,
+            "threads" => "2",
+            "idle-unload-minutes" => "1",
+            _ => "",
+        }
+        .to_string()
+    });
+    let sources = Sources::new(&dir.join("fw"), &[], dir.join("tmp"));
+    BuiltIn::new(
+        &settings,
+        sources,
+        |_| Arc::new(MemoryFetch::default()) as Arc<dyn Fetch + Send + Sync>,
+        Some(crate::local::remote::in_process::in_process_with(
+            EngineHooks::default(),
+            gpus,
+        )),
+    )
+}
+
+fn speak_all(engine: &BuiltIn, model: &ModelConf) -> Result<usize, LocalError> {
+    speak_noting(engine, model, &Opened::default())
+}
+
+/// [`speak_all`], the model it opens told to `opened`.
+fn speak_noting(engine: &BuiltIn, model: &ModelConf, opened: &Opened) -> Result<usize, LocalError> {
+    let mut frames = 0;
+    engine.speak(
+        model,
+        "Hi",
+        &SpeakOptions::default(),
+        &mut |_, _| {
+            frames += 1;
+            true
+        },
+        &within().noting(opened),
+    )?;
+    Ok(frames)
+}
+
+/// The order a family's variants are tried in: with a GPU those for a GPU (alone first) on it, then those for a CPU on
+/// the CPU; without one, those for a CPU, or every variant when none is.
+#[test]
+fn a_familys_variants_are_tried_gpu_first_then_cpu() {
+    let catalog = Catalog::parse(
+        &serde_json::json!({"format": 1, "models": [
+            {"id": "small", "mode": "stt", "script": "s.js", "family": "f", "devices": ["cpu", "gpu"],
+             "files": [{"path": "config.json", "url": "https://x/c", "sha256": "0".repeat(64), "size": 1}],
+             "licence": {"code": "c", "weights": "w"}, "attribution": "a"},
+            {"id": "large", "mode": "stt", "script": "s.js", "family": "f", "devices": ["gpu"],
+             "files": [{"path": "config.json", "url": "https://x/c", "sha256": "0".repeat(64), "size": 1}],
+             "licence": {"code": "c", "weights": "w"}, "attribution": "a"},
+            {"id": "cpu-only", "mode": "stt", "script": "s.js", "family": "f", "devices": ["cpu"],
+             "files": [{"path": "config.json", "url": "https://x/c", "sha256": "0".repeat(64), "size": 1}],
+             "licence": {"code": "c", "weights": "w"}, "attribution": "a"},
+            {"id": "gpu-alone", "mode": "stt", "script": "s.js", "family": "g", "devices": ["gpu"],
+             "files": [{"path": "config.json", "url": "https://x/c", "sha256": "0".repeat(64), "size": 1}],
+             "licence": {"code": "c", "weights": "w"}, "attribution": "a"}
+        ]})
+        .to_string(),
+        "test",
+    )
+    .unwrap();
+    let names = |order: Vec<(&CatalogEntry, DeviceKind)>| -> Vec<String> {
+        order
+            .into_iter()
+            .map(|(entry, device)| format!("{} {}", entry.id, device.name()))
+            .collect()
+    };
+    let f = catalog.family("f");
+    assert_eq!(
+        names(family_order(&f, Some(DeviceKind::Cuda(0)), &on_candle)),
+        ["large cuda:0", "small cuda:0", "small cpu", "cpu-only cpu"]
+    );
+    assert_eq!(names(family_order(&f, None, &on_candle)), ["small cpu", "cpu-only cpu"]);
+    let g = catalog.family("g");
+    assert_eq!(
+        names(family_order(&g, None, &on_candle)),
+        ["gpu-alone cpu"],
+        "a family always has a CPU try"
+    );
+}
+
+/// Every device on candle (a CUDA helper, or `ml@engine candle`).
+fn on_candle(_: DeviceKind) -> ml::TensorEngine {
+    ml::TensorEngine::Candle
+}
+
+/// `ml@engine auto` in a Vulkan helper (plans/archive/ML-Helper.md H7): the GPU is Burn's, the CPU candle's.
+fn on_vulkan_helper(kind: DeviceKind) -> ml::TensorEngine {
+    match kind {
+        DeviceKind::Vulkan(_) => ml::TensorEngine::Burn,
+        _ => ml::TensorEngine::Candle,
+    }
+}
+
+/// The framework's speech families (plans/archive/ML-Helper.md H3, H7): on candle's CUDA the 1.7B variants first; on
+/// Burn's Vulkan, where Qwen3-TTS does not keep up (its variants keep up on candle's classes alone), text to speech
+/// goes to the 0.6B on candle's CPU while speech to text keeps the 1.7B on the GPU; with no GPU, the 0.6B on the CPU.
+#[test]
+fn a_family_passes_over_a_variant_on_an_engine_it_does_not_keep_up_on() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/ml/catalog.json");
+    let catalog = Catalog::parse(
+        &std::fs::read_to_string(&path).expect("the framework's catalog"),
+        "framework",
+    )
+    .expect("parses");
+    assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
+    let names = |order: Vec<(&CatalogEntry, DeviceKind)>| -> Vec<String> {
+        order
+            .into_iter()
+            .map(|(entry, device)| format!("{} {}", entry.id, device.name()))
+            .collect()
+    };
+    let (asr, tts) = (catalog.family("qwen3-asr"), catalog.family("qwen3-tts"));
+    let cuda = Some(DeviceKind::Cuda(0));
+    let vulkan = Some(DeviceKind::Vulkan(0));
+    assert_eq!(
+        names(family_order(&asr, cuda, &on_candle)),
+        ["qwen3-asr-1.7b cuda:0", "qwen3-asr-0.6b cuda:0", "qwen3-asr-0.6b cpu"]
+    );
+    assert_eq!(
+        names(family_order(&tts, cuda, &on_candle)),
+        [
+            "qwen3-tts-1.7b-customvoice cuda:0",
+            "qwen3-tts-0.6b-customvoice cuda:0",
+            "qwen3-tts-0.6b-customvoice cpu"
+        ]
+    );
+    assert_eq!(
+        names(family_order(&asr, vulkan, &on_vulkan_helper)),
+        [
+            "qwen3-asr-1.7b vulkan:0",
+            "qwen3-asr-0.6b vulkan:0",
+            "qwen3-asr-0.6b cpu"
+        ]
+    );
+    assert_eq!(
+        names(family_order(&tts, vulkan, &on_vulkan_helper)),
+        ["qwen3-tts-0.6b-customvoice cpu"]
+    );
+    assert_eq!(
+        names(family_order(&tts, None, &on_candle)),
+        ["qwen3-tts-0.6b-customvoice cpu"]
+    );
+}
+
+/// plans/archive/ML-Helper.md H3: where no variant keeps up live (`ml@engine` `burn`, every device Burn's, Flex
+/// included: an existing Vulkan deployment's, or a Burn CUDA helper's), the family does not take its biggest and
+/// slowest first but its smaller variants as before `keeps_up_on`: the 0.6B on the GPU, then on the CPU.
+#[test]
+fn a_family_that_keeps_up_nowhere_passes_over_its_variants_for_a_gpu_alone() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/ml/catalog.json");
+    let catalog = Catalog::parse(
+        &std::fs::read_to_string(&path).expect("the framework's catalog"),
+        "framework",
+    )
+    .expect("parses");
+    let names = |order: Vec<(&CatalogEntry, DeviceKind)>| -> Vec<String> {
+        order
+            .into_iter()
+            .map(|(entry, device)| format!("{} {}", entry.id, device.name()))
+            .collect()
+    };
+    let (asr, tts) = (catalog.family("qwen3-asr"), catalog.family("qwen3-tts"));
+    let on_burn = |_: DeviceKind| ml::TensorEngine::Burn;
+    for gpu in [DeviceKind::Vulkan(0), DeviceKind::Cuda(0)] {
+        assert_eq!(
+            names(family_order(&tts, Some(gpu), &on_burn)),
+            [
+                format!("qwen3-tts-0.6b-customvoice {}", gpu.name()),
+                "qwen3-tts-0.6b-customvoice cpu".to_string()
+            ],
+            "on Burn's {}",
+            gpu.name()
+        );
+    }
+    assert_eq!(
+        names(family_order(&tts, None, &on_burn)),
+        ["qwen3-tts-0.6b-customvoice cpu"]
+    );
+    // a family with no keeps_up_on keeps its whole order, the 1.7B on the GPU first
+    assert_eq!(
+        names(family_order(&asr, Some(DeviceKind::Vulkan(0)), &on_burn)),
+        [
+            "qwen3-asr-1.7b vulkan:0",
+            "qwen3-asr-0.6b vulkan:0",
+            "qwen3-asr-0.6b cpu"
+        ]
+    );
+}
+
+/// Without a GPU a family resolves to its CPU variant, on the CPU; what it resolved to is kept, and its status, voices
+/// and LlmCall name are that variant's.
+#[test]
+fn a_family_resolves_to_its_cpu_variant_without_a_gpu() {
+    let scratch = Scratch::new("family-cpu");
+    family_catalog(&scratch);
+    let engine = engine_claiming(&scratch, "", Vec::new());
+    let voice = model("voice", "tiny-voice");
+    assert!(engine.status(&voice).built_in && engine.status(&voice).downloaded);
+    assert_eq!(engine.resolved("tiny-voice"), None, "no session yet");
+    assert_eq!(speak_all(&engine, &voice).unwrap(), 5);
+    assert_eq!(
+        engine.resolution("tiny-voice"),
+        Some(Resolved {
+            model: "tiny-tts".to_string(),
+            device: DeviceKind::Cpu,
+            fallback: None
+        })
+    );
+    assert_eq!(engine.resolved("tiny-voice").as_deref(), Some("tiny-tts"));
+    assert_eq!(
+        engine.resolved("tiny-tts"),
+        None,
+        "a model's own id resolves to nothing else"
+    );
+    assert!(engine.status(&voice).loaded);
+    let voices = engine.voices(&voice, &within()).unwrap();
+    assert_eq!(voices[0].id, "a");
+    engine.shutdown();
+}
+
+/// A family whose GPU variant cannot open (the helper names a GPU this CPU build cannot open) opens its CPU variant,
+/// the fallback logged once per model; the GPU-alone variant's failure skips the other variants on that GPU.
+#[test]
+fn a_family_whose_gpu_does_not_open_falls_back_to_its_cpu_variant() {
+    let scratch = Scratch::new("family-gpu");
+    family_catalog(&scratch);
+    let engine = engine_claiming(&scratch, "", vec![claimed_gpu(16 << 30)]);
+    let voice = model("voice", "tiny-voice");
+    assert_eq!(speak_all(&engine, &voice).unwrap(), 5);
+    let resolved = engine.resolution("tiny-voice").expect("resolved");
+    assert_eq!(
+        (resolved.model.as_str(), resolved.device),
+        ("tiny-tts", DeviceKind::Cpu)
+    );
+    let why = resolved.fallback.expect("a fallback");
+    assert!(why.starts_with("tiny-tts-gpu on cuda:0"), "{why}");
+    assert!(why.contains("does not open here"), "{why}");
+    assert_eq!(speak_all(&engine, &voice).unwrap(), 5);
+    assert_eq!(
+        lock(&engine.fell_back).iter().cloned().collect::<Vec<_>>(),
+        ["tiny-tts-gpu".to_string()],
+        "said once, for the variant on the GPU"
+    );
+    // the fit with no helper's answer for it: the GPU the hello named, its budget
+    let report = engine.fit_report("tiny-voice").expect("a report");
+    assert_eq!(report.fit, ml::Fit::Fits);
+    engine.shutdown();
+}
+
+/// Offline (`moqui models list`), a family resolves to its GPU variant where the GPU has the memory, else to its CPU
+/// variant.
+#[test]
+fn a_familys_choice_follows_the_gpus_memory() {
+    let scratch = Scratch::new("family-choice");
+    family_catalog(&scratch);
+    let engine = engine_claiming(&scratch, "", Vec::new());
+    let members = engine.catalog().family("tiny-voice");
+    let choice = |gpu: Option<&moqui_ml_proto::message::DeviceInfo>| {
+        family_choice(&members, engine.store(), &on_candle, gpu)
+            .map(|(entry, device)| format!("{} {}", entry.id, device.name()))
+    };
+    assert_eq!(
+        choice(Some(&claimed_gpu(16 << 30))).as_deref(),
+        Some("tiny-tts-gpu cuda:0")
+    );
+    assert_eq!(
+        choice(Some(&claimed_gpu(1 << 30))).as_deref(),
+        Some("tiny-tts-gpu cuda:0")
+    );
+    // a GPU with less memory than the variant needs (its working memory alone is 1 MiB)
+    assert_eq!(choice(Some(&claimed_gpu(512 << 10))).as_deref(), Some("tiny-tts cpu"));
+    assert_eq!(choice(None).as_deref(), Some("tiny-tts cpu"));
+    engine.shutdown();
+}
+
+/// A model named plainly, set to a device that does not open, stays an error naming the device and the setting.
+#[test]
+fn a_plain_model_on_a_device_that_does_not_open_is_an_error_saying_so() {
+    let scratch = Scratch::new("family-plain");
+    family_catalog(&scratch);
+    let engine = engine_claiming(&scratch, "cuda", Vec::new());
+    let error = speak_all(&engine, &model("plain", "tiny-tts")).unwrap_err();
+    assert_eq!(error.code(), "notBuiltIn", "{error}");
+    assert!(
+        error
+            .message()
+            .contains("set to run on cuda:0 (ml@device), which does not open here"),
+        "{error}"
+    );
+    engine.shutdown();
+}
+
+/// A GPU variant's failure gives way to the next variant when it is the GPU's (admission, a device that does not open,
+/// the driver out of memory or the device lost), and answers the call otherwise: a busy engine is busy on the CPU too,
+/// and a script's own error would be the CPU variant's as well.
+#[test]
+fn a_gpu_variants_failure_gives_way_by_its_kind() {
+    let refusal = moqui_ml_proto::types::Refusal {
+        need: moqui_ml_meta::store::need::Need::default(),
+        need_now: 0,
+        available: None,
+        limit: None,
+        held: 0,
+        gpu: None,
+    };
+    assert_eq!(fallback_of(&ErrorKind::Admission(refusal)), Fallback::Next);
+    assert_eq!(
+        fallback_of(&ErrorKind::Config("does not open here".to_string())),
+        Fallback::DeviceOut
+    );
+    for oom in [
+        "loading w.weight: DriverError(CUDA_ERROR_OUT_OF_MEMORY, \"out of memory\")",
+        "Error: OutOfMemory allocating a buffer",
+        "the device ran out of memory",
+    ] {
+        assert_eq!(fallback_of(&ErrorKind::Load(oom.to_string())), Fallback::Next, "{oom}");
+    }
+    assert_eq!(
+        fallback_of(&ErrorKind::Panic(
+            "wgpu: Parent device is lost (DeviceLost)".to_string()
+        )),
+        Fallback::DeviceOut
+    );
+    assert_eq!(
+        fallback_of(&ErrorKind::Load("model.js:3: TypeError: x is undefined".to_string())),
+        Fallback::Answer
+    );
+    assert_eq!(
+        fallback_of(&ErrorKind::Busy("waited 2.0 s in the tts queue".to_string())),
+        Fallback::Answer
+    );
+    assert_eq!(
+        fallback_of(&ErrorKind::Script("out of memory".to_string())),
+        Fallback::Answer,
+        "a call's error, not a load's"
+    );
+}
+
+/// A variant's own device (its row's) goes over the family's: one set to `cpu` is not tried on the GPU, one set to a
+/// GPU is tried there (and not again on the CPU), `auto` is the family's.
+#[test]
+fn a_familys_plan_takes_each_variants_own_device() {
+    let scratch = Scratch::new("family-plan");
+    family_catalog(&scratch);
+    let engine = engine_claiming(&scratch, "", Vec::new());
+    let members = engine.catalog().family("tiny-voice");
+    let order = family_order(&members, Some(DeviceKind::Cuda(0)), &on_candle);
+    let plan = |own: &dyn Fn(&str) -> Option<DeviceKind>| -> Vec<String> {
+        family_plan(&order, |entry| own(&entry.id))
+            .into_iter()
+            .map(|(entry, device)| format!("{} {}", entry.id, device.name()))
+            .collect()
+    };
+    assert_eq!(
+        plan(&|_| None),
+        ["tiny-tts-gpu cuda:0", "tiny-tts cuda:0", "tiny-tts cpu"]
+    );
+    assert_eq!(plan(&|_| Some(DeviceKind::Auto)), plan(&|_| None));
+    assert_eq!(
+        plan(&|id| (id == "tiny-tts-gpu").then_some(DeviceKind::Cpu)),
+        ["tiny-tts cuda:0", "tiny-tts cpu"],
+        "a GPU variant set to the CPU is not tried on the GPU"
+    );
+    assert_eq!(
+        plan(&|id| (id == "tiny-tts").then_some(DeviceKind::Cuda(1))),
+        ["tiny-tts-gpu cuda:0", "tiny-tts cuda:1"],
+        "set to a GPU: tried there, and not moved to the CPU"
+    );
+    assert_eq!(
+        plan(&|id| (id == "tiny-tts").then_some(DeviceKind::Cpu)),
+        ["tiny-tts-gpu cuda:0", "tiny-tts cpu"]
+    );
+    engine.shutdown();
+}
+
+/// End to end: a GPU variant whose row says `cpu` is passed over on the GPU, so the fallback is the next variant's.
+#[test]
+fn a_variant_whose_row_says_cpu_is_not_tried_on_the_gpu() {
+    let scratch = Scratch::new("family-row-cpu");
+    family_catalog(&scratch);
+    let row = LocalModelRow {
+        id: "tiny-tts-gpu".to_string(),
+        device: Some("cpu".to_string()),
+        ..LocalModelRow::default()
+    };
+    let engine = engine_claiming(&scratch, "", vec![claimed_gpu(16 << 30)])
+        .with_rows(Arc::new(move |name| (name == "tiny-tts-gpu").then(|| row.clone())));
+    let voice = model("voice", "tiny-voice");
+    assert_eq!(speak_all(&engine, &voice).unwrap(), 5);
+    let resolved = engine.resolution("tiny-voice").expect("resolved");
+    assert_eq!(
+        (resolved.model.as_str(), resolved.device),
+        ("tiny-tts", DeviceKind::Cpu)
+    );
+    let why = resolved.fallback.expect("a fallback");
+    assert!(why.starts_with("tiny-tts on cuda:0"), "{why}");
+    engine.shutdown();
+}
+
+/// A call tells its caller the model it opened, so its `LlmCall` row names the family's variant that answered it, not
+/// the family or what another call resolved to last.
+#[test]
+fn a_call_names_the_variant_it_opened() {
+    let scratch = Scratch::new("family-opened");
+    family_catalog(&scratch);
+    let engine = engine_claiming(&scratch, "", vec![claimed_gpu(16 << 30)]);
+    let opened = Opened::default();
+    assert_eq!(opened.model(), None);
+    assert_eq!(
+        speak_noting(&engine, &model("voice", "tiny-voice"), &opened).unwrap(),
+        5
+    );
+    assert_eq!(opened.model().as_deref(), Some("tiny-tts"));
+    let mut record = crate::usage::CallRecord {
+        provider_model: "tiny-voice".to_string(),
+        ..crate::usage::CallRecord::default()
+    };
+    record.opened(&opened);
+    assert_eq!(record.provider_model, "tiny-tts");
+    // a model named plainly is its own
+    let plain = Opened::default();
+    assert_eq!(speak_noting(&engine, &model("plain", "tiny-tts"), &plain).unwrap(), 5);
+    assert_eq!(plain.model().as_deref(), Some("tiny-tts"));
+    // a call that opened nothing leaves the row's name as bound
+    let mut record = crate::usage::CallRecord {
+        provider_model: "tiny-voice".to_string(),
+        ..crate::usage::CallRecord::default()
+    };
+    record.opened(&Opened::default());
+    assert_eq!(record.provider_model, "tiny-voice");
+    engine.shutdown();
+}
+
+/// A family none of whose variants opens answers the last failure: here the CPU variant's, not downloaded, rather than
+/// the first variant's.
+#[test]
+fn a_family_none_of_whose_variants_opens_answers_the_last_failure() {
+    let scratch = Scratch::new("family-none");
+    family_catalog_of(&scratch, &[]);
+    let engine = engine_claiming(&scratch, "", vec![claimed_gpu(16 << 30)]);
+    let error = speak_all(&engine, &model("voice", "tiny-voice")).unwrap_err();
+    assert_eq!(error.code(), "notDownloaded", "{error}");
+    assert!(error.message().contains("(tiny-tts)"), "{error}");
+    assert!(!error.message().contains("tiny-tts-gpu"), "{error}");
+    engine.shutdown();
+}
+
+/// `auto` legs: two per 16 GB of the GPU, fewer when the call agent's chat model on that GPU takes a conversation's
+/// cache per leg; worked out once for a GPU and chat model and kept.
+#[test]
+fn auto_legs_count_the_agents_chat_model_and_are_kept() {
+    let scratch = Scratch::new("family-legs");
+    family_catalog(&scratch);
+    let engine = engine_claiming(&scratch, "", vec![claimed_gpu(32 << 30)]);
+    assert_eq!(engine.auto_legs(None), 4, "two per 16 GB");
+    let kept = lock(&engine.auto).clone();
+    assert_eq!(kept, Some((("cuda:0".to_string(), Some(32 << 30), None), 4)));
+    // 90% of 32 GiB over each leg's 8 GiB of chat cache and its speech
+    assert_eq!(engine.auto_legs(Some("tiny-chat")), 3);
+    assert_eq!(engine.auto_legs(Some("tiny-chat")), 3, "kept");
+    // a chat model set to the CPU is not on the GPU
+    let row = LocalModelRow {
+        id: "tiny-chat".to_string(),
+        device: Some("cpu".to_string()),
+        ..LocalModelRow::default()
+    };
+    let engine = engine.with_rows(Arc::new(move |name| (name == "tiny-chat").then(|| row.clone())));
+    *lock(&engine.auto) = None;
+    assert_eq!(engine.auto_legs(Some("tiny-chat")), 4);
+    // no GPU: one
+    let cpu = engine_claiming(&scratch, "", Vec::new());
+    assert_eq!(cpu.auto_legs(Some("tiny-chat")), 1);
+    engine.shutdown();
+    cpu.shutdown();
 }

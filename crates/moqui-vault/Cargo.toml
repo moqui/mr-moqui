@@ -29,17 +29,17 @@ test-vectors = ["dep:serde_json", "dep:p256"]
 
 [dependencies]
 aes-gcm = { workspace = true, features = ["zeroize"] }
-# Local, not the workspace entry: that one's default features pull getrandom, which the wasm build must leave out.
-argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+# Without getrandom, which the wasm build must leave out.
+argon2 = { workspace = true, features = ["alloc", "zeroize"] }
 ed25519-dalek.workspace = true
 getrandom = { workspace = true, optional = true }
 hkdf.workspace = true
 # One-time codes (otp): HMAC-SHA1 as authenticators make them, beside SHA-256 and SHA-512.
 hmac.workspace = true
 hpke.workspace = true
-# Passkeys (passkey, plans/archive/Autofill-Tools.md §3.13): ES256 on P-256, with the module's own random source; local, not
-# the workspace entry, whose std and pem the wasm build leaves out.
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"], optional = true }
+# Passkeys (passkey, plans/archive/Autofill-Tools.md §3.13): ES256 on P-256, with the module's own random source; without
+# std and pem, which the wasm build leaves out.
+p256 = { workspace = true, features = ["ecdsa", "alloc"], optional = true }
 # The vectors and the wasm module's JSON calls.
 serde_json = { workspace = true, optional = true }
 sha1.workspace = true
@@ -50,7 +50,7 @@ zeroize.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 # the passkey module and the ops are built for the tests with no feature on
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
+p256 = { workspace = true, features = ["ecdsa", "alloc"] }
 
 [lints]
 workspace = true

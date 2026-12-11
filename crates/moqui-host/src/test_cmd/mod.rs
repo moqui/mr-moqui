@@ -130,6 +130,10 @@ pub struct TestArgs {
     pub min_pass: Option<f64>,
     /// `--write-baseline`: write the component's agent baseline from this run.
     pub write_baseline: bool,
+    /// `--reasoning level`: every agent of the run at this reasoning level, over its own.
+    pub reasoning: Option<String>,
+    /// `--compare dir` (each one given): compare the summaries of these agent evaluation runs, and run nothing.
+    pub compare: Vec<PathBuf>,
     /// `--skills`: run the skill retrieval sets of `test/skill-retrieval.json` instead of the specs.
     pub skills: bool,
     /// `--serve [address]`: after the specs pass, serve the run's database (the scratch one, or the runtime's own with
@@ -161,6 +165,8 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
         seed: None,
         min_pass: None,
         write_baseline: false,
+        reasoning: None,
+        compare: Vec::new(),
         skills: false,
         serve: None,
         ready_file: None,
@@ -205,6 +211,14 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
             "--skills" => parsed.skills = true,
             "--llm-profile" => parsed.llm_profile = Some(value("--llm-profile")?),
             "--replay" => parsed.replay = Some(PathBuf::from(value("--replay")?)),
+            "--reasoning" => {
+                let level = value("--reasoning")?;
+                if !["none", "low", "medium", "high", "max"].contains(&level.as_str()) {
+                    return Err(Error::new("--reasoning is none, low, medium, high or max"));
+                }
+                parsed.reasoning = Some(level);
+            }
+            "--compare" => parsed.compare.push(PathBuf::from(value("--compare")?)),
             "--runs" => {
                 parsed.runs = value("--runs")?
                     .parse()
@@ -706,7 +720,14 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
     };
     crate::logging::install_with_console(Some(console));
     let (runtime, framework) = crate::runtime_framework_dirs();
+    if !args.compare.is_empty() {
+        #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
+        return agents::compare(&args.compare, &runtime);
+        #[cfg(not(all(feature = "llm", feature = "embedded-postgres")))]
+        return Err(agents_unavailable());
+    }
     let agent_only = args.llm_profile.is_some()
+        || args.reasoning.is_some()
         || args.replay.is_some()
         || args.seed.is_some()
         || args.min_pass.is_some()
@@ -730,7 +751,7 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
         return Err(agents_unavailable());
     } else if agent_only {
         return Err(Error::new(
-            "--llm-profile, --replay, --runs, --seed, --min-pass and --write-baseline go with --agents\nRun 'moqui help test' for details.",
+            "--llm-profile, --reasoning, --replay, --runs, --seed, --min-pass and --write-baseline go with --agents\nRun 'moqui help test' for details.",
         ));
     }
     if args.serve.is_some() && !cfg!(feature = "embedded-postgres") {
@@ -1013,6 +1034,25 @@ fn run_with_database(
         return Err(Error::new("none of the components with specs is loaded"));
     }
     order_by_load(components, &fixture.factory);
+    // an acceptance spec may use the built-in engine's real models (plans/archive/Machine-Learning.md §4), as a server
+    // has them from ml@models-location, resolved against the real runtime, not the scratch one the run boots in; the
+    // regression suite keeps to the fake engine, which needs none
+    #[cfg(feature = "ml")]
+    if args.acceptance {
+        let configured = fixture.factory.conf_setting("ml", "models-location");
+        let real = std::fs::canonicalize(runtime).unwrap_or_else(|_| runtime.to_path_buf());
+        if let Some(models) = acceptance_models_location(&real, &fixture.runtime_dir, &configured) {
+            let models = models.display().to_string();
+            match fixture
+                .factory
+                .set_conf_value("ml@models-location", Some(&models), false)
+            {
+                Ok(_) => tracing::info!("Acceptance specs use the models at {models}"),
+                Err(error) => tracing::warn!("The models of {models} are not given to the acceptance specs: {error}"),
+            }
+        }
+        moqui_llm::local::engine::install(&fixture.factory);
+    }
     let mut results = Vec::new();
     if args.coverage {
         moqui_core::service::coverage::enable();
@@ -1220,9 +1260,11 @@ fn finish_report(
     // the fixture run of a served suite
     if !args.acceptance && args.results_json.is_none() && args.serve.is_none() {
         let runtime = crate::runtime_framework_dirs().0;
-        let (text, over) = report::budget_check(results, &|name| {
-            component_dir_named(&runtime, name).and_then(|dir| report::read_budget(&dir, "server"))
-        });
+        let (text, over) = report::budget_check(
+            results,
+            &|name| component_dir_named(&runtime, name).and_then(|dir| report::read_budget(&dir, "server")),
+            moqui_lib::test_budget::speed_factor(),
+        );
         print!("{text}");
         failed += over;
     }
@@ -1313,6 +1355,19 @@ fn print_coverage(
         println!("Service coverage report: {}", path.display());
     }
     Ok(())
+}
+
+/// The models an acceptance run on a scratch runtime uses: `ml@models-location` (empty is `models`) resolved against the
+/// real runtime when it is relative, so a spec finds the checkout's `runtime/models` and not an empty folder of the
+/// scratch runtime. None when the run is on the real runtime or the setting is absolute already.
+#[cfg(any(all(feature = "ml", feature = "embedded-postgres"), test))]
+pub(crate) fn acceptance_models_location(real_runtime: &Path, run_runtime: &Path, configured: &str) -> Option<PathBuf> {
+    let configured = configured.trim();
+    let location = Path::new(if configured.is_empty() { "models" } else { configured });
+    if location.is_absolute() || real_runtime == run_runtime {
+        return None;
+    }
+    Some(real_runtime.join(location))
 }
 
 /// Components in the order the factory loads them, which follows `depends-on`.

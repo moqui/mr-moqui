@@ -436,11 +436,19 @@ fn follow(body: &Json) -> Reply {
     Reply::steps(steps)
 }
 
-/// A value that fits `schema`: an object's properties, the first of an enum, a const, one item of an array, and
-/// `"text"`, 1 or true for the scalars.
+/// A value that fits `schema`: an object's properties, the first of an enum, a const, the first alternative of an `anyOf`
+/// or `oneOf`, one item of an array, and `"text"`, 1 or true for the scalars.
 pub fn sample(schema: &Json) -> Json {
     if let Some(value) = schema.get("const") {
         return value.clone();
+    }
+    if let Some(first) = ["anyOf", "oneOf"].iter().find_map(|key| {
+        schema
+            .get(*key)
+            .and_then(Json::as_array)
+            .and_then(|alternatives| alternatives.first())
+    }) {
+        return sample(first);
     }
     if let Some(first) = schema
         .get("enum")
@@ -627,13 +635,18 @@ impl Decoder for FakeDecoder {
                 delta: text(event.get("delta")).unwrap_or_default(),
             }),
             "tool_end" => out.push(ProviderEvent::ToolEnd { index }),
-            "usage" => out.push(ProviderEvent::Usage(Usage {
-                input: count(event.get("input")),
-                cached_input: count(event.get("cached_input")),
-                cache_write: count(event.get("cache_write")),
-                output: count(event.get("output")),
-                reasoning: count(event.get("reasoning")),
-            })),
+            "usage" => {
+                out.push(ProviderEvent::Usage(Usage {
+                    input: count(event.get("input")),
+                    cached_input: count(event.get("cached_input")),
+                    cache_write: count(event.get("cache_write")),
+                    output: count(event.get("output")),
+                    reasoning: count(event.get("reasoning")),
+                }));
+                if event.get("estimated").and_then(Json::as_bool) == Some(true) {
+                    out.push(ProviderEvent::UsageEstimated);
+                }
+            }
             "finish" => {
                 self.done = true;
                 let reason = text(event.get("reason")).unwrap_or_default();

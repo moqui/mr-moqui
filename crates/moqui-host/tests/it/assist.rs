@@ -2324,6 +2324,34 @@ fn the_drawer_settings_over_http_on_postgres() {
     assert_eq!(cleared["general"]["name"]["value"], Json::Null, "{cleared}");
     assert_eq!(assist_name(&ann), "Assist");
 
+    // her Turns allowed (docs/ai/Assist.md "Settings"): the agent's at first, set (the bootstrap's maxSteps follows),
+    // refused past the ceiling or when not a number, back to the default
+    let max_steps = |client: &Client| {
+        let (status, boot) = client.get("bootstrap", "");
+        assert_eq!(status, 200, "{boot}");
+        boot["limits"]["maxSteps"].clone()
+    };
+    assert_eq!(settings["general"]["turns"]["value"], Json::Null, "{settings}");
+    assert_eq!(settings["general"]["turns"]["default"], 100, "{settings}");
+    assert_eq!(settings["general"]["turns"]["ceiling"], 400, "{settings}");
+    assert_eq!(max_steps(&ann), 100);
+    let (status, turned) = ann.post("settings", &json!({"kind": "turns", "value": "200"}));
+    assert_eq!(status, 200, "{turned}");
+    assert_eq!(turned["general"]["turns"]["value"], 200, "{turned}");
+    assert_eq!(max_steps(&ann), 200);
+    for bad in ["401", "0", "lots"] {
+        let (status, refused) = ann.post_form("settings", &[("kind", "turns"), ("value", bad)]);
+        assert_eq!(
+            (status, refused["code"].as_str()),
+            (400, Some("invalid")),
+            "{bad}: {refused}"
+        );
+    }
+    let (status, cleared) = ann.post("settings", &json!({"kind": "turns", "value": ""}));
+    assert_eq!(status, 200, "{cleared}");
+    assert_eq!(cleared["general"]["turns"]["value"], Json::Null, "{cleared}");
+    assert_eq!(max_steps(&ann), 100);
+
     // summarize answers over its transition
     let (status, summarize) = ann.post("summarize", &json!({"conversationId": "AST_SET_CONV"}));
     assert_eq!(status, 200, "{summarize}");

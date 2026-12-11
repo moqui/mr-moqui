@@ -1,6 +1,6 @@
-# Shared by the fixture generators of crates/moqui-ml (plans/Machine-Learning.md §4: fixtures made once, outside the
-# test run, with the reference environment target/ml-ref/venv). The arrays of an area are written one after another as
-# little-endian f32 to <area>/data.bin, and each one's shape and offset (in f32s) to <area>/manifest.json, with the
+# Shared by the fixture generators of crates/moqui-ml (plans/archive/Machine-Learning.md §4: fixtures made once, outside
+# the test run, with the reference environment target/ml-ref/venv). The arrays of an area are written one after another
+# as little-endian f32 to <area>/data.bin, and each one's shape and offset (in f32s) to <area>/manifest.json, with the
 # area's other values; the Rust tests read them (src/testdata.rs).
 # CC0 1.0 Universal (see LICENSE.md).
 import json
@@ -38,3 +38,22 @@ class Fixture:
             f.write("\n")
         size = os.path.getsize(os.path.join(self.dir, "data.bin"))
         print(f"{self.dir}: {len(self.manifest)} entries, {size} bytes of data", file=sys.stderr)
+
+
+def window_audio_encoder(tower):
+    """Qwen3-ASR's audio tower as its flash attention path runs it: attention within windows of n_window_infer frames.
+
+    qwen_asr's encoder works out the windows (`cu_seqlens`) but passes them only to flash attention; on the CPU (sdpa or
+    eager) it attends across the whole input, so past 800 frames (8 s) the reference would not be the model as served.
+    The tower's own `_prepare_attention_mask` gives the windows as a mask."""
+    for layer in tower.layers:
+        attn = layer.self_attn
+        forward = attn.forward
+
+        def windowed(hidden_states, cu_seqlens=None, attention_mask=None, _forward=forward, **kwargs):
+            if attention_mask is None and cu_seqlens is not None:
+                attention_mask = tower._prepare_attention_mask(hidden_states, cu_seqlens)
+            return _forward(hidden_states=hidden_states, cu_seqlens=cu_seqlens, attention_mask=attention_mask, **kwargs)
+
+        attn.forward = windowed
+    return tower

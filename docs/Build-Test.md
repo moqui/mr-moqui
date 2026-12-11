@@ -41,7 +41,9 @@ Unicode-range Noto faces for the shell.
 
 ```sh
 ./moq build                            # Maximal with the dev tools, target/release/moqui; --lite, --debug or
-                                       # --enterprise for the others; links any component crates in runtime/components/addon
+                                       # --enterprise for the others; links any component crates in runtime/components/addon;
+                                       # the ML helper beside it (target/release/moqui-ml-helper)
+./moq build --ml-helper cuda           # and the optional GPU helpers: cuda (nvcc on the PATH), vulkan
 scripts/pg-payload.sh strip            # once: the Postgres archive the binary embeds, without psql
 cargo build -p moqui                   # Debug, every feature: target/debug/moqui
 cargo build --profile lite --no-default-features -F lite -p moqui     # Lite: target/lite/moqui
@@ -70,8 +72,9 @@ bundles it runs the script first.
 
 ### The GPL helper
 
-A radio running Meshtastic is driven by `mr-gpl-helper` ([Mesh-Helper](interfaces/Mesh-Helper.md)), GPL-3.0, from
-its own repository, [moqui/mr-gpl-helper](https://github.com/moqui/mr-gpl-helper). The server starts it as a process
+A radio running Meshtastic and media processing are driven by the GPL helper, the executable `moqui-gpl-helper`
+([Mesh-Helper](interfaces/Mesh-Helper.md), [Media-Helper](interfaces/Media-Helper.md)), GPL-3.0, from its own
+repository, [moqui/mr-gpl-helper](https://github.com/moqui/mr-gpl-helper). The server starts it as a process
 of its own and nothing of it is linked into moqui. Its clone lives at `helpers/mr-gpl-helper`, which mr-moqui's git
 ignores; `./moq git-pull` and `./moq git-status` include it, so it stays in lockstep as the component repositories do.
 
@@ -85,23 +88,165 @@ ignores; `./moq git-pull` and `./moq git-status` include it, so it stays in lock
   mr-moqui's `.cargo/config.toml` (its profiles and `[env]`). Cargo runs the build scripts of the clone and its
   dependencies, as for any crate: the clone is moqui's own repository.
 - The build patches the helper's `moqui-mesh` git dependency to this checkout's `crates/moqui-mesh`, so both sides
-  speak the protocol of the same tree. For that reason it builds without `--locked`. The patch rewrites the helper's
-  tracked `Cargo.lock`, and a trap puts the file back when cargo ends, fails or is interrupted. A lock that has
+  speak the protocol of the same tree; `moqui-media` (the media helper's protocol,
+  [Media-Helper](interfaces/Media-Helper.md)) and `moqui-helper` (the framing both share) are patched the same way
+  when the helper's `Cargo.toml` names them, and otherwise come with the patched crate by its path. For that reason
+  it builds without `--locked`. The patch rewrites the helper's tracked `Cargo.lock`, and a trap puts the file back when cargo ends, fails or is interrupted. A lock that has
   changes of its own is never put back: the build warns and leaves it as cargo wrote it.
-- It links the binary beside moqui, as `target/<package>/mr-gpl-helper`. The server looks there first
+- It links the binary beside moqui, as `target/<package>/moqui-gpl-helper`. The server looks there first
   ([Chat-Mesh](interfaces/Chat-Mesh.md#a-radio-running-meshtastic)).
 
-Only `./moq build` builds the helper. `./moq run`, `test` and the other tasks that build moqui first leave it as it
-is. A helper built for another protocol version is refused by the server's version check ("the helper speaks another
+`./moq build` and the packaging tasks (below) build the helper. `./moq run`, `test` and the other tasks that build
+moqui first leave it as it is. A helper built for another protocol version is refused by the server's version check ("the helper speaks another
 protocol version"); `./moq build` brings it up to date.
 
 When the helper cannot be cloned or built, the build warns, naming it, and goes on; an interrupted one (Ctrl-C)
 stops the build. An offline build does not clone it.
 `--no-gpl-helper` (or `MOQ_GPL_HELPER=0`) skips it entirely and touches no GPL code. `--gpl-helper` (or
-`MOQ_GPL_HELPER=1`) builds it for any package, and then a failure stops the build. Nothing GPL is packaged: `./moq
-archive`, `podman/build.sh` (which builds with `--no-gpl-helper`) and the desktop app take moqui alone, and
-`crates/moqui-embedded/archive-excludes.txt` keeps out a copy put in the runtime. A server installed from a package
+`MOQ_GPL_HELPER=1`) builds it for any package, and then a failure stops the build, its media subcommand's too for a
+package with media.
+
+**The media subcommand** ([Media-Helper](interfaces/Media-Helper.md)), for a package with media (not Lite) and a helper
+whose `Cargo.toml` has the `media` feature:
+
+- First FFmpeg: the helper's `scripts/build-ffmpeg.sh target/gpl-helper/ffmpeg-<version>` (the version its
+  `FFMPEG_VERSION` pins), static, from pinned tarballs checked by their SHA-256. The script skips the build when its
+  stamp in the prefix matches its pins and flags, so it runs once, and again when they move. It needs a C toolchain,
+  make, cmake, ninja, meson, curl, nasm on x86-64, zlib's headers, pkg-config and libclang (bindgen's); `./moq build`
+  checks for pkg-config and libclang first (Debian and Ubuntu: `apt install build-essential cmake ninja-build meson
+  nasm zlib1g-dev pkg-config libclang-dev`). The tarballs are kept in `target/gpl-helper/ffmpeg-downloads`, or in a
+  source release taken from its `vendor/gpl-helper/ffmpeg-downloads` ([Offline source
+  release](#offline-source-release)).
+- Then the helper with `--features media`, `PKG_CONFIG_PATH=<prefix>/lib/pkgconfig` and `FFMPEG_DIR` unset (with it,
+  ffmpeg-sys-next links FFmpeg's own libraries without the codec libraries). ffmpeg-sys-next copies the static
+  libraries into its own output and does not notice a prefix built again, so `cargo clean -p ffmpeg-sys-next` runs in
+  the helper's target first when the prefix's stamp is not the one the last helper build of that profile used
+  (`target/gpl-helper/ffmpeg-used-<profile>`).
+- When FFmpeg does not build, or the helper does not build with media, `./moq build` warns and builds the helper
+  without it, as other helper failures are handled; its media jobs then answer not available. When the helper was
+  asked for (`--gpl-helper`, or a package) that stops the build instead. A helper of before (no `media` feature, no
+  script) is built as it always was.
+- The operator's H.264 and AAC build (D22) is by hand: `scripts/build-ffmpeg.sh --h264
+  target/gpl-helper/ffmpeg-<version>-h264` and `--features h264` against that prefix.
+
+**The packages carry it** (plans/archive/Media.md D30). `./moq build` writes a build record beside the helper,
+`target/<package>/moqui-gpl-helper.rev`: the helper's revision built (in a source release, the one its
+`vendor/revisions.txt` records), whether its tree had local changes, this repository's revision (the protocol crates
+the build patched in), whether its media subcommand was built and was meant to be, with which FFmpeg stamp, and the
+tarballs that FFmpeg was built from.
+
+- `./moq archive` of a package with the mesh or media (not Lite) builds the helper as asked for (a failure, its media
+  subcommand's too, stops the archive; with `--nobuild` it takes the one there) and puts it beside `moqui` with
+  `moqui-gpl-helper-SOURCE-OFFER.txt`. `--binary` writes it beside the binary as `<name>-gpl-helper.gz` with
+  `<name>-gpl-helper-SOURCE-OFFER.txt`.
+- `./moq desktop build` stages it as an `externalBin` beside the sidecar `moqui`, where the server looks for it, with
+  the source offer in the bundle's notices.
+- The offer is written from the record: the helper's repository and revision, this repository's revision, and, when
+  media was built, the pinned tarballs with their SHA-256 (GPL-3.0 §6). It names the source release of the same
+  revision too, which carries all of it ([Offline source release](#offline-source-release)).
+- Packaging refuses a helper with no record, one built from a tree with local changes (no offer can name its source),
+  and one built without the media subcommand it was meant to have.
+- `--no-gpl-helper` (or `MOQ_PACKAGE_GPL_HELPER=0`) leaves it out and does not build it. `podman/build.sh` builds
+  with `--no-gpl-helper`, so the container images carry moqui alone, and
+  `crates/moqui-embedded/archive-excludes.txt` keeps out a copy put in the runtime either way.
+
+It is an aggregate of separate programs: nothing of the helper is linked into moqui. The encoders it ships are
+royalty-free (D22); what it decodes (H.264, AAC, HEVC) is covered by codec patents, a legal read before a public
+release that [Future-Plans, Media](../plans/Future-Plans.md#media) keeps. A server installed with `--no-gpl-helper`
 gets the helper separately ([Run-Deploy, Optional services](Run-Deploy.md#optional-services)).
+
+### The ML helpers
+
+The built-in engine runs in `moqui-ml-helper` (`crates/moqui-ml-helper`), a program of this workspace that the server
+starts and supervises ([Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process)); the server
+links no candle or Burn. `./moq build` of a package with the `ml` feature (Maximal, Debug and Enterprise; not Lite)
+builds it too:
+
+- **The CPU helper**, `moqui-ml-helper` (Metal and Accelerate on macOS), with the package's profile:
+  `cargo build --profile <profile> -p moqui-ml-helper`, so it lands beside moqui at `target/<package>/moqui-ml-helper`,
+  where the server looks first. Of the cargo arguments after `--`, only those that say how cargo runs go to it
+  (`--offline`, `--locked`, `--frozen`, `-j`, `-v`, `-q`, `--timings`, `--keep-going`, `--color`), never the server's
+  features or a package. A failure stops the build. `--no-ml-helper` (or `MOQ_ML_HELPER=0`) skips it.
+- **The GPU helpers**, on request: `--ml-helper cuda` and `--ml-helper vulkan` (either, both, or `cuda,vulkan`; with the
+  default build or with `--no-ml-helper` for a GPU helper alone). A cargo binary has one name, so each is built in a
+  target directory of its own, `target/ml-helper-cuda` and `target/ml-helper-vulkan` (its features would otherwise
+  rebuild the CPU helper's crates each time), and linked beside moqui as `moqui-ml-helper-cuda` (candle's CUDA,
+  `--features cuda`) and `moqui-ml-helper-vulkan` (Burn's Vulkan, `--features burn-vulkan`). `ml@helper` `auto` takes
+  them when their GPU works. A failure stops the build.
+  - **CUDA** needs `nvcc`, found as candle's build (cudaforge) finds it: `NVCC` naming a file, the `PATH`,
+    `CUDA_HOME/bin`, `CUDA_PATH/bin` (Windows), then `/usr/local/cuda`, `/opt/cuda`, `/usr/lib/cuda` and `/usr`. The
+    build prints the toolkit's version and path and the driver's CUDA version (`nvidia-smi`) and refuses a toolkit
+    newer than the driver ([A CUDA build](#a-cuda-build)): `PATH=/usr/local/cuda-13.1/bin:$PATH ./moq build --ml-helper
+    cuda`. Without `nvidia-smi` it warns and builds (set `CUDA_COMPUTE_CAP` for the GPU it will run on). It records
+    the toolkit's version it built with (`target/ml-helper-cuda/nvcc-used-<profile>`) and cleans `candle-kernels` when
+    the next build has another version, so the kernels are compiled again; the same toolkit by another path is not.
+  - **Vulkan** needs no SDK to build; the build warns when this machine has no Vulkan loader (`libvulkan.so.1`), which
+    the helper needs to run ([A Burn build](#a-burn-build)).
+
+`./moq run`, `test` and the other tasks that build moqui first build the CPU helper with it (a cargo no-op when it is
+fresh; not with `--nobuild` or `MOQ_ML_HELPER=0`), and `./moq desktop dev` builds it beside the dev app. A helper
+beside moqui that a `./moq build` did not make and that is older than moqui (a GPU helper of an earlier `--ml-helper`,
+or the CPU one with `--no-ml-helper`) is named in a warning with how to rebuild it, and left in place. At run time the
+helper's hello carries its build, its version and the commit it was built from (`MOQUI_BUILD_REVISION`, else `git
+rev-parse HEAD`, as the server's own): the server logs a warning, once, when that is not its own build, naming both
+and how to rebuild it, and goes on; a helper of another protocol version is refused by the handshake until it is
+rebuilt. `cargo build -p moqui-ml-helper` (debug, beside `target/debug/moqui`) is the quick one for development.
+
+**What carries it.** `./moq archive` puts the CPU helper beside `moqui`: the one in the binary's directory, built with
+it unless `--nobuild` (which takes the debug binary and its helper when that is the newer, and refuses one with no
+helper beside it), and `--binary`
+writes it gzipped beside the binary (`moqui-YYYYMMDD-ml-helper.gz`); the images (`podman/build.sh`) carry it beside
+moqui and check that it starts on their base; the desktop bundle stages it as an `externalBin` beside the app and the
+sidecar (Metal on a Mac). The GPU helpers go in none of them: they are optional, built where the GPU and its toolkit
+are and installed beside the server's binary
+([Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process)). Lite has none: it has no built-in
+engine.
+
+**Sizes** (x86_64 Linux, release, Dec 9, 2026; stripped, and that gzipped with `-9`):
+
+| Program | Stripped | Gzipped |
+|---|---|---|
+| `moqui` (Maximal with the dev tools, no engine since H-4) | 195.9 MiB | 86.5 MiB |
+| `moqui-ml-helper` (CPU) | 17.9 MiB | 6.5 MiB |
+| `moqui-ml-helper-cuda` (toolkit 13.1) | 90.1 MiB | 22.1 MiB |
+| `moqui-ml-helper-vulkan` | 109.0 MiB | 29.8 MiB |
+
+**Run-time needs** (`ldd` and a traced run of the helper's GPU test, Ubuntu 26.04):
+
+- The CPU helper needs only the C library (`libc`, `libm`, `libgcc_s`); on macOS the system's Metal and Accelerate.
+- The CUDA helper links its CUDA libraries dynamically (nothing of CUDA is static in it): the driver's `libcuda.so.1`
+  (and `libnvidia-ml.so.1`, which it opens), and from the toolkit `libcudart.so.13`, `libcublas.so.13`,
+  `libcublasLt.so.13` and `libcurand.so.10`, with `libstdc++`. It has no run path: the loader finds the toolkit's
+  libraries through the `ld.so.conf.d` entries NVIDIA's packages install. Without the driver it does not start at all,
+  and `ml@helper` `auto` passes it over. On Ubuntu and Debian, from NVIDIA's CUDA repository: the driver (its
+  `libnvidia-compute-<version>`), and `cuda-cudart-13-1`, `libcublas-13-1` and `libcurand-13-1` (about 660 MiB, most of
+  it cuBLASLt), the 13.x of the toolkit it was built with or a later 13.x the driver takes; the distribution's own
+  `libcublas12` and `libcudart12` are CUDA 12 and do not serve it. NVRTC is not loaded: candle's kernels are PTX
+  compiled at build time, which the driver compiles when they load.
+- The Vulkan helper links nothing beyond the C library: it opens the Vulkan loader, `libvulkan.so.1` (`libvulkan1`),
+  at run time, which reads the drivers' ICDs (`/usr/share/vulkan/icd.d`): `mesa-vulkan-drivers` for AMD and Intel,
+  NVIDIA's from its driver (`libnvidia-gl-<version>`). Without a loader or an ICD it starts and reports no GPU, and
+  `auto` passes it over.
+
+**The tests' environment.** These variables are read by the engine's tests alone:
+
+- `MOQUI_ML_HELPER`: the helper program moqui-llm's `ml_helper` test and the speech acceptance tests run, else the
+  workspace's `target/<profile>/moqui-ml-helper`. `MOQUI_ML_HELPER_DEVICE=cuda`, `vulkan` or `metal` runs `ml_helper`'s
+  GPU test on that helper's GPU (a `cuda` or `burn-vulkan` build, or any macOS build for Metal; with `ml@engine`
+  `auto`, the default), which is passed over without it: `MOQUI_ML_HELPER=<the helper> MOQUI_ML_HELPER_DEVICE=vulkan
+  cargo test -p moqui-llm --features ml --test ml_helper`.
+- `MOQUI_ML_ASR_MODEL`, `MOQUI_ML_TTS_MODEL`: the speech models moqui-ml's real-model tests run (`--test qwen3_asr`,
+  `qwen3_tts` and `m0b`, `-- --ignored`): a directory of `runtime/models` (`qwen3-asr-1.7b`,
+  `qwen3-tts-1.7b-customvoice`), else the 0.6B models.
+- `MOQUI_ML_VERIFY_MODELS`: the catalog ids (comma separated) moqui-ml-meta's ignored
+  `the_framework_catalog_verifies_against_the_downloaded_models` checks against the files downloaded into
+  `runtime/models`, by size and SHA-256, changing nothing; the 1.7B speech models when unset.
+- `MOQUI_ACCEPT_ASR_MODEL`, `MOQUI_ACCEPT_TTS_MODEL`: the speech bindings of moqui-host's voice agent acceptance
+  tests (`rtc::agent::tests::acceptance_*`): a model's id or a family's (`qwen3-asr`, `qwen3-tts`, which resolve to the
+  1.7B variants on a GPU), else the 0.6B models. `MOQUI_ACCEPT_REQUIRE_MODELS=1` fails those tests, and the
+  framework's `CallTranscriptSaved` acceptance spec, when their models are not there, where they otherwise say so and
+  pass.
+
 
 ### Browser libraries of a component
 
@@ -251,7 +396,7 @@ flag and uses that binary. `moqui version` prints a binary's package and feature
 
 | Package | `./moq` flag | Profile | Binary | What it has |
 |---|---|---|---|---|
-| Lite | `--lite` | `lite` | `target/lite/moqui` | The web server on embedded Postgres, PDF (through Chromium), outbound mail (SMTP), the terminal client (`moqui tui`) |
+| Lite | `--lite` | `lite` | `target/lite/moqui` | The web server on embedded Postgres, PDF (through Chromium), outbound mail (SMTP), images with HEIC, the terminal client (`moqui tui`) |
 | Debug | `--debug` | `dev` | `target/debug/moqui` | Every feature and the dev tools, unoptimized framework code with debug info |
 | Maximal | (none) or `--release` | `release` | `target/release/moqui` | Every feature, Postgres embedded, and the dev tools (`devtools`) |
 | Enterprise | `--enterprise` | `enterprise` | `target/enterprise/moqui` | Every feature, with the databases external (Postgres and MySQL drivers, no embedded Postgres) |
@@ -312,18 +457,28 @@ build, with no features of its own.
 | `smtp` | host (`moqui-mail`) | Outbound mail: `send#EmailMessage`, `send#EmailTemplate`, password reset and notification mail | yes | yes | yes |
 | `imap` | host (`moqui-mail`) | Inbound mail: `poll#EmailServer`, the mail client's sync, IDLE, rules and import (includes `smtp`) | | yes | yes |
 | `git` | host (`moqui-git`) | `git://` locations, git drives, `org.moqui.git.GitServices`, the git server over HTTP and SSH, LFS | | yes | yes |
-| `image` | core | `org.moqui.impl.ImageServices` (`convert#Image`) and elFinder thumbnails | | yes | yes |
+| `image` | core | `org.moqui.impl.ImageServices` (`convert#Image`), file previews and elFinder thumbnails: jpg, png, gif, tiff, webp and bmp, read and written | yes | yes | yes |
+| `heic` | core (`heifer`, `moxcms`; includes `image`) | HEIC and HEIF read, never written, by the image module ([Media](../plans/archive/Media.md) §2.1, D23): the photo upright and in sRGB, for previews, `convert#Image` and the JPEG rendition a chat shows; heifer's own HEVC decoder, in pure Rust. About 0.9 MB of a stripped binary (M0a) | yes | yes | yes |
 | `xlsx` | core, moqui-report | The `xlsx` render mode, `org.moqui.resource.SpreadsheetServices` and the xlsx format of a scheduled report: calamine reads, and the IronCalc engine (`moqui_core::workbook`, a pinned git revision) writes and calculates; the host's `xlsx` also links `moqui-calc` (CalcGrid, `org.moqui.calc.CalcServices`) | | yes | yes |
 | `overture` | host (`moqui-maps`) | Optional Overture data for Maps ([Maps](tools/Maps.md#overture-places-and-buildings), [Maps-Overture](../plans/archive/Maps-Overture.md)): our own GeoParquet reader (ZSTD on the pure-Rust `ruzstd`), the STAC catalog, the import of a region's Places, Buildings and Addresses (`OvertureServices.read#OvertureTheme`) and the local address geocoder ([Overture addresses](tools/Maps.md#overture-addresses)); without it imported places stay searchable and buildings drawn, the address geocoder is not asked, and an import says the feature is not built in | | yes | yes |
 | `llm` | host | The agents and the model providers (the `moqui-llm` crate, `org.moqui.agent.AgentAdminServices`; [LLM-A2A-Assist](../plans/archive/LLM-A2A-Assist.md)) | yes | yes | yes |
-| `ml` | host (`moqui-llm`'s `ml`; includes `llm`) | The built-in machine learning engine ([Machine-Learning](../plans/Machine-Learning.md) §2.2, D18): models on the `llm-facade`'s `local` endpoint (embeddings, classification, speech) answered in the server's own process. Without this feature a local model that is not the fake engine answers `notBuiltIn`; the fake engine (a model named `fake` or `fake:…`) answers in every build. On macOS it always has `accelerate` and `metal` (the system's own frameworks; `ml@device` `auto` picks Metal); `cuda` is an operator's own build (D19). In Debug too | | yes | yes |
+| `ml` | host (`moqui-llm`'s `ml`; includes `llm`) | The built-in machine learning engine ([Machine-Learning](../plans/archive/Machine-Learning.md) §2.2, D18): models on the `llm-facade`'s `local` endpoint (embeddings, classification, speech, chat) answered by the engine in its helper process, `moqui-ml-helper` ([ML-Helper](../plans/archive/ML-Helper.md) H1, [Ml-Helper](interfaces/Ml-Helper.md)): the server links the helper protocol and its supervisor, never candle or Burn (`scripts/check-packages.sh` checks the trees). Without this feature a local model that is not the fake engine answers `notBuiltIn`; the fake engine (a model named `fake` or `fake:…`) answers in every build. `./moq build` builds the helper beside moqui ([The ML helpers](#the-ml-helpers); on macOS it always has `accelerate` and `metal`, the system's own frameworks, and `ml@device` `auto` picks Metal); its GPU builds are [A CUDA build](#a-cuda-build) and [A Burn build](#a-burn-build). In Debug too | | yes | yes |
+| `media` | host (`moqui-media`, `moqui-helper`, `sysinfo`) | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side), plans/archive/Media.md §2.3): a pool of media helpers (`moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg, never linked) on moqui-helper's supervisor, their jobs' directories, the variants, and `org.moqui.media.MediaServices`; it starts only when `media@enabled` is true. Without it (Lite, D23) the services check the caller's access and answer `notAvailable` | | yes | yes |
 | `http`, `cluster-tls` | core | Remote REST, `http` locations, the OpenSearch client; the cluster certificate | yes | yes | yes |
 
 `mail` is `smtp` and `imap` together. The browser build has none of the core features, and no framework crate.
 
-Five more features are in no package; they are build options of any package (`./moq build --embed <level>`,
-`--embed-opensearch`, `--embed-chromium`; [Embedded runtime and programs](#embedded-runtime-and-programs); and
-`./moq build -- --features cuda`, [A CUDA build](#a-cuda-build)):
+The helper crates have features of their own, in no package: `moqui-helper`'s `proto` (the line framing and version
+agreement a helper protocol shares) and `process` (the supervisor of a helper process: the mesh's and the media
+helper's, plans/archive/Media.md §2.3), which `moqui-mesh`'s `helper-proto` and `helper` and the host's `media` turn on; and
+`moqui-media`'s `helper-proto` (the media helper's protocol, CC0, which moqui-gpl-helper links and the host's `media`
+turns on) and `fake` (a fake media helper for tests, [Media-Helper](interfaces/Media-Helper.md)).
+`scripts/check-packages.sh` lints each, and the host with `media` alone.
+
+More features are in no package; they are build options of any package (`./moq build --embed <level>`,
+`--embed-opensearch`, `--embed-chromium`; [Embedded runtime and programs](#embedded-runtime-and-programs)); the
+engine's GPU builds are the helper's, `moqui-ml-helper` (its `cuda`, [A CUDA build](#a-cuda-build), and `burn-vulkan`,
+[A Burn build](#a-burn-build)), not the server's:
 
 | Feature | Crate | What it builds in |
 |---|---|---|
@@ -331,23 +486,53 @@ Five more features are in no package; they are build options of any package (`./
 | `embed-all` | host (`moqui-embedded/all`) | The production level with tests, plans and the dev and test sets |
 | `embed-opensearch` | host (`moqui-embedded/opensearch`) | The OpenSearch archive (Linux), unpacked into `install/opensearch/<version>` |
 | `embed-chromium` | host (`moqui-embedded/chromium`) | The Chromium snapshot archive, unpacked into `install/chromium/<revision>` |
-| `cuda` | host (`moqui-llm`'s and `moqui-ml`'s `cuda`; includes `ml`) | The built-in engine on NVIDIA GPUs: candle's CUDA backend ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings), `ml@device`) |
+| `cuda` | `moqui-ml-helper` (`moqui-ml`'s `cuda`) | The built-in engine on NVIDIA GPUs: candle's CUDA backend, the helper packaged as `moqui-ml-helper-cuda` ([Built-in models](ai/Built-In-Models.md#the-helper-process), `ml@helper`, `ml@device`) |
+| `burn-vulkan` | `moqui-ml-helper` (`moqui-ml`'s; includes `burn`) | The Burn engine on a GPU through Vulkan, the helper packaged as `moqui-ml-helper-vulkan`: the one recommended for AMD and Intel GPUs, which candle has no backend for (its CPU sessions run on candle's CPU, `ml@engine` `auto`) |
+| `burn`, `burn-cuda`, `burn-metal` | `moqui-ml-helper` (`moqui-ml`'s) | The Burn engine on the CPU (Flex), on CubeCL's CUDA, and on Metal through wgpu: built and tested, not recommended (candle is faster on those, [ML-Burn-Engine](../plans/ML-Burn-Engine.md) §3) |
 
 #### A CUDA build
 
-The packages are CPU builds (plans/Machine-Learning.md D19); a server with an NVIDIA GPU is its operator's own build,
-where the CUDA toolkit is: `./moq build -- --features cuda`. candle compiles its kernels with the toolkit's `nvcc` (found
-on the `PATH`, by `NVCC` or `CUDA_HOME`, else `/usr/local/cuda`) for the GPU the build machine has (`CUDA_COMPUTE_CAP`,
-such as `120`, for another), as PTX that the driver compiles when they load.
+The packages are CPU builds (plans/archive/Machine-Learning.md D19); a server with an NVIDIA GPU runs the engine's CUDA
+helper, its operator's own build where the CUDA toolkit is: `./moq build --ml-helper cuda`, which builds it with
+`--features cuda` in `target/ml-helper-cuda` and links it beside the server's binary as `moqui-ml-helper-cuda`
+([The ML helpers](#the-ml-helpers); `ml@helper` `auto` takes it when its GPU works). candle compiles its kernels with
+the toolkit's `nvcc` (found on the `PATH`, by `NVCC` or `CUDA_HOME`, else `/usr/local/cuda`) for the GPU the build
+machine has (`CUDA_COMPUTE_CAP`, such as `120`, for another), as PTX that the driver compiles when they load.
 
 - **The toolkit must not be newer than the driver.** A driver takes PTX up to its own CUDA version (`nvidia-smi`'s
   "CUDA Version"); toolkit 13.3 PTX on a 13.2 driver is refused (`CUDA_ERROR_UNSUPPORTED_PTX_VERSION`). Build with a
-  toolkit no newer than the driver, or update the driver. The engine tries a kernel when it opens the device: with
-  `ml@device` `cuda` the refusal is the error and says this; with `auto` it is logged once and the CPU is used.
+  toolkit no newer than the driver, or update the driver. Toolkits install side by side (Ubuntu's
+  `cuda-toolkit-13-1` beside 13.3, chosen by `update-alternatives --set cuda /usr/local/cuda-13.1`); put the one to build
+  with first on the `PATH` (`PATH=/usr/local/cuda-13.1/bin:$PATH`). `./moq build --ml-helper cuda` checks this and
+  refuses a newer toolkit, and cleans `candle-kernels` when the toolkit changed since its last build; a build by hand
+  needs `cargo clean -p candle-kernels` after a change so the kernels are compiled again (cargo does not see the
+  toolkit change). The engine tries a kernel
+  when it opens the device: with `ml@device` `cuda` the refusal is the error and says this; with `auto` it is logged
+  once and the CPU is used.
 - **Checks.** `cargo test -p moqui-ml --features cuda --lib -- --ignored device::tests::fused_blocks_run_on_cuda` (the
-  fused blocks against the CPU's answers), and the speech acceptance tests with `--features cuda` and
-  `moqui_conf__ml__device=cuda` ([The two suites](#the-two-suites)). `scripts/check-packages.sh` lints the CUDA build
-  of `moqui-ml` where the toolkit is.
+  fused blocks against the CPU's answers), and the speech acceptance tests with the CUDA helper (`MOQUI_ML_HELPER` or
+  `moqui_conf__ml__helper` naming it) and `moqui_conf__ml__device=cuda` ([The two suites](#the-two-suites)). `scripts/check-packages.sh` lints the CUDA builds of `moqui-ml` and
+  `moqui-ml-helper` where the toolkit is.
+
+#### A Burn build
+
+candle is the engine of every package: the CPU, Metal on macOS, CUDA in the CUDA helper. The Burn engine is a build
+option of the helper for a GPU candle cannot use, AMD's and Intel's: `./moq build --ml-helper vulkan` (`--features
+burn-vulkan` in `target/ml-helper-vulkan`), linked beside the server's binary as `moqui-ml-helper-vulkan` ([The ML
+helpers](#the-ml-helpers)), which `ml@helper` `auto` takes for a discrete GPU; with `ml@engine` `auto` (the default)
+its GPU sessions run on Burn and its CPU sessions on candle's CPU ([Built-in models, Sessions on their device's
+engine](ai/Built-In-Models.md#sessions-on-their-devices-engine)); `ml@engine` `burn` puts every session on Burn, the CPU
+on Flex. It compiles its kernels at run time through the Vulkan driver, so
+the build needs no SDK on Linux. `ml@device` `auto` takes a discrete GPU, else the CPU; an integrated GPU
+(most of Intel's, AMD's APUs) is taken only by name, `vulkan`, as it can be slower than the CPU and short of memory:
+measure first. On NVIDIA prefer candle's CUDA, 5 to 8 times Burn's on decode loops. `burn-vulkan` adds about 91 MiB to
+the helper (`burn-cuda` 142). NVIDIA's Vulkan has no bfloat16, so a model loads at float32 there unless asked for
+float16; Qwen3-TTS does not run at float16 ([ML-Burn-Engine](../plans/ML-Burn-Engine.md) §7).
+
+- **Checks.** `MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=vulkan cargo test -p moqui-ml --features burn-vulkan
+  --lib` and the model tests (`--test qwen3_text` and the others; `-- --ignored` for the real models); `cuda` with
+  `--features burn-cuda`, whose build needs the CUDA toolkit's `nvcc` on the `PATH`. `scripts/check-packages.sh` lints
+  every Burn feature (`burn-cuda` where `nvcc` is) and the helper's `burn-vulkan` build.
 
 #### When a feature is left out
 
@@ -459,6 +644,23 @@ Run `./moq source-archive [file.tar.gz]` in a clean checkout: at a release tag f
 tag, or else the commit, labels the archive in its `SOURCE-RELEASE.txt`. It includes the framework, each checked-out component
 at its recorded revision, all locked npm tarballs and vendored Cargo sources. The Postgres payloads cover Linux and
 macOS on arm64 and x86-64, and Windows on x86-64. The archive includes the stripped payloads and checksums.
+
+It is also the release of everything the packages carry beside `moqui`, for auditing and for offline builds:
+
+- **The GPL helper**, of which it is the Corresponding Source ([The GPL helper](#the-gpl-helper)): its clone at
+  `helpers/mr-gpl-helper` exported at its revision (cloned first when it is not there), its crates vendored into
+  `vendor/cargo` with its mr-moqui crates patched to the tree's (so none comes from git), and every tarball its FFmpeg
+  is built from, x264's too, in `vendor/gpl-helper/ffmpeg-downloads` (the helper's `scripts/build-ffmpeg.sh --fetch`,
+  each checked by its SHA-256; the ones already downloaded in `target/gpl-helper/ffmpeg-downloads` are not fetched
+  again). An offline build takes the tarballs from there.
+- **The ML helper**, `crates/moqui-ml-helper`, a workspace member: its crates are in the workspace's vendored set, the
+  optional ones of its GPU builds (`--ml-helper cuda`, `vulkan`) included, which still need their toolkits installed.
+  No build script of theirs downloads anything. The `burn-cuda` feature, which no `./moq build` option takes, does:
+  cubecl-llvm's `tracel-llvm-bundler` fetches an LLVM bundle, so it does not build offline.
+
+`vendor/revisions.txt` records each tree's revision, the helper's among them. With no `.git`, an offline build takes
+`MOQUI_BUILD_REVISION` from it, so the server, the ML helper's hello and the GPL helper's build record name the
+released commit.
 Install the pinned Rust toolchain with the wasm32-unknown-unknown target, Node 22.13 or later with npm, and the platform build
 prerequisites before disconnecting. On Debian the embedded Postgres standby also needs `libpq5` for WAL replay, and the
 specs' legacy time zone names (`US/Central`) need `tzdata-legacy`.
@@ -542,7 +744,8 @@ moqui-host/axum,moqui-host/embedded-postgres,moqui-host/pdf,moqui-host/smtp -p m
 package. Without it, Lite still takes 293 s more compile CPU and 21 more crates than Oct 19's row; that came with
 the code and dependencies added since, and is not broken down here.
 
-The embedded Postgres archive is 11.9 MB of each binary that has it.
+The embedded Postgres archive is 11.9 MB of each binary that has it. The `heic` feature adds about 0.9 MB to a
+stripped binary (measured in Media M0a, Dec 8, 2026; Lite took `image` and `heic` after these rows were measured).
 
 | Build | Rebuild after a one-line edit in moqui-core | Load seed, seed-initial, install (8141 records) |
 |---|---|---|
@@ -886,8 +1089,26 @@ crate: the tree is not rustfmt-clean, and the change gets lost among unrelated r
 
 ### Before a release
 
-On a clean tree, every repository at the release's commits (`./moq git-status`; `./moq component-get` for the
-components `addons.xml` names), in this order:
+Two commands make the record a release is judged on, each a Markdown report written to the current directory to send
+with the release proposal ([Releasing](#releasing)); a customized build runs them the same way, with `--version` for
+its own version:
+
+- `./moq release-audit` writes `release-audit-<version>.md`, in seconds: the dependency advisories (cargo deny for the
+  workspace and the apps' targets, `./moq audit-js`); each repository's state; each commit author of each repository
+  against both lists of its `AUTHORS.md` ([Contributions, At a release](dev/Contributions.md#at-a-release)); the
+  versions (the framework, the app crates, each `component.xml` and its `depends-on`, `addons.xml`); the licenses
+  (each repository's, cargo deny's licenses, bans and sources, and every crate of the locks and library of the
+  components' `MANIFEST.json` by the Contribution Policy: permissive or weak copyleft, never GPL or AGPL); and each
+  repository's `ReleaseNotes.md` section for its version. Needs cargo-deny.
+- `./moq release-test` runs steps 1 to 4 and 6 below, with the source archive and its offline check, and writes
+  `release-test-<version>.md`: the security proofs first (the ASVS proofs of `test/proofs`, the clients' MASVS tests),
+  then each step's result, time and counts, each failure with its message and log, the budget lines, the steps not run
+  and why, and the archives' SHA-256. Each step's log, JUnit and test-client output stay under
+  `target/release-test/<version>-<time>/`. It runs the acceptance suite, so it takes hours; `--skip` leaves steps out.
+
+Each fails (exit 1) on a failed check and writes its report either way. The steps, on a clean tree, every repository
+at the release's commits (`./moq git-status`; `./moq component-get` for the components `addons.xml` names), in this
+order:
 
 1. The lints of the whole tree: `cargo lint`, `cargo lint-min`, `scripts/check-packages.sh`.
 2. The whole regression suite: `./moq test-all` (`./moq test-framework`, then `./moq test-apps`).
@@ -905,6 +1126,25 @@ components `addons.xml` names), in this order:
 7. For an upgrade, the target runtime's conf: boot it once (a conf with a retired `default-property` or a `${}` in an
    attribute refuses to start, naming each), and check its names with `moqui conf env`
    ([Run-Deploy, Settings and the environment](Run-Deploy.md#settings-and-the-environment)).
+
+### Releasing
+
+The Governance proposal's [Release Process](https://moqui.org/docs/moqui/Proposal+for+Moqui+Governance) (its
+Addendum 2), with the commands for each step:
+
+1. **The proposal.** A Board member proposes the release to the Board with `release-audit-<version>.md` and
+   `release-test-<version>.md`: the audit shows the Contribution Policy was followed (every commit author signed, no
+   strong copyleft) and the version numbers, and each repository's Moderators write its `ReleaseNotes.md` section
+   (`## Release <version>`), every incompatible change with its migration notes first.
+2. **The versions**, once it is approved: `./moq release-version <version>` (`--check` first) sets the framework's, the
+   app crates', each component's, their `depends-on` and `addons.xml`'s; `./moq release-version <version> <component>`
+   a component released on its own. Commit them in each repository just before tagging.
+3. **The tags**: `./moq git fetch`, then `./moq release-tag --push` tags `v<version>` in each repository at that version,
+   with its release notes section as the message, and for a major or minor release makes `release<major>.<minor>`
+   there. It refuses unless the version checks pass and each of those repositories is clean, on its default branch
+   and even with its upstream.
+4. **The builds**: a `v*` tag starts CI's `release` pipeline (`ci.xml`): the source archive, the release build and
+   archive, and the offline source check. The announcements follow.
 
 ## Rust tests and lints
 
@@ -1030,6 +1270,18 @@ client = 30
 budget, and fails over 1.5 times it, or when one spec takes over 15 seconds. The margin keeps a slower machine from
 failing a run; the warning keeps the growth visible. A new app adds its own budget. A budget is raised only with the
 user's agreement, like any other performance regression; cut duplicates or move scenarios to acceptance instead.
+
+A Rust regression test keeps to 15 seconds too (else `#[ignore]` or an opt-in test); one that holds itself to it ends
+with `moqui_lib::test_budget::assert_within(started)`. The 15 seconds, a spec's 15 seconds and the budgets above are the
+**reference machine's** (the Linux desktop's), stretched on a slower one by its **speed factor**: `./moq test-baseline`
+times the work integration tests spend their time on (moqui-host's ignored `baseline` test, alone: a test server's
+boot and sign-in, entity writes and reads, screen renders) against the reference machine's times in
+`crates/moqui-host/tests/baseline-reference.json`, and writes the factor, the median of the parts' ratios and at least 1,
+to `target/test-speed.json`, which every test run reads (`MOQUI_TEST_SPEED_FILE` names another). `./moq test-framework`
+and `test-all` run it first, before anything else loads the machine; `MOQUI_TEST_SPEED` pins the factor instead, for a
+CI runner. `./moq test-baseline --record`, run on the reference machine, writes its times as the reference (for a
+commit). A Rust test's limit is stretched again past it by the machine's **load** (the 1-minute load average per CPU, at
+least 1): `cargo test --workspace` runs tests side by side, and a test of 6 seconds alone took 17 there.
 
 ### Rendering screens in tests
 
@@ -1160,12 +1412,15 @@ moqui test tools --agents --llm-profile local-qwen --feature "approval" --db sna
 | `--seed S` | Run n sends `seed` S + n - 1 to a Chat Completions model (in the model row's `apiConfigJson`; other protocols take none) |
 | `--min-pass F` | The pass@1 a live run needs, 0.75 by default (6 of 8). A replay needs every task to pass |
 | `--write-baseline` | Write `test/agent/baseline-<profile>.json` (`baseline-replay.json`, `baseline-replay-small.json` for the replay sets) from this run |
+| `--reasoning level` | A live run's agents at this reasoning level (`none`, `low`, `medium`, `high`, `max`) over their own `reasoningLevel`, put back after; the profile is `<model>-<level>` in reports, the run directory and the baseline's name |
+| `--compare dir` | Runs nothing: the summaries of earlier runs (each a `runtime/log/agent-eval/<run>` directory; the option once for each) side by side, a table for each component with each task's pass@1, mean tokens and mean cost by profile, its rows by role, and each role's and the suite's line at its foot; printed and written to `runtime/log/agent-eval/compare-<stamp>.md` |
 
 `--spec` picks agent spec files by name (without `.agent.js`), `--feature` tasks by name, and `--db` works as for the
 specs. A live profile is a model of the conf, such as the commented `local-qwen` example of `MoquiDefaultConf.xml` (Qwen
 in LM Studio at `http://127.0.0.1:1234`): copy it into the runtime's conf, or set the default endpoint's
-`llm-facade/endpoint[default]@url` and `llm-facade/model[default]@name` and use `--llm-profile default`. The dev conf has `claude-haiku` (Claude Haiku
-5.5 on the Claude API), live once `llm-facade/endpoint[anthropic]@api-key` is set in `runtime/.env`: `--llm-profile claude-haiku`. The
+`llm-facade/endpoint[default]@url` and `llm-facade/model[default]@name` and use `--llm-profile default`. The dev conf has `claude-haiku`, `claude-sonnet`,
+`claude-opus` and `claude-fable` (Claude Haiku 5.5, Sonnet 5.5, Opus 5.5 and Fable 5.2 on the Claude API), live once
+`llm-facade/endpoint[anthropic]@api-key` is set in `runtime/.env`: `--llm-profile claude-sonnet`. The
 tests boot on a scratch runtime with no `.env`; a live run takes the `moqui_conf__llm_facade__*` entries of the real one (an endpoint's key, the
 default model) and nothing else of it.
 
@@ -1182,7 +1437,9 @@ the user's messages, each model reply (text, tool calls, usage) with its calls a
 the questions, the answer and the screen, and the result with its measures. The console has a line per task run, and a
 summary per component, also written as `summary-<component>.json`: pass@1, pass^k, model and tool calls, wrong calls,
 argument repairs, invented references, held writes against the expectation, the wrong calls' share of the tool calls, prompt, completion and cached tokens, the
-cache-hit ratio, the prompt prefix size, compactions and wall time.
+cache-hit ratio, the prompt prefix size, compactions and wall time; the cost of the model calls at the model's prices
+(`LlmCall.cost`, in its currency); and the same pass rates, tokens and cost for each role of the tasks (`nav`, `dev`,
+`analysis`, [Agent specs](dev/JS-Testkit.md#agent-specs)), so models can be compared by the work they would do.
 
 A transcript is also a recording: `--replay` takes its `model` lines (a line's `raw`, the text a model wrote in JSON tool
 mode or a call it wrote as text, is played as that text) and compares its `tool` lines with what the tools

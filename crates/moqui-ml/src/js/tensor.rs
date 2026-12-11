@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Tensor class of `ec.ml` (plans/Machine-Learning.md §2.1.2): PyTorch's `Tensor` members, shape, indexing and
-//! math methods with its names, broadcasting, negative dims and `keepdim`, on a candle tensor held by a host object.
+//! The Tensor class of `ec.ml` (plans/archive/Machine-Learning.md §2.1.2): PyTorch's `Tensor` members, shape, indexing
+//! and math methods with its names, broadcasting, negative dims and `keepdim`, on a candle tensor held by a host
+//! object.
 //!
 //! - A tensor's host object is sized by its storage (D25). Its datum, [`TensorBox`], holds the candle tensor in a slot:
 //!   `dispose()` (or the end of the `scope(fn)` that made it) empties the slot and sets the size to 0, so the storage
@@ -110,8 +111,8 @@ pub(crate) fn bytes_of(t: &Tensor) -> usize {
     t.elem_count() * t.dtype().size_in_bytes()
 }
 
-/// A tensor's storage: its address (stable while the tensor lives) and its bytes (a CPU storage's whole buffer, else
-/// the tensor's own elements; a Burn tensor's storage is sized by the elements of the tensor that made it).
+/// A tensor's storage: its address (stable while the tensor lives) and its bytes (a CPU or CUDA storage's whole buffer,
+/// else the tensor's own elements; a Burn tensor's storage is sized by the elements of the tensor that made it).
 #[cfg_attr(not(feature = "burn"), allow(clippy::infallible_destructuring_match))]
 pub(crate) fn storage_of(t: &Tensor) -> (usize, usize) {
     // the candle escape: candle's storage, its address and its buffer's length
@@ -120,7 +121,8 @@ pub(crate) fn storage_of(t: &Tensor) -> (usize, usize) {
         #[cfg(feature = "burn")]
         Tensor::Burn(b) => return b.storage(),
     };
-    let (storage, _) = c.storage_and_layout();
+    #[cfg_attr(not(all(feature = "metal", target_vendor = "apple")), allow(unused_variables))]
+    let (storage, layout) = c.storage_and_layout();
     let address = &*storage as *const candle_core::Storage as usize;
     let bytes = match &*storage {
         candle_core::Storage::Cpu(cpu) => {
@@ -137,6 +139,42 @@ pub(crate) fn storage_of(t: &Tensor) -> (usize, usize) {
                 _ => t.elem_count(),
             };
             n * t.dtype().size_in_bytes()
+        }
+        // a CUDA storage's whole buffer too, so a view (a narrow, an expand) declares what it keeps alive
+        #[cfg(feature = "cuda")]
+        candle_core::Storage::Cuda(cuda) => {
+            use candle_core::cuda_backend::CudaStorageSlice as S;
+            let n = match &cuda.slice {
+                S::U8(v) => v.len(),
+                S::U32(v) => v.len(),
+                S::I16(v) => v.len(),
+                S::I32(v) => v.len(),
+                S::I64(v) => v.len(),
+                S::BF16(v) => v.len(),
+                S::F16(v) => v.len(),
+                S::F32(v) => v.len(),
+                S::F64(v) => v.len(),
+                _ => t.elem_count(),
+            };
+            n * t.dtype().size_in_bytes()
+        }
+        // on Metal the elements its layout reaches (an expand declares its base, a narrow up to its own end): candle
+        // hides a Metal storage's element count, and its buffer's length is no measure of the tensor (candle rounds a
+        // buffer up to a power of two and hands out a larger idle one from its pool, which the pool holds anyway)
+        #[cfg(all(feature = "metal", target_vendor = "apple"))]
+        candle_core::Storage::Metal(_) => {
+            let reach = if t.elem_count() == 0 {
+                0
+            } else {
+                let last: usize = layout
+                    .dims()
+                    .iter()
+                    .zip(layout.stride())
+                    .map(|(&dim, &stride)| (dim - 1) * stride)
+                    .sum();
+                layout.start_offset() + last + 1
+            };
+            reach * t.dtype().size_in_bytes()
         }
         _ => bytes_of(t),
     };
@@ -326,7 +364,7 @@ pub(crate) fn float_of(t: &Tensor, name: &str) -> Res<Tensor> {
     }
 }
 
-/// A 0-d tensor of `value` in `dtype` on `device`; on a GPU with no f64 (Metal, some Vulkan GPUs), made on the
+/// A 0-d tensor of `value` in `dtype` on `device`; on a GPU with no f64 (Metal, Vulkan), made on the
 /// engine's CPU and moved.
 pub(crate) fn scalar(value: f64, dtype: DType, device: &Device) -> tensor::Result<Tensor> {
     if device.is_metal() || !device.supports_dtype(DType::F64) {

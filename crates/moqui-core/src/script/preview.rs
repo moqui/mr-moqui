@@ -274,6 +274,7 @@ const SRI_READS: &[&str] = &[
     "getCurrentScreenUrl",
     "makeUrlByType",
     "isAnchorLink",
+    "assetVersion",
     "activeInCurrentMenu",
 ];
 

@@ -40,6 +40,7 @@ pub use actions::{
 };
 pub(crate) use actions::{is_empty_value, is_groovy_false};
 pub(crate) use bounded::BoundedMap;
+pub use oxide::heap::HeapPeak;
 pub(crate) use parse::check_program;
 pub use parse::parse_js;
 #[cfg(test)]

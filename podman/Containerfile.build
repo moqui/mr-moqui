@@ -1,7 +1,7 @@
 # moqui-build: the image pipeline jobs run in (docs/interfaces/Pipelines.md "Images", plans/Dogfood.md §8.3). The same
 # Debian base as the server's image (Containerfile), with what a build and a test run of MR Moqui need
-# (docs/Build-Test.md): the pinned Rust toolchain, a C toolchain, git, bash and curl, and the libraries the embedded
-# Postgres loads. Node builds the verified webroot libraries. Chromium and a Java runtime for OpenSearch are optional, by build argument.
+# (docs/Build-Test.md): the pinned Rust toolchain, a C toolchain, git, bash and curl, the libraries the embedded
+# Postgres loads, and what the GPL helper's FFmpeg build needs (nasm, meson, ninja, zlib's headers, libclang). Node builds the verified webroot libraries. Chromium and a Java runtime for OpenSearch are optional, by build argument.
 # It holds the moqui binary too: the runner is `moqui ci-run`, and the built-in pipeline of a component repository
 # runs `./moq test` in the MR Moqui tree at /opt/moqui.
 #
@@ -29,12 +29,16 @@ RUN apt-get update \
         git \
         jq \
         libgcc-s1 \
+        libclang-dev \
         libgssapi-krb5-2 \
         liblz4-1 \
         libpq5 \
         libssl3t64 \
         libxml2 \
         libzstd1 \
+        meson \
+        nasm \
+        ninja-build \
         perl \
         pkg-config \
         procps \
@@ -45,6 +49,7 @@ RUN apt-get update \
         xz-utils \
         zip \
         zlib1g \
+        zlib1g-dev \
     && if [ "$WITH_CHROMIUM" = "1" ]; then apt-get install -y --no-install-recommends chromium; fi \
     && if [ "$WITH_JAVA" = "1" ]; then apt-get install -y --no-install-recommends default-jre-headless; fi \
     && rm -rf /var/lib/apt/lists/*
@@ -67,13 +72,16 @@ RUN groupadd --gid 1000 moqui \
     && mkdir -p /workspace \
     && chown 1000:1000 /workspace
 
-# The runner, and the tree the built-in pipeline of a component tests in (moq, addons.xml, runtime, a built binary).
-COPY moqui /usr/local/bin/moqui
+# The runner, and the tree the built-in pipeline of a component tests in (moq, addons.xml, runtime, a built binary),
+# with the built-in engine's CPU helper beside the binary, where the server looks for it.
+COPY moqui moqui-ml-helper /usr/local/bin/
 COPY --chown=1000:1000 tree /opt/moqui
-RUN chmod 755 /usr/local/bin/moqui \
+RUN chmod 755 /usr/local/bin/moqui /usr/local/bin/moqui-ml-helper \
     && mkdir -p /opt/moqui/target/release \
     && ln -sf /usr/local/bin/moqui /opt/moqui/target/release/moqui \
-    && chown -h 1000:1000 /opt/moqui /opt/moqui/target /opt/moqui/target/release /opt/moqui/target/release/moqui
+    && ln -sf /usr/local/bin/moqui-ml-helper /opt/moqui/target/release/moqui-ml-helper \
+    && chown -h 1000:1000 /opt/moqui /opt/moqui/target /opt/moqui/target/release /opt/moqui/target/release/moqui \
+        /opt/moqui/target/release/moqui-ml-helper
 
 # What a job writes is on the volume: the cargo registry and build caches, the home of its tools.
 ENV MOQUI_HOME=/opt/moqui \

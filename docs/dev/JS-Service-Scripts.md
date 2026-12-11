@@ -267,11 +267,21 @@ the same runtime, nested.
 
 | Limit | | When passed |
 |---|---|---|
-| Heap | 64 MiB for each thread's runtime | `Error: out of memory` |
+| Heap | 64 MiB for each thread's runtime; `script-heap-cap-mib` of `resource-facade` in the conf (read once at start; in the environment `moqui_conf__resource_facade__script_heap_cap_mib`) sets another cap, a whole number of MiB from 1 to 65536, for example lower in a test run to find a script that holds too much. A bad value is logged as a warning and the cap stays 64 MiB | `Error: out of memory` |
 | Time | The transaction's time remaining, or the service's `transaction-timeout`. Outside a transaction: `script-timeout` of `resource-facade` in the conf, else on a request thread the request timeout (`webapp-list/webapp[webroot]/web-protection/requests@request-timeout`, 300 s), else none (a job or service worker) | `Error: interrupted` |
 | Nesting | 64 scripts deep | "scripts are nested too deeply" |
 | Native stack | Half the thread's stack, as the framework declares it to the engine (`script::declare_thread_stack`), for the outermost script and the scripts it nests: 4 MiB on a request worker (8 MiB), 1 MiB on a service or job worker (2 MiB; 4 MiB in Debug, whose workers have 8 MiB for its larger frames), on the main thread of `moqui load` and `moqui test`, half the stack limit (`ulimit -s`) less the arguments, the environment and 1 MiB, so about 3.5 MiB at the default 8 MiB (not declared when the limit is `unlimited` or under 3 MiB). 1 MiB on a thread not declared | "scripts are nested too deeply for the thread's stack", or the engine's "stack overflow" |
 | Value nesting | 200 levels of arrays and objects in a value that crosses to the framework | "value is cyclic or nested too deeply" |
+
+When the cache pressure check finds a runtime's reserved bytes past half the cap, it collects and drops its caches, and
+a runtime still past it starts again at the next script.
+
+A ServiceJob run records how much of the heap it used: the highest reserved bytes of its thread's runtime from the
+service call's start to its end. The job's span has it as `moqui.script.heap_peak_bytes`, and the metric
+`moqui.script.heap_peak` records it by `moqui.job.name` ([Monitoring](../tools/Monitoring.md)). With
+`MOQUI_SCRIPT_STATS_FILE=<file>` set, on a server too, each run appends a JSON line,
+`{"job","runId","outcome","ms","heapPeak"}` (`heapPeak` is null when no script ran). A run that comes near the cap is
+one to split into smaller pieces.
 
 There are no instruction or iteration counts: a loop is stopped only by the time limit. The engine interprets
 bytecode with no JIT, so heavy loops belong in the framework's helpers or in Rust ([Heavy

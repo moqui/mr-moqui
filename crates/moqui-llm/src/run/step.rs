@@ -83,9 +83,9 @@ impl SideSpend {
 const SCHEMA_REPAIR: &str = "You fix the arguments of a tool call so that they fit the tool's JSON schema. Keep the values \
 the call meant, convert them to the schema's types, and leave out what has no place in it. Answer with only the arguments \
 as one JSON object.";
-/// The tool calls of a run on a model that sets no `max-tool-calls` (plan 7.9): small and standard prompt variants.
+/// The tool calls of a run on a small model that sets no `max-tool-calls` (plan 7.9). A standard model's follow the run's
+/// step cap ([`Budget::turn_tool_calls`]).
 pub(crate) const SMALL_TOOL_CALLS: u32 = 12;
-pub(crate) const STANDARD_TOOL_CALLS: u32 = 30;
 /// Independent reads run at most this many at a time, fewer when the connection pool has less room
 /// ([`super::Engine::parallel_reads`]).
 pub(crate) const PARALLEL_READS: usize = 4;
@@ -1026,10 +1026,19 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     };
     let screen = (run.caps.has(caps::SCREEN) && crate::screen::installed())
         .then(|| ScreenHandle::new(&run.conversation_id).sized(target.model.behavior.screen_size));
+    // a model's own max-tool-calls, else a small model's 12, is a cap the model is told to answer within; a standard
+    // model's calls follow the run's step cap, at which an interactive run asks the user to go on as at its steps
+    let follows_steps = target.model.behavior.max_tool_calls.is_none()
+        && variant == crate::conf::PromptVariant::Standard
+        && budget.caps.max_tool_calls.is_none();
     let model_tool_calls = target.model.behavior.max_tool_calls.unwrap_or(match variant {
         crate::conf::PromptVariant::Small => SMALL_TOOL_CALLS,
-        crate::conf::PromptVariant::Standard => STANDARD_TOOL_CALLS,
+        crate::conf::PromptVariant::Standard => budget.caps.max_steps.unwrap_or(u32::MAX),
     });
+    let mut budget = budget;
+    if follows_steps && run.caps.interactive() {
+        budget.turn_tool_calls = budget.caps.max_steps;
+    }
     let mut turn = Turn {
         screen,
         factory: Arc::clone(factory),
@@ -1338,7 +1347,13 @@ impl Turn {
             let text = format!("the run reached its {} limit", exhausted.as_str());
             return fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
         }
-        let text = format!("This run reached its limit of {}. Continue?", exhausted.as_str());
+        // steps, and a standard model's tool calls that follow them, are the user's turns
+        let turns = exhausted == Exhausted::Steps
+            || (exhausted == Exhausted::ToolCalls && self.budget.turn_tool_calls.is_some());
+        let text = match self.budget.caps.max_steps {
+            Some(max) if turns => format!("This run reached its limit of {max} turns. Continue?"),
+            _ => format!("This run reached its limit of {}. Continue?", exhausted.as_str()),
+        };
         let holder = self.sink.holder().clone();
         let question_id = quietly(|| {
             in_tx(&facade, || {
@@ -1633,10 +1648,11 @@ impl Turn {
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
         }
         let json_tools = frozen.json_tools;
-        let window = Window::for_model(
+        let window = Window::for_agent(
             &target.model,
             None,
             target.reasoning != crate::conf::ReasoningLevel::None,
+            self.agent.min_context_window,
         );
         let holder = self.sink.holder().clone();
         let compactor = Compactor {
@@ -2556,7 +2572,19 @@ impl Turn {
         if self.budget.caps.max_tool_calls.is_some_and(|max| calls_so_far >= max) {
             return Err("This run has used all of its tool calls.".to_string());
         }
-        // the model's own budget a turn (plan 7.9: 12 for a small model, 30 for a large one)
+        // past the run's turns an interactive run asks the user before its next step; this call waits for that
+        if self.budget.turn_tool_calls.is_some_and(|max| calls_so_far >= max) {
+            return Err(tools::format::ToolError::new(
+                "budget",
+                format!(
+                    "This call is past the run's limit of {} turns. The user is asked whether to go on; when they do, \
+                     call it again.",
+                    self.budget.turn_tool_calls.unwrap_or_default()
+                ),
+            )
+            .to_text());
+        }
+        // the model's own budget a run (plan 7.9: 12 for a small model; a standard one's follow the step cap)
         if calls_so_far >= self.model_tool_calls {
             return Err(tools::format::ToolError::new(
                 "budget",

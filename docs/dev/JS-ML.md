@@ -2,7 +2,8 @@
 
 What a model script has: `ec.ml`, PyTorch's names on candle, and `ec.logger`. It is for someone writing or porting a
 model script (an embedding model, speech to text, text to speech, a small chat model) from a Python reference. The
-design is [Machine-Learning §2.1](../../plans/Machine-Learning.md#21-the-engine-moqui-ml-and-ecml); the bindings are
+design is [Machine-Learning §2.1](../../plans/archive/Machine-Learning.md#21-the-engine-moqui-ml-and-ecml); the bindings
+are
 `crates/moqui-ml/src/js` and the declarations (`MoquiMlEc`, `MoquiMl`, `MoquiTensor`) are in `moqui-host.d.ts`
 ([JS-Types-Tooling](JS-Types-Tooling.md)).
 
@@ -40,9 +41,10 @@ resource or network access, and weight files only inside the model's directory. 
 | `stt` | `transcribe(model, pcm16k, {language, timestamps})`, or `open(model, opts)` giving `push(pcm)` and `finish()` |
 | `tts` | `voices(model)`, `speak(model, text, {voice, rate}, onFrame)` |
 | `vad` | `open(model)` giving `push(pcm)` |
-| `chat` | `info(model)`, `generate(model, messages, {max_tokens, temperature, stop, tools}, onToken)` |
+| `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` |
 
-A callback that returns `false` ends a `speak` or `generate` loop. The session's interrupt stops a script that does
+A callback that returns `false` ends a `speak` or `generate` loop. A script may have `reset(model)`, which gives the
+next caller of the session its model (the framework's chat script keeps its conversations' caches there). The session's interrupt stops a script that does
 not return. Wrap each step of a loop in `ec.ml.scope` ([Memory](#memory)).
 
 ```js
@@ -155,10 +157,10 @@ not tell is an option.
 
 | Class | Weights | Options |
 | --- | --- | --- |
-| `Linear` | `weight`, `bias` | a GGUF's quantized weight gives a quantized Linear |
+| `Linear` | `weight`, `bias` | a GGUF's quantized weight, or a quantizing load's, gives a quantized Linear (its `weight` is `null`); `rows(ids)` gives the Linear of only those outputs (a vocabulary's few rows of an output head), a quantized weight's rows taken as they are |
 | `Conv1d`, `Conv2d` | `weight`, `bias` | `stride`, `padding`, `dilation`, `groups` |
 | `ConvTranspose1d` | `weight`, `bias` | the same and `output_padding` |
-| `Embedding` | `weight` | |
+| `Embedding` | `weight` | a quantized table (a GGUF's) stays quantized, only the rows looked up dequantized (its `weight` is `null`); `hold: 'file'`: the table at the file's dtype in a quantizing load (bf16, half of f32's bytes), its rows given at the load's dtype; another load gives what it holds |
 | `LayerNorm`, `RMSNorm` | `weight`, `bias` | `eps` |
 | `GroupNorm` | `weight`, `bias` | `num_groups`, `eps` |
 | `BatchNorm1d` | `running_mean`, `running_var`, `weight`, `bias` | `eps` |
@@ -193,9 +195,10 @@ compute, in the same order. `lib/transformer.js` builds one per layer unless its
 
 ## Weights
 
-`ec.ml.load(files, {dtype, device, verify})` reads one or more `.safetensors` files, a `model.safetensors.index.json`
-or one `.gguf` and gives a state dict: `get(name)`, `has(name)`, `is_quantized(name)`, `shape(name)`, `keys()`,
-`prefix(p)`, `meta(key?)`, and `format`, `dtype`, `device`. A relative name is under the model's directory; an
+`ec.ml.load(files, {dtype, device, verify, quantize, only})` reads one or more `.safetensors` files, a
+`model.safetensors.index.json` or one `.gguf` and gives a state dict: `get(name)`, `has(name)`, `is_quantized(name)`,
+`shape(name)`, `keys()`, `prefix(p)`, `meta(key?)`, `config()`, and `format`, `dtype`, `device`, `quantize`.
+`only: 'decoder.'` loads only the tensors whose names start with it (a speech codec's decoder without its encoder). A relative name is under the model's directory; an
 absolute one must be inside it too. A session with no model directory opens no file. Loads go through a process-wide cache, so every session shares one copy
 ([moqui-ml](../../crates/moqui-ml/README.md)); floating point loads at float32 on the CPU unless a dtype is asked for.
 The session holds each whole load (not only what its layers use) until it ends, so a script may drop the state dict
@@ -205,13 +208,60 @@ load in `load()`, not per request.
 A pickle (`.bin`, `.pt`) is refused. `ec.ml.state_dict({name: tensor})` makes one from tensors (tests, derived
 weights).
 
+A GGUF of the `llama`, `qwen2` or `qwen3` architecture reads by transformers' names, as its safetensors would
+(`model.layers.3.self_attn.q_proj.weight` for llama.cpp's `blk.3.attn_q.weight`, `model.embed_tokens.weight`,
+`model.norm.weight`, `lm_head.weight`); its own names answer too, and `keys()` lists transformers'. llama.cpp's
+converter permutes a Llama's query and key rows for its interleaved rotary embedding; they are put back at load, a
+quantized tensor's rows moved whole, so the half style applies as to the safetensors (Qwen2 and Qwen3 are not
+permuted). `config()` gives the `config.json` the metadata stands for: `model_type`, layers, heads, key/value heads,
+`head_dim`, hidden and FFN sizes, `rms_norm_eps`, `rope_theta` and any `rope_scaling` the file names,
+`max_position_embeddings` (the file's context length), `vocab_size`, `tie_word_embeddings` (no `output.weight`), and
+the BOS, EOS and padding ids; `null` for another architecture or a safetensors load. Llama 3's rotary scaling is in a
+GGUF as the factors of `rope_freqs.weight` (kept by that name), which `lib/transformer.js` divides by. A quantized
+weight stays quantized: `nn.Linear` multiplies it so, and `nn.Embedding` looks rows up in it, dequantizing only those.
+
+`quantize: 'q8_0'` multiplies linear weights at 8 bits on candle's CPU, where a decode step is bound by reading its
+weights, and holds them only so. A quantizing safetensors load reads no tensor up front: each is read at its first use
+from the file the load opened (kept open: a file replaced or deleted since still reads as it was, one changed in place
+is refused) and kept. A matrix that `nn.Linear` or `nn.DecoderLayer` takes, whose rows are whole blocks of 32, is
+quantized straight from the file's bytes (a few rows at a time in f32) and only the q8_0 copy is kept (1.0625 bytes a
+weight against f32's 4); `get` reads the dense tensor at the load's dtype and keeps it, or for a weight a layer took
+quantized gives a copy it does not keep; `nn.Embedding`'s `hold: 'file'` keeps a table at the file's bf16 (a tied
+output head keeps both, the table and the q8_0 head); a tensor nothing takes is never read. `is_quantized` answers true once a
+layer took the weight quantized. A quantizing load is its own in the cache: a session loading the same files dense
+does not share it. On a GPU, on Burn and for a GGUF the option changes nothing. Nothing is written: the publisher's
+files are read as they are. Qwen3-ASR's step is about twice as fast with the same transcripts, in about a quarter of
+f32's memory; Qwen3-TTS keeps up in real time on a CPU but speaks less faithfully (plans/archive/Machine-Learning.md
+D35, D40); the catalog sets it for both.
+
 ## Generating
 
-- `new ec.ml.KVCache({dim: 2, max_len})`: `append(k, v)` gives the keys and values so far, grown in place;
-  `k`, `v`, `length`, `max_len`, `truncate(n)`, `reset()`, `clone()`.
+- `new ec.ml.KVCache({dim: 2, max_len})`: `append(k, v)` gives the keys and values so far, grown in place (buffers
+  that double as they fill, up to `max_len`); `k`, `v`, `length`, `max_len`, `capacity` (the positions the buffers
+  have room for), `bytes` (the buffers' bytes, keys and values), `truncate(n)`, `reset()`, `clone()`. After
+  `truncate(n)` the next append copies the kept positions into new buffers (no longer than the old ones, never
+  doubled), so a view taken before is never written; `truncate(n, {in_place: true})` appends into the same buffers
+  with no copy, for a script that holds no view past `n` (a chat's cache between turns).
 - `ec.ml.sample(logits, {temperature, top_k, top_p, repetition_penalty, history, seed})`: a token id for `(vocab,)`,
   an array for `(batch, vocab)`; temperature 0 is greedy. Without `seed` it draws from `manual_seed`'s generator;
   `new ec.ml.Sampler(seed).sample(logits, opts)` keeps a generator of its own for a decoding loop.
+- `new ec.ml.Grammar(tokenizer, spec)` holds the output to a JSON schema (`{schema}`) or to a tool call (`{tools:
+  [{name, parameters}], name_key, args_key}`, the tools also as Chat Completions' `{type, function}`; the keys `name`
+  and `arguments` by default, Llama 3's `parameters`): `mask(logits)` gives the logits `(..., vocab)` with every token
+  that cannot continue the value at minus infinity, `accept(id)` and `accept_text(text)` take the output (false, the
+  state unchanged, when not allowed), `done` says the value is complete, `reset()` starts again. Where the grammar
+  allows no token (the alternatives that could go on were past its limit of 64 kept at once) `mask` gives the logits
+  unmasked, and `accept` then refuses the token sampled. A schema with an object of more than 64 required properties
+  is refused (a `RangeError`). A tool call is
+  `{"<name_key>": <one of the names>, "<args_key>": <that tool's parameters>}`. The schema subset: `object` (its
+  `properties` only, each at most once in any order, the `required` ones before the close; one of no `properties` is
+  any object), `array` (`items`, `minItems`, `maxItems`), `string`, `number`, `integer`, `boolean`, `null`, a list of
+  types, `enum` and `const` of any values, `anyOf` and `oneOf`, OpenAPI's `nullable`. Anything else (`$ref`, `allOf`,
+  `pattern`, `format`, lengths, ranges, `additionalProperties`) is not held: that part is any JSON value. At most 12
+  bytes of whitespace in a row between parts, numbers of at most 24 characters, strings of whole UTF-8 characters
+  with JSON's escapes. A special token (one with no text, `<|im_end|>`) is never allowed; a script stops masking once
+  `done`. The mask walks a trie of the vocabulary's token bytes, made once per tokenizer, so a step costs the tokens
+  that can start as the schema allows (inside a free string, every token of plain text passes at once).
 - `ec.ml.chat_template(template, messages, {tools, add_generation_prompt, ...extra})` renders a Hugging Face chat
   template as transformers' `apply_chat_template` does (minijinja with `trim_blocks`, `lstrip_blocks`, loop controls,
   `namespace`, Python's string and dict methods, `raise_exception`, `strftime_now`, and Python's `tojson`). Every
@@ -235,7 +285,9 @@ a `.gguf`, or a GGUF state dict. Each file a directory's tokenizer reads must re
 Face's option) encodes a special token's text inside `text` as ordinary text, so untrusted text (a document, a query)
 cannot carry a control token such as `<|im_end|>`, while the template's own special tokens are still added (the first
 such call keeps a second copy of the tokenizer). `decode(ids, {skip_special_tokens})` takes an array, a typed array or
-a tensor; `token_to_id`, `id_to_token`, `vocab_size`.
+a tensor; `token_to_id`, `id_to_token`, `vocab_size`, and `added_tokens`: the text of every added token, special or
+not (a GGUF's control and user-defined tokens), which an encode turns into the token wherever it occurs, so a chat
+script makes them ordinary text in untrusted messages (`ml/chat.js`).
 
 ## Files
 
@@ -270,29 +322,34 @@ own names and its `config.json`:
   layer's weights are read) and a part per frame, so pushing a few frames at a time is cheaper per frame than one.
 
 The framework's `ml/lib/transformer.js` is a decoder-only transformer with settings (Qwen3 first, Llama-like models
-by the same settings): `config(json, overrides)` from a checkpoint's `config.json`, `load(sd, settings)` by the
+by the same settings): `config(json, overrides)` from a checkpoint's `config.json` or a GGUF's `sd.config()` (linear and
+Llama 3 rotary scaling; a GGUF's `rope_freqs.weight`), `load(sd, settings)` by the
 checkpoint's own weight names, `pad(rows, {pad_id, side})`, and `forward(model, ids, {attention_mask, cache,
 logits_at, vocab_rows})` for a batched prefill or a decode step over `new_cache(model)`, with logits only at the
 positions and for the token ids asked. A model fed embeddings instead of token ids (a speech model's talker) passes
 `inputs_embeds` `(batch, seq, hidden)` with `ids` `null`, and names its embeddings with the `embed` override (`null`
-for none). Its header comment is the reference; `ml/qwen3_embed.js`, `ml/qwen3_rerank.js` and `ml/qwen3_tts.js` are
-written on it, and `ml/qwen3_asr.js` on it and `lib/audio_encoder.js` (a prefill over embeddings it makes itself: a
+for none). Its header comment is the reference; `ml/qwen3_embed.js`, `ml/qwen3_rerank.js`, `ml/qwen3_tts.js` and `ml/chat.js` (any of its
+architectures from a published GGUF, unchanged) are written on it, and `ml/qwen3_asr.js` on it and `lib/audio_encoder.js` (a prefill over embeddings it makes itself: a
 view of the model whose `embed.forward` gives them) ([Built-In-Models](../ai/Built-In-Models.md#the-frameworks-models)).
 
 ## Devices
 
-`ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, default, compiles}`; the
-session's is `default`. `compiles` is true for a device that compiles its kernels at run time (Burn's GPUs: CubeCL
-compiles and autotunes each new kernel on first use, kept on disk under the models location's `.kernels`), where a
-model's load runs its common shapes once so its first call is not the slow one. The hardware detection may add to
+`ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, engine, default, accelerate,
+compiles}` (`engine`: `candle` or `burn`);
+the session's is `default`, and `accelerate` is true for candle's CPU in an Accelerate build. `compiles` is true for a
+device that compiles its kernels at run time (Burn's GPUs: CubeCL compiles each new kernel on first use, and on Metal
+autotunes it, kept on disk under the models location's `.kernels`), where a model's load runs its common shapes once
+so its first call is not the slow one. The hardware detection may add to
 each entry.
 
-The devices are of the session's tensor engine, `ml@engine` ([Built-in models](../ai/Built-In-Models.md#the-engine-and-its-settings)):
+The devices are of the session's tensor engine, the engine its device needs (`ml@engine` `auto`: candle's on the
+CPU, Burn's on Vulkan; [Built-in models](../ai/Built-In-Models.md#sessions-on-their-devices-engine)):
 on candle `cpu`, `metal` and `cuda`; on Burn `cpu` (its Flex backend), `cuda`, `vulkan` (`vulkan:1` for the second
 discrete GPU) and `metal` (CubeCL's, through wgpu's Metal). A script reads the same on either: the dtypes (a comparison gives `uint8`), the results within each
-operation's tolerance (Burn's CUDA multiplies f32 matrices in TF32, about 1e-3 relative), and for a bad operation
+operation's tolerance (Burn's CUDA multiplies f32 matrices in TF32, about 7e-4 times the square root of the inner
+dim), and for a bad operation
 (shapes, dtypes, dims, an index past its dim) candle's error. A GPU that lacks a dtype (NVIDIA's Vulkan has no
-bfloat16, Metal and some Vulkan GPUs no float64) refuses a tensor of it, where a load converts to float32. Tensors of
+bfloat16, Metal and Vulkan no float64) refuses a tensor of it, where a load converts to float32. Tensors of
 two engines do not meet in one session, and `x.to('vulkan')` on candle (or `'metal'` on Burn without `burn-metal`) is
 an error.
 

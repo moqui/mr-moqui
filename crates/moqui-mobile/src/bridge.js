@@ -482,6 +482,18 @@
                 country: options && options.country ? String(options.country) : null, near: options && Array.isArray(options.near) ? options.near.map(Number) : null,
                 limit: options && options.limit ? Number(options.limit) : null })
         }),
+        // speech on this phone (plans/archive/Machine-Learning.md §2.10), which the shell's moqui.speech tries first: the desktop's
+        // commands and shapes ({built, models}, never a path; built false in an app without the speech feature), a
+        // download the person agreed to (wifiOnly: it waits for Wi-Fi or another unmetered network), its cancel and a
+        // removal; a recording's text (16-bit 16 kHz mono samples in base64) and a text read aloud (a 24 kHz WAV in base64)
+        speech: Object.freeze({
+            models: () => shellAsk("speech_models", { action: "list" }),
+            download: (id, wifiOnly) => shellAsk("speech_models", { action: "download", id: String(id || ""), wifiOnly: wifiOnly === true }),
+            cancel: (id) => shellAsk("speech_models", { action: "cancel", id: String(id || "") }),
+            remove: (id) => shellAsk("speech_models", { action: "remove", id: String(id || "") }),
+            transcribe: (audio, language) => shellAsk("speech_transcribe", { audio: String(audio || ""), language: language ? String(language) : null }),
+            speak: (text, voice) => shellAsk("speech_speak", { text: String(text || ""), voice: voice ? String(voice) : null })
+        }),
         // the shell's call joined or over (WebrootCall.js): the phone's native call (MT2) is kept while it lasts
         callState: (callSessionId, state, name) => shellAsk("call_state", { callSessionId: String(callSessionId || ""), state: String(state || ""),
             name: name ? String(name) : null })

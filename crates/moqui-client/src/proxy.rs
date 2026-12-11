@@ -263,6 +263,11 @@ impl Proxy {
             }
             if let Some(key) = key {
                 builder = builder.header("login_key", key);
+                // the server's speech for the shell's moqui.speech (plans/archive/Machine-Learning.md §2.6, §2.10): the
+                // gateway takes the account's key as a bearer token, as OpenAI's clients send it, and nothing else
+                if origin == crate::SHELL_ORIGIN && gateway_speech(&request.path) {
+                    builder = builder.header("Authorization", format!("Bearer {key}"));
+                }
             }
             if !body.is_empty() {
                 builder = builder.body(body.clone());
@@ -298,6 +303,16 @@ impl Proxy {
             response,
         })
     }
+}
+
+/// The gateway's speech, which the shell's `moqui.speech` uses when the device has no model: the only paths its key
+/// goes to as a bearer token.
+pub const GATEWAY_SPEECH: [&str; 2] = ["/llm/v1/audio/transcriptions", "/llm/v1/audio/speech"];
+
+/// Whether `path` (with any query) is one of [`GATEWAY_SPEECH`].
+pub fn gateway_speech(path: &str) -> bool {
+    let bare = path.split_once('?').map_or(path, |(bare, _)| bare);
+    GATEWAY_SPEECH.contains(&bare)
 }
 
 /// Whether another site started the request: its `Origin` is not the app's, or its `Sec-Fetch-Site` is not

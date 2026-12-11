@@ -9,6 +9,8 @@ Rust code here.
   `cargo test` at the root do not reach them. `tauri-plugin-sim-sms` and `tauri-plugin-sim-dialer`, the phone APK's
   plugins, are members of `moqui-mobile`'s workspace (their `package.workspace`), tested there
   ([their READMEs](tauri-plugin-sim-sms/README.md), `./moq test-clients mobile`).
+- **The release tools** are `moqui-release`, a binary of its own that `./moq release-audit`, `release-test`,
+  `release-version` and `release-tag` run ([its README](moqui-release/README.md)).
 - **The binary** is `moqui` (crates/moqui), or the generated `target/moqui-app` when a component under
   `runtime/components/addon` has crates of its own; `./moq build` makes either ([Build-Test](../docs/Build-Test.md#build)).
 

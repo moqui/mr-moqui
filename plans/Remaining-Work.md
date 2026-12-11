@@ -189,6 +189,8 @@ comes after v0.1.0 is in [Future-Plans](Future-Plans.md#dev-aide).
 | Hosted roots in the terminal twin: its Workspace saves a hosted root's file as a commit named "Edit <path>", with no message asked and none of the browser's hosted-root details | [§4.10](archive/design-dev-aide.md#410-projects-code-reviewed), `screen/DevAide/WorkspaceTui.xml` |
 | Load the changed records leaves a record with no whole primary key out: not compared or written, so only Load this file loads it | [§12](archive/design-dev-aide.md#12-data-files-and-new-components), `src/data_load.rs` |
 | The TypeScript checker takes a component's `script/` files only, not the inline scripts of XML (a `<script>` in actions) | [§5.4](archive/design-dev-aide.md#54-javascript), `screen/devstatic/DevAideTypes.js` |
+| Developing an app in place (mr-marble as the work, not a site to extend) needs upstream edits on and the app named a site component, and the brief has to say so, since the prompt and `site-customizing` say "extend, do not fork". A way to say "this root is the work" (a Workspace choice, or the current task's root) that `artifact`, `check` and the prompt honour | `prompt/dev.md`, `skill/site-customizing.md`, `src/workspace.rs` `may_write` |
+| The agent's screen sessions are read-only, so a screen whose actions write when it renders cannot be looked at by the agent. BOSS's Duplicates still does: `get#DuplicatePairs` calls `find#PartyDuplicates`, which updates the duplicate flags (Marble's Find Duplicates was split Dec 10: it renders `find#PartyDuplicateMatches`, read only, and Check again sets the flags). The same split there: read with `find#PartyDuplicateMatches`, refresh from a transition or the job | mr-boss `Commons/Contacts/Duplicates.xml`, `get#DuplicatePairs` |
 
 ## Search
 
@@ -340,6 +342,11 @@ items) and say how apps plug into the framework in §1.5. The framework items th
   split out; an `entity-create` of an existing primary key inside a tx-commit rule did not fail on the in-memory test
   driver (noticed while testing HL-025): the driver (`moqui-entity` `testing.rs`) knows no primary keys, so a
   duplicate insert is kept; giving it the entities' keys needs a whole run of the unit tests to fix what it exposes.
+- **ffmpeg-sys-next 9.1.2 in mr-gpl-helper:** its 9.1.1 links QTKit in every static macOS build, and the SDK's QTKit
+  has no arm64 slice, so building the helper's media subcommand on Apple silicon warns
+  "ld: ignoring file ... QTKit.tbd: missing required architecture arm64" (harmless: nothing uses QTKit). Fixed upstream
+  on 2026-12-10 (zmwangx/rust-ffmpeg-sys PR #141, QTKit on x86_64 only), not yet released: take 9.1.2 when it is
+  (`cargo update -p ffmpeg-sys-next` in `helpers/mr-gpl-helper`) and see the warning gone.
 - **Process-wide global state:** the notify bus and its origin id, the transaction deadline slots and lock tracking, the QZ signer, and `LAST_BOOTED`. One factory runs per process outside tests; `LAST_BOOTED` and the single deadline timer are process-level by design, and the notify bus and lock tracking have no factory handle at their call sites. From the [Code-Quality-Review](archive/Code-Quality-Review.md#not-done-or-left-as-noted).
 
 ## Java functionality review

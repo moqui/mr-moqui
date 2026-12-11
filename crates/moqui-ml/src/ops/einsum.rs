@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `torch.einsum` (plans/Machine-Learning.md §2.1.2), which candle lacks: an equation in Einstein notation over one or
-//! more operands, with `...` for broadcast dims and an implicit output (the labels used once, in order) when there is no
+//! `torch.einsum` (plans/archive/Machine-Learning.md §2.1.2), which candle lacks: an equation in Einstein notation over
+//! one or more operands, with `...` for broadcast dims and an implicit output (the labels used once, in order) when
+//! there is no
 //! `->`. Operands are contracted left to right; each pair becomes one batched matrix multiply (batch, kept and summed
 //! labels permuted into place), a label no later operand or the output needs being summed out first. A label repeated
 //! within one operand (a diagonal, `ii->i`) is not supported.

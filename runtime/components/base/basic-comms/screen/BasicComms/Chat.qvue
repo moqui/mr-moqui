@@ -42,7 +42,8 @@ along with this software (see the LICENSE.md file). If not, see
     a side value: People (members), Media (a grid; the viewer swipes), Files, Voice (players), Links, Reactions and Pinned,
     each paged by its server cursor and more as it scrolls; an encrypted room's files are decrypted and sorted into them
     here, its links found in the messages opened here. With no text the composer's Send is a microphone: a voice note
-    (MediaRecorder) goes up as a sound file and is sent, and plays in the message. A message may be a poll
+    (MediaRecorder) goes up as a sound file, kept as Ogg Opus, and is sent, and plays in the message with its waveform and
+    length; a video shows its poster and length (Media §2.5: what the server made of them). A message may be a poll
     (/poll or the composer's poll button), a forward (Forward… in its menu: the server quotes it) and has text cards of
     its links (no pictures; its sender removes them). An encrypted room (C7, New room's Encrypted; docs/interfaces/Chat-Keys.md
     "Encrypted rooms") is encrypted and decrypted in this browser (moqui.chat.sealMessage, openEvents, openEvent over
@@ -457,9 +458,25 @@ const sizeText = (bytes) => {
     if (n < 1024 * 1024) return Math.round(n / 1024) + ' KB';
     return (n / 1024 / 1024).toFixed(1) + ' MB';
 };
-const isImage = (file) => /^image\/(png|jpe?g|gif|webp)$/i.test((file && file.contentType) || '');
+// a HEIC photo with a JPEG rendition shows as one: the attachment transition sends the rendition inline (Media §2.1)
+const isImage = (file) => /^image\/(png|jpe?g|gif|webp)$/i.test((file && file.contentType) || '') || !!(file && file.rendition);
 const isVideo = (file) => /^video\//i.test((file && file.contentType) || '');
 const isAudio = (file) => /^audio\//i.test((file && file.contentType) || '');
+// a sound's or video's length as m:ss, or h:mm:ss (make#AttachmentMedia, Media §2.5)
+const durationText = (ms) => {
+    const seconds = Math.max(0, Math.round(Number(ms || 0) / 1000));
+    const pad = (n) => String(n).padStart(2, '0');
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    return hours ? hours + ':' + pad(minutes) + ':' + pad(seconds % 60) : minutes + ':' + pad(seconds % 60);
+};
+// a sound's waveform as bar heights in percent, the loudest full: its peaks are the base64 of bytes, each 0 to 255
+const waveBars = (file) => {
+    let peaks = [];
+    try { peaks = Array.from(atob(String((file && file.peaks) || '')), (c) => c.charCodeAt(0)); } catch (e) { peaks = []; }
+    const top = Math.max(1, ...peaks);
+    return peaks.map((peak) => Math.max(8, Math.round(peak * 100 / top)));
+};
 // the details view (Comms-Messaging §5.1): one pane with tabs, each a side value, so Back and Esc close it as any pane
 const DETAIL_TABS = ['members', 'boards', 'media', 'files', 'voice', 'links', 'reactions', 'pinned'];
 // the tabs of the room's files: the types each keeps on the server (files) and here (an encrypted room's, sorted here)
@@ -680,7 +697,10 @@ const messageTemplate = `
                     <!-- a voice note or other sound plays here (an encrypted room's once decrypted) -->
                     <div v-else-if="room.isAudio(file)" class="column q-mt-xs m-chat-audio" :data-file="file.chatAttachmentId" @click.stop>
                         <div class="row items-center no-wrap">
-                            <audio v-if="room.mediaUrl(file)" :src="room.mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="max-width:min(300px, 100%);height:40px"></audio>
+                            <audio v-if="room.mediaUrl(file) && !room.unplayable[file.chatAttachmentId]" :src="room.mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="max-width:min(300px, 100%);height:40px"
+                                    @error="room.unplayable[file.chatAttachmentId] = true"></audio>
+                            <!-- one the browser cannot play (AMR while its copy is made, Media §2.5): its download -->
+                            <q-btn v-else-if="room.unplayable[file.chatAttachmentId]" flat dense no-caps icon="sym_o_download" class="m-tonal" :label="file.fileName" @click="room.download(file)"></q-btn>
                             <q-btn v-else flat dense no-caps icon="sym_o_play_arrow" class="m-tonal" :label="room.t('Play the voice note')" @click="room.openMedia(file)"></q-btn>
                             <!-- its text (transcribe#VoiceNote): not in an encrypted room, whose files the server cannot read -->
                             <q-btn v-if="!(file.sealed || file.encrypted)" flat dense round size="sm" icon="sym_o_subtitles" class="q-ml-xs m-chat-voice-text-btn"
@@ -688,7 +708,22 @@ const messageTemplate = `
                                     :aria-label="room.voiceTextOpen(file) ? room.t('Hide the text') : room.t('Show the text')" @click="room.toggleVoiceText(file)">
                                 <q-tooltip>{{room.voiceTextOpen(file) ? room.t('Hide the text') : room.t('Show the text')}}</q-tooltip></q-btn>
                         </div>
+                        <!-- its waveform and length (make#AttachmentMedia, Media §2.5), when the server made them -->
+                        <div v-if="file.peaks || file.durationMs" class="row items-end no-wrap q-mt-xs q-px-xs m-chat-wave" style="height:22px;max-width:min(300px, 100%)">
+                            <div v-for="(height, index) in room.waveBars(file)" :key="index" aria-hidden="true"
+                                    :style="{ height: height + '%', width: '3px', minHeight: '2px', marginRight: '1px', borderRadius: '1px', background: 'currentColor', opacity: 0.45 }"></div>
+                            <span v-if="file.durationMs" class="text-caption m-muted q-ml-sm m-chat-duration">{{room.durationText(file.durationMs)}}</span>
+                        </div>
                         <div v-if="room.voiceTextOpen(file)" class="text-body2 q-mt-xs q-px-sm m-chat-voice-text" style="max-width:min(340px, 100%);white-space:pre-wrap">{{room.voiceTexts[file.chatAttachmentId].text}}</div>
+                    </div>
+                    <!-- a video with its poster and length (make#AttachmentMedia, Media §2.5): played in the viewer -->
+                    <div v-else-if="room.isVideo(file) && file.poster && !(file.sealed || file.encrypted)" class="relative-position q-mt-xs cursor-pointer m-chat-video-poster"
+                            :data-file="file.chatAttachmentId" @click.stop="room.preview(file, item.attachments, item.eventSeq)">
+                        <img :src="room.posterUrl(file)" :alt="file.fileName" class="rounded-borders block" style="max-width:min(280px, 100%);max-height:200px" @load="room.imageLoaded()">
+                        <q-icon name="sym_o_play_circle" size="40px" color="white" class="absolute-center"></q-icon>
+                        <span v-if="file.durationMs" class="absolute-bottom-right q-ma-xs q-px-xs rounded-borders text-caption text-white m-chat-duration"
+                                style="background:rgba(0,0,0,0.6)">{{room.durationText(file.durationMs)}}</span>
+                        <q-tooltip>{{room.t('Play')}} {{file.fileName}}</q-tooltip>
                     </div>
                     <q-chip v-else dense square clickable :icon="room.fileIcon(file)" class="m-tonal q-ml-none"
                             @click.stop="room.isVideo(file) ? room.preview(file, item.attachments, item.eventSeq) : room.download(file)">
@@ -1616,6 +1651,11 @@ const composerTemplate = `
             </q-popup-proxy>
         </q-btn>
         <q-btn flat round dense size="sm" icon="sym_o_alternate_email" class="m-chat-mention-btn" :aria-label="room.t('Mention someone')" @click="insert('@')"><q-tooltip>{{room.t('Mention someone')}}</q-tooltip></q-btn>
+        <!-- dictation where the page has moqui.speech (the apps' shell, plans/archive/Machine-Learning.md §2.10): the device's model,
+            the server's speech, or the browser's where the server allows it; the text goes in the composer, never sent by itself -->
+        <q-btn v-if="dictateWay" flat round dense size="sm" :icon="dictation ? 'sym_o_stop_circle' : 'sym_o_keyboard_voice'" class="m-chat-dictate"
+                :color="dictation ? 'negative' : undefined" :loading="dictationBusy" :data-dictation="dictateWay" :aria-label="dictation ? room.t('Stop dictation') : room.t('Dictate')"
+                @click="toggleDictation"><q-tooltip>{{dictation ? room.t('Stop dictation') : room.t('Dictate')}}</q-tooltip></q-btn>
         <q-btn v-if="!room.sealed" flat round dense size="sm" icon="sym_o_ballot" class="m-chat-poll-btn" :aria-label="room.t('Make a poll')" :disable="room.offline" @click="room.openPoll(threadRoot || null, '')">
             <q-tooltip>{{room.t('Make a poll')}}</q-tooltip></q-btn>
         <q-btn v-if="!room.sealed" flat round dense size="sm" icon="sym_o_view_agenda" class="m-chat-card-btn-open" :aria-label="room.t('Make a card')" :disable="room.offline"
@@ -1681,7 +1721,7 @@ const chatComposer = {
     data() {
         composerCount += 1;
         return { uid: composerCount, body: '', files: [], picked: null, sending: false, draftTimer: null, voice: null, voiceNow: 0, voiceStarting: false, viewOnce: false,
-            nextRcsOnly: null, stickersOpen: false };
+            nextRcsOnly: null, stickersOpen: false, dictateWay: null, dictation: null, dictationBusy: false };
     },
     computed: {
         draftKey() { return draftPrefix() + this.room.roomId + (this.threadRoot ? ':' + this.threadRoot : ''); },
@@ -1936,7 +1976,7 @@ const chatComposer = {
                 ? blob.arrayBuffer().then((buffer) => new Blob([moqui.chat.webmWithDuration(new Uint8Array(buffer), elapsed)], { type }), () => blob)
                 : Promise.resolve(blob);
             // the voice note goes alone: text typed meanwhile and other files stay in the composer
-            timed.then((sound) => this.upload([new File([sound], fill(t('Voice note {when}'), { when: stamp }) + '.' + ext, { type })])).then(([stored]) => {
+            timed.then((sound) => this.upload([new File([sound], fill(t('Voice note {when}'), { when: stamp }) + '.' + ext, { type })], false, true)).then(([stored]) => {
                 if (!stored || !stored.chatAttachmentId) return;
                 this.files = this.files.filter((one) => one.key !== stored.key);
                 return this.room.sendMessage({ body: '', attachmentIds: [stored.chatAttachmentId], files: [stored], threadRoot: this.threadRoot || null });
@@ -1958,7 +1998,7 @@ const chatComposer = {
             this.removeFile(file);
             this.upload([original], true);
         },
-        upload(list, original) {
+        upload(list, original, voiceNote) {
             if (this.room.offline) { moqui.notifyMessages([{ type: 'info', message: t('Files go up when you are back online') }]); return Promise.resolve(); }
             // a room that goes out by text: the message's files share its total limit (phase 21)
             const limit = Number((this.room.bridgeCaps || {}).mediaMaxBytes || 0);
@@ -1982,6 +2022,8 @@ const chatComposer = {
                     const form = new FormData();
                     form.append('chatRoomId', this.room.roomId);
                     form.append('file', sealed ? sealed.blob : file, sealed ? 'encrypted' : file.name);
+                    // a voice note is kept as Ogg Opus with its waveform (Media §2.5); an encrypted room's stays the browser's ciphertext
+                    if (voiceNote && !sealed) form.append('voiceNote', 'true');
                     if (moqui.sessionToken) form.append('moquiSessionToken', moqui.sessionToken);
                     return moqui.request(this.room.url('upload'), { method: 'POST', params: form });
                 }).then((result) => {
@@ -2003,9 +2045,64 @@ const chatComposer = {
                 });
             }));
         },
-        removeFile(file) { this.files = this.files.filter((item) => item !== file); }
+        removeFile(file) { this.files = this.files.filter((item) => item !== file); },
+        // ---- dictation (moqui.speech): recorded until Stop, then its text inserted; the browser's recognizer inserts as it
+        // hears; a recording at most what transcribe takes (moqui.speech.maxDictationMs, under the device's 5 minutes; a
+        // voice note keeps VOICE_MAX_MS) ----
+        toggleDictation() {
+            if (this.dictation) { this.stopDictation(true); return; }
+            if (this.dictationBusy || !moqui.speech) return;
+            const language = (moqui.config && moqui.config.locale) || undefined;
+            moqui.speech.how('transcribe').then((way) => {
+                this.dictateWay = way;
+                if (!way || this.gone) return;
+                if (way === 'browser') {
+                    const listening = moqui.speech.listen({ language, onText: (text) => this.insert(String(text || '').trim() + ' '),
+                        onError: () => moqui.notifyMessages([{ type: 'warning', message: t('The dictation did not work') }]),
+                        onEnd: () => { if (this.dictation && this.dictation.listening === listening) this.dictation = null; } });
+                    this.dictation = { listening };
+                    return;
+                }
+                return navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+                    if (this.gone) { stream.getTracks().forEach((track) => track.stop()); return; }
+                    const recorder = new window.MediaRecorder(stream);
+                    const longest = Math.min(VOICE_MAX_MS, moqui.speech.maxDictationMs || VOICE_MAX_MS);
+                    const dictation = { recorder, stream, chunks: [], keep: false, timer: setTimeout(() => this.stopDictation(true), longest) };
+                    recorder.ondataavailable = (event) => { if (event.data && event.data.size) dictation.chunks.push(event.data); };
+                    recorder.onstop = () => this.dictationStopped(dictation, language);
+                    this.dictation = dictation;
+                    recorder.start(1000);
+                });
+            }).catch(() => moqui.notifyMessages([{ type: 'warning', message: t('The microphone could not be opened: allow it to dictate') }]));
+        },
+        stopDictation(keep) {
+            const dictation = this.dictation;
+            if (!dictation) return;
+            this.dictation = null;
+            if (dictation.listening) { dictation.listening.stop(); return; }
+            clearTimeout(dictation.timer);
+            dictation.keep = !!keep;
+            if (dictation.recorder.state === 'inactive') this.dictationStopped(dictation);
+            else dictation.recorder.stop();
+        },
+        dictationStopped(dictation, language) {
+            dictation.stream.getTracks().forEach((track) => track.stop());
+            if (!dictation.keep || !dictation.chunks.length || this.gone) return;
+            this.dictationBusy = true;
+            moqui.speech.transcribe(new Blob(dictation.chunks, { type: dictation.chunks[0].type || 'audio/webm' }), { language }).then((heard) => {
+                this.dictationBusy = false;
+                if (heard.text && !this.gone) this.insert((isEmptyHtml(this.body) ? '' : ' ') + heard.text);
+            }, (err) => {
+                this.dictationBusy = false;
+                moqui.notifyMessages([{ type: 'warning', message: t('The dictation did not work') + (err && err.message ? ': ' + err.message : '') }]);
+                // the server may have refused: the next press may go another way
+                moqui.speech.how('transcribe').then((way) => { this.dictateWay = way; }, () => {});
+            });
+        }
     },
     mounted() {
+        // dictation only where the page has moqui.speech and a way to it (the device's model, the server's, the browser's)
+        if (moqui.speech) moqui.speech.how('transcribe').then((way) => { if (!this.gone) this.dictateWay = way; }, () => {});
         const saved = this.room.sealed ? sealedDrafts[this.draftKey] : storage.get(this.draftKey);
         if (saved) this.body = saved;
         // the desktop client's drafts, once read
@@ -2016,6 +2113,7 @@ const chatComposer = {
         clearTimeout(this.draftTimer);
         this.gone = true;
         this.stopVoice(false);
+        this.stopDictation(false);
         this.saveDraft();
         this.room.unregisterComposer(this, this.threadRoot);
     },
@@ -2751,6 +2849,9 @@ const roomTemplate = `
                 @update:model-value="(value) => { settings.callE2ee = value; }"></q-toggle>
         <div v-if="sealed" class="text-caption m-muted">{{t('Every call in an encrypted room is end-to-end encrypted: no recording, captions, phones or guests.')}}</div>
         <div v-else class="text-caption m-muted">{{t('Only the people in a call hear and see it: no recording, captions, phones or guests. This is apart from the encryption of the messages.')}}</div>
+        <!-- a transcript of each call from its start (plans/archive/Machine-Learning.md §2.9): not where calls are end-to-end encrypted -->
+        <q-toggle v-if="!sealed && !settings.callE2ee" v-model="settings.keepTranscript" :label="t('Keep a transcript of each call')" class="q-mt-sm m-chat-room-call-transcript"></q-toggle>
+        <div v-if="!sealed && !settings.callE2ee" class="text-caption m-muted">{{t('The host keeps it from the start of the call; everyone in the call is told.')}}</div>
         <div class="row q-gutter-sm q-mt-md items-center">
             <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="settings.busy" @click="saveSettings"></q-btn>
             <q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn>
@@ -3099,7 +3200,7 @@ const chatRoom = {
             events: [], hasMoreBefore: false, hasMoreAfter: false, gapBefore: false, gapAfter: false, loadingOlder: false, loadingNewer: false,
             myLastRead: 0, dividerSeq: null, highlightSeq: null, atBottom: true, newBelow: 0, holdRead: false,
             hoverKey: null, tapKey: null, sheet: { open: false, item: null, inThread: false }, editing: null, replyTo: null, side: null,
-            swipeKey: null, swipeDx: 0, voiceTexts: {},
+            swipeKey: null, swipeDx: 0, voiceTexts: {}, unplayable: {},
             threadView: { rootSeq: null, events: [], loading: false }, pinned: { list: [], loading: false },
             boardsPane:{list:[],canCreate:false,loading:false,busy:false,name:""},
             threadsPane: { list: [], loading: false, hasMore: false, mine: false, next: null },
@@ -3477,8 +3578,12 @@ const chatRoom = {
         isImage,
         isVideo,
         isAudio,
+        durationText,
+        waveBars,
         fileIcon,
         url(name) { return this.base + '/' + name; },
+        // a video's poster (make#AttachmentMedia, Media §2.5)
+        posterUrl(file) { return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + '&poster=true'; },
         get(name, params) {
             return moqui.request(this.url(name), { params: params || {} }).then((result) => this.openPage(result.json || {}), (err) => {
                 // the desktop client offline, for what it does not keep: said where it shows (the gap, the room), not as an error
@@ -4628,6 +4733,8 @@ const chatRoom = {
                 add('thread', 'sym_o_forum', t('Reply in thread'), () => this.openThread(item.eventSeq));
             }
             add('copy', 'sym_o_content_copy', t('Copy text'), () => this.copyText(item));
+            // reading aloud where the page has moqui.speech (the apps' shell): also for accessibility
+            if (moqui.speech) add('read', 'sym_o_volume_up', t('Read aloud'), () => this.readAloud(item));
             add('link', 'sym_o_link', t('Copy link'), () => this.copyLink(item));
             if (this.isMember && !this.sealed) add('forward', 'sym_o_forward', t('Forward…'), () => this.openForward(item));
             if (this.canEdit(item)) add('edit', 'sym_o_edit', t('Edit'), () => this.startEdit(item));
@@ -4994,6 +5101,12 @@ const chatRoom = {
                 return;
             }
             this.confirm(t('Delete the message?'), message, t('Delete'), true).then(remove);
+        },
+        readAloud(item) {
+            const text = item.event.bodyText || plainOf(item.event.body);
+            if (!text || !moqui.speech) return;
+            moqui.speech.speak(text, { language: (moqui.config && moqui.config.locale) || undefined }).done
+                .catch((err) => moqui.notifyMessages([{ type: 'warning', message: t('The message could not be read aloud') + (err && err.message ? ': ' + err.message : '') }]));
         },
         copyText(item) {
             const text = item.event.bodyText || plainOf(item.event.body);
@@ -5829,7 +5942,8 @@ const chatRoom = {
         openSettings() {
             if (needsConnection()) return;
             this.settings = { open: true, roomName: this.room.roomName || '', topic: this.room.topic || '', visibility: this.room.visibilityEnumId || '',
-                callE2ee: !!this.room.callE2eeRequired, verifiedOnly: !!this.room.verifiedDevicesOnly, federated: !!this.room.federationEnabled, busy: false };
+                callE2ee: !!this.room.callE2eeRequired, verifiedOnly: !!this.room.verifiedDevicesOnly, federated: !!this.room.federationEnabled,
+                keepTranscript: !!this.room.keepCallTranscript, busy: false };
         },
         // ---- the room's bridges (C1, a bridge administrator) ----
         directionText(direction) {
@@ -5906,7 +6020,12 @@ const chatRoom = {
                     if (json.errors) { moqui.notifyMessages([], json.errors); throw json; }
                     if (moqui.crypto && moqui.crypto.settingsChanged) moqui.crypto.settingsChanged();
                 }) : () => null;
-            e2ee.then(verified).then(() => this.post('updateRoom', params)).then(() => {
+            // whether its calls keep a transcript (plans/archive/Machine-Learning.md §2.9), after the encryption, which refuses it
+            const transcript = () => !this.sealed && !this.settings.callE2ee && !!this.settings.keepTranscript !== !!this.room.keepCallTranscript
+                ? this.post('setCallTranscript', { chatRoomId: this.roomId, keep: this.settings.keepTranscript ? 'true' : 'false' }).then((json) => {
+                    if (json.errors) { moqui.notifyMessages([], json.errors); throw json; }
+                }) : null;
+            e2ee.then(verified).then(transcript).then(() => this.post('updateRoom', params)).then(() => {
                 this.settings = Object.assign({}, this.settings, { open: false, busy: false });
                 this.reloadMeta();
                 this.$emit('changed');

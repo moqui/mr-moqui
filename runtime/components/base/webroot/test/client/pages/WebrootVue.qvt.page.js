@@ -208,6 +208,23 @@ test("the shell mounts: links, dark mode, and the latest page address", async ()
         await Promise.resolve();
         assert.deepEqual(errors, [currentError], "the current request retains ordinary failure feedback");
 
+        // a form's submit the server answered with its screen again (screenAgain, url=".") at other parameters than the address's
+        // is that screen again: the submitted form takes the cursor, no other; the next navigation is another screen
+        const pack = { $el: { id: "PackItem" } }, other = { $el: { id: "AddLine" } };
+        moqui.formFocus.submit(pack, true);
+        vm.setUrl("/qapps/system/JobList?jobName=Demo&productId=P1", null, null, false);
+        assert.equal(moqui.formFocus.drawn(other), false, "another form does not take the cursor on the same screen");
+        assert.equal(moqui.formFocus.drawn(pack), true, "the submitted form does");
+        moqui.formFocus.submit(pack, true);
+        vm.setUrl("/qapps/system/JobList?jobName=Demo&productId=P2", null, null, false);
+        vm.setUrl("/qapps/system/JobList?jobName=Other", null, null, false);
+        assert.equal(moqui.formFocus.drawn(other), true, "a later navigation (a record walk) is another screen");
+        // an answer that is not the screen again (a copy landing on its new record at the same path) is another screen
+        moqui.formFocus.submit(pack, false);
+        vm.setUrl("/qapps/system/JobList?jobName=B", null, null, false);
+        assert.equal(moqui.formFocus.drawn(other), true, "a same-path answer to another record lets every form focus");
+        assert.equal(moqui.formFocus.again(pack), false);
+
         // A wizard ancestor stays mounted when browser Back supersedes its successful POST's step navigation.
         const wizard = qvt.components["m-subscreens-wizard"];
         const wizardVm = Object.assign(wizard.data(), wizard.methods, { $root: vm, activeIndex: 0,
@@ -470,7 +487,7 @@ test("a menu image of type icon is a Quasar icon name for q-icon, or CSS classes
     assert.doesNotMatch(shell, /navHistoryList|screenHistory/);
 });
 
-test("an m-screen-context registers with the root, follows its props and leaves on unmount; the latest one is the screen context", () => {
+test("an m-screen-context registers with the root, follows its props and leaves on unmount; the latest one is the screen context, posted once as a recent record", async () => {
     const options = qvt.rootOptions({ basePath: "/apps", linkBasePath: "/qapps", appRootPath: "" });
     const data = options.data();
     assert.deepEqual(data.screenContexts, []);
@@ -512,6 +529,50 @@ test("an m-screen-context registers with the root, follows its props and leaves 
     assert.deepEqual(root.screenContexts, []);
     // the canvas the reach list names is in the shell
     assert.match(qvt.components["m-qapps-root"].template, /<q-page-container id="m-canvas">/);
+
+    // Round 2 browser check (plans/archive/MR-Upgrade-Framework.md): the root's screenRecord watcher posts a record screen's record
+    // once to /apps/recentRecord, its path under the apps root; the same record and screen again does not, another does
+    const posted = [], original = moqui.request;
+    moqui.request = (url, opts) => { posted.push({ url, params: opts.params }); return Promise.resolve({}); };
+    try {
+        Object.assign(root, { userId: "U1", linkBasePath: "/qapps", currentPathList: ["marble", "Task", "TaskSummary"], extraPathList: [],
+            currentParameters: { workEffortId: "ACME-1" } });
+        Object.defineProperty(root, "currentLinkPath", { configurable: true, get: () => options.computed.currentLinkPath.call(root) });
+        const opened = (id) => { const task = make({ recordEntity: "mantle.work.effort.WorkEffort", recordId: id, title: id });
+            comp.mounted.call(task); options.watch.screenRecord.call(root, root.screenRecord); return task; };
+        comp.unmounted.call(opened("ACME-1"));
+        opened("ACME-1");
+        assert.equal(posted.length, 1);
+        assert.equal(posted[0].url, "/apps/recentRecord");
+        assert.deepEqual([posted[0].params.recordId, posted[0].params.screenPath, posted[0].params.screenParameters],
+            ["ACME-1", "marble/Task/TaskSummary", '{"workEffortId":"ACME-1"}']);
+        opened("ACME-2");
+        assert.equal(posted.length, 2);
+        // the palette's Recent (round 3): the server's list asked once a minute, its answer taken; a record the tab shows then
+        // goes first at once
+        moqui.request = (url) => { posted.push({ url }); return Promise.resolve({ json: { records: [{ app: "marble", recordEntity: "E",
+            recordId: "9", title: "Nine", path: "Task", parameters: {} }] } }); };
+        posted.length = 0;
+        await root.loadRecentRecords();
+        assert.equal(root.loadRecentRecords(), null);
+        assert.deepEqual(root.recentRecords.map((one) => one.title), ["Nine"]);
+        opened("ACME-3");
+        assert.deepEqual(posted.map((one) => one.url), ["/apps/recentRecords", "/apps/recentRecord"]);
+        assert.deepEqual(root.recentRecords.map((one) => [one.title, one.app, one.path]), [["ACME-3", "marble", "Task/TaskSummary"], ["Nine", "marble", "Task"]]);
+        // an answer that comes while the palette is open waits for its next opening, which also marks the session's palette used
+        const shown = root.recentRecords;
+        Object.assign(root, { paletteOpen: true, recentRecordsAt: 0 });
+        await root.loadRecentRecords();
+        assert.equal(root.recentRecords, shown);
+        assert.deepEqual(root.recentPending.map((one) => one.title), ["Nine"]);
+        root.paletteOpen = false;
+        options.watch.paletteOpen.call(root, true);
+        assert.deepEqual([root.recentRecords.map((one) => one.title), root.recentPending], [["Nine"], null]);
+        assert.equal(sessionStorage.getItem("moqui.palette.used"), "1");
+        sessionStorage.removeItem("moqui.palette.used");
+    } finally {
+        moqui.request = original;
+    }
 });
 
 test("a screen the client bundled is not fetched, and its style is added once", async () => {

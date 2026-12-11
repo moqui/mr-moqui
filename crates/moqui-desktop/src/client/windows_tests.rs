@@ -112,6 +112,17 @@ fn the_map_packages_commands_are_the_shells_only() {
     }
 }
 
+/// plans/archive/Machine-Learning.md §2.10: speech on the device is the shell's, whose pages are the app's own code; an
+/// app window's server page has none of its commands (a model download is the person's choice in the shell).
+#[test]
+fn the_speech_commands_are_the_shells_only() {
+    for command in ["transcribe", "speak", "models"] {
+        let permission = format!("allow-speech-{command}");
+        assert!(SHELL_PERMISSIONS.contains(&permission.as_str()), "{permission}");
+        assert!(!APP_PERMISSIONS.contains(&permission.as_str()), "{permission}");
+    }
+}
+
 #[test]
 fn the_comms_screens_the_shell_bundles_are_shown_there_and_the_rest_in_an_app_window() {
     for path in [

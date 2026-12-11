@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The thread's oxide runtime and a run on it: started on the thread's first oxide script with [`MoquiHost`] and a
-//! 64 MiB heap cap, counted in the thread's shared depth, deadline and default limit ([`crate::script::run`]),
-//! dropped and started again after a host-function panic poisons it, and reported in the engine stats.
+//! The thread's oxide runtime and a run on it: started on the thread's first oxide script with [`MoquiHost`] and the
+//! heap cap of [`super::heap::cap_bytes`] (64 MiB unless `resource-facade@script-heap-cap-mib` sets another), counted in the thread's
+//! shared depth, deadline and default limit ([`crate::script::run`]), dropped and started again after a host-function
+//! panic poisons it, and reported in the engine stats.
 //!
 //! A run is not nested in another oxide run on the thread (the router sends such a script to QuickJS until the fork's
 //! re-entry handle F3a lands), so every Context call here is the runtime's one entry.
@@ -40,8 +41,6 @@ use crate::context::Error;
 use crate::script::run::{self, EngineTag, ScriptLimit, MAX_SCRIPT_DEPTH};
 use crate::script::runtime::EntityCell;
 
-/// The runtime's heap cap, as QuickJS's memory limit.
-const HEAP_CAP: usize = 64 * 1024 * 1024;
 /// The collection floor: below it the runtime does not collect. Lower than the fork's 1 MiB default, since every
 /// thread that runs a small script holds a runtime (plans/archive/Script-Engine-Oxide.md section 4).
 const MIN_HEAP: usize = 512 * 1024;
@@ -61,8 +60,10 @@ const HEAP_SAMPLE_EVERY: std::time::Duration = std::time::Duration::from_millis(
 /// keys) and it collects again. The heap's arenas give memory back only from their ends, so once a run has made many
 /// values the reserved bytes stay two to three times the live ones (the app suites' main thread: 45 MB for 15 MB); a
 /// runtime still past this after its caches went is dropped and started again on the next script, rather than failing
-/// every later script with `out of memory` at the cap.
-const PRESSURE_BYTES: usize = HEAP_CAP / 2;
+/// every later script with `out of memory` at the cap. Half the cap ([`super::heap::cap_bytes`]).
+fn pressure_bytes() -> usize {
+    super::heap::cap_bytes() / 2
+}
 
 /// A runtime holding at least this many reserved bytes, and [`FRAGMENTED_RATIO`] times what its last collection left
 /// live, is dropped at an outermost run's end and starts fresh at the next script: its arenas keep a peak's slots, with
@@ -254,7 +255,7 @@ pub(super) struct OxideEngine {
     keys: RefCell<
         std::collections::HashMap<Box<str>, quickjs_oxide::engine::api::core::PropertyKey, foldhash::fast::RandomState>,
     >,
-    /// Set when the runtime is dropped to start again on the same thread ([`PRESSURE_BYTES`]): the thread's peak stays.
+    /// Set when the runtime is dropped to start again on the same thread ([`pressure_bytes`]): the thread's peak stays.
     restarting: Cell<bool>,
     /// Set when anything in the outermost run ran out of heap ([`OxideEngine::note_out_of_memory`]), a screen unit's
     /// compile or call or a nested run among them; its end then relieves the heap as for a run that ran out.
@@ -356,7 +357,7 @@ pub(crate) struct OxideStats {
     pub(crate) compiled: u64,
     /// Runtimes dropped after a host function panicked.
     pub(crate) poisoned: u64,
-    /// Runtimes dropped and started again because their heap stayed past [`PRESSURE_BYTES`] with their caches gone.
+    /// Runtimes dropped and started again because their heap stayed past [`pressure_bytes`] with their caches gone.
     pub(crate) restarted: u64,
     /// Runtimes dropped and started fresh because their reserved bytes were far past their live ones
     /// ([`FRAGMENTED_BYTES`]).
@@ -614,6 +615,15 @@ pub(super) fn set_fallback_for_tests(reason: &'static str) {
 /// its error ([`super::spec`]).
 pub(super) fn take_fallback() -> Option<&'static str> {
     FALLBACK.with(Cell::take)
+}
+
+/// Sample the reserved bytes of this thread's runtime now, if it has one, for [`super::heap::HeapPeak`]: a memory
+/// report, with no collection.
+pub(super) fn sample_current_heap() {
+    if let Some(engine) = current() {
+        engine.sampled.set(Some(std::time::Instant::now()));
+        let _ = engine.reserved_now();
+    }
 }
 
 /// The oxide runtime of the innermost run on this thread ([`Active`]), else the thread's main runtime when it has
@@ -1002,7 +1012,9 @@ impl OxideEngine {
     /// (for [`Self::finish_start`]'s freeze of the host's).
     fn start() -> Result<(Self, ObjectRef), RuntimeError> {
         let options = RuntimeOptions {
-            heap: HeapLimits { max_bytes: HEAP_CAP },
+            heap: HeapLimits {
+                max_bytes: super::heap::cap_bytes(),
+            },
             min_heap: MIN_HEAP,
             growth: GROWTH,
             ..RuntimeOptions::default()
@@ -1360,6 +1372,7 @@ impl OxideEngine {
         };
         counts::HEAP_MAX.fetch_max(total, Relaxed);
         note_runtime_heap(std::ptr::from_ref(self) as usize, now, total);
+        super::heap::note_run_peak(now);
         if now > self.heap_peak.get() {
             self.heap_peak.set(now);
             note_thread_peak(now);
@@ -1388,22 +1401,22 @@ impl OxideEngine {
         Some(reserved)
     }
 
-    /// At the end of an outermost run: the cache pressure check ([`PRESSURE_BYTES`]) on the last sample, or on a sample
+    /// At the end of an outermost run: the cache pressure check ([`pressure_bytes`]) on the last sample, or on a sample
     /// taken now when `sample_now` (an error whose text names `out of memory`, which may be a script's own throw or a
     /// database's message), or with the caches let go at once after the run ran out of memory. Whether the runtime is
     /// still past it with its caches gone, so is to be dropped.
     fn relieve(&self, out_of_memory: bool, sample_now: bool) -> bool {
-        if !out_of_memory && !sample_now && self.heap.get() < PRESSURE_BYTES {
+        if !out_of_memory && !sample_now && self.heap.get() < pressure_bytes() {
             return false;
         }
         if !out_of_memory {
             let _ = self.runtime.run_gc();
-            if self.reserved_now().is_some_and(|reserved| reserved < PRESSURE_BYTES) {
+            if self.reserved_now().is_some_and(|reserved| reserved < pressure_bytes()) {
                 return false;
             }
         }
         self.shed();
-        self.reserved_now().is_none_or(|reserved| reserved >= PRESSURE_BYTES)
+        self.reserved_now().is_none_or(|reserved| reserved >= pressure_bytes())
     }
 }
 

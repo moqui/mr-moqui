@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Decoding a file (plans/Machine-Learning.md §2.1.1): a WAV greeting made Ogg Opus and decoded back, either kind at a
-//! speech model's rate, and what is neither refused.
+//! Decoding a file (plans/archive/Machine-Learning.md §2.1.1): a WAV greeting made Ogg Opus and decoded back, either
+//! kind at a speech model's rate, and what is neither refused.
 
 use super::{decode, decode_48k, decode_f32};
 use crate::test_util::{tone, wav_file};

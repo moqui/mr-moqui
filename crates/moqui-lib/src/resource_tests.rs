@@ -63,12 +63,26 @@ fn memory_tree_finds_children_under_a_matching_directory() {
         ("clip.mp4", "video/mp4"),
         ("memo.wav", "audio/wav"),
         ("photo.webp", "image/webp"),
+        ("IMG_0001.HEIC", "image/heic"),
+        ("photo.heif", "image/heif"),
+        ("scan.tif", "image/tiff"),
+        ("scan.tiff", "image/tiff"),
+        ("icon.bmp", "image/bmp"),
         // a map archive, binary so never compressed (is_text_content_type)
         ("us.pmtiles", "application/vnd.pmtiles"),
+        // media most browsers cannot play: Files previews them and plays a web variant (plans/archive/Media.md §2.5)
+        ("Holiday.MKV", "video/x-matroska"),
+        ("old.avi", "video/x-msvideo"),
+        ("talk.wmv", "video/x-ms-wmv"),
+        ("phone.3gp", "video/3gpp"),
+        ("album.flac", "audio/flac"),
+        ("mms.amr", "audio/amr"),
+        ("track.wma", "audio/x-ms-wma"),
     ] {
         assert_eq!(content_type_for_name(name), Some(content_type), "{name}");
     }
     assert!(!super::is_text_content_type("application/vnd.pmtiles"));
+    assert!(super::is_binary_content_type("video/x-matroska"));
 }
 
 /// Off Windows `\` is a character of a file name: the location keeps it, and it does not split the name.

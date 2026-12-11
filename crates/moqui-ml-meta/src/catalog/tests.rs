@@ -1,0 +1,331 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+use super::*;
+
+const REV: &str = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3";
+const SHA: &str = "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd";
+
+fn entry(id: &str, extra: serde_json::Value) -> serde_json::Value {
+    let mut entry = serde_json::json!({
+        "id": id,
+        "mode": "embed",
+        "script": "component://framework/ml/qwen3_embed.js",
+        "repository": "Qwen/Qwen3-Embedding-0.6B",
+        "revision": REV,
+        "files": [{"path": "model.safetensors", "sha256": SHA, "size": 1191586416u64},
+                  {"path": "1_Pooling/config.json", "sha256": SHA, "size": 313}],
+        "licence": {"code": "Apache-2.0", "weights": "Apache-2.0"},
+        "attribution": "Qwen3-Embedding by the Qwen team (Apache-2.0)",
+        "embedding": {"dims": 1024, "query_prefix": "Query: "}
+    });
+    for (key, value) in extra.as_object().expect("an object") {
+        if value.is_null() {
+            entry.as_object_mut().expect("object").remove(key);
+        } else {
+            entry[key] = value.clone();
+        }
+    }
+    entry
+}
+
+fn catalog(models: Vec<serde_json::Value>) -> String {
+    serde_json::json!({"format": 1, "models": models}).to_string()
+}
+
+#[test]
+fn an_entry_parses_with_its_urls_made_from_the_revision() {
+    let text = catalog(vec![entry(
+        "qwen3-embedding-0.6b",
+        serde_json::json!({"languages": ["en"], "working_memory_mb": 300, "settings": {"pooling": "last"}}),
+    )]);
+    let catalog = Catalog::parse(&text, "framework ml/catalog.json").expect("parses");
+    assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
+    let model = catalog.get("qwen3-embedding-0.6b").expect("the entry");
+    assert_eq!(model.mode, Mode::Embed);
+    assert_eq!(model.name, "qwen3-embedding-0.6b");
+    assert_eq!(
+        model.files[0].url,
+        format!("https://huggingface.co/Qwen/Qwen3-Embedding-0.6B/resolve/{REV}/model.safetensors")
+    );
+    assert_eq!(model.working_bytes, 300 * 1024 * 1024);
+    assert_eq!(model.settings["pooling"], "last");
+    assert_eq!(model.embedding.as_ref().map(|e| e.dims), Some(1024));
+    assert_eq!(model.weight_files().count(), 1);
+    assert_eq!(model.download_bytes(), 1191586416 + 313);
+    assert_eq!(model.source, "framework ml/catalog.json");
+}
+
+#[test]
+fn a_bad_entry_is_skipped_and_the_rest_kept() {
+    let text = catalog(vec![
+        entry("good", serde_json::json!({})),
+        entry(
+            "pickled",
+            serde_json::json!({"files": [{"path": "pytorch_model.bin", "sha256": SHA, "size": 10}]}),
+        ),
+        entry("BadId", serde_json::json!({})),
+        entry("floating", serde_json::json!({"revision": "main"})),
+        entry("no-embedding", serde_json::json!({"embedding": null})),
+        entry(
+            "escape",
+            serde_json::json!({"files": [{"path": "../x.safetensors", "sha256": SHA, "size": 10}]}),
+        ),
+        entry("typo", serde_json::json!({"licnece": "MIT"})),
+        entry(
+            "plain-http",
+            serde_json::json!({"files": [{"path": "a.gguf", "url": "http://x/a.gguf", "sha256": SHA, "size": 10}]}),
+        ),
+        entry("good", serde_json::json!({})),
+        serde_json::json!("not an object"),
+        entry(
+            "tts-one",
+            serde_json::json!({"mode": "tts", "embedding": null, "voices": [{"id": "ryan", "language": "en"}]}),
+        ),
+    ]);
+    let catalog = Catalog::parse(&text, "test").expect("parses");
+    let ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["good", "tts-one"]);
+    let messages: Vec<String> = catalog.problems.iter().map(ToString::to_string).collect();
+    assert_eq!(messages.len(), 9, "{messages:#?}");
+    let has = |id: &str, text: &str| {
+        assert!(
+            catalog
+                .problems
+                .iter()
+                .any(|p| p.id.as_deref() == Some(id) && p.message.contains(text)),
+            "{id}: {text} in {messages:#?}"
+        );
+    };
+    has("pickled", "pickle");
+    has("BadId", "lower case");
+    has("floating", "pinned commit");
+    has("no-embedding", "dims");
+    has("escape", "relative path");
+    has("typo", "licnece");
+    has("plain-http", "https");
+    has("good", "already in the catalog");
+    assert!(
+        messages.iter().any(|m| m.starts_with("test: model 9:")),
+        "{messages:#?}"
+    );
+    assert_eq!(catalog.get("tts-one").expect("tts").voices[0].id, "ryan");
+}
+
+#[test]
+fn a_file_that_is_not_a_catalog_is_an_error() {
+    assert!(Catalog::parse("{", "a")
+        .expect_err("not JSON")
+        .message
+        .contains("not JSON"));
+    assert!(Catalog::parse("[]", "a").expect_err("array").message.contains("object"));
+    assert!(Catalog::parse("{}", "a")
+        .expect_err("no models")
+        .message
+        .contains("models"));
+    let future = serde_json::json!({"format": 2, "models": []}).to_string();
+    assert!(Catalog::parse(&future, "a")
+        .expect_err("format")
+        .message
+        .contains("format 2"));
+}
+
+#[test]
+fn two_catalogs_merge_and_keep_ids_unique() {
+    let mut catalog = Catalog::parse(&catalog(vec![entry("one", serde_json::json!({}))]), "a").expect("a");
+    catalog
+        .add(
+            &catalog_text(vec![
+                entry("one", serde_json::json!({})),
+                entry("two", serde_json::json!({})),
+            ]),
+            "b",
+        )
+        .expect("b");
+    let ids: Vec<(&str, &str)> = catalog
+        .models
+        .iter()
+        .map(|m| (m.id.as_str(), m.source.as_str()))
+        .collect();
+    assert_eq!(ids, [("one", "a"), ("two", "b")]);
+    assert_eq!(catalog.problems.len(), 1);
+}
+
+fn catalog_text(models: Vec<serde_json::Value>) -> String {
+    catalog(models)
+}
+
+#[test]
+fn file_kinds_and_paths() {
+    assert!(check_file_kind("model-00001-of-00002.safetensors", 5 << 30).is_ok());
+    assert!(check_file_kind("model.Q4_K_M.gguf", 1).is_ok());
+    assert!(check_file_kind("merges.txt", 1).is_ok());
+    assert!(check_file_kind("tokenizer.json", MAX_TEXT_FILE + 1).is_err());
+    assert!(check_file_kind("model.pth", 1).expect_err("pickle").contains("pickle"));
+    assert!(check_file_kind("model.onnx", 1).is_err());
+    assert!(check_file_kind("run.py", 1).is_err());
+    assert!(check_relative_path("speech_tokenizer/model.safetensors").is_ok());
+    for bad in ["", "/etc/passwd", "a//b", "./a", "a/../b", ".cache/x", "c:\\x", "a\\b"] {
+        assert!(check_relative_path(bad).is_err(), "{bad}");
+    }
+    assert!(check_id("qwen3-tts-0.6b-customvoice").is_ok());
+    assert!(check_id("-x").is_err() && check_id(&"a".repeat(65)).is_err() && check_id("a/b").is_err());
+}
+
+/// A weight file may say how its script loads it (`only`, `quantize: false`), for the memory need; another file may not.
+#[test]
+fn a_weight_file_says_how_its_script_loads_it() {
+    let files = serde_json::json!([
+        {"path": "model.safetensors", "sha256": SHA, "size": 10},
+        {"path": "codec/model.safetensors", "sha256": SHA, "size": 10, "only": "decoder.", "quantize": false}
+    ]);
+    let text = catalog(vec![entry("loads", serde_json::json!({"files": files}))]);
+    let parsed = Catalog::parse(&text, "test").expect("parses");
+    assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+    let model = parsed.get("loads").expect("the entry");
+    assert_eq!(model.files[0].load, FileLoad::default());
+    assert_eq!(
+        model.files[1].load,
+        FileLoad {
+            only: Some("decoder.".to_string()),
+            quantize: false,
+            ..FileLoad::default()
+        }
+    );
+    let json = serde_json::to_value(&model.files[1]).expect("serializes");
+    assert_eq!(
+        (json["only"].as_str(), json["quantize"].as_bool()),
+        (Some("decoder."), Some(false))
+    );
+    assert!(serde_json::to_value(&model.files[0])
+        .expect("serializes")
+        .get("quantize")
+        .is_none());
+    let bad = serde_json::json!([{"path": "config.json", "sha256": SHA, "size": 10, "only": "x."}]);
+    let parsed =
+        Catalog::parse(&catalog(vec![entry("bad", serde_json::json!({"files": bad}))]), "test").expect("parses");
+    assert!(
+        parsed.problems[0].message.contains("weight file"),
+        "{:?}",
+        parsed.problems
+    );
+}
+
+/// A file's dtype rules read with their names as the catalog writes them, and refuse an unknown dtype or device class.
+#[test]
+fn a_weight_file_says_what_dtype_its_script_loads_it_at() {
+    let files = serde_json::json!([
+        {"path": "model.safetensors", "sha256": SHA, "size": 10,
+         "dtype_instead": {"float16": "f32"}, "dtype_on": {"burn-cuda": "float32"}},
+        {"path": "codec/model.safetensors", "sha256": SHA, "size": 10, "dtype": "f32"}
+    ]);
+    let text = catalog(vec![entry("dtypes", serde_json::json!({"files": files}))]);
+    let parsed = Catalog::parse(&text, "test").expect("parses");
+    assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+    let model = parsed.get("dtypes").expect("the entry");
+    let talker = &model.files[0].load;
+    assert_eq!(talker.dtype_for(Some("half"), Some("cuda")).as_deref(), Some("f32"));
+    assert_eq!(
+        talker.dtype_for(Some("bf16"), Some("burn-cuda")).as_deref(),
+        Some("bf16")
+    );
+    assert_eq!(talker.dtype_for(None, Some("burn-cuda")).as_deref(), Some("f32"));
+    assert_eq!(talker.dtype_for(None, Some("cuda")), None);
+    assert_eq!(
+        model.files[1].load.dtype_for(Some("bf16"), None).as_deref(),
+        Some("f32")
+    );
+    for bad in [
+        serde_json::json!({"path": "model.safetensors", "sha256": SHA, "size": 10, "dtype": "f8"}),
+        serde_json::json!({"path": "model.safetensors", "sha256": SHA, "size": 10, "dtype_on": {"rocm": "f32"}}),
+        serde_json::json!({"path": "config.json", "sha256": SHA, "size": 10, "dtype": "f32"}),
+    ] {
+        let parsed = Catalog::parse(
+            &catalog(vec![entry("bad", serde_json::json!({"files": [bad]}))]),
+            "test",
+        )
+        .expect("parses");
+        assert_eq!(parsed.problems.len(), 1, "{bad}");
+    }
+}
+
+/// A family's variants share a mode; a family is no model's id and no id is a family; `devices` hints read.
+#[test]
+fn a_family_groups_variants_of_one_mode() {
+    let stt = |id: &str, family: &str, devices: serde_json::Value| {
+        entry(
+            id,
+            serde_json::json!({"mode": "stt", "embedding": null, "family": family, "devices": devices}),
+        )
+    };
+    let text = catalog(vec![
+        stt("asr-small", "asr", serde_json::json!(["cpu", "gpu"])),
+        stt("asr-large", "asr", serde_json::json!(["gpu"])),
+        entry("asr-embed", serde_json::json!({"family": "asr"})),
+        stt("asr", "other", serde_json::json!([])),
+        stt("asr-odd", "asr-small", serde_json::json!([])),
+    ]);
+    let parsed = Catalog::parse(&text, "test").expect("parses");
+    let ids: Vec<&str> = parsed.family("asr").iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["asr-small", "asr-large"]);
+    assert!(parsed.is_family("asr") && !parsed.is_family("asr-small"));
+    assert_eq!(parsed.problems.len(), 3, "{:?}", parsed.problems);
+    assert!(
+        parsed.problems[0].message.contains("of stt models"),
+        "{:?}",
+        parsed.problems
+    );
+    assert!(
+        parsed.problems[1].message.contains("a family's name"),
+        "{:?}",
+        parsed.problems
+    );
+    assert!(
+        parsed.problems[2].message.contains("a model's id"),
+        "{:?}",
+        parsed.problems
+    );
+    let small = parsed.get("asr-small").expect("small");
+    let large = parsed.get("asr-large").expect("large");
+    assert!(small.for_cpu() && small.for_gpu() && !small.gpu_only());
+    assert!(large.gpu_only() && !large.for_cpu());
+    let plain = Catalog::parse(&catalog(vec![entry("plain", serde_json::json!({}))]), "test").expect("parses");
+    let plain = plain.get("plain").expect("plain");
+    assert!(plain.family.is_none() && plain.for_cpu() && plain.for_gpu());
+    assert!(plain.keeps_up_on(Some("vulkan")) && plain.keeps_up_on(Some("cpu")));
+}
+
+/// `keeps_up_on` (plans/archive/ML-Helper.md H3, H7): the device classes a variant keeps up on, as `dtype_on` names
+/// them.
+#[test]
+fn a_variant_names_the_device_classes_it_keeps_up_on() {
+    let text = catalog(vec![
+        entry(
+            "tts-large",
+            serde_json::json!({"family": "tts", "keeps_up_on": ["metal", "cpu", "cuda", "metal"]}),
+        ),
+        entry("tts-odd", serde_json::json!({"family": "tts", "keeps_up_on": ["rocm"]})),
+    ]);
+    let parsed = Catalog::parse(&text, "test").expect("parses");
+    assert_eq!(parsed.problems.len(), 1, "{:?}", parsed.problems);
+    assert!(
+        parsed.problems[0].message.contains("burn-cuda"),
+        "{:?}",
+        parsed.problems
+    );
+    let large = parsed.get("tts-large").expect("large");
+    assert_eq!(large.keeps_up_on, ["cpu", "cuda", "metal"]);
+    assert!(large.keeps_up_on(Some("cuda")) && large.keeps_up_on(Some("cpu")) && large.keeps_up_on(None));
+    assert!(!large.keeps_up_on(Some("vulkan")) && !large.keeps_up_on(Some("burn-cpu")));
+}

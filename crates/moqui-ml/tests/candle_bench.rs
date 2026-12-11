@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Timings of candle's CPU paths the model scripts depend on (plans/Machine-Learning.md §2.1.1, M0b): ignored, not
-//! checks. Run in a release build, since the dev profile builds gemm with debug assertions that make its matmul about
-//! eight times slower: `cargo test -p moqui-ml --release --test candle_bench -- --ignored --nocapture`, with
+//! Timings of candle's CPU paths the model scripts depend on (plans/archive/Machine-Learning.md §2.1.1, M0b): ignored,
+//! not checks. Run in a release build, since the dev profile builds gemm with debug assertions that make its matmul
+//! about eight times slower: `cargo test -p moqui-ml --release --test candle_bench -- --ignored --nocapture`, with
 //! `MOQUI_ML_BENCH_THREADS` (and `RAYON_NUM_THREADS`, candle's own split) to set the threads.
 
 use std::time::Instant;

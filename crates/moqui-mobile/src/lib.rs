@@ -38,6 +38,9 @@
 //!   and the `/sim` link; and the phone's copy of the Blocked list they screen by.
 //! - [`autofill`] and [`passkey`]: the vault's sign-ins and passkeys to other apps and browsers, by Android's autofill
 //!   service and, from Android 14, its Credential Manager (plans/archive/Autofill-Tools.md §3.12, §3.13).
+//! - [`speech`]: dictation and reading aloud on the phone (plans/archive/Machine-Learning.md §2.10, M9; feature `speech`, off by
+//!   default until the APK's size is judged, D40): the framework's model scripts staged from the app's files, the
+//!   engine on the CPU while the app is in front.
 
 #[cfg(target_os = "android")]
 mod android;
@@ -63,6 +66,11 @@ mod share;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod signin;
 mod sim;
+#[cfg(feature = "speech")]
+mod speech;
+#[cfg(not(feature = "speech"))]
+#[path = "speech_off.rs"]
+mod speech;
 mod web;
 
 use std::borrow::Cow;
@@ -153,6 +161,9 @@ pub fn run() {
             moqui_client_tauri::packages_delete,
             moqui_client_tauri::packages_status,
             moqui_client_tauri::packages_addresses,
+            moqui_client_tauri::speech_transcribe,
+            moqui_client_tauri::speech_speak,
+            moqui_client_tauri::speech_models,
             scheme::scheme_fetch,
             commands::client_show_shell,
             commands::open_in_shell,
@@ -235,7 +246,8 @@ pub(crate) fn init_logging() {
 /// key renewal and the outbox's sender.
 fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> Result<(), Box<dyn std::error::Error>> {
     let network = network_ready();
-    let dir = app.path().app_data_dir()?.join("client");
+    let data = app.path().app_data_dir()?;
+    let dir = data.join("client");
     // the process's one client: a push that started the process may have made it already
     let core = native::core_in(&dir)?;
     // the phone APK's plugins on it (Native.init gave them theirs when the native code came first)
@@ -248,6 +260,9 @@ fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> R
     // a background send (WorkManager) tells the pages too
     native::set_app_host(Arc::clone(&client_host));
     let shell_host: Arc<dyn ShellHost> = host.clone();
+    // speech on this device, in a build with it: the model scripts among the shell's files, written where the engine
+    // reads them; nothing loads or downloads until the shell asks
+    speech::install(app, files.as_ref(), &data);
     let shell = scheme::EmbeddedShell {
         layout: Assets::embedded(SHELL_LIBS),
         files,
@@ -630,21 +645,28 @@ fn shut_down(app: &AppHandle, why: &str) {
             log::info!("moqui-mobile: {why}, the client stopped");
         }
     }
+    // speech on the device after the client, whose store and outbox matter more: a download stops where it is (kept
+    // for a resume) and the engine ends (in the background it already has, so this seldom waits)
+    moqui_client_tauri::speech::shutdown(app);
 }
 
-/// The app went to the background: the mirror stops (a run in progress at its next request); the store, the sockets
-/// and the outbox's sender stay while Android keeps the process.
+/// The app went to the background: the mirror stops (a run in progress at its next request) and the device's speech
+/// models unload; the store, the sockets and the outbox's sender stay while Android keeps the process.
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn paused(app: &AppHandle) {
     if let Ok(state) = moqui_client_tauri::state(app) {
         state.core.mirror().cancel();
         log::info!("moqui-mobile: paused, the mirror stopped");
     }
+    // the device's speech models run only while the app is in front
+    speech::set_foreground(app, false);
 }
 
-/// The app came back: the mirror reads ahead again for the shell's account, and the outbox goes.
+/// The app came back: the mirror reads ahead again for the shell's account, the outbox goes, and the device's speech
+/// may run again.
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn resumed(app: &AppHandle) {
+    speech::set_foreground(app, true);
     let (Ok(state), Some(host)) = (moqui_client_tauri::state(app), app.try_state::<Arc<MobileHost>>()) else {
         return;
     };

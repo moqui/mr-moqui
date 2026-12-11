@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Making tensors, `torch.*`'s functions on `ec.ml` (plans/Machine-Learning.md §2.1.2): `tensor` from a typed array
-//! (one copy) or nested arrays, `zeros`, `ones`, `full`, `arange`, `linspace`, `randn` and `rand` (seeded), `eye`, the
+//! Making tensors, `torch.*`'s functions on `ec.ml` (plans/archive/Machine-Learning.md §2.1.2): `tensor` from a typed
+//! array (one copy) or nested arrays, `zeros`, `ones`, `full`, `arange`, `linspace`, `randn` and `rand` (seeded),
+//! `eye`, the
 //! `_like` forms, `cat`, `stack`, `where`, `einsum`, `hann_window`; `manual_seed`, `devices()` and the dtype names.
 
 use std::rc::Rc;
@@ -74,7 +75,7 @@ fn full(value: f64, dims: &[usize], dtype: DType, device: &Device, name: &str) -
     } else if value == 1.0 {
         Tensor::ones(dims, dtype, device)
     } else if device.is_metal() || !device.supports_dtype(DType::F64) || !value.is_finite() {
-        // made at f64 on the engine's CPU and then moved: Metal and some Vulkan GPUs have no f64, and a NaN or an
+        // made at f64 on the engine's CPU and then moved: Metal and Vulkan have no f64, and a NaN or an
         // infinity converts to an integer dtype as candle's CPU converts it (NaN is 0, inf the largest)
         Tensor::full(value, dims, &device.host())
             .and_then(|t| t.to_dtype(dtype))

@@ -1,6 +1,6 @@
 /target
 # Helper programs in repositories of their own, cloned and built by ./moq build: helpers/mr-gpl-helper (GPL-3.0, started
-# as a process, never linked or packaged; docs/Build-Test.md, The GPL helper)
+# as a process, never linked; the packages carry its executable, moqui-gpl-helper; docs/Build-Test.md, The GPL helper)
 /helpers/
 # Cargo's output of a crate built on its own (crates/moqui-mobile and crates/moqui-desktop are outside the workspace,
 # so cargo there writes crates/<crate>/target), and any other build output directory; the tracked-files test in
@@ -20,7 +20,7 @@ node_modules/
 /runtime/opensearch*
 /runtime/chromium*
 /runtime/save
-# built-in ML models (plans/Machine-Learning.md §2.3): fetched, never committed
+# built-in ML models (plans/archive/Machine-Learning.md §2.3): fetched, never committed
 /runtime/models
 # exports a user names: a drive's zip (FileServices.export#Drive), a repository (GitServices.export#GitRepository)
 /runtime/drive-export
@@ -28,6 +28,9 @@ node_modules/
 # the Dev AIDE's worktrees for agents' sessions (plans/archive/design-dev-aide.md 21.8)
 /runtime/worktrees
 /myaddons.xml
+# the reports of ./moq release-audit and release-test, when run at the root (they go where they are run)
+/release-audit-*.md
+/release-test-*.md
 /runtime/install
 /runtime/MoquiConf.xml
 # ./moq autodoc run at the root
@@ -144,3 +147,6 @@ Desktop.ini
 /runtime/components/base/webroot/screen/webroot/.libs-*
 /.npm-cache/
 /runtime/components/base/webroot/build/fonts/selected.txt
+# ./moq source-archive's output under its default name, which a run in the checkout leaves at its top (the next run
+# needs a clean checkout).
+/mr-moqui-source.tar.gz

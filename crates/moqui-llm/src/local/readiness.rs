@@ -12,12 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The readiness of the built-in models (plans/Machine-Learning.md §2.6, "Not bound, or not downloaded"): the readiness
-//! provider `llm.localModels` (framework data/AdminConfigurationData.xml), whose warnings show under "Needs attention"
-//! on the System home. One check per feature bound to a model on the local endpoint (the fake engine's aside): a
-//! warning when the model cannot answer (`NOT_BUILT_IN`: no engine in this binary or process; `NOT_IN_CATALOG`: its
-//! name is in no component's catalog; `NOT_DOWNLOADED`: its files are not in the store), ready otherwise; and one ready
-//! check when no feature is bound to one.
+//! The readiness of the built-in models (plans/archive/Machine-Learning.md §2.6, "Not bound, or not downloaded"): the
+//! readiness provider `llm.localModels` (framework data/AdminConfigurationData.xml), whose warnings show under "Needs
+//! attention" on the System home. One check per feature bound to a model on the local endpoint (the fake engine's
+//! aside): a warning when the model cannot answer (`NOT_BUILT_IN`: no engine in this binary or process;
+//! `NOT_IN_CATALOG`: its name is in no component's catalog; `NOT_DOWNLOADED`: its files are not in the store), ready
+//! otherwise; and one ready check when no feature is bound to one.
 
 use std::collections::BTreeMap;
 
@@ -156,7 +156,7 @@ fn engine_state() -> Result<Arrives, String> {
     #[cfg(feature = "ml")]
     {
         super::engine::active().map(|engine| {
-            if engine.download() == moqui_ml::session::DownloadPolicy::Never {
+            if engine.download() == moqui_ml_proto::types::DownloadPolicy::Never {
                 Arrives::Copied(engine.store().location().to_path_buf())
             } else {
                 Arrives::Fetched

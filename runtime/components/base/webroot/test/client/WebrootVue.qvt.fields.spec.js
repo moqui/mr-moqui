@@ -38,3 +38,288 @@ feature("a required drop-down refuses an empty choice and submits a chosen one",
         assert.equal(page.evaluate(() => requests[0].projectId), 'SUPP')
     },
 })
+
+// F1 (plans/archive/MR-Upgrade-Framework.md): under compact density a form-single field that only shows a value (compact-text, which the macros
+// write in an m-field-ro box) is its label and value as text (a dt and a dd, no field box), an id in the mono font and a number right aligned, and a run of them flows into columns; a field with an
+// input keeps its box and its row. Comfortable draws the read-only box again, at once.
+feature("compact density draws a field that only shows a value as label and value text, in columns", {
+    expect() {
+        const page = browser.newPage({ viewport: { width: 1440, height: 900 } })
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head>
+            <body><div id="app" style="width:1100px">
+            <m-form id="OrderHeader" action="/update" :fields-initial="{orderId:'SO100',orderId_display:'SO100',grandTotal:'56.5',placedBy:'Joe',note:''}" v-slot="formProps">
+                <div class="q-ma-sm m-field-ro"><m-display name="orderId" id="OrderHeader_orderId_display" label="Order" label-wrapper compact-text class="String m-id" v-model="formProps.fields.orderId" :display="formProps.fields.orderId_display" :fields="formProps.fields"></m-display></div>
+                <div class="q-ma-sm m-field-ro"><m-display name="grandTotal" id="OrderHeader_grandTotal_display" label="Total" label-wrapper compact-text class="BigDecimal" v-model="formProps.fields.grandTotal" :fields="formProps.fields"></m-display></div>
+                <div class="q-ma-sm m-field-ro"><m-field label="Placed by" compact-text><a href="/party" id="placedBy">Joe</a></m-field></div>
+                <div class="big-row-item"><m-display name="status" id="OrderHeader_status_display" label="Status" label-wrapper :display="'Approved'"></m-display></div>
+                <div class="q-ma-sm"><m-text-line id="OrderHeader_note" name="note" label="Note" v-model="formProps.fields.note" :fields="formProps.fields"></m-text-line></div>
+            </m-form>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},methods:{getCsrfToken(){},addNotify(){}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-display','m-field','m-text-line'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            moqui.applyDensity('compact');
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        page.waitFor(() => !!(window.vm && document.querySelector('#OrderHeader_orderId_display')))
+        const compact = page.evaluate(() => {
+            const order = document.getElementById('OrderHeader_orderId_display')
+            const total = document.getElementById('OrderHeader_grandTotal_display')
+            const boxes = Array.from(document.querySelectorAll('.m-field-ro'))
+            const note = document.getElementById('OrderHeader_note').closest('.q-ma-sm')
+            return {
+                tag: order.tagName, label: order.previousElementSibling.textContent, labelId: order.previousElementSibling.id, value: order.textContent,
+                boxes: document.querySelectorAll('.m-field-ro .q-field').length, mono: getComputedStyle(order).fontFamily.indexOf('Mono') >= 0,
+                align: getComputedStyle(total).textAlign, linkLabel: document.getElementById('placedBy').closest('dd').previousElementSibling.textContent,
+                fieldset: getComputedStyle(document.querySelector('#app fieldset')).display,
+                tops: boxes.map((box) => Math.round(box.getBoundingClientRect().top)), heights: boxes.map((box) => Math.round(box.getBoundingClientRect().height)),
+                noteWidth: Math.round(note.getBoundingClientRect().width), noteBox: !!note.querySelector('.q-field'),
+                bigBox: !!document.querySelector('.big-row-item .q-field') && !document.querySelector('.big-row-item dl')
+            }
+        })
+        assert.equal(compact.tag, 'DD')
+        assert.deepEqual([compact.label, compact.labelId, compact.value], ['Order', 'OrderHeader_orderId_display_label', 'SO100'])
+        assert.equal(compact.boxes, 0, 'no field box around a value that is only shown')
+        assert.ok(compact.mono, 'an id in the mono font')
+        assert.equal(compact.align, 'right', 'a number right aligned')
+        assert.equal(compact.linkLabel, 'Placed by')
+        assert.equal(compact.fieldset, 'grid')
+        // three columns on one line at 1100 px, each a line of text; the input keeps its box on a row of its own
+        assert.equal(new Set(compact.tops).size, 1, JSON.stringify(compact.tops))
+        assert.ok(compact.heights.every((height) => height < 28), JSON.stringify(compact.heights))
+        assert.ok(compact.noteBox && compact.noteWidth > 1000, JSON.stringify(compact))
+        // a display the macros did not mark compact-text (a field-row-big's, or one beside a button) keeps its box
+        assert.ok(compact.bigBox, 'a field-row-big display keeps its box')
+        page.evaluate(() => { moqui.applyDensity('comfortable'); return true })
+        page.waitFor(() => document.querySelectorAll('.m-field-ro .q-field').length === 3)
+        assert.equal(page.evaluate(() => document.querySelectorAll('#app dl.m-field-text').length), 0)
+    },
+})
+
+// Round 2 browser check (plans/archive/MR-Upgrade-Framework.md): under compact a form-single's field drew its value outside its box (a
+// drop-down's chosen option under it) or over its label (a text, a date), and a narrow field cut its label. Each value is inside its
+// box and under its label, the label whole; a list row editor's field without a label is 32 px with its value inside (a narrow
+// drop-down's long option cut on its line, not pushing its search input to a second).
+// Round 3 (docs/ui/Qvt-Client.md, Lists by width): a list's long text wraps rather than being cut, while an id, a date, an amount, a
+// status and a button keep their line whole (m-wrap lets one wrap); m-clip keeps a text to one line, whole on hover or a tap. The
+// list's columns fit its width: the largest priority number goes first (a declared one, else by the column's kind and width), the
+// +n control in its header shows them, and they come back as it widens.
+feature("compact fields keep their value inside the box; a list's text wraps and its columns fit its width", {
+    expect() {
+        const page = browser.newPage({ viewport: { width: 1700, height: 900 } })
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head>
+            <body><div id="app" style="width:2450px">
+            <m-form id="EditInvoice" action="/update" :fields-initial="{description:'Office chairs',dueDate:'2026-12-31',settlementTermId:'Net30',quantity:'12'}" v-slot="form">
+              <div class="row" style="width:1100px">
+                <div class="col-4 q-px-xs"><m-text-line id="EditInvoice_description" name="description" label="Description" v-model="form.fields.description"></m-text-line></div>
+                <div class="col-4 q-px-xs"><m-date-time id="EditInvoice_dueDate" name="dueDate" type="date" label="Due Date" format="YYYY-MM-DD" v-model="form.fields.dueDate"></m-date-time></div>
+                <div class="col-4 q-px-xs"><m-drop-down id="EditInvoice_settlementTermId" name="settlementTermId" label="Settlement Term" v-model="form.fields.settlementTermId"
+                    :options="[{value:'Net30',label:'Net Due in 30 Days'},{value:'Net10',label:'Net Due in 10 Days'}]"></m-drop-down></div>
+              </div>
+              <div class="row"><div class="q-px-xs"><m-text-line id="EditInvoice_quantity" name="quantity" label="Quantity" size="5" v-model="form.fields.quantity"></m-text-line></div></div>
+            </m-form>
+            <div class="q-table--dense q-table--flat" style="width:400px"><div class="table q-table"><div class="tbody">
+              <div class="tr"><div class="td"><div class="form-group"><m-form id="Row_0" action="/row" :fields-initial="{amount:'5',productId:'P1'}" v-slot="form">
+                <div class="row no-wrap"><m-text-line id="Row_0_amount" name="amount" v-model="form.fields.amount"></m-text-line>
+                <m-drop-down id="Row_0_productId" name="productId" v-model="form.fields.productId" style="width:240px"
+                    :options="[{value:'P1',label:'BOSS_MNT_PRD_REWIND: Motor rewind (outside service)'}]"></m-drop-down></div></m-form></div></div>
+              </div>
+              <div class="tr"><div class="td"><div class="form-group" style="width:80px"><span id="span" class="Timestamp m-wrap">2026-12-05 03:08 to 2026-12-09 17:45</span></div></div></div>
+            </div></div></div>
+            <div id="list" class="q-table__container q-table--dense q-table--flat" style="width:1600px"><div role="grid" class="table q-table"
+                data-list-query="placedDate_from=2026-12-01" v-m-columns="{fields:[['orderId'],['statusId'],['customerId'],['total'],['placedDate'],['facilityId'],['note'],['receive']],priorities:[0,0,2]}">
+              <div role="rowgroup" class="thead"><div role="row" class="tr"><div role="columnheader" class="th m-sel"><q-checkbox dense size="sm" :model-value="false"></q-checkbox></div>
+                <div role="columnheader" class="th"><div class="form-title">Order</div></div><div role="columnheader" class="th"><div class="form-title">Status</div></div>
+                <div role="columnheader" class="th"><div class="form-title">Customer</div></div><div role="columnheader" class="th"><div class="form-title">Total</div></div>
+                <div role="columnheader" class="th"><div class="form-title">Placed</div></div><div role="columnheader" class="th"><div class="form-title">Facility</div></div>
+                <div role="columnheader" class="th"><div class="form-title">Note</div></div><div role="columnheader" class="th"><div class="form-title"></div></div>
+              </div></div>
+              <div role="rowgroup" class="tbody"><div role="row" class="tr" tabindex="0"><div role="gridcell" class="td"><q-checkbox dense size="sm" :model-value="false"></q-checkbox></div>
+                <div role="gridcell" class="td"><div class="form-group"><a id="order" href="/order" class="m-link-text">CS_SO_PICK</a></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span id="status" class="m-status">In Progress</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><a id="owner" href="/owner" class="m-link-text">Ziziwork Industries Incorporated Holding Company</a>&nbsp;</div></div>
+                <div role="gridcell" class="td"><div class="form-group text-right"><span id="total" class="BigDecimal currency text-right">$1,234,567.89</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span id="placed" class="Timestamp">2026-12-05 03:08</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span id="facility">Ziziwork Main Warehouse and Distribution Center of the Northern Region</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span id="note" class="m-clip">A long description kept to one line in its column of the list, whole on hover</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><q-btn id="receive" dense no-caps label="Receive All Items"></q-btn></div></div>
+              </div><div role="row" class="tr" id="short" tabindex="-1"><div role="gridcell" class="td"><q-checkbox dense size="sm" :model-value="true"></q-checkbox></div>
+                <div role="gridcell" class="td"><div class="form-group"><a href="/order2" class="m-link-text">CS_SO_HELD</a></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span class="m-status">Held</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><a href="/joe" class="m-link-text">Joe Public</a></div></div>
+                <div role="gridcell" class="td"><div class="form-group text-right"><span class="BigDecimal currency text-right">$15.00</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span class="Timestamp">2026-12-05 03:08</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span>Retail</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span class="m-clip">Short</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><q-btn dense no-caps label="Receive"></q-btn></div></div>
+              </div></div>
+            </div></div>
+            <div id="qvueBox" style="width:140px"><m-form-list name="Qvue" :rows="[{a:'one',b:'a longer text of a few words in its column'}]" skip-form selection>
+              <template v-slot:header><div class="th">A</div><div class="th">B</div></template>
+              <template v-slot:row="{fields}"><div class="td">{{fields.a}}</div><div class="td">{{fields.b}}</div></template>
+            </m-form-list></div>
+            <div id="holder" class="row" style="width:500px"><div class="col-auto"><div class="q-table__container q-table--dense q-table--flat">
+              <div role="grid" class="table q-table" id="auto" v-m-columns="{fields:[['a'],['b'],['c']]}">
+                <div role="rowgroup" class="thead"><div role="row" class="tr"><div role="columnheader" class="th"><div class="form-title">A</div></div>
+                  <div role="columnheader" class="th"><div class="form-title">B</div></div><div role="columnheader" class="th"><div class="form-title">C</div></div></div></div>
+                <div role="rowgroup" class="tbody"><div role="row" class="tr"><div role="gridcell" class="td"><a href="/a">A-1</a></div>
+                  <div role="gridcell" class="td">${'a name of a few words '.repeat(5)}</div><div role="gridcell" class="td">${'a longer text of several words '.repeat(6)}</div></div></div>
+              </div></div></div></div>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},methods:{getCsrfToken(){},addNotify(){}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-text-line','m-date-time','m-drop-down','m-form-list','m-form-link','m-form-paginate','m-form-go-page'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            app.directive('m-columns', moqui.qvt.columnsDirective);
+            moqui.applyDensity('compact');
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        page.waitFor(() => !!(window.vm && document.querySelector('#EditInvoice_settlementTermId') && document.querySelector('#receive')))
+        page.waitFor(() => document.querySelector('#EditInvoice_settlementTermId').closest('.q-field').textContent.includes('Net Due in 30 Days'))
+        // each field: its box (the control), its label and the top of its value's text (an input's content box, a select's chosen
+        // option), rounded to the pixel
+        const fields = page.evaluate(() => {
+            const r = (n) => Math.round(n)
+            const of = (id) => {
+                const field = document.getElementById(id).closest('.q-field')
+                const box = field.querySelector('.q-field__control').getBoundingClientRect()
+                const labelEl = field.querySelector('.q-field__label')
+                const label = labelEl ? labelEl.getBoundingClientRect() : null
+                const input = field.querySelector('input:not([type="hidden"])')
+                const chosen = field.classList.contains('q-select') ? Array.from(field.querySelectorAll('.q-field__native > span')).find((s) => s.textContent.trim()) : null
+                let value
+                if (chosen) value = chosen.getBoundingClientRect()
+                else {
+                    const bounds = input.getBoundingClientRect(), style = getComputedStyle(input)
+                    value = { top: bounds.top + parseFloat(style.paddingTop), bottom: bounds.bottom - parseFloat(style.paddingBottom) }
+                }
+                return { box: { top: r(box.top), bottom: r(box.bottom), height: r(box.height) }, label: label && { bottom: r(label.bottom) },
+                    value: { top: r(value.top), bottom: r(value.bottom) }, labelCut: labelEl ? labelEl.scrollWidth > labelEl.clientWidth + 1 : false }
+            }
+            return Object.fromEntries(['EditInvoice_description', 'EditInvoice_dueDate', 'EditInvoice_settlementTermId', 'EditInvoice_quantity', 'Row_0_amount',
+                'Row_0_productId']
+                .map((id) => [id, of(id)]))
+        })
+        for (const [id, field] of Object.entries(fields)) {
+            const text = id + ' ' + JSON.stringify(field)
+            assert.ok(field.value.top >= field.box.top && field.value.bottom <= field.box.bottom, 'the value inside the box: ' + text)
+            if (field.label) {
+                assert.ok(field.label.bottom <= field.value.top + 1, 'the label above the value: ' + text)
+                assert.equal(field.box.height, 34, text)
+                assert.equal(field.labelCut, false, 'the label whole: ' + text)
+            } else assert.equal(field.box.height, 32, text)
+        }
+        // the list at a width: the columns left out (by title), the +n control's text and title, and each cell's lines
+        const at = (width) => {
+            page.evaluate((w) => { document.getElementById('list').style.width = w + 'px' }, width)
+            // fitted to that room (the box's width, its ResizeObserver, then the next frame)
+            page.waitFor((w) => document.querySelector('#list .table')._mColsRoom === w, { arg: width })
+            return page.evaluate(() => {
+                const line = 18
+                const lines = (id) => Math.round(document.getElementById(id).getBoundingClientRect().height / line)
+                const more = document.querySelector('#list .m-cols-more-btn')
+                return { off: Array.from(document.querySelectorAll('#list .th.m-col-off')).map((th) => th.textContent.trim()),
+                    cellsOff: document.querySelectorAll('#list .td.m-col-off').length, more: more ? more.textContent : null, moreTitle: more ? more.title : null,
+                    owner: lines('owner'), facility: lines('facility'), total: lines('total'), placed: lines('placed'), status: lines('status'),
+                    short: Math.round(document.getElementById('short').getBoundingClientRect().height),
+                    scrolls: document.getElementById('list').scrollWidth > document.getElementById('list').clientWidth + 1 }
+            })
+        }
+        const wide = at(1600)
+        assert.deepEqual(wide.off, [], 'all columns fit: ' + JSON.stringify(wide))
+        assert.equal(wide.more, null)
+        assert.ok(wide.facility === 2 && wide.placed === 1 && wide.total === 1, 'a long name wraps before a column goes: ' + JSON.stringify(wide))
+        // an m-clip text: one line, cut with an ellipsis, whole on hover; on a touch screen a tap opens it and a tap again closes it
+        const clip = page.evaluate(() => {
+            const note = document.getElementById('note')
+            note.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+            const tap = () => note.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', bubbles: true }))
+            const one = note.getBoundingClientRect().height
+            tap()
+            const open = note.getBoundingClientRect().height
+            tap()
+            return { cut: note.scrollWidth > note.clientWidth, ellipsis: getComputedStyle(note).textOverflow, title: note.title, one, open, closed: note.getBoundingClientRect().height }
+        })
+        assert.ok(clip.cut && clip.one <= 19 && clip.ellipsis === 'ellipsis', JSON.stringify(clip))
+        assert.equal(clip.title, 'A long description kept to one line in its column of the list, whole on hover')
+        assert.ok(clip.open > 30 && clip.closed <= 19, JSON.stringify(clip))
+        // narrower: the m-clip note goes first (5, the rightmost of the longest texts), the facility's name takes two lines, the id,
+        // the amount, the date and the status keep theirs; the +n control names what is left out
+        const middle = at(1100)
+        assert.deepEqual(middle.off, ['Note'], JSON.stringify(middle))
+        assert.equal(middle.cellsOff, 2)
+        assert.equal(middle.more, '+1')
+        assert.match(middle.moreTitle, /: Note$/)
+        assert.ok(middle.facility === 2 && middle.total === 1 && middle.placed === 1 && middle.status === 1, JSON.stringify(middle))
+        assert.ok(!middle.scrolls, 'the list fits: ' + JSON.stringify(middle))
+        // narrower still: of the columns of priority 2 (the facility as the first column of text), the rightmost go, the button and
+        // the facility; the date (3) stays, as the list is filtered by it (placedDate_from), and so do the status, the customer
+        // (declared 2) and the total
+        const narrow = at(640)
+        assert.deepEqual(narrow.off, ['Facility', 'Note', ''], JSON.stringify(narrow))
+        assert.equal(narrow.more, '+3')
+        assert.match(narrow.moreTitle, /: Facility, Note$/)
+        assert.ok(narrow.owner >= 2 && narrow.total === 1 && narrow.status === 1 && narrow.placed === 1, JSON.stringify(narrow))
+        // a compact row of one line, with its checkbox and a dense button, is 24 px at every width
+        assert.deepEqual([wide.short, middle.short, narrow.short], [24, 24, 24], JSON.stringify({ wide, middle, narrow }))
+        // the +n control shows every column (the list scrolls sideways), and again fits them
+        page.evaluate(() => { document.querySelector('#list .m-cols-more-btn').click(); return true })
+        page.waitFor(() => document.querySelectorAll('#list .m-col-off').length === 0)
+        assert.equal(page.evaluate(() => document.querySelector('#list .m-cols-more-btn').getAttribute('aria-expanded')), 'true')
+        // a measure again (rows drawn anew, a density change) keeps where the shown-all list was scrolled
+        assert.equal(page.evaluate(async () => {
+            const list = document.getElementById('list'), table = list.querySelector('.table')
+            list.scrollLeft = 150
+            moqui.listColumns.schedule(table, true)
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            return list.scrollLeft
+        }), 150)
+        page.evaluate(() => { document.querySelector('#list .m-cols-more-btn').click(); return true })
+        page.waitFor(() => document.querySelectorAll('#list .th.m-col-off').length === 3)
+        // the shown-all list scrolls sideways; the fit again keeps the page where it was
+        // wider than before: every column back, no control, and given the room a name is one line
+        const back = at(2400)
+        assert.deepEqual(back.off, [], JSON.stringify(back))
+        assert.equal(back.more, null)
+        assert.ok(back.owner === 1 && back.facility === 1, JSON.stringify(back))
+        // a list in a box that follows its content (a col-auto) reads its room from the row around it, so what it left out comes back
+        // as the row widens; measured under a transform (a dialog opening at scale 0) its columns have their layout widths
+        const auto = page.evaluate(async () => {
+            const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+            const table = document.getElementById('auto'), holder = document.getElementById('holder')
+            const off = () => Array.from(table.querySelectorAll('.th.m-col-off')).map((th) => th.textContent.trim())
+            await frames()
+            const narrow = off()
+            holder.style.width = '2000px'
+            await frames()
+            const wide = off()
+            const needs = table._mCols.map((column) => Math.round(column.need))
+            holder.style.transform = 'scale(0.01)'
+            moqui.listColumns.schedule(table, true)
+            await frames()
+            const scaled = table._mCols.map((column) => Math.round(column.need))
+            holder.style.transform = ''
+            return { narrow, wide, needs, scaled }
+        })
+        assert.deepEqual([auto.narrow, auto.wide], [['C'], []], JSON.stringify(auto))
+        assert.deepEqual(auto.scaled, auto.needs, JSON.stringify(auto))
+        // a .qvue's list (m-form-list) fits its columns by the defaults: narrow, its text column goes (its selection column kept out
+        // of the room), and it comes back as its box widens
+        const qvue = page.evaluate(async () => {
+            const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+            const table = document.getElementById('Qvue_table'), box = document.getElementById('qvueBox')
+            const off = () => Array.from(table.querySelectorAll('.thead [role="columnheader"]:not(.m-cols-more)')).map((th) => th.classList.contains('m-col-off'))
+            await frames()
+            const narrow = { off: off(), more: !!table.querySelector('.m-cols-more-btn') }
+            box.style.width = '1000px'
+            await frames()
+            return { narrow, wide: { off: off(), more: !!table.querySelector('.m-cols-more-btn') } }
+        })
+        assert.deepEqual(qvue, { narrow: { off: [false, false, true], more: true }, wide: { off: [false, false, false], more: false } })
+        // m-wrap lets a date wrap where its cell is narrow; a button keeps its label on one line
+        const other = page.evaluate(() => ({ span: document.getElementById('span').getBoundingClientRect().height,
+            button: document.getElementById('receive').getBoundingClientRect().height }))
+        assert.ok(other.span > 30 && other.button < 40, JSON.stringify(other))
+    },
+})

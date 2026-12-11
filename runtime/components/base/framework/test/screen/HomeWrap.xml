@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The HomeWidgets spec's no-sub-path wrapper under its apps root (test only): its subscreen is named at the apps root's
+    level, for ec.screen.pathLocation. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Home wrap">
+    <subscreens>
+        <subscreens-item name="wrapped" location="component://framework/test/screen/HomeItem.xml"/>
+    </subscreens>
+    <widgets><subscreens-active/></widgets>
+</screen>

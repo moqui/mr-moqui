@@ -76,7 +76,12 @@ along with this software (see the LICENSE.md file). If not, see
         has a mesh radio or the user an address: the server's radios' keys, the user's addresses, their follows' tags and
         the registered keys of the people of the user's direct rooms, for an app's own radio. A transition runs none of
         the pre-actions below. simSync: whether the phone APK may sync its SIM texts to the server (chat@sim-sync,
-        plans/archive/Comms-Messaging2.md §2). 401 without a user. -->
+        plans/archive/Comms-Messaging2.md §2). speech {gateway, requireClient, browserDictation}: whether the gateway (and with it
+        its audio routes) is on and takes this request's key (the user has LlmGatewayUse, and with the gateway's
+        require-client an LlmApiClient with the gateway scope names the key, or the key is one made for the gateway, as
+        the gateway's own authenticate checks), require-client itself, and llm-facade/assist@browser-dictation, which the
+        apps' moqui.speech reads after the device's own model (plans/archive/Machine-Learning.md §2.10), so a key the
+        gateway would refuse is never tried. 401 without a user. -->
     <transition name="clientConfig" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
@@ -111,6 +116,21 @@ along with this software (see the LICENSE.md file). If not, see
                 const hostList = (name) => String(ec.factory.getConfValue('client-pages@' + name) || '').split(/[\s,]+/).filter((host) => host)
                 features.webHosts = hostList('web-hosts')
                 features.mediaHosts = hostList('media-hosts')
+                // the server's speech for the apps' moqui.speech (plans/archive/Machine-Learning.md §2.10), after the device's own model:
+                // the gateway's audio routes (aliases transcribe and speak), and whether the browser's speech API may stand in
+                const confOn = (name) => String(ec.factory.getConfValue(name) || '').trim().toLowerCase() === 'true'
+                // require-client is on unless the conf says false (its default); a key no gateway client names is then
+                // refused there (403), so the apps skip the server rather than show that error first
+                const requireClient = String(ec.factory.getConfValue('llm-facade/gateway@require-client') || '').trim().toLowerCase() !== 'false'
+                let gateway = confOn('llm-facade/gateway@enabled') && ec.user.hasPermission('LlmGatewayUse')
+                if (gateway && requireClient && ec.user.loginKeyKind !== 'scoped') {
+                    const keyId = ec.user.loginKeyId
+                    const named = keyId ? Array.from(ec.entity.find('moqui.llm.LlmApiClient').condition('loginKey', keyId).disableAuthz().list() || []) : []
+                    const clients = named.filter((row) => String(row.scopes || '').split(',').map((scope) => scope.trim()).includes('gateway'))
+                    gateway = clients.length === 1 && !['Y', 'true'].includes(String(clients[0].disabled || ''))
+                        && (!clients[0].userId || String(clients[0].userId) === String(ec.user.userId))
+                }
+                features.speech = { gateway, requireClient, browserDictation: confOn('llm-facade/assist@browser-dictation') }
                 // the LAN path's pin and local addresses (plans/archive/Chat-Mesh.md §4.8): an app learns them here, over the public
                 // name, and never uses a local address without them; the service answers a device key's request alone
                 const lan = ec.service.sync().name('org.moqui.edge.ClientSyncServices.get#ClientLan').disableAuthz().call() || {}
@@ -591,6 +611,8 @@ along with this software (see the LICENSE.md file). If not, see
         // plans/archive/Terminal-Fancy.md §10), before the client, which registers its components, and before Assist,
         // which floats
         footer_scripts.add('/js/WebrootFloats.js')
+        // speech in the page (moqui.speech): Assist's dictation is sent to the server as a 16 kHz WAV made here
+        footer_scripts.add('/js/WebrootSpeech.js')
         // Assist: the drawer, its store, transport and follow (moqui.assist), before the client, which registers its components
         footer_scripts.add('/js/WebrootAssist.js')
         // the Constitution's reading view, reference dialog and the drawer's Rules pane (moqui.constitution)

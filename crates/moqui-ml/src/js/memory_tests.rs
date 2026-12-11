@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A model script's memory (plans/Machine-Learning.md §2.1.4): a tiny transformer block written in JavaScript on random
-//! weights with real names decodes 50 steps with `scope` around each and its live tensors do not grow; without `scope`
-//! the tensors' declared bytes make the collector run under a small heap cap (D25), while holding them hits the cap;
+//! A model script's memory (plans/archive/Machine-Learning.md §2.1.4): a tiny transformer block written in JavaScript
+//! on random weights with real names decodes 50 steps with `scope` around each and its live tensors do not grow;
+//! without `scope` the tensors' declared bytes make the collector run under a small heap cap (D25), while holding them
+//! hits the cap;
 //! `scope`, `keep` and `dispose` free what they should, and a disposed tensor says so; with the count of calls on,
 //! `memory()` gives the bindings called and the time in them.
 
@@ -181,8 +182,14 @@ fn every_tensor_object_over_a_storage_declares_it() {
          const v = a.narrow(0, 0, 10); const t = a.transpose(0, 1);
          JSON.stringify([before, ec.ml.memory().bytes - before])",
     );
-    // each view keeps the whole storage alive however it was made, so each declares it
-    assert_eq!(r, "[4096,8192]");
+    // each view keeps the whole storage alive however it was made, so each declares it; on Metal, whose storage's
+    // size candle does not say, a view declares what its layout reaches (the narrow its 10 rows, the transpose all)
+    let views = if crate::testdata::test_device().is_metal() {
+        10 * 4 * 4 + 4096
+    } else {
+        8192
+    };
+    assert_eq!(r, format!("[4096,{views}]"));
 }
 
 #[test]

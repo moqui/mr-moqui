@@ -28,8 +28,12 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   `db.query.text`. Statements outside any trace (scheduler polls, data loads) get no span.
 - **Job spans.** A root span per ServiceJobRun; the run keeps its trace id, so the job run screen links to the trace.
 - **Metrics.** `http.server.request.duration`, `moqui.artifact.duration` (by type, name and action),
-  `db.client.operation.duration`, `moqui.job.runs` (by outcome) and process gauges, written once a minute as one
-  document per active series, then rolled up to hours and days.
+  `db.client.operation.duration`, `moqui.job.runs` (by outcome), `moqui.script.heap_peak` (bytes, a histogram from 1
+  MiB to 1 GiB by `moqui.job.name`, a queued call as `ASYNC_QUEUE`: the script heap each ServiceJob run reached, against
+  the cap of [Engine limits](../dev/JS-Service-Scripts.md#engine-limits)) and process gauges, written once a minute as
+  one document per active series, then rolled up to hours and days. An alert rule on the `max` of
+  `moqui.script.heap_peak` near the cap (64 MiB unless `resource-facade@script-heap-cap-mib` sets another) finds a job before it fails
+  with `out of memory`.
 - **Resource gauges.** Each minute, from the resource readings ([Run-Deploy](../Run-Deploy.md#resource-watch)):
   `system.cpu.load_average.1m` and `.5m`, `moqui.system.cpu.load.utilization` (the 5-minute load over the processors),
   `process.cpu.utilization`, `process.memory.usage`, `moqui.process.memory.utilization` (of the memory limit in
@@ -316,6 +320,7 @@ the shipped one.
 | Browser | Page loads and p75 largest contentful paint over time; slowest pages with p75 load, LCP, INP and CLS; in-app navigations; the browser's requests (p95 by path); JavaScript errors by page and type |
 | Releases | With `MONITOR_INCIDENT`: each service's versions from its release markers, newest first, with the instances reporting each now, its open regressions and a link to Compare with the version before; ReleaseDetail lists the regressions (baseline and candidate values, change, confidence, severity, data quality, where) and the error groups first seen since the release |
 | Incidents | With `MONITOR_INCIDENT`: open incidents (or all, or of a status or service), New incident; IncidentDetail shows severity, status, onset and the cause's status, the ranked causes with what supports and contradicts each (Confirm, Reject), one timeline (releases and changes, regressions, new errors, failing traces, missing telemetry, alerts, decisions, actions, verifications and notes, with links to traces and error groups), the recovery panel (the next safe action, its blast radius, why automation stopped, Approve and Refuse; actions with Mark done, Mark failed, Cancel and Revert) and the regressions |
+| Media | The media helpers ([Media-Helper](../interfaces/Media-Helper.md#the-servers-side)), from `MediaServices.get#MediaStatus`: whether one answers (or why not: not installed, one without the `media` subcommand, `media@enabled` off, a build without media), the helper's and FFmpeg's versions, its decoders, encoders, presets and hardware video, the workers ready, the jobs running and waiting, done and failed, the last failures (when, why, the rule broken; never a path), the helper's log tail, and the `media` settings. Read only; the readiness check `media.helper` links here |
 | Recovery | The emergency stop, the recovery policies and adapters (changed with `MONITOR_RECOVER_ADMIN`), and the newest actions |
 | Settings | Logging and telemetry settings with their on-disk values, changed for a while with `MONITOR_SETTINGS` ([below](#changing-settings-for-a-while)) |
 | Replays | With `MONITOR_REPLAY`: session replays by user and visit, newest first; ReplayDetail plays one (rrweb's Replayer, with play, pause and seek; the terminal client lists its page and traces) and links the traces its page touched. The Visit screen links a visit's replays |

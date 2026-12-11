@@ -1,0 +1,306 @@
+# Media helper protocol
+
+Media the framework cannot decode itself (video, most audio) is handled by a **helper**: `moqui-gpl-helper media`, a
+program of its own that links FFmpeg and speaks JSON lines to mr-moqui ([plans/archive/Media.md](../../plans/archive/Media.md) §2.2,
+M2). The protocol is mr-moqui's (CC0): `moqui_media::proto` (moqui-media's feature `helper-proto`), which the helper
+links too, so the types have one source. It is defined and tested here against a fake helper of mr-moqui's own; the
+helper's `media` subcommand is in moqui-gpl-helper, and the server's side is moqui-host's `media` module
+([the server's side](#the-servers-side)).
+
+Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · [framing](#framing) ·
+[versions](#versions) · [jobs](#jobs) · [commands](#commands) · [answers and progress](#answers-and-progress) ·
+[values](#values) · [errors](#errors) · [the server's side](#the-servers-side) · [code and tests](#code-and-tests)
+
+## The boundary
+
+- **mr-moqui never links FFmpeg or GPL code.** The helper is a separate process from its own GPL-3.0 repository
+  (github.com/moqui/mr-gpl-helper), as the mesh's is ([Mesh-Helper](Mesh-Helper.md#the-boundary)); `./moq build`
+  builds it beside `moqui`, and the archives and the desktop app carry it there with its source offer
+  ([Build-Test](../Build-Test.md#the-gpl-helper)).
+- **The helper links mr-moqui's protocol crate**, moqui-media with default features off and `helper-proto` on, which
+  brings only serde, serde_json and moqui-helper's framing. `./moq build` patches it to the checkout's own
+  `crates/moqui-media` once the helper names it.
+- **The server finds the helper** by `media@helper-command`, as the mesh's by `chat/mesh@helper-command`: by default
+  `moqui-gpl-helper` beside its own executable, then on the `PATH`; any other value is used as it is
+  (`moqui_helper::lookup`).
+- **No request carries an FFmpeg option, a filter or a URL.** An app names a preset; an admin's own preset comes from
+  the conf only, in the hello. The helper reads and writes only files under the directories each job declares. It
+  is started as `moqui-gpl-helper media --root <dir>` (the option repeats) and on Linux holds itself to its roots with
+  Landlock before it reads the hello (plans/archive/Media.md D27); every job's directories lie inside a root. Landlock cannot
+  widen per job, so the server gives each helper of its pool a root of its own, `runtime/tmp/media/w<N>`, makes that
+  helper's job directories under it, and copies every source into the job's directory: no helper reaches another
+  helper's jobs or any other directory of the server. It has no database access, no credentials and no network.
+
+## The supervisor
+
+The server's side of either helper is a layer over one supervisor, moqui-helper's `process` (plans/archive/Media.md §2.3): the
+process started with the server's `PATH`, `HOME`, `LANG`, `LC_*` and `RUST_LOG` only, in a process group of its own;
+its input written by a thread of its own through a bounded queue; its output read a bounded line at a time; its
+standard error kept as its log; started again with backoff when it ends, and killed with its group when the layer's
+watchdog takes it as hung. The mesh's watchdog counts commands in a row with no answer; the media layer's is
+`ProgressWatch`, keyed by the job: a job that sends no event for its quiet time is stuck, whatever its length. The
+layer notes a job started before it writes the request, since the answer may come first.
+
+## Framing
+
+As the mesh's ([Mesh-Helper, Framing](Mesh-Helper.md#framing)), from the same code: a line is one JSON object in
+UTF-8 ended by `\n`, at most 64 KiB (`MAX_LINE`), read by a bounded reader; every line has a `type`; fields a reader
+does not know are passed over; a `type` it does not know decodes as `Unknown`, kept, never an error that ends the link.
+Each line is checked after it is read and refused as a field error when it breaks a rule ([Values](#values)).
+
+## Versions
+
+- **The first line is mr-moqui's `hello`**: the highest and lowest protocol versions it speaks, its name and version,
+  and how the helper is to run: the hardware accelerations it may use (`hwaccel`, from `media@hwaccel`), its memory
+  limit (`memory_limit_mb`, above 0, which it sets on itself where the system allows), the threads a job may use
+  (`threads`, 1 to 256, from `media@threads`; left out for FFmpeg's own count) and the admin's presets.
+- **The helper answers `hello`**: the version agreed on (the highest both speak), its name and version, its FFmpeg's
+  version, the decoders and encoders its build has, the hardware accelerations it found working of those allowed, and
+  the presets it makes. When the ranges do not meet it answers an `error` of code `version` and ends with exit code 2.
+- **mr-moqui checks the version agreed** is one it speaks (`HelperHello::agreed`); a hello with another ends the link.
+- **The version is 1.** A new optional field, a new line type or a new value of an open set does not change it.
+
+## Jobs
+
+- **Every request carries a `job`**, a number mr-moqui gives, unique on the link; every answer, progress line and
+  error of a job carries it. The helper runs one job at a time; a second while one runs is answered `busy`. The server
+  runs a pool of helpers (`media@workers`).
+- **A job declares its directories** (`dirs`): `inputs`, read only (the server's copy of the source), `work`, the
+  job's own directory, read and written, and `max_input_bytes`, the most an input may be (from `media@max-input-mb`;
+  the helper refuses a larger one). Each directory is absolute, with no `..`, not the root, and inside one of the
+  helper's roots.
+- **The helper opens inputs itself** through FFmpeg's custom I/O, so no path reaches FFmpeg, and writes an output to
+  a temporary name in the work directory and renames it when done. An MP4 is written without faststart (its index at
+  the end).
+- **Every path of a job is absolute, with no `..`, inside its directories**: an input in `inputs` or `work`, an output
+  in `work`. A line that names another is refused as it is read (`bad_request`). The helper checks the files again when
+  it opens them (a link out of a directory), and Landlock holds it there whatever it is asked.
+- **A job sends progress** as it goes, at least every few seconds; the server takes a job with no event for
+  its quiet time as stuck, kills the helper and starts another. A job past its time limit (`media@job-timeout-seconds`)
+  is ended the same way; one whose helper says its memory is over the limit (on macOS, which does not enforce one) too.
+
+## Commands
+
+mr-moqui to the helper, each with its `job`:
+
+| `type` | Fields | Answered by |
+|---|---|---|
+| `hello` | `protocol`, `min_protocol`, `client`, `client_version`, `hwaccel`, `memory_limit_mb`, `threads`, `presets` | `hello`, or `error` `version` |
+| `probe` | `dirs`, `input` | `probed` |
+| `thumbnail` | `dirs`, `input`, `at` (`{"time_ms": n}` or `{"best_of_ms": n}`), `max_width`, `max_height`, `format` (`jpeg`, the default, `png` or `webp`; the shipped build has no WebP encoder and answers `not_available`), `output` | `thumbnailed` |
+| `transcode` | `dirs`, `input`, `preset`, `params`, `output` | `encoded` |
+| `compose` | `dirs`, `periods` or `periods_file`, `audio`, `width`, `height`, `frame_rate`, `preset`, `params`, `output` | `encoded` |
+| `waveform` | `dirs`, `input`, `peaks` (at most 4,000) | `peaks` |
+| `pcm` | `dirs`, `input`, `output` | `encoded`: 16 kHz mono signed 16-bit little-endian, no header |
+| `cancel` | (the job to cancel is its `job`) | none; the job ends with `error` `cancelled` |
+| `shutdown` | | `accepted`; the helper ends |
+
+- **`params`** of a transcode are typed and each optional: `max_width` and `max_height` (a box, the aspect kept, never
+  scaled up), `video_kbps`, `audio_kbps`, `start_ms` and `end_ms` (a trim), `web_format` (`webm` or `mp4`, for
+  `web-video` and `web-audio`), `sample_rate` (8 to 192 kHz, `phone-wav`'s), `loudness` (EBU R128, phone audio).
+- **`compose`** lays out a call recording (plans/archive/Media.md §2.4): each period's `duration_ms`, `layout` (`grid`, or
+  `screen_large`: a screen share large, the cameras in a strip on the right; a grid where the period has no share) and
+  `segments`, each with its `input`, `kind` (`camera`, `screen`, `audio`, or `mix`: the mixed sound, the video's
+  sound), `name`, `participant` (segments with the same participant are one tile: a person's camera, cut or not, and
+  microphone; a screen share is a tile of its own; left out, the name), `start_offset_ms`, `duration_ms`, and the PNGs
+  the server made for it: `label` (the name, laid at the foot of the tile's picture) and `avatar` (the person's card,
+  shown wherever they have no picture). `audio` is the mixed sound as one file from the video's start, for a request
+  whose periods have no `mix` segment. The periods follow one another; a frame is shown at its period's start plus its
+  segment's offset plus its own time in its file (its pts from the stream's first timestamp). A person with no
+  picture (before their first frame, a camera's last frame two seconds old, a microphone with no camera) shows their
+  card, never made-up frames; a screen share holds its last frame to its segment's end. The sound is made continuous
+  (silence in its gaps, to the video's end). The size is even (at most 3840 x 2160, at most 16 tiles a period
+  (`MAX_TILES`), a day long); `frame_rate` 1 to 60, 30 when left out. `preset` is `web-video` (WebM, VP9 and Opus; MP4,
+  H.264 and AAC with `web_format` `mp4` in the `h264` build) or an admin's video preset; `web-audio` makes the sound
+  alone (MP3, or M4A) and the size is not used. An input that cannot be decoded is logged by its place and its tile
+  shows the card (its sound is silence); a path refused fails the job. Cancel is checked before every frame. A long
+  recording's periods do not fit a line (64 KiB): `periods_file` names a JSON array of them in the job's inputs, at
+  most 4 MiB (`MAX_PERIODS_FILE`), with `periods` empty; the helper reads it through its own handle and checks the
+  whole request as a line's is checked (`Compose::load_periods`). The server always sends them so.
+
+## Answers and progress
+
+The helper to mr-moqui:
+
+| `type` | Fields | What |
+|---|---|---|
+| `hello` | `job`, `protocol`, `helper`, `helper_version`, `ffmpeg`, `decoders`, `encoders`, `hwaccels`, `presets` | The answer to `hello` |
+| `progress` | `job`, `fraction` (0 to 1, where known), `processed_ms`, `memory_bytes` | A job's progress |
+| `probed` | `job`, `info`: `container`, `duration_ms`, `bit_rate`, `streams`, `tags`, `chapters`, `cover_art` | What a file is |
+| `thumbnailed` | `job`, `output`, `width`, `height`, `at_ms`, `bytes` | The picture made |
+| `encoded` | `job`, `output`, `bytes`, `duration_ms`, `width`, `height`, `container`, `video_codec`, `audio_codec` | The file made |
+| `peaks` | `job`, `peaks` (each 0 to 255), `duration_ms` | A waveform |
+| `accepted` | `job` | The answer to `shutdown` |
+| `error` | `job`, `code`, `message` | A job failed (with its `job`), or a fault of the helper's own (none) |
+
+- **A stream** has its `index`, `kind` (`video`, `audio`, `subtitle`, `data`, `attachment`, or another kept as it
+  came), `codec` (FFmpeg's name), and where they apply `width`, `height`, `rotation` (a multiple of 90), `frame_rate`,
+  `sample_rate`, `channels`, `bit_rate`, `duration_ms`, `language`.
+- **An output path is the helper's word**: the server checks the `output` of `thumbnailed` and `encoded` is the path
+  it asked for, inside the job's work directory (`JobDirs::holds_output`), before it reads or stores the file.
+- **A probe's answer is fitted to the line**: the helper leaves out chapters, then tags, until it is within 64 KiB
+  (`Probed::fit`). The streams are kept whole.
+
+## Values
+
+- **Presets** are strings: the built-ins `web-video` (WebM with VP9 and Opus; MP4 with H.264 and AAC where the helper
+  has them and `web_format` is `mp4`), `web-audio` (MP3; M4A where the helper has AAC), `voice-ogg` (Ogg Opus),
+  `phone-wav` (16-bit PCM WAV), `poster` (one frame); and `admin:<name>`, an admin's preset by its name in the conf
+  (letters, digits, `-`, `_`). A preset this side does not know is refused as the line is read (`bad_request`),
+  never run as another; so is a value of a closed set it does not know (a `format`, a `layout`, a segment's `kind`).
+- **An admin's preset** (in the hello) has its `name`, `container`, `video_codec`, `audio_codec`, `options` (at most 32,
+  names of letters, digits, `-`, `_`, `:`; values at most 256 bytes) and `filter` (at most 1,024 bytes). The helper
+  applies them through FFmpeg's typed option calls, held to the codecs and protocols it was built with.
+- **Bounds**, each checked when a line is read: a name (a helper, a container, a tag's key, a person's name, a language)
+  at most 64 bytes, a codec's name 32, a tag's value or a chapter's title 256, an error's message 1,024, a path 4,096,
+  none with a control character; at most 16 input directories, 256 codecs of each kind, 64 presets or accelerations,
+  64 streams, 64 tags, 128 chapters, 64 periods, 1,024 segments and 16 tiles a period, 4,000 peaks; a picture's side at
+  most 7,680, a bitrate at most 100,000 kbps, a fraction 0 to 1, a frame rate above 0 and at most 1,000 (a composed
+  video's 1 to 60).
+- **Times** are milliseconds of media time.
+
+## Errors
+
+- **An `error` of a job** carries its `job`, a `code` and a `message` for the log. The codes: `bad_request` (a line it
+  could not read: a field missing or of the wrong kind, a preset or a closed set's value it does not know, a path
+  outside the job's directories), `version`, `busy`, `refused` (its sandbox, a playlist in a
+  file, a protocol it does not open), `timeout`, `not_available` (an encoder or acceleration its build lacks),
+  `bad_input` (the file is not media it can read), `unsupported` (a command, preset or parameter it does not offer),
+  `cancelled`, `internal`. A code a reader does not know is kept as it came and treated as `internal`.
+- **A log never holds a line's content**: errors name the rule broken or the field missing, never the value (a path, a
+  name); at most 64 bytes of an unknown `type` are kept.
+- **The helper ending** (its output closed, or the process gone) fails its running job; the server starts it again
+  with backoff. Exit code 2 is a version the server does not speak.
+
+## The server's side
+
+moqui-host's `media` module (feature `media`: Maximal and Enterprise, not Lite; `crates/moqui-host/src/media/`),
+with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
+
+- **The pool** (`pool.rs`): `media@workers` helpers, each a layer over moqui-helper's supervisor with a root of its own
+  (`runtime/tmp/media/w<N>`, its `--root`), one job at a time. A caller waits in a bounded queue for a free helper
+  (`media@queue`; past it `busy`), at most its own `queueWaitSeconds` (30 by default, held to the job time limit; past
+  it `busy`: a long job is run asynchronously by its caller). Each job has its time limit
+  (`media@job-timeout-seconds`), the `ProgressWatch` (a minute with no event is stuck; armed before the request is
+  written) and the memory limit (`media@memory-limit-mb`: in the hello, which the helper sets on itself on Linux; a
+  `progress` whose `memory_bytes` is over it; and on macOS the helper's resident memory, read with `sysinfo` each
+  second while a job runs). Past any of them, or on a crash, the helper is killed, its job fails, and the supervisor
+  starts it again with backoff; a helper whose caller stopped waiting is not given to another until it is replaced. A
+  helper not installed, refused at its hello, or that ends before its hello (a moqui-gpl-helper without the `media`
+  subcommand) makes the pool unavailable: a job is answered `notAvailable` at once, never left waiting. The pool is
+  started at boot when `media@enabled`, and again when what it runs with changes (the helper's program, the workers,
+  the limits, the presets).
+- **A job** (`jobs.rs`, `jobdir.rs`, `resources.rs`): a helper is held first, so a caller refused `busy` or waiting
+  copies nothing and the disk the jobs take is bounded by the workers; then the free disk space under the helper's root
+  is checked (the source and 256 MiB; `noSpace` below it, where the system says it: Unix); then the job's directories
+  `<root>/job-<pid>-<n>/{in,work}` are made and its source copied into `in` (a local file from its path, any other
+  resource through the resource facade a window at a time), at most `media@max-input-mb`. The output the helper names
+  is taken only when it is the path asked for (`JobDirs::holds_output`), a plain file and no link, and is named by
+  what it is (the answer's `container`, else the file's first bytes), not by what was asked: a poster is the helper's
+  JPEG, and a PNG asked of a helper that makes JPEG is kept as a JPEG. It is stored through the resource facade, and
+  the job's directory removed, done or failed.
+- **Variants** (`variant.rs`): a thumbnail or a preset's output of a source, kept under `media@variant-location`
+  (`runtime://tmp/media-variant` by default) as `<first two>/<key>.<extension>`, the key 40 hex digits of an
+  HMAC-SHA-256, keyed from the server's own secret, of the source's location, its version (the version name, else its
+  size and time) and what was made. A new version gets a new variant; requests for one being made share its job. A
+  variant is written under a temporary name (`.part-`) in its folder and renamed into place, so a reader never takes a
+  half-written one. A WebP thumbnail is refused (`unsupported`) before any job when the helper's encoders have no
+  WebP, as the shipped builds have none.
+- **Peaks** (`get#MediaPeaks`, `moqui_host::media::peaks`): a waveform for a player, `count` peaks (16 to 2,000, 200
+  by default) each 0 to 255 and the duration, from the helper's `waveform`, kept like a variant (its keyed name with
+  the count, `.json` holding `durationMs` and `peaks`) and expired by the same sweep; `made` is false when kept.
+- **The probe cache** (`probe_cache.rs`): what `probe` found of a source's version, kept like a variant (its keyed name
+  with `probe`, `.json` holding the answer and its figures) and expired by the same sweep. A version probed before is
+  answered from it with no job, and requests for one being made share its job; `get#CachedProbes` reads it alone for a list of sources (location, version name, size
+  and time, as the resource facade's change says them) and never runs a job, so `list#Folder` shows a duration only
+  once something probed the file. Without the feature it answers nothing kept.
+- **Failure marks** (`probe_cache.rs`): a probe or a variant whose job failed in a way a retry would not mend
+  (`bad_input`, `unsupported`) is answered that failure again for six hours with no job, so a bad file is not copied
+  and read again on every open; the mark is kept like a variant (its keyed name with `failed` and what was asked) and
+  swept with them. `get#MediaVariant` with `keptOnly` runs no job: the variant kept, or `preparing` (being made here),
+  `notReady`, or why it cannot be made (`moqui_host::media::variant_state`).
+- **Files** (`FileServices.xml`, plans/archive/Media.md §2.5): `get#Preview` answers a video's poster (`make#Thumbnail`, at least
+  320 px), duration and size and an audio file's duration and 200 peaks, kept under `runtime://tmp/preview` as the
+  other kinds; without a helper, or when a job fails, kind `none` with no error. `get#PlaybackVariant` answers the
+  state of the `web-video` or `web-audio` variant of a file a browser cannot play (`ready` with its location,
+  `preparing`, `notReady`, `unavailable` with the reason), its access checked as `get#Preview`'s, and never transcodes
+  in the request: with `start` it starts the job on a service worker (requests for one variant share its job). The
+  Files screen starts it with `playPrepare` (a POST with the session token, so no cross-site link starts one), asks
+  `play` with `check` until it is ready, and plays it from `play`, which sends only a variant kept; the original stays
+  the download. With `media@variants-at-upload`, `upload#Resource` registers `make#DriveMediaVariant` for each video or
+  audio file to run once its change commits (never after a rollback): the file probed, and given its variant unless
+  its type and codecs are ones browsers play (types WebM, MP4, M4A, AAC, Ogg, MP3, WAV, FLAC; codecs H.264, VP8, VP9,
+  AV1, AAC, Opus, Vorbis, MP3, FLAC, PCM). It waits at most five seconds for a helper, so uploads do not hold a
+  person's preview back: busy leaves the variant to the first play; a failure is logged and the upload never waits.
+- **The sweep**, `expire#MediaVariants` (daily, in Rust, `expire.rs`): variants made more than `media@variant-days`
+  ago, and temporary names and job directories a crash left (a day old). The helpers may write under their roots, so
+  the sweep reads every entry without following it, passes over links, and removes only the names it makes (`w<N>`
+  roots' `job-*` directories; `<2 hex>` folders' variants by their key).
+- **The services**, `org.moqui.media.MediaServices` (`MediaServices.xml`, `services.rs`; internal): `probe#Media`,
+  `make#Thumbnail`, `transcode#Media` (to an `outputLocation` an internal caller names), `get#MediaVariant`,
+  `get#MediaPeaks`, `get#CachedProbes` (`probe_cache.rs`), `get#MediaStatus` (System › Monitor › Media),
+  `check#MediaReadiness` (the readiness provider `media.helper`) and `expire#MediaVariants`, with `compose#Recording`
+  and `remove#MediaVariants` for call recordings (below). Each names its source by `driveId` and `path`, the caller's
+  view access checked first as `get#Preview` checks it, or by `location` from a caller with authorization disabled. A
+  refusal of the request adds an
+  error; a job that could not run or failed answers `reasonCode` and a fixed message with no error. The detail (which
+  may name a path or carry the helper's words) is in the log and the Monitor's failures only. Without the feature the
+  same services (`media_off.rs`) check access and answer `notAvailable`.
+- **A call recording** (`compose.rs`, `cards.rs`, `drain.rs`): `compose#Recording` (for a caller with authorization
+  disabled: CallRecordingServices' export) takes the recording's manifest (its periods' cameras, screen shares and
+  mix with their locations, names, participants and offsets, and the names and small avatars of the people with a
+  tile; microphones are heard in the mix, and a person has a tile only with a camera or a screen share; names lose
+  their control characters), draws a label PNG for each name (white on a
+  translucent bar) and a card PNG for each person (their avatar in a circle, else their initials, on a colour of their
+  name, the name under it) with ab_glyph and the Atkinson Hyperlegible Next TTF of `src/media/fonts` (SIL OFL-1.1),
+  copies every segment into the job's directory once a helper is free (the disk for them all checked first), writes
+  the periods to a file of the job, runs `compose` and streams the output to `outputLocation`, refused when it is
+  over `maxBytes`. It waits a minute at most for a helper (`busy` past it); its time limit is three times the
+  recording's length and five minutes, at least `media@job-timeout-seconds`, at most a day, and a longer recording
+  (over 7 h 58 min) is refused. The job runs on a framework thread of its own while the service calls its caller's
+  `progressService` with `fraction` every two seconds; an answer `cancel: true` cancels it in the queue, between the
+  files copied in, or at the helper's next progress line (the pool's `run_cancellable`, which also takes the job's own
+  time limit). `drain#RecordingExports` wakes the exports' drain: one thread of the process that claims the waiting
+  exports oldest first, one running for each user, and runs each on a framework thread as its requester, at most
+  `media@workers` at once, never on a service worker; an export the helpers were too busy for waits again.
+  `remove#MediaVariants` (authorization disabled) removes the variants `get#MediaVariant` made of a source with given
+  presets through `media::forget` (a recording's playback variants, when it is deleted). The font's licence travels with the binary
+  (`media::FONT_LICENSE`).
+- **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, peaks,
+  compose, forget, status, available}`, which check no access.
+
+## Code and tests
+
+- `crates/moqui-media/src/proto.rs` (feature `helper-proto`): the types, `Request` and `FromHelper` with their `encode`
+  and `decode`, `JobDirs` and the path checks, `Preset`, `Probed::fit`, and the checks of each line; the framing is
+  moqui-helper's, re-exported. `crates/moqui-media/src/proto_tests.rs`: every command and line round-tripped, the wire
+  form, unknown fields and types, paths held to the job's directories, the bounds of each message, a probe fitted to
+  the line, errors that echo no values (`cargo test -p moqui-media --features helper-proto --lib proto`).
+- `crates/moqui-media/src/fake/` (feature `fake`): a fake media helper over in-memory pipes, started through
+  moqui-helper's `Spawn`: canned probes and thumbnails, progress, one job at a time, `cancel`, a hang, a crash, a memory
+  figure over the limit, a version refused, outputs written on request; its tests drive it directly and under the
+  supervisor with a progress watchdog (`cargo test -p moqui-media --features fake --lib fake`).
+- `crates/moqui-helper/` (features `proto` and `process`): the framing, the version agreement, the lookup of the
+  helper's program, and the supervisor with its watchdogs (`cargo test -p moqui-helper`).
+- `crates/moqui-host/src/media/tests.rs`: the pool, the jobs and the variants on the fake helper: the hello's
+  settings, a full queue refused `busy`, the time limit, a job stuck with no progress, the memory limit by progress
+  and by resident memory, a crash and the restart, a helper not installed or not speaking the protocol answered not
+  available, an output outside the work directory refused, a spooled source bounded, the job directories removed, a
+  variant made once and a new version's made again (`cargo test -p moqui-host --lib media`); and, opt in, a real probe
+  and thumbnail with the built helper (`MOQUI_GPL_HELPER=<path> cargo test -p moqui-host --lib media -- --ignored`).
+  `runtime/components/base/framework/test/MediaServices.spec.js`: access refused and not available without a helper.
+- `crates/moqui-host/src/media/probe_cache_tests.rs`: a probe on the fake helper kept and answered again with no job,
+  two at once sharing one job, a file the helper cannot read marked and answered so for a while, the name a listing
+  computes the one a probe writes, both swept as variants. `runtime/components/base/framework/test/FilePreviewMedia.spec.js`:
+  the Files side without a helper (previews kind `none`, playback `unavailable` with `notAvailable` and nothing started,
+  no durations listed, an upload with variants at upload not held up) and its access. The acceptance spec
+  `test/acceptance/MediaFiles.spec.js` walks it with the real helper: an upload of a WebM and an MP3, the poster,
+  durations and peaks, a playback variant `notReady` until started and then `ready`, the web variants by their first
+  bytes, a variant made at upload (`./moq accept framework --spec MediaFiles`).
+- `crates/moqui-host/src/media/compose_tests.rs`: the `compose` request built from a recording's manifest (periods,
+  offsets, tiles by participant, a screen share, an empty period left out, the sound alone), and `cards_tests.rs`: the
+  labels and cards drawn (`cargo test -p moqui-host --lib media::`). `runtime/components/base/framework/test/
+  RecordingExport.spec.js`: an export's access, quota and no-helper refusals, and the delete.
+- The helper's side is in moqui-gpl-helper (`src/media/compose.rs`; its tests make tiny VP8, Ogg Opus and PNG inputs and
+  measure the output: tiles, cards in a gap, the screen share large, the sound alone, cancel, a refused path, and a
+  flash in the picture within a frame of its tone in the sound).

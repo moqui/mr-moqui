@@ -530,3 +530,364 @@ fn a_search_of_min_length_zero_asks_as_it_opens_and_one_without_waits_for_a_lett
     session.run_now(&link);
     assert_eq!(options(&link).len(), 1);
 }
+
+const ENTRY_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/lines", "title": "Lines" },
+  "focus": "LF.product",
+  "c": [
+    { "t": "dialog", "id": "AddLine", "title": "Add a line", "button": "Add line", "keepOpen": true, "keepValues": ["partyId"],
+      "c": [
+        { "t": "form", "id": "LF", "name": "LF", "transitionUrl": "/lines/add", "c": [
+          { "t": "field", "id": "LF.party", "name": "partyId", "title": "Party", "w": { "kind": "textLine", "value": "" } },
+          { "t": "field", "id": "LF.product", "name": "productId", "title": "Product", "w": { "kind": "textLine", "value": "" } }
+        ] }
+      ] },
+    { "t": "dialog", "id": "Once", "title": "Add once", "button": "Add once",
+      "c": [
+        { "t": "form", "id": "OF", "name": "OF", "transitionUrl": "/lines/add", "c": [
+          { "t": "field", "id": "OF.product", "name": "productId", "title": "Product", "w": { "kind": "textLine", "value": "" } }
+        ] }
+      ] },
+    { "t": "dynamicDialog", "id": "Quick", "url": "/quick", "button": "Quick", "title": "Quick add", "keepOpen": true }
+  ]
+}"#;
+
+const QUICK_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/quick" },
+  "c": [
+    { "t": "form", "id": "QF", "name": "QF", "transitionUrl": "/quick/add", "c": [
+      { "t": "field", "id": "QF.product", "name": "productId", "title": "Product", "w": { "kind": "textLine", "value": "" } }
+    ] }
+  ]
+}"#;
+
+/// F7 (plans/archive/MR-Upgrade-Framework.md): a keep-open dialog stays after a save, its form started again but for the
+/// keep-values fields, the first field focused, the message shown and the screen loaded again (not the answer's screen);
+/// a dynamic one asks for its body again; a dialog without it still closes.
+#[test]
+fn a_keep_open_dialog_stays_after_a_save_with_its_form_started_again() {
+    let (mut session, link) = started("/lines", &[ENTRY_JSON, QUICK_JSON]);
+    let mut answer = TransitionOutcome::saved("Line added");
+    answer.screen_url = "/lines/Line?lineId=L1".to_string();
+    link.answer_transition("/lines/add", answer);
+    link.answer_transition("/quick/add", TransitionOutcome::saved("Quick added"));
+    let levels = |link: &FakeLink| {
+        calls(link)
+            .into_iter()
+            .filter_map(|call| match call {
+                LinkCall::Level { path, .. } => Some(path),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    focus(&mut session, &link, "AddLine");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.dialogs_open(), ["AddLine"]);
+    assert_eq!(session.focus_id(), "LF.party");
+    typed(&mut session, &link, "P1");
+    press(&mut session, &link, Key::Tab);
+    typed(&mut session, &link, "WIDGET");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(
+        transitions(&link).last(),
+        Some(&(
+            "/lines/add".to_string(),
+            map(&[("partyId", "P1"), ("productId", "WIDGET")])
+        ))
+    );
+    assert_eq!(session.dialogs_open(), ["AddLine"], "the dialog stays");
+    assert_eq!((session.buffer("LF.party"), session.buffer("LF.product")), ("P1", ""));
+    assert_eq!(
+        session.focus_id(),
+        "LF.product",
+        "the form's focus-field, for the next entry"
+    );
+    assert!(session.message().contains("Line added"));
+    assert_eq!(session.path(), "/lines", "the answer's screen is not gone to");
+    assert!(
+        levels(&link).iter().filter(|path| path.as_str() == "/lines").count() >= 2,
+        "the screen loads again"
+    );
+    assert!(!levels(&link).iter().any(|path| path.starts_with("/lines/Line")));
+
+    // a dialog without keep-open closes after its save, as before
+    press(&mut session, &link, Key::Escape);
+    focus(&mut session, &link, "Once");
+    press(&mut session, &link, Key::Enter);
+    typed(&mut session, &link, "GADGET");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+
+    // a dynamic one: its body asked for again, its field empty and focused
+    let fragments = |link: &FakeLink| {
+        calls(link)
+            .iter()
+            .filter(|call| matches!(call, LinkCall::Fragment { url, .. } if url == "/quick"))
+            .count()
+    };
+    focus(&mut session, &link, "Quick");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(session.focus_id(), "Quick/QF.product");
+    typed(&mut session, &link, "BOLT");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(session.dialogs_open(), ["Quick"]);
+    assert_eq!(fragments(&link), 2);
+    assert_eq!(session.buffer("Quick/QF.product"), "");
+    assert_eq!(session.focus_id(), "Quick/QF.product");
+}
+
+const ENTRY_ROW_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/order", "title": "Order" },
+  "focus": "ER.product",
+  "c": [
+    { "t": "form", "id": "Note", "name": "Note", "transitionUrl": "/order/note", "c": [
+      { "t": "field", "id": "Note.text", "name": "text", "title": "Note", "w": { "kind": "textLine", "value": "" } },
+      { "t": "field", "id": "Note.save", "name": "save", "title": "Save", "w": { "kind": "submit", "text": "Save" } }
+    ] },
+    { "t": "form", "id": "ER", "name": "ER", "transitionUrl": "/order/add", "focusField": "productId", "c": [
+      { "t": "field", "id": "ER.product", "name": "productId", "title": "Product", "w": { "kind": "textLine", "value": "" } },
+      { "t": "field", "id": "ER.quantity", "name": "quantity", "title": "Quantity", "w": { "kind": "textLine", "value": "" } },
+      { "t": "field", "id": "ER.add", "name": "add", "title": "Add", "w": { "kind": "submit", "text": "Add" } }
+    ] },
+    { "t": "dialog", "id": "ReviewDialog", "title": "Review", "button": "Review", "c": [
+      { "t": "form", "id": "RF", "name": "RF", "transitionUrl": "/order/post", "c": [
+        { "t": "field", "id": "RF.post", "name": "post", "title": "Post", "w": { "kind": "submit", "text": "Post" } }
+      ] }
+    ] }
+  ]
+}"#;
+
+/// The entry row (plans/archive/MR-Upgrade-Framework.md, Fixes from the record passes): a form's submit answered with this
+/// screen puts the cursor back in the form's focus-field when the screen comes; another form's submit on the same screen
+/// leaves the cursor where it was.
+#[test]
+fn a_submit_answered_with_this_screen_puts_the_cursor_back_in_its_focus_field() {
+    let (mut session, link) = started("/order", &[ENTRY_ROW_JSON]);
+    let mut added = TransitionOutcome::saved("Line added");
+    added.screen_url = "/order".to_string();
+    link.answer_transition("/order/add", added);
+    let mut noted = TransitionOutcome::saved("Noted");
+    noted.screen_url = "/order".to_string();
+    link.answer_transition("/order/note", noted);
+    focus(&mut session, &link, "ER.product");
+    typed(&mut session, &link, "WIDGET");
+    focus(&mut session, &link, "ER.add");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(
+        transitions(&link).last().map(|(url, _)| url.as_str()),
+        Some("/order/add")
+    );
+    assert_eq!(session.focus_id(), "ER.product", "the cursor back in the entry row");
+    assert_eq!(session.buffer("ER.product"), "");
+    // the other form's save reloads the same screen and keeps the cursor on its button
+    focus(&mut session, &link, "Note.save");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(
+        transitions(&link).last().map(|(url, _)| url.as_str()),
+        Some("/order/note")
+    );
+    assert_eq!(session.focus_id(), "Note.save");
+}
+
+/// A transition's answer that names a dialog (`_openDialog`, a "Review" step handing back what to review) opens it on
+/// the screen it shows, as the browser does; so does a link to the screen with it; the screen's reloads do not.
+#[test]
+fn a_dialog_named_by_open_dialog_opens_when_its_screen_is_gone_to() {
+    let (mut session, link) = started("/order", &[ENTRY_ROW_JSON]);
+    assert!(session.dialogs_open().is_empty());
+    let mut review = TransitionOutcome::saved("");
+    review.screen_url = "/order".to_string();
+    review.parameters = map(&[("_openDialog", "ReviewDialog"), ("previewId", "PV1")]);
+    link.answer_transition("/order/note", review);
+    focus(&mut session, &link, "Note.save");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(session.dialogs_open(), ["ReviewDialog"]);
+    assert_eq!(session.focus_id(), "RF.post");
+    // closed, the screen loaded again with the same parameters stays without it
+    press(&mut session, &link, Key::Escape);
+    session.reload();
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+    // a dialog the screen does not have is no dialog
+    session.navigate("/order?_openDialog=Nothing", true);
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+    session.navigate("/order?_openDialog=ReviewDialog", true);
+    session.run_now(&link);
+    assert_eq!(session.dialogs_open(), ["ReviewDialog"]);
+    // an entry row's answer that opens a dialog leaves the cursor in the dialog, not behind it in the row's field
+    press(&mut session, &link, Key::Escape);
+    let mut added = TransitionOutcome::saved("");
+    added.screen_url = "/order".to_string();
+    added.parameters = map(&[("_openDialog", "ReviewDialog")]);
+    link.answer_transition("/order/add", added);
+    focus(&mut session, &link, "ER.add");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(session.dialogs_open(), ["ReviewDialog"]);
+    assert_eq!(session.focus_id(), "RF.post");
+}
+
+const FIRST_CHOICE_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/first", "title": "First" },
+  "c": [ { "t": "form", "id": "I", "name": "I", "transitionUrl": "/first/save", "c": [
+    { "t": "field", "id": "I.type", "name": "itemTypeEnumId", "title": "Item Type",
+      "w": { "kind": "dropDown", "value": "", "options": [ { "value": "ItemFee", "label": "Fee" }, { "value": "ItemTax", "label": "Tax" } ] } },
+    { "t": "field", "id": "I.blank", "name": "blank", "title": "May be blank",
+      "w": { "kind": "dropDown", "value": "", "allowEmpty": true, "options": [ { "value": "A", "label": "A" } ] } },
+    { "t": "field", "id": "I.manual", "name": "manual", "title": "Chosen by hand",
+      "w": { "kind": "dropDown", "value": "", "requiredManualSelect": true,
+             "options": [ { "value": "A", "label": "A" }, { "value": "B", "label": "B" } ] } },
+    { "t": "field", "id": "I.manualOne", "name": "manualOne", "title": "Only one",
+      "w": { "kind": "dropDown", "value": "", "requiredManualSelect": true, "options": [ { "value": "A", "label": "A" } ] } },
+    { "t": "field", "id": "I.account", "name": "glAccountId", "title": "Account",
+      "w": { "kind": "dropDown", "value": "", "optionsUrl": "/first/accounts", "dependsOn": { "itemTypeEnumId": "itemTypeEnumId" } } },
+    { "t": "field", "id": "I.save", "name": "save", "title": "Save", "w": { "kind": "submit", "text": "Save" } }
+  ] } ]
+}"#;
+
+/// Round 2 terminal fixes: a drop-down with no value takes its first choice where the browser's does: one that may not
+/// be empty, from its own options as the screen comes, and a dynamic one that depends on another field from the options
+/// it asks for then (its one choice); not one that may be empty, nor a required manual select of more than one. The
+/// value is where the screen starts, not an edit, and the save posts it.
+#[test]
+fn a_drop_down_with_no_value_takes_its_first_choice_as_the_browser_does() {
+    let link = FakeLink::from_json(&[FIRST_CHOICE_JSON]).unwrap();
+    link.answer_options(
+        "/first/accounts",
+        map(&[("itemTypeEnumId", "ItemFee")]),
+        vec![Choice {
+            value: "400000".into(),
+            label: "Fees".into(),
+        }],
+    );
+    let mut session = Session::start("/first");
+    session.run_now(&link);
+    assert_eq!(session.buffer("I.type"), "ItemFee");
+    assert_eq!(session.buffer("I.blank"), "");
+    assert_eq!(session.buffer("I.manual"), "");
+    assert_eq!(session.buffer("I.manualOne"), "A");
+    assert_eq!(session.buffer("I.account"), "400000");
+    assert!(!session.any_dirty(), "a value the screen starts with is no edit");
+    focus(&mut session, &link, "I.save");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    let (url, fields) = transitions(&link).pop().expect("the save posts");
+    assert_eq!(url, "/first/save");
+    assert_eq!(fields.get("itemTypeEnumId").map(String::as_str), Some("ItemFee"));
+    assert_eq!(fields.get("glAccountId").map(String::as_str), Some("400000"));
+}
+
+const SEARCH_LABEL_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/label", "title": "Label" },
+  "c": [ { "t": "form", "id": "L", "name": "L", "transitionUrl": "/label/save", "c": [
+    { "t": "field", "id": "L.org", "name": "orgId", "title": "Org", "w": { "kind": "textLine", "value": "O1" } },
+    { "t": "field", "id": "L.party", "name": "partyId", "title": "Party",
+      "w": { "kind": "dropDown", "value": "P2", "options": [ { "value": "P2", "label": "P2" } ], "optionsUrl": "/label/parties",
+             "serverSearch": true, "allowEmpty": true, "dependsOn": { "orgId": "orgId" } } }
+  ] } ]
+}"#;
+
+/// Round 2 terminal fixes: a server-search drop-down whose value the render could not label (its lookup needs the
+/// field it depends on) asks for that value as its term as the screen comes, as the browser's does, so it shows the
+/// value's label before anything is searched, and keeps its value.
+#[test]
+fn a_search_drop_down_shows_its_values_label_before_a_search() {
+    let link = FakeLink::from_json(&[SEARCH_LABEL_JSON]).unwrap();
+    link.answer_options(
+        "/label/parties",
+        map(&[("orgId", "O1"), ("term", "P2"), ("pageIndex", "0")]),
+        vec![Choice {
+            value: "P2".into(),
+            label: "Beta Company".into(),
+        }],
+    );
+    let mut session = Session::start("/label");
+    session.run_now(&link);
+    assert_eq!(session.buffer("L.party"), "P2");
+    let label = session
+        .index()
+        .choices("L.party")
+        .iter()
+        .find(|choice| choice.value == "P2")
+        .map(|choice| choice.label.clone());
+    assert_eq!(label.as_deref(), Some("Beta Company"));
+    assert!(!session.any_dirty());
+}
+
+/// Round 2 terminal fixes, after review: a reload that keeps the edits (F5, a parent's level, a save's answer) neither
+/// asks for a start load's options again nor loses the value it chose or its label, so a save after it posts the value.
+#[test]
+fn a_reload_keeps_a_start_loads_value_and_asks_once() {
+    let link = FakeLink::from_json(&[FIRST_CHOICE_JSON]).unwrap();
+    link.answer_options(
+        "/first/accounts",
+        map(&[("itemTypeEnumId", "ItemFee")]),
+        vec![Choice {
+            value: "400000".into(),
+            label: "Fees".into(),
+        }],
+    );
+    let mut session = Session::start("/first");
+    session.run_now(&link);
+    let asked = |link: &FakeLink| {
+        calls(link)
+            .iter()
+            .filter(|call| matches!(call, LinkCall::Options { url, .. } if url == "/first/accounts"))
+            .count()
+    };
+    assert_eq!(asked(&link), 1);
+    press(&mut session, &link, Key::F(5));
+    session.run_now(&link);
+    assert_eq!(asked(&link), 1, "a reload asks no more");
+    assert_eq!(session.buffer("I.account"), "400000");
+    assert_eq!(session.buffer("I.type"), "ItemFee");
+    assert!(session
+        .index()
+        .choices("I.account")
+        .iter()
+        .any(|choice| choice.label == "Fees"));
+    assert!(!session.any_dirty());
+}
+
+const OLD_VALUE_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/old", "title": "Old" },
+  "c": [ { "t": "form", "id": "O", "name": "O", "transitionUrl": "/old/save", "c": [
+    { "t": "field", "id": "O.org", "name": "orgId", "title": "Org", "w": { "kind": "textLine", "value": "O1" } },
+    { "t": "field", "id": "O.account", "name": "glAccountId", "title": "Account",
+      "w": { "kind": "dropDown", "value": "OLD", "options": [ { "value": "OLD", "label": "OLD" } ],
+             "optionsUrl": "/old/accounts", "dependsOn": { "orgId": "orgId" } } }
+  ] } ]
+}"#;
+
+/// Round 2 terminal fixes, after review: a start load whose options lack the value replaces it as the screen's starting
+/// value (here with the first choice), so the screen is not changed by it.
+#[test]
+fn a_start_load_that_drops_a_value_leaves_the_screen_unchanged() {
+    let link = FakeLink::from_json(&[OLD_VALUE_JSON]).unwrap();
+    link.answer_options(
+        "/old/accounts",
+        map(&[("orgId", "O1")]),
+        vec![Choice {
+            value: "400000".into(),
+            label: "Fees".into(),
+        }],
+    );
+    let mut session = Session::start("/old");
+    session.run_now(&link);
+    assert_eq!(session.buffer("O.account"), "400000");
+    assert!(!session.any_dirty());
+}

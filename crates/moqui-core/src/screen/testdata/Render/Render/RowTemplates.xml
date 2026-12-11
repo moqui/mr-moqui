@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A link text that names a LocalizedMessage template (RowNameTemplate, "${id}: ${name}") in a form-list: each row's own
+     text, whether the link is followed (open) or disabled (a transition to a screen that is not there) -->
+<screen require-authentication="false" default-menu-title="RowTemplates">
+    <transition name="open"><default-response url="."/></transition>
+    <transition name="gone"><default-response url="../NotAScreen"/></transition>
+    <actions><set field="rows" from="[{id: 'R1', name: 'First'}, {id: 'R2', name: 'Second'}]"/></actions>
+    <widgets>
+        <form-list name="Rows" list="rows" skip-form="true">
+            <field name="id"><default-field title="Open"><link url="open" text="RowNameTemplate" link-type="anchor"/></default-field></field>
+            <field name="name"><default-field title="Gone"><link url="gone" text="RowNameTemplate" link-type="anchor"/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

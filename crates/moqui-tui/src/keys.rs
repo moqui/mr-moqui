@@ -48,6 +48,22 @@ pub struct KeyPress {
 }
 
 impl KeyPress {
+    /// A capital letter typed alone (no Ctrl or Alt) as its small letter: what Caps Lock with the letter is, which a
+    /// terminal does not tell from Shift with it. None for any other key.
+    pub fn capital_alone(&self) -> Option<Self> {
+        let Key::Char(ch) = self.key else {
+            return None;
+        };
+        if self.ctrl || self.alt || !ch.is_uppercase() {
+            return None;
+        }
+        let mut lower = ch.to_lowercase();
+        let (Some(small), None) = (lower.next(), lower.next()) else {
+            return None;
+        };
+        (small != ch).then(|| Self::plain(Key::Char(small)))
+    }
+
     pub fn plain(key: Key) -> Self {
         Self {
             key,
@@ -222,10 +238,13 @@ pub enum Action {
     TabPrev,
     /// Copy the focused item's text to the clipboard; in a text field, the selection.
     Copy,
+    /// The record before and after the one shown in the list it was opened from (F5).
+    RecordPrev,
+    RecordNext,
 }
 
 /// Every action, in the order the help lists them.
-pub const ACTIONS: [Action; 41] = [
+pub const ACTIONS: [Action; 43] = [
     Action::Help,
     Action::Next,
     Action::Prev,
@@ -241,6 +260,8 @@ pub const ACTIONS: [Action; 41] = [
     Action::PageNext,
     Action::TabPrev,
     Action::TabNext,
+    Action::RecordPrev,
+    Action::RecordNext,
     Action::Drawer,
     Action::Find,
     Action::Sort,
@@ -315,6 +336,8 @@ impl Action {
             Self::TabNext => "tab-next".into(),
             Self::TabPrev => "tab-prev".into(),
             Self::Copy => "copy".into(),
+            Self::RecordPrev => "record-prev".into(),
+            Self::RecordNext => "record-next".into(),
         }
     }
 
@@ -363,6 +386,8 @@ impl Action {
             Self::TabNext => "Next tab",
             Self::TabPrev => "Previous tab",
             Self::Copy => "Copy",
+            Self::RecordPrev => "Previous record",
+            Self::RecordNext => "Next record",
         }
     }
 
@@ -407,6 +432,8 @@ impl KeyMap {
             (plain(Key::F(12)), Action::Cancel),
             (plain(Key::F(1)), Action::Help),
             (ch('?'), Action::Help),
+            (ch('['), Action::RecordPrev),
+            (ch(']'), Action::RecordNext),
             (plain(Key::F(4)), Action::Prompt),
             (plain(Key::F(5)), Action::Refresh),
             (KeyPress::with_ctrl(Key::Char('r')), Action::Refresh),
@@ -471,6 +498,8 @@ impl KeyMap {
             (plain(Key::Escape), Action::Cancel),
             (plain(Key::F(1)), Action::Help),
             (ch('?'), Action::Help),
+            (ch('['), Action::RecordPrev),
+            (ch(']'), Action::RecordNext),
             (plain(Key::F(4)), Action::Prompt),
             (KeyPress::with_alt(Key::Down), Action::Prompt),
             (plain(Key::F(5)), Action::Refresh),
@@ -669,7 +698,8 @@ fn fixed_key(press: &KeyPress) -> bool {
 
 impl KeyPress {
     /// A chord as the theme's key bindings and the agent mode name it: `F10`, `Enter`, `Ctrl+K`, `Alt+M`, `Shift+Tab`,
-    /// a single character. Case does not matter in the names.
+    /// a single character. Case does not matter in the names; a letter alone keeps its case (`L`, and `Shift+L`, is the
+    /// capital), and with Ctrl or Alt it does not matter.
     pub fn parse(chord: &str) -> Option<Self> {
         parse_chord(chord)
     }
@@ -695,26 +725,36 @@ fn parse_chord(chord: &str) -> Option<KeyPress> {
             "alt" => alt = true,
             "ctrl" => ctrl = true,
             "shift" => shift = true,
-            other => {
+            _ => {
                 if key.is_some() {
                     return None;
                 }
-                key = Some(parse_key(other)?);
+                key = Some(parse_key(part)?);
             }
         }
     }
-    Some(KeyPress {
-        key: key?,
-        alt,
-        ctrl,
-        shift,
-    })
+    let mut key = key?;
+    // A letter is the character a terminal sends: `L` and `Shift+L` are the capital, as a plain byte brings it (so a
+    // screen's capital key is pressable); with Ctrl or Alt the letter's case does not matter, as in `Ctrl+K`.
+    if let Key::Char(ch) = key {
+        if ch.is_alphabetic() {
+            if ctrl || alt {
+                key = Key::Char(ch.to_lowercase().next().unwrap_or(ch));
+            } else if shift {
+                key = Key::Char(ch.to_uppercase().next().unwrap_or(ch));
+                shift = false;
+            }
+        }
+    }
+    Some(KeyPress { key, alt, ctrl, shift })
 }
 
 fn parse_key(name: &str) -> Option<Key> {
     if name.chars().count() == 1 {
         return name.chars().next().map(Key::Char);
     }
+    let name = name.to_ascii_lowercase();
+    let name = name.as_str();
     Some(match name {
         "esc" | "escape" => Key::Escape,
         "enter" => Key::Enter,
@@ -782,6 +822,8 @@ pub enum Target {
     Title,
     /// An entry of the key line: its action.
     KeyLine(Action),
+    /// An entry of the key line for a screen action's key (`shortcut`).
+    Shortcut(char),
     /// The choices of an open overlay, by their index there.
     Choice(usize),
     MenuItem(usize),

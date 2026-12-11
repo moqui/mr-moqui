@@ -283,17 +283,31 @@ pub struct Window {
 
 /// The reasoning reserve of a model whose reasoning is on, in tokens, when it gives none.
 pub const REASONING_RESERVE: u64 = 1024;
-/// The context window of a model that does not say: what a small local server often loads.
-pub const DEFAULT_CONTEXT_WINDOW: u64 = 32_768;
+/// The context window of a model that does not say, when its agent gives no minimum: the least an assistant of a large
+/// system needs for its discovery calls and a document or two.
+pub const DEFAULT_CONTEXT_WINDOW: u64 = 65_536;
+/// The output of a model that sets no `max-output`, reserved against the quota and kept free of the window (at most a
+/// quarter of it): room for a drafted document or email.
+pub const DEFAULT_MAX_OUTPUT: u32 = 16_000;
 
 impl Window {
     /// The window of `model`, with `reasoning` when its reasoning is on: its `context-window` (or what the server
     /// reported, passed as `served_context`), its watermarks or the defaults 85% and 55%.
     pub fn for_model(model: &ModelConf, served_context: Option<u64>, reasoning: bool) -> Self {
+        Self::for_agent(model, served_context, reasoning, None)
+    }
+
+    /// [`Window::for_model`] for an agent: `assumed` (its `minContextWindow`) is the window when neither the server nor
+    /// the model gives one, in place of [`DEFAULT_CONTEXT_WINDOW`].
+    pub fn for_agent(model: &ModelConf, served_context: Option<u64>, reasoning: bool, assumed: Option<u64>) -> Self {
         let context = served_context
             .or(model.context_window.map(u64::from))
+            .or(assumed)
             .unwrap_or(DEFAULT_CONTEXT_WINDOW);
-        let output = model.max_output.map_or(4096, u64::from);
+        // a model that sets no max-output keeps the default free, but at most a quarter of a small window
+        let output = model
+            .max_output
+            .map_or_else(|| u64::from(DEFAULT_MAX_OUTPUT).min(context / 4), u64::from);
         let reserve = if reasoning { REASONING_RESERVE } else { 0 };
         let budget = context.saturating_sub(output).saturating_sub(reserve) * 97 / 100;
         let high = u64::from(model.behavior.compact_high_percent.unwrap_or(85).min(100));
@@ -362,5 +376,23 @@ mod tests {
         assert_eq!(window.high, window.budget * 85 / 100);
         assert_eq!(window.low, window.budget * 55 / 100);
         assert_eq!(Window::for_model(&model, Some(16_384), false).context, 16_384);
+    }
+
+    /// A model that gives no window is assumed to have its agent's (Dev Assist's 128k), else 64k; one that sets no
+    /// max-output keeps 16k free, but at most a quarter of its window.
+    #[test]
+    fn an_unknown_window_is_the_agents_and_the_default_output_fits_a_small_one() {
+        let model = ModelConf::new("tokens-unknown", "local", "m");
+        let window = Window::for_model(&model, None, false);
+        assert_eq!(window.context, DEFAULT_CONTEXT_WINDOW);
+        assert_eq!(window.budget, (65_536 - u64::from(DEFAULT_MAX_OUTPUT)) * 97 / 100);
+        assert_eq!(Window::for_agent(&model, None, false, Some(131_072)).context, 131_072);
+        let mut small = ModelConf::new("tokens-small", "local", "m");
+        small.context_window = Some(32_768);
+        assert_eq!(
+            Window::for_agent(&small, None, false, Some(131_072)).budget,
+            (32_768 - 8192) * 97 / 100,
+            "the model's own window is kept, with a quarter for output"
+        );
     }
 }

@@ -102,7 +102,20 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   an encrypted room the server knows no file's type and no link, so this browser sorts the files into the tabs and lists
   the links of the messages it has opened. **Voice notes:** with no text in the message box, its Send button is a
   microphone; a tap records (the time shows, with Cancel and Send; ten minutes at most, then it is sent), and Send sends
-  it alone as a sound file (text typed meanwhile stays in the box), which plays in the message and in Voice. **Activity** across rooms (your mentions, replies to you,
+  it alone as a sound file (text typed meanwhile stays in the box), which plays in the message and in Voice. The server
+  keeps it as Ogg Opus with its waveform and length (`make#AttachmentMedia`, plans/archive/Media.md §2.5): a WebM (Chrome's) is
+  remuxed in process during the upload, never re-encoded, and Ogg Opus (Firefox's default) is kept; Safari's MP4 (AAC) is
+  converted by the media helper's `voice-ogg` after the upload (the message plays it as it came until then), and stays
+  as it came without a helper. A recording over 15 minutes is kept as an ordinary sound. `transcribe#VoiceNote` reads
+  the Ogg Opus as before. **Sounds and videos** in a room
+  that is not encrypted get their media after the upload: a sound its length and waveform (a WAV's or Ogg Opus file's
+  read in process, any other's from the helper), a video its length, size and a poster (a JPEG beside it, shown with a
+  play button and the length; it plays in the viewer), and AMR or 3GP (MMS) a copy a browser plays (until it is made,
+  the room offers the file's download). The message shows
+  what was made by the time it was sent; Media and Voice show it later too. The poster's and copy's bytes count against
+  `chat@attachment-daily-bytes`; what the helper made is not kept in the media cache once the copies are beside the
+  file, and they go with it. Without the helper a sound that is not WAV or Ogg Opus has no waveform and a video shows
+  as a file, as before; an encrypted room's files get nothing. **Activity** across rooms (your mentions, replies to you,
   replies in your threads and reactions to your messages) is the `activity` transition, which the Activity and Threads
   views build on (below). The terminal has a room's Links, your Activity and your Threads as lists; the media grid, voice and reactions are
   the browser's. The lists are the services `find#RoomFiles`, `find#RoomLinks`, `find#RoomReactions` and
@@ -511,7 +524,9 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   smaller, and a PNG stays a PNG (made smaller only past 2048 px, so a screenshot keeps its sharp text); either way its
   metadata (EXIF, a PNG's text chunks, the GPS location among them) is gone. **This changes how Chat worked before, when
   every photo went at full size.** The file's chip in the composer has Original, which sends that photo as it is,
-  details and location included. A GIF, a video, and a photo the browser cannot read (HEIC on most) go as they are. In a
+  details and location included. A GIF and a video go as they are. A photo the browser cannot read (HEIC on most) goes
+  as it is too, and the server makes a JPEG of it (upright, at most 2560 px, no EXIF) that the room shows; the
+  original downloads as it came. In a
   room that goes out by text, the message's files share the text's total limit (Telnyx 1 MiB, Twilio 5 MB, Sinch 1 MiB,
   or the bridge's `maxMediaBytes`): each photo is fitted under its share, Original is offered only when the original
   fits, and a message whose files are still over the limit is not sent and says to send fewer at a time.
@@ -564,9 +579,14 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   consent, which pauses the recording. Where the policy asks for it, each person acknowledges the notice, and the
   recording waits until all have. A phone in the call hears a tone instead, and presses 1 to acknowledge or hangs up to
   withdraw; it hears another tone when captions turn on. Calls, Recordings lists the recordings you made and those of calls you host: play one
-  part with everyone's audio and video together, download each file, and delete your own. The terminal lists them with
-  Delete. Where the server keeps recordings for a set time, they are deleted after it ([Call
-  recording](../interfaces/Call-Recording.md)).
+  part with everyone's audio and video together, download each file, and delete your own. Where the server has its
+  media helper, Export video makes one video of the whole recording (the cameras in a grid, or a screen share large
+  with the cameras beside it, each name under its picture and a person's card where they had no camera) and Export
+  audio its mixed sound as MP3; each is saved to your Files, in Call recordings, and counts against your quota, with
+  its progress on the page while it is made. A browser that cannot play the recordings' own files (older Safari) plays
+  copies the server converts; without the helper the page says so and offers the downloads. Deleting a recording does
+  not delete what was already exported to someone's Files. The terminal lists them with Delete. Where the server keeps
+  recordings for a set time, they are deleted after it ([Call recording](../interfaces/Call-Recording.md#export-and-playback)).
 - **Captions.** Where the administrator turned them on (`calls/captions@enabled`) and a speech to text model is set up,
   anyone in a call can press CC. Everyone in the call, including people who join later, sees that captions are on and
   which service hears what they say; each line names its speaker. When the service is slow or down, the captions say
@@ -574,6 +594,22 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   (`calls/captions@store`). An end-to-end encrypted call has no captions. In the terminal a call shows whether captions
   are on, who turned them on and which service hears them, with Turn on and Turn off; the lines show in the browser. See
   [WebRTC, Captions](../interfaces/WebRTC.md#captions).
+- **Transcripts.** A host can keep a transcript of a call: the Transcript button, Keep a transcript (a room's owner or
+  moderator can have every call of the room keep one from its start: room settings, Keep a transcript of each call).
+  Captions come on with it, and everyone in the call is told that its hosts keep it; where the server asks for it
+  (`calls/transcript@ack-required`) nothing is kept until each person acknowledges, and anyone can withdraw consent,
+  which stops the keeping while they are in the call, also when they rejoin (a phone hears a tone and presses 1). Save the transcript, in the
+  same menu, saves it where you pick: a page in Knowledge (your private notes by default) or a Markdown file in your
+  Files (Calls, named by the date and the room), each turn as `hh:mm:ss Name: text`. It is yours alone until you share
+  the page or the file. You can add a summary, decisions and action items by Assist; the dialog says first when the
+  model that summarizes is outside your organization's servers. After the call, History shows Transcript for it, which
+  opens the call with Save the transcript. In Calls, Recordings, Transcribe makes a recording's transcript from each
+  person's own audio, the speaker named by whose audio it is, showing its progress, and opens the same dialog when it
+  is done. A saved
+  transcript stays when the recording is deleted or the call's kept captions expire. An end-to-end encrypted call keeps
+  no transcript. In the terminal a call shows the same notice with Acknowledge and Withdraw consent, and a host has the
+  Transcript menu (Keep a transcript, Stop keeping the transcript, Save the transcript). See
+  [Call recording, Transcripts](../interfaces/Call-Recording.md#transcripts).
 - <a id="phone"></a>**Phone calls.** Calls, Dialer (also the tray's Dialer tab): type a number or
   use the keypad, or type a name to find a person with a number (the app's contacts, or here the people one of our
   numbers rings); the dialer shows the number as it will be called (with its country code), your recent numbers, and

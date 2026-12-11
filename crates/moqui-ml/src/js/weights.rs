@@ -12,11 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Weights in `ec.ml` (plans/Machine-Learning.md §2.1.2, Weights): `load(files, {dtype, device})` gives a state dict
-//! read by the checkpoint's own names (`get`, `prefix`, `has`, `keys`, `meta`), loaded once per process by the weight
-//! cache (src/weights) and shared by every session; the runtime holds each load until it is dropped ([`Ml::hold`]),
-//! as the cache shares a load only while something holds it and a script keeps its layers, not the state dict. A
-//! relative file is under the model's directory (`MlEnv::root`), and every file must resolve inside it.
+//! Weights in `ec.ml` (plans/archive/Machine-Learning.md §2.1.2, Weights): `load(files, {dtype, device, verify,
+//! quantize, only})` gives a state dict read by the checkpoint's own names (`get`, `prefix`, `has`, `keys`, `meta`),
+//! loaded once per process by the weight cache (src/weights) and shared by every session; the runtime holds each load
+//! until it is dropped ([`Ml::hold`]), as the cache shares a load only while something holds it and a script keeps its
+//! layers, not the state dict. A relative file is under the model's directory (`MlEnv::root`), and every file must
+//! resolve inside it.
 //! `state_dict({name: tensor})` makes one from tensors, for tests and for weights a script derives.
 
 use std::collections::BTreeMap;
@@ -26,12 +27,14 @@ use std::rc::Rc;
 use candle_core::quantized::QMatMul;
 use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, Value};
 
-use super::convert::{arg_string, array_items, dtype_device, dtype_name, get_bool, json_to_js, opts_at, tensor_of};
+use super::convert::{
+    arg_string, array_items, dtype_device, dtype_name, get_bool, get_string, json_to_js, opts_at, tensor_of,
+};
 use super::tensor::{storages_bytes, wrap_as, Origin};
 use super::{func, getter, string, Fail, Ml, Res};
 use crate::ops::linear::LinearWeight;
 use crate::tensor::{DType, Tensor};
-use crate::weights::{self, Format, LoadOptions, StateDict, Verify, Weight};
+use crate::weights::{self, Format, Hold, LoadOptions, StateDict, Verify, Weight};
 
 /// A state dict as `ec.ml` holds it: a load's, or one made from tensors, each seen through a prefix.
 #[derive(Clone)]
@@ -75,6 +78,52 @@ impl Dict {
                     .map_err(crate::tensor::Error::from)
                     .and_then(Tensor::from_candle)
                     .map_err(|e| crate::Error::op(&format!("dequantize {name}"), &[], e)),
+            },
+        }
+    }
+
+    /// A tensor, dense, held at `hold`'s dtype (a quantizing load's embedding table at the file's own).
+    pub fn held(&self, name: &str, hold: Hold) -> crate::Result<Tensor> {
+        match self {
+            Dict::Loaded(sd) => sd.held(name, hold),
+            Dict::Made { .. } => self.get(name),
+        }
+    }
+
+    /// The dtype `get` gives the tensor at, reading nothing.
+    pub fn get_dtype(&self, name: &str) -> crate::Result<DType> {
+        match self {
+            Dict::Loaded(sd) => sd.get_dtype(name),
+            Dict::Made { .. } => match self.weight(name)? {
+                Weight::Dense(t) => Ok(t.dtype()),
+                Weight::Quantized(_) => Ok(DType::F32),
+            },
+        }
+    }
+
+    /// Whether the tensor is held quantized.
+    pub fn is_quantized(&self, name: &str) -> crate::Result<bool> {
+        match self {
+            Dict::Loaded(sd) => sd.is_quantized(name),
+            Dict::Made { .. } => Ok(matches!(self.weight(name)?, Weight::Quantized(_))),
+        }
+    }
+
+    /// The tensor's dims, reading nothing.
+    pub fn shape(&self, name: &str) -> crate::Result<Vec<usize>> {
+        match self {
+            Dict::Loaded(sd) => sd.shape(name),
+            Dict::Made { .. } => Ok(self.weight(name)?.dims().to_vec()),
+        }
+    }
+
+    /// The dense tensors the state dict holds for `name` now, reading nothing.
+    pub fn held_now(&self, name: &str) -> Vec<Tensor> {
+        match self {
+            Dict::Loaded(sd) => sd.held_now(name),
+            Dict::Made { .. } => match self.weight(name) {
+                Ok(Weight::Dense(t)) => vec![t],
+                _ => Vec::new(),
             },
         }
     }
@@ -242,6 +291,14 @@ fn load(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
     } else {
         Verify::Header
     };
+    let only = get_string(s, opts.as_ref(), "only")?;
+    let quantize = match get_string(s, opts.as_ref(), "quantize")? {
+        Some(name) => Some(
+            weights::Quantize::parse(&name)
+                .ok_or_else(|| Fail::Type(format!("load: quantize '{name}' is unknown (only 'q8_0')")))?,
+        ),
+        None => None,
+    };
     root_of(ml, "load")?;
     let files: Vec<PathBuf> = names.iter().map(|n| resolve(ml, n)).collect();
     let options = LoadOptions {
@@ -249,6 +306,8 @@ fn load(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
         device,
         verify,
         root: ml.env.root.clone(),
+        quantize,
+        only,
     };
     let sd = weights::load(&files, &options)?;
     ml.hold(&sd);
@@ -291,9 +350,11 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
     func(context, ml, &proto, "get", 1, |s, ml| {
         let d = this_dict(s, "get")?;
         let name = arg_string(s, 0, "StateDict.get")?;
-        let t = d.get(&name)?;
-        // a dense tensor of a loaded checkpoint is the shared cache's: it and its views declare 0
-        let shared = matches!(&d, Dict::Loaded(_)) && matches!(d.weight(&name)?, Weight::Dense(_));
+        // a dense tensor a loaded checkpoint keeps is the shared cache's: it and its views declare 0
+        let (t, shared) = match &d {
+            Dict::Loaded(sd) => sd.get_kept(&name)?,
+            Dict::Made { .. } => (d.get(&name)?, false),
+        };
         wrap_as(s, ml, t, if shared { Origin::Weight } else { Origin::Computed })
     })?;
     func(context, ml, &proto, "has", 1, |s, _| {
@@ -304,12 +365,12 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
     func(context, ml, &proto, "is_quantized", 1, |s, _| {
         let d = this_dict(s, "is_quantized")?;
         let name = arg_string(s, 0, "StateDict.is_quantized")?;
-        Ok(Value::Bool(matches!(d.weight(&name)?, Weight::Quantized(_))))
+        Ok(Value::Bool(d.is_quantized(&name)?))
     })?;
     func(context, ml, &proto, "shape", 1, |s, _| {
         let d = this_dict(s, "shape")?;
         let name = arg_string(s, 0, "StateDict.shape")?;
-        let dims: Vec<f64> = d.weight(&name)?.dims().iter().map(|&x| x as f64).collect();
+        let dims: Vec<f64> = d.shape(&name)?.iter().map(|&x| x as f64).collect();
         super::convert::number_array(s, &dims)
     })?;
     func(context, ml, &proto, "keys", 0, |s, _| {
@@ -337,6 +398,16 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
             (None, _) => json_to_js(s, &d.meta()),
         }
     })?;
+    func(context, ml, &proto, "config", 0, |s, _| {
+        let d = this_dict(s, "config")?;
+        match &d {
+            Dict::Loaded(sd) => match sd.config() {
+                Some(config) => json_to_js(s, &config),
+                None => Ok(Value::Null),
+            },
+            Dict::Made { .. } => Ok(Value::Null),
+        }
+    })?;
     getter(context, ml, &proto, "format", |s, _| {
         let d = this_dict(s, "format")?;
         string(match &d {
@@ -344,6 +415,16 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
             Dict::Loaded(_) => "safetensors",
             Dict::Made { .. } => "tensors",
         })
+    })?;
+    getter(context, ml, &proto, "quantize", |s, _| {
+        let d = this_dict(s, "quantize")?;
+        match &d {
+            Dict::Loaded(sd) => match sd.quantize() {
+                Some(q) => string(q.as_str()),
+                None => Ok(Value::Null),
+            },
+            Dict::Made { .. } => Ok(Value::Null),
+        }
     })?;
     getter(context, ml, &proto, "dtype", |s, _| {
         let d = this_dict(s, "dtype")?;

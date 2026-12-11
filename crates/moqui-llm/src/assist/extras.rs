@@ -170,7 +170,11 @@ pub(super) fn transcribe(caller: &Caller, params: &Params) -> Answer {
     };
     // the built-in engine's refusals keep their code (invalid audio, notBuiltIn), as speech::transcribe's do
     let answered = if crate::local::is_local(&target) {
-        crate::speech::transcribe_local(&target, &request).map_err(|error| crate::speech::local_speech_error(&error))
+        let opened = crate::local::Opened::default();
+        let answered = crate::speech::transcribe_local(&target, &request, &opened)
+            .map_err(|error| crate::speech::local_speech_error(&error));
+        record.opened(&opened);
+        answered
     } else {
         crate::speech::transcribe_with(&target, &request).map_err(|error| {
             moqui_core::llm_hooks::SpeechError::new(
@@ -293,7 +297,9 @@ pub fn text_action_request(
 /// user's own. Free text is refused, since it would be written into the task line.
 fn text_action_language(language: Option<&str>) -> Result<String, DrawerError> {
     let Some(given) = language.map(str::trim).filter(|given| !given.is_empty()) else {
-        return Ok(crate::prompt::language_name(moqui_core::user::locale().ok().flatten().as_deref()));
+        return Ok(crate::prompt::language_name(
+            moqui_core::user::locale().ok().flatten().as_deref(),
+        ));
     };
     let known = crate::prompt::LANGUAGES
         .iter()

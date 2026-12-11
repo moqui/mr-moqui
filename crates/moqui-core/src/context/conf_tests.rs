@@ -476,6 +476,7 @@ fn every_keyed_merge_has_its_key_in_the_conf_schema() {
         <entity-facade><datasource group-name="g"/></entity-facade>
         <database-list><dictionary-type type="t"/><database name="d"><database-type type="t"/></database></database-list>
         <edge><delegate service="s"/><queue-kind name="q"/><replicate set="s"/></edge>
+        <media workers="2"><preset name="p" container="webm"/></media>
     </moqui-conf>"#;
     let base = MNode::parse_text("moqui-conf", text).unwrap();
     let over = MNode::parse_text("moqui-conf", text).unwrap();
@@ -485,6 +486,18 @@ fn every_keyed_merge_has_its_key_in_the_conf_schema() {
         1,
         "the same key merges into one element"
     );
+    // a component's media settings replace the default's, and its presets merge by name
+    let over = MNode::parse_text(
+        "moqui-conf",
+        r#"<moqui-conf><media workers="4"><preset name="p" container="mp4"/><preset name="q" container="ogg"/></media></moqui-conf>"#,
+    )
+    .unwrap();
+    super::merge_conf(&base, &over);
+    let media = base.first_named("media").unwrap();
+    assert_eq!(media.attribute("workers").as_deref(), Some("4"));
+    assert_eq!(media.children_named("preset").len(), 2);
+    let p = media.first_named_attrs("preset", &[("name", "p")]).unwrap();
+    assert_eq!(p.attribute("container").as_deref(), Some("mp4"));
 }
 
 /// Every element the XSD takes under `moqui-conf` is one the conf schema knows, so the generic merge of a component's

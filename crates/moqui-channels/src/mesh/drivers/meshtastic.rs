@@ -14,10 +14,10 @@
 
 //! The driver of a radio running Meshtastic (plans/archive/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Chat-Mesh.md#a-radio-running-meshtastic):
 //! bridges of type `CbtMeshtastic` (data only: the plan's naming rule), registered addresses of network `MnMeshtastic`,
-//! the radio reached through the helper the operator installed (`mr-gpl-helper meshtastic`, GPL-3.0, a process of its
+//! the radio reached through the helper the operator installed (`moqui-gpl-helper meshtastic`, GPL-3.0, a process of its
 //! own; nothing of it is linked) by moqui-mesh's [`HelperNetwork`]. Not yet checked against a radio.
 //!
-//! - **The helper**: the program `chat/mesh@helper-command` names (by default `mr-gpl-helper` beside the server's own
+//! - **The helper**: the program `chat/mesh@helper-command` names (by default `moqui-gpl-helper` beside the server's own
 //!   executable, where `./moq build` puts it, else on the `PATH`: [`helper_command`]), started with
 //!   `meshtastic --serial <path>` or `meshtastic --tcp <address:port>` (port 4403 when the row has none; the TCP host
 //!   checked local as a MeshCore radio's is, and the helper given the address checked, never the name). Not installed,
@@ -43,7 +43,6 @@
 
 use std::any::Any;
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -66,7 +65,7 @@ pub const NETWORK_ENUM: &str = "MnMeshtastic";
 /// A radio's TCP port when its row gives none (the firmware's API port).
 pub const DEFAULT_TCP_PORT: u16 = 4403;
 /// The helper's program when `chat/mesh@helper-command` is empty.
-pub const HELPER_COMMAND: &str = "mr-gpl-helper";
+pub const HELPER_COMMAND: &str = moqui_helper::lookup::GPL_HELPER;
 /// The helper's subcommand for this network.
 const SUBCOMMAND: &str = "meshtastic";
 /// The preset a radio's airtime is estimated with before it said its own (the firmware's default).
@@ -110,29 +109,13 @@ impl MeshtasticDriver {
     }
 }
 
-/// The helper's program. With `chat/mesh@helper-command` empty or its default ([`HELPER_COMMAND`]): `mr-gpl-helper`
+/// The helper's program. With `chat/mesh@helper-command` empty or its default ([`HELPER_COMMAND`]): `moqui-gpl-helper`
 /// beside the server's own executable when it is there (`./moq build` puts it beside `moqui`), else the name, which the
 /// spawn looks up on the `PATH`. Any other value is used as it is. It is a program (a name on the `PATH` or a path),
-/// never a command line: nothing in it is read as an argument.
+/// never a command line: nothing in it is read as an argument (moqui-helper's lookup, which the media helper shares).
 pub fn helper_command() -> String {
     let command = moqui_core::context::conf_env::setting("chat/mesh@helper-command");
-    let exe = std::env::current_exe().ok();
-    helper_program(&command, exe.as_deref())
-}
-
-/// [`helper_command`] for the configured value `command` and the server's executable `exe`.
-fn helper_program(command: &str, exe: Option<&Path>) -> String {
-    let command = command.trim();
-    if !command.is_empty() && command != HELPER_COMMAND {
-        return command.to_string();
-    }
-    let file = format!("{HELPER_COMMAND}{}", std::env::consts::EXE_SUFFIX);
-    if let Some(beside) = exe.and_then(Path::parent).map(|dir| dir.join(file)) {
-        if beside.is_file() {
-            return beside.to_string_lossy().into_owned();
-        }
-    }
-    HELPER_COMMAND.to_string()
+    moqui_helper::lookup::helper_command(&command, HELPER_COMMAND)
 }
 
 /// The helper's arguments for the radio `row` names: the subcommand and its link (`--serial <path>`, a path that would

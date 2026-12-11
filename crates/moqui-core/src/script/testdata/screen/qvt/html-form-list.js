@@ -9,6 +9,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
             "headerStyle": "",
             "orderBy": "case-insensitive",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("ID"),
             "find": () => {
@@ -29,7 +31,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         },
             "summary": () => {  let $t = ""; sri.pushContext(); try {  $t += $v.valueText({"name":"text-find","attrs":{},"parent":{"name":"header-field","attrs":{"show-order-by":"case-insensitive"},"parent":{"name":"field","attrs":{"name":"id"},"parent":{"name":"form-list","attrs":{"name":"Rich"}}}}}); } finally { sri.popContext(); } return $t.trim(); },
             "cell": ($m) => {
@@ -46,6 +48,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
             "headerStyle": "head",
             "orderBy": "",
             "sub": false,
+            "input": true,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("Title"),
             "find": () => {
@@ -66,7 +70,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         },
             "summary": () => {  let $t = ""; sri.pushContext(); try {  $t += $v.valueText({"name":"drop-down","attrs":{},"children":[{"name":"option","attrs":{"key":"A"}}],"parent":{"name":"header-field","attrs":{"container-style":"head"},"parent":{"name":"field","attrs":{"name":"title","align":"center"},"parent":{"name":"form-list","attrs":{"name":"Rich"}}}}}); } finally { sri.popContext(); } return $t.trim(); },
             "cell": ($m) => {
@@ -88,6 +92,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "hide": () => (hideQty),
             "title": () => ec.l10n.localize("Qty"),
@@ -108,6 +114,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("Status"),
             "find": null,
@@ -135,6 +143,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("Open"),
             "find": null,
@@ -154,6 +164,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": true,
             "title": () => ec.l10n.localize("Do"),
             "find": null,
@@ -205,7 +217,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         }},
         {"name": "title", "title": () => ec.l10n.localize("Title"),
                                     "orderBy": "", "dialogAction": false, "findField": true, "dialogField": () => {
@@ -216,7 +228,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         }},
         {"name": "rowId", "title": () => ec.l10n.localize("Row ID"),
                                     "orderBy": "", "dialogAction": false, "findField": false, "dialogField": () => {
@@ -267,6 +279,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Multi] -->\n
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("ID"),
             "find": null,
@@ -286,6 +300,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Multi] -->\n
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": true,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("Note"),
             "find": null,
@@ -310,6 +326,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Multi] -->\n
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": true,
             "title": () => ec.l10n.localize("Save"),
             "find": null,
@@ -384,6 +402,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Edge] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("A"),
             "find": null,

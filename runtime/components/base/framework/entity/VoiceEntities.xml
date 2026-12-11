@@ -606,7 +606,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="IvrMenu" package="moqui.call" use="configuration" cache="never">
         <description>An auto attendant menu: a number routed to it (PhoneNumber PnrIvr), an option or a queue's fallback plays
             its prompt (promptLocation, Ogg Opus the admin uploaded under dbresource://moqui/call/prompt/; else promptText,
-            spoken by the model bound to speak and cached, plans/Machine-Learning.md §2.6; else a tone pattern) and takes the caller's key (maxDigits 1), or up to maxDigits keys ended by # (an extension). No key in
+            spoken by the model bound to speak and cached, plans/archive/Machine-Learning.md §2.6; else a tone pattern) and takes the caller's key (maxDigits 1), or up to maxDigits keys ended by # (an extension). No key in
             timeoutSeconds plays it again, up to maxRetries times, then the timeout target runs; a key no option has runs the
             invalid target (without one it counts as a retry). Outside its schedule (commsScheduleId) the closed target runs
             instead. Each target is a CallTarget (CtgUser, CtgGroup, CtgQueue, CtgMenu, CtgVoicemail, CtgNumber, CtgRepeat,

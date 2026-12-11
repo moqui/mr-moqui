@@ -549,6 +549,11 @@ Agent evaluation (docs/Build-Test.md, Agent evaluation):
   --min-pass F                    The pass@1 a live run needs, 0.75 by default; a replay needs
                                   every task to pass.
   --write-baseline                Write test/agent/baseline-<profile>.json from this run.
+  --reasoning level               Every agent at this reasoning level (none, low, medium, high, max)
+                                  over its own; the profile is <model>-<level> in reports.
+  --compare dir                   Compare the summaries of agent evaluation runs (each a
+                                  runtime/log/agent-eval/<run> directory; give it once for each):
+                                  each task's pass@1, tokens and cost by profile, by role. Runs nothing.
 
 Skill retrieval (plans/archive/LLM-A2A-Assist.md 7.5):
   moqui test tools --skills
@@ -858,9 +863,9 @@ moqui conf env [--names] [text]
 
 const MODELS: &str = "\
 moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardware [--json]
-    The models of the built-in engine (plans/Machine-Learning.md §2.3, docs/ai/Built-In-Models.md): the catalog models
-    of the runtime's components (each component's ml/catalog.json) and the store at ml@models-location (models/ in
-    the runtime by default), read from this runtime's conf with no server running. In builds with the ml feature
+    The models of the built-in engine (plans/archive/Machine-Learning.md §2.3, docs/ai/Built-In-Models.md): the catalog
+    models of the runtime's components (each component's ml/catalog.json) and the store at ml@models-location (models/
+    in the runtime by default), read from this runtime's conf with no server running. In builds with the ml feature
     (Enterprise, Maximal and Debug).
     list           Each catalog model: its mode, size, whether its files are here (present, partial, missing) and its
                    licence; then the directories of the store no catalog lists

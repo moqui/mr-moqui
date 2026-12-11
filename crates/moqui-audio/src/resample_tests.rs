@@ -13,7 +13,7 @@
  */
 
 //! The resampler (plans/archive/Comms-Framework.md §5.2): the voice band kept through a round trip, aliases stopped, and
-//! a whole clip resampled at the speech models' rates (plans/Machine-Learning.md §2.1.1).
+//! a whole clip resampled at the speech models' rates (plans/archive/Machine-Learning.md §2.1.1).
 
 use super::{resample, Resampler};
 use crate::test_util::{best_correlation, tone};

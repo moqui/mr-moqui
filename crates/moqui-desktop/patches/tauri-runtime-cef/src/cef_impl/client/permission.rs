@@ -87,6 +87,31 @@ pub fn grant_next_desktop_capture(within: std::time::Duration) {
   }
 }
 
+// MR Moqui patch: the origin of the request the application's handler is deciding, on the thread deciding it.
+std::thread_local! {
+  static DECIDING_ORIGIN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// MR Moqui patch: the origin CEF gave for the permission request the application's handler is deciding now, called
+/// from that handler (`None` outside one, or when CEF gave none).
+///
+/// The handler runs on the UI thread, from CEF's message pump outside any winit callback; there a blocking getter of
+/// the webview (`Webview::url`) queues its message for the loop that the same thread would have to run, and the app
+/// freezes. This is the request's own origin, so the handler needs no getter.
+pub fn requesting_origin() -> Option<String> {
+  DECIDING_ORIGIN.with(|origin| origin.borrow().clone())
+}
+
+/// MR Moqui patch: `decide` with `origin` (as [`origin_text`] gives it; empty is none) held for [`requesting_origin`]
+/// while the application's handler runs.
+fn deciding<R>(origin: String, decide: impl FnOnce() -> R) -> R {
+  let origin = Some(origin).filter(|origin| !origin.is_empty());
+  let held = DECIDING_ORIGIN.with(|slot| slot.replace(origin));
+  let answer = decide();
+  DECIDING_ORIGIN.with(|slot| slot.replace(held));
+  answer
+}
+
 /// MR Moqui patch: whether a grant of [`grant_next_desktop_capture`] waits, taken.
 fn take_desktop_grant() -> bool {
   let Ok(mut until) = DESKTOP_GRANT_UNTIL.lock() else {
@@ -242,7 +267,10 @@ wrap_permission_handler! {
         return 1;
       }
 
-      match self.decide(requested_permissions, media_permission_kind) {
+      // MR Moqui patch: the request's origin held for the application's handler (requesting_origin)
+      match deciding(origin_text(requesting_origin), || {
+        self.decide(requested_permissions, media_permission_kind)
+      }) {
         // Answer for the application, whatever the runtime style: neither Chrome's
         // prompt nor Alloy's blanket grant may override an explicit answer.
         AppDecision::Denied => {
@@ -277,7 +305,8 @@ wrap_permission_handler! {
             requesting_origin,
             &media_content_settings(requested_permissions),
           );
-          callback.cont(requested_permissions);
+          // MR Moqui patch: only as macOS grants the devices to the app (grant_media)
+          grant_media(callback.clone(), requested_permissions);
           1
         }
         AppDecision::NoOpinion => {
@@ -310,7 +339,8 @@ wrap_permission_handler! {
             &media_content_settings(allowed),
           );
 
-          callback.cont(allowed);
+          // MR Moqui patch: only as macOS grants the devices to the app (grant_media)
+          grant_media(callback.clone(), allowed);
           1
         }
       }
@@ -340,7 +370,10 @@ wrap_permission_handler! {
         return 1;
       }
 
-      match self.decide(requested_permissions, permission_kind) {
+      // MR Moqui patch: the request's origin held for the application's handler (requesting_origin)
+      match deciding(origin_text(_requesting_origin), || {
+        self.decide(requested_permissions, permission_kind)
+      }) {
         // Answer for the application, whatever the runtime style, and without
         // showing Chrome's prompt: the application already decided.
         AppDecision::Denied => {
@@ -461,6 +494,42 @@ fn origin_text(origin: Option<&CefString>) -> String {
 
 /// MR Moqui patch: the content settings of granted camera and microphone capture written for `origin`, as the media
 /// path does for an `Allow` (a web content ask granted to be remembered).
+/// MR Moqui patch: a page's grant of the camera and the microphone answered with what macOS grants the app too: on
+/// macOS each device asked of it from this, the browser process ([`super::media_access`]), the answer given when macOS
+/// gives its own (at once when it is known, after the person's answer to its prompt otherwise); elsewhere at once.
+pub(crate) fn grant_media(callback: MediaAccessCallback, requested: u32) {
+  #[cfg(target_os = "macos")]
+  if requested & (AUDIO_CAPTURE | VIDEO_CAPTURE) != 0 {
+    let callback = SendCallback(callback);
+    super::media_access::ask(
+      requested & AUDIO_CAPTURE != 0,
+      requested & VIDEO_CAPTURE != 0,
+      Box::new(move |audio, video| {
+        let mut granted = requested;
+        if !audio {
+          granted &= !AUDIO_CAPTURE;
+        }
+        if !video {
+          granted &= !VIDEO_CAPTURE;
+        }
+        callback.0.cont(granted);
+      }),
+    );
+    return;
+  }
+  callback.cont(requested);
+}
+
+/// A media access callback answered from AVFoundation's thread: CEF's callbacks may be continued on any thread of the
+/// browser process.
+#[cfg(target_os = "macos")]
+struct SendCallback(MediaAccessCallback);
+
+// SAFETY: CefMediaAccessCallback is reference counted and thread-safe; its methods may be called on any browser
+// process thread.
+#[cfg(target_os = "macos")]
+unsafe impl Send for SendCallback {}
+
 pub(crate) fn allow_media_settings(host: Option<&BrowserHost>, origin: &str, granted: u32) {
   if origin.is_empty() {
     return;
@@ -568,5 +637,23 @@ fn allow_content_settings(
       *setting,
       ContentSettingValues::ALLOW,
     );
+  }
+}
+
+// MR Moqui patch: the origin held for the application's handler
+#[cfg(test)]
+mod requesting_origin_tests {
+  use super::{deciding, requesting_origin};
+
+  #[test]
+  fn the_origin_is_held_while_the_handler_decides_and_only_then() {
+    assert_eq!(requesting_origin(), None);
+    let seen = deciding("https://localhost:8443".to_string(), || {
+      // a request decided inside another (a nested pump) restores the outer one's origin after it
+      let inner = deciding(String::new(), requesting_origin);
+      (inner, requesting_origin())
+    });
+    assert_eq!(seen, (None, Some("https://localhost:8443".to_string())));
+    assert_eq!(requesting_origin(), None, "cleared once the handler answered");
   }
 }

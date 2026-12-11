@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `ec.ml` bindings (plans/Machine-Learning.md §2.1.2, §2.1.3, §2.1.4 memory, phase M5): PyTorch's names on candle
-//! for model scripts, bound straight to quickjs-oxide. [`install`] puts a global `ec` with only `ml` and `logger` on a
-//! model script's context; the runtime (heap cap, interrupt) is the session's (src/session).
+//! The `ec.ml` bindings (plans/archive/Machine-Learning.md §2.1.2, §2.1.3, §2.1.4 memory, phase M5): PyTorch's names on
+//! candle for model scripts, bound straight to quickjs-oxide. [`install`] puts a global `ec` with only `ml` and
+//! `logger` on a model script's context; the runtime (heap cap, interrupt) is the session's (src/session).
 //!
 //! - A tensor is a host object sized by its storage (`new_host_object_sized`), so tensors press the collector as heap
 //!   bytes do (D25); its datum holds the candle tensor in a slot that `dispose()` and `scope(fn)` empty. A shared,
@@ -129,6 +129,7 @@ fn device_report(device: &Device) -> serde_json::Value {
         return report(device);
     }
     let current = crate::device::device_name(device);
+    let engine = device.engine().to_string();
     let built = crate::device::built_with();
     let backends: &[(&str, bool)] = match device.engine() {
         crate::tensor::Engine::Candle => &[("cpu", built.cpu), ("metal", built.metal), ("cuda", built.cuda)],
@@ -152,6 +153,7 @@ fn device_report(device: &Device) -> serde_json::Value {
         list.push(serde_json::json!({
             "name": full,
             "kind": name,
+            "engine": engine,
             "default": current == full,
             "accelerate": name == "cpu" && built.accelerate && device.engine() == crate::tensor::Engine::Candle,
             // Burn's GPUs compile their kernels at run time (a model warms its common shapes at load)
@@ -164,6 +166,7 @@ fn device_report(device: &Device) -> serde_json::Value {
         list.push(serde_json::json!({
             "name": current,
             "kind": kind,
+            "engine": engine,
             "default": true,
             "accelerate": false,
             "compiles": !device.is_cpu() && device.engine() == crate::tensor::Engine::Burn,
@@ -187,6 +190,7 @@ pub(crate) struct Protos {
     pub tokenizer: ObjectRef,
     pub kv_cache: ObjectRef,
     pub sampler: ObjectRef,
+    pub grammar: ObjectRef,
     /// `ec.ml.nn`'s classes by name, each inheriting `forward` from one base.
     pub modules: Vec<(&'static str, ObjectRef)>,
 }
@@ -236,7 +240,7 @@ impl Ml {
     }
 }
 
-/// Whether bindings are counted and timed: off but for measurements (plans/Machine-Learning.md §2.1.1, script
+/// Whether bindings are counted and timed: off but for measurements (plans/archive/Machine-Learning.md §2.1.1, script
 /// overhead).
 static COUNT_CALLS: AtomicBool = AtomicBool::new(false);
 
@@ -438,6 +442,7 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
         tokenizer: new_proto(context)?,
         kv_cache: new_proto(context)?,
         sampler: new_proto(context)?,
+        grammar: new_proto(context)?,
         modules,
     };
     let global = context.global_object()?;

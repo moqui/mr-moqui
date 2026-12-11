@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 
 use moqui_client::conf::{ClientConf, DeviceMode};
 
-use super::read;
+use super::{models_of, read};
+use crate::runtime_dir::Location;
 
 fn runtime(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("moqui-desktop-conf-{name}-{}", std::process::id()));
@@ -99,4 +100,27 @@ fn the_repositorys_default_conf_asks() {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
     let text = std::fs::read_to_string(repository.join("components/base/framework/conf/MoquiDefaultConf.xml")).unwrap();
     assert!(text.contains(r#"<client-conf device-mode="choose""#));
+}
+
+/// plans/archive/Machine-Learning.md §2.10: the client's speech keeps its models in the node's own store, so a model
+/// downloaded in either mode serves the other: the bundled runtime's in the app data directory (never the resources),
+/// `MOQUI_RUNTIME`'s, the repository's in a development run.
+#[test]
+fn the_clients_speech_models_are_the_nodes_own() {
+    let bundled = Location::choose(None, false, Path::new("/r"), Path::new("/d"));
+    assert_eq!(models_of(&bundled), PathBuf::from("/d/runtime/models"));
+    let named = Location::choose(
+        Some(PathBuf::from("/srv/runtime")),
+        false,
+        Path::new("/r"),
+        Path::new("/d"),
+    );
+    assert_eq!(models_of(&named), PathBuf::from("/srv/runtime/models"));
+    assert!(
+        models_of(&Location::choose(None, true, Path::new("/r"), Path::new("/d"))).ends_with("../../runtime/models")
+    );
+    // the node's store is ml@models-location under its runtime, whose default is models
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
+    let text = std::fs::read_to_string(repository.join("components/base/framework/conf/MoquiDefaultConf.xml")).unwrap();
+    assert!(text.contains(r#"<ml enabled="true" models-location="models""#));
 }

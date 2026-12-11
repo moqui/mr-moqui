@@ -1,0 +1,203 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The release tools (docs/Build-Test.md, Releasing; the Governance proposal's Addendum 2), run by moq:
+//!
+//! - `audit`: `release-audit-<version>.md`, the licenses, advisories, AUTHORS signatures and versions (audit.rs);
+//! - `test-report`: `release-test-<version>.md` from a `./moq release-test` results directory (test_report.rs);
+//! - `version`: the version set in every place versions.rs knows (set_version.rs);
+//! - `tag`: `v<version>` tags and the release branch in each repository of the release (tag.rs).
+
+mod audit;
+mod authors;
+mod cmd;
+mod licenses;
+mod report;
+mod repos;
+mod set_version;
+mod tag;
+mod test_report;
+#[cfg(test)]
+mod testutil;
+mod versions;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use report::Status;
+
+const USAGE: &str = "usage:
+  moqui-release audit [--root DIR] [--version X] [--out FILE] [--app DIR=TARGET]... [--moq PATH]
+  moqui-release test-report --dir DIR [--root DIR] [--version X] [--out FILE]
+  moqui-release version <version> [component...] [--check] [--root DIR]
+  moqui-release tag [--version X] [--push] [--sign] [--root DIR]";
+
+#[derive(Default)]
+struct Args {
+    root: Option<PathBuf>,
+    version: Option<String>,
+    out: Option<PathBuf>,
+    dir: Option<PathBuf>,
+    moq: Option<PathBuf>,
+    apps: Vec<(String, String)>,
+    check: bool,
+    push: bool,
+    sign: bool,
+    positional: Vec<String>,
+}
+
+fn parse(args: &[String]) -> Result<Args, String> {
+    let mut parsed = Args::default();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        let mut value = |name: &str| -> Result<String, String> {
+            i += 1;
+            args.get(i).cloned().ok_or_else(|| format!("{name} needs a value"))
+        };
+        match arg.as_str() {
+            "--root" => parsed.root = Some(PathBuf::from(value("--root")?)),
+            "--version" => parsed.version = Some(value("--version")?),
+            "--out" => parsed.out = Some(PathBuf::from(value("--out")?)),
+            "--dir" => parsed.dir = Some(PathBuf::from(value("--dir")?)),
+            "--moq" => parsed.moq = Some(PathBuf::from(value("--moq")?)),
+            "--app" => {
+                let spec = value("--app")?;
+                let (dir, target) = spec.split_once('=').ok_or("--app takes DIR=TARGET")?;
+                parsed.apps.push((dir.to_string(), target.to_string()));
+            }
+            "--check" => parsed.check = true,
+            "--push" => parsed.push = true,
+            "--sign" => parsed.sign = true,
+            "-h" | "--help" => return Err(USAGE.to_string()),
+            other if other.starts_with('-') => return Err(format!("unknown option {other}\n{USAGE}")),
+            other => parsed.positional.push(other.to_string()),
+        }
+        i += 1;
+    }
+    Ok(parsed)
+}
+
+fn main() -> ExitCode {
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    let Some((command, rest)) = all.split_first() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let args = match parse(rest) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let root = match args.root.clone().map(Ok).unwrap_or_else(std::env::current_dir) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("no current directory: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match command.as_str() {
+        "audit" => run_audit(root, args),
+        "test-report" => run_test_report(root, args),
+        "version" => run_version(root, args),
+        "tag" => tag::run(
+            &root,
+            &tag::Options {
+                version: args.version,
+                push: args.push,
+                sign: args.sign,
+            },
+        )
+        .map(|out| {
+            print!("{out}");
+        }),
+        other => Err(format!("unknown command {other}\n{USAGE}")),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn version_or_workspace(root: &std::path::Path, given: Option<String>) -> Result<String, String> {
+    match given {
+        Some(v) => Ok(v),
+        None => versions::workspace_version(root),
+    }
+}
+
+/// Writes a report and says where; a failed check makes the exit non-zero after the report is written.
+fn write_report(out: PathBuf, text: &str, worst: Status) -> Result<(), String> {
+    std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("Wrote {}", out.display());
+    match worst {
+        Status::Fail => Err("The report has failed checks: see its Summary.".to_string()),
+        Status::NotRun => Err("Some checks did not run: see the report's Summary.".to_string()),
+        _ => Ok(()),
+    }
+}
+
+fn run_audit(root: PathBuf, args: Args) -> Result<(), String> {
+    let version = version_or_workspace(&root, args.version)?;
+    let out = args
+        .out
+        .unwrap_or_else(|| PathBuf::from(format!("release-audit-{version}.md")));
+    let opts = audit::Options {
+        root,
+        version,
+        apps: args.apps,
+        moq: args.moq,
+    };
+    let (text, worst) = audit::run(&opts);
+    write_report(out, &text, worst)
+}
+
+fn run_test_report(root: PathBuf, args: Args) -> Result<(), String> {
+    let dir = args
+        .dir
+        .ok_or("test-report needs --dir, a ./moq release-test results directory")?;
+    let version = version_or_workspace(&root, args.version)?;
+    let out = args
+        .out
+        .unwrap_or_else(|| PathBuf::from(format!("release-test-{version}.md")));
+    let (text, worst) = test_report::run(&test_report::Options { root, dir, version });
+    write_report(out, &text, worst)
+}
+
+fn run_version(root: PathBuf, args: Args) -> Result<(), String> {
+    let (version, names) = args
+        .positional
+        .split_first()
+        .ok_or("version needs the version to set")?;
+    let changes = set_version::plan(&root, version, names)?;
+    if changes.is_empty() {
+        println!("Every place is at {version} already.");
+        return Ok(());
+    }
+    print!("{}", set_version::describe(&root, &changes));
+    if args.check {
+        println!("Not written (--check).");
+        return Ok(());
+    }
+    for note in set_version::apply(&root, &changes)? {
+        println!("{note}");
+    }
+    println!("Written. Read the diffs and commit in each repository: ./moq git diff");
+    Ok(())
+}

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! An LSTM with `torch.nn.LSTM`'s weights and meaning (plans/Machine-Learning.md §2.1.1, a fused block): stacked layers,
+//! An LSTM with `torch.nn.LSTM`'s weights and meaning (plans/archive/Machine-Learning.md §2.1.1, a fused block): stacked layers,
 //! one or two directions, `batch_first`, an initial state. The input projection of every step is one matrix multiply per
 //! layer and direction; the steps loop here, natively, never in the script. Gates are PyTorch's order (input, forget,
 //! cell, output). `proj_size` is not supported.

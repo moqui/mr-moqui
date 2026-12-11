@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// Qwen3-TTS-12Hz CustomVoice, mode `tts` (plans/Machine-Learning.md §2.1.3, §2.3, §2.6; D32: preset speakers, no
-// cloning): `voices(model)` and `speak(model, text, {voice, rate, language, seed}, onFrame)`, 24 kHz PCM in frames of
-// 80 ms. Ported from the reference's `generate_custom_voice` (qwen_tts: inference/qwen3_tts_model.py and
+// Qwen3-TTS-12Hz CustomVoice, mode `tts` (plans/archive/Machine-Learning.md §2.1.3, §2.3, §2.6; D32: preset speakers,
+// no cloning): `voices(model)` and `speak(model, text, {voice, rate, language, seed}, onFrame)`, 24 kHz PCM in frames
+// of 80 ms. Ported from the reference's `generate_custom_voice` (qwen_tts: inference/qwen3_tts_model.py and
 // Qwen3TTSForConditionalGeneration.generate in core/models/modeling_qwen3_tts.py).
 //
 // - Three parts. The talker, a Qwen3 decoder of 28 layers (lib/transformer.js; its multimodal RoPE has the same
@@ -62,7 +62,10 @@
 // Settings (the catalog's `settings`, a call's options over them): `voice` (ryan), `language` (auto: an ISO code such
 // as `en` or the model's name such as `english`), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400, 192 s;
 // never over the reference's max_new_tokens, and at most 60 + 8 a text token), `max_text_tokens` (512), the sampling
-// names above, `dtype` (the talker's for ec.ml.load; none: f32 on a CPU) and `codec_dtype` (float32).
+// names above, `dtype` (the talker's for ec.ml.load; none: f32 on a CPU and on Burn's CUDA, the file's bf16 on another
+// GPU; f16 loads at f32, as its code predictor overflows), `quantize` (ec.ml.load's, for the talker and code predictor:
+// `q8_0` speaks in real time on a CPU but less faithfully, its end of speech sometimes late; the catalog sets it, D35) and
+// `codec_dtype` (float32).
 
 // Its helpers stay in a function of their own: the libraries it requires share the global scope.
 ;(() => {
@@ -235,7 +238,7 @@
     // Codebook 0's logits at the talker's hidden state h (1, hidden), over the allowed codes (the codebook, then the end
     // of speech): (allowed,).
     function head_logits(model, h) {
-        return ec.ml.F.linear(h, model.head).squeeze(0)
+        return model.head.forward(h).squeeze(0)
     }
 
     // Codebooks 1 to 15 of a frame, from the talker's hidden state and codebook 0: each code from `choose(logits, i)` (or
@@ -254,7 +257,7 @@
             const next = ec.ml.scope(() => {
                 const input = model.mtp ? model.mtp.forward(x) : x
                 const out = T.forward(cp, null, {inputs_embeds: input, cache, hidden: false, hidden_at: "last"})
-                const code = choose(ec.ml.F.linear(out.hidden_at, model.cp_heads[i]).squeeze(0), i)
+                const code = choose(model.cp_heads[i].forward(out.hidden_at).squeeze(0), i)
                 codes[i + 1] = code
                 const e = model.cp_embeds[i].forward(ids([code]))
                 return {e, sum: sum.add(e)}
@@ -295,7 +298,21 @@
             }
             const tc = json.talker_config
             const pc = tc.code_predictor_config
-            const sd = ec.ml.load(file(weights, "model.safetensors"), c.dtype ? {dtype: c.dtype} : {})
+            // f16 overflows: the code predictor's logits come out NaN or infinite at f16 on every engine (candle's CUDA
+            // and Burn's Vulkan alike, plans/ML-Burn-Engine.md BE6), so asked for f16 the model loads at f32
+            let dtype = c.dtype
+            if (["f16", "float16", "half"].includes(dtype)) {
+                ec.logger.warn(`qwen3_tts: dtype ${dtype} gives NaN in the code predictor; loading at float32 instead`)
+                dtype = "float32"
+            }
+            // Burn's CUDA (its kernels compiled at run time) at the checkpoint's bf16, with TF32's products, drifts the
+            // talker: the end of speech comes seconds late (BE7), so with no dtype set it loads at f32 there
+            const here = ec.ml.devices().find((d) => d.default)
+            if (!dtype && here && here.kind === "cuda" && here.compiles) dtype = "float32"
+            const options = {}
+            if (dtype) options.dtype = dtype
+            if (c.quantize) options.quantize = c.quantize
+            const sd = ec.ml.load(file(weights, "model.safetensors"), options)
             // of the conf's transformer settings, only those that fit both decoders (their sizes differ)
             const tf = {}
             for (const key of ["fused", "attention_chunk"]) {
@@ -312,11 +329,12 @@
             const eos = tc.codec_eos_token_id
             const cp_heads = []
             const cp_embeds = []
+            // the heads as layers, held at 8 bits by a quantizing load; the tables at the file's dtype
             for (let i = 0; i < groups - 1; i++) {
-                cp_heads.push(sd.get(`talker.code_predictor.lm_head.${i}.weight`))
-                cp_embeds.push(nn.Embedding(sd, `talker.code_predictor.model.codec_embedding.${i}`))
+                cp_heads.push(nn.Linear(sd, `talker.code_predictor.lm_head.${i}`))
+                cp_embeds.push(nn.Embedding(sd, `talker.code_predictor.model.codec_embedding.${i}`, {hold: "file"}))
             }
-            const head_full = sd.get("talker.codec_head.weight")
+            const head_full = nn.Linear(sd, "talker.codec_head")
             const tok = ec.ml.tokenizer(".")
             const token = (text, fallback) => pick(tok.token_to_id(text), fallback)
             const model = {
@@ -332,7 +350,7 @@
                 head_full,
                 cp_heads,
                 cp_embeds,
-                text_embedding: nn.Embedding(sd, "talker.model.text_embedding"),
+                text_embedding: nn.Embedding(sd, "talker.model.text_embedding", {hold: "file"}),
                 text_fc1: nn.Linear(sd, "talker.text_projection.linear_fc1"),
                 text_fc2: nn.Linear(sd, "talker.text_projection.linear_fc2"),
                 mtp: sd.has("talker.code_predictor.small_to_mtp_projection.weight")
@@ -358,15 +376,15 @@
             model.default_voice = "ryan" in model.spk_id ? "ryan" : voices[0]
             // What is the same for every call: the codec head's rows for the codebook and the end of speech, and the
             // projected tts_bos, tts_eos and tts_pad.
+            const rows = Array.from({length: codebook}, (_, i) => i)
+            rows.push(eos)
+            model.head = head_full.rows(rows)
             Object.assign(
                 model,
                 ec.ml.keep(
                     ec.ml.scope(() => {
-                        const rows = Array.from({length: codebook}, (_, i) => i)
-                        rows.push(eos)
                         const tts = text_embeds(model, [json.tts_bos_token_id, json.tts_eos_token_id, json.tts_pad_token_id])
                         return {
-                            head: head_full.index_select(0, ids(rows)),
                             tts_bos: tts.narrow(1, 0, 1).contiguous(),
                             tts_eos: tts.narrow(1, 1, 1).contiguous(),
                             tts_pad: tts.narrow(1, 2, 1).contiguous(),
@@ -376,7 +394,12 @@
                 )
             )
             model.codec = Codec.load(
-                ec.ml.load(file(weights, "speech_tokenizer/model.safetensors"), {dtype: c.codec_dtype || "float32"}),
+                // the decoder alone: the encoder (speech to codes) is never run (the catalog's file says so too, with
+                // quantize false, for the memory need)
+                ec.ml.load(file(weights, "speech_tokenizer/model.safetensors"), {
+                    dtype: c.codec_dtype || "float32",
+                    only: "decoder."
+                }),
                 ec.ml.read_json(file(weights, "speech_tokenizer/config.json"))
             )
             return model
@@ -529,7 +552,7 @@
                 embeds.dispose()
                 for (const frame of codes) {
                     const step = ec.ml.scope(() => {
-                        const head = top5(ec.ml.F.linear(h, model.head_full).squeeze(0))
+                        const head = top5(model.head_full.forward(h).squeeze(0))
                         const groups = []
                         const {sum} = predict(model, h, frame[0], (logits, i) => {
                             groups.push(top5(logits))

@@ -541,13 +541,17 @@ A find builder. Each chain method changes the builder and returns it. A run (`on
 the find as it was, so it can run again. Every condition is ANDed with the others as written, so a field equal to two
 values finds nothing; only `condition(field, value)` called again for a field replaces its earlier value (or a map's),
 as Java's does. A security condition is best a condition object or `condition(field, operator, value)`, which no later
-call replaces.
+call replaces. `one()` with the whole primary key applies the equalities set on their own beside the key
+(`condition(field, value)`, an `entity-find-one`'s `field-map`): a scope check written so (an owner, a parent) refuses
+the row. The entries of a map (`condition({...})`, the context of an `entity-find-one` with no field-map) on fields other
+than the key are left out, as Java's simple map: code passes a key map with more in it. Write a scope check beside a
+full key as `condition(field, value)`, never in the key's map.
 
 | Member | |
 |---|---|
 | `condition(field, value)` | The field equals the value; a null value is `IS NULL`. Replaces an earlier `condition(field, value)` or map entry for the field |
 | `condition(field, operator, value)` | A comparison; the operators are [below](#conditions). An unknown one is an error |
-| `condition(map)` | Each entry as an equals condition |
+| `condition(map)` | Each entry as an equals condition (a later `condition(field, value)` replaces it); beside the whole primary key, `one()` leaves out the entries on other fields |
 | `condition(condition)` | A condition of the factory; null is skipped |
 | `conditionToField(field, operator, toField)` | One field against another |
 | `conditionDate(fromField, thruField, moment)` | Rows in effect at the moment (now when empty): from is null or not after it, thru is null or after it |
@@ -1044,7 +1048,9 @@ Screen renders from a script: a report as text or bytes, an email body, a test o
 
 | Member | |
 |---|---|
-| `render(options)` | Renders `{screenPath, renderMode, rootScreen, baseLinkUrl, lastStandalone, parameters}` in this execution context: `{status, contentType, text, bytes}` |
+| `render(options)` | Renders `{screenPath, renderMode, rootScreen, baseLinkUrl, lastStandalone, parameters, fenced, screensOnly}` in this execution context: `{status, contentType, text, bytes}`. `fenced`: under the read fence with every writing transition held, as an agent's render (nothing it runs writes or reaches outside); `screensOnly`: a path whose target is a transition answers 404 and runs nothing |
+| `pathTarget(rootScreen, path)` | What a path of screen names reaches under the root screen (the webroot's when empty): `"screen"`, `"transition"`, `"file"`, or null when it does not resolve; reads definitions only |
+| `pathLocation(rootScreen, path)` | The location of the screen a path of screen names names under the root screen (the webroot's when empty; its last name's, not a default subscreen under it, through a `no-sub-path` wrapper), or null when it does not resolve (logged) or ends in a transition, a file or an extra path (an apps root's subscreen by name: the app's root); resolves the path as a request would, which may evaluate a `conditional-default`, and runs no actions |
 | `makeRender()` | A builder over `render` (below) |
 | `makeTest()` | Java's `ScreenTest` (below) |
 | `isRenderModeValid(mode)` | Whether the render mode is configured |
@@ -1131,7 +1137,7 @@ empty, and a send needs a request.
 | `getHostName(withPort)` | The host the request was for; with `true`, with its port |
 | `getWebappRootUrl(requireFullUrl, useEncryption)` | Empty when a path-only link will do, else the scheme and host of the conf webapp. The request's `Host` only when a `root-screen` pattern other than `.*` names it (a site of its own, [Run-Deploy](../Run-Deploy.md#several-sites-by-host-name)), with the conf's scheme and port; never another `Host` header |
 | `getWebappRootUrl(webappName, servletContextPath, requireFullUrl, useEncryption)` | The same for a named webapp |
-| `getResourceDistinctValue()` | A value that changes when the server starts, for the `?v=` of asset links |
+| `getResourceDistinctValue()` | A value that changes when the server starts; an asset link's `?v=` is its content's, `sri.assetVersion(path)` (a URL with this `v` has the day's cache, not the year's) |
 | `reservedPaths` | The first path segments the framework reserves on every host, an array of text as written (`Login`): the host's own routes (`git`, `ci`, `dav`, `mcp`, `assist`, `.well-known`...), the framework's screens and its sign-in, token and asset paths, whether or not this binary's features serve them now, and after them the first segment of each servlet the conf's `webroot` webapp declares, enabled or not (the default conf's `search` and `dashboard`, a component's web script such as PASS's `trk` and `trk-o`), since a servlet answers on every host. `ci` and `.well-known` are in it though the host uses only some of their sub-paths (`reservedSubPaths`): an app keeps the names that own everything under them (a repository group, a mount, a handle) off every one of these, since `/ci/runner` would shadow a group `ci`'s `runner`, comparing without case where its names are. There with no request too ([Attack-Surface](../security/Attack-Surface-Routes.md#host-routes-and-servlets)) |
 | `reservedSubPaths` | The sub-paths the host uses of `ci` and `.well-known`, `segment/sub-path` (`ci/runner`, `.well-known/caldav`, `.well-known/carddav`, `.well-known/agent-card.json`, `.well-known/mcp.json`, `.well-known/ai-catalog.json`). A site page's route or redirect stays off these and the wholly reserved segments (`reservedPaths` without `ci` and `.well-known`), and may take the rest: `/.well-known/security.txt`, `/ci` |
 | `servesFrameworkScreens` | Whether this request's host serves the framework's screens (`/qapps`, `/Login`, the apps) beside its root's own: false on a site of its own whose `root-screen` refuses them or leaves `framework-routes` unset ([Run-Deploy](../Run-Deploy.md#several-sites-by-host-name)), where a link to an app goes to the webapp's own host (`getWebappRootUrl(true)`); true with no request |

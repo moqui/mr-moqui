@@ -1,0 +1,24 @@
+<screen require-authentication="false">
+    <!-- F3 and F7 (plans/archive/MR-Upgrade-Framework.md): a list's rows take the row keys (a roving tabindex, the row-open-field's
+         cell marked), and a create dialog stays open after a save (keep-open, keep-values) -->
+    <transition name="addLine"><actions><set field="added" from="true"/></actions><default-response url="."/></transition>
+    <transition name="quickAdd"><default-response type="none"/></transition>
+    <transition name="line"><default-response type="none"/></transition>
+    <transition name="party"><default-response type="none"/></transition>
+    <actions><set field="lines" from="[{lineId: 'L1', partyId: 'P1'}, {lineId: 'L2', partyId: 'P2'}]"/></actions>
+    <widgets>
+        <container-dialog id="AddLineDialog" button-text="Add line" keep-open="true" keep-values="partyId, fromDate">
+            <form-single name="AddLine" transition="addLine" focus-field="productId">
+                <field name="partyId"><default-field title="Party"><text-line/></default-field></field>
+                <field name="productId"><default-field title="Product"><text-line/></default-field></field>
+                <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+            </form-single>
+        </container-dialog>
+        <dynamic-dialog id="QuickAdd" button-text="Quick add" transition="quickAdd" keep-open="true"/>
+        <container-dialog id="OnceDialog" button-text="Once" keep-values="partyId"><label text="Closes after a save"/></container-dialog>
+        <form-list name="Lines" list="lines" skip-form="true" row-open-field="lineId">
+            <field name="partyId"><default-field title="Party"><link url="party" text="${partyId}" link-type="anchor"><parameter name="partyId"/></link></default-field></field>
+            <field name="lineId"><default-field title="Line"><link url="line" text="${lineId}" link-type="anchor"><parameter name="lineId"/></link></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

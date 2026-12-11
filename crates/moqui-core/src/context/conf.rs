@@ -388,6 +388,8 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
     merge_entity_facade(base, over);
     merge_database_list(base, over);
     merge_edge(base, over);
+    // media processing (plans/archive/Media.md §2.3), with an admin's presets by name
+    base.merge_child_with_child_key(over, "media", "preset", keys(&["media", "preset"]), None);
     // the mail client, with this deployment's OAuth client at each provider by its id
     base.merge_child_with_child_key(
         over,
@@ -428,12 +430,12 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
     );
     // call media, with its TURN server merged as one element
     base.merge_child_with_child_key(over, "media-server", "turn-server", &[], None);
-    // calls, their queue, recording, captions and agent each merged as one element
+    // calls, their queue, recording, captions, transcript, assist and agent each merged as one element
     if let Some(over_calls) = over.first_named("calls") {
         match base.first_named("calls") {
             Some(base_calls) => {
                 base_calls.copy_attributes_from(&over_calls);
-                for child in ["queue", "recording", "captions", "agent"] {
+                for child in ["queue", "recording", "captions", "transcript", "assist", "agent"] {
                     base_calls.merge_single_child(&over_calls, child);
                 }
             }
@@ -481,7 +483,7 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
         "cluster-member",
         // voicemail (docs/interfaces/Voicemail.md)
         "voicemail",
-        // the built-in engine of the llm-facade's local endpoint (plans/Machine-Learning.md §2.1.4)
+        // the built-in engine of the llm-facade's local endpoint (plans/archive/Machine-Learning.md §2.1.4)
         "ml",
         // backups of the embedded database
         "database-backup",

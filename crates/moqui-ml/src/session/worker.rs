@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A session's thread and runtime (plans/Machine-Learning.md §2.1.3, §2.1.4): the runtime is made on the thread, as
-//! crates/moqui-core/src/script/standalone.rs makes one (a heap cap, a host whose `interrupt` answers the call's
-//! deadline and an unheeded stop), `ec` is installed, the model script evaluated to its object of functions and its
+//! A session's thread and runtime (plans/archive/Machine-Learning.md §2.1.3, §2.1.4): the runtime is made on the
+//! thread, as crates/moqui-core/src/script/standalone.rs makes one (a heap cap, a host whose `interrupt` answers the
+//! call's deadline and an unheeded stop), `ec` is installed, the model script evaluated to its object of functions and
+//! its
 //! `load(weights, conf)` called once. Then each message is a contract call under `catch_unwind`.
 
 use std::cell::{Cell, RefCell};
@@ -35,6 +36,7 @@ use super::convert::{
     exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_to_json, json_to_js, kind_of, string,
     texts_to_js, type_error, Scale,
 };
+use super::reply::{Reply, Sent};
 use super::{
     Chunk, Classification, ErrorKind, Event, Mode, Pcm, Request, Response, SessionError, SpeechEvent, Transcript,
 };
@@ -53,8 +55,11 @@ pub(super) struct Control {
     deadline_ms: AtomicU64,
     /// The running call's sequence number; 0 when none runs.
     current: AtomicU64,
-    /// Calls up to this sequence number are to stop.
+    /// Calls up to this sequence number are to stop (their callbacks answer `false`).
     stop_upto: AtomicU64,
+    /// Calls up to this sequence number are interrupted if they run past the grace after the latest stop (a stop, not
+    /// an ask: [`Control::ask_upto`]).
+    interrupt_upto: AtomicU64,
     /// When the latest stop was asked for.
     stop_ms: AtomicU64,
     next: AtomicU64,
@@ -72,6 +77,7 @@ impl Control {
             deadline_ms: AtomicU64::new(NONE),
             current: AtomicU64::new(0),
             stop_upto: AtomicU64::new(0),
+            interrupt_upto: AtomicU64::new(0),
             stop_ms: AtomicU64::new(NONE),
             next: AtomicU64::new(0),
             grace,
@@ -106,6 +112,13 @@ impl Control {
     /// and a running one is interrupted if it has not returned within the grace. A later call is not touched.
     pub(super) fn stop_upto(&self, seq: u64) {
         self.stop_ms.store(self.now_ms(), Ordering::SeqCst);
+        self.stop_upto.fetch_max(seq, Ordering::SeqCst);
+        self.interrupt_upto.fetch_max(seq, Ordering::SeqCst);
+    }
+
+    /// Asks the calls up to `seq` to stop, as [`Control::stop_upto`] does, but interrupts none: a script that honours
+    /// its callback's `false` ends its call itself and answers it (a chat's reply and its usage).
+    pub(super) fn ask_upto(&self, seq: u64) {
         self.stop_upto.fetch_max(seq, Ordering::SeqCst);
     }
 
@@ -146,7 +159,9 @@ impl Control {
         }
         let grace = u64::try_from(self.grace.as_millis()).unwrap_or(0);
         let since = self.stop_ms.load(Ordering::SeqCst);
-        (self.stopped() && since != NONE && now >= since.saturating_add(grace))
+        let current = self.current.load(Ordering::SeqCst);
+        let interrupting = current != 0 && current <= self.interrupt_upto.load(Ordering::SeqCst);
+        (interrupting && since != NONE && now >= since.saturating_add(grace))
             .then_some("it was stopped and did not return")
     }
 }
@@ -167,7 +182,7 @@ pub(super) enum ToWorker {
         request: Request,
         options: serde_json::Value,
         timeout: Duration,
-        reply: Sender<Event>,
+        reply: Reply,
     },
     /// The caller let the session go: drop its stream, give the model a fresh state (`reset(model)` when the script
     /// has one, `load` again otherwise), then tell the engine through `Start::released`.
@@ -190,6 +205,9 @@ pub(super) struct Start {
     pub lib_roots: Vec<PathBuf>,
     pub device: crate::tensor::Device,
     pub heap_bytes: usize,
+    /// The working memory its admission counted (the heap past the floor), which `load` sees as
+    /// `weights.working_bytes`.
+    pub working_bytes: u64,
     pub load_timeout: Duration,
     pub logger: ScriptLogger,
     /// Called after a release with whether the session can serve again.
@@ -279,12 +297,12 @@ pub(super) fn run(
             } => {
                 if control.closed() {
                     let closed = ErrorKind::Closed("the session was closed".to_string());
-                    let _ = reply.send(Event::Done(Err(fail(closed))));
+                    reply.done(Event::Done(Err(fail(closed))));
                     continue;
                 }
                 if control.stopped_seq(seq) {
                     let text = "it was stopped before it started".to_string();
-                    let _ = reply.send(Event::Done(Err(fail(ErrorKind::Interrupted(text)))));
+                    reply.done(Event::Done(Err(fail(ErrorKind::Interrupted(text)))));
                     continue;
                 }
                 control.start(seq, timeout);
@@ -294,7 +312,7 @@ pub(super) fn run(
                 control.finish();
                 match outcome {
                     Ok(result) => {
-                        let _ = reply.send(Event::Done(result.map_err(fail)));
+                        reply.done(Event::Done(result.map_err(fail)));
                         if control.dead() {
                             return;
                         }
@@ -303,7 +321,7 @@ pub(super) fn run(
                         let text = panic_text(&panic);
                         control.mark_dead();
                         (start.logger)(LogLevel::Error, &format!("model '{model}' ({mode}) panicked: {text}"));
-                        let _ = reply.send(Event::Done(Err(fail(ErrorKind::Panic(text)))));
+                        reply.done(Event::Done(Err(fail(ErrorKind::Panic(text)))));
                         // The runtime is poisoned: this session is over.
                         return;
                     }
@@ -455,8 +473,9 @@ fn error_text(js: &mut impl Js, control: &Control, err: RuntimeError) -> String 
     }
 }
 
-/// `{dir, files: {"<relative path>": "<absolute path>"}}`: the model's directory and its files by the catalog's names,
-/// which `ec.ml.load` and `ec.ml.tokenizer` open (only inside `dir`).
+/// `{dir, files: {"<relative path>": "<absolute path>"}, working_bytes}`: the model's directory and its files by the
+/// catalog's names, which `ec.ml.load` and `ec.ml.tokenizer` open (only inside `dir`), and the working memory its
+/// admission counted (what a chat script keeps its conversations' caches within).
 fn weights_value(js: &mut impl Js, start: &Start) -> Result<Value, String> {
     let mut files = serde_json::Map::new();
     for file in &start.files {
@@ -468,6 +487,7 @@ fn weights_value(js: &mut impl Js, start: &Start) -> Result<Value, String> {
     let value = serde_json::json!({
         "dir": start.dir.display().to_string(),
         "files": files,
+        "working_bytes": start.working_bytes,
     });
     json_to_js(js, &value)
 }
@@ -533,7 +553,7 @@ fn call(
     control: &Arc<Control>,
     request: Request,
     options: &serde_json::Value,
-    reply: &Sender<Event>,
+    reply: &Reply,
 ) -> Result<Response, ErrorKind> {
     if !request.modes().contains(&start.mode) {
         return Err(ErrorKind::Contract(format!(
@@ -703,7 +723,7 @@ fn arguments(
 fn stream_callback(
     cx: &mut Context,
     request: &Request,
-    channel: &Rc<RefCell<Option<Sender<Event>>>>,
+    channel: &Rc<RefCell<Option<Reply>>>,
     control: &Arc<Control>,
     count: &Rc<Cell<usize>>,
     stopped: &Rc<Cell<bool>>,
@@ -739,11 +759,14 @@ fn stream_callback(
                     Chunk::Token { token }
                 };
                 count.set(count.get() + 1);
-                let sent = channel
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|reply| reply.send(Event::Chunk(chunk)).is_ok());
-                if !sent {
+                // past the chunks the caller has not taken, the script waits here (reply.rs), and a stop, a close or
+                // the deadline still ends the wait
+                let reply = channel.borrow().clone();
+                let sent = reply.map_or(Sent::Gone, |reply| {
+                    reply.chunk(chunk, || control.stopped() || control.reason().is_some())
+                });
+                // a deadline or a close that ended the wait interrupts the script as it goes on
+                if sent == Sent::Gone || control.stopped() {
                     stopped.set(true);
                     return Ok(Value::Bool(false));
                 }

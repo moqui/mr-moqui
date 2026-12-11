@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The speech to text script (plans/Machine-Learning.md §2.1.3, §2.6; D32; phase M5b): the framework's
+//! The speech to text script (plans/archive/Machine-Learning.md §2.1.3, §2.6; D32; phase M5b): the framework's
 //! `ml/qwen3_asr.js` on `lib/audio_encoder.js` and `lib/transformer.js`, run through the session engine as the server
 //! runs it, for `transcribe` and a stream's `push` and `finish`.
 //!
@@ -321,6 +321,7 @@ fn spec(id: &str, mode: Mode, script: PathBuf, dir: &Path, settings: Value, work
         dir: dir.to_path_buf(),
         files: FILES.iter().map(|f| (*f).to_string()).collect(),
         file_sha256: Vec::new(),
+        file_loads: Vec::new(),
         need: Need {
             weights_bytes: 1 << 20,
             working_bytes: working_mb << 20,
@@ -328,6 +329,7 @@ fn spec(id: &str, mode: Mode, script: PathBuf, dir: &Path, settings: Value, work
         },
         dtype: None,
         device: None,
+        engine: None,
         lib_roots: vec![ml_dir()],
     }
 }
@@ -511,7 +513,7 @@ fn the_prompt_holds_a_pad_per_audio_token_with_the_encoders_rows_and_the_helpers
             assert!(case[key].as_f64().expect(key) < 1e-6, "{key}: {case}");
         }
     }
-    // the reference's counts: 71 tokens for fox16k.wav's 87500 samples, 13 a second
+    // the reference's counts: 71 tokens for 87500 samples, 13 a second
     let pads: Vec<u64> = out["layout"]
         .as_array()
         .expect("layout")
@@ -749,6 +751,21 @@ fn a_stream_gives_partials_at_most_once_a_second_commits_past_its_cap_and_holds_
     open_stream(&session, json!({}));
     assert!(push(&session, &pcm[..4000]).text.is_none());
     assert_eq!(finish(&session).text.as_deref(), Some("hello world"));
+    // a push of no audio asks for the partial now (the speech worker's, when its speaker pauses): 1.5 s pushed (a
+    // partial at 1 s), the empty push's partial covers all 1.5 s, and finish with nothing since gives that transcript
+    open_stream(&session, json!({}));
+    for piece in pcm[..24000].chunks(1600) {
+        push(&session, piece);
+    }
+    assert_eq!(push(&session, &pcm[..0]).text.as_deref(), Some("hello world"));
+    let t = finish(&session);
+    assert_eq!(t.segments.last().map(|s| s.end), Some(1.5), "{t:?}");
+    assert_eq!(t, transcribe(&session, &pcm[..24000], None));
+    // with nothing new since the last partial, a push of no audio computes nothing
+    open_stream(&session, json!({}));
+    assert_eq!(push(&session, &pcm[..16000]).text.as_deref(), Some("hello world"));
+    assert!(push(&session, &pcm[..0]).text.is_none());
+    finish(&session);
     drop(session);
 
     // past stream_max_seconds the audio before the quietest point is committed as a segment and dropped
@@ -821,9 +838,34 @@ fn find_up(rel: &str) -> Option<PathBuf> {
     crate_dir().ancestors().map(|dir| dir.join(rel)).find(|p| p.exists())
 }
 
+/// The committed recordings (testdata/audio/NOTICE): a public domain reading of a sentence with numbers in it, the
+/// voice "ryan" at 24 kHz, and the reading's Ogg Opus copy.
+const FOGG_WAV: &str = "testdata/audio/fogg16k.wav";
+const RYAN_WAV: &str = "testdata/audio/tts_ryan.wav";
+const FOGG_OPUS: &str = "testdata/audio/fogg16k.opus";
+/// fogg16k.wav's words as spoken, beside the reference's as written.
+const FOGG_SPOKEN: &str = "Mr. Phileas Fogg lived, in eighteen seventy two, at number seven, Saville Row, Burlington \
+                           Gardens, the house in which Sheridan died in eighteen fourteen.";
+
+/// The real model the opt-in tests run: `MOQUI_ML_ASR_MODEL` (a directory of runtime/models, such as qwen3-asr-1.7b),
+/// else qwen3-asr-0.6b.
+fn real_model() -> String {
+    std::env::var("MOQUI_ML_ASR_MODEL")
+        .ok()
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "qwen3-asr-0.6b".to_string())
+}
+
+/// The real model's reference (testdata/gen/qwen3_asr.py): reference.json for the 0.6B, reference-<model>.json else.
 fn reference() -> Value {
-    let path = crate_dir().join("testdata/qwen3_asr/reference.json");
-    serde_json::from_str(&std::fs::read_to_string(&path).expect("reference.json")).expect("JSON")
+    let model = real_model();
+    let name = if model == "qwen3-asr-0.6b" {
+        "reference.json".to_string()
+    } else {
+        format!("reference-{model}.json")
+    };
+    let path = crate_dir().join("testdata/qwen3_asr").join(&name);
+    serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"))).expect("JSON")
 }
 
 /// A WAV or Ogg Opus file as 16 kHz floats, as `ec.ml.audio.decode` gives it (moqui-audio's decoder).
@@ -863,14 +905,23 @@ fn wer(got: &str, want: &str) -> f64 {
 }
 
 fn real_spec(mode: Mode, script: PathBuf, settings: Value) -> ModelSpec {
-    let dir = find_up("runtime/models/qwen3-asr-0.6b").expect("needs runtime/models/qwen3-asr-0.6b");
-    let mut s = spec("qwen3-asr-0.6b", mode, script, &dir, settings, 2048);
+    let model = real_model();
+    let dir = find_up(&format!("runtime/models/{model}")).unwrap_or_else(|| panic!("needs runtime/models/{model}"));
+    let mut s = spec(&model, mode, script, &dir, settings, 2048);
     s.files
         .extend(["preprocessor_config.json", "chat_template.json"].map(String::from));
+    // a sharded checkpoint (1.7B): its index, the shards read from beside it
+    if dir.join("model.safetensors.index.json").is_file() {
+        for f in &mut s.files {
+            if f == "model.safetensors" {
+                *f = "model.safetensors.index.json".to_string();
+            }
+        }
+    }
     s
 }
 
-/// The reference's ids of fox16k.wav: the prompt around the pads, the pads and the generated tokens, by the script's
+/// The reference's ids of fogg16k.wav: the prompt around the pads, the pads and the generated tokens, by the script's
 /// own helpers.
 const IDS: &str = r#"
 const asr = ec.ml.require("qwen3_asr.js")
@@ -894,65 +945,70 @@ const asr = ec.ml.require("qwen3_asr.js")
 #[ignore = "needs runtime/models/qwen3-asr-0.6b"]
 fn the_real_qwen3_asr_transcribes_as_the_reference_does() {
     let reference = reference();
-    let fox_path = find_up("target/ml-ref/audio/fox16k.wav");
-    let ryan_path = find_up("target/ml-ref/audio/tts_ryan.wav");
-    let opus = audio(&crate_dir().join("testdata/fox16k.opus"));
-    let spoken = "The quick brown fox jumps over the lazy dog. Please call me back at four thirty this afternoon.";
-    let fox_text = reference["fox16k.wav"]["auto"]["text"]
+    let fogg = audio(&crate_dir().join(FOGG_WAV));
+    let ryan = audio(&crate_dir().join(RYAN_WAV));
+    let opus = audio(&crate_dir().join(FOGG_OPUS));
+    let fogg_text = reference["fogg16k.wav"]["auto"]["text"]
         .as_str()
         .expect("text")
         .to_string();
     let scratch = Scratch::new("real");
     let ids_script = scratch.0.join("ids.js");
     std::fs::write(&ids_script, IDS).expect("ids.js");
+    // and on candle's CPU with the catalog's quantize (q8_0, plans/archive/Machine-Learning.md D35): the words, not the
+    // tokens
+    let mut devices = common::real_devices();
+    if common::test_engine() == moqui_ml::device::Engine::Candle && common::tiny_device() == DeviceKind::Cpu {
+        devices.push(common::RealDevice {
+            name: "cpu f32 q8_0".into(),
+            kind: DeviceKind::Cpu,
+            settings: json!({"quantize": "q8_0"}),
+            strict: false,
+        });
+    }
     for common::RealDevice {
         name,
         kind: device,
         settings,
         strict,
-    } in common::real_devices()
+    } in devices
     {
         let log = Log::default();
         let engine = engine(&log, device);
         let model = real_spec(Mode::Stt, ml_dir().join("qwen3_asr.js"), settings.clone());
         let started = Instant::now();
         let session = engine.open(&model, "test", json!({})).expect("opens");
-        println!("qwen3-asr-0.6b on {name}: load {:?}", started.elapsed());
+        println!("{} on {name}: load {:?}", real_model(), started.elapsed());
 
         // the prompt and the tokens, exactly, on f32
         if strict {
-            if let Some(path) = &fox_path {
-                let ids = engine
-                    .open(
-                        &real_spec(Mode::Stt, ids_script.clone(), settings.clone()),
-                        "ids",
-                        json!({}),
-                    )
-                    .expect("opens");
-                for (label, language) in [("auto", None), ("english", Some("en"))] {
-                    let got = transcribe(&ids, &audio(path), language);
-                    let got: Value = serde_json::from_str(got.text.as_deref().expect("ids")).expect("JSON");
-                    let want = &reference["fox16k.wav"][label];
-                    assert_eq!(got["before"], want["prompt"]["before"], "{name} {label}");
-                    assert_eq!(got["pads"], want["prompt"]["pads"], "{name} {label}");
-                    assert_eq!(got["after"], want["prompt"]["after"], "{name} {label}");
-                    // the reference's sequence ends with the end token, which the script does not keep
-                    let mut tokens = want["generated"].as_array().expect("generated").clone();
-                    assert_eq!(tokens.pop(), Some(json!(151645)), "{name} {label}");
-                    assert_eq!(got["generated"], Value::Array(tokens), "{name} {label}: the tokens");
-                    assert_eq!(got["raw"], want["raw"], "{name} {label}");
-                }
+            let ids = engine
+                .open(
+                    &real_spec(Mode::Stt, ids_script.clone(), settings.clone()),
+                    "ids",
+                    json!({}),
+                )
+                .expect("opens");
+            for (label, language) in [("auto", None), ("english", Some("en"))] {
+                let got = transcribe(&ids, &fogg, language);
+                let got: Value = serde_json::from_str(got.text.as_deref().expect("ids")).expect("JSON");
+                let want = &reference["fogg16k.wav"][label];
+                assert_eq!(got["before"], want["prompt"]["before"], "{name} {label}");
+                assert_eq!(got["pads"], want["prompt"]["pads"], "{name} {label}");
+                assert_eq!(got["after"], want["prompt"]["after"], "{name} {label}");
+                // the reference's sequence ends with the end token, which the script does not keep
+                let mut tokens = want["generated"].as_array().expect("generated").clone();
+                assert_eq!(tokens.pop(), Some(json!(151645)), "{name} {label}");
+                assert_eq!(got["generated"], Value::Array(tokens), "{name} {label}: the tokens");
+                assert_eq!(got["raw"], want["raw"], "{name} {label}");
             }
         }
 
-        let mut cases: Vec<(String, Vec<f32>, &Value)> = Vec::new();
-        if let Some(path) = &fox_path {
-            cases.push(("fox16k.wav".into(), audio(path), &reference["fox16k.wav"]));
-        }
-        if let Some(path) = &ryan_path {
-            cases.push(("tts_ryan.wav (24 kHz)".into(), audio(path), &reference["tts_ryan.wav"]));
-        }
-        cases.push(("fox16k.opus".into(), opus.clone(), &reference["fox16k.wav"]));
+        let cases: [(&str, &[f32], &Value); 3] = [
+            ("fogg16k.wav", &fogg, &reference["fogg16k.wav"]),
+            ("tts_ryan.wav (24 kHz)", &ryan, &reference["tts_ryan.wav"]),
+            ("fogg16k.opus", &opus, &reference["fogg16k.wav"]),
+        ];
         for (label, pcm, want) in &cases {
             let seconds = pcm.len() as f64 / 16000.0;
             let want_text = want["auto"]["text"].as_str().expect("text");
@@ -961,8 +1017,12 @@ fn the_real_qwen3_asr_transcribes_as_the_reference_does() {
             let got = transcribe(&session, pcm, None);
             let wall = started.elapsed().as_secs_f64();
             let text = got.text.clone().unwrap_or_default();
-            // the words as written ("4:30") or as spoken ("four thirty"): the Opus copy of fox16k.wav gives the latter
-            let said = if label.starts_with("fox16k") { spoken } else { want_text };
+            // the words as written ("1872") or as spoken ("eighteen seventy-two")
+            let said = if label.starts_with("fogg16k") {
+                FOGG_SPOKEN
+            } else {
+                want_text
+            };
             let error = wer(&text, want_text).min(wer(&text, said));
             println!(
                 "  {label}: {seconds:.2} s in {wall:.2} s, real-time factor {:.3}; WER {:.3} against the reference's \
@@ -993,7 +1053,7 @@ fn the_real_qwen3_asr_transcribes_as_the_reference_does() {
         }
 
         // a stream of 100 ms pushes: the partials' latency, and the same final text
-        let pcm = &cases[0].1;
+        let pcm = cases[0].1;
         open_stream(&session, json!({}));
         let mut latencies = Vec::new();
         let mut partials = Vec::new();
@@ -1017,11 +1077,11 @@ fn the_real_qwen3_asr_transcribes_as_the_reference_does() {
             latencies.len()
         );
         let final_text = last.text.unwrap_or_default();
-        if strict && cases[0].0 == "fox16k.wav" {
-            assert_eq!(final_text, fox_text, "{name}: the stream's final text");
+        if strict {
+            assert_eq!(final_text, fogg_text, "{name}: the stream's final text");
         } else {
-            // as written or as spoken, as the one-shot check takes it (the Opus copy gives the words spoken)
-            let error = wer(&final_text, &fox_text).min(wer(&final_text, spoken));
+            // as written or as spoken, as the one-shot check takes it
+            let error = wer(&final_text, &fogg_text).min(wer(&final_text, FOGG_SPOKEN));
             assert!(error <= 0.1, "{name}: {final_text:?}");
         }
         drop(session);
@@ -1029,19 +1089,19 @@ fn the_real_qwen3_asr_transcribes_as_the_reference_does() {
     }
 }
 
-/// Writes testdata/fox16k.opus: target/ml-ref/audio/fox16k.wav as Ogg Opus at 16 kbit/s, by moqui-audio's encoder;
-/// only with `MOQUI_ML_WRITE_FIXTURES=1`, so a run of the opt-in tests leaves the fixture alone.
+/// Writes testdata/audio/fogg16k.opus: fogg16k.wav as Ogg Opus at 16 kbit/s, by moqui-audio's encoder; only with
+/// `MOQUI_ML_WRITE_FIXTURES=1`, so a run of the opt-in tests leaves the fixture alone.
 #[test]
-#[ignore = "with MOQUI_ML_WRITE_FIXTURES=1, writes testdata/fox16k.opus from target/ml-ref/audio/fox16k.wav"]
+#[ignore = "with MOQUI_ML_WRITE_FIXTURES=1, writes testdata/audio/fogg16k.opus from fogg16k.wav"]
 fn write_the_ogg_opus_fixture() {
     if std::env::var("MOQUI_ML_WRITE_FIXTURES").as_deref() != Ok("1") {
-        println!("MOQUI_ML_WRITE_FIXTURES is not 1: testdata/fox16k.opus is left as it is");
+        println!("MOQUI_ML_WRITE_FIXTURES is not 1: {FOGG_OPUS} is left as it is");
         return;
     }
     use moqui_audio::ogg::{OggOpusWriter, PRE_SKIP};
     use moqui_audio::opus::OpusEncoder;
     use moqui_audio::FRAME;
-    let wav = std::fs::read(find_up("target/ml-ref/audio/fox16k.wav").expect("fox16k.wav")).expect("wav");
+    let wav = std::fs::read(crate_dir().join(FOGG_WAV)).expect("fogg16k.wav");
     let pcm = moqui_audio::decode::decode(&wav, 48000, 600).expect("decodes");
     let mut writer = OggOpusWriter::new(Vec::new(), 0x6f78_3136, PRE_SKIP).expect("writer");
     let mut encoder = OpusEncoder::new(16_000).expect("encoder");
@@ -1055,7 +1115,7 @@ fn write_the_ogg_opus_fixture() {
             .expect("writes");
     }
     let (bytes, _) = writer.finish().expect("finishes");
-    let path = crate_dir().join("testdata/fox16k.opus");
-    std::fs::write(&path, &bytes).expect("fox16k.opus");
+    let path = crate_dir().join(FOGG_OPUS);
+    std::fs::write(&path, &bytes).expect("fogg16k.opus");
     println!("{}: {} bytes", path.display(), bytes.len());
 }

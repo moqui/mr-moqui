@@ -24,6 +24,7 @@ pub mod check;
 pub mod hosting;
 pub mod propose;
 pub mod source;
+pub mod specs;
 pub mod terminal;
 pub mod try_service;
 pub mod vcs;

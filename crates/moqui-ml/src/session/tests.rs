@@ -61,6 +61,7 @@ impl Log {
                 total_bytes: Some(64 << 30),
                 available_bytes: available,
             }),
+            ..EngineHooks::default()
         }
     }
 
@@ -94,6 +95,7 @@ fn spec(scratch: &Scratch, id: &str, mode: Mode, script: &str, need_mb: u64) -> 
         files: vec!["config.json".to_string()],
         script_sha256: None,
         file_sha256: Vec::new(),
+        file_loads: Vec::new(),
         need: Need {
             weights_bytes: need_mb * 1024 * 1024,
             working_bytes: 1024 * 1024,
@@ -101,6 +103,7 @@ fn spec(scratch: &Scratch, id: &str, mode: Mode, script: &str, need_mb: u64) -> 
         },
         dtype: None,
         device: None,
+        engine: None,
         lib_roots: Vec::new(),
     }
 }
@@ -347,6 +350,117 @@ fn speech_streams_frames_and_stops_when_asked() {
     assert!(matches!(session.call(Request::Voices), Ok(Response::Voices(_))));
 }
 
+/// A script that speaks `text` frames (a number) as fast as it can, or without end for `endless`.
+const FAST_TTS: &str = r"
+({
+  load() { return {} },
+  speak(model, text, opts, onFrame) {
+    const n = text === 'endless' ? Infinity : Number(text);
+    for (let i = 0; i < n; i++) if (onFrame(new Float32Array(4).fill(i / 4096), {index: i}) === false) return;
+  },
+})
+";
+
+/// A caller slower than the script holds the script back: at most reply::CHUNKS_QUEUED frames wait, none is dropped,
+/// and the stream ends with every frame in order (plans/archive/ML-Helper.md H-6).
+#[test]
+fn a_slow_caller_keeps_the_frames_waiting_bounded_and_gets_every_one() {
+    let scratch = Scratch::new("fast-tts");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let model = spec(&scratch, "fast-tts", Mode::Tts, FAST_TTS, 1);
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    let total = 3000;
+    let mut pending = session.send(Request::Speak {
+        text: total.to_string(),
+        voice: None,
+        rate: None,
+    });
+    let mut seen = 0usize;
+    let done = loop {
+        match pending.next().expect("an event") {
+            Event::Chunk(Chunk::Frame { timings, .. }) => {
+                assert_eq!(timings["index"], seen, "in order, none dropped");
+                seen += 1;
+                // slow for the first frames, so the script runs ahead and waits
+                if seen < 200 {
+                    std::thread::sleep(Duration::from_micros(500));
+                }
+            }
+            Event::Chunk(other) => panic!("{other:?}"),
+            Event::Done(result) => break result,
+        }
+    };
+    let peak = pending.peak();
+    assert_eq!(
+        done.expect("spoke"),
+        Response::Spoken {
+            frames: total,
+            stopped: false
+        }
+    );
+    assert_eq!(seen, total);
+    assert!(
+        peak <= super::reply::CHUNKS_QUEUED,
+        "{peak} frames waited at once, past the bound"
+    );
+    assert!(peak >= super::reply::CHUNKS_QUEUED / 2, "the script ran ahead: {peak}");
+}
+
+/// A stop reaches a script waiting for room (the caller reading nothing): the call ends at once, not at the grace's
+/// interrupt or the deadline; a caller that lets a full call go frees the script too.
+#[test]
+fn a_stop_while_the_frames_wait_ends_the_call_promptly() {
+    let scratch = Scratch::new("full-tts");
+    let mut cfg = config();
+    cfg.stop_grace = Duration::from_secs(5);
+    let engine = Engine::new(cfg, Log::default().hooks(None));
+    let model = spec(&scratch, "full-tts", Mode::Tts, FAST_TTS, 1);
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    let endless = || Request::Speak {
+        text: "endless".to_string(),
+        voice: None,
+        rate: None,
+    };
+    let mut pending = session.send(endless());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pending.peak() < super::reply::CHUNKS_QUEUED {
+        assert!(Instant::now() < deadline, "the queue did not fill");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // full, and the script waiting for room
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(pending.peak(), super::reply::CHUNKS_QUEUED);
+    let started = Instant::now();
+    pending.stop();
+    let mut frames = 0;
+    let done = loop {
+        match pending.next().expect("an event") {
+            Event::Chunk(_) => frames += 1,
+            Event::Done(result) => break result,
+        }
+    };
+    let elapsed = started.elapsed();
+    let Response::Spoken { stopped, .. } = done.expect("stopped cleanly, not interrupted") else {
+        panic!("spoken");
+    };
+    assert!(stopped);
+    assert!(frames <= super::reply::CHUNKS_QUEUED + 1, "{frames}");
+    assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
+    let pending = session.send(endless());
+    while pending.peak() < super::reply::CHUNKS_QUEUED {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    drop(pending);
+    let started = Instant::now();
+    let next = session.call(Request::Speak {
+        text: "3".to_string(),
+        voice: None,
+        rate: None,
+    });
+    assert!(matches!(next, Ok(Response::Spoken { frames: 3, .. })), "{next:?}");
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
 #[test]
 fn a_stop_the_script_ignores_is_interrupted_after_the_grace() {
     let scratch = Scratch::new("deaf");
@@ -367,6 +481,51 @@ fn a_stop_the_script_ignores_is_interrupted_after_the_grace() {
     assert!(matches!(result.kind, ErrorKind::Interrupted(_)), "{result}");
     assert!(result.to_string().contains("stopped and did not return"), "{result}");
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// A chat script that honours its callback's `false`, then takes 300 ms (past the grace) to finish its answer.
+const SLOW_TO_END: &str = r"
+({
+  load() { return {} },
+  info() { return {context: 16} },
+  generate(model, messages, opts, onToken) {
+    let n = 0;
+    while (onToken('x') !== false) n++;
+    const t = Date.now();
+    while (Date.now() - t < 300) {}
+    return {text: 'x'.repeat(n), finish: 'stop', usage: {input: 1, cached: 0, output: n}};
+  },
+})
+";
+
+/// An ask to stop lets the script end the call itself, however long it takes, and its answer comes back; a stop
+/// interrupts it past the grace, and an earlier call's stop does not make a later call's ask one.
+#[test]
+fn an_ask_to_stop_lets_the_script_answer_where_a_stop_interrupts() {
+    let scratch = Scratch::new("ask");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let model = spec(&scratch, "ask", Mode::Chat, SLOW_TO_END, 1);
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    let generate = || Request::Generate {
+        messages: serde_json::json!([]),
+        options: serde_json::json!({}),
+    };
+    let mut pending = session.send(generate());
+    assert!(matches!(pending.next(), Some(Event::Chunk(_))));
+    session.stop();
+    let stopped = pending.wait().expect_err("interrupted");
+    assert!(matches!(stopped.kind, ErrorKind::Interrupted(_)), "{stopped}");
+
+    let mut pending = session.send(generate());
+    assert!(matches!(pending.next(), Some(Event::Chunk(_))));
+    session.ask_stop();
+    match pending.wait() {
+        Ok(Response::Generated { result, stopped, .. }) => {
+            assert!(stopped);
+            assert!(result["usage"]["output"].as_u64().is_some(), "{result}");
+        }
+        other => panic!("not an answer: {other:?}"),
+    }
 }
 
 const STT: &str = r"
@@ -690,6 +849,42 @@ fn shutdown_interrupts_and_refuses() {
     let later = embed(&session, &["a"]).expect_err("closed");
     assert!(matches!(later.kind, ErrorKind::Closed(_)), "{later}");
     let _ = LogLevel::Info;
+}
+
+#[test]
+fn shutdown_waits_for_the_session_threads_and_dropping_the_last_handle_shuts_down() {
+    let scratch = Scratch::new("shutdown-wait");
+    let model = spec(&scratch, "endless", Mode::Embed, EMBED, 1);
+    // one session in a call that never ends, one idle: shutdown returns with neither thread left
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let live = engine.live_workers();
+    let busy = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    let pending = busy.send(Request::Embed {
+        texts: vec!["loop".to_string()],
+        kind: EmbedKind::Query,
+    });
+    drop(engine.open(&model, "b", serde_json::json!({})).expect("opens"));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(live(Duration::ZERO), 2);
+    engine.shutdown();
+    assert!(pending.wait().is_err());
+    // the busy session's thread waits for its caller to let it go; then it ends
+    drop(busy);
+    assert_eq!(live(Duration::from_secs(5)), 0, "the threads ended");
+
+    // the last handle dropped with no session open shuts down and waits
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let live = engine.live_workers();
+    let second = engine.clone();
+    drop(engine.open(&model, "c", serde_json::json!({})).expect("opens"));
+    drop(engine);
+    assert_eq!(live(Duration::ZERO), 1, "a handle is left: the idle session stays");
+    drop(second);
+    assert_eq!(
+        live(Duration::ZERO),
+        0,
+        "dropping the last handle waited for the thread"
+    );
 }
 
 const SLOW: &str = r"
@@ -1032,4 +1227,133 @@ fn sessions_share_the_weights_after_the_collector_frees_the_state_dict_and_free_
         );
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// A session that says which it is: its id, made at its load and kept by its reset.
+const WHICH: &str = r"
+function load(weights, conf) { return {id: 1 + Math.floor(Math.random() * 1e6)}; }
+function reset(model) { return model; }
+function embed(model, texts) { return texts.map(() => Float32Array.of(model.id)); }
+;({load, reset, embed})
+";
+
+/// A session serves several conversations: a conversation's next open goes to the session that served it, though
+/// that session served another conversation after it.
+#[test]
+fn an_affinity_finds_the_session_that_served_it_among_several() {
+    let scratch = Scratch::new("affinity");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let model = spec(&scratch, "which", Mode::Embed, WHICH, 1);
+    let open = |caller: &str, affinity: &str| {
+        let bounds = OpenBounds {
+            affinity: Some(affinity),
+            ..OpenBounds::default()
+        };
+        engine
+            .open_bounded(&model, caller, serde_json::json!({}), bounds)
+            .expect("opens")
+    };
+    let id = |session: &Session| embed(session, &["x"]).expect("embeds")[0][0];
+    // two sessions: the first serves x, the second a
+    let (x, a) = (open("u1", "x"), open("u2", "a"));
+    let (first, second) = (id(&x), id(&a));
+    assert_ne!(first, second);
+    drop((x, a));
+    settled(&engine);
+    // while the first is held, d goes to the second, which served a before it
+    let x = open("u1", "x");
+    assert_eq!(id(&x), first);
+    let d = open("u2", "d");
+    assert_eq!(id(&d), second);
+    drop((x, d));
+    settled(&engine);
+    // a goes back to the second (it once went to the first: the second remembered only d)
+    let a = open("u2", "a");
+    assert_eq!(id(&a), second);
+}
+
+/// A script that loads a linear weight with q8_0 and says which engine its device is of and whether the load quantized.
+const WHERE: &str = r"
+function load(weights, conf) {
+  const sd = ec.ml.load(weights.files['m.safetensors'], {quantize: 'q8_0'});
+  const d = ec.ml.devices().find((d) => d.default);
+  ec.logger.info('on ' + d.engine + ' ' + d.name + ' quantize ' + sd.quantize);
+  return {};
+}
+function embed(model, texts) { return texts.map(() => new Float32Array(3)); }
+;({load, embed})
+";
+
+/// plans/archive/ML-Helper.md H7: with `ml@engine` `auto` (`per_device`) a CPU session runs on candle's CPU, quantizing
+/// at q8_0, whatever `engine` says; a model asking for Burn's CPU (its row's `burn-cpu`) runs on Flex, which does not
+/// quantize, and the two never share a session or a load.
+#[test]
+fn a_cpu_session_runs_on_candle_whatever_the_engine_unless_its_model_asks_for_flex() {
+    use crate::tensor::{Device as TensorDevice, Tensor};
+    let scratch = Scratch::new("session-engine");
+    let log = Log::default();
+    let engine = Engine::new(
+        EngineConfig {
+            engine: crate::tensor::Engine::Burn,
+            per_device: true,
+            ..config()
+        },
+        log.hooks(None),
+    );
+    let mut model = spec(&scratch, "where", Mode::Embed, WHERE, 1);
+    let weights: Vec<f32> = (0..4 * 32).map(|i| (i % 7) as f32 / 7.0).collect();
+    crate::tensor::save_safetensors(
+        &std::collections::HashMap::from([(
+            "lin.weight",
+            Tensor::from_vec(weights, (4, 32), &TensorDevice::Cpu).expect("a tensor"),
+        )]),
+        model.dir.join("m.safetensors"),
+    )
+    .expect("written");
+    model.files.push("m.safetensors".to_string());
+    let candle = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    embed(&candle, &["x"]).expect("embeds");
+    assert!(
+        log.lines()
+            .iter()
+            .any(|line| line.ends_with("on candle cpu quantize q8_0")),
+        "{:?}",
+        log.lines()
+    );
+    let flex = ModelSpec {
+        engine: Some(crate::tensor::Engine::Burn),
+        ..model.clone()
+    };
+    if cfg!(feature = "burn") {
+        let burn = engine.open(&flex, "b", serde_json::json!({})).expect("opens on Flex");
+        embed(&burn, &["x"]).expect("embeds");
+        assert!(
+            log.lines()
+                .iter()
+                .any(|line| line.ends_with("on burn cpu quantize null")),
+            "{:?}",
+            log.lines()
+        );
+        assert_eq!(
+            engine.loaded()[0].busy + engine.loaded()[0].idle,
+            2,
+            "two sessions, not one shared"
+        );
+    } else {
+        let error = engine
+            .open(&flex, "b", serde_json::json!({}))
+            .expect_err("no burn here");
+        assert!(matches!(error.kind, ErrorKind::Config(_)), "{error}");
+    }
+    // ml@engine burn (not auto): the CPU is Flex
+    let fixed = Engine::new(
+        EngineConfig {
+            engine: crate::tensor::Engine::Burn,
+            per_device: false,
+            ..config()
+        },
+        log.hooks(None),
+    );
+    let opened = fixed.open(&model, "c", serde_json::json!({}));
+    assert_eq!(opened.is_ok(), cfg!(feature = "burn"));
 }

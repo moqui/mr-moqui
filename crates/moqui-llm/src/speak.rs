@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Text to speech (plans/Machine-Learning.md §2.6, "A `speak` binding"): text spoken by the model bound to the `speak`
-//! feature, on the built-in engine ([`crate::local::LocalEngine::speak`], 24 kHz frames) or on an OpenAI-compatible
-//! endpoint (`POST <endpoint>/v1/audio/speech`, its WAV or PCM answer read as it comes).
+//! Text to speech (plans/archive/Machine-Learning.md §2.6, "A `speak` binding"): text spoken by the model bound to the
+//! `speak` feature, on the built-in engine ([`crate::local::LocalEngine::speak`], 24 kHz frames) or on an
+//! OpenAI-compatible endpoint (`POST <endpoint>/v1/audio/speech`, its WAV or PCM answer read as it comes).
 //!
 //! - [`speak_with`] speaks on one model, giving 24 kHz mono frames to a callback that can stop it: the gateway's
 //!   `/audio/speech` and [`speak`] share it.
@@ -807,9 +807,10 @@ pub fn speak(
     let mut encoding: Option<String> = None;
     let mut stopped = false;
     let max_ms = request.max_seconds.map(|seconds| u64::from(seconds) * 1000);
+    let opened = crate::local::Opened::default();
     let answered = crate::provider::outside_transaction(Some(&facade), &target.model.id, |ends| {
         let limit = Instant::now() + timeout;
-        let call = Call::new(Some(ends.map_or(limit, |ends| ends.min(limit))), None);
+        let call = Call::new(Some(ends.map_or(limit, |ends| ends.min(limit))), None).noting(&opened);
         speak_with(
             &target,
             &speech,
@@ -830,6 +831,7 @@ pub fn speak(
     })
     .map_err(|error| SpeechError::new("refused", error.message()))
     .and_then(|answered| answered);
+    record.opened(&opened);
     let answered = match (answered, encoding) {
         (Err(error), _) => Err(error),
         (Ok(_), Some(error)) => Err(SpeechError::new(

@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! WAV files (plans/Machine-Learning.md §2.1.1): read at their own rate or made 48 kHz mono, stereo mixed down, what is
-//! not 16-bit PCM refused, and written mono at any rate.
+//! WAV files (plans/archive/Machine-Learning.md §2.1.1): read at their own rate or made 48 kHz mono, stereo mixed down,
+//! what is not 16-bit PCM refused, and written mono at any rate.
 
 use super::{read, read_48k, read_at, write, Wav};
 use crate::test_util::{best_correlation, tone, wav_file};

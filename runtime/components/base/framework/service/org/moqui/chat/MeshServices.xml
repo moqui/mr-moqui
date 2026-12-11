@@ -313,7 +313,7 @@ along with this software (see the LICENSE.md file). If not, see
             wrote them, airtimeUsedMs and airtimeAllowedMs in the window, airtimeLegalPct (the region's limit for its
             channel), airtimeMeasured (the radio's own count, else estimated), airtimeDate, queueDepth, droppedCount, limitedDate,
             and its network (CM11b): networkEnumId, networkText, directTextMax, and for a radio driven through a helper
-            helperName (mr-gpl-helper), helperFound (true, false when not installed, null before it was looked for),
+            helperName (moqui-gpl-helper), helperFound (true, false when not installed, null before it was looked for),
             helperVersion, regionName, presetName, firmwareVersion, channelUtilPct and airUtilTxPct}], networkList (the
             networks a radio may run: networkEnumId, name, port, helperName) and publicHostsAllowed
             (chat/mesh@tcp-public-hosts).</description>
@@ -335,7 +335,7 @@ along with this software (see the LICENSE.md file). If not, see
             a share is kept as given, with a warning that it is cut to the region's limit once it does. A new radio runs
             networkEnumId's network, MnMeshCore when none (reasonCode badNetwork for another), never changed after: a
             bridge of type CbtMeshCore (adapter meshcore, TCP port 5000 by default) or CbtMeshtastic (adapter meshtastic,
-            port 4403, a radio running Meshtastic through mr-gpl-helper, which the operator installs: a warning says so)
+            port 4403, a radio running Meshtastic through moqui-gpl-helper, which the operator installs: a warning says so)
             with its MeshRadio. A TCP host is a loopback or private address, or a name on
             the local network (.local, .lan, .home.arpa, .internal, or one with no dot), unless chat/mesh@tcp-public-hosts
             is true (reasonCode publicHost): a TCP companion has no authentication. Out meshRadioId, chatBridgeId.</description>

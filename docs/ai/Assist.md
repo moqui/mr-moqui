@@ -173,13 +173,57 @@ enumeration, so the UserAccount screens offer it). The demo user `john.doe` call
   conversation's prompt prefix is frozen when it starts.
 - **Setting it.** Settings › General in the drawer (a text field) and in the terminal (the Name row, Enter), over
   `POST settings` with `kind` `name` ([below](#get-settings-post-settings)); empty goes back to "Assist".
-- **The wake word.** The name is what voice listens for: in a call (Assist in calls, plans/Machine-Learning.md §2.8)
-  and in local continuous listening (§2.10). `name::addressed(heard, name)` answers the request after the name when
+- **The wake word.** The name is what voice listens for: in a call ([Assist in calls](#assist-in-calls),
+  plans/archive/Machine-Learning.md §2.8) and in local continuous listening (§2.10). `name::addressed(heard, name)` answers the request after the name when
   heard text begins with it (after up to two words like "hey"), and `Some("")` for the name alone. It takes speech to
   text's ways with a name: any case and punctuation, accents, the words joined by any space, hyphen or period, a
   doubled last letter ("Pipp"), and one letter off in a word of five or more letters. A word that only begins with the
   name ("Pipeline", "Pip's") and the name later in a sentence do not wake. Once a user has a name only it wakes their
   assistant ("Assist, …" does not); with none, "Assist" does (`name::wake_name`).
+
+## Turns and the window
+
+How much one request may do, and how much of a conversation a model keeps in view. A request in a large system takes
+turns of discovery before the work itself, and a document or an email being edited fills the window, so the defaults
+leave room for both.
+
+- **Turns.** A run's steps (model calls) are capped by its agent's `maxSteps`, else `llm-facade/limits@max-steps`
+  (100). Dev Assist's agent row sets 200. A standard model's tool calls follow the same cap, so one number bounds both;
+  a model's own `max-tool-calls`, or the small variant's 12, is a cap the model is told to answer within instead.
+- **Turns allowed.** A user's preference `ASSIST_MAX_TURNS` (Settings › General, [the call](#get-settings-post-settings))
+  replaces the agent's cap on their own surfaces, the drawer and the terminal, up to `limits@user-max-steps` (400; 0 no
+  ceiling). The bootstrap's `limits.maxSteps` is the value in effect. `crates/moqui-llm/src/turns.rs`.
+- **Continue.** A drawer or terminal run that reaches its turns (or its tool calls, tokens, cost or time) asks "This run
+  reached its limit of N turns. Continue?"; Continue adds the run's turns again (the user's, else the agent's) and goes
+  on, Stop ends it. A job, A2A, MCP or presenter run fails with `budget_exhausted` instead. A run's time is
+  `limits@max-run-seconds` (1800; Dev Assist's row sets 3600), and a user's tokens a day `limits@user-daily-tokens`
+  (10,000,000).
+- **The window.** A model's `context-window`, else the window its agent needs (`AgentDefinition.minContextWindow`:
+  65,536 for Assist, 131,072 for Dev Assist), else 65,536. A model that sets no `max-output` keeps 16,000 tokens of it
+  free for the reply (at most a quarter of a small window). When a model's own window is less than its agent needs, the
+  context meter is amber and its tooltip says so (`short` in the conversation's `context`). The compaction that keeps
+  a conversation in its window is in [On the server](#on-the-server).
+- **A message** in the drawer or the terminal, and one a manager sends a worker or a delegate, is at most 64,000
+  characters, room for a pasted document.
+
+## Choosing a model
+
+The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each
+model and reports them by role, so a model can be chosen for the work an agent does. On the Claude models:
+
+- **Navigation and app use** (the `assist` agent, at low reasoning): a fast-tier model does it, and costs a fraction of
+  the others; a larger one is not more right on screens, forms and approvals.
+- **Business and data analysis** (Insights' datasets, a currency kept apart, a comparison, a cost refused): a
+  balanced-tier model answers as well as a thorough one, at about half its cost; a fast one now and then misses the
+  cause of a change or the chart.
+- **Development** (Dev Assist, at medium reasoning): a thorough-tier model. A balanced one makes more first-pass
+  mistakes (a change set proposed again, a rule of the story missed), and higher reasoning gains it little. The most
+  capable model is the most reliable here, at about twice the cost of the next; it is no better at navigation or
+  analysis. A whole
+  requirement in one conversation, from the interview to tested code, passes 128k of context, so a model with a large
+  window and its prompt cache matter more than the price a token.
+
+`tier` and `<bind feature>` in the conf, or an agent's own `tier`, give each agent its model.
 
 ## The calls
 
@@ -198,8 +242,8 @@ What the drawer needs before anything else.
   "features": {"enabled": true, "screenFollow": true, "preview": true, "canvas": true, "canvasExternal": false,
                "attachments": true, "transcribe": false, "browserDictation": false, "textActions": true,
                "saveSkill": true, "memory": true, "admin": true, "audit": false},
-  "limits": {"maxMessageChars": 16000, "maxForms": 20, "maxFormValues": 100, "maxValueChars": 4000,
-             "approvalTtlMinutes": 30, "maxSteps": 40, "maxRunSeconds": 900, "maxAttachmentBytes": 10485760,
+  "limits": {"maxMessageChars": 64000, "maxForms": 20, "maxFormValues": 100, "maxValueChars": 4000,
+             "approvalTtlMinutes": 30, "maxSteps": 100, "maxRunSeconds": 1800, "maxAttachmentBytes": 10485760,
              "maxAttachments": 5, "attachmentTypes": ["text/*", "application/json", "application/xml", "application/pdf",
              "image/png", "image/jpeg", "image/gif", "image/webp"], "maxAudioBytes": 10485760, "maxTextActionChars": 8000},
   "memory": {"preference": true},
@@ -303,7 +347,8 @@ messages before that sequence, for an earlier page).
   canPreview}`.
 - **The question card**: `{questionId, runId, toolCallId, text, options: [{label, recommended}], multi, fields: [{name,
   label, type, required?, options?, search?}], freeText, kind (ask|budget), status, createdDate, expiresAt}`. A budget
-  question ("This run reached its limit of steps. Continue?") has the options `continue` and `stop`.
+  question ("This run reached its limit of 100 turns. Continue?") has the options `continue` and `stop`; Continue adds
+  the run's turns again ([Turns](#turns-and-the-window)).
 - `follow` is the follow owner (`clientId`), the page version the server has (`contextVersion`), and whether the
   asking tab is the owner.
 - `canvas` is the conversation's canvas (null when it has none): the merged program, its version, its statement and
@@ -545,6 +590,7 @@ user may not use on that surface is 404.
 ```json
 {"agentId": "assist", "surface": "drawer", "surfaces": ["drawer", "tui"],
  "general": {"memory": {"preference": true}, "canvasExternal": false, "name": {"value": "Pip", "default": "Assist"},
+             "turns": {"value": 200, "default": 100, "choices": [25, 50, 100, 200, 400], "ceiling": 400},
              "surfaces": ["drawer", "tui"]},
  "off": {"tools": 1, "permissions": 0, "authorizations": 2},
  "tools": [{"name": "run_tool", "kind": "builtin|service|remote|other", "classification": "READ", "description": "…",
@@ -564,6 +610,10 @@ or a deny-only group is 400; turning on deletes the caller's own row. The Genera
 use the `memory` call and the `ASSIST_CANVAS_EXTERNAL` preference. `general.name` is the user's name for Assist (`value`,
 null when none) and the name without one (`default`); `POST` with `kind` `name` and `value` sets it (400 `invalid`
 with the reason when it is not a name, [The assistant's name](#the-assistants-name)), and an empty `value` clears it.
+`general.turns` is the user's Turns allowed (`value`, null when none; the preference `ASSIST_MAX_TURNS`), the chosen
+agent's own (`default`), the choices and `limits@user-max-steps` (`ceiling`, 0 none); `POST` with `kind` `turns` and
+`value` sets it (400 `invalid` when it is not a whole number above 0 or is over the ceiling), and an empty `value` goes
+back to the agent's ([Turns](#turns-and-the-window)).
 
 ### `GET mentions`
 
@@ -1009,7 +1059,9 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
 - **Composer**: an attach button, drop and paste. Files are checked against `limits` (count, size, `type/*` patterns),
   then uploaded with `POST attachments`; chips show their state, and Send waits while one uploads. The turn posts
   `attachments` as JSON text, and a user message's `file` parts are chips that download through `GET attachment`.
-  Dictation records with `MediaRecorder` and posts `transcribe` when `features.transcribe`, else uses the browser's
+  Dictation records with `MediaRecorder` and posts `transcribe` when `features.transcribe` (the recording as a 16 kHz
+  mono WAV made in the page by `moqui.speech.prepare`, which the built-in engine reads where it reads no browser's own
+  WebM or MP4; a silent one is not sent and says so), else uses the browser's
   speech API when `features.browserDictation`, else shows no microphone; the text goes into the draft and is never sent
   by itself.
 - **Thread**: queued rows get Edit and Cancel (`POST queued`; a 409 or 404 reads the conversation again). Suggested
@@ -1023,10 +1075,11 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   kept for …". A completed run's done line has Save as skill
   (`features.saveSkill`), which opens the skill editor on the draft.
 - **Settings** (`m-assist-settings`, "Settings…" in the header menu): a large dialog, full screen on a phone, with the
-  tabs General (the assistant's name, Follow, Remember, Other sites), Tools, Permissions and Authorizations. Each list has a filter, its counts
+  tabs General (the assistant's name, Turns allowed, Follow, Remember, Other sites), Tools, Permissions and Authorizations. Each list has a filter, its counts
   and Turn all on / Turn all off for the rows shown; a row's toggle saves at once (an error puts it back), a locked row
   shows why, a deny row is read only, and an authorization opens to its artifacts. The note above the tabs says where
-  the settings apply. The terminal's F10 menu has the same lists (Settings: filter, Space to toggle, Enter on the Name row).
+  the settings apply. The terminal's F10 menu has the same lists (Settings: filter, Space to toggle, Enter on the Name and
+  Turns rows).
 - **Panes**: Memory (the memories with add, edit and forget, "Assist may remember what I ask" with "only for this
   conversation", and the user's lessons with their status and Delete for a proposed one) and My skills (open and edit,
   retire, share for review), from the header menu, which also toggles the permanent memory gate.
@@ -1046,7 +1099,8 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
 - Hooks for the smokes: `#m-assist-attach`, `#m-assist-file`, `#m-assist-attachments`
   (`[data-assist-attachment=uploading|ready|failed]`), `#m-assist-dictate` (`data-assist-dictation=transcribe|browser`,
   `data-recording`), `#m-assist-prompts`, `#m-assist-prompts-empty` (`[data-assist-prompt][data-send]`),
-  `#m-assist-context` (`data-assist-context-level=normal|warning`, `data-percent`), `#m-assist-remember-toggle`,
+  `#m-assist-context` (`data-assist-context-level=normal|warning`, `data-percent`; warning too when the model's window
+  is less than the agent's `minContextWindow`, the context answer's `short`), `#m-assist-remember-toggle`,
   `#m-assist-memory`, `#m-assist-skills`; in the thread `[data-assist-file=<id>]`, `[data-assist-response-action=<key>]`,
   queued rows' `[data-input-id]` and `[data-assist-queued-text]`, actions `queued-edit|queued-cancel|queued-save|save-skill`;
   `#m-assist-memory-pane` (`#m-assist-memory-create`, `#m-assist-memory-scope`, actions
@@ -1056,7 +1110,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   on a rich-text field `[data-assist-text-actions]`, `[data-assist-text-action=rewrite|shorten|translate|grammar]`,
   `[data-assist-text-proposal][data-state]`, `[data-assist-text-apply=replace|insert|discard]`; Settings
   `#m-assist-settings-item`, `#m-assist-settings` (`-close`, `-note`, `-error`, `-tabs`,
-  `-tab-general|tools|permissions|authorizations`, `-general`, `-name`, `-memory`, `-canvas-external`, `-surfaces`, `-filter`,
+  `-tab-general|tools|permissions|authorizations`, `-general`, `-name`, `-turns`, `-memory`, `-canvas-external`, `-surfaces`, `-filter`,
   `-count`, `-all-on`, `-all-off`, `-list`), rows `[data-assist-setting=<id>][data-on][data-locked][data-deny]`, action
   `settings-members` and `[data-assist-setting-members]`. These run in
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
@@ -1384,7 +1438,8 @@ whose tool policy pins a dev tool (the seeded `dev` agent, Dev Assist), and the 
 (`ui.write:screen-xml`, `Dialect::dev_only`). The dev tools are the dev-aide crate's: `artifact`, `source` and `check`
 (READ, also listed over MCP; `artifact`'s `refs` takes a `refType`, one reference type or a prefix such as `hemp-`,
 and its `trace` action follows an artifact's HEMP links to the designs and activities it was built for or to the code
-built for a design, from an exact id only), `propose_edit` (WRITE), `try_service` (the sim; a real run is an approval), `vcs` (lazy)
+built for a design, from an exact id only), `propose_edit` (WRITE), `try_service` (the sim; a real run is an approval), `run_specs` (lazy, pinned; a component's
+regression specs in a scratch database, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
 and `hosting` (lazy; a connected group server's merge requests, threads, checks, job logs and issues, the server's text
 as untrusted data; a merge request, comment or reply is an EXTERNAL approval; never an approve, merge, re-run, resolve
 or signature; [Dev-AIDE](../tools/Dev-AIDE.md#group-servers)) and `terminal` (lazy, also over MCP; the user's command lines and
@@ -1465,8 +1520,9 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
   object (`llm::json_mode`); its protocol text is not streamed, the answer is sent once read. A native model's reply that is
   only calls written as text (`<tool_call>` blocks, or one bare call object) is taken as calls, the streamed text voided
   with `step.restart`; a call quoted in prose, a fence or quotes never runs. `intent-prefilter="hint"`
-  adds `likely: <intent>` to the stored tail of a new message. A model's `max-tool-calls` (12 for the small variant, 30
-  otherwise) caps a run's calls, the same failing call twice answers `repeated`, and arguments the deterministic repair
+  adds `likely: <intent>` to the stored tail of a new message. A model's `max-tool-calls` (12 for the small variant)
+  caps a run's calls and tells the model to answer with what it has; a standard model's calls follow the run's turns
+  ([Turns](#turns-and-the-window)), the same failing call twice answers `repeated`, and arguments the deterministic repair
   cannot fit get one schema-constrained call when the model's `json-schema` verdict is yes.
 - **Sim steps.** `org.moqui.dev.SimServices.run#Steps` (`moqui_llm::approval::steps`) previews several service calls
   as one sim run, as the approval preview does: logged in as the calling user, each call under the sim fence and its
@@ -1699,6 +1755,87 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
 - **After the first release** ([Future-Plans](../../plans/Future-Plans.md#assist-presenter)): a host's takeover, external
   sites with submit cards, screenshots and image input, voice, unattended runs, the desktop app's browser, tab audio,
   placement on the call's media node, sharp capture and a warm pool.
+
+### Assist in calls
+
+A voice in a call that answers the people directing it (plans/archive/Machine-Learning.md §2.8, D39; it takes over
+Assist-Presenter's voice, AP7). The code: `crates/moqui-llm/src/call_assist.rs` (`hear#CallAssist`, the directors, the
+run and its voice), `CallCaptions.js` (turning it on, the directors' switch), and on the media node
+`crates/moqui-host/src/rtc/captions.rs` (what each leg said) and `rtc/agent.rs` (the agent leg's captions). Tests:
+`call_assist_tests.rs` (the "Yes?" turn and its window across nodes too), `rtc/captions_tests.rs`, `rtc/agent_tests.rs`,
+`framework/test/CallCaptions.spec.js` (a phone's Assist prompt too), and the
+acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speech models).
+
+- **Turning it on.** A host presses the Assist button in the call (`start#CallAssist`): the captions come on (their
+  provider hears what people say), Assist's chat user joins the call's room as an agent member and the call as a voice
+  agent leg ([Call-Agent, Assist in calls](../interfaces/Call-Agent.md#assist-in-calls)), and every leg is told that
+  Assist is listening, even when captions were on already: a browser in the captions' notice from the media node, a
+  phone by Assist's own prompt (three rising tones, then `calls/assist@prompt-audio`, else `calls/assist@prompt-text`
+  spoken by the prompts from text; by default "Assist is listening: the hosts, and the members they choose, can ask it by name"), after
+  the captions' prompt when the captions came on with it. A phone that answers while Assist listens hears both. The
+  default text is the browser notice's own words, localized in the server's default locale (a phone has no locale).
+  Each time Assist comes on the legs are told again, even within one run of the captions: each notice is logged as a
+  `CallCaptionsNotice` with `assist` Y, the start it told of (`assistStartedDate`) and the prompts a phone heard (`phonePrompts`;
+  [Call recording, The notice and consent](../interfaces/Call-Recording.md#the-notice-and-consent)). Refused for a member (`notAllowed`), in an end-to-end encrypted call
+  (`encrypted`), with no chat room Assist can join (`noRoom`: none, or a direct room, whose members are fixed), no voice (`calls/agent@url`, `noVoice`) or no Assist agent (`noAssist`).
+  A host turns it off (`stop#CallAssist`; a member is refused); turning the captions off turns it off too, and so does
+  its leg leaving the call however it does (its worker gone, busy or over quota, a host removing it, the call's end:
+  `note#AssistLeft`), which everyone's view is told. Turning it off takes Assist's chat user out of the room again
+  when turning it on added it (`CallCaptions.assistAddedMember`). Turned on again with its leg gone, it joins again.
+- **Directors.** With a live presenter in the call, the presenter's: the hosts and the directors a host named. Without
+  one, the hosts, and each member a host switches on in the people list (the voice icon, `set#CallAssistDirector`,
+  `CallParticipant.assistDirector`). A guest never directs, nor anyone not signed in, nor an agent: Assist's own
+  participant is never a director (`directs` leaves out an agent's chat user and a participant with an agent leg, and
+  `set#CallAssistDirector` refuses it).
+- **Hearing.** The captions cut each speaker's audio, so a request is attributed to its leg. A leg's captions are
+  joined until one ends at a pause (a chunk cut at five seconds mid-sentence goes on), and `hear#CallAssist` takes what
+  it said: a request when its person directs and it begins with the name of their own assistant ([The assistant's
+  name](#the-assistants-name): their name, else "Assist"; with several directors each one's assistant answers to its own
+  name). The name alone is answered "Yes?" (in its turn, see Speaking), and that leg's next words within ten seconds
+  are the request. Anything else
+  is ignored, and so is a leg not in the call now (not answered) or an agent's leg. What a leg said ends at its pause
+  even when the chunk before it was cut at five seconds and nothing followed (the captions carry that end with no text),
+  and by time a little after the pause when an end is lost; a chunk the provider failed on lets what the leg said go.
+  The media node hands what legs said to `hear#CallAssist` one at a time, in order, so the name alone is remembered
+  before the words after it are heard.
+- **One node hears a call.** The "Yes?" turns and the speaking order (below) are in the memory of the node that runs
+  `hear#CallAssist`, so a call's hearing stays on one node. On a media node that is a member of the cluster it runs
+  there. An edge node's link delegates it to a member of the local cluster, picked by the call; that member changes
+  only when the members do. The member that hears the call is kept on its captions (`CallCaptions.assistNodeId`): the
+  first hearing takes it, and another member given what a leg said sends it there (the cluster's `call-assist` topic)
+  and answers `forwarded`. The first member hears it next in the order it came. When that member is not live, the one
+  given the words takes the call over. Two that take it at once leave the last one written, and the other sends on
+  from its next hearing. Assist going off clears it. A send that fails is heard where it arrived (logged). This was
+  chosen over moving the order into the agent leg's worker: the worker would then have to know each run's turns, and
+  would need a timeout for a node that died mid-answer.
+- **The window** after the name alone is a `CallAssistNamed` row (the call, the leg, when its window ends), so a member
+  that takes the call over still has it. Its end is written and read by the database's clock (`cluster::db_now`), so a
+  node whose clock is off reads it as the node that wrote it. The next words take the row (only the hearing whose
+  delete removed it has the request). One past its time counts for nothing and goes with the call's next name alone.
+  Assist going off takes the call's rows, a leg leaving its own, and the hourly `expire#Recordings` any left an hour
+  past their end. A window that cannot be read or deleted is logged and counts as none.
+- **The run** is the director's own Assist, as a chat mention is: the agent `assist` as the director, on the chat
+  surface, in their conversation in the call's room. So it has their permissions, their quota and the Constitution,
+  needs `AgentUse` (else a line in the chat says so). Its context says it is answering aloud in a call, in a few plain
+  sentences. A write that needs an approval, or a question, is a card in the call's chat on the director's screen
+  ([Chat agent members](#chat-agent-members)), never asked by voice; Assist says only that it put it on their screen.
+- **Who hears the answer** (the policy). Everyone in the call: guests, phone parties and people who joined by a link
+  too. The director chose to ask in front of them, as if they read the answer out themselves, and the captions' notice
+  has told every leg that Assist listens; there is no refusal for a call with people beyond the room's members. The
+  chat post is a different audience: in a room with members from outside the organization (as chat's refusal there)
+  the answer is said but not posted, and the run's conversation is the director's own, not tied to the room, so its
+  answer, approvals and questions are in their Assist drawer.
+- **Speaking.** The run's text is said on the agent leg a sentence or two at a time as the model writes it, Markdown's
+  marks taken off; the answer is also posted in the call's chat. One run speaks on the leg at a time: a second
+  director's answer waits until the first is said, or until the first waits on its director (an approval, a question),
+  and then goes first. "Yes?" to the name alone takes its turn the same way and never comes between an answer's
+  sentences: it is said next when no answer is in the middle of being said (before a run that has not begun, or while
+  a run waits on its director), and skipped while one is (the window opens all the same; the one who said the name
+  hears the answer go on, and their next words are their request, answered after it). The agent leg's worker hears
+  only for barge-in
+  (`hear` `barge`), so the captions alone run speech to text, and Assist's own words are never transcribed: each say is
+  its leg's caption, when it plays. Its speech counts against the host who turned Assist on.
+- **Not yet.** The terminal's call screen has no Assist button (it has the captions and the Transcript menu).
 
 ## Admin screens
 

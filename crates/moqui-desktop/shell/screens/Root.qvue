@@ -95,6 +95,10 @@ along with this software (see the LICENSE.md file). If not, see
                             <q-item-section avatar><q-icon name="sym_o_cell_tower"></q-icon></q-item-section>
                             <q-item-section>{{t('Mesh radio')}}</q-item-section>
                         </q-item>
+                        <q-item v-if="speechBuilt" clickable v-close-popup class="m-shell-speech" @click="openSpeech">
+                            <q-item-section avatar><q-icon name="sym_o_record_voice_over"></q-icon></q-item-section>
+                            <q-item-section>{{speechTitle}}</q-item-section>
+                        </q-item>
                         <q-item v-if="lanOffered" clickable v-close-popup class="m-shell-lan-addresses" @click="openLan">
                             <q-item-section avatar><q-icon name="sym_o_lan"></q-icon></q-item-section>
                             <q-item-section>{{t('Local network addresses')}}</q-item-section>
@@ -236,6 +240,35 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="lanBox.busy" @click="saveLan"></q-btn>
                 <q-btn flat no-caps :label="t('Close')" v-close-popup></q-btn>
             </q-card-actions>
+        </q-card>
+    </q-dialog>
+    <!-- Speech on this computer, or on this device in the Android app (plans/archive/Machine-Learning.md §2.10, moqui.speech): the
+        speech models dictation and reading aloud run here with no server, each downloaded only when the person agrees to
+        its size, licence and attribution (on the phone, with the choice of Wi-Fi or other unmetered networks only), and
+        removed here; without one, the server's speech is used, or the browser's where the server allows it. -->
+    <q-dialog v-model="speechBox.open" @hide="speechClosed">
+        <q-card class="m-shell-speech-box" style="min-width:340px;max-width:520px">
+            <q-card-section class="text-h6">{{speechTitle}}</q-card-section>
+            <q-card-section v-if="phone" class="q-pt-none text-body2 m-muted">{{t('Dictation and reading aloud run on this device with a model downloaded here, so what you say and read stays here. A model runs only while the app is open. Without one, the server\'s speech is used where it has it.')}}</q-card-section>
+            <q-card-section v-else class="q-pt-none text-body2 m-muted">{{t('Dictation and reading aloud run on this computer with a model downloaded here, so what you say and read stays here. Without one, the server\'s speech is used where it has it.')}}</q-card-section>
+            <q-list separator class="m-shell-speech-models">
+                <q-item v-for="model in speechBox.models" :key="model.id" :data-model="model.id" :data-state="model.state">
+                    <q-item-section>
+                        <q-item-label>{{model.name}}</q-item-label>
+                        <q-item-label caption>{{model.mode === 'stt' ? t('Dictation') : t('Reading aloud')}} · {{speechSize(model.bytes)}} · {{speechStateText(model)}}</q-item-label>
+                        <q-item-label caption>{{model.licence.weights}} · {{model.attribution}}</q-item-label>
+                        <q-linear-progress v-if="(model.state === 'downloading' || model.state === 'waiting') && model.bytes" :value="model.done / model.bytes" class="q-mt-xs"></q-linear-progress>
+                    </q-item-section>
+                    <q-item-section side>
+                        <q-btn v-if="model.state === 'waiting'" flat dense no-caps color="primary" class="m-shell-speech-now" :label="t('Download now')" @click="speechAction('download', model, { wifiOnly: false })"></q-btn>
+                        <q-btn v-if="model.state === 'downloading' || model.state === 'waiting'" flat dense no-caps class="m-shell-speech-cancel" :label="t('Cancel')" @click="speechAction('cancel', model)"></q-btn>
+                        <q-btn v-else-if="model.state === 'present'" flat dense no-caps color="negative" class="m-shell-speech-remove" :label="t('Remove')" @click="speechAction('remove', model)"></q-btn>
+                        <q-btn v-else flat dense no-caps color="primary" class="m-shell-speech-download" :label="t('Download')" @click="speechDownload(model)"></q-btn>
+                    </q-item-section>
+                </q-item>
+            </q-list>
+            <q-card-section v-if="speechBox.result" class="text-body2 m-shell-speech-result">{{speechBox.result}}</q-card-section>
+            <q-card-actions align="right"><q-btn flat no-caps :label="t('Close')" v-close-popup></q-btn></q-card-actions>
         </q-card>
     </q-dialog>
     <q-dialog v-model="devicesOpen">
@@ -508,10 +541,17 @@ module.exports = {
                 device: '', name: '', devices: [], looking: false, background: false, positionOut: false, latitude: '', longitude: '' },
             // the account's local addresses (plans/archive/Chat-Mesh.md §4.8): {entered, announced, remembered, pinned}, and its dialog
             lanStatus: null,
-            lanBox: { open: false, entered: '', busy: false, result: '' }
+            lanBox: { open: false, entered: '', busy: false, result: '' },
+            // speech on this computer (moqui.speech, plans/archive/Machine-Learning.md §2.10): whether the app has it, and its dialog
+            speechBuilt: false,
+            speechBox: { open: false, models: [], result: '' }
         };
     },
     computed: {
+        // the Android app (its notifications are its pushes, as MapsOffline's): its speech is on this device, and a
+        // model's download may wait for an unmetered network
+        phone() { return !!(window.moquiDesktop && window.moquiDesktop.pushDelivers === true); },
+        speechTitle() { return this.phone ? t('Speech on this device') : t('Speech on this computer'); },
         // the carrier call's bar: "On a call · 2:31" and who
         simCallText() {
             const call = this.simCall;
@@ -1582,6 +1622,45 @@ module.exports = {
                 else this.meshBox.result = t('Linked.');
             }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.meshBox.busy = false; });
         },
+        // ---- speech on this computer: the models, read as the dialog opens and every second while one downloads ----
+        openSpeech() {
+            Object.assign(this.speechBox, { open: true, result: '' });
+            this.readSpeech();
+        },
+        readSpeech() {
+            clearTimeout(this.speechTimer);
+            return moqui.speech.models().then((list) => {
+                this.speechBox.models = list.models || [];
+                if (this.speechBox.open && this.speechBox.models.some((model) => model.state === 'downloading' || model.state === 'waiting')) this.speechTimer = setTimeout(() => this.readSpeech(), 1000);
+            }, (err) => { this.speechBox.result = String((err && err.message) || err || t('That did not work')); });
+        },
+        speechClosed() { clearTimeout(this.speechTimer); },
+        speechSize(bytes) { return (Number(bytes || 0) / 1e9).toFixed(1) + ' GB'; },
+        speechStateText(model) {
+            const done = model.bytes ? Math.floor((100 * model.done) / model.bytes) : 0;
+            return { present: this.phone ? t('On this device') : t('On this computer'), downloading: fill(t('Downloading, {percent}%'), { percent: done }),
+                waiting: t('Waiting for Wi-Fi or another unmetered network'), partial: t('Partly downloaded'),
+                failed: t('The download failed') + (model.message ? ': ' + model.message : ''), cancelled: t('Download stopped') }[model.state] || t('Not downloaded');
+        },
+        // a download only once the person agrees: its size, its licence and whom it credits, and its publisher's notice; on
+        // the phone also whether it waits for Wi-Fi or another unmetered network (checked at first, as the model is large)
+        speechDownload(model) {
+            const lines = [fill(t('{name} is {size} from its publisher. Its weights are under {licence}: {attribution}.'),
+                { name: model.name, size: this.speechSize(model.bytes), licence: model.licence.weights, attribution: model.attribution })];
+            if (model.notice) lines.push(model.notice);
+            const unmetered = this.phone ? { options: { type: 'checkbox', model: ['wifiOnly'],
+                items: [{ label: t('Download only on Wi-Fi or other unmetered networks'), value: 'wifiOnly' }] } } : {};
+            this.$q.dialog(Object.assign({ title: t('Download a speech model?'), message: lines.join('\n\n'), class: 'm-shell-speech-confirm', style: 'white-space:pre-line',
+                ok: { label: t('Download'), noCaps: true, unelevated: true, color: 'primary' }, cancel: { label: t('Cancel'), flat: true, noCaps: true } }, unmetered))
+                .onOk((chosen) => this.speechAction('download', model, { wifiOnly: this.phone && Array.isArray(chosen) && chosen.indexOf('wifiOnly') >= 0 }));
+        },
+        speechAction(action, model, options) {
+            this.speechBox.result = '';
+            return moqui.speech[action](model.id, options).then(() => this.readSpeech(), (err) => {
+                this.speechBox.result = String((err && err.message) || err || t('That did not work'));
+                this.readSpeech();
+            });
+        },
         // the account's local addresses (moquiDesktop.lan): read as the dialog opens, saved as one a line
         openLan() {
             Object.assign(this.lanBox, { open: true, busy: true, result: '' });
@@ -1694,6 +1773,8 @@ module.exports = {
         this.onPageContextEvent = (event) => this.onPageContext(event);
         window.addEventListener('moqui-browse', this.onBrowseEvent);
         window.addEventListener('moqui-page-context', this.onPageContextEvent);
+        // speech on this computer, where the app has it (its Speech dialog in the account menu)
+        if (moqui.speech && moqui.speech.onDevice()) moqui.speech.models().then((list) => { this.speechBuilt = !!list.built; }, () => {});
         // the contacts sync's one-time offer, after what Android asks at a sign-in (MainActivity's notifications)
         this.offerTimer = setTimeout(() => { this.offerContactsSync(); this.tellOtherApp(); }, 3000);
         // my presence on the tray, as m-qapps-root hands it

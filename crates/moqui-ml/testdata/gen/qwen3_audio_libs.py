@@ -1,8 +1,8 @@
 # The opt-in references of the audio libraries (framework ml/lib/audio_encoder.js and
-# ml/lib/codec/qwen3_tts_tokenizer.js; plans/Machine-Learning.md §2.1.3 Shared libraries, §2.3), made once with the
-# reference environment from the real models, written as small JSON summaries to testdata/qwen3_audio/:
+# ml/lib/codec/qwen3_tts_tokenizer.js; plans/archive/Machine-Learning.md §2.1.3 Shared libraries, §2.3), made once with
+# the reference environment from the real models, written as small JSON summaries to testdata/qwen3_audio/:
 #
-# - encoder.json: Qwen3-ASR-0.6B's audio tower on the Whisper features of target/ml-ref/audio/fox16k.wav: the output's
+# - encoder.json: Qwen3-ASR-0.6B's audio tower on the Whisper features of testdata/audio/fogg16k.wav: the output's
 #   shape, its mean and standard deviation, per token its mean, standard deviation and dot product with a fixed probe
 #   vector (sin(0.37 * (i + 1))), and three whole rows; and the token counts of a few feature lengths.
 # - codec.json: the 16 codebooks Qwen3-TTS-12Hz-0.6B-CustomVoice made for a short sentence in the voice "ryan" (caught
@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 import torch
 
-from common import TESTDATA
+from common import TESTDATA, window_audio_encoder
 
 
 
@@ -70,8 +70,8 @@ def encoder():
     model = Qwen3ASRModel.from_pretrained(
         find_up("runtime/models/qwen3-asr-0.6b"), dtype=torch.float32, device_map="cpu"
     )
-    tower = model.model.thinker.audio_tower.eval()
-    wav, sr = librosa.load(find_up("target/ml-ref/audio/fox16k.wav"), sr=None)
+    tower = window_audio_encoder(model.model.thinker.audio_tower.eval())
+    wav, sr = librosa.load(os.path.join(TESTDATA, "audio", "fogg16k.wav"), sr=None)
     assert sr == 16000
     fe = model.processor.feature_extractor
     feats = fe(wav, sampling_rate=16000, padding=True, truncation=False, return_attention_mask=True, return_tensors="pt")

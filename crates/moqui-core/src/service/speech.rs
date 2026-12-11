@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `org.moqui.call.SpeechServices` (plans/archive/Comms-Framework.md §6.4, §10.1; plans/Machine-Learning.md §2.6): speech
+//! `org.moqui.call.SpeechServices` (plans/archive/Comms-Framework.md §6.4, §10.1; plans/archive/Machine-Learning.md §2.6): speech
 //! to text for server code, through [`crate::llm_hooks::transcribe`] (the model bound to the `transcribe` feature, or
 //! `transcribe-live` for captions, on an OpenAI-compatible endpoint or the built-in engine), and text to speech through
 //! [`crate::llm_hooks::speak`] (the model bound to `speak`).
@@ -65,6 +65,20 @@ fn refused(error: &SpeechError) -> BTreeMap<String, Value> {
     ])
 }
 
+/// `calls/transcript@max-file-mb` when it is empty or not a number: the most of a whole recording read at once.
+const DEFAULT_TURNS_MAX_MB: u64 = 256;
+
+/// The most bytes a whole recording (`turns`) may have: `calls/transcript@max-file-mb`, at least 1 MiB.
+fn turns_max_bytes() -> u64 {
+    crate::context::conf_env::setting("calls/transcript@max-file-mb")
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|mb| *mb > 0)
+        .unwrap_or(DEFAULT_TURNS_MAX_MB)
+        .saturating_mul(1024 * 1024)
+}
+
 /// `transcribe#Audio`: the audio at `audioLocation`, or in `audio` (bytes, or base64 text), as `text`.
 fn transcribe_audio(
     parameters: &BTreeMap<String, Value>,
@@ -72,6 +86,25 @@ fn transcribe_audio(
 ) -> Result<BTreeMap<String, Value>, LibError> {
     use base64::Engine;
     let factory = factory()?;
+    let turns = parameters
+        .get("turns")
+        .is_some_and(|value| to_plain_string(value) == "true");
+    // a whole recording is read into memory and decoded there: its size is checked first, by its stat
+    if let (true, Some(location)) = (turns, text(parameters, "audioLocation")) {
+        let max = turns_max_bytes();
+        if let Some(stat) = factory.resource().stat(&location)? {
+            if stat.size > max {
+                return Ok(refused(&SpeechError::new(
+                    "tooLarge",
+                    format!(
+                        "the audio is {} MB, over calls/transcript@max-file-mb ({} MB)",
+                        stat.size / (1024 * 1024),
+                        max / (1024 * 1024)
+                    ),
+                )));
+            }
+        }
+    }
     let audio: Vec<u8> = match (text(parameters, "audioLocation"), parameters.get("audio")) {
         (Some(location), _) => match factory.resource().location_bytes(&location)? {
             Some(bytes) => bytes,
@@ -108,6 +141,14 @@ fn transcribe_audio(
         .map(to_plain_string)
         .and_then(|seconds| seconds.trim().parse::<u32>().ok())
         .filter(|seconds| *seconds > 0);
+    // a whole recording's progress: progressService told {progressId, fraction}, which stops it by answering cancel
+    let progress_service = text(parameters, "progressService");
+    let progress_id = text(parameters, "progressId").unwrap_or_default();
+    let tell = |fraction: f64| {
+        progress_service
+            .as_deref()
+            .is_none_or(|service| tell_progress(service, &progress_id, fraction))
+    };
     let request = SpeechRequest {
         audio: &audio,
         media_type: &media_type,
@@ -118,11 +159,76 @@ fn transcribe_audio(
         feature: &feature,
         timeout,
         max_seconds,
+        progress: (turns && progress_service.is_some()).then_some(crate::llm_hooks::SpeechProgress(&tell)),
     };
+    // a whole recording, stretch by stretch with the time of each (plans/archive/Machine-Learning.md §2.9)
+    if turns {
+        return Ok(match crate::llm_hooks::transcribe_turns(&factory, &request) {
+            Ok(made) => {
+                let turns: Vec<Value> = made
+                    .turns
+                    .iter()
+                    .map(|turn| {
+                        let mut map = moqui_lib::object::ValueMap::default();
+                        map.insert(
+                            "startMs".to_string(),
+                            Value::I64(i64::try_from(turn.start_ms).unwrap_or(i64::MAX)),
+                        );
+                        map.insert(
+                            "endMs".to_string(),
+                            Value::I64(i64::try_from(turn.end_ms).unwrap_or(i64::MAX)),
+                        );
+                        map.insert("text".to_string(), Value::string(&turn.text));
+                        Value::Map(map)
+                    })
+                    .collect();
+                let text = made
+                    .turns
+                    .iter()
+                    .map(|turn| turn.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                BTreeMap::from([
+                    ("text".to_string(), Value::string(text)),
+                    ("turnList".to_string(), Value::List(turns)),
+                    (
+                        "failedCount".to_string(),
+                        Value::I64(i64::try_from(made.failed).unwrap_or(i64::MAX)),
+                    ),
+                    (
+                        "durationMs".to_string(),
+                        Value::I64(i64::try_from(made.duration_ms).unwrap_or(i64::MAX)),
+                    ),
+                ])
+            }
+            Err(error) => refused(&error),
+        });
+    }
     Ok(match crate::llm_hooks::transcribe(&factory, &request) {
         Ok(text) => BTreeMap::from([("text".to_string(), Value::string(text))]),
         Err(error) => refused(&error),
     })
+}
+
+/// A whole recording's progress told to `service` (transcribe#Audio's `progressService`, an internal one) as
+/// `{progressId, fraction}`: false when it answers `cancel` true. One that fails is logged, and the transcription goes on.
+fn tell_progress(service: &str, progress_id: &str, fraction: f64) -> bool {
+    let parameters = BTreeMap::from([
+        ("progressId".to_string(), Value::string(progress_id)),
+        ("fraction".to_string(), Value::F64(fraction.clamp(0.0, 1.0))),
+    ]);
+    let options = crate::service::call::CallOptions {
+        disable_authz: true,
+        ignore_previous_error: true,
+        ..crate::service::call::CallOptions::default()
+    };
+    match crate::service::call::sync_with_owned(service, parameters, &options) {
+        Ok(answer) => !matches!(answer.get("cancel"), Some(Value::Bool(true))),
+        Err(error) => {
+            tracing::warn!("{service} was not told the progress of {progress_id}: {error}");
+            true
+        }
+    }
 }
 
 /// `get#SpeechProvider`: whether speech to text works now for `feature` (`transcribe` by default; captions ask about
@@ -649,12 +755,13 @@ fn sweep_prompts(dir: &std::path::Path, max_bytes: Option<u64>) {
     }
 }
 
-/// `request.text` spoken as a phone prompt (plans/Machine-Learning.md §2.6, "Prompts from text"): a 48 kHz WAV under
-/// [`PROMPT_DIR`], kept by its text, voice, language and the `speak` model's version (its endpoint, name, `api-config`
-/// and revision, [`crate::llm_hooks::SpeechProvider::version`]), so it is spoken again only when one of them changes.
-/// No `voice` is `calls@prompt-voice`, else the model's default. A live call (`wait` false) never waits: a prompt
-/// another caller is speaking answers `busy`, one that failed in the last [`PROMPT_FAILURE_KEPT`] answers that failure,
-/// and the speaking is bound by the request's timeout and `max_seconds`. The quota, the external-user refusal and the
+/// `request.text` spoken as a phone prompt (plans/archive/Machine-Learning.md §2.6, "Prompts from text"): a 48 kHz WAV
+/// under [`PROMPT_DIR`], kept by its text, voice, language and the `speak` model's version (its endpoint, name,
+/// `api-config` and revision, [`crate::llm_hooks::SpeechProvider::version`]), so it is spoken again only when one of
+/// them changes. No `voice` is `calls@prompt-voice`, else the model's default. A live call (`wait` false) never waits:
+/// a prompt another caller is speaking answers `busy`, one that failed in the last [`PROMPT_FAILURE_KEPT`] answers that
+/// failure, and the speaking is bound by the request's timeout and `max_seconds`. The quota, the external-user refusal
+/// and the
 /// `LlmCall` are `user_id`'s; with a transaction open it is suspended. The directory is held to `calls@prompt-cache-mb`
 /// (the oldest played go first), and a prompt no call played for 30 days is removed.
 ///

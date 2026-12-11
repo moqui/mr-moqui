@@ -46,6 +46,8 @@
 //!   shell's own files.
 //! - [`vault`]: the vault module run natively for the pages (plans/archive/Vault-Instances.md V5), with rollback memory and
 //!   device memory.
+//! - [`speech`] (feature `speech`): dictation and reading aloud on the device, the built-in engine running the
+//!   framework's speech models with no node (plans/archive/Machine-Learning.md §2.10, M9).
 //!
 //! Blocking I/O on threads, as `moqui tui --server` (`crates/moqui-host/src/tui_remote.rs`), whose patterns this
 //! follows: no async API. reqwest's blocking client runs a runtime of its own, so a caller must be on a plain thread,
@@ -78,6 +80,9 @@ pub mod packages;
 pub mod proxy;
 pub mod renewal;
 pub mod socket;
+// Its one caller is moqui-client-tauri's `speech`, which has the off stub of the commands.
+#[cfg(feature = "speech")]
+pub mod speech;
 pub mod sso;
 pub mod store;
 pub mod stores;

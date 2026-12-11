@@ -159,14 +159,21 @@
         };
 
         // Texts that come out the same on every row of a render: a text with no ${ expanded and localized, and the theme's
-        // icon for a link text. New at each render's outermost unit, so a later render sees its own locale and theme.
+        // icon for a link text. New at each render's outermost unit, so a later render sees its own locale and theme. A text
+        // whose localization holds a ${ (a LocalizedMessage template such as ProductNameTemplate) is expanded on each row.
         let renderTexts = new Map();
         let renderIcons = new Map();
+        const PER_ROW = {};
         const xc = (text) => {
             if (!text) return "";
             if (text.indexOf("${") >= 0) return x(text);
             let found = renderTexts.get(text);
+            if (found === PER_ROW) return x(text);
             if (found === undefined) {
+                if (String(L(text) || "").indexOf("${") >= 0) {
+                    renderTexts.set(text, PER_ROW);
+                    return x(text);
+                }
                 found = x(text);
                 renderTexts.set(text, found);
             }
@@ -224,6 +231,14 @@
             return secText;
         };
         const entry = () => (st.entry !== "" ? "_" + st.entry : "");
+        // A screen action's key (shortcut; docs/ui/Qvt-Client.md, Keys) as the browser's own accesskey, and none in a list row,
+        // where every row would have it: one character that is not a space, as ScreenSupport's shortcutOf reads it.
+        const KEY_BAD = /[\s\x00-\x1f\x7f-\x9f]/;
+        const accessKey = (n) => {
+            if (st.entry !== "") return null;
+            const chars = Array.from(String(at(n, "shortcut") || "").trim());
+            return chars.length === 1 && !KEY_BAD.test(chars[0]) ? chars[0] : null;
+        };
         const nodeId = (n) => {
             const id = xn(at(n, "id"));
             return id ? id + entry() + sec() : "";
@@ -404,7 +419,7 @@
             } else body += e(text);
             w("<button" + A({
                 type: "submit", name: fnm(n), value: fnm(n), id: fid(n), "data-confirm": confirmation || null, title: tip(n),
-                "data-btn": "primary", form: owner()
+                "data-btn": "primary", form: owner(), accesskey: accessKey(n)
             }) + ">" + body + "</button>");
         };
 
@@ -689,7 +704,8 @@
             const value = sri.getFieldEntityValue(n) || "";
             const alsoHidden = (!at(n, "also-hidden") || at(n, "also-hidden") === "true") && !st.skipForm;
             const body = value ? (rawText(n) ? value : e(value).replace(/\n/g, "<br>")) : "";
-            w("<span" + A({ class: cls("display", xn(at(n, "style"))) }) + ">" + body + "</span>" +
+            // a status word (m-status), which a list cell keeps on its line
+            w("<span" + A({ class: cls("display", /(^|\.)StatusItem$/.test(at(n, "entity-name")) ? "m-status" : null, xn(at(n, "style"))) }) + ">" + body + "</span>" +
                 (alsoHidden ? "<input" + A({ type: "hidden", id: fid(n), name: fnm(n), value: sri.getFieldValuePlainString(fieldOf(n), ""), form: owner() }) + ">" : ""));
         };
 
@@ -809,13 +825,14 @@
                 const load = l.load;
                 return "<a" + A({
                     href: load ? parts.url.getUrlWithParams() : href, id: formId || null, target: l.target || null,
-                    "data-confirm": confirmation || null, class: style, "data-btn": st.textLinks ? null : l.btn === undefined ? btnAttr(n) : l.btn, title: tooltip, "data-load-into": load || null
+                    "data-confirm": confirmation || null, class: style, "data-btn": st.textLinks ? null : l.btn === undefined ? btnAttr(n) : l.btn, title: tooltip, "data-load-into": load || null,
+                    accesskey: accessKey(n)
                 }) + ">" + body + "</a>";
             }
             if (!formId) return "";
             return "<button" + A({
                 type: "submit", form: formId, id: formId + "_button", "data-btn": xn(l.btnType) || "primary", class: style,
-                "data-confirm": confirmation || null, title: tooltip
+                "data-confirm": confirmation || null, title: tooltip, accesskey: accessKey(n)
             }) + ">" + body + "</button>";
         };
 
@@ -842,7 +859,7 @@
                 } else {
                     out += "<button" + A({
                         type: "submit", "data-btn": btnAttr(n) || "plain", class: xn(at(n, "style")) || null, "data-confirm": confirmation || null,
-                        title: at(n, "tooltip") ? x(at(n, "tooltip")) : null
+                        title: at(n, "tooltip") ? x(at(n, "tooltip")) : null, accesskey: accessKey(n)
                     }) + ">" + linkContent(n, parts.text, null) + "</button>";
                 }
             }
@@ -898,7 +915,7 @@
             const tooltip = at(n, "tooltip") ? x(at(n, "tooltip")) : "";
             return "<button" + A({
                 type: "button", id: id + "-button", "data-dialog": id, "data-btn": xn(at(n, "type")) || "primary", class: xn(at(n, "button-style")) || null,
-                title: tooltip || text, "aria-label": text
+                title: tooltip || text, "aria-label": text, accesskey: accessKey(n)
             }) + ">" + icon(iconClass) + e(text) + "</button>";
         };
         const dialogShell = (n, id, text, bodyAttrs, body, extra) =>
@@ -1778,13 +1795,21 @@
                 const params = url.getParameterMap();
                 const name = at(n, "parameter-name") || "statusId";
                 const title = at(n, "title") ? x(at(n, "title")) : "";
+                // shortcuts: each button's key by its status ("OrderApproved:a"), as a shortcut's accesskey
+                const keys = {};
+                if (st.entry === "") String(at(n, "shortcuts") || "").split(",").forEach((pair) => {
+                    const colon = pair.indexOf(":");
+                    const chars = colon > 0 ? Array.from(pair.slice(colon + 1).trim()) : [];
+                    if (chars.length === 1 && !KEY_BAD.test(chars[0])) keys[pair.slice(0, colon).trim()] = chars[0];
+                });
                 out += '<span class="status-actions">';
                 transitions.forEach((tr) => {
                     out += "<form" + A({ method: "post", action: url.url, class: "status-form" }) + ">" + "<input" + A({ type: "hidden", name: "moquiSessionToken", value: token() }) + ">";
                     Object.keys(params).forEach((key) => { if (key !== name) out += "<input" + A({ type: "hidden", name: key, value: params[key] === null || params[key] === undefined ? "" : params[key] }) + ">"; });
                     out += "<input" + A({ type: "hidden", name, value: tr.toStatusId }) + ">" + "<button" + A({
                         type: "submit", "data-btn": tr.isNext ? "primary" : tr.isDanger ? "danger" : "default", "data-to-status": tr.toStatusId,
-                        "data-confirm": xn(at(n, "confirm")) === "false" ? null : tr.label + (title ? ": " + title : "") + "?"
+                        "data-confirm": xn(at(n, "confirm")) === "false" ? null : tr.label + (title ? ": " + title : "") + "?",
+                        accesskey: Object.prototype.hasOwnProperty.call(keys, tr.toStatusId) ? keys[tr.toStatusId] : null
                     }) + ">" + e(tr.label) + "</button></form>";
                 });
                 out += "</span>";

@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `ec.ml.nn.DecoderLayer` (plans/Machine-Learning.md §2.1.3, "When a script is too slow"): a pre-norm decoder layer
-//! ([`crate::ops::decoder`]) made once from a state dict by the checkpoint's names, and run in one call per layer:
+//! `ec.ml.nn.DecoderLayer` (plans/archive/Machine-Learning.md §2.1.3, "When a script is too slow"): a pre-norm decoder
+//! layer ([`crate::ops::decoder`]) made once from a state dict by the checkpoint's names, and run in one call per
+//! layer:
 //!
 //! ```js
 //! const layer = new ec.ml.nn.DecoderLayer(sd, 'model.layers.0', {heads: 16, kv_heads: 8, head_dim: 128, eps: 1e-6})

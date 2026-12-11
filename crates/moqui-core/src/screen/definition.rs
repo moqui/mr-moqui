@@ -1356,6 +1356,16 @@ impl ScreenDef {
             return Err(Error::new(format!("{location} root is {} and not screen", node.name())));
         }
         let extended = apply_screen_extends(factory, &node, location, &mut sources)?;
+        // an app home's widgets (saved-find-pins, recent-records) are written as the sections they stand for, so every
+        // render mode draws them (home_widgets)
+        if super::home_widgets::has_home_widgets(&node) {
+            super::home_widgets::expand(&node, location)?;
+        }
+        for item in extended.forms.iter().chain(extended.sections.iter()) {
+            if super::home_widgets::has_home_widgets(item) {
+                super::home_widgets::expand(item, location)?;
+            }
+        }
         // a screen at a preview's proposed text: each expression the render units inline is evaluated from a string as
         // a region of the preview's allow-list host, and a name or size they write into the page as it is holds no
         // markup (SEC-AI-102)

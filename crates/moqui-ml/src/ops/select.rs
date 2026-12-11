@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Ordering and triangles along any dim, which candle has only for the last dim or not at all (plans/Machine-Learning.md
+//! Ordering and triangles along any dim, which candle has only for the last dim or not at all (plans/archive/Machine-Learning.md
 //! §2.1.2, rule 2): `topk`, `sort`, `tril` and `triu`, and `round` with PyTorch's ties to even. The order is found
 //! natively over each row; the values are then gathered from the input, so they keep its dtype exactly. Indices are
 //! int64, as PyTorch gives them. NaN sorts above every number, as in PyTorch.

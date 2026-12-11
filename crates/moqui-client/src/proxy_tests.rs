@@ -217,6 +217,68 @@ fn a_request_with_the_apps_origin_is_the_pages_own_and_any_other_is_cross_site()
     assert_eq!(site_by_origin(Some("https://widget.example.com"), ORIGIN), "cross-site");
 }
 
+/// The headers one request through the proxy brought to a server.
+fn seen_by_server(path: &str, origin: &str, headers: &[(&str, &str)]) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut seen = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        while !seen.windows(4).any(|window| window == b"\r\n\r\n") {
+            let read = stream.read(&mut buffer).unwrap();
+            if read == 0 {
+                break;
+            }
+            seen.extend_from_slice(&buffer[..read]);
+        }
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        String::from_utf8_lossy(&seen).to_ascii_lowercase()
+    });
+    let request = Request {
+        method: "POST".to_string(),
+        path: path.to_string(),
+        headers: pairs(headers),
+        body: Vec::new(),
+    };
+    let upstream = Proxy::new()
+        .unwrap()
+        .send_from(&base, Some("devicekey"), origin, request, None)
+        .unwrap();
+    assert_eq!(upstream.status, 200);
+    server.join().unwrap()
+}
+
+/// plans/archive/Machine-Learning.md §2.10: the shell's speech reaches the server's gateway with the account's key as
+/// its bearer token; no other path, and no server page, gets the key that way.
+#[test]
+fn the_shells_speech_reaches_the_gateway_with_the_key_as_its_bearer() {
+    let shell = crate::SHELL_ORIGIN;
+    let seen = seen_by_server("/llm/v1/audio/speech", shell, &[]);
+    assert!(seen.contains("authorization: bearer devicekey"), "{seen}");
+    let seen = seen_by_server(
+        "/llm/v1/audio/transcriptions?x=1",
+        shell,
+        &[("Authorization", "Bearer page")],
+    );
+    assert!(
+        seen.contains("authorization: bearer devicekey") && !seen.contains("bearer page"),
+        "{seen}"
+    );
+    for (path, origin) in [
+        ("/llm/v1/audio/speech", ORIGIN),
+        ("/llm/v1/chat/completions", shell),
+        ("/apps/x", shell),
+    ] {
+        let seen = seen_by_server(path, origin, &[]);
+        assert!(!seen.contains("authorization"), "{path} from {origin}: {seen}");
+        assert!(seen.contains("login_key: devicekey"), "{seen}");
+    }
+}
+
 /// The derived `Sec-Fetch-Site` reaches the server, and a page's own does not.
 #[test]
 fn the_hosts_fetch_site_goes_on_and_the_pages_does_not() {

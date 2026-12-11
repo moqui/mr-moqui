@@ -749,11 +749,14 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Store files for a message about to be sent in a room (org.moqui.chat.ChatServices.upload#Attachment, each in
             its own transaction): uploadList [{chatAttachmentId, fileName, contentType, fileSize}] and failedList [{fileName,
             error}]. One file that fails is logged and the others are kept; when none is stored the first error stays.
-            uploadId in place of file is a file the client sent in chunks (ClientSyncServices.upload#Chunk).</description>
+            uploadId in place of file is a file the client sent in chunks (ClientSyncServices.upload#Chunk). voiceNote: a voice
+            note recorded in the room, kept as Ogg Opus, its row in uploadList with its durationMs and peaks
+            (ChatServices make#AttachmentMedia).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="file" type="Object"/>
             <parameter name="uploadId"/>
+            <parameter name="voiceNote" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="uploadList" type="List"/>
@@ -769,10 +772,11 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.pushErrors()
                 try {
                     const out = ec.service.sync().name('org.moqui.chat.ChatServices.upload#Attachment').parameters(item.uploadId
-                        ? {chatRoomId: chatRoomId, uploadId: item.uploadId} : {chatRoomId: chatRoomId, file: item})
+                        ? {chatRoomId: chatRoomId, uploadId: item.uploadId, voiceNote: !!voiceNote} : {chatRoomId: chatRoomId, file: item, voiceNote: !!voiceNote})
                             .requireNewTransaction(true).call()
                     if (ec.message.hasError()) failedList.push({fileName: name, error: ec.message.errorsString, errorClass: ec.message.errorClass()})
-                    else uploadList.push({chatAttachmentId: out.chatAttachmentId, fileName: out.fileName, contentType: out.contentType, fileSize: out.fileSize})
+                    else uploadList.push({chatAttachmentId: out.chatAttachmentId, fileName: out.fileName, contentType: out.contentType, fileSize: out.fileSize,
+                        ...(out.durationMs != null ? {durationMs: out.durationMs} : {}), ...(out.peaks ? {peaks: out.peaks} : {})})
                 } catch (err) {
                     // a throw (the store failed) is a fault unless it carries a refusal's kind or mark (MD5-5)
                     failedList.push({fileName: name, error: err && err.message ? err.message : String(err), errorClass: ec.message.errorClass(err)})

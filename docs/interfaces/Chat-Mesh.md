@@ -434,22 +434,22 @@ Meshtastic® is a registered trademark of Meshtastic LLC. Meshtastic software co
 licenses, see GitHub for details. No warranty is provided - use at your own risk.
 
 - **Through a helper.** Meshtastic's client API is GPL-3.0 protobufs, so mr-moqui links none of it: a radio running
-  Meshtastic is driven by `mr-gpl-helper meshtastic`, a separate program under the GPL-3.0
+  Meshtastic is driven by `moqui-gpl-helper meshtastic`, a separate program under the GPL-3.0
   (github.com/moqui/mr-gpl-helper). `./moq build` builds it beside `moqui`
-  ([Build-Test](../Build-Test.md#the-gpl-helper)); a server from a package or an archive, which never carries it, gets it
-  from the operator (`cargo install --git https://github.com/moqui/mr-gpl-helper`, or the binary copied beside
-  `moqui`), as `signal-cli` is not bundled either. mr-moqui starts it as a process,
+  ([Build-Test](../Build-Test.md#the-gpl-helper)), and the archives and the desktop app carry it beside `moqui` with
+  its source offer; one packaged with `--no-gpl-helper`, or a container image, gets it from the operator
+  (`cargo install --git https://github.com/moqui/mr-gpl-helper`, or the binary copied beside `moqui`). mr-moqui starts it as a process,
   with the radio's link on its command line (`--serial <path>`, a path that reads as an option refused, or `--tcp
   <address:port>`, port 4403 when the row has
   none; the TCP host resolved and checked local as a MeshCore radio's is at each start, and the helper given the
   address checked), and speaks the helper protocol to it ([Mesh-Helper](Mesh-Helper.md)). The program is
-  `chat/mesh@helper-command`: by default `mr-gpl-helper` beside the server's own executable, else on the `PATH`; any
+  `chat/mesh@helper-command`: by default `moqui-gpl-helper` beside the server's own executable, else on the `PATH`; any
   other value is used as it is, a name on the `PATH` or a path (a program alone, no arguments;
   [Run-Deploy](../Run-Deploy.md#settings-and-the-environment)). It gets the server's `PATH`, `HOME`, `LANG`, `LC_*` and
   `RUST_LOG` only, none of the rest of its environment.
 - **A radio is a bridge** of type `CbtMeshtastic` (adapter `meshtastic`; "Meshtastic" names only what the radio runs,
   in data, never a product, crate or feature of ours), its `MeshRadio` of network `MnMeshtastic`. Add a radio, It runs:
-  Meshtastic. Not installed, the radio's row says `needs mr-gpl-helper installed` and the section says how to install
+  Meshtastic. Not installed, the radio's row says `needs moqui-gpl-helper installed` and the section says how to install
   it; the other radios go on, and the helper is looked for again with the backoff. Found, the section shows the helper
   and its version (`helperVersion`), the radio's firmware, its region and preset by name (`US LONG_FAST`) and its
   channel and transmit utilisation.
@@ -574,7 +574,7 @@ licenses, see GitHub for details. No warranty is provided - use at your own risk
   `cargo test -p moqui-core --lib chat_bridge::tests::an_adapters_retry`, and `./moq test basic-comms --spec
   BasicCommsMesh` (link and unlink through the services, another user refused and an administrator allowed, a follow
   stopped by its own user only, a public TCP host refused, admin turned on only with a strong sign-in, the trusted
-  mark never one's own, a radio running Meshtastic saved with its bridge and port and saying it needs mr-gpl-helper);
+  mark never one's own, a radio running Meshtastic saved with its bridge and port and saying it needs moqui-gpl-helper);
   a radio running Meshtastic: `cargo test -p moqui-mesh --lib helper::network` (the hello, the key only from PKC, each
   delivery outcome, a version or network refused, not installed, restarted after it ends, a link that comes up later,
   a hung helper killed and started again, one not reading its input holding up no caller nor close, the nodes and the

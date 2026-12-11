@@ -23,13 +23,17 @@
 //!
 //! Any other server, an error or an answer of another shape is no report: nothing here is a failure of the probe. The
 //! requests carry the endpoint's own auth header and go only to the endpoint's own host, as its model calls do.
+//!
+//! A model on the built-in engine (the `local` protocol, plans/archive/Machine-Learning.md §2.11) reports as such a
+//! server does, through the engine ([`read_local`]): its settings' `contextLength` held to its file's context length,
+//! else the file's.
 
 use std::io::Read;
 use std::time::Duration;
 
 use serde_json::Value as Json;
 
-use crate::conf::{EndpointConf, ProtocolId};
+use crate::conf::{EndpointConf, ModelConf, ProtocolId};
 
 /// What a server reported.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +43,22 @@ pub struct Reported {
     pub running: bool,
     /// Which server and request said it, for the admin: `llama.cpp /props`, `LM Studio /api/v1/models`.
     pub source: &'static str,
+}
+
+/// How long the built-in engine may take to say a model's context (it may load the model).
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The context a model on the built-in engine runs with, from the engine ([`crate::local::LocalEngine::context`]).
+pub fn read_local(model: &ModelConf) -> Option<Reported> {
+    let engine = crate::local::engine_for(model).ok()?;
+    let tokens = engine
+        .context(model, &crate::local::Call::within(LOCAL_TIMEOUT))
+        .filter(|tokens| *tokens > 0)?;
+    Some(Reported {
+        tokens,
+        running: true,
+        source: "the built-in engine",
+    })
 }
 
 /// A body read for a report, at most this long.

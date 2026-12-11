@@ -371,3 +371,67 @@ fn alt_p_turns_the_mouse_off_and_keeps_the_choice() {
     click(&mut view, open);
     assert_eq!(view.session().path(), GALLERY_LIST_PATH);
 }
+
+/// Round 2 terminal fixes: going back up to the first thing to focus shows the screen's lines above it too (Marble's
+/// home, whose first link is under its heading and text).
+#[test]
+fn back_up_to_the_first_focus_shows_the_lines_above_it() {
+    let filler: Vec<String> = (0..30)
+        .map(|n| format!(r#"{{"t":"text","id":"f{n}","text":"Filler {n}"}}"#))
+        .collect();
+    let json = format!(
+        r#"{{"v":1,"screen":{{"path":"/home","title":"Home"}},"c":[
+            {{"t":"text","id":"h1","text":"Welcome heading","style":"h2"}},
+            {{"t":"text","id":"h2","text":"Some words under it"}},
+            {{"t":"link","id":"first","text":"First link","url":"/one"}},
+            {},
+            {{"t":"link","id":"last","text":"Last link","url":"/two"}}]}}"#,
+        filler.join(",")
+    );
+    let link = FakeLink::from_json(&[json.as_str()]).unwrap();
+    let model = link.level("/home", &BTreeMap::new()).unwrap();
+    let mut view = AppView::new(model, link);
+    view.run_requests();
+    assert!(view.screen_text(WIDTH, 16).contains("Welcome heading"));
+    view.on_key(&KeyPress::plain(Key::Tab));
+    let down = view.screen_text(WIDTH, 16);
+    assert!(
+        down.contains("Last link") && !down.contains("Welcome heading"),
+        "{down}"
+    );
+    view.on_key(&KeyPress::plain(Key::BackTab));
+    let up = view.screen_text(WIDTH, 16);
+    assert!(up.contains("Welcome heading") && up.contains("First link"), "{up}");
+}
+
+const PLACED_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/apps/app/Product", "title": "Product" },
+  "focus": "P.price",
+  "c": [
+    { "t": "link", "id": "hold", "text": "Hold", "url": "/apps/app/Hold", "shortcut": "h" },
+    { "t": "form", "id": "P", "name": "NewSalesPrice", "transitionUrl": "/apps/app/Product/storePrice", "c": [
+      { "t": "field", "id": "P.price", "name": "price", "title": "New price", "w": { "kind": "textLine", "value": "" } }
+    ] }
+  ]
+}"#;
+
+/// Round 2 terminal fixes, after review: a click takes the mark of the field a focus-field placed, as the browser's
+/// mousedown does, so a letter typed after it is typed, not a screen key.
+#[test]
+fn a_click_ends_the_screen_keys_of_a_placed_field() {
+    let link = FakeLink::from_json(&[PLACED_JSON]).unwrap();
+    let mut session = moqui_tui::Session::start("/apps/app/Product");
+    session.run_now(&link);
+    let mut view = AppView::with_session(session, link.clone());
+    view.screen_text(WIDTH, HEIGHT);
+    let at = spot(&view, &Target::Focus("P.price".to_string()));
+    click(&mut view, at);
+    view.on_key(&KeyPress::plain(Key::Char('h')));
+    view.run_requests();
+    assert_eq!(view.session().buffer("P.price"), "h");
+    assert!(!link
+        .calls()
+        .iter()
+        .any(|call| matches!(call, LinkCall::Level { path, .. } if path == "/apps/app/Hold")));
+}

@@ -48,6 +48,7 @@ mod draft;
 mod mail;
 mod mesh;
 mod outbox;
+mod prune;
 mod sync;
 
 use std::cell::{Cell, RefCell};
@@ -65,6 +66,7 @@ pub use draft::Draft;
 pub use mail::{MailFolder, MailMessage, MailThread};
 pub use mesh::{MeshMessage, MESH_PEER, MESH_SERVER};
 pub use outbox::{new_client_ref, order_group, OutboxOp, OutboxState, OutboxUpdate};
+pub use prune::Pruned;
 pub use sync::{SyncCursor, Upload};
 
 /// The schema, a step per release that changes it; `PRAGMA user_version` is the number of steps applied. From release

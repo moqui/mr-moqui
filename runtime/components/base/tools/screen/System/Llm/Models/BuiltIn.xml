@@ -12,12 +12,13 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Built-in models (plans/Machine-Learning.md §2.4, §2.3 "A model added by hand", D13, D16; docs/ai/Built-In-Models.md
-    "The Built-in page"), beside the endpoint list: the hardware the server found; the installed models with Load,
-    Unload, Remove, their settings, Try it and Bind; the catalog with each model's licence, attribution and notice before
-    Download, and its progress; a fit mark on every model; Add from disk, whose script of the model's own directory runs
-    only once confirmed with its SHA-256. The services (org.moqui.agent.LocalModelServices, crates/moqui-llm/src/local/
-    admin.rs) check AgentAdmin, and ML_MODEL_ADMIN for Download, Remove, Add from disk and Confirm. -->
+<!-- Built-in models (plans/archive/Machine-Learning.md §2.4, §2.3 "A model added by hand", D13, D16;
+    docs/ai/Built-In-Models.md "The Built-in page"), beside the endpoint list: the hardware the server found; the
+    installed models with Load, Unload, Remove, their settings, Try it and Bind; the catalog with each model's licence,
+    attribution and notice before Download, and its progress; a fit mark on every model; Add from disk, whose script of
+    the model's own directory runs only once confirmed with its SHA-256. The services
+    (org.moqui.agent.LocalModelServices, crates/moqui-llm/src/local/ admin.rs) check AgentAdmin, and ML_MODEL_ADMIN for
+    Download, Remove, Add from disk and Confirm. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Built-in" default-menu-index="2">
 
@@ -87,7 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- text spoken by the model bound to the speak feature, streamed as Ogg Opus as it is made (SpeechServices
-        stream#Speech, plans/Machine-Learning.md §2.6): the page's Hear the speak binding posts to it (the text in the body,
+        stream#Speech, plans/archive/Machine-Learning.md §2.6): the page's Hear the speak binding posts to it (the text in the body,
         not the URL) and opens it in a new tab -->
     <transition name="speakStream" method="post" begin-transaction="false">
         <actions><script><![CDATA[
@@ -184,14 +185,14 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="InstalledSection" condition="installedRows.length"><widgets>
             <form-list name="InstalledList" list="installedRows" skip-form="true" paginate="false">
                 <field name="localModelId"><default-field title="Model"><display text="${localModelId}"/></default-field></field>
-                <field name="name"><default-field title="Name"><display/></default-field></field>
+                <field name="name"><default-field title="Name"><display text="${name}${familyText ? ' (' + familyText + ')' : ''}"/></default-field></field>
                 <field name="mode"><default-field><display/></default-field></field>
                 <field name="sizeText"><default-field title="Size"><display/></default-field></field>
                 <field name="dtypeText"><default-field title="Dtype"><display/></default-field></field>
                 <field name="deviceText"><default-field title="Device"><display/></default-field></field>
                 <field name="loadedLabel"><default-field title="Loaded"><display text="${loadedLabel}${memoryText ? ' (' + memoryText + ')' : ''}"/></default-field></field>
                 <field name="fit"><default-field title="Fit">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${fitColor}">${fitLabel}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${fitColor}">${fitLabel}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: fitLabel})}]]></text></render-mode>
+                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${fitColor}">${fitLabel}</q-chip><div class="text-caption m-muted">${fitText}</div>]]></text><text type="html"><![CDATA[<span class="text-${fitColor}">${fitLabel}</span> <small>${fitText}</small>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: fitText ? fitLabel + " · " + fitText : fitLabel})}]]></text></render-mode>
                 </default-field></field>
                 <field name="featuresText"><default-field title="Features"><display/></default-field></field>
                 <field name="speedText"><default-field title="Here"><display/></default-field></field>
@@ -205,11 +206,10 @@ along with this software (see the LICENSE.md file). If not, see
                             condition="running &amp;&amp; loaded" parameter-map="{localModelId: localModelId}"/>
                     <container-dialog id="TryModel_${localModelId}" type="default" button-text="Try it" icon="sym_o_science" width="600"
                             title="Try ${localModelId}" condition="running &amp;&amp; canTry">
-                        <label type="p" condition="mode === 'chat'" text="Trying a chat model here is not built yet."/>
-                        <section name="TryForm" condition="mode !== 'chat'"><widgets>
+                        <section name="TryForm"><widgets>
                         <form-single name="TryModel_${localModelId}" transition="tryModel">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
-                            <field name="text"><conditional-field condition="mode !== 'stt'" title="${mode === 'embed' ? 'Texts, one a line' : mode === 'tts' ? 'A sentence' : 'Text'}">
+                            <field name="text"><conditional-field condition="mode !== 'stt'" title="${mode === 'embed' ? 'Texts, one a line' : mode === 'tts' ? 'A sentence' : mode === 'chat' ? 'A message' : 'Text'}">
                                 <text-area rows="3" cols="60"/></conditional-field><default-field><ignored/></default-field></field>
                             <field name="labels"><conditional-field condition="mode === 'classify'" title="Labels" tooltip="Separated by commas">
                                 <text-line size="50"/></conditional-field><default-field><ignored/></default-field></field>
@@ -234,7 +234,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="contextLength" from="contextLength"><default-field title="Context length" tooltip="The most tokens of a text (the script's max_tokens); empty is the model's own"><text-line size="10"/></default-field></field>
                             <field name="device" from="device"><default-field title="Device" tooltip="Empty is ml@device"><drop-down allow-empty="true">
-                                <option key="cpu" text="CPU"/><option key="metal" text="Metal"/><option key="cuda" text="CUDA"/><option key="auto" text="The best this build has"/>
+                                <option key="cpu" text="CPU"/><option key="metal" text="Metal"/><option key="cuda" text="CUDA"/><option key="vulkan" text="Vulkan (the burn engine)"/><option key="burn-cpu" text="Burn's CPU (Flex, no q8_0)"/><option key="auto" text="The best this build has"/>
                             </drop-down></default-field></field>
                             <field name="dtype" from="dtype"><default-field title="Dtype" tooltip="Empty is the catalog's, or the file's own"><drop-down allow-empty="true">
                                 <option key="f32"/><option key="f16"/><option key="bf16"/>
@@ -273,13 +273,13 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" style="m-muted" text="The models the components' catalogs list, each its publisher's files at a pinned revision. Its licence and attribution show before it is downloaded (ml@download ${downloadPolicy})."/>
             <form-list name="CatalogList" list="catalogRows" skip-form="true" paginate="false">
                 <field name="localModelId"><default-field title="Model"><display/></default-field></field>
-                <field name="name"><default-field title="Name"><display/></default-field></field>
+                <field name="name"><default-field title="Name"><display text="${name}${familyText ? ' (' + familyText + ')' : ''}"/></default-field></field>
                 <field name="mode"><default-field><display/></default-field></field>
                 <field name="sizeText"><default-field title="Size"><display/></default-field></field>
                 <field name="licenceText"><default-field title="Licence"><display/></default-field></field>
                 <field name="attribution"><default-field><display/></default-field></field>
                 <field name="fit"><default-field title="Fit">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${fitColor}">${fitLabel}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${fitColor}">${fitLabel}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: fitLabel})}]]></text></render-mode>
+                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${fitColor}">${fitLabel}</q-chip><div class="text-caption m-muted">${fitText}</div>]]></text><text type="html"><![CDATA[<span class="text-${fitColor}">${fitLabel}</span> <small>${fitText}</small>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: fitText ? fitLabel + " · " + fitText : fitLabel})}]]></text></render-mode>
                 </default-field></field>
                 <field name="state"><default-field title="State">
                     <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateLabel}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${stateColor}">${stateLabel}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateLabel})}]]></text></render-mode>

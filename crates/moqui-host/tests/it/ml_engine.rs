@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The built-in engine in a booted server (plans/Machine-Learning.md §2.2, §2.5, §2.6; M5a): a component of the test's
-//! own lists a tiny embedder in its `ml/catalog.json` (a plain JavaScript script, and one small `config.json` as its
-//! only file, already in the gate's store), `LlmModel` and `LlmFeatureBinding` rows bind `embed` to it on the local
+//! The built-in engine in a booted server (plans/archive/Machine-Learning.md §2.2, §2.5, §2.6; M5a): a component of the
+//! test's own lists a tiny embedder in its `ml/catalog.json` (a plain JavaScript script, and one small `config.json` as
+//! its only file, already in the gate's store), `LlmModel` and `LlmFeatureBinding` rows bind `embed` to it on the local
 //! endpoint, and embeddings come back through the facade and through Semantic Find's embedder. A catalog model whose
 //! files are not in the store answers not downloaded, and the readiness check names its feature.
 //!
@@ -82,6 +82,16 @@ fn catalog() -> String {
 fn a_feature_bound_to_a_catalog_model_on_the_local_endpoint_runs_on_the_built_in_engine() {
     if !crate::common::own_process() {
         return;
+    }
+    // the engine runs in the helper: this workspace's build of it (a test's executable is not beside the server's), set
+    // for this test's own process before its server starts
+    #[cfg(feature = "ml")]
+    match moqui_llm::local::remote::built_helper() {
+        Some(helper) => std::env::set_var("moqui_conf__ml__helper", helper),
+        None => {
+            eprintln!("passed over: no moqui-ml-helper built (cargo build -p moqui-ml-helper, or name it in MOQUI_ML_HELPER)");
+            return;
+        }
     }
     let catalog = catalog();
     let files = [
@@ -190,7 +200,7 @@ fn transcribe_bound_to_the_framework_speech_model_runs_on_the_built_in_engine() 
         .find(|dir| dir.join("qwen3-asr-0.6b/model.safetensors").is_file())
         .expect("runtime/models/qwen3-asr-0.6b");
     let models = models.canonicalize().unwrap();
-    let audio = std::fs::read(root.join("crates/moqui-ml/testdata/fox16k.opus")).unwrap();
+    let audio = std::fs::read(root.join("crates/moqui-ml/testdata/audio/fogg16k.opus")).unwrap();
     let gate = start_with_files(
         "ml-engine-asr",
         Some(ASR_DATA),
@@ -219,8 +229,5 @@ fn transcribe_bound_to_the_framework_speech_model_runs_on_the_built_in_engine() 
         "{out:?}"
     );
     let text = out.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
-    assert!(
-        text.to_lowercase().contains("quick brown fox jumps over the lazy dog"),
-        "{text}"
-    );
+    assert!(text.to_lowercase().contains("phileas fogg lived"), "{text}");
 }

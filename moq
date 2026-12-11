@@ -151,7 +151,7 @@ else
 fi
 
 # name|group|arguments|description. Drives the task list, matching, and completion.
-TASKS='build|Run|[--lite/--debug/--release/--enterprise] [--no-gpl-helper] [cargo args...]|Build the Maximal package with the dev tools (target/release/moqui), or Lite, Debug or Enterprise
+TASKS='build|Run|[--lite/--debug/--release/--enterprise] [--no-gpl-helper] [--ml-helper cuda/vulkan] [cargo args...]|Build the Maximal package with the dev tools (target/release/moqui), or Lite, Debug or Enterprise
 run|Run|[opts] [moqui-args...]|Run the binary with the dev conf
 run-production|Run|[opts] [moqui-args...]|Run the binary with the production conf
 load|Run|[types] [name=value] [opts]|Load data, all types by default, with the dev conf
@@ -162,6 +162,7 @@ test-load|Run|[component] [--script Name] [-p N] [opts]|Run a component load scr
 gate|Run|<component> [--commit sha] [--base sha] [--data dir] [opts]|Run the app gate (scripts/gate/standard.json) on a gate copy of the app data; writes gate-result.json
 test-apps|Run|[--lite/--debug/--release/--enterprise] [--nobuild]|Run the application tests: moqui test and test-client --serve over runtime/components/addon
 test-framework|Run|[--lite/--debug/--release/--enterprise] [--nobuild]|Run the framework tests: cargo, moq, and the specs of components/base and components/dev
+test-baseline|Run|[--record]|Measure this machine for the test budgets: its speed against the reference machine (test-framework and test-all run it first)
 test-all|Run|[--lite/--debug/--release/--enterprise] [--nobuild]|Run the whole regression suite: test-framework, then test-apps
 test-clients|Run|[client/tauri/mobile/desktop...] [-- cargo args]|Run the tests of the client crates: moqui-client, the Tauri glue, and the mobile and desktop apps
 update-app-locks|Run||Bring the root Cargo.lock versions of shared crates into the committed locks of the mobile app and the Tauri glue
@@ -203,6 +204,10 @@ desktop|Package|[dev or build] [--release] [cargo args...]|Run or bundle the des
 android|Package|[emulator, init, dev or build] [--release] [--window] [args...]|Run or build the Android app, or start its emulator (crates/moqui-mobile)
 clean-desktop|Package|[--dry-run]|Remove the build output of the desktop app, keeping the server build
 clean-mobile|Package|[--dry-run]|Remove the build output of the Android app, keeping the server build
+release-audit|Release|[--version X]|Audit a release: advisories, AUTHORS signatures, versions, licenses; writes release-audit-<version>.md
+release-test|Release|[--skip steps] [--dir dir]|Run the release validation and write release-test-<version>.md: lints, every suite, clients, builds
+release-version|Release|<version> [component...]|Set a version in Cargo.toml, the app crates, component.xml, depends-on and addons.xml
+release-tag|Release|[--version X] [--push]|Tag v<version>, and branch release<major>.<minor>, in each repository of the release
 trust-dev-cert|Setup|[--system] [--untrust]|Trust or remove the localhost development CA
 completion|Setup|[bash or zsh] [--install]|Print or install shell completion
 help|Setup|[task]|Show the task list or help for one task'
@@ -242,7 +247,7 @@ zip-components|component-zip
 add-runtime|archive'
 
 # The tasks, one file an area, in scripts/moq/ (each with its tasks, their help and their helpers).
-for moq_part in core js source build run test desktop database opensearch chromium git components archive trust completion harness; do
+for moq_part in core js source build run test release desktop database opensearch chromium git components archive trust completion harness; do
     # shellcheck source=/dev/null
     . "$ROOT/scripts/moq/$moq_part.sh" || { printf 'moq: could not read scripts/moq/%s.sh\n' "$moq_part" >&2; exit 1; }
 done

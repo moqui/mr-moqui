@@ -385,8 +385,12 @@ fn work_crosses_the_link_once_and_in_order_and_survives_a_cut() {
         wait_until(Duration::from_secs(5), "the down connection", || down(&edge));
         dialer
     };
+    // the dialer's tasks ended, so none of its batches can come after the cut
     let cut = |dialer: Dialer| {
-        dialer.stop();
+        assert!(
+            dialer.stop_and_wait(Duration::from_secs(10)),
+            "the dialer's tasks ended"
+        );
         drop(dialer);
         wait_until(Duration::from_secs(5), "the link down", || !down(&edge));
     };
@@ -590,11 +594,13 @@ fn work_crosses_the_link_once_and_in_order_and_survives_a_cut() {
     moqui_core::edge::replica::disable(&facade(&local));
     write_group(&local, "EDGE_T_UNNOTED", Some("Not noted"), false);
     let dialer = start();
+    // the row and the new epoch, waited for together: the new link's full send brings both in one batch; before
+    // `cut` waited for the dialer's tasks, a page of the cut dialer's full send (the wiped edge node's, just above)
+    // could arrive after it, read after the unnoted write, under the old epoch
     wait_until(
         Duration::from_secs(10),
-        "the full send after the notes were lost",
-        || replica(&edge, "EDGE_T_UNNOTED").as_deref() == Some("Not noted"),
+        "the full send under a new epoch after the notes were lost",
+        || replica(&edge, "EDGE_T_UNNOTED").as_deref() == Some("Not noted") && cursor_epoch(&edge) != epoch,
     );
-    assert_ne!(cursor_epoch(&edge), epoch, "a new epoch");
     dialer.stop();
 }

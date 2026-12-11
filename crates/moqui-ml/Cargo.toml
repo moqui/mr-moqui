@@ -1,8 +1,8 @@
-# The machine learning engine's native core (plans/Machine-Learning.md §2.1, §2.1.1, phase M5): candle's tensors, the
-# safetensors and GGUF loaders with a process-wide weight cache, tokenizers, the fused blocks a model script would make
-# too many calls for (attention, RoPE, the norms, softmax, sampling, a key/value cache) and audio analysis (FFT, STFT,
-# mel). No framework dependency, so the server, the desktop app and the Android app all link it; the `ec.ml` bindings
-# sit on top of this API.
+# The machine learning engine's native core (plans/archive/Machine-Learning.md §2.1, §2.1.1, phase M5): candle's
+# tensors, the safetensors and GGUF loaders with a process-wide weight cache, tokenizers, the fused blocks a model
+# script would make too many calls for (attention, RoPE, the norms, softmax, sampling, a key/value cache) and audio
+# analysis (FFT, STFT, mel). No framework dependency, so the server, the desktop app and the Android app all link it;
+# the `ec.ml` bindings sit on top of this API.
 
 [package]
 name = "moqui-ml"
@@ -14,7 +14,7 @@ publish.workspace = true
 
 [features]
 default = []
-# GPU and BLAS backends, forwarded to candle (plans/Machine-Learning.md §2.1.1, Hardware). The packages CI builds are CPU
+# GPU and BLAS backends, forwarded to candle (plans/archive/Machine-Learning.md §2.1.1, Hardware). The packages CI builds are CPU
 # only (D19). `mkl` is never on: Intel's licence is not an open one.
 metal = ["candle-core/metal", "candle-nn/metal", "dep:objc2-metal"]
 cuda = ["candle-core/cuda", "candle-nn/cuda"]
@@ -22,14 +22,20 @@ accelerate = ["candle-core/accelerate", "candle-nn/accelerate"]
 # The Burn engine under the tensor facade (plans/ML-Burn-Engine.md), chosen at run time by `ml@engine`: `burn` is Flex,
 # Burn's CPU backend (its rayon and simd, without which it runs on one thread); `burn-cuda`, `burn-vulkan` and
 # `burn-metal` add CubeCL's CUDA (compiled at run time with NVRTC), Vulkan and Metal (wgpu with its MSL compiler), each
-# with fusion, autotune and the kernel cache on disk (`burn/cubecl` for its directory, under the models location). In
-# no package yet (plans/ML-Burn-Engine.md §4).
+# with fusion and the kernel cache on disk (`burn/cubecl` for its directory, under the models location); Metal with
+# autotune too, CUDA and Vulkan without it (BE4: its cached winners fail on other shapes, and tuning each new one stalls
+# a stream). Build options in no package, burn-vulkan recommended for AMD and Intel GPUs (plans/ML-Burn-Engine.md BE5).
 burn = ["dep:burn", "dep:burn-backend", "dep:burn-dispatch", "dep:burn-std", "burn/flex", "burn/rayon", "burn/simd"]
-burn-cuda = ["burn", "burn/cuda", "burn/fusion", "burn/autotune", "burn/persistence", "burn/cubecl"]
-burn-vulkan = ["burn", "burn/vulkan", "burn/fusion", "burn/autotune", "burn/persistence", "burn/cubecl"]
+burn-cuda = ["burn", "burn/cuda", "burn/fusion", "burn/persistence", "burn/cubecl"]
+burn-vulkan = ["burn", "burn/vulkan", "burn/fusion", "burn/persistence", "burn/cubecl"]
 burn-metal = ["burn", "burn/metal", "burn/fusion", "burn/autotune", "burn/persistence", "burn/cubecl"]
 
 [dependencies]
+# The catalog, the model store, the memory need and hardware detection, without candle (plans/archive/ML-Helper.md
+# §2.1), re-exported at their old paths (src/lib.rs); and the helper protocol whose types src/wire.rs converts to and
+# from.
+moqui-ml-meta = { workspace = true }
+moqui-ml-proto = { workspace = true }
 candle-core = { workspace = true }
 candle-nn = { workspace = true }
 burn = { workspace = true, optional = true }
@@ -48,16 +54,16 @@ moqui-audio = { workspace = true }
 minijinja = { workspace = true }
 minijinja-contrib = { workspace = true }
 bytemuck = { workspace = true }
-# The catalog, the store's listings and the hardware report are serialisable (src/catalog, src/store, src/hardware).
+# A session's transcripts and errors are serialisable (src/session).
 serde = { workspace = true }
-# A catalog entry skipped, a session that failed, the compute pool's setup (failure tolerance: logged, not fatal).
+# A session that failed, the compute pool's setup (failure tolerance: logged, not fatal).
 tracing = { workspace = true }
 # The global compute pool sized once by `ml@threads` (src/session/pool.rs).
 rayon = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-# The store's free-space check (statvfs), and on Linux a compute thread's lower priority (its thread id's nice value).
-rustix = { workspace = true, features = ["fs", "process", "thread"] }
+# On Linux a compute thread's lower priority (its thread id's nice value).
+rustix = { workspace = true, features = ["process", "thread"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 # The Metal device's name and working set in the hardware report, in a metal build (src/hardware).

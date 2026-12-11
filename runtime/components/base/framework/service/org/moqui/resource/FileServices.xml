@@ -815,7 +815,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The entries of a folder of a drive: name, path, isDirectory, size, modified (milliseconds) and
             modifiedByUserId with modifiedByName (on a git drive the commit that last changed the entry, from the path
             index; on the database tree the file's current version), versionName and versionNote, shared, favorite (the
-            current user's), tags, contentType and fileType; folders first, then by name. On a records drive the top
+            current user's), tags, contentType and fileType, and of a video or audio file durationMs, width and height
+            once a probe of its version is kept (a preview, an upload; MediaServices get#CachedProbes: never a job here);
+            folders first, then by name. On a records drive the top
             level is its ResourceDriveRecordFolder map (label, recordEntityName), and the record folders below a mapped
             folder carry recordEntityName, idField and recordId; of the record folders of a mapped folder the newest
             recordLimit are listed, at every level, a manager's too (moreRecordCount is how many more there are, neither
@@ -961,6 +963,26 @@ along with this software (see the LICENSE.md file). If not, see
                     Object.assign(row, {recordEntityName: recordMatch.mapped.recordEntityName ?? null, idField: recordMatch.mapped.idField ?? null, recordId: change.name})
                 fileList.push(row)
             })
+            // a video or audio file's duration and size, only from a probe kept (a preview's, an upload's): never a job
+            // while listing, and nothing when none is kept or the media module cannot say
+            const mediaRows = fileList.filter((row) => row.fileType === 'video' || row.fileType === 'audio')
+            if (mediaRows.length) {
+                ec.message.pushErrors()
+                try {
+                    const probes = ec.service.sync().name('org.moqui.media.MediaServices.get#CachedProbes').parameter('sourceList',
+                        mediaRows.map((row) => ({location: `${root}/${row.path}`, versionName: row.versionName, size: row.size,
+                            modified: row.modified}))).disableAuthz().call()?.probeList || []
+                    Array.from(probes).forEach((probe, index) => {
+                        if (probe && mediaRows[index]) Object.assign(mediaRows[index], {durationMs: probe.durationMs ?? null,
+                            width: probe.width ?? null, height: probe.height ?? null})
+                    })
+                } catch (e) {
+                    ec.logger.warn(`Media durations of drive ${driveId} folder ${path} not read: ${e}`)
+                } finally {
+                    ec.message.clearErrors()
+                    ec.message.popErrors()
+                }
+            }
             fileList.sort((left, right) => (left.isDirectory !== right.isDirectory) ? (left.isDirectory ? -1 : 1)
                     : left.name.localeCompare(right.name))
         ]]></script></actions>
@@ -1236,7 +1258,10 @@ along with this software (see the LICENSE.md file). If not, see
             an item that is not a file or a stream fails. conflictPolicy for a name already there: replace (the storage
             keeps the replaced version), keepBoth (the new file gets "name (2).ext"), or skip. Refused whole when the drive
             would pass its quota. uploadedList has each file's name, path and outcome (created, replaced, renamed,
-            skipped, failed with error). Edit permission, or an upload-only share (then names never replace).</description>
+            skipped, failed with error). With media@variants-at-upload, the video and audio files written are probed and
+            given their web variant on a service worker once it commits (make#DriveMediaVariant, one call a file), never
+            waited for. Edit
+            permission, or an upload-only share (then names never replace).</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path"/>
@@ -1359,6 +1384,84 @@ along with this software (see the LICENSE.md file). If not, see
                 recent.createOrUpdate()
             }
             ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({driveId: driveId, pathList: done}).disableAuthz().call()
+            // media@variants-at-upload: each video or audio file probed and given its web variant when a browser may not
+            // play it, one call a file on a service worker once this upload commits (never after a rollback, never the
+            // upload's wait or failure)
+            if (String(ec.factory.getConfValue('media@variants-at-upload')) === 'true') {
+                const media = done.filter((donePath) => /^(video|audio)\//.test(ec.resource.contentTypeOf(donePath.slice(donePath.lastIndexOf('/') + 1)) || ''))
+                if (media.length > 200) ec.logger.warn(`Drive ${driveId}: media variants at upload for the first 200 of ${media.length} files only`)
+                for (const mediaPath of media.slice(0, 200)) {
+                    ec.message.pushErrors()
+                    try {
+                        try {
+                            ec.service.special().name('org.moqui.resource.FileServices.make#DriveMediaVariant').parameters({driveId: driveId, path: mediaPath}).registerOnCommit()
+                        } catch (e) {
+                            // no transaction in place (a caller that ignores them): the write is done, so now
+                            ec.service.async().name('org.moqui.resource.FileServices.make#DriveMediaVariant').parameters({driveId: driveId, path: mediaPath}).call()
+                        }
+                        if (ec.message.hasError()) ec.logger.error(`Drive ${driveId} file ${mediaPath} media variant not queued: ${ec.message.errorsString}`)
+                    } catch (e) {
+                        ec.logger.error(`Drive ${driveId} file ${mediaPath} media variant not queued: ${e}`)
+                    } finally {
+                        ec.message.clearErrors()
+                        ec.message.popErrors()
+                    }
+                }
+            }
+        ]]></script></actions>
+    </service>
+
+    <service verb="make" noun="DriveMediaVariant" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+        <description>Internal, run on a service worker for each video or audio file upload#Resource wrote, once its
+            change commits, when media@variants-at-upload is true: the file probed (MediaServices probe#Media, which keeps
+            the probe for list#Folder) and, when a browser may not play it, given its web-video or web-audio variant
+            (get#MediaVariant), so its first play does not wait for one. A browser plays a file of type video/mp4,
+            video/webm, audio/mpeg, audio/mp4, audio/ogg, audio/wav, audio/webm, audio/flac or audio/aac whose streams are
+            H.264, VP8, VP9 or AV1 and AAC, Opus, Vorbis, MP3, FLAC or PCM; any other (a .mov, .mkv, .avi or .wmv, HEVC,
+            AMR) gets a variant. It waits at most a few seconds for a free helper, so a person's preview is not held
+            behind uploads: a busy helper leaves the variant to be made at the first play, and a failure is logged. No
+            transaction, so no connection is held while the helper works.</description>
+        <in-parameters>
+            <parameter name="driveId" required="true"/>
+            <parameter name="path" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="made" type="Boolean"/></out-parameters>
+        <actions><script><![CDATA[
+            made = false
+            const playableTypes = ['video/mp4', 'video/webm', 'audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/wav', 'audio/webm', 'audio/flac', 'audio/aac']
+            const playableCodecs = {video: ['h264', 'vp8', 'vp9', 'av1'], audio: ['aac', 'opus', 'vorbis', 'mp3', 'flac']}
+            const queueWaitSeconds = 5
+            const drive = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', driveId).disableAuthz().one()
+            if (drive == null) return
+            const clean = String(path).split('/').filter((part) => part && part !== '.').join('/')
+            if (!clean || clean.split('/').includes('..')) return
+            const type = String(ec.resource.contentTypeOf(clean.slice(clean.lastIndexOf('/') + 1)) || '')
+            const video = type.startsWith('video/')
+            if (!video && !type.startsWith('audio/')) return
+            const location = `${String(drive.rootLocation).replace(/\/+$/, '')}/${clean}`
+            const media = (service, parameters) => {
+                ec.message.pushErrors()
+                try {
+                    const out = ec.service.sync().name(`org.moqui.media.MediaServices.${service}`).parameters(parameters).disableAuthz().call() || {}
+                    if (ec.message.hasError()) return {reasonCode: 'refused', message: ec.message.errorsString}
+                    return out
+                } finally {
+                    ec.message.clearErrors()
+                    ec.message.popErrors()
+                }
+            }
+            const probed = media('probe#Media', {location: location, queueWaitSeconds: queueWaitSeconds})
+            if (probed.reasonCode) { ec.logger.warn(`Drive ${driveId} file ${clean} not probed at upload: ${probed.reasonCode}`); return }
+            // the streams a player takes: a video file's video and audio, an audio file's audio (an MP3's cover art is a picture)
+            const streams = Array.from(probed.info?.streams || []).filter((stream) => stream.kind === 'audio' || (video && stream.kind === 'video'))
+            const plays = playableTypes.includes(type) && streams.every((stream) =>
+                stream.kind === 'audio' ? (playableCodecs.audio.includes(stream.codec) || String(stream.codec).startsWith('pcm_'))
+                    : playableCodecs.video.includes(stream.codec))
+            if (plays) return
+            const variant = media('get#MediaVariant', {location: location, preset: video ? 'web-video' : 'web-audio', queueWaitSeconds: queueWaitSeconds})
+            if (variant.reasonCode === 'busy') ec.logger.warn(`Drive ${driveId} file ${clean}: the media helpers were busy; its variant is made at its first play`)
+            else if (variant.reasonCode) ec.logger.error(`Drive ${driveId} file ${clean} has no ${video ? 'web-video' : 'web-audio'} variant: ${variant.reasonCode}`)
+            else made = true
         ]]></script></actions>
     </service>
 
@@ -2523,9 +2626,13 @@ along with this software (see the LICENSE.md file). If not, see
             once (a new version gets a new one): an image's thumbnail (PNG, no side over size: previewLocation, width,
             height); a PDF's page 1 drawn by the PDF engine (the same, with pages, the page count; no image and no error
             when there is no engine); a spreadsheet's first 100 rows and 26 columns of sheetName, else the first sheet
-            (rows, sheetNames, sheetName, truncated); a text file its first 4000 characters (text). kind is image, pdf,
-            spreadsheet, text or none. Records the open in the user's recent files. View permission. No transaction, so no
-            connection is held while the PDF engine works.</description>
+            (rows, sheetNames, sheetName, truncated); a text file its first 4000 characters (text); a video's poster frame
+            (previewLocation, a JPEG of at least 320 px a side by MediaServices make#Thumbnail) with durationMs and its width
+            and height; an audio file's durationMs and 200 waveform peaks (0 to 255, get#MediaPeaks). Video and audio need
+            the media helper (plans/archive/Media.md §2.5): without one, or when its job fails, they are kind none as before, with no
+            error, and only what was got whole is kept. kind is image, pdf, spreadsheet, text, video, audio or none. Records
+            the open in the user's recent files. View permission. No transaction, so no connection is held while the PDF
+            engine or the media helper works.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path" required="true"/>
@@ -2544,12 +2651,14 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="sheetNames" type="List"/>
             <parameter name="sheetName"/>
             <parameter name="truncated" type="Boolean"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="peaks" type="List"/>
         </out-parameters>
         <actions><script><![CDATA[
             const clean = (value) => String(value == null ? '' : value).split('/').filter((part) => part && part !== '.').join('/')
             const askedSheet = sheetName == null ? '' : String(sheetName)
             kind = 'none'; previewLocation = null; contentType = null; width = null; height = null; pages = null; text = null
-            rows = null; sheetNames = null; sheetName = null; truncated = null
+            rows = null; sheetNames = null; sheetName = null; truncated = null; durationMs = null; peaks = null
             if (String(path).split('/').includes('..') || !clean(path)) { ec.message.addError(ec.l10n.localize('File not found')); return }
             path = clean(path)
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: path}).call()
@@ -2609,12 +2718,104 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 if (sheet == null) { kind = 'none'; return }
                 rows = sheet.rows; sheetNames = sheet.sheetNames; sheetName = sheet.sheetName; truncated = sheet.truncated === true
+            } else if (fileType.startsWith('video/') || fileType.startsWith('audio/')) {
+                // the media helper's (MediaServices, by location as an internal caller): a job that cannot run or fails
+                // answers a reasonCode, a refusal an error; either leaves this preview without it, with no error
+                const video = fileType.startsWith('video/')
+                const reasons = {}
+                const media = (service, parameters) => {
+                    ec.message.pushErrors()
+                    try {
+                        const out = ec.service.sync().name(`org.moqui.media.MediaServices.${service}`)
+                            .parameters(Object.assign({location: location}, parameters)).disableAuthz().call()
+                        if (out?.reasonCode) reasons[service] = out.reasonCode
+                        return ec.message.hasError() || out == null || out.reasonCode ? null : out
+                    } catch (e) {
+                        ec.logger.warn(`Media preview of drive ${driveId} file ${path} (${service}): ${e}`)
+                        return null
+                    } finally {
+                        ec.message.clearErrors()
+                        ec.message.popErrors()
+                    }
+                }
+                const ref = ec.resource.getLocationReference(`runtime://tmp/preview/${keyOf(video ? 'video' : 'audio')}.json`)
+                let info = readJson(ref)
+                if (info == null) {
+                    // the probe is kept for list#Folder's durations too (get#CachedProbes)
+                    const probed = media('probe#Media', {})
+                    // a file the helper cannot read (kept so a while by probe#Media) is not read again for its peaks or poster
+                    if (reasons['probe#Media'] === 'badInput') return
+                    const waveform = video ? null : media('get#MediaPeaks', {count: 200})
+                    if (probed != null || waveform != null) {
+                        info = {durationMs: probed?.durationMs ?? waveform?.durationMs ?? null, width: probed?.width ?? null,
+                            height: probed?.height ?? null, peaks: waveform ? Array.from(waveform.peaks || []) : null}
+                        if (probed != null && (video || waveform != null)) ref.putText(JSON.stringify(info))
+                    }
+                }
+                const poster = video ? media('make#Thumbnail', {size: Math.max(320, Math.min(Number(size) || 256, 2048))}) : null
+                if (info == null && poster == null) return
+                kind = video ? 'video' : 'audio'
+                durationMs = info?.durationMs ?? null; width = info?.width ?? null; height = info?.height ?? null
+                peaks = info?.peaks ?? null
+                if (poster?.thumbnailLocation) { previewLocation = poster.thumbnailLocation; contentType = poster.contentType || 'image/jpeg' }
+                else contentType = fileType
             } else if (ec.resource.isTextFilename(name)) {
                 kind = 'text'
                 contentType = fileType || 'text/plain'
                 const full = ec.resource.getLocationReference(location).getText()
                 text = full == null ? null : String(full).slice(0, 4000)
             }
+        ]]></script></actions>
+    </service>
+
+    <service verb="get" noun="PlaybackVariant" transaction="ignore">
+        <description>For a browser that cannot play a video or audio file of a drive (HEVC in a .mov, an AVI, AMR): its
+            web-video or web-audio variant (MediaServices get#MediaVariant: WebM with VP9 and Opus, or MP3), made once for
+            the file's version, or at upload with media@variants-at-upload, and kept under media@variant-location. It never
+            transcodes in the caller's request: state is ready (variantLocation and its contentType), preparing (being
+            made; with start, a job was started now on a service worker, which requests for the same variant share),
+            notReady (not made and start not asked), or unavailable with reasonCode and a fixed message (notAvailable
+            without the media helper, badInput, unsupported for a file that is not video or audio), with no error. Start
+            only from a state-changing request (the Files screen's playPrepare, a POST with the session token), so a
+            cross-site link cannot start transcodes. The original stays the download. View permission, as get#Preview. No
+            transaction.</description>
+        <in-parameters>
+            <parameter name="driveId" required="true"/>
+            <parameter name="path" required="true"/>
+            <parameter name="start" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="state"/>
+            <parameter name="variantLocation"/>
+            <parameter name="contentType"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const clean = (value) => String(value == null ? '' : value).split('/').filter((part) => part && part !== '.').join('/')
+            state = null; variantLocation = null; contentType = null; reasonCode = null; message = null
+            if (String(path).split('/').includes('..') || !clean(path)) { ec.message.addError(ec.l10n.localize('File not found')); return }
+            path = clean(path)
+            const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: path}).call()
+            if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('File not found')); return }
+            const location = `${access.drive.rootLocation.replace(/\/+$/, '')}/${path}`
+            const fileType = String(ec.resource.contentTypeOf(path.slice(path.lastIndexOf('/') + 1)) || '')
+            const video = fileType.startsWith('video/')
+            if (!video && !fileType.startsWith('audio/')) {
+                state = 'unavailable'; reasonCode = 'unsupported'; message = ec.l10n.localize('This is not a video or audio file'); return
+            }
+            const variant = {location: location, preset: video ? 'web-video' : 'web-audio'}
+            const now = ec.service.sync().name('org.moqui.media.MediaServices.get#MediaVariant')
+                .parameters(Object.assign({keptOnly: true}, variant)).disableAuthz().call() || {}
+            if (ec.message.hasError()) return
+            if (now.variantLocation) { state = 'ready'; variantLocation = now.variantLocation; contentType = now.contentType ?? null; return }
+            if (now.reasonCode === 'preparing') { state = 'preparing'; return }
+            if (now.reasonCode !== 'notReady') { state = 'unavailable'; reasonCode = now.reasonCode ?? 'failed'; message = now.message ?? null; return }
+            if (!start) { state = 'notReady'; return }
+            // made on a service worker, never in this request; one job however many ask (get#MediaVariant's variants)
+            ec.service.async().name('org.moqui.media.MediaServices.get#MediaVariant').parameters(Object.assign({queueWaitSeconds: 30}, variant))
+                .disableAuthz().call()
+            state = 'preparing'
         ]]></script></actions>
     </service>
 

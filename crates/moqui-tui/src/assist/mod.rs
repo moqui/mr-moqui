@@ -116,7 +116,7 @@ impl Bootstrap {
             .and_then(|limits| limits.get("maxMessageChars"))
             .and_then(serde_json::Value::as_u64)
             .and_then(|n| usize::try_from(n).ok())
-            .unwrap_or(16000);
+            .unwrap_or(64000);
         let enabled = flag("enabled").unwrap_or(true) && !agents.is_empty();
         Self {
             enabled,

@@ -15,5 +15,6 @@ sections:
 each expression line is checked. `checkData(xml)` is a call inside `expect`, not a member of the feature: it compares
 records with the database and gives back what did not match, so
 ``const errors = checkData(`<entity-facade-xml><moqui.example.Example exampleId="${out.exampleId}" exampleName="A"/></entity-facade-xml>`)``
-then `errors.length == 0`. A feature that writes rows removes them in its `cleanup()`. Run it with `./moq test
-<component> --spec <Name>`.
+then `errors.length == 0`. A feature that writes rows removes them in its `cleanup()`. Run it with `run_specs`
+(`component`, `specs` by name), which runs the saved files in a scratch database and answers each feature and each
+failure's text; on a command line it is `./moq test <component> --spec <Name>`. Propose a spec before you run it.

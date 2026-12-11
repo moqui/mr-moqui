@@ -32,6 +32,9 @@ fn each_field_is_stored_as_the_runtime_reads_it() {
     assert_eq!(ok("canvasDialects", "openui"), Some("openui".to_string()));
     assert_eq!(ok("maxSteps", "12"), Some("12".to_string()));
     assert_eq!(ok("maxCost", "2.50"), Some("2.50".to_string()));
+    // a number as the agent form shows it, grouped in the user's locale, is read back as the number
+    assert_eq!(ok("maxRunSeconds", "3,600"), Some("3600".to_string()));
+    assert_eq!(ok("maxCost", "1,250.50"), Some("1250.5".to_string()));
     assert_eq!(ok("startPath", "/apps/dev"), Some("/apps/dev".to_string()));
     assert_eq!(
         ok("instructionsLocation", "component://dev-aide/prompt/dev.md"),

@@ -149,6 +149,23 @@ The `.env` file is generated state, not configuration, so it stays in `/var/lib`
 
 - `moqui` (Architecture: any): the binary, the unit, the sysusers file, the man page. Depends: `${shlibs:Depends}`, `${misc:Depends}`, `postgresql-18`, `moqui-common (= ${source:Version})`. Recommends: `postgresql-18-pgvector`, `ca-certificates`. Suggests: `chromium | chromium-headless-shell`.
 - `moqui-common` (Architecture: all): `/usr/share/moqui/components/base` and the symlinks into the Debian JavaScript and font packages.
+- With the `ml` feature (the project apt repository's full feature set; in the archive track once candle's crates are
+  packaged) `moqui` adds Depends: `moqui-ml-helper (= ${binary:Version})` (the server and its helper refuse each other
+  across protocol versions, and the server warns about a helper of another build) and Suggests:
+  `moqui-ml-helper-cuda`, `moqui-ml-helper-vulkan` ([ML-Helper](archive/ML-Helper.md), H1).
+- `moqui-ml-helper` (Architecture: any): `/usr/bin/moqui-ml-helper`, the built-in engine's CPU program (candle), which
+  the server starts beside its own binary or from the `PATH`. Depends: `${shlibs:Depends}` (libc only), `${misc:Depends}`.
+- `moqui-ml-helper-cuda` (Architecture: amd64 arm64; contrib, project apt repository only; not installed by default):
+  `/usr/bin/moqui-ml-helper-cuda`, built with `--features cuda`. It links the driver's libcuda and the toolkit's
+  libcudart, libcublas, libcublasLt and libcurand dynamically (no NVRTC), so Depends: `moqui-ml-helper (=
+  ${binary:Version})`, the driver's CUDA library no older than the toolkit it was built with (else the driver refuses its
+  PTX), and the CUDA runtime libraries of that major version: Debian's packaged toolkit (12.x, non-free) or NVIDIA's 13.x
+  packages from NVIDIA's repository, which Debian cannot name. Package names to confirm on Debian: `libcuda1`,
+  `libcudart12`, `libcublas12`, `libcublaslt12`, `libcurand10`.
+- `moqui-ml-helper-vulkan` (Architecture: any; project apt repository until Burn's crates are packaged; not installed by
+  default): `/usr/bin/moqui-ml-helper-vulkan`, built with `--features burn-vulkan`, used with `ml@engine burn`. The
+  Vulkan loader is opened at run time, not linked. Depends: `${shlibs:Depends}`, `moqui-ml-helper (= ${binary:Version})`,
+  `libvulkan1`, `mesa-vulkan-drivers | vulkan-icd` (to confirm on Debian).
 - Later: `moqui-mantle`, `moqui-marble`, `moqui-boss` and `moqui-pass`, each Architecture: all, unless a component has native crates. Components with Rust crates are linked into the binary today, which a split package cannot do. Those need to be built into `moqui` itself, or wait for a plugin mechanism.
 
 ### 6.4 Privacy and downloads

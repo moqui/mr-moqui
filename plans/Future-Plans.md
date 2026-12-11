@@ -25,13 +25,11 @@ is left, by stream; the designs are in the archived plan and the interface guide
 - **C2** (an appservice on an external homeserver) and **C5** (Slack, Teams, Discord), when needed.
 
 **Left out of the built steps:**
-- **Speech.** The stub `speech-local` is gone: speech to text is the `transcribe` binding (captions `transcribe-live`,
-  falling back to it), on an endpoint or on the built-in engine's `local` protocol, which answers `notBuiltIn` until
-  the engine is wired in (only its fake engine answers now). Nothing transcribes a call recording yet (voicemail's transcription is the model). No text to speech: phone prompts, the IVR
-  and queue places are tones or the admin's recordings. Planned in [Machine-Learning](Machine-Learning.md): built-in
-  speech to text and text to speech, transcripts of recordings, prompts from text.
+- **Speech.** Built since on the engine ([Machine-Learning](archive/Machine-Learning.md), archived): speech to text
+  and text to speech on the server, the desktop and Android, prompts from text, call transcripts from captions, a
+  recording or a file, and Assist in calls; what is left of it is in [Machine learning](#machine-learning).
 - **Recording** ([Call-Recording](../docs/interfaces/Call-Recording.md)): no composited video export (planned in
-  [Media §2.4](Media.md#24-call-recordings)); the quota can pass
+  [Media §2.4](archive/Media.md#24-call-recordings)); the quota can pass
   by what the drive gained since the last stored segment (an exact reservation would count the open recording in
   uploads).
 - **Captions**: the terminal call shows whether they are on, not the lines (the server keeps none unless
@@ -98,7 +96,7 @@ After them:
   read them"); Signal can change its protocol or unlink a device idle for a few weeks. Left out of Comms-Messaging2 on
   2026-11-30 for those reasons. Decided for when it is built ([Comms-Messaging2 §7](archive/Comms-Messaging2.md#7-decisions)):
   MR Moqui does not bundle `signal-cli`, the operator installs and runs it as a service at an address the bridge names,
-  and a System screen shows its health.
+  and a System screen shows its health. It waits for community interest ([Media](archive/Media.md) D4, 2026-12-05).
 - **History imports** ([its §15](archive/Comms-Messaging.md#15-moving-history-in)): GroupMe's whole history (phase 14
   catches a room up from its last message only), the old XMPP account's archive (MAM) or an export, and an export of a
   user's own history again. Each idempotent on an outside id. The SIM and iMessage backfills come with their pieces in
@@ -236,8 +234,8 @@ release is in [Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps), and t
   (Jetpack Core-Telecom); move with the native audio client (`CallManager.kt`). A small Kotlin adapter for Bluetooth and
   speaker routing (`CallEndpoint`) if Telecom's default proves not enough on a phone.
 - **https App Links** for the Android app (tauri-plugin-deep-link), beside the custom-scheme intent filters.
-- **Capacitor** (MT4) is not run: MT3 found no gap that favors it ([Android track](archive/Mobile-Desktop.md#android-track-md6)).
-  Reopen it only if the phone's checks find one.
+- **Capacitor** (MT4) is not run: MT3 found no gap that favors it ([Android
+  track](archive/Mobile-Desktop.md#android-track-md6)). Reopen it only if the phone's checks find one.
 - **Left by Autofill-Tools** ([archived 2026-12-04](archive/Autofill-Tools.md), AT0 to AT8 built):
   - The browser extension (AT9, [§3.14](archive/Autofill-Tools.md#314-the-browser-extension)): a content script and a
     toolbar popup over native messaging to the desktop app, which keeps the vault session and the rules; without the
@@ -367,6 +365,84 @@ Offline packages and shared live location are built ([Maps-Offline](archive/Maps
   rooms, each report sealed to the room's device keys (today it is offered only in unencrypted rooms); XMPP positions
   to and from federated servers (local users only today) ([Location-Sharing §3.5, §3.6](archive/Location-Sharing.md#35-in-chat)).
 
+## Media
+
+From [Media](archive/Media.md), built through M4 on 2026-12-08 (HEIC in the image module, the media helper and its
+jobs, media in Files, chat and phone audio, recording exports), checked on Linux x86-64 and archived on 2026-12-10, when
+the packages began to carry the GPL helper and the source release its source (Media D30). Moved here on 2026-12-09 and
+2026-12-10:
+- **The codec-patent read before a public release.** The helper the packages carry encodes only royalty-free codecs
+  (D22), but decodes H.264, AAC and HEVC, and the main binary decodes HEVC for HEIC. That is a legal read, not a
+  technical one ([Media, open points](archive/Media.md#6-open-points)).
+- **The helper on Linux aarch64**: FFmpeg's build (time, size), the helper's tests with Landlock and `setrlimit`, and
+  the real-helper checks, as [Media §2.2](archive/Media.md#22-the-media-helper-ffmpeg-in-moqui-gpl-helper) has them for
+  macOS arm64 and Linux x86-64.
+- **The helper on Windows** (D28): the static FFmpeg build under MSVC, a job object for the memory limit, and its job in
+  `windows.yml`. Until then a Windows server or desktop answers that media processing is not available.
+- **Hardware video in the helper's build**: VAAPI (libva) and NVENC and NVDEC (nv-codec-headers) on Linux, each used
+  only where `media@hwaccel` allows and the device answers; only VideoToolbox on macOS is built today. Hardware
+  decoding through ffmpeg-next needs unsafe code.
+- **A seccomp filter for the helper on Linux** (D27), beside Landlock; hardware video makes one hard to get right.
+- **The test client's video on the helper**, instead of the installed `ffmpeg` it runs (a developer tool).
+- **The helper in the container images**: `podman/build.sh` builds with `--no-gpl-helper`, so an image carries moqui
+  alone and a radio running Meshtastic or media processing needs the helper installed in a derived image.
+- **Streaming groundwork for mr-home (M10**, [Media §2.6](archive/Media.md#26-groundwork-for-streaming-in-mr-home)), when
+  mr-home's Media starts; mr-home's own plan decides the library and the players. Done when a 4K HEVC file plays in
+  Chromium over HLS, transcoded to a royalty-free profile, with VAAPI where present. It needs M2's helper and job
+  runner, built.
+  - **`hls`** in the helper's protocol (moqui-media, [Media-Helper](../docs/interfaces/Media-Helper.md)): fMP4 HLS
+    segments made on demand. Streams the client can play are copied, not transcoded; one it cannot play is transcoded
+    to a profile (bitrate ladder rungs as presets), with hardware encoding where `media@hwaccel` allows. The profiles
+    are VP9 or AV1 by default (Media D22), and H.264 where the helper has it; which players take which is mr-home's
+    plan to settle. Subtitles go out as WebVTT, with the audio track of the viewer's choice.
+  - **The segment cache**, keyed to the source revision and profile, bounded in bytes, and served through
+    ResourceFacade's range streaming with the source's access checks. Concurrent sessions are bounded by
+    `media@stream-sessions`, already in the conf.
+  - **Music**: FLAC and ALAC to Opus or AAC for a phone on a metered network; tags and cover art from `probe`.
+- **A photo's date taken and position from EXIF**, for mr-home's Photos. Nothing reads them today, for any format;
+  only the orientation is read ([Media §2.1](archive/Media.md#21-heic-and-heif-in-the-image-module)). The JPEG rendition made
+  for chat, and rich-text uploads, carry no EXIF, and stay so.
+
+## Machine learning
+
+From [Machine-Learning](archive/Machine-Learning.md), built through M11 on 2026-12-09 and archived: the engine
+(`moqui-ml`, `ec.ml`, candle with Burn's backends as build options), the Qwen3 embedder, reranker, ASR and TTS, the
+speech worker, Assist in calls, transcripts, speech on the desktop and Android, small chat models and the gateway's
+chat for them. The Burn engine's own plan, [ML-Burn-Engine](ML-Burn-Engine.md), stays open (Burn's main on the
+branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved here on 2026-12-09:
+- **A 30B class model for Assist** (D26, [§2.11](archive/Machine-Learning.md#211-chat-models)). Assist's main model
+  stays on an endpoint until one is measured against llama.cpp as §2.11's small models were. It needs a
+  mixture-of-experts architecture in `weights/hf.rs` and `ml/lib/transformer.js` (Qwen3-30B-A3B is `qwen3moe`), and
+  either a GPU of 24 GB or more (this machine's RTX 5070 Ti has 16) or a model split across devices (below).
+- **A model split between the GPU and the CPU.** A script can move a tensor (`x.to('cuda')`), but a load's weights
+  are on the session's device; loading a range of layers on another device is the lever for a model larger than the
+  GPU.
+- **The CPU's repacked weights in admission.** candle 0.11 on a CPU with AVX-512 VNNI repacks a Q4_K or Q8_0 linear
+  weight into x86 tiles at its first multiply and keeps them beside the blocks (5.7 GB for 8B Q4_K_M's layers,
+  [§2.11](archive/Machine-Learning.md#211-chat-models)); admission counts a GGUF by its file, and a q8_0 speech load
+  by its 8-bit copy. Count the tiles where candle makes them (`store/need.rs`), or ask candle upstream for a mode that
+  keeps only the tiles once made.
+- **Built since in [ML-Helper](archive/ML-Helper.md)** (archived 2026-12-10): the engine in helper binaries (a CPU
+  helper, optional candle CUDA and Burn Vulkan ones), each session on its device's engine, the 1.7B speech models as
+  the GPU default, GPU memory in admission, a cheaper end of a live turn and the gateway's cache key. What it left:
+- **Burn's Vulkan against candle's CUDA on the same card.** On the RTX 5070 Ti, Qwen3-TTS 1.7B speaks at RTF 2.1
+  through Burn's Vulkan against 0.24 on candle's CUDA, and ASR 1.7B runs at 0.1 against 0.024: Burn's per-operation
+  dispatch on decode loops ([ML-Burn-Engine](ML-Burn-Engine.md) §5, BE8; Burn's main, BE10, moved the GPU work but
+  is host-bound). Live speech on AMD and Intel GPUs waits on it; until then their TTS runs on candle's CPU (ML-Helper
+  H7).
+- **The server's side of a helper's stream bounded.** The engine holds a call's chunks to 64 (a slow reader slows
+  the script), but the server's link queues each call's chunks without a bound; bounding it needs credit-based flow
+  control in the helper protocol ([Ml-Helper](../docs/interfaces/Ml-Helper.md)).
+- **Hardware detection on Windows** beyond logical cores and SIMD features (§2.4, M5a).
+- **Diarization**: several people around one microphone (D36); each leg is one speaker today.
+- **Captions in an end-to-end encrypted call**, made on each device from its own microphone and shared in the
+  encrypted room.
+- **Translated captions.**
+- **The iOS app's speech**, when the iOS app is built.
+- **Voice cloning and a person's own voice for Assist**: consent and misuse need their own design first.
+- **Image models** for mr-home's photo search and tags (CLIP-like) and OCR: a plan of their own on this engine.
+- **Training and fine-tuning**: `ec.ml` has no autograd.
+
 ## Dev AIDE
 
 From [design-dev-aide](archive/design-dev-aide.md), archived 2026-11-26. P1a to P13, the component template and the finishing work of Nov 25
@@ -417,7 +493,8 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
 - **Gateway**: protocol translation, Chat Completions to a Responses or Anthropic Messages model and back (large,
   `gateway.rs`); cluster-wide requests per minute, now counted per node in memory (needs a design and a shared store,
   `usage.rs`); the legacy `/completions`, files, batches, images and stored-response APIs (medium each,
-  `gateway.rs`); the audio routes are planned in [Machine-Learning §2.6](Machine-Learning.md#26-speech-on-the-server).
+  `gateway.rs`). The audio routes and chat for built-in models are built
+  ([Machine-Learning §2.6 and M11](archive/Machine-Learning.md#26-speech-on-the-server)).
 - **Decisions that wait on work**: OAuth for MCP and A2A (the first plan's question 10), Moqui as the authorization
   server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
   gateway limits need a shared store, and the first plan chose none.
@@ -441,7 +518,7 @@ archived plan:
 - **AP6, vision** (§2.7, D7): image input in the gateway and the runtime, `browser.screenshot`, a provider's
   computer-use tool, acts by coordinates; a screenshot of each act kept with the run (`@act-screenshots` again).
 - **AP7, voice** (§2.13, D14): requests from directors' captions, the `speak` binding and the speech worker. Taken
-  over and widened by [Machine-Learning §2.8](Machine-Learning.md#28-assist-in-calls).
+  over and widened by [Machine-Learning §2.8](archive/Machine-Learning.md#28-assist-in-calls).
 - **AP8, unattended runs** (§2.14): triggers of presenter profiles with kept screenshots and inbox approvals.
 - **AP9, the browser in the host's desktop app** (§2.15) and **AP10, control of a desktop or a phone** (§2.16,
   research: a spike, then a plan of its own).
@@ -456,6 +533,33 @@ archived plan:
   `/notws` (SEC-AI-108).
 - **Later and not in scope** (§7): an agent with a vault's lease that signs in to an external site, more than one
   presenter in a call or one in a call nobody started, presenting into another meeting service, the iOS app.
+
+## The qvt web client
+
+- **`WebrootVue.qvt.js` split into modules.** The browser client is one source file of about 13,000 lines (900 KB,
+  `runtime/components/base/webroot/screen/webroot/js/`), loaded by `qapps.xml` and the desktop shell's
+  `crates/moqui-desktop/shell/index.html`, its version (`?v=`) and the service worker's cache keyed to its content. A
+  change anywhere sends the whole file again: in a fetch each changed version travels nearly whole (236 to 289 KB
+  compressed), so a push of four commits that touch it is about 1 MB (2026-12-10, Marble's round 2 browser fixes). Split
+  it by concern (the shell and navigation, forms and fields, lists and their views, dialogs and boxes, the screen context
+  and focus, Assist and calls' parts) into files loaded in order, or built into one served file from those sources,
+  keeping one content version for the set and the service worker's one version a file; then `docs/ui/Qvt-Client.md`
+  (230 KB) by the same lines.
+
+- **Lists by width, the rest** (from [MR-Upgrade-Framework](archive/MR-Upgrade-Framework.md), Round 3): a list
+  with no header row is not fitted to its width; the shown-all state of a list (its `+n` control) is kept on the grid
+  element, not across page loads; the `+n` cell stands in the header row only, so the body rows' separators stop short of
+  it.
+- **Versions of a screen's own files**: a file served without a `?v=` (a screen's own `.js` or `.css` beside it, an
+  image) keeps `max-age=86400` and may be a day old after an upgrade, and a file `loadScript` loads later carries the
+  client's version, not its own, so it is revalidated on each load (a 304) rather than kept a year. A content version per
+  file, as the shell's scripts have since the MR Upgrade's round 2, would cover both.
+
+## The terminal client
+
+- **Peek and the palette's walk** (from [MR-Upgrade-Framework](archive/MR-Upgrade-Framework.md), F5): the terminal has
+  no peek pane, and its palette's provider rows start no record walk (`[`/`]`); its walk starts from a list's row open
+  only. The browser has both.
 
 ## Component JavaScript libraries
 Built ([JS-Build](archive/JS-Build.md#component-javascript-libraries-in-dev-aide-built-2026-11-23); guide [Build-Test](../docs/Build-Test.md#add-a-component-library)). Next: removing a library (`add-js` adds and `update-js --component` changes a pin, but taking one out of `js-build.json`, its pin and lock, its outputs and its `.gitignore` lines is by hand), and client libraries in the desktop shell's bundled screens (`precompiled_qvue` registers no library list, so a bundled `.qvue` that declares one does not load it).

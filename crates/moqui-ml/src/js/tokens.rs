@@ -12,16 +12,16 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Tokens (plans/Machine-Learning.md §2.1.2): `tokenizer(file, dir or GGUF state dict)` with Hugging Face's
+//! Tokens (plans/archive/Machine-Learning.md §2.1.2): `tokenizer(file, dir or GGUF state dict)` with Hugging Face's
 //! `encode(text, {add_special_tokens, split_special_tokens})` (ids as an `Int32Array`; `split_special_tokens` encodes
 //! a special token's text in untrusted text as ordinary text), `decode(ids, {skip_special_tokens})`, `token_to_id` and
-//! `id_to_token`. A file must be inside the model's directory.
+//! `id_to_token`, and `added_tokens` (the texts of its added tokens). A file must be inside the model's directory.
 
 use std::rc::Rc;
 
 use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, TypedArrayKind, Value};
 
-use super::convert::{arg_string, get_bool, numbers_of, opts_at};
+use super::convert::{arg_string, get_bool, numbers_of, opts_at, value_array};
 use super::weights::{inside, resolve, root_of, Dict};
 use super::{func, getter, string, Fail, Ml, Res};
 use crate::tokenizer::Tokenizer;
@@ -133,6 +133,11 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
     getter(context, ml, &proto, "vocab_size", |s, _| {
         let t = this_tokenizer(s, "vocab_size")?;
         Ok(Value::number(t.vocab_size() as f64))
+    })?;
+    getter(context, ml, &proto, "added_tokens", |s, _| {
+        let t = this_tokenizer(s, "added_tokens")?;
+        let texts: Vec<Value> = t.added_tokens().iter().map(|text| string(text)).collect::<Res<_>>()?;
+        value_array(s, texts)
     })?;
     Ok(())
 }

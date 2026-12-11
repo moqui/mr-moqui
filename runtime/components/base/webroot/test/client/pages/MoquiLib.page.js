@@ -218,6 +218,39 @@ test("loadScript: a failed load rejects every waiter and a later call tries agai
     }
 });
 
+// MR Upgrade round 2 (plans/archive/MR-Upgrade-Framework.md, Round 2 browser check): a browser kept a day-old WebrootVue.qvt.js after
+// an upgrade, as the footer's scripts had no ?v=. A script or style sheet of this server loaded later gets the page's version,
+// the client's (WebrootVue.qvt.js's content version).
+test("a script or style sheet of this server loaded later gets the page's ?v=, and one with a query or of another site does not", async () => {
+    const saved = moqui.assetVersion;
+    const client = document.createElement("script");
+    client.type = "text/x-not-run";
+    client.src = "/js/WebrootVue.qvt.js?v=0123456789abcdef";
+    try {
+        document.head.appendChild(client);
+        assert.equal(moqui.pageAssetVersion(), "0123456789abcdef");
+        moqui.assetVersion = null;
+        assert.equal(moqui.versionedAsset("/js/WebrootMap.js"), "/js/WebrootMap.js?v=0123456789abcdef");
+        client.remove();
+        moqui.assetVersion = "";
+        assert.equal(moqui.versionedAsset("/js/WebrootCode.js"), "/js/WebrootCode.js");
+        moqui.assetVersion = "18f3a";
+        assert.equal(moqui.versionedAsset("/js/WebrootCode.js"), "/js/WebrootCode.js?v=18f3a");
+        assert.equal(moqui.versionedAsset("/css/x.css"), "/css/x.css?v=18f3a");
+        assert.equal(moqui.versionedAsset("/libs/marked/marked.umd.min.js"), "/libs/marked/marked.umd.min.js?v=18f3a");
+        for (const kept of ["/js/a.js?x=1", "//cdn.example/a.js", "https://cdn.example/a.js", "/clientLibrary/chart", "/js/a.json", null]) {
+            assert.equal(moqui.versionedAsset(kept), kept, String(kept));
+        }
+        moqui.scriptLoads.clear();
+        const script = await moqui.loadScript("/files/component/webroot/test/client/pages/load-ok.js");
+        assert.equal(script.getAttribute("src"), "/files/component/webroot/test/client/pages/load-ok.js?v=18f3a");
+    } finally {
+        client.remove();
+        moqui.assetVersion = saved;
+        moqui.scriptLoads.clear();
+    }
+});
+
 // A browser window for oauthPopup: open() gives a popup whose location and closed state a test drives, window
 // messages go to the listeners added, and a BroadcastChannel stand-in delivers what a test posts on it.
 function oauthWindow({ blocked } = {}) {

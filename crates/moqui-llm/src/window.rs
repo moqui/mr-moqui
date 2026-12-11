@@ -29,6 +29,11 @@
 //! 6. only when the request is still over the budget, the results of the turn in progress before its last two are
 //!    digested; failing that the turn cannot go on ([`Outcome::full`]).
 //!
+//! After any of them, the replayed reasoning of every assistant message after the first message it changed is left out
+//! too ([`strip_reasoning_after_change`]): a provider may bind a reasoning block to everything before it (Claude's
+//! preserved thinking signs a block with the conversation's prefix, and a block whose prefix changed is refused, 400),
+//! and the reasoning made after the compaction is bound to the compacted history, which the next calls send again.
+//!
 //! The newest user message and its tail are never touched. What a compaction did is stored with the messages
 //! ([`persist`]): a digest in its tool result part's metadata, a one-line tail and a stripped reasoning in the message's
 //! metadata, a replaced canvas in its tool call part's metadata, a summarized message as `compacted`, and the summary on
@@ -343,6 +348,7 @@ pub fn compact(
             outcome.stages.push("current");
         }
     }
+    strip_reasoning_after_change(history);
     outcome.after = budget.tokens(history);
     outcome.full = outcome.after > budget.window.budget;
     outcome
@@ -373,6 +379,7 @@ pub fn summarize_now(
         outcome.summary_fallback = fallback;
         outcome.stages.push("summary");
     }
+    strip_reasoning_after_change(history);
     outcome.after = budget.tokens(history);
     outcome.full = outcome.after > budget.window.budget;
     outcome
@@ -437,6 +444,29 @@ fn strip_reasoning(history: &mut History) -> bool {
     };
     let mut any = false;
     for entry in &mut history.entries[..newest] {
+        if !entry.compacted
+            && entry.role() == Role::Assistant
+            && entry.message.replay.is_some()
+            && !entry.reasoning_stripped
+        {
+            entry.reasoning_stripped = true;
+            entry.dirty = true;
+            any = true;
+        }
+    }
+    any
+}
+
+/// After the stages: the replayed reasoning of every assistant message after the first one this compaction changed is
+/// left out, since a provider may have bound it to the history before it, which is no longer what is sent (Claude
+/// refuses such a block: "bound to a different conversation"). The reasoning before the first change keeps its
+/// prefix and is sent as it was. Out: whether any was left out.
+fn strip_reasoning_after_change(history: &mut History) -> bool {
+    let Some(first) = history.entries.iter().position(|entry| entry.dirty) else {
+        return false;
+    };
+    let mut any = false;
+    for entry in &mut history.entries[first + 1..] {
         if !entry.compacted
             && entry.role() == Role::Assistant
             && entry.message.replay.is_some()
