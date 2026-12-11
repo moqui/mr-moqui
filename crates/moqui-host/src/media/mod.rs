@@ -196,15 +196,11 @@ fn without_media(settings: &MediaSettings) -> Option<String> {
 /// The pool for the settings of now, started (or started again) as they ask; `None` with `media@enabled` false, or
 /// with a helper that has no `media` subcommand ([`without_media`]).
 fn current_pool(factory: &ExecutionContextFactory, settings: &MediaSettings) -> Option<Arc<Pool>> {
-    let mut slot = lock(&media().current);
-    if !settings.enabled {
-        let old = slot.take();
-        drop(slot);
-        drop(old);
-        return None;
-    }
     let program = helper_program(settings);
-    if subcommand::missing(&program).is_some() {
+    // asked before the lock: asking a changed program waits up to its answer, and status and jobs take the lock too
+    let missing = settings.enabled && subcommand::missing(&program).is_some();
+    let mut slot = lock(&media().current);
+    if !settings.enabled || missing {
         let old = slot.take();
         drop(slot);
         drop(old);

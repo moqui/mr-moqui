@@ -22,14 +22,16 @@
 //! - **Asked again** when the program's file changes (its path, size or time), so a helper built again with its
 //!   subcommand, or put in place of the other, is found without a restart.
 
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 /// How long the program has to answer `media --help`.
 const ASK_WAIT: Duration = Duration::from_secs(5);
+/// How many times a program busy being written is tried again, 20 ms apart.
+const BUSY_TRIES: u32 = 25;
 /// What a moqui-gpl-helper without the subcommand says of it.
 const UNRECOGNIZED: &str = "Unrecognized argument: media";
 
@@ -80,20 +82,20 @@ fn resolve(program: &str) -> Option<PathBuf> {
         return path.is_file().then(|| path.to_path_buf());
     }
     let dirs = std::env::var_os("PATH")?;
+    // on Windows the spawn finds `name.exe` for a bare `name`
+    let mut names = vec![
+        program.to_string(),
+        format!("{program}{}", std::env::consts::EXE_SUFFIX),
+    ];
+    names.dedup();
     std::env::split_paths(&dirs)
-        .map(|dir| dir.join(program))
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|file| file.is_file())
 }
 
 /// `file media --help`: why it has no `media` subcommand, or `None` when it has it or the answer says nothing of it.
 fn ask(file: &Path) -> Option<String> {
-    let mut child = Command::new(file)
-        .args(["media", "--help"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
+    let mut child = spawn(file)?;
     let until = Instant::now() + ASK_WAIT;
     let status = loop {
         match child.try_wait() {
@@ -126,6 +128,29 @@ fn ask(file: &Path) -> Option<String> {
             file.display()
         )
     })
+}
+
+/// `file media --help` started, or `None` when it cannot be. A program just written (`./moq build` putting a new helper
+/// in place, a test writing its script) can be busy for a moment while another thread's fork still holds it open for
+/// writing, so a busy one is tried again for a short while.
+fn spawn(file: &Path) -> Option<Child> {
+    let mut tries = 0;
+    loop {
+        let started = Command::new(file)
+            .args(["media", "--help"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        match started {
+            Ok(child) => return Some(child),
+            Err(err) if err.kind() == ErrorKind::ExecutableFileBusy && tries < BUSY_TRIES => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 // Every test runs a shell script as the helper, so the module is unix only.
