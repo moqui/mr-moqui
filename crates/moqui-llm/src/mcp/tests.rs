@@ -1364,3 +1364,90 @@ fn an_agents_chat_read_leaves_out_encrypted_rooms_and_rooms_with_outside_members
         "{out:?}"
     );
 }
+
+/// The presenter's side for [`an_mcp_writes_room_card_is_decided_by_its_requester_alone`]: a live presenter in
+/// `ROOM_CALL` only, so the hooks change nothing for the other tests of this process.
+struct CardRoom;
+
+impl crate::presenter::PresenterHooks for CardRoom {
+    fn observe(&self, _factory: &Arc<ExecutionContextFactory>, _batch: &crate::run::observe::RunEvents) {}
+
+    fn room_request(
+        &self,
+        _factory: &Arc<ExecutionContextFactory>,
+        _request: &crate::presenter::RoomRequest,
+    ) -> crate::presenter::Routed {
+        crate::presenter::Routed::NotPresenter
+    }
+
+    fn card_sender(&self, _facade: &EntityFacade, room_id: &str) -> Option<String> {
+        (room_id == "ROOM_CALL").then(|| "presenter.chat".to_string())
+    }
+}
+
+#[test]
+fn an_mcp_writes_room_card_is_decided_by_its_requester_alone() {
+    // a present press's card is posted in the call's room (its conversation tied to the room); another member of the
+    // room may not decide it, as they may a chat run's: the write is the MCP caller's
+    let bed = bed("");
+    let _entered = bed.ctx.enter();
+    let (key, _) = ready(&bed);
+    crate::presenter::install_presenter_hooks(Arc::new(CardRoom));
+    row(
+        &bed.facade,
+        "moqui.chat.ChatRoom",
+        &[("chatRoomId", "ROOM_CALL"), ("roomName", "Call"), ("encrypted", "N")],
+    );
+    for (actor, user) in [("A1", USER), ("A2", OTHER)] {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatRoomMember",
+            &[
+                ("chatRoomId", "ROOM_CALL"),
+                ("chatActorId", actor),
+                ("userId", user),
+                ("roleEnumId", "CmrMember"),
+            ],
+        );
+    }
+    let asked = call(
+        &bed,
+        &key,
+        "enum_update",
+        json!({"enumId": "MCP_E1", "description": "New"}),
+        json!({}),
+    );
+    let approval_id = asked["result"]["_meta"]["org.moqui/approval"]["approvalId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let view = approval::load(&bed.facade, &approval_id).unwrap().unwrap();
+    let paused = run::load_run(&bed.facade, &view.run_id).unwrap().unwrap();
+    bed.facade
+        .find(run::CONVERSATION)
+        .unwrap()
+        .eq("conversationId", Value::string(&paused.conversation_id))
+        .disable_authz()
+        .update_all([("chatRoomId".to_string(), Value::string("ROOM_CALL"))])
+        .unwrap();
+    assert!(
+        crate::chat::room_approval(&bed.facade, &approval_id, OTHER)
+            .unwrap()
+            .is_none(),
+        "another member finds no approval of the room to decide"
+    );
+    let decide = |user: &str| {
+        approval::decide(
+            &bed.factory,
+            &approval_id,
+            &Decider::scripted(user, Channel::Chat),
+            &Decision::Approve { arguments: None },
+        )
+    };
+    assert_eq!(decide(OTHER), Err(approval::DecideError::NotFound));
+    assert_eq!(
+        decide(USER).map(|decided| decided.status),
+        Ok(ApprovalStatus::Approved),
+        "the requester decides it from the room"
+    );
+}

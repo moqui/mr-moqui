@@ -30,7 +30,7 @@
 //! (`update#AssistCard`, pushed as an update); the answer goes into the thread of the triggering message (in a direct
 //! room, the timeline) as the agent, with the run named so a client shows "View run". Steps stay out of the room. An
 //! MCP client's press on a presenter it directs (the `present` tool) has its approval card in the call's room as well,
-//! posted by the presenter's chat user; nothing else of that run is.
+//! posted by the presenter's chat user; nothing else of that run is, and only its requester decides it.
 //!
 //! Who decides a room's approval card (answered question 12): any human user who may post in the room, through the
 //! card's button ([`decide_chat_card`], `chatAssistCard` in webroot.xml), with the decision rules of
@@ -1277,7 +1277,7 @@ fn post_answer(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Json)
 // ---- decisions from the room ----
 
 /// The approval `approval_id` when `user_id` may decide it from its chat room (answered question 12): the approval's
-/// run is a chat run, the user may post in its room, and the user is no agent (no agent member of the room, nor the
+/// run is a chat run (an MCP run's card in a room is its requester's alone), the user may post in its room, and the user is no agent (no agent member of the room, nor the
 /// chat or run-as user of any agent) and not external (`EXTERNAL_USER`). `None` otherwise, so the caller answers as for
 /// none.
 ///
@@ -1295,6 +1295,11 @@ pub(crate) fn room_approval(
     let Some(run) = run::load_run(facade, &view.run_id)? else {
         return Ok(None);
     };
+    // an MCP client's write (a press on a presenter it directs) is its requester's to decide: the card tells the call,
+    // and the requester may decide it there, which load_for_owner answers before this
+    if run.surface == Surface::Mcp && run.user_id != user_id {
+        return Ok(None);
+    }
     let Some(room) = room_of(facade, &run)? else {
         return Ok(None);
     };
