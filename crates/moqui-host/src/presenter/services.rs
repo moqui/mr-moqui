@@ -892,30 +892,83 @@ fn request_presenter(parameters: &Parameters, facade: &EntityFacade) -> Out {
     ]))
 }
 
-/// The queue of a session moves on, at the node of its browser ([`super::route`]).
+/// The queue of a session moves on, at the node of its browser ([`super::route`]), once the caller's transaction
+/// commits: the claim locks the session's row in a transaction of its own, which would wait on a caller that holds it
+/// (or a key share on it, an insert of a request), and would not see the caller's requests before they commit.
 pub(crate) fn start_next(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, session_id: &str) {
-    super::route::next(factory, facade, session_id);
+    match facade.transactions_for(SESSION) {
+        Ok(tx) if tx.in_transaction() => {
+            let factory_after = Arc::clone(factory);
+            let session = session_id.to_string();
+            let moved = tx.on_commit(move || {
+                let moved = in_context(&factory_after, |facade| {
+                    super::route::next(&factory_after, facade, &session);
+                    Ok(())
+                });
+                if let Err(err) = moved {
+                    tracing::error!("Assist presenter {session}: the queue could not move on: {err}");
+                }
+            });
+            if let Err(err) = moved {
+                tracing::error!("Assist presenter {session_id}: the queue will not move on: {err}");
+            }
+        }
+        _ => super::route::next(factory, facade, session_id),
+    }
+}
+
+/// How a claimed request's run starts in a test: a stand-in for the presenter's run, answering its run id.
+#[cfg(test)]
+pub(crate) type Starter =
+    fn(&Arc<ExecutionContextFactory>, &moqui_llm::presenter::PresenterRun) -> Result<String, String>;
+
+fn start_run(
+    factory: &Arc<ExecutionContextFactory>,
+    run: &moqui_llm::presenter::PresenterRun,
+) -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(start) = TEST_START.with(std::cell::Cell::get) {
+        return start(factory, run);
+    }
+    moqui_llm::presenter::start(factory, run)
+        .map(|started| started.run_id)
+        .map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's stand-in for a request's run, on its thread.
+    pub(crate) static TEST_START: std::cell::Cell<Option<Starter>> = const { std::cell::Cell::new(None) };
 }
 
 /// Start the first queued request of a live session when none runs, on this node, its owner (failure tolerant: a
 /// request that cannot start fails and the next is tried). The request is claimed Running with the session's row
 /// locked, as an MCP client's hold is taken ([`super::control::take_hold`]), so the two never both run; its run starts
-/// after that commits.
+/// after that commits, and is tied to the request only while it is still Running (a host's cancel meanwhile cancels the
+/// run). Whatever fails after the claim fails the request, unless it was settled meanwhile.
 pub(crate) fn start_next_here(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, session_id: &str) {
     loop {
-        let started = (|| -> Result<bool, LibError> {
-            let Some((session, next)) = claim_next(facade, session_id)? else {
-                return Ok(false);
-            };
+        let claimed = match claim_next(facade, session_id) {
+            Ok(Some(claimed)) => claimed,
+            Ok(None) => return,
+            Err(err) => {
+                tracing::error!("Assist presenter {session_id}: the queue could not move on: {err}");
+                return;
+            }
+        };
+        let (session, next) = claimed;
+        let request_id = text(&next, "presenterRequestId");
+        let started = (|| -> Result<String, String> {
             let call = one(
                 facade,
                 "moqui.call.CallSession",
                 "callSessionId",
                 &text(&session, "callSessionId"),
-            )?;
+            )
+            .map_err(|err| err.to_string())?;
             let room_id = call.as_ref().map(|call| text(call, "chatRoomId")).unwrap_or_default();
             let run = moqui_llm::presenter::PresenterRun {
-                request_id: text(&next, "presenterRequestId"),
+                request_id: request_id.clone(),
                 requester: text(&next, "requestedByUserId"),
                 agent_id: text(&session, "agentId"),
                 room_id,
@@ -924,37 +977,61 @@ pub(crate) fn start_next_here(factory: &Arc<ExecutionContextFactory>, facade: &E
                 url: text(&session, "currentUrl"),
                 title: text(&session, "currentTitle"),
                 size: text(&session, "size"),
-                earlier: earlier_outcomes(facade, session_id)?,
+                earlier: earlier_outcomes(facade, session_id).map_err(|err| err.to_string())?,
             };
-            let mut row = next.clone();
-            match moqui_llm::presenter::start(factory, &run) {
-                Ok(started) => {
-                    row.set("agentRunId", Value::string(&started.run_id));
-                    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-                    row.update(facade)?;
-                    Ok(false)
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "Assist presenter {session_id}: request {} did not start: {err}",
-                        run.request_id
-                    );
-                    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-                    // claimed Running with no run: settled as failed, which cancels nothing
-                    settle_request(facade, &next, "AgpqFailed", Some(&format!("did not start: {err}")))?;
-                    Ok(true)
+            start_run(factory, &run)
+        })();
+        let tied = started.and_then(|run_id| {
+            let tied = running_update(facade, &request_id, &[("agentRunId", Value::string(&run_id))])
+                .map_err(|err| err.to_string())?;
+            if !tied {
+                // settled while it started (a host's cancel): its run does not go on
+                if let Err(err) = moqui_llm::run::cancel_run(factory, &run_id, None) {
+                    tracing::warn!("Assist presenter {session_id}: run {run_id} was not cancelled: {err}");
                 }
             }
-        })();
-        match started {
-            Ok(true) => continue,
-            Ok(false) => return,
+            Ok(())
+        });
+        match tied {
+            Ok(()) => return,
             Err(err) => {
-                tracing::error!("Assist presenter {session_id}: the queue could not move on: {err}");
-                return;
+                tracing::warn!("Assist presenter {session_id}: request {request_id} did not start: {err}");
+                let outcome = cut_outcome(&format!("did not start: {err}"));
+                let failed = running_update(
+                    facade,
+                    &request_id,
+                    &[
+                        ("statusId", Value::string("AgpqFailed")),
+                        ("endDate", now()),
+                        ("outcome", Value::string(outcome)),
+                    ],
+                );
+                if let Err(err) = failed {
+                    tracing::error!("Assist presenter {session_id}: request {request_id} was not failed: {err}");
+                    return;
+                }
             }
         }
     }
+}
+
+fn cut_outcome(outcome: &str) -> String {
+    moqui_llm::tools::format::cut(outcome, 250)
+}
+
+/// Set `fields` of the request while it is still Running: whether it was.
+fn running_update(facade: &EntityFacade, request_id: &str, fields: &[(&str, Value)]) -> Result<bool, LibError> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let changed = facade
+        .find(REQUEST)?
+        .eq("presenterRequestId", Value::string(request_id))
+        .eq("statusId", Value::string("AgpqRunning"))
+        .update_all(
+            fields
+                .iter()
+                .map(|(field, value)| ((*field).to_string(), value.clone())),
+        )?;
+    Ok(changed > 0)
 }
 
 /// The session and its first queued request, claimed Running in a transaction of its own with the session's row

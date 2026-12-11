@@ -222,6 +222,12 @@ pub(crate) fn take_hold(
                 return Ok(Err(NOT_FOUND.to_string()));
             };
             let status = text(&session, "statusId");
+            if starting && status == "AgpnEnded" {
+                return Ok(Err(format!(
+                    "The presenter ended as it started ({})",
+                    text(&session, "endReason")
+                )));
+            }
             let open = if starting {
                 status != "AgpnEnded"
             } else {
@@ -253,6 +259,8 @@ pub(crate) fn take_hold(
                 .eq("statusId", Value::string("AgpqCancelled"))
                 .condition(Condition::like("agentRunId", Value::string(format!("{KEY_PREFIX}%"))))
                 .condition(Condition::is_not_null("decidedByUserId"))
+                // a host who cancelled their own hold is not kept out by it
+                .condition(Condition::not_equals("decidedByUserId", Value::string(user)))
                 .condition(Condition::greater("endDate", hold_cutoff()))
                 .use_cache(false)
                 .count()?;
@@ -315,7 +323,14 @@ fn let_go(
             .eq("presenterRequestId", Value::string(text(request, "presenterRequestId")))
             .eq("statusId", Value::string("AgpqRunning"));
         if let Some(before) = before {
-            find = find.condition(Condition::less("lastCallDate", before));
+            // a hold with no call yet lapses from its start, as lapsed() reads it
+            find = find.condition(Condition::or(vec![
+                Condition::less("lastCallDate", before.clone()),
+                Condition::and(vec![
+                    Condition::is_null("lastCallDate"),
+                    Condition::less("startDate", before),
+                ]),
+            ]));
         }
         find.update_all([
             ("statusId".to_string(), Value::string("AgpqDone")),

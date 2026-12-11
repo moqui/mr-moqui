@@ -191,24 +191,25 @@ impl AgentTool for PresentTool {
         };
         let user = ctx.user.user_id.clone();
         let control = held(&factory, &user, &args, false);
-        let approved = matches!(
-            approval::for_call(ctx),
-            Ok(Some(view)) if matches!(approval::resumed(&view), Ok(Resumed::Approved))
-        );
-        if approved {
-            match &control {
-                Ok(control) if control.status == "AgpnLive" => {}
-                Ok(control) => {
-                    return ToolOutcome::Failed(format!(
-                        "The presenter is not live now ({}), so the approved write was not run.",
-                        control.status
-                    ))
-                }
-                Err(why) => {
-                    return ToolOutcome::Failed(format!(
-                        "{why}: you no longer direct the presenter, so the approved write was not run."
-                    ))
-                }
+        let approved = match approval::for_call(ctx) {
+            Ok(Some(view)) if matches!(approval::resumed(&view), Ok(Resumed::Approved)) => Some(view.approval_id),
+            _ => None,
+        };
+        if let Some(approval_id) = approved {
+            let refused = match &control {
+                Ok(control) if control.status == "AgpnLive" => None,
+                Ok(control) => Some(format!(
+                    "The presenter is not live now ({}), so the approved write was not run.",
+                    control.status
+                )),
+                Err(why) => Some(format!(
+                    "{why}: you no longer direct the presenter, so the approved write was not run."
+                )),
+            };
+            if let Some(refused) = refused {
+                // settled, so a later hold never runs it
+                approval::not_run(ctx, &approval_id, &refused);
+                return ToolOutcome::Failed(refused);
             }
         }
         let outcome = ScreenTool::default().resume(ctx, args, input);

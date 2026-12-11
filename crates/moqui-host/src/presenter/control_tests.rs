@@ -636,3 +636,231 @@ fn the_queue_starts_nothing_beside_a_hold() {
         ("Q1".to_string(), "AgpqRunning".to_string())
     );
 }
+
+/// A request's run as the queue starts it, in place of the presenter's: its run id from the request's.
+fn fake_start(
+    _factory: &Arc<ExecutionContextFactory>,
+    run: &moqui_llm::presenter::PresenterRun,
+) -> Result<String, String> {
+    if run.text == "fail to start" {
+        return Err("no model".to_string());
+    }
+    Ok(format!("RUN-{}", run.request_id))
+}
+
+/// A start during which a host cancels the request.
+fn cancelled_while_starting(
+    factory: &Arc<ExecutionContextFactory>,
+    run: &moqui_llm::presenter::PresenterRun,
+) -> Result<String, String> {
+    let facade = factory.entity().unwrap();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    facade
+        .find(REQUEST)
+        .unwrap()
+        .eq("presenterRequestId", s(&run.request_id))
+        .update_all([("statusId".to_string(), s("AgpqCancelled"))])
+        .unwrap();
+    Ok(format!("RUN-{}", run.request_id))
+}
+
+/// `(status, agentRunId, outcome)` of the request `id`.
+fn request_of(bed: &Bed, id: &str) -> (String, String, String) {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let row = bed
+        .facade
+        .find(REQUEST)
+        .unwrap()
+        .eq("presenterRequestId", s(id))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    (text(&row, "statusId"), text(&row, "agentRunId"), text(&row, "outcome"))
+}
+
+fn presenter_service(
+    user: &str,
+    verb_noun: &str,
+    parameters: &[(&str, &str)],
+) -> std::collections::BTreeMap<String, Value> {
+    as_user(user, || {
+        let out = moqui_core::service::call::sync_with_owned(
+            &format!("org.moqui.agent.PresenterServices.{verb_noun}"),
+            parameters
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), s(value)))
+                .collect(),
+            &moqui_core::service::call::CallOptions {
+                disable_authz: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let errors = ExecutionContext::with_current(|ec| {
+            let errors = ec.message().errors().join("; ");
+            ec.message().clear_errors();
+            errors
+        })
+        .unwrap_or_default();
+        assert!(errors.is_empty(), "{verb_noun}: {errors}");
+        out
+    })
+}
+
+#[test]
+fn a_request_and_a_cancel_move_the_queue_once_their_transaction_commits() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    crate::presenter::services::TEST_START.with(|start| start.set(Some(fake_start)));
+    // request#Presenter queues it in the service's transaction; the queue claims it once that commits
+    let out = presenter_service(
+        HOST,
+        "request#Presenter",
+        &[("presenterSessionId", "P1"), ("requestText", "open the dashboard")],
+    );
+    let first = moqui_lib::object::to_plain_string(&out["presenterRequestId"]);
+    assert_eq!(
+        request_of(&bed, &first),
+        ("AgpqRunning".to_string(), format!("RUN-{first}"), String::new())
+    );
+    let out = presenter_service(
+        DIRECTOR,
+        "request#Presenter",
+        &[("presenterSessionId", "P1"), ("requestText", "show the west")],
+    );
+    let second = moqui_lib::object::to_plain_string(&out["presenterRequestId"]);
+    assert_eq!(request_of(&bed, &second).0, "AgpqQueued", "one runs at a time");
+    // a host cancels the running one: the next starts
+    presenter_service(HOST, "cancel#PresenterRequest", &[("presenterRequestId", &first)]);
+    assert_eq!(request_of(&bed, &first).0, "AgpqCancelled");
+    assert_eq!(
+        request_of(&bed, &second),
+        ("AgpqRunning".to_string(), format!("RUN-{second}"), String::new())
+    );
+    crate::presenter::services::TEST_START.with(|start| start.set(None));
+}
+
+#[test]
+fn a_claimed_request_that_does_not_start_fails_and_one_cancelled_meanwhile_keeps_no_run() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    for (id, text_of, minutes_ago) in [("Q1", "fail to start", 2), ("Q2", "go on", 1)] {
+        row(
+            &bed.facade,
+            REQUEST,
+            &[
+                ("presenterRequestId", s(id)),
+                ("presenterSessionId", s("P1")),
+                ("requestedByUserId", s(HOST)),
+                ("requestText", s(text_of)),
+                ("statusId", s("AgpqQueued")),
+                ("requestDate", stamp(minutes_ago)),
+            ],
+        );
+    }
+    crate::presenter::services::TEST_START.with(|start| start.set(Some(fake_start)));
+    crate::presenter::services::start_next_here(&bed.factory, &bed.facade, "P1");
+    let (status, run, outcome) = request_of(&bed, "Q1");
+    assert_eq!((status.as_str(), run.as_str()), ("AgpqFailed", ""));
+    assert!(outcome.contains("no model"), "{outcome}");
+    assert_eq!(request_of(&bed, "Q2").0, "AgpqRunning", "the next one starts");
+    // a request a host cancels while its run starts keeps its Cancelled, and no run is tied to it
+    set_request_by_id(&bed, "Q2", "statusId", s("AgpqDone"));
+    row(
+        &bed.facade,
+        REQUEST,
+        &[
+            ("presenterRequestId", s("Q3")),
+            ("presenterSessionId", s("P1")),
+            ("requestedByUserId", s(HOST)),
+            ("statusId", s("AgpqQueued")),
+            ("requestDate", stamp(0)),
+        ],
+    );
+    crate::presenter::services::TEST_START.with(|start| start.set(Some(cancelled_while_starting)));
+    crate::presenter::services::start_next_here(&bed.factory, &bed.facade, "P1");
+    assert_eq!(
+        request_of(&bed, "Q3"),
+        ("AgpqCancelled".to_string(), String::new(), String::new())
+    );
+    crate::presenter::services::TEST_START.with(|start| start.set(None));
+}
+
+fn set_request_by_id(bed: &Bed, id: &str, field: &str, value: Value) {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    bed.facade
+        .find(REQUEST)
+        .unwrap()
+        .eq("presenterRequestId", s(id))
+        .update_all([(field.to_string(), value)])
+        .unwrap();
+}
+
+#[test]
+fn a_hold_is_let_go_only_while_it_runs_and_its_last_call_is_still_old() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let held = as_user(HOST, || control(&bed.factory, HOST, None, true)).unwrap();
+    let hold = |bed: &Bed| {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        bed.facade
+            .find(REQUEST)
+            .unwrap()
+            .eq("agentRunId", s(&held.key))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .unwrap()
+    };
+    // read as lapsed, then a call came: the lapse lets nothing go
+    set_request(&bed, &held.key, "lastCallDate", stamp(6));
+    let stale = hold(&bed);
+    set_request(&bed, &held.key, "lastCallDate", stamp(0));
+    assert!(!super::let_go(&bed.factory, &bed.facade, &stale, Some(super::hold_cutoff())).unwrap());
+    assert_eq!(
+        hold(&bed)
+            .get("statusId")
+            .map(moqui_lib::object::to_plain_string)
+            .as_deref(),
+        Some("AgpqRunning")
+    );
+    // a hold with no call yet lapses from its start
+    set_request(&bed, &held.key, "lastCallDate", Value::Null);
+    set_request(&bed, &held.key, "startDate", stamp(6));
+    assert!(super::let_go(&bed.factory, &bed.facade, &hold(&bed), Some(super::hold_cutoff())).unwrap());
+    // one no longer running (a host's cancel) keeps its status
+    set_request(&bed, &held.key, "statusId", s("AgpqCancelled"));
+    assert!(!super::let_go(&bed.factory, &bed.facade, &hold(&bed), None).unwrap());
+    assert_eq!(
+        hold(&bed)
+            .get("statusId")
+            .map(moqui_lib::object::to_plain_string)
+            .as_deref(),
+        Some("AgpqCancelled")
+    );
+}
+
+#[test]
+fn a_host_who_cancels_their_own_hold_may_take_one_again() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let held = as_user(HOST, || control(&bed.factory, HOST, None, true)).unwrap();
+    let request_id = held.key.trim_start_matches(KEY_PREFIX).to_string();
+    presenter_service(HOST, "cancel#PresenterRequest", &[("presenterRequestId", &request_id)]);
+    let again = as_user(HOST, || control(&bed.factory, HOST, None, true)).unwrap();
+    assert_ne!(again.key, held.key);
+}
+
+#[test]
+fn a_start_whose_session_ended_before_its_hold_says_it_ended() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    set_session(&bed, "P1", "statusId", s("AgpnEnded"));
+    set_session(&bed, "P1", "endReason", s("callFailed"));
+    assert_eq!(
+        take_hold(&bed.facade, "P1", HOST, true).unwrap().unwrap_err(),
+        "The presenter ended as it started (callFailed)"
+    );
+    assert!(requests(&bed).is_empty());
+}

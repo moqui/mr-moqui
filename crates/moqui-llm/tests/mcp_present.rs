@@ -548,6 +548,14 @@ fn a_press_that_writes_waits_for_its_approval_and_needs_url_elicitation() {
     assert_eq!(retried["result"]["isError"], true, "{retried}");
     assert!(text(&retried).contains("not live now (AgpnPaused)"), "{retried}");
     assert!(!stage().executed, "the approved write did not run");
+    assert_eq!(
+        moqui_llm::approval::load(&facade, &approval_id)
+            .unwrap()
+            .unwrap()
+            .status,
+        moqui_llm::approval::ApprovalStatus::Failed,
+        "the approval is settled as not run, so no later hold runs it"
+    );
     // and a paused presenter stops acting at once: a press is refused before any screen runs
     let (_, paused) = present(&bed, &host, json!({"action": "do", "press": "Save"}), url_caps());
     assert_eq!(paused["result"]["isError"], true, "{paused}");
