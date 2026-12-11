@@ -403,7 +403,13 @@ impl ApprovalView {
             "result": self.result,
             // a change set's card: the artifacts it changes, its files with their counts, and its editable values
             "changeSet": self.snapshot.get("changeSet").cloned().unwrap_or(Json::Null),
-            "arguments": if self.target_kind == TargetKind::File { self.args.clone() } else { Json::Null },
+            // a change set's, and a card whose Approve acts in the page first (`pageAction` in its snapshot: the drawer's
+            // moqui.assist.approvalActions, as the dev tools' terminal open), which approves with them
+            "arguments": if self.target_kind == TargetKind::File || self.snapshot["pageAction"] == json!(true) {
+                self.args.clone()
+            } else {
+                Json::Null
+            },
         })
     }
 }
@@ -537,7 +543,19 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     let mut snapshot = if request.target_kind == TargetKind::File {
         json!({"summary": what, "changes": request.changes, "changeSet": request.snapshot})
     } else {
-        json!({"summary": what, "changes": request.changes, "record": request.snapshot})
+        // `pageAction` is the card's, not the record's: its Approve acts in the page first, with the arguments
+        let mut record = request.snapshot.clone();
+        let page_action = record.as_object_mut().and_then(|record| record.remove("pageAction"));
+        let record = if record.as_object().is_some_and(serde_json::Map::is_empty) {
+            Json::Null
+        } else {
+            record
+        };
+        let mut snapshot = json!({"summary": what, "changes": request.changes, "record": record});
+        if page_action == Some(json!(true)) {
+            snapshot["pageAction"] = json!(true);
+        }
+        snapshot
     };
     if let Some(target) = &request.handoff {
         snapshot["handoff"] = serde_json::to_value(target).unwrap_or(Json::Null);

@@ -1557,6 +1557,8 @@
         "terminal-open": (card, args) => {
             const terminal = moqui.terminal;
             if (!terminal || !terminal.open) return Promise.reject(new Error(assist.labels.terminalUnavailable));
+            // the card's own arguments (the server sends them for a page action): never a shell opened for less
+            if (!args || args.action !== "open") return Promise.reject(new Error("The card does not say what to open"));
             return terminal.open("host", { profileName: args.profileName, directory: args.directory, title: args.title })
                 .then((sessionId) => Object.assign({}, args, { sessionId }));
         },

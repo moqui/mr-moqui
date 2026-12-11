@@ -196,6 +196,8 @@ fn open_card(ctx: &TurnContext<'_>, args: &Json) -> Result<ApprovalRequest, Tool
         target_kind: TargetKind::Tool,
         target_name: OPEN_TARGET.to_string(),
         classification: Classification::External,
+        // the card's Approve opens the shell in the page and approves with these arguments and its sessionId
+        snapshot: json!({ "pageAction": true }),
         args: json!({ "action": "open", "profileName": profile, "directory": directory,
             "title": arg(args, "title").unwrap_or("").trim() }),
         summary: format!("Open a {profile} terminal in {shown}, and let this run read and type in it until it ends"),
