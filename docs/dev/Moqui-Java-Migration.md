@@ -49,6 +49,7 @@ retired. On GitHub the renamed repositories redirect from their old names. The f
   `test/client/suite.js` server.
 - **Test dependencies**: a spec that needed `mantle-usl` and `SimpleScreens` selected together now needs `mr-mantle` and
   `mr-marble`. One component, `mr-mantle`, now covers what took two selections before.
+- **Vendor screens**: Marble no longer has the Simple Screens `Vendor` screens; keep internal organizations in Party.
 
 ### What stays the same
 
