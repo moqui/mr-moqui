@@ -52,7 +52,10 @@ export MOQUI_KEY=...   # the agent user's login key
 claude mcp add --transport http moqui https://moqui.example.com/mcp --header "Authorization: Bearer ${MOQUI_KEY}"
 ```
 
-Claude Code shows a write's approval link as a dialog; open it, approve in Moqui, and Claude Code's retry runs the write
+Claude Code's MCP client speaks this server's protocol version (2026-07-28, `server/discover` with no `initialize`):
+it connects with the header above and calls the tools. Against a development server on `https://localhost:8443`, give
+Node the development CA: `NODE_EXTRA_CA_CERTS=~/.mr-moqui/cert/dev-ca/ca.crt` (`./moq trust-dev-cert` trusts it for
+browsers and the system, not for Node). Claude Code shows a write's approval link as a dialog; open it, approve in Moqui, and Claude Code's retry runs the write
 once. For a shared project, put the server in `.mcp.json` with `"headers": {"Authorization": "Bearer ${MOQUI_KEY}"}`
 so the key stays in each developer's environment.
 
