@@ -77,8 +77,20 @@ pub enum Experts {
 }
 
 /// The fewest tokens a call runs through the grouped expert GEMM on a GPU (candle-nn's `moe_gemm_gguf`, on f16 tensor
-/// cores), with experts held on the CPU copied up for it; fewer go through a product per (token, expert).
+/// cores), with experts held on the CPU copied up for it where the CPU has no prompt kernel for them; fewer go through
+/// a product per (token, expert).
 pub const GROUPED_FROM: usize = 32;
+
+/// Whether experts held on the CPU run a prompt's tokens there: where our candle fork has its expert-major kernel for
+/// their dtypes, which reads each expert's rows once for its tokens and is faster than copying the experts up to the
+/// GPU (plans/Qwen4-Local.md S3).
+#[cfg(feature = "cuda")]
+fn cpu_runs_prompts(mats: [&QMatMul; 3]) -> bool {
+    let [QMatMul::QTensor(gate), QMatMul::QTensor(up), QMatMul::QTensor(down)] = mats else {
+        return false;
+    };
+    candle_core::quantized::QTensor::moe_swiglu_cpu_prompt_kernel(gate.dtype(), up.dtype(), down.dtype())
+}
 
 /// The layer's weights.
 #[derive(Debug, Clone)]
@@ -110,7 +122,9 @@ impl Moe {
         let rows = x.dim(0).op(OP, &[("x", x)])?;
         let routed = match &self.experts {
             #[cfg(feature = "cuda")]
-            Experts::Stacked { gate, up, down, on_cpu } if rows >= GROUPED_FROM && x.device().is_cuda() => {
+            Experts::Stacked { gate, up, down, on_cpu }
+                if rows >= GROUPED_FROM && x.device().is_cuda() && !(*on_cpu && cpu_runs_prompts([gate, up, down])) =>
+            {
                 let routes = self.route(x, &self.router)?;
                 grouped_forward([gate, up, down], *on_cpu, x, &routes)?
             }
