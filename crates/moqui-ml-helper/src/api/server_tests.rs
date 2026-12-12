@@ -31,6 +31,42 @@ fn a_group_is_an_ipv4_address_or_an_ipv6_slash_64() {
         group_of(ip("2001:db8:1:2:bbbb::9"))
     );
     assert_ne!(group_of(ip("2001:db8:1:2::1")), group_of(ip("2001:db8:1:3::1")));
+    // a NAT64 peer is the IPv4 address it carries; a link-local one is its own
+    assert_eq!(group_of(ip("64:ff9b::a00:1")), ip("10.0.0.1"));
+    assert_ne!(group_of(ip("fe80::1")), group_of(ip("fe80::2")));
+}
+
+#[test]
+fn the_share_is_of_the_pool_pending_connections_can_hold_and_a_keyed_group_keeps_its_burst() {
+    let slots = Slots::new(&Limits {
+        connections: 8,
+        pending_grace: Duration::from_secs(60),
+        ..Limits::default()
+    });
+    // a keyed client holds half the slots
+    let keyed: Vec<_> = (0..4).map(|_| slots.take(ip("10.0.0.9")).unwrap()).collect();
+    for slot in &keyed {
+        slot.admit();
+    }
+    // one attacker address fills the pool of 4
+    let attacker: Vec<_> = (0..4).map(|_| slots.take(ip("10.0.0.1")).unwrap()).collect();
+    // the keyed client's new connections, each passing its key: the attacker's go (over its share of the pool, and
+    // the keyed group showed a key), the keyed group's never
+    let burst: Vec<_> = (0..4)
+        .map(|_| {
+            let slot = slots.take(ip("10.0.0.9")).unwrap();
+            slot.admit();
+            slot
+        })
+        .collect();
+    assert!(attacker.iter().all(|slot| slot.evicted()));
+    // a young pending connection of the keyed group is not evicted at once for a newcomer of another group
+    let mut burst = burst;
+    drop(burst.remove(0));
+    let pending = slots.take(ip("10.0.0.9")).unwrap();
+    let churned: Vec<_> = (0..5).filter_map(|_| slots.take(ip("10.0.0.1"))).collect();
+    assert!(churned.is_empty() && !pending.evicted() && keyed.iter().all(|slot| !slot.evicted()));
+    drop(churned);
 }
 
 #[test]

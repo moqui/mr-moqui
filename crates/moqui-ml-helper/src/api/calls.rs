@@ -21,9 +21,11 @@
 //! - **Cancel**: the answer's channel closing (the client went away, or its connection was closed as stalled) gives up
 //!   an open's wait in the queue and stops the call: a chat is asked to stop (its script ends with its answer and its
 //!   kept cache), the others are stopped. A piece waits for a client reading slowly only until the engine's
-//!   `call_timeout` and [`super::Limits::answer_grace`] from when its engine call was sent (not the queue's wait or the load):
-//!   then the call is stopped too, so a slow reader holds no session past the call's own time. A streamed answer is
-//!   ended as whole only when its call ended so ([`Out::End`]); a call stopped, failed or panicked leaves it unended.
+//!   `call_timeout` and [`super::Limits::answer_grace`] from when its engine call was sent (not the queue's wait or
+//!   the load): then the call is stopped too, so a slow reader holds no session past the call's own time. A streamed
+//!   answer is ended as whole ([`Out::End`]) only when its call returned (a chat that failed after its start returns
+//!   with its error frame sent); a call stopped at its deadline, a PCM speech that failed, or a panic leaves it
+//!   unended.
 //! - **Chat**: the request read into moqui-ml-api's `Ask` and its chat body; the script's `info` (its tool format and
 //!   context) asked once per model; its tokens read by `ScriptText` into the API's events, shaped and written whole
 //!   or as a stream that starts with its first piece. A refusal before the start is an error with its status; after,

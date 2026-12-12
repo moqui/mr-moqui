@@ -16,14 +16,16 @@
 //! a certificate, on a Tokio runtime of one thread (the engine's calls run on threads of their own).
 //!
 //! - **Connections** ([`Slots`]) are at most [`Limits::connections`] at once. A connection is *pending* until a request
-//!   on it passes the key (or, with no keys, the loopback checks), and counted in its address's group (an IPv4 address,
-//!   an IPv6 /64). Evictions are made only when a new connection needs a slot: then one pending connection goes, of the
-//!   group with the most pending, its oldest that has had [`Limits::pending_grace`] to send its request, or any of its
-//!   own when its group holds more than its share of the slots; when none may go the newcomer is answered 503 (closed,
-//!   with TLS). Connections past their key are never evicted. So clients with no key, however many connections they
-//!   churn from a few groups, cannot keep a keyed client out: its connection is young in a small group, and passes its
-//!   key within moments; and a keyed client's own burst is not evicted while there is room. After each accept the
-//!   connection reads the head it may have sent before the next is taken.
+//!   on it passes the key (or, with no keys, the loopback checks), and counted in its address's group ([`group_of`]).
+//!   Evictions are made only when a new connection needs a slot: then one pending connection goes, of the group with
+//!   the most pending, its oldest that has had [`Limits::pending_grace`] to send its request, or any of its own when
+//!   its group holds more than its share of the pool (the slots not held by connections past their key, over the
+//!   groups pending) and has no connection past its key, or when the newcomer's group has one and its own has none;
+//!   when none may go the newcomer is answered 503 (closed, with
+//!   TLS). Connections past their key are never evicted. So clients with no key, churning connections from fewer
+//!   groups than the pool holds, cannot keep a keyed client out: its connection is young in a small group (or in a
+//!   group that showed a key), and passes its key within moments; and a keyed client's own burst is not evicted while
+//!   there is room. After each accept the connection reads the head it may have sent before the next is taken.
 //! - **Time**: a pending connection's first request head within [`Limits::first_head_timeout`] (the TLS handshake
 //!   included); each later head within [`Limits::header_timeout`] (hyper's, which also closes a keep-alive connection
 //!   that long idle); a body within [`Limits::body_timeout`] (the routes'). A client that has taken none of an answer
@@ -56,13 +58,22 @@ const WATCH_EVERY: Duration = Duration::from_millis(100);
 /// The 503s to connections past the cap being written at once; past them a connection is closed unanswered.
 const REFUSING: usize = 32;
 
-/// The group a peer's connections are counted in: an IPv4 address, or an IPv6 address's /64 (what one host or one
-/// network is given), so a host cannot pass for many by its own addresses.
+/// The group a peer's connections are counted in: an IPv4 address (a NAT64 peer's, 64:ff9b::/96, by the IPv4 address
+/// it carries), an IPv6 address's /64 (what one host or one network is given), so a host cannot pass for many by its
+/// own addresses, or a link-local IPv6 address itself (fe80::/10, where every host shares the /64).
 fn group_of(peer: IpAddr) -> IpAddr {
     match peer.to_canonical() {
         IpAddr::V6(address) => {
-            let [a, b, c, d, ..] = address.segments();
-            IpAddr::V6(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+            let segments = address.segments();
+            let [a, b, c, d, ..] = segments;
+            if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                let [.., w, x, y, z] = address.octets();
+                IpAddr::from([w, x, y, z])
+            } else if a & 0xffc0 == 0xfe80 {
+                IpAddr::V6(address)
+            } else {
+                IpAddr::V6(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+            }
         }
         address => address,
     }
@@ -87,6 +98,8 @@ struct Evict {
 struct SlotsInner {
     open: usize,
     pending: VecDeque<Pending>,
+    /// The connections past their key, by group.
+    admitted: HashMap<IpAddr, usize>,
 }
 
 /// The connections open, and those pending (see the module notes).
@@ -106,20 +119,28 @@ impl Slots {
     }
 
     /// The pending connection to evict for a newcomer of `group`: of the group with the most pending connections, its
-    /// oldest that may go. One may go once it has had [`Limits::pending_grace`] to send its request, or at once when its
-    /// group holds more than its share (the connections over the groups pending, the newcomer's counted).
+    /// oldest that may go. One may go once it has had [`Limits::pending_grace`] to send its request, or at once when
+    /// its group holds more than its share of the pool pending connections can hold (the slots not held past their
+    /// key, over the groups pending, the newcomer's counted) and no connection past its key (a group that showed a key
+    /// keeps its burst). A newcomer of a group that showed a key may take any pending slot of a group that has not, at
+    /// once.
     fn victim(&self, inner: &SlotsInner, group: IpAddr, now: Instant) -> Option<usize> {
         let mut counts: HashMap<IpAddr, usize> = HashMap::new();
         for pending in &inner.pending {
             *counts.entry(pending.group).or_default() += 1;
         }
         let groups = counts.len() + usize::from(!counts.contains_key(&group));
-        let share = (self.limits.connections / groups.max(1)).max(1);
+        let admitted = inner.open - inner.pending.len();
+        let pool = self.limits.connections.saturating_sub(admitted);
+        let share = (pool / groups.max(1)).max(1);
+        let newcomer_keyed = inner.admitted.contains_key(&group);
         let mut best: Option<(usize, usize)> = None;
         // oldest first: the first that may go of each group is its oldest
         for (at, pending) in inner.pending.iter().enumerate() {
             let count = counts.get(&pending.group).copied().unwrap_or(0);
-            let may_go = now.saturating_duration_since(pending.since) >= self.limits.pending_grace || count > share;
+            let keyed = inner.admitted.contains_key(&pending.group);
+            let may_go = now.saturating_duration_since(pending.since) >= self.limits.pending_grace
+                || (!keyed && (count > share || newcomer_keyed));
             if may_go && best.is_none_or(|(most, _)| count > most) {
                 best = Some((count, at));
             }
@@ -137,8 +158,8 @@ impl Slots {
         }
     }
 
-    /// A slot for a new connection from `peer`, pending: when every slot is held, one evicted for it ([`Slots::victim`]);
-    /// `None` when none may go.
+    /// A slot for a new connection from `peer`, pending: when every slot is held, one evicted for it
+    /// ([`Slots::victim`]); `None` when none may go.
     pub(super) fn take(self: &Arc<Self>, peer: IpAddr) -> Option<Slot> {
         let group = group_of(peer);
         let now = Instant::now();
@@ -159,6 +180,7 @@ impl Slots {
         Some(Slot {
             slots: Arc::clone(self),
             id,
+            group,
             evict,
             admitted: AtomicBool::new(false),
         })
@@ -175,6 +197,7 @@ impl Slots {
 pub(super) struct Slot {
     slots: Arc<Slots>,
     id: u64,
+    group: IpAddr,
     evict: Arc<Evict>,
     admitted: AtomicBool,
 }
@@ -182,9 +205,11 @@ pub(super) struct Slot {
 impl Slot {
     /// A request on it passed its key: no longer pending.
     pub(super) fn admit(&self) {
-        if !self.admitted.swap(true, Ordering::SeqCst) {
-            let mut inner = lock(&self.slots.inner);
+        let mut inner = lock(&self.slots.inner);
+        // an evicted one is closing: its slot is another's now
+        if !self.evict.evicted.load(Ordering::SeqCst) && !self.admitted.swap(true, Ordering::SeqCst) {
             inner.pending.retain(|pending| pending.id != self.id);
+            *inner.admitted.entry(self.group).or_default() += 1;
         }
     }
 
@@ -202,8 +227,18 @@ impl Drop for Slot {
     fn drop(&mut self) {
         let mut inner = lock(&self.slots.inner);
         // an evicted slot was passed on when it was evicted
-        if !self.evict.evicted.load(Ordering::SeqCst) {
-            inner.open -= 1;
+        if self.evict.evicted.load(Ordering::SeqCst) {
+            return;
+        }
+        inner.open -= 1;
+        if self.admitted() {
+            if let Some(count) = inner.admitted.get_mut(&self.group) {
+                *count -= 1;
+                if *count == 0 {
+                    inner.admitted.remove(&self.group);
+                }
+            }
+        } else {
             inner.pending.retain(|pending| pending.id != self.id);
         }
     }

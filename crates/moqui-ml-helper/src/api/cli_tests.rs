@@ -33,7 +33,8 @@ fn the_arguments_are_read_with_or_without_an_equals_sign() {
 
 #[test]
 fn a_listener_off_loopback_needs_keys() {
-    let dir = crate::serve::tests::scratch("api-cli");
+    let scratch = crate::api::tests::Scratch(crate::serve::tests::scratch("api-cli"));
+    let dir = scratch.0.clone();
     let spec = crate::serve::tests::spec(&dir, "chat", moqui_ml_proto::types::Mode::Chat, "({})");
     let settings = serde_json::json!({
         "configure": moqui_ml_proto::message::Configure::of(moqui_ml_proto::types::EngineConfig::default()),
@@ -90,7 +91,8 @@ fn keys_are_held_hashed_and_found_by_number() {
 
 #[test]
 fn the_settings_offer_each_model_once() {
-    let dir = crate::serve::tests::scratch("api-config");
+    let scratch = crate::api::tests::Scratch(crate::serve::tests::scratch("api-config"));
+    let dir = scratch.0.clone();
     let chat = crate::serve::tests::spec(&dir, "chat", moqui_ml_proto::types::Mode::Chat, "({})");
     let vad = crate::serve::tests::spec(&dir, "vad", moqui_ml_proto::types::Mode::Vad, "({})");
     let configure = moqui_ml_proto::message::Configure::of(moqui_ml_proto::types::EngineConfig::default());

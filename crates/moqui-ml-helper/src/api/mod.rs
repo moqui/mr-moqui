@@ -92,7 +92,7 @@ impl Default for Limits {
             json_body: 8 * 1024 * 1024,
             audio_bytes: 10 * 1024 * 1024,
             connections: 64,
-            pending_grace: Duration::from_secs(1),
+            pending_grace: Duration::from_secs(3),
             first_head_timeout: Duration::from_secs(10),
             header_timeout: Duration::from_secs(30),
             body_timeout: Duration::from_secs(120),

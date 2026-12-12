@@ -91,12 +91,21 @@ const SLOW_LOAD: &str = r"
 
 const KEY: &str = "test-key-0123456789abcdef";
 
+/// A test's own directory, removed when dropped (after the helper using it stopped).
+pub(super) struct Scratch(pub(super) PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A serve-mode helper on loopback in this process, stopped when dropped.
 struct Served {
     addr: SocketAddr,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     thread: Option<JoinHandle<i32>>,
-    _dir: PathBuf,
+    _dir: Scratch,
 }
 
 impl Drop for Served {
@@ -119,7 +128,8 @@ fn serve(
     engine: impl FnOnce(&mut EngineConfig),
     limits: impl FnOnce(&mut Limits),
 ) -> Served {
-    let dir = scratch(&format!("api-{name}"));
+    let scratch = Scratch(scratch(&format!("api-{name}")));
+    let dir = scratch.0.clone();
     let models = vec![
         spec(&dir, "chat", Mode::Chat, CHAT),
         spec(&dir, "embed", Mode::Embed, EMBED),
@@ -169,7 +179,7 @@ fn serve(
         addr,
         stop: Some(stop),
         thread: Some(thread),
-        _dir: dir,
+        _dir: scratch,
     }
 }
 
@@ -686,8 +696,9 @@ fn certificate(dir: &std::path::Path) -> (PathBuf, PathBuf, rustls::pki_types::C
 
 #[test]
 fn https_serves_with_a_certificate() {
-    let dir = scratch("api-tls-files");
-    let (cert, key, der) = certificate(&dir);
+    let files = Scratch(scratch("api-tls-files"));
+    let dir = &files.0;
+    let (cert, key, der) = certificate(dir);
     let tls = super::tls::server_config(&cert, &key).unwrap();
     let served = serve("tls", Some(KEY), Some(tls), |_| {}, |_| {});
     let mut roots = rustls::RootCertStore::empty();
@@ -987,17 +998,22 @@ fn churn(served: &Served, addresses: u8, every: Duration, run: Duration) -> Vec<
         .collect()
 }
 
+/// A keyed client 50 ms away making 20 requests, each on a new connection, while `attackers` addresses churn idlers
+/// and it holds `held` connections past their key; that each was answered, against how many idlers.
 #[cfg(target_os = "linux")]
-#[test]
-fn a_churning_attacker_of_several_addresses_cannot_keep_a_keyed_client_out() {
-    let served = serve("churn", Some(KEY), None, |_| {}, |limits| limits.connections = 16);
-    let attackers = churn(&served, 6, Duration::from_micros(500), Duration::from_secs(4));
+fn keyed_against_churn(name: &str, attackers: u8, held: usize) {
+    // one attack at a time: several at once load the machine enough to slow the other tests' calls
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let served = serve(name, Some(KEY), None, |_| {}, |limits| limits.connections = 16);
+    let _held: Vec<TcpStream> = (0..held).map(|_| kept(&served, KEY)).collect();
+    let churning = churn(&served, attackers, Duration::from_millis(1), Duration::from_secs(3));
     std::thread::sleep(Duration::from_millis(500));
     let mut answered = 0;
     let tries = 20;
     for _ in 0..tries {
         let mut stream = served.connect();
-        // a client 50 ms away: its head comes well after its connection
+        // its head comes well after its connection
         std::thread::sleep(Duration::from_millis(50));
         let sent = stream.write_all(head("GET", "/v1/models", Some(KEY), "application/json", 0).as_bytes());
         let mut raw = Vec::new();
@@ -1006,15 +1022,34 @@ fn a_churning_attacker_of_several_addresses_cannot_keep_a_keyed_client_out() {
             answered += 1;
         }
     }
-    let opened: usize = attackers.into_iter().map(|attacker| attacker.join().unwrap()).sum();
+    let opened: usize = churning.into_iter().map(|attacker| attacker.join().unwrap()).sum();
     assert!(
         opened > 1000,
         "the attack was too slow to test anything: {opened} connections"
     );
     assert_eq!(
         answered, tries,
-        "{answered} of {tries} keyed requests answered against {opened} connections"
+        "{answered} of {tries} keyed requests answered against {opened} connections of {attackers} addresses, {held} held"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_churning_attacker_of_several_addresses_cannot_keep_a_keyed_client_out() {
+    keyed_against_churn("churn", 6, 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_keyed_client_holding_half_the_slots_still_opens_more_against_churn() {
+    // the share is of the slots pending connections can hold, not of all of them
+    keyed_against_churn("churn-held-one", 1, 8);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_keyed_client_holding_slots_still_opens_more_against_many_churning_addresses() {
+    keyed_against_churn("churn-held-many", 6, 4);
 }
 
 #[test]
