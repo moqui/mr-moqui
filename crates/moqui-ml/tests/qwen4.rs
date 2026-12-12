@@ -1009,3 +1009,76 @@ fn long_context_on_cuda() {
         sum / n as f32
     );
 }
+
+/// A needle in a long context: `MOQUI_QWEN4_NEEDLE` names a JSON of a prompt's tokens (a sentence with a code word near
+/// its start, about 255k tokens of text after it, then the question) and the answer's tokens. Greedy decoding after it
+/// must give the answer: QSA picks the needle's blocks from the whole context. Shows the prompt's and decode's speed and
+/// the GPUs' free memory; the placement as `decode_on_cuda`'s (`MOQUI_QWEN4_SPLIT`, `MOQUI_QWEN4_KV`, fp8 for 256k on
+/// two cards of 16 GB).
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB), two CUDA GPUs of 16 GB and a prompt file (MOQUI_QWEN4_NEEDLE)"]
+fn needle_on_cuda() {
+    let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let path = std::env::var("MOQUI_QWEN4_NEEDLE").expect("MOQUI_QWEN4_NEEDLE: the prompt's JSON");
+    let file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let tokens = |k: &str| -> Vec<u32> {
+        file[k]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as u32)
+            .collect()
+    };
+    let (prompt, answer) = (tokens("prompt"), tokens("answer"));
+    let device = Device::from_candle(&candle_core::Device::new_cuda(env("MOQUI_QWEN4_CUDA", 0)).unwrap());
+    let placement = Placement {
+        device: device.clone(),
+        cpu_expert_layers: env("MOQUI_QWEN4_CPU_EXPERT_LAYERS", 0),
+        engram_cache: 0,
+        decode_threads: moqui_ml::ops::qwen4::model::default_decode_threads(),
+        split: split_from_env(),
+        mtp: false,
+        kv_cache: kv_cache_from_env(),
+        qsa: std::env::var_os("MOQUI_QWEN4_DENSE").is_none(),
+    };
+    let mut model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
+    model.prefill_chunk = 512;
+    let free = |what: &str| {
+        let mem = |o: usize| {
+            let d = Device::from_candle(&candle_core::Device::new_cuda(o).unwrap());
+            moqui_ml::device::gpu_memory(&d)
+                .and_then(|m| m.available_bytes)
+                .map_or(0.0, |b| b as f64 / (1u64 << 30) as f64)
+        };
+        println!("  free {what}: {:.2} and {:.2} GiB", mem(0), mem(1));
+    };
+    free("after the load");
+    let mut state = model.state(prompt.len() + 64).unwrap();
+    free("with the state");
+    let started = std::time::Instant::now();
+    let mut logits = model.forward(&prompt, &mut state).unwrap();
+    let took = started.elapsed().as_secs_f32();
+    println!(
+        "{} tokens in {took:.1}s ({:.0} tok/s), {:?} cache",
+        prompt.len(),
+        prompt.len() as f32 / took,
+        model.kv_cache
+    );
+    free("after the prompt");
+    let argmax = |l: &[f32]| (0..l.len()).fold(0, |b, i| if l[i] > l[b] { i } else { b }) as u32;
+    let n = env("MOQUI_QWEN4_TOKENS", 32).max(answer.len());
+    let mut out = Vec::with_capacity(n);
+    let started = std::time::Instant::now();
+    while out.len() < n {
+        let next = argmax(&logits);
+        out.push(next);
+        if out.len() < n {
+            logits = model.forward(&[next], &mut state).unwrap();
+        }
+    }
+    let took = started.elapsed().as_secs_f32();
+    println!("decode {n} tokens {took:.2}s ({:.1} tok/s)", (n - 1) as f32 / took);
+    println!("  answered {:?}, the needle's {answer:?}", &out[..answer.len()]);
+    assert_eq!(out[..answer.len()], answer[..], "the needle's code word not found");
+}
