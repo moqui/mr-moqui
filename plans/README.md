@@ -86,6 +86,9 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 - [IronStone THREE](../runtime/components/addon/mr-three/plan/concept.md) (`mr-three`, Three-d Hosted-Roleplay Enterprise Ensuite): the 3D add-on on the three.js ecosystem, kept in its own component: 3D previews and later editors inside the business apps, and a game-like village UI laid over the qvt UI, with each division a building (a PASS front office open to the world, the BOSS back office behind a lock and privacy glass), a world grant for internal and external users, decorations that show real state, avatars, meeting rooms on the existing calls and distance audio. Its [technical design](../runtime/components/addon/mr-three/plan/design-technical.md) lists what the framework must gain, kept small and reusable (a socket for a component's own messages, a shell layer, model media types, changes to calls); the [world design](../runtime/components/addon/mr-three/plan/design-world.md) is a skeleton. Plan; nothing built.
 
 **Media and machine learning**
+- [Candle-Vulkan.md](Candle-Vulkan.md): Vulkan on candle for AMD, Intel and NVIDIA GPUs, in the default helper (plan,
+  2026-12-12; V0 to V7): our own backend in the fork on llama.cpp's Vulkan shaders, until level with llama.cpp's
+  Vulkan; Burn out of the packages and the default checks. V0's baselines measured; the user's decisions are open.
 - [ML-Burn-Engine.md](ML-Burn-Engine.md): the built-in engine on Burn beside candle (plan, 2026-12-07; B1 to B5 and
   BE1 to BE10): `ec.ml` on Burn's Flex, Vulkan, CUDA and Metal, measured against candle; candle stays the default
   engine and Burn's backends are build options (BE5); Burn's main tracked on the branch `burn-update-0-23` (BE10);
