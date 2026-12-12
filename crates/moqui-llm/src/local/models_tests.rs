@@ -209,10 +209,12 @@ fn a_script_location_is_a_file_of_a_loaded_component_and_nothing_else() {
     }
 }
 
+/// The server's downloads are moqui-ml-meta's `Download` (its own tests: redirects, ranges, the stop) on the outbound
+/// client.
 #[test]
-fn a_download_is_https_only_and_a_redirect_is_resolved_against_its_url() {
+fn a_download_is_https_only() {
     struct Nothing;
-    impl Sink for Nothing {
+    impl moqui_ml_meta::store::Sink for Nothing {
         fn begin(&mut self, _from: u64) -> std::io::Result<()> {
             Ok(())
         }
@@ -220,26 +222,12 @@ fn a_download_is_https_only_and_a_redirect_is_resolved_against_its_url() {
             Ok(())
         }
     }
+    use moqui_ml_meta::store::Fetch;
     let refused = HttpFetch::default()
         .get("http://models.example/a.json", 0, &mut Nothing)
         .unwrap_err();
     assert!(refused.contains("is not https"), "{refused}");
-    assert_eq!(
-        joined(
-            "https://huggingface.co/Qwen/x/resolve/abc/model.safetensors",
-            "https://cdn.example/f?sig=1"
-        )
-        .unwrap(),
-        "https://cdn.example/f?sig=1"
-    );
-    assert_eq!(
-        joined(
-            "https://huggingface.co/Qwen/x/resolve/abc/model.safetensors",
-            "/api/blob/1"
-        )
-        .unwrap(),
-        "https://huggingface.co/api/blob/1"
-    );
+    assert_eq!(Outbound.reason(404), "Not Found");
 }
 
 #[test]
@@ -276,26 +264,6 @@ fn a_setting_that_does_not_read_fails_closed() {
         assert_eq!(read(pairs).enabled, on, "{text}");
     }
     assert!(read(&[]).refusal.is_none());
-}
-
-#[test]
-fn a_download_stops_when_its_flag_is_set_or_no_byte_comes_and_a_resumed_range_is_checked() {
-    let stop = Arc::new(AtomicBool::new(false));
-    let last = Arc::new(Mutex::new(Instant::now()));
-    let abort = download_abort(Some(Arc::clone(&stop)), Duration::from_millis(50), Arc::clone(&last));
-    assert!(!abort.is_aborted());
-    stop.store(true, Ordering::SeqCst);
-    assert!(abort.is_aborted(), "the engine stopped");
-    let stalled = download_abort(None, Duration::from_millis(50), Arc::clone(&last));
-    std::thread::sleep(Duration::from_millis(80));
-    assert!(stalled.is_aborted(), "no byte for the stall time");
-    *last.lock().unwrap() = Instant::now();
-    assert!(!stalled.is_aborted(), "a byte came");
-
-    let headers = |value: &str| vec![("Content-Range".to_string(), value.to_string())];
-    assert_eq!(range_start(&headers("bytes 1000-1999/2000")), Some(1000));
-    assert_eq!(range_start(&headers("bytes */2000")), None);
-    assert_eq!(range_start(&[]), None);
 }
 
 /// A catalog model's own files location widens what the sandboxed helper reads: an absolute path to a directory there
@@ -353,84 +321,5 @@ fn a_files_location_is_an_existing_directory_outside_the_system_and_the_runtime(
             &scratch.0.join("disk/conf-link").display().to_string(),
             "runtime directory",
         );
-    }
-}
-
-/// What a files location may never be, the directory resolved: `/`, in or above a system, temporary or shared tree (of
-/// `/var` only its system trees: an ostree system's `/var/home` and `/var/mnt` hold the homes and disks), a system
-/// library directory (only those: `/library` is not one), the homes' directory or a user's home itself, a hidden
-/// directory of any user's home or a macOS user's Library, the server user's home elsewhere or above it, or a hidden
-/// directory of it; a directory of its own in a home, or on another disk, may.
-#[test]
-fn a_files_location_is_never_a_system_temporary_or_hidden_home_directory() {
-    let home = Path::new("/opt/moqui");
-    // an ostree system's: /home, /mnt and /srv lead into /var (not /opt here)
-    let ostree = |name: &str| matches!(name, "home" | "mnt" | "srv");
-    let denied = |path: &str| denied_with(Path::new(path), Some(home), &ostree);
-    for (path, why) in [
-        ("/", "whole file system"),
-        ("/etc/models", "/etc"),
-        ("/var", "/var"),
-        ("/var/lib/models", "/var"),
-        ("/var/cache/x", "/var"),
-        ("/var/crash", "/var"),
-        ("/var/www/models", "/var"),
-        ("/var/roothome/x", "/var"),
-        ("/var/usrlocal/models", "/var"),
-        ("/tmp/models", "/tmp"),
-        ("/root/models", "/root"),
-        ("/usr/local/models", "/usr"),
-        ("/private/var/folders/x", "/private/var"),
-        ("/System/Volumes", "/System"),
-        ("/Library/Models", "/Library"),
-        ("/lib", "libraries"),
-        ("/lib64/x", "libraries"),
-        ("/libx32", "libraries"),
-        ("/home", "all the users'"),
-        ("/Users", "all the users'"),
-        ("/var/home", "all the users'"),
-        ("/home/other", "a user's home directory"),
-        ("/var/home/other", "a user's home directory"),
-        ("/home/other/.ssh", "hidden"),
-        ("/home/other/.cache/huggingface/hub", "hidden"),
-        ("/home/other/models/.secret", "hidden"),
-        ("/var/home/other/.aws", "hidden"),
-        ("/home/.ecryptfs/alice", "hidden"),
-        ("/home/.ecryptfs/alice/models", "hidden"),
-        ("/Users/other/Library/Caches/models", "Library of other"),
-        ("/opt", "server user's home directory"),
-        ("/opt/moqui", "server user's home directory"),
-        ("/opt/moqui/.ssh", "hidden"),
-    ] {
-        let said = denied(path).unwrap_or_default();
-        assert!(said.contains(why), "{path}: {said:?}");
-    }
-    // elsewhere /var's homes and mounts are none of the system's: /var/opt and the rest stay refused
-    for path in [
-        "/var/opt/gitlab",
-        "/var/home/u/models",
-        "/var/mnt/bigdisk",
-        "/var/srv/models",
-    ] {
-        let said = denied_with(Path::new(path), Some(home), &|_| false).unwrap_or_default();
-        assert!(said.contains("/var"), "{path}: {said:?}");
-    }
-    assert!(
-        denied("/var/opt/gitlab").is_some_and(|why| why.contains("/var")),
-        "/opt does not lead there"
-    );
-    for path in [
-        "/mnt/bigdisk/models/qwen4",
-        "/srv/models",
-        "/home/other/models",
-        "/var/home/other/models",
-        "/var/home/u/models",
-        "/var/mnt/bigdisk",
-        "/var/srv/models",
-        "/Users/other/models",
-        "/opt/moqui/models",
-        "/library",
-    ] {
-        assert_eq!(denied(path), None, "{path}");
     }
 }

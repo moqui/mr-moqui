@@ -31,12 +31,18 @@
 //!   never made. The host checks the directory before it is set (it widens what the helper reads,
 //!   [`Store::check_files_use`] for what the store needs of it); one it refused leaves the model with no files at all
 //!   ([`StoreError::FilesLocation`]), never the store's. The store's clones share the locations.
+//! - [`download`]: the [`Fetch`] the server's outbound client and the standalone helper's `pull` share, over the
+//!   host's HTTP [`download::Transport`] (redirects followed https only, a resumed range checked, a stalled or stopped
+//!   download closed).
+//! - [`location`]: what may be a catalog model's own files location, checked by the server and the standalone helper.
 //! - [`hand`]: a model an admin adds from disk, and the hash its script is confirmed by.
 //! - [`need`]: the memory a model's weights take at the dtype it runs in, for the engine's admission check.
 //! - [`gguf`]: a GGUF's metadata, for a chat model's working memory.
 
+pub mod download;
 pub mod gguf;
 pub mod hand;
+pub mod location;
 pub mod need;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -54,7 +60,8 @@ use crate::catalog::{self, CatalogEntry, ModelFile};
 /// The suffix of a file being fetched.
 pub const PART: &str = ".part";
 
-/// How a host fetches a URL for [`Store::fetch`]: the server's HTTP client, a test's fake.
+/// How a host fetches a URL for [`Store::fetch`]: a [`download::Download`] over the server's or the helper's HTTP
+/// client, the desktop's own, a test's fake.
 pub trait Fetch {
     /// GETs `url` from byte `offset`: a `Range: bytes=<offset>-` request when `offset` is not 0. Before any data it
     /// calls [`Sink::begin`] with the offset the body starts at: `offset` when the server answered the range (206),
