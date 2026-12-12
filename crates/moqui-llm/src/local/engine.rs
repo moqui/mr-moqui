@@ -45,6 +45,11 @@
 //!   `settingsJson`, `contextLength` as the script's `max_tokens`, `device`, `dtype` (the memory need measured again at
 //!   it), and `idleUnloadMinutes`, which unloads an idle model sooner than `ml@idle-unload-minutes` ([`install`]'s
 //!   reaper looks every 30 s).
+//! - **A catalog model's own files location** (its row's `filesLocation`, [`BuiltIn::apply_files_location`]): its files
+//!   are read from that directory in place of its directory in the store, once [`check_files_location`] passes it (a
+//!   refused one is logged and the store's directory read). The engine takes every catalog model's at [`install`], and
+//!   a row changed since at the model's next use (or at once from the Built-in page). The helper reads only the
+//!   directories it was configured with, so a change of the set restarts it ([`super::remote::RemoteEngine::set_files_locations`]).
 //! - **A family** (plans/archive/ML-Helper.md §2.2, H-6): a model on the local endpoint may name a catalog family
 //!   (`qwen3-asr`) in place of a model's id. Each session resolves it from the helper's GPUs ([`family_order`]): with
 //!   a GPU, the variants meant for one (those for a GPU alone first) on it, each passed over when it does not fit the
@@ -83,7 +88,7 @@ use moqui_ml_proto::types::{
 
 use moqui_core::context::ExecutionContextFactory;
 
-use super::models::{HttpFetch, MlSettings, Sources};
+use super::models::{check_files_location, HttpFetch, MlSettings, Sources};
 use super::remote::{Event, HelperConf, OpenBounds, RemoteEngine as Engine, RemoteSession as Session};
 use super::rows::LocalModelRow;
 use super::{
@@ -148,6 +153,7 @@ pub fn install(factory: &ExecutionContextFactory) {
         }));
         match started {
             Ok(engine) => {
+                engine.apply_files_locations();
                 tracing::info!(
                     models = engine.catalog.models.len(),
                     store = %settings.models_location.display(),
@@ -416,6 +422,10 @@ pub struct BuiltIn {
     auto: Mutex<Option<(AutoKey, usize)>>,
     /// The variants whose fallback has been logged (once per model).
     fell_back: Mutex<HashSet<String>>,
+    /// The runtime directory, which a model's files location is held out of ([`check_files_location`]).
+    runtime: PathBuf,
+    /// Each catalog model's `filesLocation` as its row said it when last taken ([`BuiltIn::apply_files_location`]).
+    files_taken: Mutex<HashMap<String, Option<String>>>,
 }
 
 /// What `auto` legs were worked out for: the GPU's name and memory, and the agent's chat model.
@@ -548,6 +558,7 @@ impl BuiltIn {
             lib_roots: lib_roots.clone(),
             script_roots: script_roots(&sources, &catalog),
             spill: settings.spill.clone(),
+            files_locations: Vec::new(),
         };
         let engine = match spawn {
             Some(spawn) => Engine::with_spawn(config, conf, spawn),
@@ -572,7 +583,62 @@ impl BuiltIn {
             resolved: Mutex::new(HashMap::new()),
             auto: Mutex::new(None),
             fell_back: Mutex::new(HashSet::new()),
+            runtime: settings.runtime.clone(),
+            files_taken: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Takes every catalog model's files location from its row ([`BuiltIn::apply_files_location`]), as the engine
+    /// starts, so the helper's first configure has them.
+    pub fn apply_files_locations(&self) {
+        for entry in &self.catalog.models {
+            let row = self.row(&entry.id).filter(|row| !row.is_hand());
+            self.apply_files_location(&entry.id, row.and_then(|row| row.files_location).as_deref());
+        }
+    }
+
+    /// Takes catalog model `id`'s files location, `location` as its row has it (`None`: its directory in the store),
+    /// when it is not the one taken last: checked ([`check_files_location`]; a refused one is logged and the store's
+    /// directory read), set on the store, the model's spec forgotten and its sessions unloaded, and the helper given
+    /// the new set of locations, which restarts a running one when the set changed. Whether the model's directory
+    /// changed.
+    pub fn apply_files_location(&self, id: &str, location: Option<&str>) -> bool {
+        let changed = {
+            let mut taken = lock(&self.files_taken);
+            if taken.get(id).is_some_and(|last| last.as_deref() == location) {
+                return false;
+            }
+            taken.insert(id.to_string(), location.map(str::to_string));
+            let resolved = location.and_then(|text| {
+                check_files_location(text, &self.runtime, self.store.location())
+                    .map_err(|why| {
+                        tracing::error!(
+                            model = id,
+                            "the files location of built-in model {id} is refused, so its files are read from the \
+                             store: {why}"
+                        );
+                    })
+                    .ok()
+            });
+            let changed = self.store.set_files_location(id, resolved.clone());
+            if changed {
+                tracing::info!(
+                    model = id,
+                    "built-in model {id} reads its files from {}",
+                    resolved.map_or_else(
+                        || format!("the store ({})", self.store.location().join(id).display()),
+                        |dir| dir.display().to_string()
+                    )
+                );
+                self.engine.set_files_locations(self.store.files_locations());
+            }
+            changed
+        };
+        if changed {
+            self.forget(id);
+            self.unload(id);
+        }
+        changed
     }
 
     /// `calls/agent@local-legs` `auto` (plans/archive/ML-Helper.md §2.2, H-6): on the helper's GPU, two legs per 16 GB
@@ -733,7 +799,7 @@ impl BuiltIn {
         if self.download == DownloadPolicy::Never {
             return Err(format!(
                 "ml@download is never on this server: copy the files of {id} into {}",
-                self.store.location().join(id).display()
+                self.store.model_dir(id).map_err(|error| error.to_string())?.display()
             ));
         }
         if self.store.status(entry) == Status::Present {
@@ -857,7 +923,9 @@ impl BuiltIn {
     /// added by hand.
     fn named(&self, name: &str) -> Option<Named<'_>> {
         if let Some(entry) = self.catalog.get(name).or_else(|| self.variant_of(name)) {
-            return Some(Named::Catalog(entry, self.row(&entry.id).filter(|row| !row.is_hand())));
+            let row = self.row(&entry.id).filter(|row| !row.is_hand());
+            self.apply_files_location(&entry.id, row.as_ref().and_then(|row| row.files_location.as_deref()));
+            return Some(Named::Catalog(entry, row));
         }
         self.row(name).filter(LocalModelRow::is_hand).map(Named::Hand)
     }
@@ -1064,7 +1132,10 @@ impl BuiltIn {
             ),
             DownloadPolicy::Never => format!(
                 "{what}, and ml@download is never: copy its files into {}",
-                self.store.location().join(&entry.id).display()
+                self.store
+                    .model_dir(&entry.id)
+                    .unwrap_or_else(|_| self.store.location().join(&entry.id))
+                    .display()
             ),
             DownloadPolicy::Auto => format!("{what}: {}", self.fetch_in_background(entry)),
         })

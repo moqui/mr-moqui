@@ -28,6 +28,9 @@
 //! - **Started at need.** The helper starts at the first open (not at boot), and its hello is agreed (a helper of
 //!   another protocol version is refused with [`moqui_ml_proto::message::refusal`], said in the log, and not used),
 //!   then configured: the engine's settings, the directories it may reach (its sandbox) and the spill directory.
+//!   What it may read is fixed at its configure (Landlock only tightens), so a change of the catalog models' own files
+//!   locations ([`RemoteEngine::set_files_locations`]) stops the helper that runs, said in the log, and the next open
+//!   starts one configured with them.
 //!   `ml@helper-idle-exit-minutes` after the last session is let go and the last call answered it is stopped, giving
 //!   its memory back, and started again at the next need; a status, a fit or an unload asked meanwhile holds the stop
 //!   off while it waits but does not start the idle time again. A program that is not found is not started again by
@@ -98,6 +101,9 @@ pub struct HelperConf {
     pub script_roots: Vec<PathBuf>,
     /// The directory samples past a frame's payload limit cross through (the runtime's `tmp/ml-helper`).
     pub spill: PathBuf,
+    /// The catalog models' own files locations, resolved, which the helper reads ([`RemoteEngine::set_files_locations`]
+    /// changes them).
+    pub files_locations: Vec<PathBuf>,
 }
 
 /// The bounds of one open: how long it may wait in the helper's queue, when it gives up, the conversation it is for
@@ -153,6 +159,8 @@ struct Inner {
     stopping: AtomicBool,
     /// The program was not found: why, and when, until an open looks for it again ([`MISSING_RECHECK`]).
     missing: Mutex<Option<(String, Instant)>>,
+    /// The catalog models' own files locations the next helper is configured with.
+    files_locations: Mutex<Vec<PathBuf>>,
 }
 
 /// Where the choice of the program is.
@@ -223,9 +231,11 @@ impl RemoteEngine {
 
     fn start(config: EngineConfig, conf: HelperConf, spawn: Option<Arc<dyn Spawn>>, chooser: Chooser) -> RemoteEngine {
         let idle_exit = conf.idle_exit;
+        let files_locations = Mutex::new(conf.files_locations.clone());
         let inner = Arc::new(Inner {
             config,
             conf,
+            files_locations,
             spawn,
             chooser,
             choice: Mutex::new(Choice::NotYet),
@@ -517,6 +527,33 @@ impl RemoteEngine {
         }
     }
 
+    /// The catalog models' own files locations a helper is configured with to read.
+    pub fn files_locations(&self) -> Vec<PathBuf> {
+        lock(&self.inner.files_locations).clone()
+    }
+
+    /// Sets the catalog models' own files locations (resolved) the helper reads. Its sandbox is fixed at its configure,
+    /// so when they change the helper that runs is stopped (its sessions and calls in flight end, as at any restart)
+    /// and the next open starts one configured with them. Whether they changed.
+    pub fn set_files_locations(&self, locations: Vec<PathBuf>) -> bool {
+        {
+            let mut held = lock(&self.inner.files_locations);
+            if *held == locations {
+                return false;
+            }
+            *held = locations;
+        }
+        let run = lock(&self.inner.run).take();
+        if let Some(run) = run {
+            tracing::info!(
+                "the ML helper is stopped and starts again at the next use: a model's files location changed, and it \
+                 reads only the directories it was given when it started"
+            );
+            stop_run(run);
+        }
+        true
+    }
+
     /// The running helper's process id, while one runs (a test kills it).
     pub fn helper_pid(&self) -> Option<u32> {
         lock(&self.inner.run).as_ref().and_then(|run| run.wire.child_id())
@@ -685,6 +722,7 @@ impl RemoteEngine {
                 .is_absolute()
                 .then(|| inner.config.models_location.join(".kernels")),
             spill: Some(inner.conf.spill.clone()),
+            files_locations: lock(&inner.files_locations).clone(),
         };
         let program = spawn.program();
         let wire = Wire::new(&program, configure, HELLO_WAIT);

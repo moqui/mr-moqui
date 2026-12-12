@@ -26,6 +26,8 @@
 //!   the binary (the runtime's embedded files) has no file on disk: its `ml/` is copied out to the runtime's
 //!   `tmp/ml-scripts/<component>/ml-<hash of the scripts>/` when first used (written aside and renamed into place),
 //!   since a session reads its script as a file.
+//! - **A catalog model's own files location** (`LlmLocalModel.filesLocation`) is checked by [`check_files_location`]
+//!   before the store reads it and the helper may: it widens what the sandboxed helper reads.
 //! - **Downloads** go through [`moqui_core::outbound::open_with_abort`], one file at a time as a stream, resumed with a
 //!   `Range` request (a `206` whose `Content-Range` starts elsewhere is asked again for the whole file); a redirect
 //!   (Hugging Face's to its CDN) is followed by hand, https only, at most five, with no header that could identify the
@@ -72,6 +74,8 @@ pub const HELPER_SPILL: &str = "tmp/ml-helper";
 #[derive(Debug, Clone)]
 pub struct MlSettings {
     pub enabled: bool,
+    /// The runtime directory the settings were read in.
+    pub runtime: PathBuf,
     /// Resolved against the runtime directory.
     pub models_location: PathBuf,
     pub model_roots: Vec<PathBuf>,
@@ -183,6 +187,7 @@ impl MlSettings {
         };
         MlSettings {
             enabled,
+            runtime: runtime.to_path_buf(),
             models_location: path(if location.is_empty() {
                 DEFAULT_MODELS_LOCATION
             } else {
@@ -276,6 +281,83 @@ impl MlSettings {
     pub fn download_name(&self) -> &'static str {
         download_name(self.download)
     }
+}
+
+/// The system's own trees a catalog model's files location may be neither in nor above (macOS's `/etc` is
+/// `/private/etc`); with every top-level `lib*` (`/lib`, `/lib64`, `/lib32`, `/libx32`).
+const SYSTEM_TREES: &[&str] = &[
+    "/etc",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/boot",
+    "/run",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/var/lib",
+    "/private/etc",
+];
+
+/// `text`, a catalog model's own files location (`LlmLocalModel.filesLocation`), checked and resolved (symbolic links
+/// followed): what the store reads the model's files from and the helper may read. It widens what the sandboxed helper
+/// reads, so it must be an absolute path to an existing directory that is not `/`, not in or above a system tree
+/// ([`SYSTEM_TREES`], `/lib*`), and not the runtime directory `runtime`, above it or in it other than in
+/// `models_location` (the runtime's conf, database and `.env` stay out of the helper's reach).
+///
+/// # Errors
+///
+/// Why the location is refused, naming it.
+pub fn check_files_location(text: &str, runtime: &Path, models_location: &Path) -> Result<PathBuf, String> {
+    let text = text.trim();
+    let given = Path::new(text);
+    if !given.is_absolute() {
+        return Err(format!("the files location {text:?} is not an absolute path"));
+    }
+    let real = given
+        .canonicalize()
+        .map_err(|error| format!("the files location {text} is not there: {error}"))?;
+    if !real.is_dir() {
+        return Err(format!("the files location {text} is not a directory"));
+    }
+    let shown = if real == given {
+        text.to_string()
+    } else {
+        format!("{text} ({})", real.display())
+    };
+    if real.parent().is_none() {
+        return Err(format!("the files location {shown} is the whole file system"));
+    }
+    let top_lib = real
+        .components()
+        .nth(1)
+        .is_some_and(|top| top.as_os_str().to_string_lossy().starts_with("lib"));
+    if let Some(tree) = SYSTEM_TREES
+        .iter()
+        .map(Path::new)
+        .find(|tree| real.starts_with(tree) || tree.starts_with(&real))
+    {
+        return Err(format!(
+            "the files location {shown} is in or holds the system's {}",
+            tree.display()
+        ));
+    }
+    if top_lib {
+        return Err(format!("the files location {shown} is in the system's libraries"));
+    }
+    let runtime = runtime.canonicalize().unwrap_or_else(|_| runtime.to_path_buf());
+    let models = models_location
+        .canonicalize()
+        .unwrap_or_else(|_| models_location.to_path_buf());
+    if runtime.starts_with(&real) || (real.starts_with(&runtime) && !real.starts_with(&models)) {
+        return Err(format!(
+            "the files location {shown} is the runtime directory {}, holds it or is in it outside {}: its conf, \
+             database and .env stay out of the model helper's reach",
+            runtime.display(),
+            models.display()
+        ));
+    }
+    Ok(real)
 }
 
 /// `ask`, `auto` or `never`.

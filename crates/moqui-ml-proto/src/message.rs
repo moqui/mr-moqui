@@ -143,6 +143,10 @@ pub struct Configure {
     pub kernel_cache: Option<PathBuf>,
     /// The directory samples past the payload's limit cross through, both ways, and the helper's tmp: read and written.
     pub spill: Option<PathBuf>,
+    /// The catalog models' own files locations (`LlmLocalModel.filesLocation`), resolved: read. Absent from a server
+    /// before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files_locations: Vec<PathBuf>,
 }
 
 impl Configure {
@@ -154,6 +158,7 @@ impl Configure {
             script_roots: Vec::new(),
             kernel_cache: None,
             spill: None,
+            files_locations: Vec::new(),
         }
     }
 }

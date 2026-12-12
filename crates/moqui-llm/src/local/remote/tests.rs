@@ -66,6 +66,7 @@ impl Scratch {
             lib_roots: Vec::new(),
             script_roots: vec![self.0.clone()],
             spill: self.0.join("spill"),
+            files_locations: Vec::new(),
         }
     }
 
@@ -144,6 +145,33 @@ fn an_idle_helper_is_stopped_and_started_again_at_the_next_need() {
             ..
         })
     ));
+}
+
+/// A change of the catalog models' own files locations stops the helper that runs (its sandbox is fixed at its
+/// configure), and the next open starts one configured with them; the same locations again change nothing.
+#[test]
+fn a_changed_files_location_starts_the_helper_again_configured_with_it() {
+    let scratch = Scratch::new("files");
+    let engine = RemoteEngine::with_spawn(
+        scratch.config(),
+        scratch.conf("auto", None),
+        in_process(EngineHooks::default()),
+    );
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    let configured = |engine: &RemoteEngine| {
+        lock(&engine.inner.run)
+            .as_ref()
+            .map(|run| run.wire.configure().files_locations.clone())
+    };
+    assert_eq!(configured(&engine), Some(Vec::new()));
+    let own = scratch.0.join("disk");
+    assert!(engine.set_files_locations(vec![own.clone()]));
+    assert!(!engine.helper().1 && configured(&engine).is_none(), "stopped");
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    assert_eq!(configured(&engine), Some(vec![own.clone()]), "started again with it");
+    assert!(!engine.set_files_locations(vec![own]), "the same again");
+    assert!(engine.helper().1, "and the helper runs on");
+    engine.shutdown();
 }
 
 /// A helper of this server's build says so; one of another build (a helper left from an older `./moq build`) is used,

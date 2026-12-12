@@ -285,6 +285,7 @@ fn every_message_round_trips() {
             script_roots: vec![PathBuf::from("/srv/moqui/runtime/components/base/framework/ml/models")],
             kernel_cache: Some(PathBuf::from("/srv/moqui/runtime/models/.kernels")),
             spill: Some(PathBuf::from("/srv/moqui/runtime/tmp/ml-helper")),
+            files_locations: vec![PathBuf::from("/mnt/models/qwen4")],
         }),
         Body::Open {
             spec: spec(),

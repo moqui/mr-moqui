@@ -315,6 +315,69 @@ fn a_catalog_model_embeds_and_classifies_through_the_local_engine_and_says_how_i
     engine.shutdown();
 }
 
+/// A catalog model's row with a files location of its own: its files are read there in place of the store, the helper
+/// is configured to read it (started again when it changes), and a location refused (the system's) or cleared is the
+/// store's directory again.
+#[test]
+fn a_catalog_models_own_files_location_is_read_and_given_to_the_helper() {
+    let scratch = Scratch::new("own-files");
+    let disk = Scratch::new("own-files-disk");
+    disk.write("tiny-embed/config.json", CONFIG);
+    let own = disk.0.join("tiny-embed").canonicalize().unwrap();
+    let location: Arc<std::sync::Mutex<Option<String>>> =
+        Arc::new(std::sync::Mutex::new(Some(own.display().to_string())));
+    let rows_location = Arc::clone(&location);
+    let engine = scratch
+        .engine("never", Arc::new(MemoryFetch::default()))
+        .with_rows(Arc::new(move |name| {
+            (name == "tiny-embed").then(|| LocalModelRow {
+                id: name.to_string(),
+                files_location: rows_location.lock().unwrap().clone(),
+                ..LocalModelRow::default()
+            })
+        }));
+    engine.apply_files_locations();
+    assert_eq!(
+        engine.engine().files_locations(),
+        [own.clone()],
+        "taken as the engine starts"
+    );
+    let embedder = model("embed-model", "tiny-embed");
+    assert!(engine.status(&embedder).downloaded, "its files are in its own location");
+    assert!(!scratch.0.join("models/tiny-embed").exists());
+    let texts = ["ab".to_string()];
+    assert_eq!(
+        engine.embed(&embedder, &texts, EmbedKind::Document, &within()).unwrap(),
+        [vec![1.0, 1.0, 0.0, 0.0]]
+    );
+    // the row changed elsewhere: taken at the model's next use; a system directory is refused and the store read
+    *location.lock().unwrap() = Some("/etc".to_string());
+    let refused = engine
+        .embed(&embedder, &texts, EmbedKind::Document, &within())
+        .unwrap_err();
+    assert_eq!(refused.code(), "notDownloaded", "{refused}");
+    assert!(
+        refused
+            .message()
+            .contains(&scratch.0.join("models/tiny-embed").display().to_string()),
+        "{refused}"
+    );
+    assert!(
+        engine.engine().files_locations().is_empty(),
+        "nothing more for the helper to read"
+    );
+    // given again by the Built-in page, it is read at once
+    assert!(engine.apply_files_location("tiny-embed", Some(&own.display().to_string())));
+    *location.lock().unwrap() = Some(own.display().to_string());
+    assert!(engine.status(&embedder).downloaded);
+    assert_eq!(engine.engine().files_locations(), [own]);
+    // cleared: the store's directory
+    *location.lock().unwrap() = None;
+    assert!(!engine.status(&embedder).downloaded);
+    assert!(engine.engine().files_locations().is_empty());
+    engine.shutdown();
+}
+
 #[test]
 fn a_chat_model_streams_its_reply_keeps_a_conversation_and_reports_its_context() {
     let scratch = Scratch::new("chat");

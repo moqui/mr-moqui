@@ -297,3 +297,69 @@ fn a_download_stops_when_its_flag_is_set_or_no_byte_comes_and_a_resumed_range_is
     assert_eq!(range_start(&headers("bytes */2000")), None);
     assert_eq!(range_start(&[]), None);
 }
+
+/// A catalog model's own files location widens what the sandboxed helper reads: an absolute path to a directory there
+/// is, resolved, and never `/`, a system tree or one above it, nor the runtime (or above it, or in it outside the models
+/// location).
+#[test]
+fn a_files_location_is_an_existing_directory_outside_the_system_and_the_runtime() {
+    let scratch = Scratch::new("files-location");
+    let runtime = scratch.0.join("runtime");
+    let models = runtime.join("models");
+    for dir in ["runtime/models/qwen4", "runtime/conf", "disk/qwen4"] {
+        std::fs::create_dir_all(scratch.0.join(dir)).unwrap();
+    }
+    scratch.write("disk/file.gguf", "x");
+    let check = |text: &str| check_files_location(text, &runtime, &models);
+    let real = |path: &str| scratch.0.join(path).canonicalize().unwrap();
+    let disk = scratch.0.join("disk/qwen4");
+    assert_eq!(check(&format!(" {} ", disk.display())), Ok(real("disk/qwen4")));
+    assert_eq!(
+        check(&models.join("qwen4").display().to_string()),
+        Ok(real("runtime/models/qwen4"))
+    );
+    let refused = |text: &str, why: &str| {
+        let error = check(text).expect_err(text);
+        assert!(error.contains(why), "{text}: {error}");
+    };
+    refused("disk/qwen4", "not an absolute path");
+    refused(&scratch.0.join("disk/gone").display().to_string(), "is not there");
+    refused(
+        &scratch.0.join("disk/file.gguf").display().to_string(),
+        "not a directory",
+    );
+    refused("/", "whole file system");
+    for system in ["/etc", "/usr", "/usr/share", "/proc", "/sys", "/dev", "/var"] {
+        if Path::new(system).is_dir() {
+            refused(system, "system's");
+        }
+    }
+    for lib in ["/lib", "/lib64"] {
+        if Path::new(lib).is_dir()
+            && Path::new(lib)
+                .canonicalize()
+                .is_ok_and(|real| !real.starts_with("/usr"))
+        {
+            refused(lib, "libraries");
+        }
+    }
+    refused(&runtime.display().to_string(), "runtime directory");
+    refused(&runtime.join("conf").display().to_string(), "runtime directory");
+    refused(&scratch.0.display().to_string(), "runtime directory");
+    #[cfg(unix)]
+    {
+        // a link is followed: to the system it is refused, elsewhere it is its target
+        std::os::unix::fs::symlink("/etc", scratch.0.join("etc-link")).unwrap();
+        refused(&scratch.0.join("etc-link").display().to_string(), "/etc");
+        std::os::unix::fs::symlink(&disk, scratch.0.join("disk-link")).unwrap();
+        assert_eq!(
+            check(&scratch.0.join("disk-link").display().to_string()),
+            Ok(real("disk/qwen4"))
+        );
+        std::os::unix::fs::symlink(runtime.join("conf"), scratch.0.join("disk/conf-link")).unwrap();
+        refused(
+            &scratch.0.join("disk/conf-link").display().to_string(),
+            "runtime directory",
+        );
+    }
+}
