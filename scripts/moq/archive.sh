@@ -254,7 +254,7 @@ archive_ml_helper_vulkan() {
     elif [ -n "${ARCHIVE_CPU_ML_HELPER:-}" ]; then
         warn "the ML helper packaged has no candle's Vulkan (built without glslc): it computes on the CPU (--cpu-ml-helper)"
     else
-        die "the ML helper $(rel "$helper") has no candle's Vulkan (built without a glslc new enough for its shaders; ./moq build said why): build it where one is, or package it so with --cpu-ml-helper
+        die "the ML helper $(rel "$helper") has no candle's Vulkan (built without a glslc; ./moq build said why): build it where one is, or package it so with --cpu-ml-helper
 $(ml_helper_glslc_hint)"
     fi
 }
@@ -936,7 +936,7 @@ $EMBED_OPTIONS_HELP
                        runtime/txlog, runtime/.env and runtime/cert
       --no-gpl-helper  Leave the GPL helper and its source offer out, and do not build it; also
                        MOQ_PACKAGE_GPL_HELPER=0
-      --cpu-ml-helper  Package an ML helper built without candle's Vulkan (no glslc new enough), which
+      --cpu-ml-helper  Package an ML helper built without candle's Vulkan (no glslc), which
                        is refused otherwise except on macOS
       --ml-helper-downloads  The ML helpers' downloads beside the archive, each with its .sha256 (a
                        release's)

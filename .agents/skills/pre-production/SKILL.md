@@ -26,7 +26,7 @@ step 5, stay by hand.
 6. **Load (optional)**: the components' load scripts (`./moq test-load <component> --script <Name>`) against a release
    build with production-like data, compared with the last release's results ([Load-Runner](../../../docs/tools/Load-Runner.md)).
 7. **The build**: `./moq build --release`, `./moq archive --ml-helper-downloads`, `moqui embedded checksum`, as CI's
-   `release` pipeline does. A release's ML helper has candle's Vulkan: on Linux and Windows a `glslc` new enough must
+   `release` pipeline does. A release's ML helper has candle's Vulkan: on Linux and Windows a `glslc` must
    be installed (release-test refuses to start without one). The helpers' downloads (`moqui-ml-helper-<version>-<os>-
    <arch>-<kind>` with their `.sha256`) are built on each system they are for, the CUDA ones with `--ml-helper cuda`
    ([Build-Test, The ML helpers](../../../docs/Build-Test.md#the-ml-helpers)).

@@ -226,7 +226,7 @@ not run and the archives' SHA-256. The steps, in order; one that fails does not 
   clients      the suites of test-clients
   android      scripts/check-android.sh, not run without the Android targets and NDK
   build        build --release, archive --ml-helper-downloads (the helpers' downloads beside it;
-               refused before any step runs without a glslc new enough, except on macOS: a
+               refused before any step runs without a glslc, except on macOS: a
                release's helper has candle's Vulkan), moqui embedded checksum
   source       source-archive (a clean checkout), then scripts/test-source-archive.sh, not run
                without podman or docker and its build image

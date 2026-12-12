@@ -67,9 +67,9 @@ along with this software (see the LICENSE.md file). If not, see
     </pipeline>
 
     <!-- A tag: the release's archive and the ML helper's download (moqui-ml-helper-<version>-linux-<arch>-vulkan.tar.gz
-         and its .sha256), kept as artifacts of the run. The helper must have candle's Vulkan, so the image needs a glslc
-         new enough for its shaders (docs/Build-Test.md, The ML helpers), which Debian 13's is not: ./moq archive
-         refuses the helper without it. -->
+         and its .sha256), kept as artifacts of the run. The helper must have candle's Vulkan (./moq archive refuses it
+         without), which the image's glslc gives it (Debian 13's, GLSLC in podman/Containerfile.build: all but the bf16
+         cooperative-matrix variant; docs/Build-Test.md, The ML helpers). -->
     <pipeline name="release" on="tag" tags="v*">
         <env name="CARGO_BUILD_JOBS" value="4"/>
         <job name="archive" image="moqui-build" pool="linux" timeout-minutes="180">

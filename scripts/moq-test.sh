@@ -34,13 +34,15 @@ case "$FIX" in
         ;;
 esac
 trap 'rm -rf "$FIX"' EXIT
-# glslc is a stub here, new enough for candle's shaders, so the ML helper's builds have candle's Vulkan (and the archive
-# takes them); the checks of the build's own cargo runs (mlh) name none: the lookup takes GLSLC alone when it is set
-# (docs/Build-Test.md, The ML helpers). The old one fails the shader check.
-mkdir -p "$FIX/glslc/bin" "$FIX/glslc-old"
+# glslc is a stub here, with every extension candle's shaders take, so the ML helper's builds have candle's Vulkan (and
+# the archive takes them); the checks of the build's own cargo runs (mlh) name none: the lookup takes GLSLC alone when
+# it is set (docs/Build-Test.md, The ML helpers). The old one (Debian 13's) compiles a compute shader but not one with
+# GL_EXT_bfloat16; the broken one compiles none.
+mkdir -p "$FIX/glslc/bin" "$FIX/glslc-old" "$FIX/glslc-broken"
 printf '#!/bin/sh\necho "shaderc v2026.1 glslc"\n' >"$FIX/glslc/bin/glslc"
-printf '#!/bin/sh\n[ "$1" != -fshader-stage=compute ] || exit 1\necho "shaderc v2025.2"\n' >"$FIX/glslc-old/glslc"
-chmod +x "$FIX/glslc/bin/glslc" "$FIX/glslc-old/glslc"
+printf '#!/bin/sh\nif [ "$1" = -fshader-stage=compute ]; then ! grep -q GL_EXT_bfloat16; exit; fi\necho "shaderc v2025.2"\n' >"$FIX/glslc-old/glslc"
+printf '#!/bin/sh\n[ "$1" != -fshader-stage=compute ] || exit 1\necho "shaderc v1"\n' >"$FIX/glslc-broken/glslc"
+chmod +x "$FIX/glslc/bin/glslc" "$FIX/glslc-old/glslc" "$FIX/glslc-broken/glslc"
 export GLSLC=$FIX/glslc/bin/glslc
 pass=0
 fail=0
@@ -427,15 +429,24 @@ if [ "$(uname -s)" != Darwin ]; then
     check "run builds the ML helper with Vulkan too" 0 'cargo build --profile release -p moqui-ml-helper --features vulkan$' -- \
         mlh env GLSLC="$FIX/glslc/bin/glslc" "$M" run
     check "without glslc the build warns how to install it" 0 'sudo apt install glslc' -- mlh "$M" build
-    check "the warning names each system" 0 'Ubuntu 26.04.*Debian 13.s is too old.*sudo dnf install glslc.*sudo pacman -S shaderc.*sudo zypper install shaderc.*winget install KhronosGroup.VulkanSDK.*set GLSLC' -- \
+    check "the warning names each system" 0 'Debian, Ubuntu: *sudo apt install glslc.*sudo dnf install glslc.*sudo pacman -S shaderc.*sudo zypper install shaderc.*winget install KhronosGroup.VulkanSDK.*set GLSLC' -- \
         sh -c "env MOQ_ML_HELPER= MOQ_DRY_RUN=1 GLSLC='$FIX/no-glslc' '$M' build 2>&1 | paste -sd' ' -"
     check "a GLSLC that does not run is named" 0 "GLSLC is set to $FIX/no-glslc, which does not run" -- mlh "$M" build
     lacks "a GLSLC that does not run is not passed over for the PATH" 'features vulkan' -- \
         mlh env PATH="$FIX/glslc/bin:$PATH" "$M" build
-    check "a glslc too old for the shaders is named with its version" 0 \
-        "$FIX/glslc-old/glslc \\(shaderc v2025.2\\) is too old for candle.s Vulkan shaders" -- \
+    check "a glslc that compiles no compute shader is named with its version" 0 \
+        "$FIX/glslc-broken/glslc \\(shaderc v1\\) does not compile a compute shader" -- \
+        mlh env GLSLC="$FIX/glslc-broken/glslc" "$M" build
+    lacks "a glslc that compiles no compute shader builds the helper without Vulkan" 'features vulkan' -- \
+        mlh env GLSLC="$FIX/glslc-broken/glslc" "$M" build
+    # Debian 13's glslc has no GL_EXT_bfloat16: Vulkan all the same, less the variant that needs it, said
+    check "a glslc without GL_EXT_bfloat16 still builds Vulkan" 0 \
+        "env GLSLC=$FIX/glslc-old/glslc cargo build --profile release -p moqui-ml-helper --features vulkan$" -- \
         mlh env GLSLC="$FIX/glslc-old/glslc" "$M" build
-    lacks "a glslc too old builds the helper without Vulkan" 'features vulkan' -- mlh env GLSLC="$FIX/glslc-old/glslc" "$M" build
+    check "it names the variant left out" 0 \
+        "$FIX/glslc-old/glslc \\(shaderc v2025.2\\) has no GL_EXT_bfloat16: candle.s Vulkan is built without its matmul_cm_bf16 shader variant" -- \
+        mlh env GLSLC="$FIX/glslc-old/glslc" "$M" build
+    lacks "a glslc with every extension names no variant" 'shader variant' -- mlh env GLSLC="$FIX/glslc/bin/glslc" "$M" build
     # a helper of a plain cargo build (no Vulkan) beside moqui, which --nobuild runs: said, glslc being here
     rm -f "$R/cargo.log"
     env MOQ_ML_HELPER= GLSLC="$FIX/no-glslc" "$M" build >/dev/null 2>&1
@@ -1351,6 +1362,8 @@ if [ "$(uname -s)" != Darwin ]; then
         env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
     lacks "release-test runs no step before refusing" 'cargo|results in' -- \
         env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip regression,acceptance,clients,android,source
+    check "release-test takes a glslc without GL_EXT_bfloat16 (Debian 13's)" 0 'moq archive --ml-helper-downloads' -- \
+        env GLSLC="$FIX/glslc-old/glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
     check "release-test --skip build needs no glslc" 0 'skipped release build \(--skip build\)' -- \
         env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
 fi

@@ -168,18 +168,21 @@ builds it too:
   ([Candle-Vulkan](../plans/Candle-Vulkan.md) VK2, VK3) when `glslc` is found:
   - **glslc** compiles candle's Vulkan shaders when the helper builds, as `nvcc` does CUDA's kernels. The build looks
     for it as candle's build does: `GLSLC` when it is set (a path, or a name on the `PATH`; only it), else `glslc` on
-    the `PATH`. It must run and be new enough for the shaders, which need `GL_EXT_bfloat16` (shaderc 2026.1, glslang
-    16, or newer: Ubuntu 26.04's and Fedora 44's are; Debian 13's 2025.2 is not): the build compiles a small shader
-    with it first. Found, the helper is built with `--features vulkan` and `GLSLC` naming it, and a failure of that
-    build stops the build. Not found (none, one that does not run, or one too old, with its version), `./moq build`
-    warns, naming the package to install on each system, and builds the helper without Vulkan; the rest of the build
-    goes on. The packages: Ubuntu 26.04 `sudo apt install glslc` (Debian 13's is too old: the LunarG Vulkan SDK, or
-    set `GLSLC`), Fedora `sudo dnf install glslc`, Arch `sudo pacman -S shaderc`, openSUSE `sudo zypper install
-    shaderc`, Windows the LunarG Vulkan SDK (`winget install KhronosGroup.VulkanSDK`, which puts `glslc.exe` on the
-    `PATH`); elsewhere set `GLSLC` to the compiler's path. The build image (`podman/Containerfile.build`, Debian 13)
-    installs none, so the images' helpers have no Vulkan. macOS has no Vulkan build: Metal is its GPU.
+    the `PATH`. It must run and compile a compute shader: the build compiles a small one with it first. Found, the
+    helper is built with `--features vulkan` and `GLSLC` naming it, and a failure of that build stops the build. One
+    without an optional extension of the shaders builds all but the variants that need it, which candle's build leaves
+    out with a cargo warning and `./moq build` names: without `GL_EXT_bfloat16` (shaderc 2026.1, glslang 16, or newer
+    have it: Ubuntu 26.04's and Fedora 44's; Debian 13's 2025.2 has not) the bf16 product on cooperative matrices,
+    `matmul_cm_bf16`, whose products the backend runs on its other kernels. Not found (none, one that does not run,
+    or one that compiles no compute shader, with its version), `./moq build` warns, naming the package to install on
+    each system, and builds the helper without Vulkan; the rest of the build goes on. The packages: Debian and Ubuntu
+    `sudo apt install glslc`, Fedora `sudo dnf install glslc`, Arch `sudo pacman -S shaderc`, openSUSE `sudo zypper
+    install shaderc`, Windows the LunarG Vulkan SDK (`winget install KhronosGroup.VulkanSDK`, which puts `glslc.exe`
+    on the `PATH`); elsewhere set `GLSLC` to the compiler's path. The build image (`podman/Containerfile.build`,
+    Debian 13) installs Debian's and sets `GLSLC`, so the helpers it builds, CI's release among them, have Vulkan less
+    `matmul_cm_bf16`. macOS has no Vulkan build: Metal is its GPU.
   - The helper's `--version` names what it was built with (`built with cpu, vulkan`). `./moq run --nobuild` and the
-    other tasks that take a built helper warn when it has no Vulkan though a `glslc` new enough is here (a plain `cargo
+    other tasks that take a built helper warn when it has no Vulkan though a `glslc` is here (a plain `cargo
     build -p moqui-ml-helper`, which has no `--features vulkan`; `./moq build` replaces it).
   - Vulkan adds 1.3 MiB to the stripped helper (0.4 MiB gzipped), and the build of its shaders about a second.
   - The helper opens the Vulkan loader (`libvulkan.so.1`, `vulkan-1.dll`) only when it looks for a GPU, so it runs
@@ -251,8 +254,8 @@ for the shaders it ports and which candle-core's quantized code and the CUDA and
 port ggml's and llama.cpp's), each text once with the crates it covers, and the MIT or Apache-2.0 terms for a crate
 with no file. The notices are made, and a download already there refused (unless `-f`), before the archive is
 written. The files' modes, owners (0) and times (the commit's) are the same whoever builds them, and a macOS tar
-carries no extended attributes. CI's `release` pipeline writes them with the archive; its image needs a `glslc` new
-enough (Debian 13's is not), or `./moq archive` refuses its helper.
+carries no extended attributes. CI's `release` pipeline writes them with the archive; its image's `glslc` (Debian
+13's) gives its helper Vulkan, less `matmul_cm_bf16`.
 
 **Sizes** (x86_64 Linux, release, Dec 9, 2026; stripped, and that gzipped with `-9`):
 
@@ -1178,7 +1181,7 @@ order:
 6. The release build and archive, as CI's `release` pipeline makes them: `./moq build --release`, `./moq archive
    --ml-helper-downloads` (the helpers' downloads beside it, [The ML helpers](#the-ml-helpers)), and `moqui embedded
    checksum` for the parts built in ([Run-Deploy](Run-Deploy.md)). A release's helper has candle's Vulkan, so on Linux
-   and Windows `./moq release-test` refuses to start without a `glslc` new enough, with how to install one (`--skip
+   and Windows `./moq release-test` refuses to start without a `glslc`, with how to install one (`--skip
    build` runs the rest), as `./moq archive` refuses a helper built without it.
 7. For an upgrade, the target runtime's conf: boot it once (a conf with a retired `default-property` or a `${}` in an
    attribute refuses to start, naming each), and check its names with `moqui conf env`
