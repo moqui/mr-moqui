@@ -24,6 +24,10 @@ fn setting(value: Value) -> OfferedSetting {
 fn a_value_is_read_as_its_type_and_held_to_its_bounds() {
     let contexts = setting(json!({"name": "contexts", "type": "integer", "min": 1, "max": 16}));
     assert_eq!(contexts.read("4"), Ok(Some(json!(4))));
+    // a whole number however written is kept as one
+    assert_eq!(contexts.read("2.0"), Ok(Some(json!(2))));
+    assert_eq!(contexts.read("2e0"), Ok(Some(json!(2))));
+    assert!(contexts.read("2.0").unwrap().unwrap().is_i64());
     assert_eq!(contexts.read(" "), Ok(None));
     assert!(contexts.read("0").unwrap_err().contains("1 to 16"));
     assert!(contexts.read("2.5").unwrap_err().contains("1 to 16"));
@@ -90,4 +94,17 @@ fn what_is_offered_is_checked_as_written() {
     assert!(own.unwrap_err().contains("its own settings"));
     // an unknown field is a mistake in the catalog
     assert!(serde_json::from_value::<OfferedSetting>(json!({"name": "x", "type": "boolean", "default": 1})).is_err());
+}
+
+#[test]
+fn a_thread_count_is_held_to_this_machines_cpus() {
+    let threads =
+        setting(json!({"name": "decode_threads", "type": "integer", "min": 0, "max": 1024, "max_of": "cpus"}));
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    assert_eq!(threads.max_here(), Some(cpus as f64));
+    assert_eq!(threads.read(&cpus.to_string()), Ok(Some(json!(cpus))));
+    assert_eq!(
+        threads.read(&(cpus + 1).to_string()).unwrap_err(),
+        format!("decode_threads {} is not 0 to {cpus}", cpus + 1)
+    );
 }

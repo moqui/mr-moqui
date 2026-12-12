@@ -115,7 +115,16 @@ fn the_plan_says_what_goes_on_each_device_and_the_contexts() {
     );
     assert_eq!(
         lines[2],
-        "2 contexts of 131072 tokens (chosen from the memory the weights leave), their caches 5.0 GiB at f16"
+        "2 contexts of 131072 tokens (chosen from the memory the weights leave), their caches 5.0 GiB (the attention \
+         cache at f16, QSA's block keys at f32)"
+    );
+    let kept = plan_lines(&PlanReport {
+        reserve_others: 8 * GIB,
+        ..plan.clone()
+    });
+    assert!(
+        kept[2].contains("keeping 8.0 GiB on each GPU it uses for the other models"),
+        "{kept:?}"
     );
     let one = PlanReport {
         second_device: None,

@@ -152,14 +152,17 @@ pub fn plan_lines(plan: &PlanReport) -> Vec<String> {
         ));
     }
     lines.push(format!(
-        "{} context{} of {} tokens ({}), their caches {} at {}",
+        "{} context{} of {} tokens ({}), their caches {} (the attention cache at {}, QSA's block keys at f32)",
         plan.contexts,
         if plan.contexts == 1 { "" } else { "s" },
         plan.context,
-        if plan.contexts_chosen {
-            "chosen from the memory the weights leave"
-        } else {
-            "as set"
+        match (plan.contexts_chosen, plan.reserve_others) {
+            (true, 0) => "chosen from the memory the weights leave".to_string(),
+            (true, kept) => format!(
+                "chosen from the memory the weights leave, keeping {} on each GPU it uses for the other models",
+                size_text(kept)
+            ),
+            (false, _) => "as set".to_string(),
         },
         size_text(plan.cache),
         plan.kv_cache

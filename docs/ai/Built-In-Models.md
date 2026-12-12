@@ -76,7 +76,7 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `family` | The family it is a variant of (`qwen3-asr`): a binding may name the family, which resolves when a session opens ([Families](#families)). Lower case as an id, never a model's id; a family's variants share a mode. |
 | `devices` | `gpu`, `cpu` or both (absent): what the variant is meant for among its family's. A family prefers a `["gpu"]` variant on a GPU. |
 | `keeps_up_on` | Device classes (as `dtype_on` names them: `cpu`, `cuda`, `metal`, `burn-cpu`, `burn-cuda`, `vulkan`, `burn-metal`; absent is every one): where the variant keeps up live, for its family. A family passes over it on a device of another class (Qwen3-TTS on Burn's Vulkan; [Families](#families)), unless that leaves the family nothing at all; a binding of the model's own id runs it anywhere. For a model meant for a GPU alone (`devices` `["gpu"]`), the GPU build of the helper its Set up page names when that is not here ([Setting up a model](#setting-up-a-model)). |
-| `settings_offered` | The settings of its `settings` an administrator may set on its Set up page, in the order shown: each `name` (the key its script reads), `type` (`integer`, `number`, `choice` or `boolean`), `min` and `max` for a number, `choices` for a choice, and optional `title`, `unset` (what the model does with no value, where `settings` gives none: `as many as the GPUs hold beside the weights`) and `description`. A value is checked against it before it is kept (`moqui_ml_meta::catalog::offered`); an entry whose own `settings` break it, or that offers a name twice, is skipped. A setting not offered is still the script's, set in the JSON of Settings. |
+| `settings_offered` | The settings of its `settings` an administrator may set on its Set up page, in the order shown: each `name` (the key its script reads), `type` (`integer`, `number`, `choice` or `boolean`), `min` and `max` for a number (and `max_of` `cpus`, this machine's logical CPUs, for a thread count), `choices` for a choice, and optional `title`, `unset` (what the model does with no value, where `settings` gives none: `as many as the GPUs hold beside the weights`) and `description`. A value is checked against it before it is kept (`moqui_ml_meta::catalog::offered`); an entry whose own `settings` break it, or that offers a name twice, is skipped. A setting not offered is still the script's, set in the JSON of Settings. |
 | `agent` | For a chat model: how its Set up page makes an `LlmModel` for agents, as a conf `model` element says it: `tier` (`fast`, `balanced`, `thorough`), `max_output`, and `reasoning`, a JSON object per reasoning level (`none`, `low`, `medium`, `high`, `max`) merged into the request, the levels its chat template takes (Qwen4's `{"reasoning_effort": "off"}` to `"xhigh"`). |
 
 An entry that does not parse or check (an unknown field, a floating revision, a pickle, a path with `..`, a repeated id)
@@ -168,10 +168,15 @@ pinned revision with only the files its script reads:
   conversation (`cache`) between turns: the whole of it and a snapshot where its messages end, a next turn going on
   from the longer that its prompt starts with (its recurrent layers cannot be cut back to a common prefix, as
   `chat.js`'s caches are). `contexts` conversations stay on the GPUs, each with caches for the whole context: with
-  none set, as many as the GPUs hold beside the weights, from 1 to 8 (its plan places the model for one first, then
-  takes the most contexts that keep every weight it placed on the GPUs within their budgets; `Plan::new` and
-  `Plan::split` in `ops/qwen4/placement.rs`, the memory of a context being its caches and, past the first, the four
-  recurrent states a batched step keeps), and the engine shares the loaded model among that many sessions. A call for
+  none set, its plan chooses them at its load, from 1 to 8, leaving room for others (the user, 2026-12-12): it places
+  the model for one context first, then takes the most contexts that move no layer (no experts off the GPU, no layer
+  to the second GPU) and leave `reserve_others_mb` (8192) free on each GPU it uses for the other models; the first
+  context, and contexts set by hand, are not held to the reserve (`Plan::new`, `Plan::split` and `Plan::shared` in
+  `ops/qwen4/placement.rs`; a context's memory is its caches and, past the first, the four recurrent states a batched
+  step keeps). The default reserve holds the framework's GPU variants beside it: Qwen3-ASR 1.7B (4.4 GiB at bf16 and
+  1 GiB of working memory), Qwen3-TTS 1.7B (4.2 GiB, 1.5 GiB) and the embedder (1.1 GiB, 1 GiB), 13.2 GiB in all, laid
+  on two GPUs as TTS on one and ASR with the embedder on the other: the larger, 7.5 GiB, rounded up. The loaded model
+  says its number (`contexts` on its model), and the engine shares it among that many sessions. A call for
   another parks the one used longest ago in RAM (its states and its caches as far as it goes) and resumes
   its own, to the token, when it was parked: a conversation of 12,000 tokens and its snapshot park in 0.08 s and
   resume in 0.03 at fp8 (0.11 and 0.05 at f16), most of a short one's 0.06 and 0.02 its recurrent state (66 MB a
@@ -494,8 +499,8 @@ environment name, `moqui_conf__ml__download=auto`):
   models are unloaded to make room when that makes it fit; a model that would not fit with them gone is refused with
   the numbers, and none is unloaded for it. System's fit mark (fits, tight, too large) is the same check.
 - **A model sessions share** (its catalog settings' `batches`: Qwen4) is loaded once for up to `contexts` sessions
-  (for one that places itself with none set, the number its plan chooses before the load, given to its script in its
-  settings, or its loaded model's),
+  (with none set, as many as its loaded model says, its `contexts`: Qwen4's plan chooses them at its load; one until
+  it has loaded),
   which hold it at once on one thread: a caller joins its slot without a thread of its own (past `max_concurrent`),
   and past `contexts` waits for a place (the queue's timeout) rather than loading another copy. Its calls are stepped
   together by the script, and its `reset` runs when the last session leaves. Measured (2026-12-12,
@@ -908,12 +913,15 @@ AgentAdmin's) is the page for what running it takes, before its files are here a
   or what an unset one does, what it takes and what it does. Change sets one alone on the row's `settingsJson`, read
   as its type and refused outside its range or choices (`contexts 99 is not 1 to 16`); empty clears it. A choice or a
   boolean is a drop-down. The page says they apply at the model's next load. Qwen4 offers its contexts, cache type,
-  second GPU, drafted tokens, parked memory, experts in RAM, prompt piece, reserve, engram cache, decode threads,
-  thinking and sampling; the Qwen3 chat models their sampling and kept conversations.
+  second GPU (not the Metal variant), drafted tokens, parked memory, experts in RAM, prompt piece, reserve, what is
+  kept for other models, engram cache (charged against the RAM at admission, as parked memory is), decode threads (at
+  most this machine's logical CPUs), thinking and sampling; the Qwen3 chat models their sampling and kept conversations.
 - **Where it would load** (a model that places itself): the plan's answer at its settings, before a load: what goes on
   the GPU (of what it may use: the weights besides the experts with the caches and the working area, and the experts of
   how many layers), the first layers on a second GPU, the experts left in RAM, and the contexts of how many tokens (and
-  whether the plan chose their number) with their caches and type; the plan's one-line summary below. At settings
+  whether the plan chose their number, with what it keeps on each GPU for the other models) with their caches (the
+  attention cache at its type, QSA's block keys at f32); the plan's one-line summary below. The load chooses its
+  contexts again against the free memory then, so the number loaded may differ from the preview's. At settings
   that do not fit, the plan's refusal with its numbers. It is the model helper's answer (`ask_place`), worked out
   while the model is not loaded and the helper runs; otherwise the page says why there is none yet (its files not
   here, the helper not started, the model loaded). After a load that was refused (an admission refusal, or a load or

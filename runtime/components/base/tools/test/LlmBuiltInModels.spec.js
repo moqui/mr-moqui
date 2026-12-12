@@ -11,6 +11,8 @@ const SERVICES = "org.moqui.agent.LocalModelServices."
 // an AgentAdmin holder with ML_MODEL_ADMIN and one without; the framework ships neither
 const ADMIN_ID = "SPEC_ML_ADMIN", ADMIN_NAME = "spec.ml.admin"
 const VIEWER_ID = "SPEC_ML_VIEWER", VIEWER_NAME = "spec.ml.viewer"
+// a user with neither permission, whom the setup services refuse
+const NOBODY_ID = "SPEC_ML_NOBODY", NOBODY_NAME = "spec.ml.nobody"
 const ADMINS = "SPEC_ML_ADMINS", VIEWERS = "SPEC_ML_VIEWERS"
 const systemRoot = "component://tools/screen/System.xml"
 // Qwen4 offers its placement and sampling settings and wants the CUDA helper; a small Qwen3 chat model gets the model
@@ -36,7 +38,7 @@ function removeAll() {
     ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", "in", [ADMINS, VIEWERS]).deleteAll()
     ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "in", [ADMINS, VIEWERS]).deleteAll()
     ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "in", [ADMINS, VIEWERS]).deleteAll()
-    ec.entity.find("moqui.security.UserAccount").condition("userId", "in", [ADMIN_ID, VIEWER_ID]).deleteAll()
+    ec.entity.find("moqui.security.UserAccount").condition("userId", "in", [ADMIN_ID, VIEWER_ID, NOBODY_ID]).deleteAll()
     ec.artifactExecution.enableAuthz()
 }
 
@@ -49,6 +51,7 @@ spec({
         const make = (entity, fields) => { const value = ec.entity.makeValue(entity); value.setFields(fields, true, null, null); value.create() }
         make("moqui.security.UserAccount", {userId: ADMIN_ID, username: ADMIN_NAME, userFullName: "Spec ML Admin"})
         make("moqui.security.UserAccount", {userId: VIEWER_ID, username: VIEWER_NAME, userFullName: "Spec ML Viewer"})
+        make("moqui.security.UserAccount", {userId: NOBODY_ID, username: NOBODY_NAME, userFullName: "Spec ML Nobody"})
         make("moqui.security.UserGroup", {userGroupId: ADMINS, description: "Spec built-in model administrators"})
         make("moqui.security.UserGroup", {userGroupId: VIEWERS, description: "Spec agent administrators"})
         for (const [group, permission] of [[ADMINS, "AgentAdmin"], [ADMINS, "ML_MODEL_ADMIN"], [VIEWERS, "AgentAdmin"]]) {
@@ -188,17 +191,28 @@ feature("A catalog model's offered settings are set one at a time, refused outsi
 feature("The Set up page shows where the model would load or why not yet, and the GPU helper it wants", {
     when() {
         const setup = asUser(VIEWER_NAME, () => call("get#LocalModelSetup", {localModelId: QWEN4}))
+        // a helper that said hello with a CUDA GPU wants nothing named (a GPU this build uses, NVIDIA's)
+        const built = asUser(VIEWER_NAME, () => call("get#BuiltInModels", {}))
+        const cudaHere = Array.from((built.hardware || {}).gpuList || []).some(gpu => gpu.usedText == "Used by this build" && gpu.vendor == "Nvidia")
+        // the three setup services refuse a user without AgentAdmin, with the same parameters that pass for one
+        const nobody = asUser(NOBODY_NAME, () => ({
+            get: call("get#LocalModelSetup", {localModelId: QWEN4}),
+            store: call("store#LocalModelSetting", {localModelId: QWEN4, settingName: "contexts", value: ""}),
+            make: call("create#LocalModelAgentModel", {localModelId: SMALL_CHAT}),
+        }))
         const test = ec.screen.makeTest().rootScreen(systemRoot).renderMode("qvt").withStaticData()
         const page = test.render("Llm/Models/BuiltInModel", {localModelId: QWEN4, lastStandalone: "true"}, null)
         const errors = Array.from(page.errorMessages || []).join(" | ")
         ec.message.clearErrors()
-        return {setup, errors, output: String(page.output || "")}
+        return {setup, cudaHere, nobody, errors, output: String(page.output || "")}
     },
-    then({setup, errors, output}) {
+    then({setup, cudaHere, nobody, errors, output}) {
         setup.errors == "" && setup.placesItself == true
         // the plan's answer (a helper running with the files here), else why it has none yet
         Array.from(setup.planList || []).length > 0 || String(setup.planNote).length > 0
-        String(setup.helperText).includes("moqui-ml-helper-cuda")
+        String(setup.helperText).includes("moqui-ml-helper-cuda") || (cudaHere && setup.helperText == null)
+        nobody.get.errors.includes("AgentAdmin") && nobody.get.settingList == null
+        nobody.store.errors.includes("AgentAdmin") && nobody.make.errors.includes("AgentAdmin")
         setup.mode == "chat" && setup.canMakeAgent == false
         errors == ""
         !output.includes("Error rendering") && !output.includes("Exception in render")

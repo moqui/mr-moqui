@@ -57,6 +57,9 @@ pub struct OfferedSetting {
     pub min: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<f64>,
+    /// A bound of this machine's that holds besides `max`: `cpus`, its logical CPUs (a thread count).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_of: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
     /// What the model does with no value (and none in the entry's `settings`): `as many as the GPUs hold`.
@@ -76,8 +79,11 @@ impl OfferedSetting {
             return Err(format!("setting '{name}': letters, digits and '_' only, at most 64"));
         }
         let number = matches!(self.kind, SettingKind::Integer | SettingKind::Number);
-        if !number && (self.min.is_some() || self.max.is_some()) {
-            return Err(format!("setting '{name}': min and max are for a number"));
+        if !number && (self.min.is_some() || self.max.is_some() || self.max_of.is_some()) {
+            return Err(format!("setting '{name}': min, max and max_of are for a number"));
+        }
+        if let Some(of) = self.max_of.as_deref().filter(|of| *of != "cpus") {
+            return Err(format!("setting '{name}': max_of '{of}': cpus"));
         }
         if let (Some(min), Some(max)) = (self.min, self.max) {
             if min > max {
@@ -89,6 +95,18 @@ impl OfferedSetting {
             (SettingKind::Choice, false) => Ok(()),
             (_, false) => Err(format!("setting '{name}': choices are for a choice")),
             (_, true) => Ok(()),
+        }
+    }
+
+    /// Its most: `max`, held to this machine's bound where `max_of` names one.
+    pub fn max_here(&self) -> Option<f64> {
+        let machine = match self.max_of.as_deref() {
+            Some("cpus") => std::thread::available_parallelism().map_or(Some(1.0), |n| Some(n.get() as f64)),
+            _ => None,
+        };
+        match (self.max, machine) {
+            (Some(max), Some(machine)) => Some(max.min(machine)),
+            (max, machine) => max.or(machine),
         }
     }
 
@@ -112,7 +130,7 @@ impl OfferedSetting {
                 } else {
                     "a number"
                 };
-                match (self.min, self.max) {
+                match (self.min, self.max_here()) {
                     (Some(min), Some(max)) => format!("{} to {}", number_text(min), number_text(max)),
                     (Some(min), None) => format!("{whole} from {}", number_text(min)),
                     (None, Some(max)) => format!("{whole} up to {}", number_text(max)),
@@ -141,7 +159,8 @@ impl OfferedSetting {
                     return refused("a number");
                 };
                 let integer = self.kind == SettingKind::Integer;
-                let within = self.min.is_none_or(|min| number >= min) && self.max.is_none_or(|max| number <= max);
+                let within =
+                    self.min.is_none_or(|min| number >= min) && self.max_here().is_none_or(|max| number <= max);
                 if (integer && number.fract() != 0.0) || !within {
                     return refused(&self.allowed_text());
                 }
@@ -164,13 +183,16 @@ impl OfferedSetting {
                 "false" | "no" | "n" => Value::Bool(false),
                 _ => Value::String(text.to_string()),
             },
+            // a whole number however written (`2.0`, `2e0`) is kept as one, which a script or the engine reads as such
             SettingKind::Integer => match text.parse::<i64>() {
                 Ok(n) => Value::from(n),
-                Err(_) => text
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(serde_json::Number::from_f64)
-                    .map_or_else(|| Value::String(text.to_string()), Value::Number),
+                Err(_) => match text.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n.fract() == 0.0 && n.abs() < 9.0e15 => Value::from(n as i64),
+                    Ok(n) => {
+                        serde_json::Number::from_f64(n).map_or_else(|| Value::String(text.to_string()), Value::Number)
+                    }
+                    Err(_) => Value::String(text.to_string()),
+                },
             },
             SettingKind::Number => text
                 .parse::<f64>()
