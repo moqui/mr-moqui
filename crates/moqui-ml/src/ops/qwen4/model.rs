@@ -653,6 +653,7 @@ impl Qwen4 {
                 cache: (sizes.kv_per_token + sizes.layer_index_per_token.iter().sum::<u64>())
                     * config.context as u64
                     * contexts as u64,
+                reserve_others: 0,
             }
         } else {
             let free = crate::device::gpu_memory(&device).and_then(|m| m.available_bytes);

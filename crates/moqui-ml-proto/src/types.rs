@@ -599,6 +599,9 @@ pub struct PlanReport {
     pub contexts: usize,
     pub contexts_chosen: bool,
     pub cache: u64,
+    /// What chosen contexts leave free on each GPU the plan uses for the other models (0 when the contexts were set).
+    #[serde(default)]
+    pub reserve_others: u64,
     pub kv_cache: String,
     /// The plan in a line, as the model's log says it at a load.
     pub text: String,

@@ -14,7 +14,7 @@
 
 //! Qwen4 (plans/Qwen4-Local.md §5): the whole model in Rust ([`crate::ops::qwen4`]), a model script in control.
 //! `ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
-//! cpu_expert_layers, engram_cache_mb, reserve_mb, decode_threads})` loads it, placed by its own plan over the device, a
+//! cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads})` loads it, placed by its own plan over the device, a
 //! second GPU and the RAM (with room for the caches of `contexts` contexts; with none given, as many as its plan finds
 //! room for beside the weights, `model.contexts`); `model.context({seed})` gives a
 //! `Qwen4Context` for the model's context length, its caches allocated then. A context's `snapshot()` shares them (only
@@ -116,6 +116,9 @@ fn placement(s: &mut Scope<'_>, ml: &Ml, o: Option<&ObjectRef>) -> Res<Placement
     }
     if let Some(n) = get_num(s, o, "engram_cache_mb")? {
         config.engram_cache = n.max(0.0) as u64 * MIB;
+    }
+    if let Some(n) = get_num(s, o, "reserve_others_mb")? {
+        config.reserve_others = n.max(0.0) as u64 * MIB;
     }
     if let Some(n) = get_num(s, o, "reserve_mb")? {
         config.reserve = n.max(0.0) as u64 * MIB;

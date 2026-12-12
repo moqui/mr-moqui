@@ -247,10 +247,12 @@ fn with_cache() -> ModelSizes {
     }
 }
 
-/// A config with no contexts set (the plan chooses), the cache at f32 for a context of 1M tokens.
+/// A config with no contexts set (the plan chooses), the cache at f32 for a context of 1M tokens, and no reserve for
+/// other models (the tests of the reserve give one).
 fn auto(device_memory: u64) -> PlacementConfig {
     PlacementConfig {
         contexts: None,
+        reserve_others: 0,
         context: 1 << 20,
         kv_cache: KvCache::F32,
         ..config(device_memory)
@@ -268,7 +270,8 @@ fn contexts_not_set_are_chosen_from_what_the_weights_leave_free() {
     assert_eq!(plan.cache, 3 * GIB);
     assert!(plan.fixed + plan.device_experts <= plan.budget);
     assert!(
-        plan.describe().contains("3 contexts (chosen from the free memory)"),
+        plan.describe()
+            .contains("3 contexts (chosen from the free memory, 0.0 GB a GPU left for other models)"),
         "{}",
         plan.describe()
     );
@@ -315,19 +318,79 @@ fn chosen_contexts_are_at_most_eight_and_at_least_one() {
 }
 
 #[test]
-fn on_two_gpus_the_chosen_contexts_fit_both() {
-    // Each context's cache is the last layer's, on the device; its states the first layer's, on the second GPU. Three
-    // contexts move the third layer to the second GPU; a fourth's cache leaves the device only the last layer, and
-    // the second GPU no room for the other three: three.
+fn on_two_gpus_the_chosen_contexts_move_no_layer_to_the_second() {
+    // Each context's cache is the last layer's, on the device; its states the first layer's, on the second GPU. Two
+    // contexts fit with the same layers on each GPU (the device then full); a third would move a layer to the second
+    // GPU, which a chosen context never does: two.
     let two = PlacementConfig {
         second_device: Some("cuda:1".to_string()),
         ..auto(GIB * 11 / 2 + RUNTIME)
     };
+    let one = Plan::split(
+        &PlacementConfig {
+            contexts: Some(1),
+            ..two.clone()
+        },
+        &with_cache(),
+        None,
+        Some(8 * GIB),
+    )
+    .unwrap();
     let plan = Plan::split(&two, &with_cache(), None, Some(8 * GIB)).unwrap();
-    assert_eq!((plan.contexts, plan.contexts_chosen), (3, true));
-    assert_eq!(plan.second_layers, 3);
+    assert_eq!((plan.contexts, plan.contexts_chosen), (2, true));
+    assert_eq!((one.second_layers, plan.second_layers), (2, 2));
     assert!(plan.second_used <= plan.second_budget);
     assert_eq!(plan.second_budget, 8 * GIB - two.reserve);
+    // Three set by the operator move the third layer over: a set number is not held to the rule.
+    let three = PlacementConfig {
+        contexts: Some(3),
+        ..two
+    };
+    assert_eq!(
+        Plan::split(&three, &with_cache(), None, Some(8 * GIB))
+            .unwrap()
+            .second_layers,
+        3
+    );
+}
+
+#[test]
+fn chosen_contexts_leave_each_gpu_its_reserve_for_the_other_models() {
+    // One GPU of 12 GB: three contexts with no reserve (11.25 GB used), two when a GB is kept for other models, and
+    // one, never held to the reserve, when it keeps 8.
+    let at = |reserve_others: u64| PlacementConfig {
+        reserve_others,
+        ..auto(12 * GIB + RUNTIME)
+    };
+    let contexts = |c: &PlacementConfig| Plan::new(c, &with_cache(), None).unwrap().contexts;
+    assert_eq!(contexts(&at(0)), 3);
+    assert_eq!(contexts(&at(GIB)), 2);
+    let kept = Plan::new(&at(RESERVE_OTHERS), &with_cache(), None).unwrap();
+    assert_eq!((kept.contexts, kept.reserve_others), (1, RESERVE_OTHERS));
+    assert!(
+        kept.describe().contains("8.0 GB a GPU left for other models"),
+        "{}",
+        kept.describe()
+    );
+    // On two GPUs the second keeps its reserve too. With one context the device (7 GB) holds the last three layers
+    // and the second GPU (2.75 GB) the first; a second context fits both with the same layers (a quarter GB left on
+    // the device, none on the second), so a quarter GB kept for other models leaves one.
+    let two = |reserve_others: u64| PlacementConfig {
+        second_device: Some("cuda:1".to_string()),
+        reserve_others,
+        ..auto(7 * GIB + RUNTIME)
+    };
+    let second = |c: &PlacementConfig| Plan::split(c, &with_cache(), None, Some(GIB * 13 / 4)).unwrap();
+    let roomy = second(&two(0));
+    assert_eq!((roomy.contexts, roomy.second_layers), (2, 1));
+    assert_eq!(second(&two(GIB / 4)).contexts, 1, "the second GPU's reserve");
+    // Contexts the operator sets are not held to it.
+    let set = PlacementConfig {
+        contexts: Some(2),
+        ..at(RESERVE_OTHERS)
+    };
+    let plan = Plan::new(&set, &with_cache(), None).unwrap();
+    assert_eq!((plan.contexts, plan.reserve_others), (2, 0));
 }
 
 #[test]

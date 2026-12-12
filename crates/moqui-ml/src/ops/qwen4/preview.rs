@@ -55,7 +55,8 @@ impl PlacementConfig {
     /// The placement a Qwen4 model's settings (its catalog entry's, with its row's over them) give on `device`, as
     /// `ml/qwen4.js`'s `load` passes them: `max_tokens` the context (8192), `contexts` (none: the plan chooses),
     /// `kv_cache`, `mtp_drafts` above 0 the MTP block (2), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`,
-    /// `reserve_mb`, `decode_threads` and `second_device` (`auto`: another CUDA GPU that opens; `none`).
+    /// `reserve_mb`, `reserve_others_mb` (what chosen contexts leave each GPU for the other models), `decode_threads` and
+    /// `second_device` (`auto`: another CUDA GPU that opens; `none`).
     ///
     /// # Errors
     ///
@@ -82,6 +83,9 @@ impl PlacementConfig {
         }
         if let Some(n) = whole("reserve_mb") {
             config.reserve = n * MIB;
+        }
+        if let Some(n) = whole("reserve_others_mb") {
+            config.reserve_others = n * MIB;
         }
         config.cpu_decode_threads = whole("decode_threads").map(|n| n as usize);
         config.second_device = match settings.get("second_device").and_then(Value::as_str) {
@@ -192,6 +196,7 @@ pub fn report(plan: &Plan, config: &PlacementConfig) -> PlanReport {
         contexts: plan.contexts,
         contexts_chosen: plan.contexts_chosen,
         cache: plan.cache,
+        reserve_others: plan.reserve_others,
         kv_cache: kv_cache.to_string(),
         text: plan.describe(),
         refused: None,

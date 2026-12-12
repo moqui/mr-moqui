@@ -22,10 +22,11 @@
 //   replaces it). The context is `max_tokens` (an admin's `contextLength`), 8192 when not set; the attention cache is
 //   allocated for all of it at load, so the plan refuses a context that does not fit. The placement settings:
 //   `kv_cache` (`auto`, `f32`, `f16`, `fp8`), `second_device` (`auto`: another CUDA GPU when the first lacks room;
-//   `none`; `cuda:N`), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`, `reserve_mb`, `decode_threads`,
+//   `none`; `cuda:N`), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`, `reserve_mb`, `reserve_others_mb`
+//   (what contexts the plan chooses leave on each GPU for the other models, 8192), `decode_threads`,
 //   `mtp_drafts` (tokens the block drafts a step, 2; 0 loads no block), and `contexts` (conversations held on the
 //   device at once, each with its caches for the whole context; when not set, as many as the plan finds room for
-//   beside the weights, 1 to 8, which the engine also shares the model among).
+//   beside the weights, 1 to 8). The model says them as `contexts`, the sessions the engine shares it among.
 // - **Thinking.** `reasoning_effort` (`off`, `low`, `high`, `xhigh`: the template's; the conf's levels send it) says how
 //   much it thinks, `off` not at all; without it `enable_thinking` (false) says whether, at the template's `high`.
 // - **Sampling.** `temperature`, `top_k`, `top_p`, `min_p`, `presence_penalty` and `repetition_penalty`, each a call
@@ -84,6 +85,7 @@ function load(weights, conf) {
         cpu_expert_layers: c.cpu_expert_layers,
         engram_cache_mb: c.engram_cache_mb,
         reserve_mb: c.reserve_mb,
+        reserve_others_mb: c.reserve_others_mb,
         decode_threads: c.decode_threads
     })
     const tok = q.tokenizer()
@@ -101,6 +103,8 @@ function load(weights, conf) {
     return C.chat_model(tok, template, c, {
         q,
         slots,
+        // the sessions the engine lets share the model: a place each (its plan's number when the settings set none)
+        contexts: slots.length,
         eos,
         context,
         drafts,
