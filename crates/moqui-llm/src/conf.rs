@@ -261,6 +261,41 @@ impl EndpointConf {
             .to_string()
     }
 
+    /// Why the endpoint's key would cross the network in the clear: it has one (`api-key`, or an `api-key-env` naming
+    /// one that is set) and its URL is plain `http://` to a host that is not this machine (`localhost`, a name under
+    /// `.localhost`, `127.0.0.0/8`, `::1`, IPv4-mapped loopback). Said as a problem of the conf at its reading, naming
+    /// the scheme, host and port only (a URL may carry a token); the endpoint is still used.
+    pub fn plain_http_key(&self) -> Option<String> {
+        let keyed = self.api_key.as_ref().is_some_and(|key| !key.0.is_empty())
+            || self
+                .api_key_env
+                .as_deref()
+                .is_some_and(|name| !name.is_empty() && !moqui_lib::env::get_prop_or_env(name).is_empty());
+        let url = url::Url::parse(&self.url).ok()?;
+        if !keyed || url.scheme() != "http" {
+            return None;
+        }
+        let host = url.host()?;
+        let loopback = match &host {
+            url::Host::Domain(name) => {
+                let name = name.trim_end_matches('.').to_ascii_lowercase();
+                name == "localhost" || name.ends_with(".localhost")
+            }
+            url::Host::Ipv4(address) => address.is_loopback(),
+            url::Host::Ipv6(address) => {
+                address.is_loopback() || address.to_ipv4_mapped().is_some_and(|mapped| mapped.is_loopback())
+            }
+        };
+        let port = url.port_or_known_default().unwrap_or(80);
+        (!loopback).then(|| {
+            format!(
+                "llm-facade endpoint {} sends its key over plain http to http://{host}:{port}: use https (the \
+                 helper's --tls-cert, or a proxy that terminates TLS)",
+                self.id
+            )
+        })
+    }
+
     /// The key: `api-key`, else the property or environment variable `api-key-env` names. None sends no auth header.
     pub fn resolved_key(&self) -> Option<String> {
         self.api_key
@@ -330,6 +365,10 @@ pub struct ModelBehavior {
     /// `side-calls="false"`: no call besides a step's own (no intent hint, the deterministic compaction summary, no
     /// schema repair call). The agent evaluation's replay model has it, since a recording holds only the steps' replies.
     pub no_side_calls: bool,
+    /// `prompt-cache-key`: whether a call sends its conversation's id as `prompt_cache_key`, which a server keys its
+    /// prompt cache by (a `moqui-ml-helper serve`, OpenAI); `None` is the protocol's own: Responses sends it, Chat
+    /// Completions does not (some servers of it refuse a field they do not know).
+    pub prompt_cache_key: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -737,7 +776,10 @@ impl LlmConf {
                         "llm-facade endpoint {} is listed twice; the first is used",
                         endpoint.id
                     )),
-                    Ok(endpoint) => endpoints.push(endpoint),
+                    Ok(endpoint) => {
+                        problems.extend(endpoint.plain_http_key());
+                        endpoints.push(endpoint);
+                    }
                     Err(problem) => problems.push(problem),
                 }
             }
@@ -1122,7 +1164,12 @@ fn model_from(element: &MNode, problems: &mut Vec<String>) -> Result<ModelConf, 
     }
     if let Some(api) = element.first_named("api-config") {
         match json_object(api.text().as_deref().unwrap_or("")) {
-            Ok(patch) => model.api_config = Some(patch),
+            Ok(mut patch) => {
+                if let Some(problem) = take_cache_key_flag(&mut patch) {
+                    problems.push(format!("llm-facade model {id} api-config: {problem}"));
+                }
+                model.api_config = Some(patch);
+            }
             Err(problem) => problems.push(format!("llm-facade model {id} api-config: {problem}; it is left out")),
         }
     }
@@ -1167,6 +1214,17 @@ fn model_from(element: &MNode, problems: &mut Vec<String>) -> Result<ModelConf, 
         )),
     }
     behavior.no_side_calls = !flag(element, "side-calls", true);
+    behavior.prompt_cache_key = match attr(element, "prompt-cache-key").as_deref() {
+        None => None,
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        Some(other) => {
+            problems.push(format!(
+                "llm-facade model {id} prompt-cache-key {other} is not true or false; the protocol's own is used"
+            ));
+            None
+        }
+    };
     model.chars_per_token = number(element, "chars-per-token");
     model.disabled = flag(element, "disabled", false);
     Ok(model)
@@ -1201,6 +1259,20 @@ fn attr(node: &MNode, name: &str) -> Option<String> {
 
 fn number<T: FromStr>(node: &MNode, name: &str) -> Option<T> {
     attr(node, name).and_then(|text| text.parse().ok())
+}
+
+/// A boolean `prompt_cache_key` in an api-config (the model's `prompt-cache-key` flag written as a body field, which a
+/// patch would send as it is): taken out, and the problem said.
+pub(crate) fn take_cache_key_flag(patch: &mut serde_json::Value) -> Option<String> {
+    let map = patch.as_object_mut()?;
+    map.get("prompt_cache_key")
+        .is_some_and(serde_json::Value::is_boolean)
+        .then(|| {
+            map.remove("prompt_cache_key");
+            "a boolean prompt_cache_key is not sent (it would go as a field of every request): the model's \
+         prompt-cache-key attribute (LlmModel promptCacheKey) says whether its conversations' ids go"
+                .to_string()
+        })
 }
 
 fn flag(node: &MNode, name: &str, default: bool) -> bool {

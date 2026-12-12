@@ -213,7 +213,7 @@ Our own backend in the fork, shaped like the CUDA work: `candle-core`'s `vulkan`
 | RH1 | **Done 2026-12-12** (merge ba4383bff, follow-up 6ba103b8b): `crates/moqui-ml-api`, the translation (Chat Completions, Responses, models, embeddings, audio, rerank) and `ToolText`, with no server or candle in its tree; the gateway on it, unchanged but for embeddings held to 2,048 inputs and, on the built-in engine, sized; three review rounds | The gateway's tests pass on the moved code |
 | RH2 | **Done 2026-12-12** (merge f5938b81a, six review rounds; the churn tests opt-in). `moqui-ml-helper serve`: the HTTP routes above, streaming, keys, TLS, bounds, the sandbox with its listener | A serve-mode helper on loopback answers each route, and its tests run it so |
 | RH3 | **Done 2026-12-12** (merge ca98969b8, five review rounds; a real pull of qwen3-embedding-0.6b served standalone). Standalone: settings, embedded scripts and catalog, `pull` | A helper with no server downloads a model and serves it |
-| RH4 | The server on a remote helper: its conf, the docs, Assist's eval run through it on loopback | `moqui test tools --agents` on a remote helper's Qwen4 gives the local helper's pass rate |
+| RH4 | **Done 2026-12-12** (merge 4d34a9565, three review rounds; the eval through it is run at the end). The server on a remote helper: its conf, the docs, Assist's eval run through it on loopback | `moqui test tools --agents` on a remote helper's Qwen4 gives the local helper's pass rate |
 | RH5 | The downloads: release builds of each helper package, with `glslc` | The packages are published with a release |
 
 These phases do not wait on V1 to V5, except that the Vulkan package needs V6. RH1 and RH2 can go first or alongside.

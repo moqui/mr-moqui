@@ -447,3 +447,20 @@ fn on_a_gpu_that_shares_the_ram_the_chosen_contexts_fit_beside_the_whole_model()
     assert_eq!((plan.cpu_expert_layers, plan.cache), (0, 2 * GIB));
     assert!(plan.fixed + plan.device_experts <= plan.budget);
 }
+
+/// The working area holds a prompt's chunk and every context's pending token and drafts stepped beside it (a prompt run
+/// a piece a step); a chunk of 0, a prompt run whole, counts none.
+#[test]
+fn the_working_area_holds_a_chunk_and_each_contexts_step_beside_it() {
+    let at = |chunk: usize, contexts: usize| {
+        let config = PlacementConfig {
+            prefill_chunk: chunk,
+            contexts: Some(contexts),
+            ..config(64 * GIB)
+        };
+        Plan::new(&config, &sizes(), None).unwrap().fixed
+    };
+    let rows = 1 + super::super::context::MAX_DRAFTS as u64;
+    assert_eq!(at(512, 1) - at(0, 1), WORK_PER_TOKEN * (512 + rows));
+    assert_eq!(at(512, 4) - at(512, 1), WORK_PER_TOKEN * 3 * rows);
+}

@@ -23,8 +23,8 @@
 //!   [`MAX_PROMPT_CHARS`], [`MAX_TOOLS`] tools of names `[A-Za-z0-9_-]{1,64}`, a tool and a schema at most
 //!   [`MAX_SCHEMA_BYTES`] and [`MAX_DEPTH`] deep (a chat script makes untrusted text ordinary only that deep) and one the
 //!   grammar can hold ([`MAX_REQUIRED`]), [`MAX_STOPS`] stop strings.
-//! - **The body** ([`body`]) is the local protocol's: `max_tokens` (the caller's [`output_limit`]), `enable_thinking`,
-//!   the tools (only for `tool_choice` `auto` with no response schema), a `schema`, the cache's namespace (`cache`: the
+//! - **The body** ([`body`]) is the local protocol's: the options of the request's reasoning level on the model
+//!   ([`Ask::reason`]) under its sampling, `max_tokens` (the caller's [`output_limit`]), `enable_thinking`, the tools (only for `tool_choice` `auto` with no response schema), a `schema`, the cache's namespace (`cache`: the
 //!   caller's own and [`Ask::conversation`]) with `cache_whole`, so a kept cache is reused only by a prompt that starts
 //!   with all of its messages (a conversation's next turn, never another conversation however alike its start), and
 //!   `neutral_assistant`: the script makes the added tokens in every message ordinary text, the assistant's too (the
@@ -39,7 +39,7 @@ use std::collections::HashMap;
 
 use serde_json::{json, Map, Value as Json};
 
-use crate::request::Kind;
+use crate::request::{Effort, Kind};
 use crate::ApiError;
 
 /// The most messages (or input items) of a request.
@@ -94,8 +94,11 @@ pub struct Ask {
     pub sampling: Map<String, Json>,
     /// Several calls in one reply (else only the first is kept).
     pub parallel: bool,
-    /// Qwen3's thinking ([`thinking`]).
+    /// Qwen3's thinking ([`Ask::reason`]).
     pub thinking: bool,
+    /// The options the request's reasoning level gives the chat script (its model's own patch for the level, such as
+    /// Qwen4's `{"reasoning_effort": "high"}`; [`Ask::reason`]), under the body's own fields.
+    pub options: Map<String, Json>,
     /// The output limit sent ([`output_limit`]).
     pub max_tokens: u64,
     /// OpenAI's `prompt_cache_key` ([`MAX_CACHE_KEY_CHARS`] of `A-Z a-z 0-9 _ - . : @ / + =`).
@@ -115,6 +118,37 @@ impl Ask {
         let identity = json!({"key": self.cache_key, "user": self.end_user});
         let digest = Sha256::digest(identity.to_string().as_bytes());
         crate::hex(&digest[..16])
+    }
+
+    /// The reasoning `effort` the request asks for on a model whose levels are `levels` (a JSON object of options for
+    /// each of `none`, `low`, `medium`, `high` and `max`: a catalog entry's `agent.reasoning`, or a model's
+    /// `<reasoning>` patches), as the server's local endpoint applies a model's `<reasoning>` patch. The level's options
+    /// go to the chat script ([`Ask::options`]), under the body's own fields ([`body`]: the sampling, `max_tokens`,
+    /// `enable_thinking`, the cache's), and without `tools` and `schema`, which only the request gives. It thinks as
+    /// they say (`enable_thinking`, else a `reasoning_effort` other than `off` or `none`), else at medium effort or
+    /// more. No effort asked is no thinking and no options.
+    pub fn reason(&mut self, effort: Option<Effort>, levels: Option<&Map<String, Json>>) {
+        self.options.clear();
+        let Some(effort) = effort else {
+            self.thinking = false;
+            return;
+        };
+        if let Some(Json::Object(patch)) = levels.and_then(|levels| levels.get(effort.level())) {
+            self.options.clone_from(patch);
+            self.options.remove("tools");
+            self.options.remove("schema");
+        }
+        let effort_said = self
+            .options
+            .get("reasoning_effort")
+            .and_then(Json::as_str)
+            .map(|said| said != "off" && said != "none");
+        let said = self
+            .options
+            .get("enable_thinking")
+            .and_then(Json::as_bool)
+            .or(effort_said);
+        self.thinking = said.unwrap_or_else(|| effort.thinks());
     }
 
     /// Whether the reply is held to a call of a tool.
@@ -193,7 +227,8 @@ fn forced_note(ask: &Ask) -> Option<String> {
 /// The local protocol's chat body for `ask` to `model`: the messages (with a required call's [`forced_note`] in the
 /// system message), and the options the chat script takes; the cache's namespace is `caller` and `conversation`.
 pub fn body(ask: &Ask, model: &str, caller: &str, conversation: &str) -> Json {
-    let mut options = ask.sampling.clone();
+    let mut options = ask.options.clone();
+    options.extend(ask.sampling.clone());
     options.insert("max_tokens".to_string(), json!(ask.max_tokens));
     options.insert("enable_thinking".to_string(), json!(ask.thinking));
     if offers_tools(ask) {
@@ -660,6 +695,7 @@ pub fn read_chat(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
         parallel: fields.get("parallel_tool_calls").and_then(Json::as_bool) != Some(false),
         tools,
         thinking: false,
+        options: Map::new(),
         max_tokens: DEFAULT_OUTPUT,
         cache_key: cache_key_of(fields)?,
         end_user: end_user_of(fields),
@@ -754,6 +790,7 @@ pub fn read_responses(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
         parallel: fields.get("parallel_tool_calls").and_then(Json::as_bool) != Some(false),
         tools,
         thinking: false,
+        options: Map::new(),
         max_tokens: DEFAULT_OUTPUT,
         cache_key: cache_key_of(fields)?,
         end_user: end_user_of(fields),

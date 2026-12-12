@@ -152,8 +152,9 @@ impl Standalone {
     }
 
     /// The serve mode's settings: the `configure` the server would send (the engine's settings, the script directory,
-    /// the kernel cache, the models' own files locations) and a spec of each model offered. A model that cannot be
-    /// offered (not in a catalog, its files not here) is said in the log and left out.
+    /// the kernel cache, the models' own files locations), a spec of each model offered, and a chat model's options at
+    /// each reasoning level (its catalog entry's `agent.reasoning`). A model that cannot be offered (not in a catalog,
+    /// its files not here) is said in the log and left out.
     ///
     /// # Errors
     ///
@@ -161,9 +162,17 @@ impl Standalone {
     pub fn config(&self) -> Result<Config, String> {
         let scripts = self.script_dir()?;
         let mut models = Vec::new();
+        let mut reasoning = std::collections::BTreeMap::new();
         for model in self.offered() {
             match self.spec(&model, &scripts) {
-                Ok(spec) => models.push(spec),
+                Ok(spec) => {
+                    // a chat model's options at each reasoning level, as the server's conf gives them a local model
+                    let levels = self.catalog.get(&model.id).and_then(|entry| entry.agent.as_ref());
+                    if let Some(levels) = levels.filter(|agent| !agent.reasoning.is_empty()) {
+                        reasoning.insert(spec.id.clone(), levels.reasoning.clone().into_iter().collect());
+                    }
+                    models.push(spec);
+                }
                 Err(why) => tracing::error!(model = %model.id, "{why}; it is not offered"),
             }
         }
@@ -183,7 +192,11 @@ impl Standalone {
             files_locations: self.store.files_locations(),
             engine,
         };
-        Ok(Config { configure, models })
+        Ok(Config {
+            configure,
+            models,
+            reasoning,
+        })
     }
 
     /// The spec of `model` with the scripts in `scripts`: a carried script pinned to the binary's hash of it, which the

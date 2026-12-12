@@ -15,7 +15,7 @@
 use serde_json::{json, Map, Value as Json};
 
 use super::*;
-use crate::request::{prepare, Kind};
+use crate::request::{prepare, Effort, Kind};
 use crate::ApiError;
 
 fn refusal(error: ApiError) -> (u16, Json) {
@@ -202,6 +202,63 @@ fn the_body_holds_a_required_call_and_the_options() {
     assert_eq!(output_limit(None, Some(2000), None), 2000);
     assert_eq!(output_limit(None, None, None), DEFAULT_OUTPUT);
     assert_eq!(output_limit(Some(1 << 40), None, None), UNKNOWN_CONTEXT);
+}
+
+/// The request's effort on a model with levels of its own (Qwen4's `reasoning_effort`): the level's options go to the
+/// script, under the body's own fields (the sampling, `max_tokens`, `enable_thinking`, the cache's) and without `tools`
+/// or `schema`, and it thinks as they say; with no levels, or none for the effort, it thinks at medium or more; no
+/// effort asked is neither.
+#[test]
+fn the_effort_gives_the_models_options_for_its_level() {
+    let levels = json!({"none": {"reasoning_effort": "off"}, "medium": {"reasoning_effort": "low"},
+        "high": {"reasoning_effort": "high", "temperature": 0.5, "max_tokens": 9, "cache": "theirs",
+            "tools": [{"type": "function"}], "schema": {"type": "string"}}});
+    let levels = levels.as_object();
+    let mut ask = Ask {
+        messages: vec![json!({"role": "user", "content": "hi"})],
+        max_tokens: 100,
+        ..Ask::default()
+    };
+    ask.sampling.insert("temperature".to_string(), json!(0.2));
+    let options = |ask: &Ask| body(ask, "m", "ANN", "c")["options"].clone();
+
+    ask.reason(Some(Effort::High), levels);
+    let high = options(&ask);
+    assert_eq!(
+        (
+            &high["reasoning_effort"],
+            &high["enable_thinking"],
+            &high["temperature"],
+            &high["max_tokens"]
+        ),
+        (&json!("high"), &json!(true), &json!(0.2), &json!(100)),
+        "{high}"
+    );
+    // the body's own fields over the level's: the cache's namespace; a level gives no tools or schema
+    assert_eq!(high["cache"], "ANN\nc");
+    assert!(high.get("tools").is_none() && high.get("schema").is_none(), "{high}");
+    // medium is the model's low effort, which still thinks; none is off
+    ask.reason(Some(Effort::Medium), levels);
+    assert_eq!(
+        (&options(&ask)["reasoning_effort"], ask.thinking),
+        (&json!("low"), true)
+    );
+    ask.reason(Some(Effort::Off), levels);
+    assert_eq!(
+        (&options(&ask)["reasoning_effort"], ask.thinking),
+        (&json!("off"), false)
+    );
+    // a level the model has no options for, and a model with none: thinking at medium or more
+    ask.reason(Some(Effort::Low), levels);
+    assert!(options(&ask).get("reasoning_effort").is_none() && !ask.thinking);
+    ask.reason(Some(Effort::Max), None);
+    assert!(options(&ask).get("reasoning_effort").is_none() && ask.thinking);
+    ask.reason(None, levels);
+    assert!(options(&ask).get("reasoning_effort").is_none() && !ask.thinking);
+    assert_eq!(
+        [Effort::Off, Effort::Low, Effort::Medium, Effort::High, Effort::Max].map(Effort::level),
+        ["none", "low", "medium", "high", "max"]
+    );
 }
 
 /// The cache's namespace: the caller's own (the same for every conversation of one client), another for another

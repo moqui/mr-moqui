@@ -748,3 +748,37 @@ fn serve_runs_from_its_settings_with_a_model_in_a_files_location_of_its_own() {
     let ids: Vec<String> = all.config().unwrap().models.into_iter().map(|spec| spec.id).collect();
     assert_eq!(ids, ["tiny-embed"]);
 }
+
+/// A chat model's options at each reasoning level are its catalog entry's `agent.reasoning`, which the serve mode gives
+/// its script at a request's effort; a model with none has none.
+#[test]
+fn a_chat_model_offers_its_catalogs_reasoning_levels() {
+    let dir = Scratch(scratch("standalone-reasoning"));
+    let weights = safetensors();
+    let file = json!([{"path": "model.safetensors", "url": "https://models.example/w", "sha256": sha256(&weights),
+        "size": weights.len()}]);
+    let catalog = json!({"format": 1, "models": [
+        {"id": "tiny-chat", "mode": "chat", "script": "component://framework/ml/tiny_chat.js", "files": file,
+         "licence": {"code": "MIT", "weights": "MIT"}, "attribution": "Test", "working_memory_mb": 1,
+         "agent": {"reasoning": {"none": {"reasoning_effort": "off"}, "high": {"reasoning_effort": "high"}}}},
+        {"id": "plain-chat", "mode": "chat", "script": "component://framework/ml/tiny_chat.js", "files": file,
+         "licence": {"code": "MIT", "weights": "MIT"}, "attribution": "Test", "working_memory_mb": 1},
+    ]});
+    std::fs::write(dir.0.join("catalog.json"), catalog.to_string()).unwrap();
+    std::fs::create_dir_all(dir.0.join("scripts")).unwrap();
+    std::fs::write(dir.0.join("scripts/tiny_chat.js"), "({})").unwrap();
+    for id in ["tiny-chat", "plain-chat"] {
+        std::fs::create_dir_all(dir.0.join("models").join(id)).unwrap();
+        std::fs::write(dir.0.join("models").join(id).join("model.safetensors"), &weights).unwrap();
+    }
+    let text = "catalogs = [\"catalog.json\"]\nscripts = \"scripts\"\n[[model]]\nid = \"tiny-chat\"\n\
+                [[model]]\nid = \"plain-chat\"";
+    let standalone = Standalone::open(settings::parse(text, &dir.0, &flags()).unwrap()).unwrap();
+    let config = standalone.config().unwrap();
+    assert_eq!(config.models.len(), 2);
+    assert_eq!(
+        Json::Object(config.reasoning["tiny-chat"].clone()),
+        json!({"none": {"reasoning_effort": "off"}, "high": {"reasoning_effort": "high"}})
+    );
+    assert!(!config.reasoning.contains_key("plain-chat"));
+}
