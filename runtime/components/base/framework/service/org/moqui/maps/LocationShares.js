@@ -398,11 +398,8 @@ function checkGroups(groupIds) {
 }
 
 /** A JID's localpart as a username: XEP-0106's escapes undone (jane\40example.com is jane@example.com), in lower case. */
-function jidUsername(local) {
-    const escapes = {"20": " ", "22": '"', "26": "&", "27": "'", "2f": "/", "3a": ":", "3c": "<", "3e": ">", "40": "@"}
-    escapes["5c"] = "\\"
-    return local.replace(/\\(20|22|26|27|2f|3a|3c|3e|40|5c)/gi, (_, code) => escapes[code.toLowerCase()]).toLowerCase()
-}
+const jidUsername = local =>
+    ec.resource.script("component://framework/service/org/moqui/chat/XmppJids.js").execute("usernameOf", {localpart: local}).username
 
 /**
  * Whether these bare JIDs are contacts of the owner's XMPP roster (the other people of the owner's direct rooms): local

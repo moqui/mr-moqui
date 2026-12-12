@@ -71,8 +71,9 @@ along with this software (see the LICENSE.md file). If not, see
     </view-entity>
 
     <entity entity-name="XmppBlockedJid" package="moqui.xmpp" use="transactional" cache="never">
-        <description>A JID a user blocked (XEP-0191): its messages and presence do not reach the user's XMPP
-            sessions.</description>
+        <description>Another server's JID or domain a user blocked (XEP-0191): its messages and presence do not reach
+            the user's XMPP sessions. A JID of this server's user is not kept here: blocking it blocks that person in chat
+            (ChatUserBlock), one list for both (ChatBlocks.js, plans/Data-Model-Review.md fault S9).</description>
         <field name="userId" type="id" is-pk="true"/>
         <field name="jid" type="text-medium" is-pk="true"/>
         <field name="createdDate" type="date-time"/>

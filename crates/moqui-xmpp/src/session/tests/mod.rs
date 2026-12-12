@@ -1158,6 +1158,28 @@ async fn user_location_ends_at_its_time_a_blocked_owner_reaches_nothing_and_the_
     assert!(jane_tablet.out().is_empty());
 }
 
+/// A session keeps its block list; a change of the people blocked, in chat or another session, is pushed as a `blocks`
+/// notice and the list is read again (plans/Data-Model-Review.md, fault S9).
+#[tokio::test]
+async fn a_blocks_notice_makes_a_session_read_its_block_list_again() {
+    let (server, fake) = server();
+    let (mut jane, _) = sign_in(&server, "jane", JANE_PASSWORD, "laptop").await;
+    let ask = "<iq type='get' id='b'><blocklist xmlns='urn:xmpp:blocking'/></iq>";
+    assert!(!text_of(&jane.send(ask).await).contains("john.doe@moqui.local"));
+    fake.state
+        .lock()
+        .unwrap()
+        .blocks
+        .insert("U2".to_string(), vec!["john.doe@moqui.local".to_string()]);
+    // kept until told
+    assert!(!text_of(&jane.send(ask).await).contains("john.doe@moqui.local"));
+    server
+        .registry
+        .deliver_notice(&json!({"topic": "chatUser:U2", "userIds": ["U2"], "message": {"kind": "blocks"}}));
+    jane.pump().await;
+    assert!(text_of(&jane.send(ask).await).contains("john.doe@moqui.local"));
+}
+
 /// SEC-COM-20: a publish, a block or a push registration the services refuse past a cap is `resource-constraint`.
 #[tokio::test]
 async fn a_request_past_a_users_cap_is_a_resource_constraint() {
