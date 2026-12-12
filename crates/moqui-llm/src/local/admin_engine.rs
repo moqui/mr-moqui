@@ -71,7 +71,14 @@ impl Here {
                             continue;
                         };
                         if let Some(entry) = catalog.get(&row.id) {
-                            let checked = files_location_for(&row.id, location, &settings.runtime, &store, &catalog);
+                            let checked = files_location_for(
+                                &row.id,
+                                location,
+                                Some(row.files_mounted),
+                                &settings.runtime,
+                                &store,
+                                &catalog,
+                            );
                             store.set_files_location(entry, Some(checked));
                         }
                     }
@@ -490,13 +497,27 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
         let row = row_of(&entry.id).filter(|row| !row.is_hand());
         // a row changed since the engine took it (another server, a data load) is taken now, as a use would
         if let Ok(engine) = &here.engine {
-            engine.apply_files_location(&entry.id, row.and_then(|row| row.files_location.as_deref()));
+            engine.apply_files_location(&entry.id, row);
         }
         let status = here.store.status(entry);
+        // with its files location refused, what is left in its store directory is still shown (and Remove takes it)
+        let left = here
+            .store
+            .files_refused(&entry.id)
+            .map(|_| here.store.status_in_store(entry))
+            .filter(|left| *left != Status::Missing);
         let fit = here.fit_of(&entry.id, row);
         let gguf = entry.files.iter().any(|file| file.path.ends_with(".gguf"));
-        if status != Status::Missing {
-            let (size, state) = match status {
+        if status != Status::Missing || left.is_some() {
+            let (size, state) = match left.unwrap_or(status) {
+                Status::Partial { have, .. } if left.is_some() => (
+                    have,
+                    "Partly left in the store, not read while its files location is refused".to_string(),
+                ),
+                _ if left.is_some() => (
+                    entry.download_bytes(),
+                    "Left in the store, not read while its files location is refused".to_string(),
+                ),
                 Status::Partial { have, need } => (
                     have,
                     format!("Partly downloaded ({} of {})", size_text(have), size_text(need)),
@@ -1234,11 +1255,12 @@ pub(super) fn files_location(parameters: &Parameters, facade: &EntityFacade) -> 
             return Ok(BTreeMap::new());
         }
     }
-    let resolved = match text(parameters, "filesLocation") {
+    // whether it is a mount point is recorded now, so a disk not mounted later is refused, never written beneath
+    let checked = match text(parameters, "filesLocation") {
         None => None,
         Some(location) => {
-            match files_location_for(&id, &location, &here.settings.runtime, &here.store, &here.catalog) {
-                Ok(dir) => Some(dir.display().to_string()),
+            match files_location_for(&id, &location, None, &here.settings.runtime, &here.store, &here.catalog) {
+                Ok(own) => Some(own),
                 Err(why) => {
                     add_error(why);
                     return Ok(BTreeMap::new());
@@ -1246,6 +1268,8 @@ pub(super) fn files_location(parameters: &Parameters, facade: &EntityFacade) -> 
             }
         }
     };
+    let resolved = checked.as_ref().map(|own| own.dir.display().to_string());
+    let mounted = checked.as_ref().is_some_and(|own| own.mount);
     let _authz = disable_authz();
     let mut row = match facade
         .find(rows::LOCAL_MODEL)?
@@ -1262,20 +1286,30 @@ pub(super) fn files_location(parameters: &Parameters, facade: &EntityFacade) -> 
         }
     };
     row.set("filesLocation", opt(resolved.as_ref()));
+    row.set(
+        "filesMounted",
+        opt(resolved.as_ref().map(|_| if mounted { "Y" } else { "N" })),
+    );
     row.set("lastUpdatedByUserId", opt(current_user()));
     row.create_or_update(facade)?;
     match (&here.engine, here.catalog.get(&id)) {
         (Ok(engine), _) => {
-            engine.apply_files_location(&id, resolved.as_deref());
+            let taken = LocalModelRow {
+                id: id.clone(),
+                files_location: resolved.clone(),
+                files_mounted: mounted,
+                ..LocalModelRow::default()
+            };
+            engine.apply_files_location(&id, Some(&taken));
         }
         (Err(_), Some(entry)) => {
-            here.store
-                .set_files_location(entry, resolved.as_ref().map(|dir| Ok(std::path::PathBuf::from(dir))));
+            here.store.set_files_location(entry, checked.map(Ok));
         }
         (Err(_), None) => {}
     }
     Ok(out([
         ("filesLocation", opt(resolved)),
+        ("filesMounted", Value::Bool(mounted)),
         ("filesText", Value::string(here.files_text(&id))),
     ]))
 }

@@ -377,9 +377,23 @@ fn a_catalog_models_own_files_location_is_read_and_given_to_the_helper() {
     std::fs::rename(&own, disk.0.join("away")).unwrap();
     assert!(embed(&engine).is_err());
     std::fs::rename(disk.0.join("away"), &own).unwrap();
-    assert!(engine.apply_files_location("tiny-embed", Some(&own_text)));
+    let saved = LocalModelRow {
+        id: "tiny-embed".to_string(),
+        files_location: Some(own_text.clone()),
+        ..LocalModelRow::default()
+    };
+    assert!(engine.apply_files_location("tiny-embed", Some(&saved)));
     assert!(engine.status(&embedder).downloaded);
     assert_eq!(engine.engine().files_locations(), std::slice::from_ref(&own));
+    // set as another disk's mount point, and nothing mounted on it now: refused, never written beneath
+    let mounted = LocalModelRow {
+        files_mounted: true,
+        ..saved.clone()
+    };
+    assert!(engine.apply_files_location("tiny-embed", Some(&mounted)));
+    let unmounted = engine.store().files_refused("tiny-embed").expect("refused");
+    assert!(unmounted.contains("nothing is mounted"), "{unmounted}");
+    assert!(engine.apply_files_location("tiny-embed", Some(&saved)));
     // cleared: the store's directory
     *location.lock().unwrap() = None;
     assert!(engine.status(&embedder).downloaded, "the store's files");

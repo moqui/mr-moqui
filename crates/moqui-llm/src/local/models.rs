@@ -51,7 +51,7 @@ pub use moqui_ml_proto;
 
 use moqui_ml_meta::catalog::Catalog;
 use moqui_ml_meta::device::DeviceKind;
-use moqui_ml_meta::store::{Fetch, Sink, Store};
+use moqui_ml_meta::store::{is_mount_point, Fetch, OwnLocation, Sink, Store};
 use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, Isolation, TensorEngine as Engine};
 
 use moqui_core::context::ExecutionContextFactory;
@@ -284,7 +284,9 @@ impl MlSettings {
 }
 
 /// The system's own trees, and the shared and temporary ones, a catalog model's files location may be neither in nor
-/// above: Linux's and macOS's (whose `/etc`, `/var` and `/tmp` are under `/private`).
+/// above: Linux's and macOS's (whose `/etc`, `/var` and `/tmp` are under `/private`). Of `/var` only its system trees,
+/// so an ostree system's `/var/home`, `/var/mnt`, `/var/srv`, `/var/opt` and `/var/media` (where its `/home`, `/mnt`,
+/// `/srv`, `/opt` and `/media` lead) may hold one; `/var` itself holds them, so it may not be one.
 const SYSTEM_TREES: &[&str] = &[
     "/etc",
     "/proc",
@@ -295,7 +297,15 @@ const SYSTEM_TREES: &[&str] = &[
     "/usr",
     "/bin",
     "/sbin",
-    "/var",
+    "/var/lib",
+    "/var/log",
+    "/var/cache",
+    "/var/spool",
+    "/var/tmp",
+    "/var/run",
+    "/var/db",
+    "/var/mail",
+    "/var/backups",
     "/root",
     "/tmp",
     "/private/etc",
@@ -308,12 +318,13 @@ const SYSTEM_TREES: &[&str] = &[
 /// The system's library directories at the top of the file system.
 const SYSTEM_LIBS: &[&str] = &["lib", "lib32", "lib64", "libx32"];
 
-/// Directories a location may be in but not be: the users' homes.
-const NOT_ITSELF: &[&str] = &["/home", "/Users"];
+/// The directories of the users' homes (an ostree system's `/home` leads to `/var/home`).
+const HOMES: &[&str] = &["/home", "/Users", "/var/home"];
 
 /// Why `real`, a resolved directory, may not be a files location the helper reads and the store writes: `/`, a system
-/// tree or one above it, a library directory, `/home` or `/Users` itself, `home` (the server's user's) or one above it,
-/// or a hidden directory in `home` (`~/.ssh`, `~/.aws`). `None` when it may.
+/// tree or one above it, a library directory, the homes' directory or a user's home itself, a hidden directory of a
+/// user's home (`~/.ssh`, `~/.aws`) or a macOS user's `~/Library`, and the same of `home` (the server's user's) when
+/// it is elsewhere, or one above it. `None` when it may.
 fn denied(real: &Path, home: Option<&Path>) -> Option<String> {
     if real.parent().is_none() {
         return Some("is the whole file system".to_string());
@@ -332,8 +343,37 @@ fn denied(real: &Path, home: Option<&Path>) -> Option<String> {
     if top.as_deref().is_some_and(|top| SYSTEM_LIBS.contains(&top)) {
         return Some("is in the system's libraries".to_string());
     }
-    if NOT_ITSELF.iter().any(|dir| real == Path::new(dir)) {
-        return Some("is all the users' home directories".to_string());
+    let hidden = |inside: &Path| {
+        inside
+            .components()
+            .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+    };
+    for homes in HOMES.iter().map(Path::new) {
+        if homes.starts_with(real) {
+            return Some(format!(
+                "is or holds all the users' home directories ({})",
+                homes.display()
+            ));
+        }
+        let Ok(inside) = real.strip_prefix(homes) else {
+            continue;
+        };
+        let mut parts = inside.components();
+        let user = parts.next();
+        let below: PathBuf = parts.collect();
+        if below.as_os_str().is_empty() {
+            return Some("is a user's home directory".to_string());
+        }
+        if hidden(&below) {
+            return Some("is in a hidden directory of a user's home directory".to_string());
+        }
+        if homes == Path::new("/Users") && below.starts_with("Library") {
+            return Some(format!(
+                "is in the Library of {}",
+                user.map(|user| user.as_os_str().to_string_lossy().to_string())
+                    .unwrap_or_default()
+            ));
+        }
     }
     if let Some(home) = home.filter(|home| home.parent().is_some()) {
         if home.starts_with(real) {
@@ -342,16 +382,11 @@ fn denied(real: &Path, home: Option<&Path>) -> Option<String> {
                 home.display()
             ));
         }
-        if let Ok(inside) = real.strip_prefix(home) {
-            if inside
-                .components()
-                .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
-            {
-                return Some(format!(
-                    "is in a hidden directory of the server user's home directory {}",
-                    home.display()
-                ));
-            }
+        if real.strip_prefix(home).is_ok_and(hidden) {
+            return Some(format!(
+                "is in a hidden directory of the server user's home directory {}",
+                home.display()
+            ));
         }
     }
     None
@@ -435,7 +470,10 @@ pub fn check_files_location(text: &str, runtime: &Path, models_location: &Path) 
 }
 
 /// [`check_files_location`] for catalog model `id` of `catalog` in `store`, with what the store needs of it
-/// ([`Store::check_files_use`]: clear of the store's other models and of the other models' own locations).
+/// ([`Store::check_files_use`]: clear of the store's other models and of the other models' own locations), and its
+/// disk: `mounted` `None` as it is set (whether it is a mount point now is recorded), `Some(was)` as a row is taken
+/// (one that was a mount point when it was set is refused while nothing is mounted on it, an unmounted disk's empty
+/// directory).
 ///
 /// # Errors
 ///
@@ -443,13 +481,24 @@ pub fn check_files_location(text: &str, runtime: &Path, models_location: &Path) 
 pub fn files_location_for(
     id: &str,
     text: &str,
+    mounted: Option<bool>,
     runtime: &Path,
     store: &Store,
     catalog: &Catalog,
-) -> Result<PathBuf, String> {
+) -> Result<OwnLocation, String> {
     let real = check_files_location(text, runtime, store.location())?;
     store.check_files_use(id, &real, |other| catalog.get(other).is_some())?;
-    Ok(real)
+    let mount = is_mount_point(&real);
+    if mounted == Some(true) && !mount {
+        return Err(format!(
+            "the files location {} was another disk's mount point when it was set, and nothing is mounted on it now",
+            real.display()
+        ));
+    }
+    Ok(OwnLocation {
+        dir: real,
+        mount: mounted.unwrap_or(mount),
+    })
 }
 
 /// `ask`, `auto` or `never`.

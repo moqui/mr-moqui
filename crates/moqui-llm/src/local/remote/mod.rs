@@ -336,6 +336,44 @@ impl RemoteEngine {
                 Unready::ForNow => ErrorKind::Closed(not_ready.why),
             })
         })?;
+        // a files location left out as the helper started (refused then, a link changed): taken back once it passes
+        // again, by starting the helper again; else the open is refused saying why, not left to the sandbox's denial
+        let wire = match self.reads_files_of(&wire, spec) {
+            Ok(()) => wire,
+            Err(Some(why)) => return Err(fail(ErrorKind::Config(why))),
+            Err(None) => {
+                let run = {
+                    let mut run = lock(&self.inner.run);
+                    match run.as_ref() {
+                        Some(running) if Arc::ptr_eq(&running.wire, &wire) => run.take(),
+                        _ => None,
+                    }
+                };
+                if let Some(run) = run {
+                    tracing::info!(
+                        "the ML helper starts again to read the files location of {}, which it was not given as it \
+                         started",
+                        spec.id
+                    );
+                    stop_run(run);
+                }
+                let wire = self.ready(start_wait, bounds.give_up).map_err(|not_ready| {
+                    fail(match not_ready.kind {
+                        Unready::NotFound | Unready::Unusable => ErrorKind::Config(not_ready.why),
+                        Unready::ForNow => ErrorKind::Closed(not_ready.why),
+                    })
+                })?;
+                if let Err(why) = self.reads_files_of(&wire, spec) {
+                    return Err(fail(ErrorKind::Config(why.unwrap_or_else(|| {
+                        format!(
+                            "the ML helper started again was not given the files location of {}",
+                            spec.id
+                        )
+                    }))));
+                }
+                wire
+            }
+        };
         if let Some(why) = wire
             .hello()
             .and_then(|hello| stale_for_files(&hello, wire.configure_files_locations(), spec))
@@ -541,25 +579,59 @@ impl RemoteEngine {
     }
 
     /// Sets the catalog models' own files locations (resolved) the helper reads. Its sandbox is fixed at its configure,
-    /// so when they change the helper that runs is stopped (its sessions and calls in flight end, as at any restart)
-    /// and the next open starts one configured with them. Whether they changed.
-    pub fn set_files_locations(&self, locations: Vec<PathBuf>) -> bool {
+    /// so when they change the helper that runs is taken off (the next open starts one configured with them) and
+    /// stopped when the answer is dropped (its sessions and calls in flight end, as at any restart): a caller holding
+    /// a lock drops it after, so the stop's grace does not hold the lock.
+    pub fn set_files_locations(&self, locations: Vec<PathBuf>) -> FilesChange {
         {
             let mut held = lock(&self.inner.files_locations);
             if *held == locations {
-                return false;
+                return FilesChange {
+                    changed: false,
+                    run: None,
+                };
             }
             *held = locations;
         }
-        let run = lock(&self.inner.run).take();
-        if let Some(run) = run {
-            tracing::info!(
-                "the ML helper is stopped and starts again at the next use: a model's files location changed, and it \
-                 reads only the directories it was given when it started"
-            );
-            stop_run(run);
+        FilesChange {
+            changed: true,
+            run: lock(&self.inner.run).take(),
         }
-        true
+    }
+
+    /// Whether the helper of `wire` reads the files location `spec` is in, when it is in one: `Ok` when it does (or
+    /// the spec is in none); `Err(None)` when the location, left out as that helper started, passes its check now
+    /// (the helper is to start again with it); `Err(Some(why))` when it is still refused.
+    fn reads_files_of(&self, wire: &Wire, spec: &ModelSpec) -> Result<(), Option<String>> {
+        let wanted = lock(&self.inner.files_locations)
+            .iter()
+            .find(|location| spec.dir.starts_with(location))
+            .cloned();
+        let Some(location) = wanted else {
+            return Ok(());
+        };
+        if wire.configure_files_locations().contains(&location) {
+            return Ok(());
+        }
+        let again = super::models::check_files_location(
+            &location.to_string_lossy(),
+            &self.inner.conf.runtime,
+            &self.inner.config.models_location,
+        );
+        match again {
+            Ok(real) if real == location => Err(None),
+            Ok(real) => Err(Some(format!(
+                "model {} is in the files location {}, which resolves to {} now, not what was checked: the ML helper \
+                 was not given it",
+                spec.id,
+                location.display(),
+                real.display()
+            ))),
+            Err(why) => Err(Some(format!(
+                "model {} is in a files location the ML helper was not given: {why}",
+                spec.id
+            ))),
+        }
     }
 
     /// The running helper's process id, while one runs (a test kills it).
@@ -747,6 +819,33 @@ impl RemoteEngine {
         );
         tracing::info!("starting the ML helper {program}");
         Run { supervisor, wire }
+    }
+}
+
+/// What [`RemoteEngine::set_files_locations`] did: whether the locations changed, and the helper it took off, stopped
+/// when this is dropped.
+#[must_use = "dropping it stops the helper taken off"]
+pub struct FilesChange {
+    changed: bool,
+    run: Option<Run>,
+}
+
+impl FilesChange {
+    /// Whether the locations changed.
+    pub fn changed(&self) -> bool {
+        self.changed
+    }
+}
+
+impl Drop for FilesChange {
+    fn drop(&mut self) {
+        if let Some(run) = self.run.take() {
+            tracing::info!(
+                "the ML helper is stopped and starts again at the next use: a model's files location changed, and it \
+                 reads only the directories it was given when it started"
+            );
+            stop_run(run);
+        }
     }
 }
 

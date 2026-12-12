@@ -138,19 +138,25 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="store" noun="LocalModelFilesLocation" type="rust" location="moqui_llm::local::admin::store_local_model_files_location">
         <description>Where a catalog model's files are read from in place of its directory in the store
             (ml@models-location/id), such as a directory on another disk: filesLocation on its LlmLocalModel row, kept
-            resolved (symbolic links followed); empty clears it. It widens what the sandboxed model helper reads, so it
-            needs ML_MODEL_ADMIN and must be an absolute path to an existing directory that is not /, not in or above a
-            system tree (/etc, /proc, /sys, /dev, /boot, /run, /usr, /bin, /sbin, /lib*, /var/lib), and not the runtime
-            directory, above it or in it other than in the models location. The files are checked against the catalog's
-            hashes there as in the store, and a download writes there. The engine takes it at once, and a change of
-            what the helper reads restarts it (its loaded models load again at their next use). Refuses a model in no
-            catalog and one being downloaded.</description>
+            resolved (symbolic links followed); empty clears it. It widens what the sandboxed model helper reads and
+            where the store writes, so it needs ML_MODEL_ADMIN and must be an absolute path to an existing directory:
+            in the models location (not the location itself, another model's directory there or its .kernels), or else
+            not /, not in or above a system, temporary or shared tree (/etc, /proc, /sys, /dev, /boot, /run, /usr,
+            /bin, /sbin, /lib*, /var's system trees, /root, /tmp, macOS's /private and /System, /Library), not the
+            homes' directory or a user's home itself, not in a hidden directory of a home or a macOS user's Library;
+            never the runtime directory, above it or in it other than in the models location, nor another model's
+            files location. Whether it is a mount point (another disk's) is recorded as filesMounted: while nothing is
+            mounted on it, it is refused. The files are checked against the catalog's hashes there as in the store, and
+            a download writes there. The engine takes it at once, and a change of what the helper reads restarts it
+            (its loaded models load again at their next use). Refuses a model in no catalog and one being
+            downloaded.</description>
         <in-parameters>
             <parameter name="localModelId" required="true"/>
             <parameter name="filesLocation"/>
         </in-parameters>
         <out-parameters>
             <parameter name="filesLocation"/>
+            <parameter name="filesMounted" type="Boolean"/>
             <parameter name="filesText"/>
         </out-parameters>
     </service>

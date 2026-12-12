@@ -49,6 +49,9 @@ pub struct LocalModelRow {
     /// A catalog model's own files location, resolved: the directory its files are read from in place of its directory
     /// in the store.
     pub files_location: Option<String>,
+    /// Whether the files location was a mount point (another disk's) when it was set: it is refused while nothing is
+    /// mounted on it.
+    pub files_mounted: bool,
     pub mode: Option<String>,
     /// `component://...`, or the path of a `.js` file in the model's own directory.
     pub script_location: Option<String>,
@@ -91,6 +94,7 @@ impl LocalModelRow {
             description: text_of(row, "description"),
             location: text_of(row, "location"),
             files_location: text_of(row, "filesLocation"),
+            files_mounted: text_of(row, "filesMounted").as_deref() == Some("Y"),
             mode: text_of(row, "mode"),
             script_location: text_of(row, "scriptLocation"),
             script_sha256: text_of(row, "scriptSha256").map(|hash| hash.to_ascii_lowercase()),
@@ -116,9 +120,10 @@ impl LocalModelRow {
     /// What the engine's cached spec of the model depends on in this row.
     pub fn fingerprint(&self) -> String {
         format!(
-            "{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
+            "{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
             self.location,
             self.files_location,
+            self.files_mounted,
             self.mode,
             self.script_location,
             self.script_sha256,

@@ -123,7 +123,15 @@ fn reach_built(configure: &Configure, exe: Option<&Path>, built: &BuiltWith) -> 
     let engine = &configure.engine;
     let mut data: Vec<PathBuf> = vec![engine.models_location.clone()];
     data.extend(engine.model_roots.iter().cloned());
-    data.extend(configure.files_locations.iter().cloned());
+    // each as the server resolved it, and only while it still resolves to itself (a link swapped in since is not
+    // followed to wherever it points now)
+    data.extend(
+        configure
+            .files_locations
+            .iter()
+            .filter(|location| location.canonicalize().is_ok_and(|real| real == **location))
+            .cloned(),
+    );
     data.extend(configure.lib_roots.iter().cloned());
     data.extend(configure.script_roots.iter().cloned());
     data.extend(exe.map(Path::to_path_buf));

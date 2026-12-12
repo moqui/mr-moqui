@@ -148,6 +148,9 @@ along with this software (see the LICENSE.md file). If not, see
             resolved; empty for a catalog model</description></field>
         <field name="filesLocation" type="text-long"><description>The directory a catalog model's files are read from in
             place of its entry in the store (ml@models-location/id), resolved; empty is the store</description></field>
+        <field name="filesMounted" type="text-indicator"><description>Y when filesLocation was a mount point (another
+            disk's) when it was set: it is refused while nothing is mounted on it, so a download never fills the disk
+            beneath</description></field>
         <field name="mode" type="text-short"><description>embed, classify, stt, tts, vad or chat</description></field>
         <field name="scriptLocation" type="text-long"><description>component://... or the path of a .js file in the
             model's directory</description></field>

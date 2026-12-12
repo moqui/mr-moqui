@@ -168,16 +168,40 @@ fn a_changed_files_location_starts_the_helper_again_configured_with_it() {
     let own = scratch.0.join("disk");
     std::fs::create_dir_all(&own).unwrap();
     crate::local::models::allow_test_root(&scratch.0);
-    assert!(engine.set_files_locations(vec![own.clone()]));
+    assert!(engine.set_files_locations(vec![own.clone()]).changed());
     assert!(!engine.helper().1 && configured(&engine).is_none(), "stopped");
     assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
     assert_eq!(configured(&engine), Some(vec![own.clone()]), "started again with it");
-    assert!(!engine.set_files_locations(vec![own.clone()]), "the same again");
+    assert!(
+        !engine.set_files_locations(vec![own.clone()]).changed(),
+        "the same again"
+    );
     assert!(engine.helper().1, "and the helper runs on");
     // checked again as a helper starts: one refused now is left out, said in the log
-    assert!(engine.set_files_locations(vec![own.clone(), PathBuf::from("/etc")]));
+    assert!(engine
+        .set_files_locations(vec![own.clone(), PathBuf::from("/etc")])
+        .changed());
     assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
     assert_eq!(configured(&engine), Some(vec![own.clone()]), "/etc left out");
+    // a model in one left out (not there as the helper started) is refused saying so, not left to the sandbox; once
+    // it is there, the helper starts again with it
+    let late = scratch.0.join("late");
+    assert!(engine.set_files_locations(vec![own.clone(), late.clone()]).changed());
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    assert_eq!(configured(&engine), Some(vec![own.clone()]), "not there yet");
+    let mut in_late = scratch.spec();
+    in_late.dir = late.join("tiny");
+    let Err(refused) = engine.open_bounded(&in_late, "user-1", json!({}), OpenBounds::default()) else {
+        panic!("refused");
+    };
+    assert!(
+        matches!(&refused.kind, ErrorKind::Config(why) if why.contains("not given")),
+        "{refused:?}"
+    );
+    std::fs::create_dir_all(late.join("tiny")).unwrap();
+    std::fs::write(late.join("tiny/config.json"), "{}").unwrap();
+    assert_eq!(embed(&engine, &in_late), vec![vec![3.0, 1.0]]);
+    assert_eq!(configured(&engine), Some(vec![own.clone(), late]), "taken back");
     engine.shutdown();
     // a helper of an older build ignores the files locations: a model in one is refused naming the stale build
     let older = Hello {

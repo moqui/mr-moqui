@@ -80,7 +80,8 @@ fn the_helper_reads_its_own_executable_never_the_directory_it_is_in() {
 }
 
 /// A catalog model's own files location (`LlmLocalModel.filesLocation`) is read beside the store and
-/// `ml@model-roots`, after them, read only; one that is not there (a disk not mounted) is left out.
+/// `ml@model-roots`, after them, read only; one that is not there (a disk not mounted), or no longer resolves to
+/// itself, is left out.
 #[test]
 fn a_models_own_files_location_is_read_beside_the_store() {
     let dir = scratch("own");
@@ -105,6 +106,13 @@ fn a_models_own_files_location_is_read_beside_the_store() {
         reach.write.iter().all(|path| !path.starts_with(dir.join("disk"))),
         "read only"
     );
+    // one that does not resolve to itself (a link put in its place) is left out
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.join("disk/qwen4"), dir.join("disk/linked")).unwrap();
+        configure.files_locations = vec![dir.join("disk/linked")];
+        assert!(!super::reach(&configure, None).data.contains(&dir.join("disk/linked")));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

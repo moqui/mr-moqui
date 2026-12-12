@@ -356,18 +356,21 @@ fn a_files_location_is_an_existing_directory_outside_the_system_and_the_runtime(
     }
 }
 
-/// What a files location may never be, the directory resolved: `/`, in or above a system, temporary or shared tree, a
-/// system library directory (only those: `/library` is not one), all the homes, the server user's home or above it, or
-/// a hidden directory of it; a directory of its own in the home, or on another disk, may.
+/// What a files location may never be, the directory resolved: `/`, in or above a system, temporary or shared tree (of
+/// `/var` only its system trees: an ostree system's `/var/home` and `/var/mnt` hold the homes and disks), a system
+/// library directory (only those: `/library` is not one), the homes' directory or a user's home itself, a hidden
+/// directory of any user's home or a macOS user's Library, the server user's home elsewhere or above it, or a hidden
+/// directory of it; a directory of its own in a home, or on another disk, may.
 #[test]
 fn a_files_location_is_never_a_system_temporary_or_hidden_home_directory() {
-    let home = Path::new("/home/moqui");
+    let home = Path::new("/opt/moqui");
     let denied = |path: &str| denied(Path::new(path), Some(home));
     for (path, why) in [
         ("/", "whole file system"),
         ("/etc/models", "/etc"),
-        ("/var", "/var"),
-        ("/var/models", "/var"),
+        ("/var", "/var/"),
+        ("/var/lib/models", "/var/lib"),
+        ("/var/cache/x", "/var/cache"),
         ("/tmp/models", "/tmp"),
         ("/root/models", "/root"),
         ("/usr/local/models", "/usr"),
@@ -377,12 +380,19 @@ fn a_files_location_is_never_a_system_temporary_or_hidden_home_directory() {
         ("/lib", "libraries"),
         ("/lib64/x", "libraries"),
         ("/libx32", "libraries"),
-        ("/home", "home directories"),
-        ("/Users", "home directories"),
-        ("/home/moqui", "home directory"),
-        ("/home/moqui/.ssh", "hidden"),
-        ("/home/moqui/.cache/huggingface/hub", "hidden"),
-        ("/home/moqui/models/.secret", "hidden"),
+        ("/home", "all the users'"),
+        ("/Users", "all the users'"),
+        ("/var/home", "all the users'"),
+        ("/home/other", "a user's home directory"),
+        ("/var/home/other", "a user's home directory"),
+        ("/home/other/.ssh", "hidden"),
+        ("/home/other/.cache/huggingface/hub", "hidden"),
+        ("/home/other/models/.secret", "hidden"),
+        ("/var/home/other/.aws", "hidden"),
+        ("/Users/other/Library/Caches/models", "Library of other"),
+        ("/opt", "server user's home directory"),
+        ("/opt/moqui", "server user's home directory"),
+        ("/opt/moqui/.ssh", "hidden"),
     ] {
         let said = denied(path).unwrap_or_default();
         assert!(said.contains(why), "{path}: {said:?}");
@@ -390,8 +400,12 @@ fn a_files_location_is_never_a_system_temporary_or_hidden_home_directory() {
     for path in [
         "/mnt/bigdisk/models/qwen4",
         "/srv/models",
-        "/home/moqui/models",
         "/home/other/models",
+        "/var/home/other/models",
+        "/var/mnt/bigdisk",
+        "/var/srv/models",
+        "/Users/other/models",
+        "/opt/moqui/models",
         "/library",
     ] {
         assert_eq!(denied(path), None, "{path}");

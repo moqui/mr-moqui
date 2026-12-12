@@ -425,8 +425,9 @@ pub struct BuiltIn {
     fell_back: Mutex<HashSet<String>>,
     /// The runtime directory, which a model's files location is held out of ([`check_files_location`]).
     runtime: PathBuf,
-    /// Each catalog model's `filesLocation` as its row said it when last taken ([`BuiltIn::apply_files_location`]).
-    files_taken: Mutex<HashMap<String, Option<String>>>,
+    /// Each catalog model's `filesLocation` (and whether it was a mount point) as its row said it when last taken
+    /// ([`BuiltIn::apply_files_location`]).
+    files_taken: Mutex<HashMap<String, Option<(String, bool)>>>,
 }
 
 /// What `auto` legs were worked out for: the GPU's name and memory, and the agent's chat model.
@@ -595,27 +596,37 @@ impl BuiltIn {
     pub fn apply_files_locations(&self) {
         for entry in &self.catalog.models {
             let row = self.row(&entry.id).filter(|row| !row.is_hand());
-            self.apply_files_location(&entry.id, row.and_then(|row| row.files_location).as_deref());
+            self.apply_files_location(&entry.id, row.as_ref());
         }
     }
 
-    /// Takes catalog model `id`'s files location, `location` as its row has it (`None`: its directory in the store),
-    /// when it is not the one taken last, or the last was refused: checked ([`files_location_for`]) and set on the
-    /// store (a refused one leaves the model with no files, logged when its reason changes, and is checked again at the
-    /// next use), and on a change the helper given the store's set of locations, which restarts a running one when the
-    /// set changed, and the model's spec forgotten and its sessions unloaded. Whether the model's directory changed.
-    pub fn apply_files_location(&self, id: &str, location: Option<&str>) -> bool {
+    /// Takes catalog model `id`'s files location as its row `row` has it (none: its directory in the store), when it is
+    /// not the one taken last, the last was refused, or it was a mount point and nothing is mounted on it now: checked
+    /// ([`files_location_for`]) and set on the store (a refused one leaves the model with no files, logged when its
+    /// reason changes, and is checked again at the next use), and on a change the helper given the store's set of
+    /// locations, which takes a running one off when the set changed (stopped once the lock is let go), and the
+    /// model's spec forgotten and its sessions unloaded. Whether the model's directory changed.
+    pub fn apply_files_location(&self, id: &str, row: Option<&LocalModelRow>) -> bool {
         let Some(entry) = self.catalog.get(id) else {
             return false;
         };
-        let changed = {
-            // held until the helper has the set, so two changes reach it in the order they were taken
+        let wanted = row.and_then(|row| row.files_location.clone().map(|text| (text, row.files_mounted)));
+        let (changed, restart) = {
+            // held until the helper has the set, so two changes reach it in the order they were taken; its stop waits
+            // until the lock is let go
             let mut taken = lock(&self.files_taken);
             let refused = self.store.files_refused(id);
-            if refused.is_none() && taken.get(id).is_some_and(|last| last.as_deref() == location) {
+            let unmounted = matches!(wanted, Some((_, true)))
+                && self
+                    .store
+                    .files_location(id)
+                    .is_some_and(|dir| !moqui_ml_meta::store::is_mount_point(&dir));
+            if refused.is_none() && !unmounted && taken.get(id).is_some_and(|last| *last == wanted) {
                 return false;
             }
-            let checked = location.map(|text| files_location_for(id, text, &self.runtime, &self.store, &self.catalog));
+            let checked = wanted.as_ref().map(|(text, mounted)| {
+                files_location_for(id, text, Some(*mounted), &self.runtime, &self.store, &self.catalog)
+            });
             match &checked {
                 Some(Err(why)) => {
                     taken.remove(id);
@@ -628,23 +639,26 @@ impl BuiltIn {
                     }
                 }
                 _ => {
-                    taken.insert(id.to_string(), location.map(str::to_string));
+                    taken.insert(id.to_string(), wanted.clone());
                 }
             }
             let changed = self.store.set_files_location(entry, checked.clone());
+            let mut restart = None;
             if changed {
                 let reads = match &checked {
                     None => Some(format!("the store ({})", self.store.location().join(id).display())),
-                    Some(Ok(dir)) => Some(dir.display().to_string()),
+                    Some(Ok(own)) => Some(own.dir.display().to_string()),
                     Some(Err(_)) => None,
                 };
                 if let Some(reads) = reads {
                     tracing::info!(model = id, "built-in model {id} reads its files from {reads}");
                 }
-                self.engine.set_files_locations(self.store.files_locations());
+                restart = Some(self.engine.set_files_locations(self.store.files_locations()));
             }
-            changed
+            (changed, restart)
         };
+        // a helper taken off stops here, the lock let go
+        drop(restart);
         if changed {
             self.forget(id);
             self.unload(id);
@@ -809,7 +823,7 @@ impl BuiltIn {
         })?;
         // its row's files location taken (checked again when it was refused)
         let row = self.row(id).filter(|row| !row.is_hand());
-        self.apply_files_location(id, row.as_ref().and_then(|row| row.files_location.as_deref()));
+        self.apply_files_location(id, row.as_ref());
         if let Some(why) = self.store.files_refused(id) {
             return Err(format!(
                 "{id} is not downloaded, since its files location is refused: {why}"
@@ -943,7 +957,7 @@ impl BuiltIn {
     fn named(&self, name: &str) -> Option<Named<'_>> {
         if let Some(entry) = self.catalog.get(name).or_else(|| self.variant_of(name)) {
             let row = self.row(&entry.id).filter(|row| !row.is_hand());
-            self.apply_files_location(&entry.id, row.as_ref().and_then(|row| row.files_location.as_deref()));
+            self.apply_files_location(&entry.id, row.as_ref());
             return Some(Named::Catalog(entry, row));
         }
         self.row(name).filter(LocalModelRow::is_hand).map(Named::Hand)
