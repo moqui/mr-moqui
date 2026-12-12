@@ -323,37 +323,47 @@ A catalog model's files are in the store's directory of its id unless its `LlmLo
 directory of its own, such as one on another disk for a model too large for the runtime's (Qwen4's 36 GB). Its files
 are then read from there in place of the store's directory, checked there by size and SHA-256 as in the store, and a
 download writes there; the helper may read that directory (below), so no `ml@model-roots` entry and no link in the
-store is needed. The directory stays the admin's: only the catalog's files are listed there, a download never makes the
-directory (a disk not mounted is refused, not filled in its place) and never replaces a file there that is not the
-catalog's (it names the file instead), Verify names such a file rather than removing it, and Remove deletes only the
-files whose SHA-256 is the catalog's, leaving the directory, any other file and any file that is not the catalog's.
+store is needed. The directory stays the admin's: only the catalog's files are listed there, and a catalog file there
+that is a symbolic link is none of its files (not present, verified or replaced). A download never makes the
+directory, never writes a fetch's part through a link or removes a directory at the part's name, and never replaces a
+file there that is not the catalog's (it names the file instead); Verify names such a file rather than removing it, and
+Remove deletes only the files whose SHA-256 is the catalog's, leaving the directory, any other file and any file that
+is not the catalog's.
 
 It widens what the sandboxed helper reads and where the store writes, so it is set on the Built-in page by a holder of
 `ML_MODEL_ADMIN` and checked (`check_files_location` and `files_location_for`, `crates/moqui-llm/src/local/models.rs`):
 an absolute path to an existing directory, kept resolved (symbolic links followed), that is
 
 - in the models location (which the helper reads and the store writes already), or else not `/`, not in or above a
-  system, temporary or shared tree (`/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/run`, `/usr`, `/bin`, `/sbin`, `/var`,
-  `/root`, `/tmp`, and macOS's `/private/etc`, `/private/var`, `/private/tmp`, `/System`, `/Library`), not a system
-  library directory (`/lib`, `/lib32`, `/lib64`, `/libx32`), not `/home` or `/Users` itself, and not the server user's
-  home directory, above it or in a hidden directory of it (`~/.ssh`, `~/.cache`); a directory such as `~/models` may;
+  system, temporary or shared tree (`/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/run`, `/usr`, `/bin`, `/sbin`, `/root`,
+  `/tmp`; of `/var` its `lib`, `log`, `cache`, `spool`, `tmp`, `run`, `db`, `mail` and `backups`, so `/var` itself is
+  refused but an ostree system's `/var/home`, `/var/mnt` or `/var/srv` may hold one; and macOS's `/private/etc`,
+  `/private/var`, `/private/tmp`, `/System`, `/Library`), not a system library directory (`/lib`, `/lib32`, `/lib64`,
+  `/libx32`), not the homes' directory (`/home`, `/Users`, `/var/home`) or a user's home itself, not in a hidden
+  directory of any user's home (`~/.ssh`, `~/.cache`) or a macOS user's `~/Library`, and the same of the server user's
+  home when it is elsewhere; a directory such as `~/models` may;
 - not the runtime directory, above it or in it other than in the models location (its `conf/`, `db/` and `.env` stay
   out of the helper's reach);
 - not the models location itself or above it, not in another model's directory there or its `.kernels`, and not
   another model's files location, in one or holding one.
 
+Whether the directory is a mount point (another disk's) when it is set is kept on the row (`filesMounted`): while
+nothing is mounted on it, its empty directory on the disk beneath is refused, so a download never fills that disk.
+
 A location refused, whether as it is set or when the engine takes it (a row written some other way, a disk not mounted
 yet when the server starts), leaves the model with no files: a call answers `notDownloaded` saying why, Download is
-refused, and the store's directory is never read or written in its place. It is checked again at each use, so a disk
-mounted later is taken at the model's next call. The engine takes every catalog model's location as it starts, one
-changed since at the model's next use, and one set on the Built-in page at once. The helper's sandbox is fixed when it
-is configured, so a change of the locations it reads stops the running helper, said in the log ("the ML helper is
-stopped and starts again at the next use"); its sessions end as at any restart, and the next call starts one
-configured with the new set, each location checked again (one refused now, or whose link now resolves elsewhere, is
-left out and logged). A location in the store or one of `ml@model-roots` is read already, so it restarts nothing. A
-helper of a build before this (protocol version 2) ignores the locations: a model kept in one is refused naming the
-stale helper and `./moq build`. `moqui models` reads no database, so it sees only the store, and `moqui models fetch`
-writes there: a model with a location of its own is downloaded from the Built-in page.
+refused, and the store's directory is never read or written in its place (what is left there is still listed on the
+Built-in page, and Remove takes it). It is checked again at each use, so a disk mounted later is taken at the model's
+next call. The engine takes every catalog model's location as it starts, one changed since at the model's next use,
+and one set on the Built-in page at once. The helper's sandbox is fixed when it is configured, so a change of the
+locations it reads stops the running helper, said in the log ("the ML helper is stopped and starts again at the next
+use"); its sessions end as at any restart, and the next call starts one configured with the new set. Each location is
+checked again as a helper starts, and the helper keeps one only while it resolves to itself: one refused then, or whose
+link now resolves elsewhere, is left out and logged, a model in it is refused saying why, and once it passes again the
+model's next call starts the helper again with it. A location in the store or one of `ml@model-roots` is read already,
+so it restarts nothing. A helper of a build before this (protocol version 2) ignores the locations: a model kept in one
+is refused naming the stale helper and `./moq build`. `moqui models` reads no database, so it sees only the store, and
+`moqui models fetch` writes there: a model with a location of its own is downloaded from the Built-in page.
 
 `ml@download` decides when a fetch happens: `ask` (an admin presses Download in System), `auto` (at first use) or
 `never` (air-gapped: copy the files in). A download only ever brings the weight files the catalog lists.

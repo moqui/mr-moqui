@@ -21,8 +21,9 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
 - **The helper reads models and scripts, and writes only its caches** (`src/sandbox.rs`). Once configured, before
   its first session, it holds every one of its threads with Landlock (Linux) to:
   - **reading**, never executing: the models (`ml@models-location`, `ml@model-roots`, and each catalog model's own
-    files location, `LlmLocalModel.filesLocation`, resolved and checked by the server), the components' script
-    libraries and model scripts, its own executable file (not the directory it is in), the system's libraries (`/usr`,
+    files location, `LlmLocalModel.filesLocation`, resolved and checked by the server, each kept only while it still
+    resolves to itself), the components' script libraries and model scripts, its own executable file (not the
+    directory it is in), the system's libraries (`/usr`,
     `/lib`, `/lib64`, `/lib32`), a few files of `/etc` (the dynamic linker's `ld.so.*`, `localtime`, and the GPU
     drivers' `nvidia`, `vulkan`, `glvnd`, `OpenCL`, `drirc`), its own `/proc/self`, `/proc`'s `cpuinfo`, `meminfo`,
     `stat`, `devices`, `driver/` and two `sys/vm` values, and `/sys`'s `devices`, `bus`, `class`, `dev`, `module` and
