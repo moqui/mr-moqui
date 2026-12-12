@@ -137,7 +137,7 @@ the user services call.
 | `loginKeyId` | The id of that `UserLoginKey`, with `loginKeyKind`: its stored hash, as `get#UserDeviceKeys` names a device (`loginKey`), never the key itself; null for any other login, and for this request only. A location share records the device it is sent from by it ([Maps, Live location](../tools/Maps.md#live-location)) |
 | `agentId` | The agent this execution context works for: the `AgentDefinition` of the run (an MCP or A2A call, a drawer, chat or job run) whose tool called the service or rendered the screen, and the run's async work; null for a person's own request. Chat leaves an agent's reads out of encrypted rooms and rooms with outside members by it (`find#AgentHiddenRooms`) |
 | `userAccount` | The signed-in `UserAccount` as a map, without its credential and lockout columns; null with nobody |
-| `locale`, `setLocale(locale)` | The session's locale (`en_US`); setting saves it on the signed-in user's account. Null or empty clears it |
+| `locale`, `setLocale(locale)` | The session's locale, else the request's `Accept-Language`, else the server's (`instance@default-locale`), else `en_US`; setting saves it on the signed-in user's account. Null or empty clears it |
 | `timeZone`, `setTimeZone(zone)` | The session's time zone (an IANA name), the user's own, else the server's; setting saves it on the account. An unknown zone is an error |
 | `machineTimeZone` | The machine's time zone, the zone a ServiceJob cron is read in |
 | `currencyUomId`, `setCurrencyUomId(uomId)` | The currency of the signed-in user's account; the set does nothing with nobody signed in |
