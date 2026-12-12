@@ -143,8 +143,8 @@ pub struct Configure {
     pub kernel_cache: Option<PathBuf>,
     /// The directory samples past the payload's limit cross through, both ways, and the helper's tmp: read and written.
     pub spill: Option<PathBuf>,
-    /// The catalog models' own files locations (`LlmLocalModel.filesLocation`), resolved: read. Absent from a server
-    /// before it.
+    /// The catalog models' own files locations (`LlmLocalModel.filesLocation`), resolved: read. Read by a helper of
+    /// [`crate::FILES_LOCATIONS`] or later; absent from a server before it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files_locations: Vec<PathBuf>,
 }
@@ -264,6 +264,12 @@ pub fn agree(hello: &Hello) -> Result<u32, ProtoError> {
 /// configure's engine, and the server takes it so.
 pub fn runs_per_device(hello: &Hello) -> bool {
     agree(hello).is_ok_and(|version| version >= crate::PER_DEVICE)
+}
+
+/// Whether a helper that said `hello` reads the configure's `files_locations`: at the version agreed,
+/// [`crate::FILES_LOCATIONS`] or later. One before it ignores them, so it cannot read a model kept in one.
+pub fn reads_files_locations(hello: &Hello) -> bool {
+    agree(hello).is_ok_and(|version| version >= crate::FILES_LOCATIONS)
 }
 
 fn agree_range(theirs: (u32, u32)) -> Result<u32, ProtoError> {

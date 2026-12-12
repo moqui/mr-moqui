@@ -43,12 +43,17 @@ pub use moqui_helper::proto::EXIT_VERSION;
 
 /// The protocol versions this side speaks, `(lowest, highest)`. Version 2 (plans/archive/ML-Helper.md H7) runs each
 /// session on its device's engine when the configure says `per_device` ([`PER_DEVICE`]); a helper of version 1 runs
-/// every session on the configure's engine, as the server then takes it to.
-pub const PROTOCOL: (u32, u32) = (1, 2);
+/// every session on the configure's engine, as the server then takes it to. Version 3 reads the configure's
+/// `files_locations` ([`FILES_LOCATIONS`]); a helper before it cannot read a model kept in one.
+pub const PROTOCOL: (u32, u32) = (1, 3);
 
 /// The first protocol version whose helper runs each session on its device's engine (`ml@engine` `auto`,
 /// [`message::runs_per_device`]).
 pub const PER_DEVICE: u32 = 2;
+
+/// The first protocol version whose helper reads the configure's `files_locations`, the catalog models' own files
+/// locations ([`message::reads_files_locations`]).
+pub const FILES_LOCATIONS: u32 = 3;
 
 /// Why a frame or a message could not be read or written. After any but [`ProtoError::Message`] and
 /// [`ProtoError::File`] the stream is no longer in step and the link is ended.

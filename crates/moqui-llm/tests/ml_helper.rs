@@ -183,6 +183,7 @@ impl Bed {
             script_roots: vec![dir.clone()],
             spill: dir.join("spill"),
             files_locations: Vec::new(),
+            runtime: dir.join("runtime"),
         };
         Some(Bed {
             engine: RemoteEngine::new(config, conf),

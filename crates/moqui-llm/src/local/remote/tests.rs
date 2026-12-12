@@ -67,6 +67,7 @@ impl Scratch {
             script_roots: vec![self.0.clone()],
             spill: self.0.join("spill"),
             files_locations: Vec::new(),
+            runtime: self.0.join("runtime"),
         }
     }
 
@@ -165,13 +166,35 @@ fn a_changed_files_location_starts_the_helper_again_configured_with_it() {
     };
     assert_eq!(configured(&engine), Some(Vec::new()));
     let own = scratch.0.join("disk");
+    std::fs::create_dir_all(&own).unwrap();
+    crate::local::models::allow_test_root(&scratch.0);
     assert!(engine.set_files_locations(vec![own.clone()]));
     assert!(!engine.helper().1 && configured(&engine).is_none(), "stopped");
     assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
     assert_eq!(configured(&engine), Some(vec![own.clone()]), "started again with it");
-    assert!(!engine.set_files_locations(vec![own]), "the same again");
+    assert!(!engine.set_files_locations(vec![own.clone()]), "the same again");
     assert!(engine.helper().1, "and the helper runs on");
+    // checked again as a helper starts: one refused now is left out, said in the log
+    assert!(engine.set_files_locations(vec![own.clone(), PathBuf::from("/etc")]));
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    assert_eq!(configured(&engine), Some(vec![own.clone()]), "/etc left out");
     engine.shutdown();
+    // a helper of an older build ignores the files locations: a model in one is refused naming the stale build
+    let older = Hello {
+        protocol: (1, 2),
+        ..Hello::new("0.0.1", TensorEngine::Candle)
+    };
+    let mut kept = scratch.spec();
+    kept.dir = own.join("tiny");
+    let why = stale_for_files(&older, std::slice::from_ref(&own), &kept).expect("refused");
+    assert!(why.contains("older build") && why.contains("./moq build"), "{why}");
+    assert_eq!(
+        stale_for_files(&older, std::slice::from_ref(&own), &scratch.spec()),
+        None,
+        "in the store"
+    );
+    let current = Hello::new("0.0.1", TensorEngine::Candle);
+    assert_eq!(stale_for_files(&current, std::slice::from_ref(&own), &kept), None);
 }
 
 /// A helper of this server's build says so; one of another build (a helper left from an older `./moq build`) is used,

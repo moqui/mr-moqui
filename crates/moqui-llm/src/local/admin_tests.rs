@@ -488,8 +488,12 @@ fn a_catalog_models_files_location_is_set_checked_shown_and_cleared() {
     let _entered = bed.ctx.enter();
     users(&bed);
     const ID: &str = "qwen3-embedding-0.6b";
+    crate::local::models::allow_test_root(&bed.dir);
     let own = bed.dir.join("outside/qwen3-embedding");
     std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(bed.dir.join("models/qwen3-reranker-0.6b")).unwrap();
+    let models = bed.dir.join("models").display().to_string();
+    let other = bed.dir.join("models/qwen3-reranker-0.6b").display().to_string();
     let own_text = own.display().to_string();
     login(VIEWER);
     let (_, refused) = call(
@@ -504,6 +508,9 @@ fn a_catalog_models_files_location_is_set_checked_shown_and_cleared() {
     for (id, location, why) in [
         (ID, "relative/dir", "not an absolute path"),
         (ID, "/etc", "system's /etc"),
+        (ID, "/usr", "system's /usr"),
+        (ID, models.as_str(), "models location"),
+        (ID, other.as_str(), "another model's"),
         (ID, "/", "whole file system"),
         ("no-such-model", own_text.as_str(), "in no model catalog"),
     ] {

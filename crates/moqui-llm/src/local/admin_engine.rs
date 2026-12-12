@@ -34,7 +34,7 @@ use super::{
     registry, size_text, text, valid_hand_id, Out, Parameters, ADMIN_CALL, FEATURES, ML_MODEL_ADMIN,
 };
 use crate::local::engine::{self, own_script_path, BuiltIn, FetchState};
-use crate::local::models::{check_files_location, MlSettings, Sources};
+use crate::local::models::{files_location_for, MlSettings, Sources};
 use crate::local::remote;
 use crate::local::{rows, with_permit, Call};
 
@@ -70,10 +70,9 @@ impl Here {
                         let Some(location) = row.files_location.as_deref().filter(|_| !row.is_hand()) else {
                             continue;
                         };
-                        if catalog.get(&row.id).is_some() {
-                            let checked =
-                                check_files_location(location, &settings.runtime, &settings.models_location).ok();
-                            store.set_files_location(&row.id, checked);
+                        if let Some(entry) = catalog.get(&row.id) {
+                            let checked = files_location_for(&row.id, location, &settings.runtime, &store, &catalog);
+                            store.set_files_location(entry, Some(checked));
                         }
                     }
                     Here {
@@ -111,22 +110,16 @@ impl Here {
         })
     }
 
-    /// Where a catalog model's files are read from, for the page: its own files location, or the store's directory (and
-    /// why its row's location is not taken, when it is refused).
-    fn files_text(&self, id: &str, row: Option<&LocalModelRow>) -> String {
+    /// Where a catalog model's files are read from, for the page: its own files location, the store's directory, or
+    /// nowhere when its location is refused (and why).
+    fn files_text(&self, id: &str) -> String {
         if let Some(own) = self.store.files_location(id) {
             return format!("{} (its own location)", own.display());
         }
-        let store = format!("{} (the store)", self.store.location().join(id).display());
-        match row.and_then(|row| row.files_location.as_deref()) {
-            Some(location) => {
-                match check_files_location(location, &self.settings.runtime, &self.settings.models_location) {
-                    Err(why) => format!("{store}: {why}"),
-                    Ok(_) => format!("{store}; {location} is taken at its next use"),
-                }
-            }
-            None => store,
+        if let Some(why) = self.store.files_refused(id) {
+            return format!("nowhere: it cannot be used until its files location is put right or cleared ({why})");
         }
+        format!("{} (the store)", self.store.location().join(id).display())
     }
 
     /// What a catalog model's family says on the page: the family, and where its sessions last opened.
@@ -494,8 +487,12 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
     let mut installed = Vec::new();
     let mut catalog_list = Vec::new();
     for entry in &here.catalog.models {
-        let status = here.store.status(entry);
         let row = row_of(&entry.id).filter(|row| !row.is_hand());
+        // a row changed since the engine took it (another server, a data load) is taken now, as a use would
+        if let Ok(engine) = &here.engine {
+            engine.apply_files_location(&entry.id, row.and_then(|row| row.files_location.as_deref()));
+        }
+        let status = here.store.status(entry);
         let fit = here.fit_of(&entry.id, row);
         let gguf = entry.files.iter().any(|file| file.path.ends_with(".gguf"));
         if status != Status::Missing {
@@ -592,7 +589,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             ("retry", Value::Bool(state == "failed")),
             ("familyText", Value::string(here.family_text(entry))),
             ("filesLocation", opt(row.and_then(|row| row.files_location.as_ref()))),
-            ("filesText", Value::string(here.files_text(&entry.id, row))),
+            ("filesText", Value::string(here.files_text(&entry.id))),
         ];
         fields.extend(fit_fields(fit.as_ref()));
         catalog_list.push(map(fields));
@@ -1071,16 +1068,30 @@ pub(super) fn remove(parameters: &Parameters, facade: &EntityFacade) -> Out {
         unload();
         let removed = match here.catalog.get(&id) {
             Some(entry) => here.store.remove_entry(entry),
-            None => here.store.remove(&id),
+            None => here.store.remove(&id).map(|()| Vec::new()),
         };
-        if let Err(error) = removed {
-            add_error(format!("The files of {id} were not removed: {error}"));
-            return Ok(BTreeMap::new());
-        }
+        let kept = match removed {
+            Ok(kept) => kept,
+            Err(error) => {
+                add_error(format!("The files of {id} were not removed: {error}"));
+                return Ok(BTreeMap::new());
+            }
+        };
         speeds(facade)?;
+        let kept = if kept.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; left in its files location, not being the catalog's: {}",
+                kept.iter()
+                    .map(|(file, why)| format!("{file} ({why})"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
         return Ok(out([(
             "removedText",
-            Value::string(format!("Removed the files of {id}{still}")),
+            Value::string(format!("Removed the files of {id}{kept}{still}")),
         )]));
     }
     let Some(row) = all.iter().find(|row| row.id == id && row.is_hand()).cloned() else {
@@ -1226,7 +1237,7 @@ pub(super) fn files_location(parameters: &Parameters, facade: &EntityFacade) -> 
     let resolved = match text(parameters, "filesLocation") {
         None => None,
         Some(location) => {
-            match check_files_location(&location, &here.settings.runtime, &here.settings.models_location) {
+            match files_location_for(&id, &location, &here.settings.runtime, &here.store, &here.catalog) {
                 Ok(dir) => Some(dir.display().to_string()),
                 Err(why) => {
                     add_error(why);
@@ -1253,21 +1264,18 @@ pub(super) fn files_location(parameters: &Parameters, facade: &EntityFacade) -> 
     row.set("filesLocation", opt(resolved.as_ref()));
     row.set("lastUpdatedByUserId", opt(current_user()));
     row.create_or_update(facade)?;
-    match &here.engine {
-        Ok(engine) => {
+    match (&here.engine, here.catalog.get(&id)) {
+        (Ok(engine), _) => {
             engine.apply_files_location(&id, resolved.as_deref());
         }
-        Err(_) => {
+        (Err(_), Some(entry)) => {
             here.store
-                .set_files_location(&id, resolved.as_ref().map(std::path::PathBuf::from));
+                .set_files_location(entry, resolved.as_ref().map(|dir| Ok(std::path::PathBuf::from(dir))));
         }
+        (Err(_), None) => {}
     }
-    let shown = LocalModelRow {
-        files_location: resolved.clone(),
-        ..LocalModelRow::default()
-    };
     Ok(out([
         ("filesLocation", opt(resolved)),
-        ("filesText", Value::string(here.files_text(&id, Some(&shown)))),
+        ("filesText", Value::string(here.files_text(&id))),
     ]))
 }

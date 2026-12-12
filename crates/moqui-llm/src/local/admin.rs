@@ -157,7 +157,10 @@ fn manager() -> bool {
     if permitted(ML_MODEL_ADMIN) {
         true
     } else {
-        add_error("Downloading, removing and adding built-in models, confirming their scripts and setting where their files are needs the ML_MODEL_ADMIN permission");
+        add_error(
+            "Downloading, removing and adding built-in models, confirming their scripts and setting where their files \
+             are needs the ML_MODEL_ADMIN permission",
+        );
         false
     }
 }

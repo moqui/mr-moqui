@@ -147,6 +147,11 @@ impl Wire {
         &self.configure
     }
 
+    /// The files locations its helper was configured with.
+    pub(super) fn configure_files_locations(&self) -> &[std::path::PathBuf] {
+        &self.configure.files_locations
+    }
+
     pub(super) fn new(program: &str, configure: Configure, hello_wait: Duration) -> Arc<Wire> {
         Arc::new(Wire {
             link: Link::new(format!("ML helper ({program})")),

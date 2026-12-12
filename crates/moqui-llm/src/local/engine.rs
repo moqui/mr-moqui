@@ -46,10 +46,11 @@
 //!   it), and `idleUnloadMinutes`, which unloads an idle model sooner than `ml@idle-unload-minutes` ([`install`]'s
 //!   reaper looks every 30 s).
 //! - **A catalog model's own files location** (its row's `filesLocation`, [`BuiltIn::apply_files_location`]): its files
-//!   are read from that directory in place of its directory in the store, once [`check_files_location`] passes it (a
-//!   refused one is logged and the store's directory read). The engine takes every catalog model's at [`install`], and
-//!   a row changed since at the model's next use (or at once from the Built-in page). The helper reads only the
-//!   directories it was configured with, so a change of the set restarts it ([`super::remote::RemoteEngine::set_files_locations`]).
+//!   are read from that directory in place of its directory in the store, once [`files_location_for`] passes it. A
+//!   refused one (a disk not mounted yet) leaves the model with no files, answering why, never the store's, and is
+//!   checked again at each use. The engine takes every catalog model's at [`install`], and a row changed since at the
+//!   model's next use (or at once from the Built-in page). The helper reads only the directories it was configured
+//!   with, so a change of the set restarts it ([`super::remote::RemoteEngine::set_files_locations`]).
 //! - **A family** (plans/archive/ML-Helper.md §2.2, H-6): a model on the local endpoint may name a catalog family
 //!   (`qwen3-asr`) in place of a model's id. Each session resolves it from the helper's GPUs ([`family_order`]): with
 //!   a GPU, the variants meant for one (those for a GPU alone first) on it, each passed over when it does not fit the
@@ -88,7 +89,7 @@ use moqui_ml_proto::types::{
 
 use moqui_core::context::ExecutionContextFactory;
 
-use super::models::{check_files_location, HttpFetch, MlSettings, Sources};
+use super::models::{files_location_for, HttpFetch, MlSettings, Sources};
 use super::remote::{Event, HelperConf, OpenBounds, RemoteEngine as Engine, RemoteSession as Session};
 use super::rows::LocalModelRow;
 use super::{
@@ -559,6 +560,7 @@ impl BuiltIn {
             script_roots: script_roots(&sources, &catalog),
             spill: settings.spill.clone(),
             files_locations: Vec::new(),
+            runtime: settings.runtime.clone(),
         };
         let engine = match spawn {
             Some(spawn) => Engine::with_spawn(config, conf, spawn),
@@ -598,45 +600,52 @@ impl BuiltIn {
     }
 
     /// Takes catalog model `id`'s files location, `location` as its row has it (`None`: its directory in the store),
-    /// when it is not the one taken last: checked ([`check_files_location`]; a refused one is logged and the store's
-    /// directory read), set on the store, the model's spec forgotten and its sessions unloaded, and the helper given
-    /// the new set of locations, which restarts a running one when the set changed. Whether the model's directory
-    /// changed.
+    /// when it is not the one taken last, or the last was refused: checked ([`files_location_for`]) and set on the
+    /// store (a refused one leaves the model with no files, logged when its reason changes, and is checked again at the
+    /// next use), and on a change the helper given the store's set of locations, which restarts a running one when the
+    /// set changed, and the model's spec forgotten and its sessions unloaded. Whether the model's directory changed.
     pub fn apply_files_location(&self, id: &str, location: Option<&str>) -> bool {
+        let Some(entry) = self.catalog.get(id) else {
+            return false;
+        };
         let changed = {
+            // held until the helper has the set, so two changes reach it in the order they were taken
             let mut taken = lock(&self.files_taken);
-            if taken.get(id).is_some_and(|last| last.as_deref() == location) {
+            let refused = self.store.files_refused(id);
+            if refused.is_none() && taken.get(id).is_some_and(|last| last.as_deref() == location) {
                 return false;
             }
-            taken.insert(id.to_string(), location.map(str::to_string));
-            let resolved = location.and_then(|text| {
-                check_files_location(text, &self.runtime, self.store.location())
-                    .map_err(|why| {
+            let checked = location.map(|text| files_location_for(id, text, &self.runtime, &self.store, &self.catalog));
+            match &checked {
+                Some(Err(why)) => {
+                    taken.remove(id);
+                    if refused.as_ref() != Some(why) {
                         tracing::error!(
                             model = id,
-                            "the files location of built-in model {id} is refused, so its files are read from the \
-                             store: {why}"
+                            "built-in model {id} has no files to read until its files location is put right or \
+                             cleared: {why}"
                         );
-                    })
-                    .ok()
-            });
-            let changed = self.store.set_files_location(id, resolved.clone());
+                    }
+                }
+                _ => {
+                    taken.insert(id.to_string(), location.map(str::to_string));
+                }
+            }
+            let changed = self.store.set_files_location(entry, checked.clone());
             if changed {
-                tracing::info!(
-                    model = id,
-                    "built-in model {id} reads its files from {}",
-                    resolved.map_or_else(
-                        || format!("the store ({})", self.store.location().join(id).display()),
-                        |dir| dir.display().to_string()
-                    )
-                );
+                let reads = match &checked {
+                    None => Some(format!("the store ({})", self.store.location().join(id).display())),
+                    Some(Ok(dir)) => Some(dir.display().to_string()),
+                    Some(Err(_)) => None,
+                };
+                if let Some(reads) = reads {
+                    tracing::info!(model = id, "built-in model {id} reads its files from {reads}");
+                }
+                self.engine.set_files_locations(self.store.files_locations());
             }
             changed
         };
         if changed {
-            // the store's whole set as it is now (a change taken meanwhile is in it), outside the lock: a running
-            // helper's stop waits for its grace
-            self.engine.set_files_locations(self.store.files_locations());
             self.forget(id);
             self.unload(id);
         }
@@ -798,6 +807,14 @@ impl BuiltIn {
         let entry = self.catalog.get(id).ok_or_else(|| {
             format!("{id} is in no model catalog (a component's ml/catalog.json), so there is nothing to download")
         })?;
+        // its row's files location taken (checked again when it was refused)
+        let row = self.row(id).filter(|row| !row.is_hand());
+        self.apply_files_location(id, row.as_ref().and_then(|row| row.files_location.as_deref()));
+        if let Some(why) = self.store.files_refused(id) {
+            return Err(format!(
+                "{id} is not downloaded, since its files location is refused: {why}"
+            ));
+        }
         if self.download == DownloadPolicy::Never {
             return Err(format!(
                 "ml@download is never on this server: copy the files of {id} into {}",
@@ -959,6 +976,13 @@ impl BuiltIn {
             return Err(LocalError::Invalid(format!(
                 "model {} ({}) is a {} model, not {mode}",
                 model.id, entry.id, entry.mode
+            )));
+        }
+        if let Some(why) = self.store.files_refused(&entry.id) {
+            // never the store's in its place, nor a download there
+            return Err(LocalError::NotDownloaded(format!(
+                "model {} ({}) has no files to read: {why}",
+                model.id, entry.id
             )));
         }
         match self.store.status(entry) {
@@ -1125,13 +1149,24 @@ impl BuiltIn {
         };
         let what = format!("model {} ({}) is not downloaded{here}", model.id, entry.id);
         LocalError::NotDownloaded(match self.download {
-            DownloadPolicy::Ask => format!(
-                "{what}: an administrator downloads it ({}, its licence {} / {}) with `moqui models fetch {}`",
-                mib(entry.download_bytes()),
-                entry.licence.code,
-                entry.licence.weights,
-                entry.id
-            ),
+            // `moqui models fetch` reads no database, so it writes the store, not a files location of the model's own
+            DownloadPolicy::Ask => match self.store.files_location(&entry.id) {
+                Some(dir) => format!(
+                    "{what}: an administrator downloads it ({}, its licence {} / {}) into its files location {} with \
+                     Download on System's Built-in page",
+                    mib(entry.download_bytes()),
+                    entry.licence.code,
+                    entry.licence.weights,
+                    dir.display()
+                ),
+                None => format!(
+                    "{what}: an administrator downloads it ({}, its licence {} / {}) with `moqui models fetch {}`",
+                    mib(entry.download_bytes()),
+                    entry.licence.code,
+                    entry.licence.weights,
+                    entry.id
+                ),
+            },
             DownloadPolicy::Never => format!(
                 "{what}, and ml@download is never: copy its files into {}",
                 self.store

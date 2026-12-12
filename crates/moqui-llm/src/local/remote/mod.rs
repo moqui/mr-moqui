@@ -104,6 +104,8 @@ pub struct HelperConf {
     /// The catalog models' own files locations, resolved, which the helper reads ([`RemoteEngine::set_files_locations`]
     /// changes them).
     pub files_locations: Vec<PathBuf>,
+    /// The runtime directory, which a files location is checked to be out of again as a helper starts.
+    pub runtime: PathBuf,
 }
 
 /// The bounds of one open: how long it may wait in the helper's queue, when it gives up, the conversation it is for
@@ -334,6 +336,12 @@ impl RemoteEngine {
                 Unready::ForNow => ErrorKind::Closed(not_ready.why),
             })
         })?;
+        if let Some(why) = wire
+            .hello()
+            .and_then(|hello| stale_for_files(&hello, wire.configure_files_locations(), spec))
+        {
+            return Err(fail(ErrorKind::Config(why)));
+        }
         let call = wire.next_call();
         let open = Envelope::of_call(
             call,
@@ -722,7 +730,11 @@ impl RemoteEngine {
                 .is_absolute()
                 .then(|| inner.config.models_location.join(".kernels")),
             spill: Some(inner.conf.spill.clone()),
-            files_locations: lock(&inner.files_locations).clone(),
+            files_locations: checked_again(
+                &lock(&inner.files_locations),
+                &inner.conf.runtime,
+                &inner.config.models_location,
+            ),
         };
         let program = spawn.program();
         let wire = Wire::new(&program, configure, HELLO_WAIT);
@@ -736,6 +748,51 @@ impl RemoteEngine {
         tracing::info!("starting the ML helper {program}");
         Run { supervisor, wire }
     }
+}
+
+/// Why a helper that said `hello`, configured to read `configured`, cannot open `spec`: one of an older build ignores
+/// the files locations, so a model kept in one would not open, or not say why. `None` when it can.
+fn stale_for_files(hello: &Hello, configured: &[PathBuf], spec: &ModelSpec) -> Option<String> {
+    if moqui_ml_proto::message::reads_files_locations(hello) {
+        return None;
+    }
+    let location = configured.iter().find(|location| spec.dir.starts_with(location))?;
+    Some(format!(
+        "the ML helper (version {}, revision {}) is of an older build that does not read a model's own files location, \
+         and {} is in {}: build it again with this server (./moq build)",
+        hello.version,
+        hello.revision.as_deref().unwrap_or("unknown"),
+        spec.id,
+        location.display()
+    ))
+}
+
+/// `locations` checked again as a helper starts ([`super::models::check_files_location`]): one refused now, or whose
+/// resolved path is no longer the one checked (a link changed), is left out and said in the log.
+fn checked_again(locations: &[PathBuf], runtime: &std::path::Path, models: &std::path::Path) -> Vec<PathBuf> {
+    locations
+        .iter()
+        .filter(|location| {
+            let again = super::models::check_files_location(&location.to_string_lossy(), runtime, models);
+            match again {
+                Ok(real) if real == **location => true,
+                Ok(real) => {
+                    tracing::error!(
+                        "the files location {} resolves to {} now, not what was checked, so the ML helper is not given \
+                         it",
+                        location.display(),
+                        real.display()
+                    );
+                    false
+                }
+                Err(why) => {
+                    tracing::error!("the ML helper is not given a files location: {why}");
+                    false
+                }
+            }
+        })
+        .cloned()
+        .collect()
 }
 
 /// Chooses the program on a thread of its own, which says it to the opens waiting: [`Choice::Choosing`] meanwhile, or

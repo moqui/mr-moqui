@@ -27,7 +27,7 @@
 //!   `tmp/ml-scripts/<component>/ml-<hash of the scripts>/` when first used (written aside and renamed into place),
 //!   since a session reads its script as a file.
 //! - **A catalog model's own files location** (`LlmLocalModel.filesLocation`) is checked by [`check_files_location`]
-//!   before the store reads it and the helper may: it widens what the sandboxed helper reads.
+//!   and [`files_location_for`] before the store reads and writes it and the helper may read it.
 //! - **Downloads** go through [`moqui_core::outbound::open_with_abort`], one file at a time as a stream, resumed with a
 //!   `Range` request (a `206` whose `Content-Range` starts elsewhere is asked again for the whole file); a redirect
 //!   (Hugging Face's to its CDN) is followed by hand, https only, at most five, with no header that could identify the
@@ -283,8 +283,8 @@ impl MlSettings {
     }
 }
 
-/// The system's own trees a catalog model's files location may be neither in nor above (macOS's `/etc` is
-/// `/private/etc`); with every top-level `lib*` (`/lib`, `/lib64`, `/lib32`, `/libx32`).
+/// The system's own trees, and the shared and temporary ones, a catalog model's files location may be neither in nor
+/// above: Linux's and macOS's (whose `/etc`, `/var` and `/tmp` are under `/private`).
 const SYSTEM_TREES: &[&str] = &[
     "/etc",
     "/proc",
@@ -295,15 +295,95 @@ const SYSTEM_TREES: &[&str] = &[
     "/usr",
     "/bin",
     "/sbin",
-    "/var/lib",
+    "/var",
+    "/root",
+    "/tmp",
     "/private/etc",
+    "/private/var",
+    "/private/tmp",
+    "/System",
+    "/Library",
 ];
 
+/// The system's library directories at the top of the file system.
+const SYSTEM_LIBS: &[&str] = &["lib", "lib32", "lib64", "libx32"];
+
+/// Directories a location may be in but not be: the users' homes.
+const NOT_ITSELF: &[&str] = &["/home", "/Users"];
+
+/// Why `real`, a resolved directory, may not be a files location the helper reads and the store writes: `/`, a system
+/// tree or one above it, a library directory, `/home` or `/Users` itself, `home` (the server's user's) or one above it,
+/// or a hidden directory in `home` (`~/.ssh`, `~/.aws`). `None` when it may.
+fn denied(real: &Path, home: Option<&Path>) -> Option<String> {
+    if real.parent().is_none() {
+        return Some("is the whole file system".to_string());
+    }
+    if let Some(tree) = SYSTEM_TREES
+        .iter()
+        .map(Path::new)
+        .find(|tree| real.starts_with(tree) || tree.starts_with(real))
+    {
+        return Some(format!("is in or holds the system's {}", tree.display()));
+    }
+    let top = real
+        .components()
+        .nth(1)
+        .map(|top| top.as_os_str().to_string_lossy().to_string());
+    if top.as_deref().is_some_and(|top| SYSTEM_LIBS.contains(&top)) {
+        return Some("is in the system's libraries".to_string());
+    }
+    if NOT_ITSELF.iter().any(|dir| real == Path::new(dir)) {
+        return Some("is all the users' home directories".to_string());
+    }
+    if let Some(home) = home.filter(|home| home.parent().is_some()) {
+        if home.starts_with(real) {
+            return Some(format!(
+                "is the server user's home directory {} or holds it",
+                home.display()
+            ));
+        }
+        if let Ok(inside) = real.strip_prefix(home) {
+            if inside
+                .components()
+                .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+            {
+                return Some(format!(
+                    "is in a hidden directory of the server user's home directory {}",
+                    home.display()
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// The server's user's home directory, resolved.
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .map(|home| home.canonicalize().unwrap_or(home))
+}
+
+/// Directories a test's files locations may be in (their scratch directories are under `/tmp` or a home's hidden
+/// directory), for the checks of what may be one.
+#[cfg(test)]
+static TEST_ROOTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Lets a test's files locations be in `dir` (resolved), whatever [`denied`] says of it.
+#[cfg(test)]
+pub(crate) fn allow_test_root(dir: &Path) {
+    moqui_lib::sync::lock(&TEST_ROOTS).push(dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
+}
+
 /// `text`, a catalog model's own files location (`LlmLocalModel.filesLocation`), checked and resolved (symbolic links
-/// followed): what the store reads the model's files from and the helper may read. It widens what the sandboxed helper
-/// reads, so it must be an absolute path to an existing directory that is not `/`, not in or above a system tree
-/// ([`SYSTEM_TREES`], `/lib*`), and not the runtime directory `runtime`, above it or in it other than in
-/// `models_location` (the runtime's conf, database and `.env` stay out of the helper's reach).
+/// followed): what the store reads the model's files from and writes its download to, and the helper may read. It must
+/// be an absolute path to an existing directory, and either in `models_location` (which the helper reads and the store
+/// writes already) or not denied ([`denied`]: the system's trees, the temporary ones, the homes and the server user's
+/// hidden ones), and not the runtime directory `runtime`, above it or in it other than in `models_location` (the
+/// runtime's conf, database and `.env` stay out of the helper's reach). [`Store::check_files_use`] is what the store
+/// needs of it besides.
 ///
 /// # Errors
 ///
@@ -325,30 +405,19 @@ pub fn check_files_location(text: &str, runtime: &Path, models_location: &Path) 
     } else {
         format!("{text} ({})", real.display())
     };
-    if real.parent().is_none() {
-        return Err(format!("the files location {shown} is the whole file system"));
-    }
-    let top_lib = real
-        .components()
-        .nth(1)
-        .is_some_and(|top| top.as_os_str().to_string_lossy().starts_with("lib"));
-    if let Some(tree) = SYSTEM_TREES
-        .iter()
-        .map(Path::new)
-        .find(|tree| real.starts_with(tree) || tree.starts_with(&real))
-    {
-        return Err(format!(
-            "the files location {shown} is in or holds the system's {}",
-            tree.display()
-        ));
-    }
-    if top_lib {
-        return Err(format!("the files location {shown} is in the system's libraries"));
-    }
     let runtime = runtime.canonicalize().unwrap_or_else(|_| runtime.to_path_buf());
     let models = models_location
         .canonicalize()
         .unwrap_or_else(|_| models_location.to_path_buf());
+    let in_models = real.starts_with(&models) && real != models;
+    #[cfg(test)]
+    let in_models = in_models
+        || moqui_lib::sync::lock(&TEST_ROOTS)
+            .iter()
+            .any(|root| real.starts_with(root));
+    if real.parent().is_none() {
+        return Err(format!("the files location {shown} is the whole file system"));
+    }
     if runtime.starts_with(&real) || (real.starts_with(&runtime) && !real.starts_with(&models)) {
         return Err(format!(
             "the files location {shown} is the runtime directory {}, holds it or is in it outside {}: its conf, \
@@ -357,6 +426,29 @@ pub fn check_files_location(text: &str, runtime: &Path, models_location: &Path) 
             models.display()
         ));
     }
+    if !in_models {
+        if let Some(why) = denied(&real, home_dir().as_deref()) {
+            return Err(format!("the files location {shown} {why}"));
+        }
+    }
+    Ok(real)
+}
+
+/// [`check_files_location`] for catalog model `id` of `catalog` in `store`, with what the store needs of it
+/// ([`Store::check_files_use`]: clear of the store's other models and of the other models' own locations).
+///
+/// # Errors
+///
+/// Why the location is refused, naming it.
+pub fn files_location_for(
+    id: &str,
+    text: &str,
+    runtime: &Path,
+    store: &Store,
+    catalog: &Catalog,
+) -> Result<PathBuf, String> {
+    let real = check_files_location(text, runtime, store.location())?;
+    store.check_files_use(id, &real, |other| catalog.get(other).is_some())?;
     Ok(real)
 }
 

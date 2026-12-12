@@ -102,22 +102,24 @@ feature("Remove and Add from disk need ML_MODEL_ADMIN besides AgentAdmin, which 
 feature("A catalog model's files location is ML_MODEL_ADMIN's, refused outside what the helper may read, and cleared", {
     when() {
         const id = "qwen3-embedding-0.6b", dir = "runtime://models/spec-own-files"
-        const findRow = () => ec.entity.find("moqui.llm.LlmLocalModel").condition("localModelId", id).useCache(false).disableAuthz().one()
+        const findRow = () => ec.entity.find("moqui.llm.LlmLocalModel").condition("localModelId", id).useCache(false)
+            .disableAuthz().one()
         const before = findRow()
         const runtime = String(ec.factory.getRuntimePath())
         ec.resource.getLocationReference(dir + "/notes.txt").putText("the owner's")
         const own = runtime + "/models/spec-own-files"
         const store = (filesLocation) => call("store#LocalModelFilesLocation", {localModelId: id, filesLocation})
         const viewer = asUser(VIEWER_NAME, () => store(own))
-        const filesText = (page) => (Array.from(page.catalogList || []).find(model => model.localModelId == id) || {}).filesText
+        const filesText = (page) =>
+            (Array.from(page.catalogList || []).find(model => model.localModelId == id) || {}).filesText
         const admin = asUser(ADMIN_NAME, () => {
             const refused = {system: store("/etc"), runtime: store(runtime), relative: store("models/spec-own-files")}
             const set = store(own)
             const setRow = findRow()
             const setText = filesText(call("get#BuiltInModels", {}))
             const cleared = store("")
-            return {refused, set, setLocation: setRow ? setRow.filesLocation : null, setText, cleared, clearedRow: findRow(),
-                clearedText: filesText(call("get#BuiltInModels", {}))}
+            return {refused, set, setLocation: setRow ? setRow.filesLocation : null, setText, cleared,
+                clearedRow: findRow(), clearedText: filesText(call("get#BuiltInModels", {}))}
         })
         ec.artifactExecution.disableAuthz()
         try {

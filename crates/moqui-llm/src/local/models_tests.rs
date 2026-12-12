@@ -299,11 +299,12 @@ fn a_download_stops_when_its_flag_is_set_or_no_byte_comes_and_a_resumed_range_is
 }
 
 /// A catalog model's own files location widens what the sandboxed helper reads: an absolute path to a directory there
-/// is, resolved, and never `/`, a system tree or one above it, nor the runtime (or above it, or in it outside the models
-/// location).
+/// is, resolved, and never the runtime (or above it, or in it outside the models location); the scratch directory is
+/// let past [`denied`], which has its own test.
 #[test]
 fn a_files_location_is_an_existing_directory_outside_the_system_and_the_runtime() {
     let scratch = Scratch::new("files-location");
+    allow_test_root(&scratch.0);
     let runtime = scratch.0.join("runtime");
     let models = runtime.join("models");
     for dir in ["runtime/models/qwen4", "runtime/conf", "disk/qwen4"] {
@@ -329,18 +330,9 @@ fn a_files_location_is_an_existing_directory_outside_the_system_and_the_runtime(
         "not a directory",
     );
     refused("/", "whole file system");
-    for system in ["/etc", "/usr", "/usr/share", "/proc", "/sys", "/dev", "/var"] {
+    for system in ["/etc", "/usr", "/usr/share", "/proc", "/sys", "/dev"] {
         if Path::new(system).is_dir() {
             refused(system, "system's");
-        }
-    }
-    for lib in ["/lib", "/lib64"] {
-        if Path::new(lib).is_dir()
-            && Path::new(lib)
-                .canonicalize()
-                .is_ok_and(|real| !real.starts_with("/usr"))
-        {
-            refused(lib, "libraries");
         }
     }
     refused(&runtime.display().to_string(), "runtime directory");
@@ -361,5 +353,47 @@ fn a_files_location_is_an_existing_directory_outside_the_system_and_the_runtime(
             &scratch.0.join("disk/conf-link").display().to_string(),
             "runtime directory",
         );
+    }
+}
+
+/// What a files location may never be, the directory resolved: `/`, in or above a system, temporary or shared tree, a
+/// system library directory (only those: `/library` is not one), all the homes, the server user's home or above it, or
+/// a hidden directory of it; a directory of its own in the home, or on another disk, may.
+#[test]
+fn a_files_location_is_never_a_system_temporary_or_hidden_home_directory() {
+    let home = Path::new("/home/moqui");
+    let denied = |path: &str| denied(Path::new(path), Some(home));
+    for (path, why) in [
+        ("/", "whole file system"),
+        ("/etc/models", "/etc"),
+        ("/var", "/var"),
+        ("/var/models", "/var"),
+        ("/tmp/models", "/tmp"),
+        ("/root/models", "/root"),
+        ("/usr/local/models", "/usr"),
+        ("/private/var/folders/x", "/private/var"),
+        ("/System/Volumes", "/System"),
+        ("/Library/Models", "/Library"),
+        ("/lib", "libraries"),
+        ("/lib64/x", "libraries"),
+        ("/libx32", "libraries"),
+        ("/home", "home directories"),
+        ("/Users", "home directories"),
+        ("/home/moqui", "home directory"),
+        ("/home/moqui/.ssh", "hidden"),
+        ("/home/moqui/.cache/huggingface/hub", "hidden"),
+        ("/home/moqui/models/.secret", "hidden"),
+    ] {
+        let said = denied(path).unwrap_or_default();
+        assert!(said.contains(why), "{path}: {said:?}");
+    }
+    for path in [
+        "/mnt/bigdisk/models/qwen4",
+        "/srv/models",
+        "/home/moqui/models",
+        "/home/other/models",
+        "/library",
+    ] {
+        assert_eq!(denied(path), None, "{path}");
     }
 }
