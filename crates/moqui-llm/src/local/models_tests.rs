@@ -297,3 +297,140 @@ fn a_download_stops_when_its_flag_is_set_or_no_byte_comes_and_a_resumed_range_is
     assert_eq!(range_start(&headers("bytes */2000")), None);
     assert_eq!(range_start(&[]), None);
 }
+
+/// A catalog model's own files location widens what the sandboxed helper reads: an absolute path to a directory there
+/// is, resolved, and never the runtime (or above it, or in it outside the models location); the scratch directory is
+/// let past [`denied`], which has its own test.
+#[test]
+fn a_files_location_is_an_existing_directory_outside_the_system_and_the_runtime() {
+    let scratch = Scratch::new("files-location");
+    allow_test_root(&scratch.0);
+    let runtime = scratch.0.join("runtime");
+    let models = runtime.join("models");
+    for dir in ["runtime/models/qwen4", "runtime/conf", "disk/qwen4"] {
+        std::fs::create_dir_all(scratch.0.join(dir)).unwrap();
+    }
+    scratch.write("disk/file.gguf", "x");
+    let check = |text: &str| check_files_location(text, &runtime, &models);
+    let real = |path: &str| scratch.0.join(path).canonicalize().unwrap();
+    let disk = scratch.0.join("disk/qwen4");
+    assert_eq!(check(&format!(" {} ", disk.display())), Ok(real("disk/qwen4")));
+    assert_eq!(
+        check(&models.join("qwen4").display().to_string()),
+        Ok(real("runtime/models/qwen4"))
+    );
+    let refused = |text: &str, why: &str| {
+        let error = check(text).expect_err(text);
+        assert!(error.contains(why), "{text}: {error}");
+    };
+    refused("disk/qwen4", "not an absolute path");
+    refused(&scratch.0.join("disk/gone").display().to_string(), "is not there");
+    refused(
+        &scratch.0.join("disk/file.gguf").display().to_string(),
+        "not a directory",
+    );
+    refused("/", "whole file system");
+    for system in ["/etc", "/usr", "/usr/share", "/proc", "/sys", "/dev"] {
+        if Path::new(system).is_dir() {
+            refused(system, "system's");
+        }
+    }
+    refused(&runtime.display().to_string(), "runtime directory");
+    refused(&runtime.join("conf").display().to_string(), "runtime directory");
+    refused(&scratch.0.display().to_string(), "runtime directory");
+    #[cfg(unix)]
+    {
+        // a link is followed: to the system it is refused, elsewhere it is its target
+        std::os::unix::fs::symlink("/etc", scratch.0.join("etc-link")).unwrap();
+        refused(&scratch.0.join("etc-link").display().to_string(), "/etc");
+        std::os::unix::fs::symlink(&disk, scratch.0.join("disk-link")).unwrap();
+        assert_eq!(
+            check(&scratch.0.join("disk-link").display().to_string()),
+            Ok(real("disk/qwen4"))
+        );
+        std::os::unix::fs::symlink(runtime.join("conf"), scratch.0.join("disk/conf-link")).unwrap();
+        refused(
+            &scratch.0.join("disk/conf-link").display().to_string(),
+            "runtime directory",
+        );
+    }
+}
+
+/// What a files location may never be, the directory resolved: `/`, in or above a system, temporary or shared tree (of
+/// `/var` only its system trees: an ostree system's `/var/home` and `/var/mnt` hold the homes and disks), a system
+/// library directory (only those: `/library` is not one), the homes' directory or a user's home itself, a hidden
+/// directory of any user's home or a macOS user's Library, the server user's home elsewhere or above it, or a hidden
+/// directory of it; a directory of its own in a home, or on another disk, may.
+#[test]
+fn a_files_location_is_never_a_system_temporary_or_hidden_home_directory() {
+    let home = Path::new("/opt/moqui");
+    // an ostree system's: /home, /mnt and /srv lead into /var (not /opt here)
+    let ostree = |name: &str| matches!(name, "home" | "mnt" | "srv");
+    let denied = |path: &str| denied_with(Path::new(path), Some(home), &ostree);
+    for (path, why) in [
+        ("/", "whole file system"),
+        ("/etc/models", "/etc"),
+        ("/var", "/var"),
+        ("/var/lib/models", "/var"),
+        ("/var/cache/x", "/var"),
+        ("/var/crash", "/var"),
+        ("/var/www/models", "/var"),
+        ("/var/roothome/x", "/var"),
+        ("/var/usrlocal/models", "/var"),
+        ("/tmp/models", "/tmp"),
+        ("/root/models", "/root"),
+        ("/usr/local/models", "/usr"),
+        ("/private/var/folders/x", "/private/var"),
+        ("/System/Volumes", "/System"),
+        ("/Library/Models", "/Library"),
+        ("/lib", "libraries"),
+        ("/lib64/x", "libraries"),
+        ("/libx32", "libraries"),
+        ("/home", "all the users'"),
+        ("/Users", "all the users'"),
+        ("/var/home", "all the users'"),
+        ("/home/other", "a user's home directory"),
+        ("/var/home/other", "a user's home directory"),
+        ("/home/other/.ssh", "hidden"),
+        ("/home/other/.cache/huggingface/hub", "hidden"),
+        ("/home/other/models/.secret", "hidden"),
+        ("/var/home/other/.aws", "hidden"),
+        ("/home/.ecryptfs/alice", "hidden"),
+        ("/home/.ecryptfs/alice/models", "hidden"),
+        ("/Users/other/Library/Caches/models", "Library of other"),
+        ("/opt", "server user's home directory"),
+        ("/opt/moqui", "server user's home directory"),
+        ("/opt/moqui/.ssh", "hidden"),
+    ] {
+        let said = denied(path).unwrap_or_default();
+        assert!(said.contains(why), "{path}: {said:?}");
+    }
+    // elsewhere /var's homes and mounts are none of the system's: /var/opt and the rest stay refused
+    for path in [
+        "/var/opt/gitlab",
+        "/var/home/u/models",
+        "/var/mnt/bigdisk",
+        "/var/srv/models",
+    ] {
+        let said = denied_with(Path::new(path), Some(home), &|_| false).unwrap_or_default();
+        assert!(said.contains("/var"), "{path}: {said:?}");
+    }
+    assert!(
+        denied("/var/opt/gitlab").is_some_and(|why| why.contains("/var")),
+        "/opt does not lead there"
+    );
+    for path in [
+        "/mnt/bigdisk/models/qwen4",
+        "/srv/models",
+        "/home/other/models",
+        "/var/home/other/models",
+        "/var/home/u/models",
+        "/var/mnt/bigdisk",
+        "/var/srv/models",
+        "/Users/other/models",
+        "/opt/moqui/models",
+        "/library",
+    ] {
+        assert_eq!(denied(path), None, "{path}");
+    }
+}
