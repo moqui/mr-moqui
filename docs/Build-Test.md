@@ -37,7 +37,7 @@ The server and the regression test runners use the built files directly.
 `MOQUI_FONT_PACKS` (a comma- or space-separated list) overrides the selection saved in this checkout. Every installed
 pack ships in archives, embedded production runtimes and client apps. Xiaolai is in `excalidraw-cjk`; boards use
 the viewer's system CJK face by default. The `cjk`, `arabic`, `devanagari` and `cyrillic-greek` packs provide
-Unicode-range Noto faces for the shell.
+Unicode-range Noto faces for the shell. With `cjk` installed, a print page also embeds that pack's Noto Sans SC.
 
 ```sh
 ./moq build                            # Maximal with the dev tools, target/release/moqui; --lite, --debug or

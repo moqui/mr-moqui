@@ -11,6 +11,12 @@
 // Differences from the FreeMarker macros: elements the mode does not name render nothing, where the
 // FreeMarker macros wrote a block saying the element was not implemented. A link is an HTML anchor and its
 // URL is not rewritten from /apps/ to /vapps/. A form-list column width is a share of the table.
+//
+// The body and the page margin boxes use Helvetica, then Noto Sans SC, then Microsoft YaHei and Noto Sans
+// CJK SC. When the cjk pack is installed, the simplified-Chinese faces from its sheet are written into this
+// document as "Noto Sans SC". That sheet names them Atkinson Hyperlegible Next so the shell can use them;
+// a print page does not. The PDF renderer inlines the slices the page's text uses, because its page fetches
+// nothing.
 (function (T, S) {
     "use strict";
 
@@ -72,6 +78,24 @@ const $formList = (name, range, cols) => {
     sri.write("</tbody>\\n</table>\\n");
     sri.safeCloseList(info);
 };
+const $printFont = "Helvetica, \\"Noto Sans SC\\", \\"Microsoft YaHei\\", \\"Noto Sans CJK SC\\", Arial, sans-serif";
+const $printCjkFaces = () => {
+    const ref = ec.resource.getLocationReference("component://webroot/screen/webroot/libs/fonts-extra/cjk/cjk.css");
+    if (!ref || !ref.getExists()) return "";
+    const css = String(ref.getText() || "");
+    const rule = /@font-face\\s*\\{[^}]+\\}/g;
+    const fileIn = /url\\(\\s*["']?\\.\\/(noto-sans-sc-[\\w.-]+\\.woff2)["']?\\s*\\)/;
+    let faces = "";
+    let found;
+    while ((found = rule.exec(css))) {
+        const text = found[0];
+        const file = fileIn.exec(text);
+        if (!file) continue;
+        faces += text.replace(/font-family:\\s*[^;]+;/, "font-family: \\"Noto Sans SC\\";")
+            .replace(file[0], "url(\\"/libs/fonts-extra/cjk/" + file[1] + "\\")") + "\\n";
+    }
+    return faces;
+};
 `;
 
     const e = (expression) => `sri.write($e(${expression}));\n`;
@@ -84,23 +108,24 @@ const $formList = (name, range, cols) => {
         if ($document) {
             const $title = documentTitle ? String(documentTitle) : "";
             const $cssTitle = $title.replace(/[\\\\"\\n\\r<>]/g, " ");
+            const $faces = $printCjkFaces();
             let $pages = "";
             for (const $name of Object.keys($masters)) {
                 const $m = $masters[$name];
                 $pages += "@page " + $name + " { size: " + $m[0] + " " + $m[1] + "; margin: " + $m[2] + "; }\\n";
             }
             sri.write("<!DOCTYPE html>\\n<html><head><meta charset=\\"utf-8\\"><title>" + $e($title) + "</title>\\n<style>\\n" + $pages +
-                "@page { size: " + $layout[0] + " " + $layout[1] + "; margin: " + $layout[2] + ";" +
-                ($title ? ' @top-center { content: "' + $cssTitle + '"; font-size: 14pt; }' : "") +
-                ' @bottom-center { content: "- " counter(page) " -"; font-size: 8pt; } }\\n' +
+                "@page { size: " + $layout[0] + " " + $layout[1] + "; margin: " + $layout[2] + "; font-family: " + $printFont + ";" +
+                ($title ? ' @top-center { content: "' + $cssTitle + '"; font-size: 14pt; font-family: ' + $printFont + '; }' : "") +
+                ' @bottom-center { content: "- " counter(page) " -"; font-size: 8pt; font-family: ' + $printFont + '; } }\\n' +
+                $faces + "body { font-family: " + $printFont + "; font-size: 9pt; margin: 0; }\\n" +
                 ${jsString(printCss)} + "</style></head>\\n<body class=\\"" + $layoutName + "\\">\\n");
         }
         ${children}
         if ($document) sri.write("</body></html>\\n");
     `;
 
-    const printCss = `body { font-family: Helvetica, Arial, sans-serif; font-size: 9pt; margin: 0; }
-table { border-collapse: collapse; table-layout: fixed; width: 100%; }
+    const printCss = `table { border-collapse: collapse; table-layout: fixed; width: 100%; }
 td, th { padding: 2pt; vertical-align: top; overflow-wrap: anywhere; }
 table.form-list thead { display: table-header-group; border-bottom: thin solid black; }
 table.form-list tr { break-inside: avoid; page-break-inside: avoid; }
