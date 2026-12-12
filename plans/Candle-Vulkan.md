@@ -1,6 +1,6 @@
 # Vulkan on candle
 
-Status 2026-12-12: V0 done and the decisions made (§5, VK1 to VK5); V1 is next. The user's goal that day was Vulkan on candle, not on Burn: one GPU path for AMD, Intel
+Status 2026-12-12: V0 done and the decisions made (§5, VK1 to VK6); V1 is next. §6 plans the helper on another machine, serving OpenAI's API. The user's goal that day was Vulkan on candle, not on Burn: one GPU path for AMD, Intel
 and other GPUs, and for NVIDIA without the CUDA toolkit, small enough to be in the default build. Metal stays the
 default on macOS, and CUDA stays a build option for NVIDIA. As with CUDA ([Qwen4-Local](Qwen4-Local.md) S3), the work
 goes until speed is roughly level with llama.cpp's Vulkan backend on the same device; more tuning comes after 0.1.0.
@@ -82,10 +82,23 @@ Our own backend in the fork, shaped like the CUDA work: `candle-core`'s `vulkan`
 
 - **Shaders.** GLSL ported from `ggml-vulkan` (its MIT notice kept), and written new for the fork's fused ops that it
   lacks.
-  - A generator in the fork compiles each variant to SPIR-V with `glslc`, as `vulkan-shaders-gen` does.
-  - The SPIR-V is committed, compressed, and a check confirms it matches its source. A build then needs no shader
-    compiler, which the default build on every platform requires.
-  - The rejected alternative: compile at build time, as `candle-kernels` does with nvcc.
+  - **The build.** A build script in the fork generates each variant and compiles it to SPIR-V with `glslc` at build
+    time (VK2), as `vulkan-shaders-gen` does for llama.cpp and as `candle-kernels` runs nvcc. The SPIR-V is embedded
+    compressed. A shader is rebuilt only when its source changes.
+  - **Without glslc.** A build of the fork's `vulkan` feature stops with the message below. `./moq build` looks for
+    `glslc` first (`GLSLC`, then the `PATH`), and where there is none it builds the helper without Vulkan, printing a
+    warning of several lines, so the rest of the build goes on.
+  - **Downloads.** The release builds install `glslc`, so the helpers that are downloaded carry Vulkan (§6).
+  - The message names the package to install on each system:
+    - Debian and Ubuntu: `sudo apt install glslc`
+    - Fedora: `sudo dnf install glslc`
+    - Arch: `sudo pacman -S shaderc`
+    - openSUSE: `sudo zypper install shaderc`
+    - Windows: the LunarG Vulkan SDK (`winget install KhronosGroup.VulkanSDK`), which carries `glslc`
+    - elsewhere: set `GLSLC` to the compiler's path.
+  - **Variants.** Only the quantization types our models use are generated: the K-quants, Q8_0, IQ4_NL and IQ4_XS,
+    F16, F32 and BF16. By llama.cpp's sizes that is about 20 MB raw and 3 to 4 MB compressed. A GGUF of another type
+    still runs, its products on the CPU. Adding a type to the generator's list costs only size.
   - `naga` is not an option: its GLSL front end has no subgroup operations, cooperative matrices or integer dot
     products, which the fast kernels use.
   - Slang is not an option either: building its toolchain from source is too heavy for a default build.
@@ -119,7 +132,7 @@ Our own backend in the fork, shaped like the CUDA work: `candle-core`'s `vulkan`
 | V3 | Quantized: `QStorage::Vulkan`, `mul_mat_vec` for Q4_0 to Q8_0, the K-quants, IQ4_NL and IQ4_XS; `mul_mm` with integer dot products for prompts; `mul_mat_id` for experts | A small chat model's decode and prompt are level with llama.cpp's Vulkan on the 5070 Ti and the iGPU |
 | V4 | Qwen4: the fused ops (gated delta rule, hyper-connections, `qk_norm_rope`, `kv_write`, gated attention with the f16 and fp8 caches, QSA's scores and select, `top_k`, `topk_softmax`, `silu_mul` and the rest), MTP, batched steps, parking; tests like `agrees_on_cuda` | Qwen4 agrees with the CPU and is level with llama.cpp's Vulkan on one card with CPU experts, and split |
 | V5 | Speech and the rest: the conv ops ASR and TTS use, and every family's tests on Vulkan | The families' real tests pass on Vulkan |
-| V6 | Packaging: the CPU helper gains Vulkan on Linux and Windows (its size measured); `ml@engine auto` takes CUDA if built, then Metal, then a discrete Vulkan GPU, then an integrated one that won its probe against the CPU (VK4), then the CPU; `--ml-helper vulkan` is gone; Burn out of the packages and of `check-packages.sh` by default (an opt-in flag), its features kept; docs | `./moq build` gives one helper that uses a Vulkan GPU where there is one |
+| V6 | Packaging: the CPU helper gains Vulkan on Linux and Windows where `glslc` is found, and `./moq build` warns and builds it without Vulkan where it is not (VK2; its size measured); `ml@engine auto` takes CUDA if built, then Metal, then a discrete Vulkan GPU, then an integrated one that won its probe against the CPU (VK4), then the CPU; `--ml-helper vulkan` is gone; Burn out of the packages and of `check-packages.sh` by default (an opt-in flag), its features kept; docs | `./moq build` gives one helper that uses a Vulkan GPU where there is one |
 | V7 | Hardware: the user's AMD cards, an Intel GPU, Windows; Android's GPUs (Adreno, Mali) noted for later | Results recorded per device |
 
 ## 5. Decisions (the user, 2026-12-12)
@@ -127,7 +140,80 @@ Our own backend in the fork, shaped like the CUDA work: `candle-core`'s `vulkan`
 | | Decision |
 |---|---|
 | VK1 | **The base:** our own backend in the fork, with the shaders ported from `ggml-vulkan` (§3), rather than #4110 (Slang), #4217's series (naga) or a hybrid of them. |
-| VK2 | **Shaders:** a generator in the fork compiles the GLSL with `glslc`. The SPIR-V is committed, compressed, with a check that it matches its source, so no build needs a shader compiler. |
+| VK2 | **Shaders:** `glslc` at build time, as nvcc is for CUDA, with no SPIR-V committed. This was changed the same day from committed SPIR-V. A Vulkan build needs `glslc`. `./moq build` skips Vulkan where it is missing, with a warning of several lines that says how to install it on Debian and Ubuntu, Fedora, Arch, openSUSE and Windows. The release builds have it, so the downloaded helpers carry Vulkan. |
 | VK3 | **The default build:** Vulkan goes in the default helper on Linux and Windows, if it is small. V6 confirms it adds well under about 10 MB. It replaces the Burn-based `moqui-ml-helper-vulkan`. CUDA stays a build option, and Metal stays the default on macOS. |
 | VK4 | **Integrated GPUs:** `auto` measures an integrated GPU the first time it meets one, with a short probe against the CPU. It keeps the GPU only if it wins, and the result is kept. A setting can still name the GPU or the CPU outright. Discrete GPUs need no probe. |
 | VK5 | **Upstream:** the backend stays in the fork while it is built. Once Qwen4 runs at the target, we talk with #4110's and #4217's authors and the maintainers, and offer it as small staged PRs if there is interest. |
+| VK6 | **The helper on another machine** (§6), the same day: a helper can run on another machine and serve the server over the network. It is a separate download, so few need to build it. Its protocol is a standard API, OpenAI's, rather than a wire format of our own. It will always cost more than the local helper over its pipe, which stays the default. |
+
+## 6. The helper on another machine
+
+**Why.**
+- A GPU in another box: a workstation or a GPU server serves a server or a desktop that has none.
+- Fewer local builds: the helper downloads, with Vulkan (and CUDA as its own download), so building it, with `glslc` or
+  nvcc, is for developers. Without `glslc`, a local build skipping Vulkan matters little.
+
+**What there is today.**
+- **The local helper.** It is a child of the server, speaking length-prefixed frames over its standard input and output
+  ([Ml-Helper](../docs/interfaces/Ml-Helper.md)). It runs the model scripts itself, so prompts, templates and sampling
+  are already on the helper's side. It gets everything from the server's `configure`: its settings, the script
+  directories and the models location. Its sandbox refuses every socket.
+- **The OpenAI-compatible gateway** (`crates/moqui-llm/src/gateway`, [Gateway](../docs/ai/Gateway.md)) serves the
+  built-in models from the server process. It answers `/chat/completions`, `/responses`, `/embeddings`,
+  `/audio/transcriptions` and `/audio/speech`, reading the request into the local protocol's chat (`local_chat`) and
+  its events back into the API's answer. Tool calls are read from the model's text (`local::chat`'s `ToolText`) and
+  passed back as `tool_calls`; no tool runs there.
+- **The server as a client.** It calls `chat-completions` and `responses` endpoints (`provider/chat_completions.rs`,
+  `responses.rs`) for chat, embeddings and audio. A remote helper is then just such an endpoint, with a base URL and a
+  key.
+
+**The protocol.**
+- **Chat Completions** (`POST /v1/chat/completions`, streamed with server-sent events or not) is the main one: it is
+  what llama.cpp's server, vLLM, Ollama and LM Studio speak, and what most clients call.
+  - OpenAI's newer API is Responses (2025). The gateway already answers it from the same reading of a request, so the
+    helper offers it too at little cost.
+- **The rest:** `GET /v1/models`, `POST /v1/embeddings`, `POST /v1/audio/transcriptions` and `POST /v1/audio/speech`,
+  in OpenAI's shapes. Rerank, which OpenAI has no API for, uses `POST /v1/rerank` in the shape llama.cpp's server and
+  vLLM serve (Jina's and Cohere's).
+- **What the network costs**, against the local helper:
+  - Each request carries the whole conversation. The helper's prompt cache still reuses a conversation's prefix, keyed
+    by `prompt_cache_key` or `user`, as the gateway keys it.
+  - Placement questions (`ask_fit`, `ask_place`, `status`) are not asked: the remote helper places its own models, and
+    the server sees what it offers in `/v1/models`.
+  - A cancel is the closing of the stream.
+  - Tokens and audio go as JSON events, not frames.
+
+**The design.**
+- **One translation.** The gateway's reading of requests and writing of answers (`local_chat`, the embeddings and audio
+  routes), with `ToolText`, moves into a crate that both the gateway and the helper link. It has no candle and no
+  server in it, so the API is implemented once.
+- **`moqui-ml-helper serve`.**
+  - The helper gains an HTTP mode: `--listen` an address, keys from a file (a bearer key is required except on
+    loopback), and TLS from a certificate and key, or behind a reverse proxy.
+  - The request bounds are the gateway's.
+  - It binds its listener before its sandbox holds it. Landlock then allows only that port. Seccomp still refuses a new
+    socket, and accepting a connection on the bound one needs none.
+- **Standalone.** With no server to configure it, the helper needs its own sources:
+  - settings from a file or flags: the models location, the models it offers, devices, memory;
+  - the framework's model scripts and catalog (`framework/ml`), embedded in the binary;
+  - model downloads, from code the server has today (`moqui-llm/src/local/models.rs`), moved into a shared crate, as
+    `moqui-ml-helper pull <model>`.
+- **The server's side.** The conf names a remote helper as an endpoint of the `chat-completions` protocol, with its base
+  URL and key. Assist and the other features bind its models as they bind any endpoint's. Nothing new is needed past
+  the documentation and a test.
+- **Downloads.** The release builds make the helper packages with `glslc` installed:
+  - CPU and Vulkan for Linux (x86-64, arm64) and Windows;
+  - CUDA for Linux and Windows;
+  - Metal for macOS.
+
+  Each also serves as the local helper beside a server built without `glslc`.
+
+| Phase | Work | Done when |
+|---|---|---|
+| RH1 | The translation moved out of the gateway into a crate the helper can link, with `ToolText`; the gateway on it unchanged | The gateway's tests pass on the moved code |
+| RH2 | `moqui-ml-helper serve`: the HTTP routes above, streaming, keys, TLS, bounds, the sandbox with its listener | A serve-mode helper on loopback answers each route, and its tests run it so |
+| RH3 | Standalone: settings, embedded scripts and catalog, `pull` | A helper with no server downloads a model and serves it |
+| RH4 | The server on a remote helper: its conf, the docs, Assist's eval run through it on loopback | `moqui test tools --agents` on a remote helper's Qwen4 gives the local helper's pass rate |
+| RH5 | The downloads: release builds of each helper package, with `glslc` | The packages are published with a release |
+
+These phases do not wait on V1 to V5, except that the Vulkan package needs V6. RH1 and RH2 can go first or alongside.
