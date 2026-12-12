@@ -20,7 +20,7 @@
 use serde_json::{json, Map, Value as Json};
 
 use crate::chat::MAX_PROMPT_CHARS;
-use crate::request::model_of;
+use crate::request::model_in;
 use crate::ApiError;
 
 /// The fields of a rerank request; any other is refused.
@@ -64,7 +64,6 @@ pub fn read(body: &Json) -> Result<Rerank, ApiError> {
             "the request body must be a JSON object",
         ));
     };
-    let mut fields = fields.clone();
     if let Some(field) = fields.keys().find(|key| !FIELDS.contains(&key.as_str())) {
         return Err(ApiError::invalid(
             Some(field),
@@ -72,7 +71,7 @@ pub fn read(body: &Json) -> Result<Rerank, ApiError> {
             &format!("{field} is not a rerank parameter"),
         ));
     }
-    let model = model_of(&mut fields)?;
+    let model = model_in(fields)?;
     let query = match fields.get("query") {
         Some(Json::String(query)) if !query.trim().is_empty() => query.clone(),
         _ => return Err(bad("query", "query must be the text the documents are ranked against")),
@@ -80,7 +79,7 @@ pub fn read(body: &Json) -> Result<Rerank, ApiError> {
     if query.chars().count() > MAX_QUERY_CHARS {
         return Err(bad("query", &format!("query is at most {MAX_QUERY_CHARS} characters")));
     }
-    let documents = documents_of(&fields)?;
+    let documents = documents_of(fields)?;
     let prompt_chars = query.chars().count() + documents.iter().map(|text| text.chars().count()).sum::<usize>();
     if prompt_chars > MAX_PROMPT_CHARS {
         return Err(ApiError::invalid(
@@ -140,18 +139,18 @@ fn documents_of(fields: &Map<String, Json>) -> Result<Vec<String>, ApiError> {
         .collect()
 }
 
-/// A score as JSON can hold it, as the helper protocol carries numbers: a NaN as 0, an infinity as the largest finite
-/// number of its sign.
+/// A score as JSON can hold it: an infinity as the largest finite number of its sign, a NaN (no score) as the lowest.
 fn finite(score: f32) -> f32 {
     if score.is_nan() {
-        0.0
+        f32::MIN
     } else {
         score.clamp(f32::MIN, f32::MAX)
     }
 }
 
-/// The answer to `rerank` of `model`: each document's score (`scores`, in the request's order, made finite) best first,
-/// ties in the request's order, the first `top_n`, with the prompt's tokens.
+/// The answer to `rerank` of `model`: each document's score (`scores`, in the request's order) best first, a NaN after
+/// every number, ties in the request's order, the first `top_n`, with the prompt's tokens; each score written finite
+/// ([`finite`]).
 ///
 /// # Errors
 ///
@@ -170,13 +169,18 @@ pub fn answer(model: &str, rerank: &Rerank, scores: &[f32], prompt_tokens: u64) 
             ),
         ));
     }
-    let mut ranked: Vec<(usize, f32)> = scores.iter().map(|score| finite(*score)).enumerate().collect();
-    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    let mut ranked: Vec<(usize, f32)> = scores.iter().copied().enumerate().collect();
+    ranked.sort_by(|a, b| {
+        a.1.is_nan()
+            .cmp(&b.1.is_nan())
+            .then(b.1.total_cmp(&a.1))
+            .then(a.0.cmp(&b.0))
+    });
     ranked.truncate(rerank.top_n.unwrap_or(usize::MAX));
     let results: Vec<Json> = ranked
         .into_iter()
         .map(|(index, score)| {
-            let mut result = json!({"index": index, "relevance_score": score});
+            let mut result = json!({"index": index, "relevance_score": finite(score)});
             if rerank.return_documents {
                 if let Some(text) = rerank.documents.get(index) {
                     result["document"] = json!({"text": text});

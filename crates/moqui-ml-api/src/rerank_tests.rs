@@ -64,16 +64,17 @@ fn a_rerank_request_is_read_and_answered() {
     }
 }
 
-/// A score JSON cannot hold is written as the helper protocol carries it (a NaN as 0, an infinity as the largest finite
-/// number) and ranked as written; scores that are not one a document are the engine's 500, not a panic.
+/// A score JSON cannot hold is written finite (an infinity as the largest number of its sign) and a NaN, no score,
+/// ranks after every number, even a negative infinity, and is written as the lowest; scores that are not one a document
+/// are the engine's 500, not a panic.
 #[test]
 fn scores_are_written_finite_and_one_a_document() {
-    let rerank = read(&json!({"model": "r", "query": "q", "documents": ["a", "b", "c"]})).unwrap();
-    let answer = answer("r", &rerank, &[f32::NAN, -0.5, f32::INFINITY], 3).unwrap();
+    let rerank = read(&json!({"model": "r", "query": "q", "documents": ["a", "b", "c", "d"]})).unwrap();
+    let answer = answer("r", &rerank, &[f32::NAN, -0.5, f32::INFINITY, f32::NEG_INFINITY], 4).unwrap();
     assert_eq!(
         answer["results"],
-        json!([{"index": 2, "relevance_score": f32::MAX}, {"index": 0, "relevance_score": 0.0_f32},
-            {"index": 1, "relevance_score": -0.5_f32}])
+        json!([{"index": 2, "relevance_score": f32::MAX}, {"index": 1, "relevance_score": -0.5_f32},
+            {"index": 3, "relevance_score": f32::MIN}, {"index": 0, "relevance_score": f32::MIN}])
     );
     let short = super::answer("r", &rerank, &[0.1], 3).unwrap_err();
     assert_eq!((short.status, short.kind.as_str()), (500, "server_error"));
