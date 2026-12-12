@@ -20,6 +20,9 @@
 // - `prompt_of(model, messages, tools, thinking, all, base)`: `{text, ids}`, the prompt rendered and encoded, untrusted
 //   text made ordinary (chat.js's header, "Untrusted text"); with `base`, `base` too: the tokens the messages alone
 //   (no generation prompt) share with it, the part of the prompt a later turn starts with.
+// - `opening(model, ids, messages, tools, thinking, all, extra)`: the tokens of the prompt `ids` that its leading system
+//   messages take, with the tools and what else the template writes before them: the part another conversation with the
+//   same ones starts with. 0 where the template renders no such part.
 // - `reply(model, opts, tools, ids, started, onToken)`: a reply decoded a token at a time. `take(id)` takes the next
 //   token: the think count, an end token, a tool call's grammar opened or kept, the text decoded, a stop string,
 //   whole characters streamed to `onToken`; it answers false when the reply is done (`finish` then says why). While
@@ -122,6 +125,28 @@ function prompt_of(model, messages, tools, thinking, all, base, extra) {
     const messages_only = ec.ml.chat_template(model.template, safe, Object.assign({}, opts, {add_generation_prompt: false}))
     const head = model.tok.encode(messages_only, {add_special_tokens: false})
     return {text, ids, base: common_prefix(head, ids)}
+}
+
+function opening(model, ids, messages, tools, thinking, all, extra) {
+    const leading = []
+    for (const m of messages) {
+        if (!m || (m.role !== "system" && m.role !== "developer")) break
+        leading.push(neutral_message(model, m, all))
+    }
+    const opts = Object.assign({}, extra || {}, {
+        add_generation_prompt: false,
+        enable_thinking: thinking,
+        bos_token: model.bos_token
+    })
+    if (tools && tools.length) opts.tools = neutral(model, tools)
+    let text
+    try {
+        text = ec.ml.chat_template(model.template, leading, opts)
+    } catch (e) {
+        // a template that takes no prompt without a user's message
+        return 0
+    }
+    return common_prefix(model.tok.encode(text, {add_special_tokens: false}), ids)
 }
 
 function common_prefix(a, b) {
@@ -232,5 +257,5 @@ function reply(model, o, tools, ids, started, onToken) {
     return r
 }
 
-return {END_TOKENS, given, pick, ids_of, tool_format, chat_model, prompt_of, common_prefix, reply}
+return {END_TOKENS, given, pick, ids_of, tool_format, chat_model, prompt_of, opening, common_prefix, reply}
 })()
