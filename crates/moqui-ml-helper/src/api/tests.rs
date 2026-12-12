@@ -29,7 +29,8 @@ use super::{run, Config, Keys, Limits, Setup};
 use crate::serve::tests::{scratch, spec, EMBED, TTS};
 
 /// A chat model: `info` says its context and Hermes' tool format; `generate` answers by the last message: `call` a
-/// tool call (in two tokens), `overflow` a context overflow, `slow` tokens until it is stopped, else three tokens.
+/// tool call (in two tokens), `overflow` a context overflow, `slow` tokens until it is stopped, `effort` the reasoning
+/// options it was given, else three tokens.
 const CHAT: &str = r#"
 ;({
   load() { return {}; },
@@ -41,6 +42,11 @@ const CHAT: &str = r#"
       let n = 0;
       while (onToken('tick ') !== false) n++;
       return {text: '', finish: 'stop', usage: {input: 1, output: n}};
+    }
+    if (last === 'effort') {
+      const said = JSON.stringify({effort: options.reasoning_effort || null, thinking: options.enable_thinking});
+      onToken(said);
+      return {text: said, finish: 'stop', usage: {input: 1, output: 1}};
     }
     const tokens = last === 'call'
       ? ['<tool_call>{"name": "lookup", ', '"arguments": {"q": "' + options.max_tokens + '"}}</tool_call>']
@@ -153,6 +159,15 @@ fn serve(
         config: Config {
             configure: Configure::of(config),
             models,
+            // the chat model's options at two of its reasoning levels, as a catalog entry's agent.reasoning gives them
+            reasoning: [(
+                "chat".to_string(),
+                json!({"none": {"reasoning_effort": "off"}, "high": {"reasoning_effort": "high"}})
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+            )]
+            .into(),
         },
         keys: keys.map(|key| Keys::parse(key).unwrap()),
         tls,
@@ -495,6 +510,31 @@ fn a_tool_call_comes_back_as_tool_calls() {
     assert!(chunks
         .iter()
         .any(|chunk| chunk["choices"][0]["finish_reason"] == "tool_calls"));
+}
+
+/// A request's effort gives the chat model's options for its level (Qwen4's `reasoning_effort`), which say whether it
+/// thinks; an effort the model has none for thinks at medium or more; none asked is none.
+#[test]
+fn the_effort_gives_the_model_its_options_for_the_level() {
+    let served = serve("effort", None, None, |_| {}, |_| {});
+    let said = |effort: Option<&str>| {
+        let mut body = json!({"model": "chat", "messages": [{"role": "user", "content": "effort"}]});
+        if let Some(effort) = effort {
+            body["reasoning_effort"] = json!(effort);
+        }
+        let answer = served.post("/v1/chat/completions", &body);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        let content = answer.json()["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        serde_json::from_str::<Json>(&content).unwrap()
+    };
+    assert_eq!(said(Some("high")), json!({"effort": "high", "thinking": true}));
+    assert_eq!(said(Some("none")), json!({"effort": "off", "thinking": false}));
+    assert_eq!(said(Some("medium")), json!({"effort": null, "thinking": true}));
+    assert_eq!(said(Some("low")), json!({"effort": null, "thinking": false}));
+    assert_eq!(said(None), json!({"effort": null, "thinking": false}));
 }
 
 #[test]

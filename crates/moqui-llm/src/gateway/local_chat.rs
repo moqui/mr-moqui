@@ -23,7 +23,7 @@
 //!
 //! - **The model**: whether it is a chat model ([`is_chat_model`]), its context ([`known_context`]) for the output
 //!   limit (the request's limit, else the model's `max-output`, else the API's default, at most the model's context),
-//!   and whether it thinks ([`thinking`]).
+//!   and its level's options and whether it thinks ([`reason`]).
 //! - **The call** goes through the local protocol's own open, so the engine's permits, the endpoint's slot and the
 //!   call's bounds apply as to any call; the cache's namespace is the caller's user and client and
 //!   [`Ask::conversation`]. A prompt over the model's context (`context_overflow`) is the error 400
@@ -41,6 +41,7 @@ use crate::registry::Target;
 use crate::usage::Usage;
 use moqui_ml_api::answer::{self as api, chat_whole, ChatChunks, Collected, Out, ResponseEvents, Shaper};
 pub use moqui_ml_api::chat::{body, read_chat, read_responses, Ask};
+use moqui_ml_api::request::Effort;
 use moqui_ml_api::ApiError;
 
 /// Whether a model on the built-in engine is a chat model, as its engine says (`fake:chat` for the fake engine); a
@@ -61,25 +62,40 @@ pub fn known_context(target: &Target) -> Option<u64> {
         .or(target.model.context_window.map(u64::from))
 }
 
-/// Whether the model thinks (Qwen3's `enable_thinking`): the level the request asks for, else the model's `api-config`
-/// `enable_thinking`, else the level its feature binds; medium or more thinks.
-pub fn thinking(asked: Option<ReasoningLevel>, bound: Option<ReasoningLevel>, target: &Target) -> bool {
-    let thinks = |level: ReasoningLevel| {
-        matches!(
-            level,
-            ReasoningLevel::Medium | ReasoningLevel::High | ReasoningLevel::Max
-        )
-    };
-    if let Some(level) = asked {
-        return thinks(level);
-    }
+/// The level of `ask` and whether the model thinks: the level the request asks for, else the model's `api-config`
+/// `enable_thinking` (with no level's options), else the level its feature binds. The model's `<reasoning>` patch for
+/// the level goes to its script, as the local protocol gives an agent's call it (Qwen4's `reasoning_effort`), and says
+/// whether it thinks; without one, medium or more thinks ([`Ask::reason`]).
+pub fn reason(ask: &mut Ask, asked: Option<ReasoningLevel>, bound: Option<ReasoningLevel>, target: &Target) {
     let configured = target
         .model
         .api_config
         .as_ref()
         .and_then(|config| config.get("enable_thinking"))
         .and_then(Json::as_bool);
-    configured.unwrap_or_else(|| bound.is_some_and(thinks))
+    let level = match (asked, configured) {
+        (Some(level), _) => Some(level),
+        (None, Some(on)) => {
+            ask.reason(None, None);
+            ask.thinking = on;
+            return;
+        }
+        (None, None) => bound,
+    };
+    let levels: serde_json::Map<String, Json> = target
+        .model
+        .reasoning
+        .iter()
+        .map(|(level, patch)| (level.as_str().to_string(), patch.clone()))
+        .collect();
+    let effort = level.map(|level| match level {
+        ReasoningLevel::None => Effort::Off,
+        ReasoningLevel::Low => Effort::Low,
+        ReasoningLevel::Medium => Effort::Medium,
+        ReasoningLevel::High => Effort::High,
+        ReasoningLevel::Max => Effort::Max,
+    });
+    ask.reason(effort, Some(&levels));
 }
 
 /// The reply to a call the engine did not answer: a model it cannot run now (not built in, not downloaded) is 503

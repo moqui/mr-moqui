@@ -119,6 +119,14 @@ the `LlmCall` row are the other routes'. The code is `crates/moqui-llm/src/gatew
 call and its log) on `crates/moqui-ml-api` (`chat`: the request read and the engine's body; `answer`: the events written
 as the API's answer; `tool_text`: the calls read from the model's text).
 
+A helper's serve mode answers the same routes from the same reading ([Ml-Helper, Serve
+mode](../interfaces/Ml-Helper.md#serve-mode)), so the built-in models of a helper on another machine are an endpoint of
+the `chat-completions` protocol here, which the gateway passes calls through to as any model server's ([Ml-Helper, A
+server on a remote helper](../interfaces/Ml-Helper.md#a-server-on-a-remote-helper)). To such a model (one with
+`prompt-cache-key="true"`) a client's `prompt_cache_key`, or its absence, goes as `sha256:` and a hash of the caller's
+user, its client and that key, as the engine's chat here namespaces its cache by the caller: one caller's key never
+meets another's, nor the server's own conversation ids, on the helper. To any other model it goes as the client sent it.
+
 **The request** is read into the local protocol's chat (the messages, tools and options a chat script takes) and sent
 through the protocol's own open, so the endpoint's slot, the engine's permits and the call's deadline and cancel apply:
 
@@ -129,7 +137,7 @@ through the protocol's own open, so the endpoint's slot, the engine's permits an
 | `response_format` (`json_schema`, `json_object`) | `text.format` | `schema`: the whole reply is held to it (so with no required call no tool is offered) |
 | `max_tokens`, `max_completion_tokens` | `max_output_tokens` | `max_tokens`: the request's, else the model's `max-output`, else 1024; at most the model's context (the engine's once a call has asked it, else the model's `context-window`, else 32,768) |
 | `temperature`, `top_p`, `seed`, `stop` (at most 4) | `temperature`, `top_p` | the same |
-| `reasoning_effort` | `reasoning.effort` | `enable_thinking` (Qwen3): medium or more thinks; else the model's `api-config` `enable_thinking`, else the alias feature's level |
+| `reasoning_effort` | `reasoning.effort` | the level's options of the model's `<reasoning>` (Qwen4's `reasoning_effort`, under the body's own fields), which say whether it thinks, else `enable_thinking` (Qwen3) at medium or more; with no effort the model's `api-config` `enable_thinking`, else the alias feature's level. An effort OpenAI has no name for is 400 `invalid_value` |
 | `parallel_tool_calls` false | the same | only the reply's first call is kept |
 
 `presence_penalty`, `frequency_penalty`, `logit_bias` and Responses' `truncation` are taken and not applied;

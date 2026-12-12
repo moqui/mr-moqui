@@ -44,11 +44,49 @@ fn search_tool() -> Json {
 fn thinking_follows_the_request_the_model_and_the_feature() {
     let target = local_target(None, None);
     let configured = local_target(Some(json!({"enable_thinking": true})), None);
-    assert!(thinking(Some(ReasoningLevel::High), None, &target));
-    assert!(!thinking(Some(ReasoningLevel::Low), None, &configured));
-    assert!(thinking(None, None, &configured));
-    assert!(thinking(None, Some(ReasoningLevel::Medium), &target));
-    assert!(!thinking(None, None, &target));
+    let thinks = |asked, bound, target: &Target| {
+        let mut ask = Ask::default();
+        reason(&mut ask, asked, bound, target);
+        ask.thinking
+    };
+    assert!(thinks(Some(ReasoningLevel::High), None, &target));
+    assert!(!thinks(Some(ReasoningLevel::Low), None, &configured));
+    assert!(thinks(None, None, &configured));
+    assert!(thinks(None, Some(ReasoningLevel::Medium), &target));
+    assert!(!thinks(None, None, &target));
+}
+
+/// A model with `<reasoning>` patches of its own (Qwen4's `reasoning_effort`) is given its level's options, as the
+/// local protocol gives an agent's call them and a helper's serve mode its catalog's: the asked level, else the bound.
+#[test]
+fn the_level_gives_the_model_its_reasoning_options() {
+    let mut target = local_target(None, None);
+    for (level, effort) in [
+        (ReasoningLevel::None, "off"),
+        (ReasoningLevel::Medium, "low"),
+        (ReasoningLevel::High, "high"),
+    ] {
+        target
+            .model
+            .reasoning
+            .insert(level, json!({"reasoning_effort": effort}));
+    }
+    let mut ask = Ask::default();
+    reason(&mut ask, Some(ReasoningLevel::High), None, &target);
+    assert_eq!((&ask.options["reasoning_effort"], ask.thinking), (&json!("high"), true));
+    reason(&mut ask, None, Some(ReasoningLevel::Medium), &target);
+    assert_eq!((&ask.options["reasoning_effort"], ask.thinking), (&json!("low"), true));
+    reason(
+        &mut ask,
+        Some(ReasoningLevel::None),
+        Some(ReasoningLevel::High),
+        &target,
+    );
+    assert_eq!((&ask.options["reasoning_effort"], ask.thinking), (&json!("off"), false));
+    assert_eq!(
+        body(&ask, "fake:chat", "ANN", "c")["options"]["reasoning_effort"],
+        "off"
+    );
 }
 
 /// The SSE frames of a stream (`data:` lines), `[DONE]` as a string.
