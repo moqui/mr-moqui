@@ -469,6 +469,59 @@ fn require_loads_libraries_once_from_the_lib_roots() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A pinned root named through a link: once the link points elsewhere, nothing of the root runs, even a library whose
+/// bytes there are the pinned ones (fails closed).
+#[cfg(unix)]
+#[test]
+fn require_refuses_a_pinned_root_that_resolves_elsewhere_now() {
+    use sha2::Digest;
+    let dir = std::env::temp_dir().join(format!("moqui-ml-require-moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let good = "({ name: 'good' })";
+    for copy in ["first", "second"] {
+        std::fs::create_dir_all(dir.join(copy).join("lib")).unwrap();
+        std::fs::write(dir.join(copy).join("lib/good.js"), good).unwrap();
+    }
+    let link = dir.join("copy");
+    std::os::unix::fs::symlink(dir.join("first"), &link).unwrap();
+    let hex: String = sha2::Sha256::digest(good).iter().map(|b| format!("{b:02x}")).collect();
+    super::pin_libraries(
+        &link,
+        std::collections::BTreeMap::from([("lib/good.js".to_string(), hex)]),
+    )
+    .unwrap();
+    let options = quickjs_oxide::engine::api::core::RuntimeOptions::default();
+    let runtime =
+        quickjs_oxide::engine::api::core::Runtime::with_host(quickjs_oxide::engine::api::core::SystemHost, options);
+    let mut context = runtime.context();
+    let mut env = super::MlEnv::new(crate::tensor::Device::Cpu);
+    env.lib_roots = vec![link.clone()];
+    super::install(&mut context, env).unwrap();
+    let run = |context: &mut quickjs_oxide::engine::api::core::Context, source: &str| {
+        context
+            .eval(&format!("try {{ {source} }} catch (e) {{ e.message }}"))
+            .map(|v| context.print_value(&v).unwrap())
+            .unwrap()
+    };
+    assert!(run(&mut context, "ec.ml.require('lib/good.js').name").contains("good"));
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(dir.join("second"), &link).unwrap();
+    // the root is resolved at each require, before the runtime's cache: refused at once
+    let refused = run(&mut context, "ec.ml.require('lib/good.js').name");
+    assert!(refused.contains("resolves to"), "{refused}");
+    // and in a fresh runtime
+    drop(context);
+    let mut context = runtime.context();
+    let mut env = super::MlEnv::new(crate::tensor::Device::Cpu);
+    env.lib_roots = vec![link.clone()];
+    super::install(&mut context, env).unwrap();
+    let refused = run(&mut context, "ec.ml.require('lib/good.js').name");
+    assert!(refused.contains("resolves to"), "{refused}");
+    drop(context);
+    drop(runtime);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A pinned root (the standalone helper's carried scripts) runs a library only when its bytes are the pinned ones, and
 /// refuses a name it has no pin for; another root is not held to them.
 #[test]

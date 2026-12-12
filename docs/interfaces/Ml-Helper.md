@@ -348,18 +348,29 @@ moqui-ml-helper serve --listen 127.0.0.1:8090 [--config helper.toml] [--models <
   obstacle while the cache can be used; with neither, the helper says to give `--scripts`). The scripts run in the
   helper and answer its clients, so:
   - **At start** a place is used only when it is the user's alone and every directory above it is safe (OpenSSH's
-    rule: owned by the user or root, written by no one else unless sticky; a group that is the user's own private
-    group counts as the user), and the copy only when it is exactly the binary's files and nothing else, every entry
-    a real directory or file of the user's alone (on Unix made 0700, files 0600). A copy that is not is written again:
-    under a new name, renamed into place, and only when a copy is there and still not right, that one moved aside
-    first (a link itself, never what it points to, is removed).
+    rule: owned by the user or root, written by no one else unless sticky), and the copy only when it is exactly the
+    binary's files and nothing else, every entry a real directory or file of the user's alone (on Unix made 0700,
+    files 0600). Group write is allowed only for a group that is the user's alone, as Debian's OpenSSH takes a user
+    private group: the user is not root and the group not root's, `/etc/group` lists no member but the user, and no
+    other account in `/etc/passwd` has it as its primary group. Members only a name service knows (LDAP, SSSD) are not
+    seen: where groups come from one, keep the directories above the copy free of group write. A copy that is not
+    right is written again: under a new name, renamed into place, and only when a copy is there and still not right,
+    that one moved aside first (a link itself, never what it points to, is removed). Two starts can each find the
+    other's copy not right at the same moment and both replace it; the last rename stands, a whole copy either way.
   - **At use** each model's script is pinned to its SHA-256, which the session checks on the bytes it runs, and every
-    library of the copy too: `ec.ml.require` runs a library from it only when its bytes are the binary's, and refuses
-    a name the binary does not carry (`moqui_ml::js::pin_libraries`; the server pins nothing).
+    library of the copy too: `ec.ml.require` runs a library from it only when its bytes are the binary's, refuses a
+    name the binary does not carry, and refuses the copy altogether once its path resolves anywhere but where it did
+    at the start (`moqui_ml::js::pin_libraries`; the server pins nothing). The copy is named by its resolved path
+    everywhere (the pins, the configure's script and library roots, each spec), so no link on its path is followed
+    later.
   - A serving helper holds a shared lock on `ml-<hash>.lock` beside its copy for as long as it runs (`flock` on Unix,
-    `LockFileEx` on Windows). Another build's copy is removed only when it has not been used for 30 days and its lock
-    can be taken alone; the copies in a later place (an older `.scripts`) as soon as their locks can. Work directories
-    the user left, over an hour old, are removed.
+    `LockFileEx` on Windows), kept only when the file it locked is still the one at that path (a cleanup may have
+    removed it; on Windows lock files are never removed). Another build's copy is removed only when it has not been
+    used for 30 days and its lock can be taken alone; the copies in a later place (an older `.scripts`) as soon as
+    their locks can. Work directories the user left, over an hour old, are removed. The locks hold among the helpers
+    of one machine on a local file system: on a network or user-space one (NFS, SMB, FUSE, AFS, 9P, Ceph, Lustre;
+    found with `statfs` on Linux) nothing is cleaned up, and on other systems a copy one machine shares with another
+    should be given as `--scripts` instead.
 
   The sandbox reads the script directory as the configure's script and library roots. A catalog entry's script must
   be the framework's (`component://framework/ml/...`), the only scripts a standalone helper has; `scripts` points

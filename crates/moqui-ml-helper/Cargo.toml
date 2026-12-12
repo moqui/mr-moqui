@@ -71,8 +71,8 @@ socket2 = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # No core dump; the protocol's output on its own descriptor, standard output pointed at standard error so a library's
-# print cannot break a frame.
-rustix = { workspace = true, features = ["process", "stdio"] }
+# print cannot break a frame; the standalone scripts' file system kind (statfs: no cleanup on a network one).
+rustix = { workspace = true, features = ["process", "stdio", "fs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The helper holds itself to the directories of its configure (src/sandbox.rs), as moqui-gpl-helper's media does.

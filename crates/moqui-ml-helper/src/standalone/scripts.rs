@@ -21,18 +21,25 @@
 //! location's `.scripts`. The scripts run in the helper and answer its clients, so:
 //!
 //! - **At start** a place is used only when it and every directory above it are safe ([`safe_path`], OpenSSH's rule:
-//!   each owned by the helper's user or root, and written by no one else unless sticky), and the copy only when it is
-//!   exactly the binary's files, every entry a real directory or file of the user's alone (Unix: made 0700, files
-//!   0600). A copy that is not is written again: written aside under a new name, renamed into place, and only when that
-//!   fails (a copy there) and the copy there is still not right, moved aside first.
+//!   each owned by the helper's user or root, and written by no one else unless sticky; group write is allowed only
+//!   for a group that is the user's alone, [`private_group`]), and the copy only when it is exactly the binary's files,
+//!   every entry a real directory or file of the user's alone (Unix: made 0700, files 0600). A copy that is not is
+//!   written again: written aside under a new name, renamed into place, and only when that fails (a copy there) and
+//!   the copy there is still not right, moved aside first. (Two starts can still each find the other's copy not right
+//!   at the same moment and each replace it; the last rename stands, a whole copy either way.)
 //! - **At use** each model's script is pinned to its SHA-256 (the session checks the bytes it runs) and every library
-//!   of the copy too (`moqui_ml::js::pin_libraries`: `ec.ml.require` checks the bytes it runs), so a file changed
-//!   after the start's check does not run.
+//!   of the copy too (`moqui_ml::js::pin_libraries`: `ec.ml.require` checks the bytes it runs, and refuses the copy
+//!   altogether once it resolves elsewhere than at the start), so a file changed after the start's check does not run.
+//!   The copy is named by its resolved path everywhere (the pins, the configure's roots, each spec), so no link on its
+//!   path is followed later.
 //! - A serving helper holds a shared lock on `ml-<hash>.lock` beside its copy for as long as it runs; another build's
 //!   copy is removed only when it can take that lock alone and the copy is unused for 30 days (the current one is
 //!   marked used at each start), and the copies in the places after the one used (an older `.scripts`) only when it
-//!   can take their locks. The lock is `flock` on Unix and `LockFileEx` on Windows (std's `File::lock`). Work
-//!   directories over an hour old that the user left are removed.
+//!   can take their locks. The lock is `flock` on Unix and `LockFileEx` on Windows (std's `File::lock`); a lock taken
+//!   is kept only when the file locked is still the one at its path (a cleanup may have removed it), and on Windows a
+//!   lock file is never removed. The locks hold among helpers of one machine on a local file system: on a network or
+//!   user-space one (NFS, SMB, FUSE and the like, found on Linux) nothing is cleaned up, and elsewhere a copy shared
+//!   across machines should not be. Work directories over an hour old that the user left are removed.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -181,7 +188,11 @@ fn write_in(place: &Path) -> Result<PathBuf, String> {
     if !holds_them(&target) {
         return Err(format!("{} changed as it was written", target.display()));
     }
-    Ok(target)
+    // the copy as resolved now: the pins, the roots and the specs all name it so, and the pins refuse it once it
+    // resolves elsewhere
+    target
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", target.display()))
 }
 
 /// Writes the carried files aside and puts them at `target`: the rename first (it fails when a copy is there), and only
@@ -328,14 +339,62 @@ pub fn safe_path(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether others than the user may write what `meta` describes: anyone, or its group unless the group is the user's
-/// own (a user private group: its id the user's, the euid's own group).
+/// Whether others than the user may write what `meta` describes: anyone, or its group unless that group is the user's
+/// alone ([`private_group`]).
 #[cfg(unix)]
 fn others_write(meta: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
-    let me = rustix::process::geteuid().as_raw();
-    let own_group = meta.gid() == me && meta.gid() == rustix::process::getegid().as_raw();
-    meta.mode() & 0o002 != 0 || (meta.mode() & 0o020 != 0 && !own_group)
+    meta.mode() & 0o002 != 0 || (meta.mode() & 0o020 != 0 && !private_group(meta.gid()))
+}
+
+/// Whether group `gid` is the helper's user's alone, as Debian's OpenSSH (its user-group-modes rule) takes a user
+/// private group: the helper's user is not root and the group is not root's, `/etc/group` lists it with no member but
+/// the user, and no account in `/etc/passwd` but the user's has it as its primary group. Members that only a name
+/// service knows (LDAP, SSSD, NIS through NSS) are not seen, so where groups come from one, keep directories above the
+/// copy free of group write. Either file not read is no.
+#[cfg(unix)]
+fn private_group(gid: u32) -> bool {
+    let (Ok(passwd), Ok(groups)) = (fs::read_to_string("/etc/passwd"), fs::read_to_string("/etc/group")) else {
+        return false;
+    };
+    private_group_in(gid, rustix::process::geteuid().as_raw(), &passwd, &groups)
+}
+
+/// [`private_group`] for user `me` with `passwd` and `group` as those files read.
+#[cfg(unix)]
+pub(crate) fn private_group_in(gid: u32, me: u32, passwd: &str, groups: &str) -> bool {
+    if me == 0 || gid == 0 {
+        return false;
+    }
+    let mut user = None;
+    for line in passwd.lines() {
+        let fields: Vec<&str> = line.split(':').collect();
+        let (Some(name), Some(uid), Some(primary)) = (fields.first(), fields.get(2), fields.get(3)) else {
+            continue;
+        };
+        let uid: Option<u32> = uid.parse().ok();
+        let primary: Option<u32> = primary.parse().ok();
+        if uid == Some(me) {
+            user = Some((*name).to_string());
+        } else if primary == Some(gid) {
+            return false;
+        }
+    }
+    let Some(user) = user else {
+        return false;
+    };
+    let entry = groups
+        .lines()
+        .map(|line| line.split(':').collect::<Vec<&str>>())
+        .find(|fields| fields.get(2).and_then(|id| id.parse::<u32>().ok()) == Some(gid));
+    let Some(entry) = entry else {
+        return false;
+    };
+    let members = entry.get(3).copied().unwrap_or("");
+    members
+        .split(',')
+        .map(str::trim)
+        .all(|member| member.is_empty() || member == user)
 }
 
 /// A directory made for the user alone (0700 on Unix).
@@ -495,20 +554,76 @@ fn lock_file(place: &Path, name: &str) -> Result<fs::File, String> {
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
+/// Whether `file` (open, locked) is still the file at `path`: a cleanup that held it may have removed it meanwhile,
+/// and a lock on a file no longer there guards nothing (Unix: device and inode; elsewhere lock files are never
+/// removed).
+fn still_there(file: &fs::File, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (file.metadata(), fs::metadata(path)) {
+            (Ok(open), Ok(named)) => open.dev() == named.dev() && open.ino() == named.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, path);
+        true
+    }
+}
+
 /// Holds copy `name` of `place` (a shared lock on its lock file) for this process's life.
 fn hold(place: &Path, name: &str) -> Result<(), String> {
-    let file = lock_file(place, name)?;
-    file.lock_shared()
-        .map_err(|error| format!("{}: {error}", place.join(format!("{name}.lock")).display()))?;
-    HELD.lock().unwrap_or_else(PoisonError::into_inner).push(file);
-    Ok(())
+    let path = place.join(format!("{name}.lock"));
+    for _ in 0..8 {
+        let file = lock_file(place, name)?;
+        file.lock_shared()
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if still_there(&file, &path) {
+            HELD.lock().unwrap_or_else(PoisonError::into_inner).push(file);
+            return Ok(());
+        }
+    }
+    Err(format!("{} kept being replaced as it was locked", path.display()))
 }
 
 /// Whether no helper holds copy `name` of `place`: its lock taken alone, the lock returned for as long as it is kept.
 fn unheld(place: &Path, name: &str) -> Option<fs::File> {
     let file = lock_file(place, name).ok()?;
     file.try_lock().ok()?;
-    Some(file)
+    still_there(&file, &place.join(format!("{name}.lock"))).then_some(file)
+}
+
+/// Whether `place` is on a network or user-space file system (NFS, SMB and CIFS, FUSE, AFS, 9P, Ceph), where another
+/// machine's helper may use a copy without this machine's locks seeing it: nothing there is cleaned up. Linux's
+/// `statfs`; elsewhere no (documented: keep a copy shared across machines out of cleanup's way with `--scripts`).
+fn network_fs(place: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        const NETWORK: [i64; 9] = [
+            0x6969,      // NFS
+            0x517B,      // SMB
+            0xFF53_4D42, // CIFS
+            0xFE53_4D42, // SMB2
+            0x6573_5546, // FUSE
+            0x5346_414F, // AFS
+            0x0102_1997, // 9P
+            0x00C3_6400, // Ceph
+            0x0BD0_0BD0, // Lustre
+        ];
+        match rustix::fs::statfs(place) {
+            // the field's width is the target's (a long, or a 32-bit word)
+            #[allow(clippy::useless_conversion)]
+            Ok(stat) => NETWORK.contains(&i64::from(stat.f_type)),
+            Err(_) => true,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = place;
+        false
+    }
 }
 
 /// Marks `dir` used now (its modification time), so a cleanup by another build's helper keeps it.
@@ -537,6 +652,9 @@ fn remove_copy(place: &Path, name: &str) {
     let path = place.join(name);
     match fs::remove_dir_all(&path) {
         Ok(()) => {
+            // removed while held, so a helper that opened it meanwhile sees it gone and locks the new one
+            // ([`still_there`]); on Windows an open lock file cannot be removed, and none is
+            #[cfg(unix)]
             let _ = fs::remove_file(place.join(format!("{name}.lock")));
             tracing::info!("removed {}, model scripts no helper uses", path.display());
         }
@@ -567,6 +685,13 @@ fn is_copy(name: &str) -> bool {
 /// Removes from `place` what this user left there and no longer uses: another build's copy not used for
 /// [`STALE_COPY`] that no helper holds, and a work directory older than [`STALE_WORK`]. `current` is kept.
 fn remove_stale(place: &Path, current: &str) {
+    if network_fs(place) {
+        tracing::debug!(
+            "{} is on a network file system: no copy there is cleaned up",
+            place.display()
+        );
+        return;
+    }
     for (name, meta) in owned_entries(place) {
         let work = name.starts_with(".ml-") && (name.ends_with(".tmp") || name.ends_with(".bad"));
         if work && age(&meta) >= STALE_WORK {
@@ -584,7 +709,7 @@ fn remove_stale(place: &Path, current: &str) {
 /// that this user owns and no helper holds; nothing when the place is not safe.
 fn remove_unheld(place: &Path) {
     let safe = fs::symlink_metadata(place).is_ok_and(|meta| meta.is_dir() && own_alone(place, &meta).is_ok());
-    if !safe || safe_path(place).is_err() {
+    if !safe || safe_path(place).is_err() || network_fs(place) {
         return;
     }
     for (name, _) in owned_entries(place) {

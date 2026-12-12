@@ -291,6 +291,12 @@ fn the_framework_scripts_and_catalog_are_carried_and_written_out_once() {
     std::fs::write(models.join("carried-embed/model.safetensors"), &weights).unwrap();
     let mut read = settings::parse("catalogs = [\"catalog.json\"]", &dir.0, &flags()).unwrap();
     read.script_places = places.to_vec();
+    // named through a link above it, the copy is the resolved path everywhere
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&models, dir.0.join("models-link")).unwrap();
+        read.script_places = vec![dir.0.join("models-link/.scripts")];
+    }
     let standalone = Standalone::open(read).unwrap();
     assert_eq!(
         standalone.script_dir().unwrap(),
@@ -407,6 +413,26 @@ fn a_copy_or_place_that_is_a_link_or_not_the_users_alone_is_never_used() {
     chmod(&shared, 0o1777);
     scripts::write_out(&[shared.join("moqui-ml-helper")]).unwrap();
     chmod(&shared, 0o700);
+}
+
+/// Group write is allowed only for a group that is the user's alone (Debian OpenSSH's user-group-modes): no member
+/// but the user, no other account's primary group, never root's or for root.
+#[cfg(unix)]
+#[test]
+fn a_group_is_the_users_own_only_with_no_other_member_or_account() {
+    let passwd = "root:x:0:0::/root:/bin/sh\nann:x:1000:1000::/home/ann:/bin/sh\nbob:x:1001:1001::/home/bob:/bin/sh\n\
+                  svc:x:999:100::/:/usr/sbin/nologin\n";
+    let groups = "root:x:0:\nann:x:1000:\nbob:x:1001:ann\nusers:x:100:\nshared:x:2000:ann,bob\nmine:x:2001:ann\n";
+    let own = |gid: u32, me: u32| scripts::private_group_in(gid, me, passwd, groups);
+    assert!(own(1000, 1000), "ann's private group");
+    assert!(own(2001, 1000), "a group of ann's alone");
+    assert!(!own(1001, 1000), "bob's group, with ann in it, is bob's too");
+    assert!(!own(1000, 1001), "ann's group is not bob's");
+    assert!(!own(2000, 1000), "another member");
+    assert!(!own(100, 1000), "another account's primary group");
+    assert!(!own(0, 1000) && !own(0, 0), "root's group, and root");
+    assert!(!own(3000, 1000), "a group the file does not list");
+    assert!(!own(1000, 4000), "a user the file does not list");
 }
 
 /// The requests a file server saw: each path and its `Range`.

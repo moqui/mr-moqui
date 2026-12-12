@@ -20,13 +20,15 @@
 //! resolve inside its root (symlinks followed). A library may require others; a cycle is an error.
 //!
 //! A root may be pinned ([`pin_libraries`]: the standalone helper's copy of the scripts its binary carries,
-//! plans/Candle-Vulkan.md §6 RH3): a library from it runs only when the bytes read are the pinned SHA-256 of its name,
-//! and a name not pinned there is refused. The server pins nothing.
+//! plans/Candle-Vulkan.md §6 RH3), by the path the lib roots name it with: a library from it runs only when the bytes
+//! read are the pinned SHA-256 of its name, a name not pinned there is refused, and so is every library of it once the
+//! root resolves somewhere other than where it did when it was pinned (a link on its path changed). The server pins
+//! nothing.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use sha2::{Digest, Sha256};
 
@@ -35,28 +37,45 @@ use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, Valu
 use super::convert::arg_string;
 use super::{func, Fail, Ml, Res};
 
-/// The pinned roots, canonical, each with its files' SHA-256 (lower-case hex) by path relative to it (`/`-separated).
-static PINNED: Mutex<Vec<(PathBuf, BTreeMap<String, String>)>> = Mutex::new(Vec::new());
+/// A pinned root: the path the lib roots name it with, where it resolved when pinned, and its files' SHA-256
+/// (lower-case hex) by path relative to it (`/`-separated).
+struct Pinned {
+    root: PathBuf,
+    real: PathBuf,
+    pins: Arc<BTreeMap<String, String>>,
+}
 
-/// Pins the libraries of `root` in this process: a library required from it runs only when its bytes are `pins`'
-/// SHA-256 of its relative path (`lib/transformer.js`), and a name `pins` does not hold is refused. Pinning a root
-/// again replaces its pins.
+static PINNED: Mutex<Vec<Pinned>> = Mutex::new(Vec::new());
+
+/// Pins the libraries of `root` in this process, as the lib roots name it: a library required from it runs only when
+/// its bytes are `pins`' SHA-256 of its relative path (`lib/transformer.js`), a name `pins` does not hold is refused,
+/// and while `root` resolves anywhere but where it does now nothing of it runs. Pinning a root again replaces its pins.
 ///
 /// # Errors
 ///
 /// `root` does not resolve.
 pub fn pin_libraries(root: &Path, pins: BTreeMap<String, String>) -> std::io::Result<()> {
-    let root = root.canonicalize()?;
+    let real = root.canonicalize()?;
     let mut pinned = PINNED.lock().unwrap_or_else(PoisonError::into_inner);
-    pinned.retain(|(at, _)| *at != root);
-    pinned.push((root, pins));
+    pinned.retain(|at| at.root != root);
+    pinned.push(Pinned {
+        root: root.to_path_buf(),
+        real,
+        pins: Arc::new(pins),
+    });
     Ok(())
 }
 
-/// Refuses `bytes`, read from `path` in the canonical `root`, when `root` is pinned and they are not its pin.
-fn check_pin(root: &Path, path: &Path, bytes: &[u8]) -> Res<()> {
+/// The pins of lib root `root` (as named) and where it resolved when pinned, if it is pinned.
+fn pinned(root: &Path) -> Option<(PathBuf, Arc<BTreeMap<String, String>>)> {
     let pinned = PINNED.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some((_, pins)) = pinned.iter().find(|(at, _)| at == root) else {
+    let at = pinned.iter().find(|at| at.root == root)?;
+    Some((at.real.clone(), Arc::clone(&at.pins)))
+}
+
+/// Refuses `bytes`, read from `path` in the canonical `root`, when they are not `pins`' pin of it (with `pins`).
+fn check_pin(root: &Path, path: &Path, bytes: &[u8], pins: Option<&BTreeMap<String, String>>) -> Res<()> {
+    let Some(pins) = pins else {
         return Ok(());
     };
     let relative: Vec<String> = path
@@ -80,8 +99,16 @@ fn check_pin(root: &Path, path: &Path, bytes: &[u8]) -> Res<()> {
     }
 }
 
-/// The library file `name` names: the first root holding it, canonical, inside that root; and the root, canonical.
-fn find(ml: &Ml, name: &str) -> Res<(PathBuf, PathBuf)> {
+/// A library found: its file, canonical; its root, canonical; and the root's pins when it is pinned.
+struct Found {
+    path: PathBuf,
+    root: PathBuf,
+    pins: Option<Arc<BTreeMap<String, String>>>,
+}
+
+/// The library file `name` names: the first root holding it, canonical, inside that root. A pinned root that resolves
+/// elsewhere than when it was pinned is refused.
+fn find(ml: &Ml, name: &str) -> Res<Found> {
     let rel = Path::new(name);
     let plain = !name.is_empty() && rel.components().all(|c| matches!(c, Component::Normal(_)));
     if !plain {
@@ -94,16 +121,32 @@ fn find(ml: &Ml, name: &str) -> Res<(PathBuf, PathBuf)> {
         if !candidate.is_file() {
             continue;
         }
+        let pins = pinned(root);
+        let named = root;
         let root = root.canonicalize().map_err(|e| crate::Error::Io {
             path: root.clone(),
             source: e,
         })?;
+        if let Some((real, _)) = &pins {
+            if root != *real {
+                return Err(Fail::Error(format!(
+                    "require: {} resolves to {} now, not {} as when its libraries were pinned; '{name}' is not run",
+                    named.display(),
+                    root.display(),
+                    real.display()
+                )));
+            }
+        }
         let real = candidate.canonicalize().map_err(|e| crate::Error::Io {
             path: candidate.clone(),
             source: e,
         })?;
         crate::weights::check_root(&real, Some(&root))?;
-        return Ok((real, root));
+        return Ok(Found {
+            path: real,
+            root,
+            pins: pins.map(|(_, pins)| pins),
+        });
     }
     let roots: Vec<String> = ml.env.lib_roots.iter().map(|r| r.display().to_string()).collect();
     Err(Fail::Error(format!(
@@ -114,7 +157,7 @@ fn find(ml: &Ml, name: &str) -> Res<(PathBuf, PathBuf)> {
 
 fn require(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
     let name = arg_string(s, 0, "require")?;
-    let (path, root) = find(ml, &name)?;
+    let Found { path, root, pins } = find(ml, &name)?;
     let cached = ml
         .libraries
         .borrow()
@@ -135,7 +178,7 @@ fn require(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
         source: e,
     })?;
     // the bytes that run are the ones checked
-    check_pin(&root, &path, &bytes)?;
+    check_pin(&root, &path, &bytes, pins.as_deref())?;
     let source =
         String::from_utf8(bytes).map_err(|e| Fail::Error(format!("require: {} is not UTF-8: {e}", path.display())))?;
     ml.libraries.borrow_mut().push((path.clone(), None));
