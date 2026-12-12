@@ -465,7 +465,7 @@ fn a_files_location_of_its_own_takes_the_place_of_the_store() {
     std::fs::write(own.join("notes.txt"), "the owner's").expect("notes");
     let clone = store.clone();
     assert_eq!(clone.model_dir("big").expect("dir"), own, "clones share the locations");
-    assert_eq!(clone.files_locations(), [own.clone()]);
+    assert_eq!(clone.files_locations(), std::slice::from_ref(&own));
     clone
         .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
         .expect("fetches into its own location");

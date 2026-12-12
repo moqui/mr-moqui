@@ -339,7 +339,7 @@ fn a_catalog_models_own_files_location_is_read_and_given_to_the_helper() {
     engine.apply_files_locations();
     assert_eq!(
         engine.engine().files_locations(),
-        [own.clone()],
+        std::slice::from_ref(&own),
         "taken as the engine starts"
     );
     let embedder = model("embed-model", "tiny-embed");
