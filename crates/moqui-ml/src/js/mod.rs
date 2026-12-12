@@ -71,6 +71,7 @@ use quickjs_oxide::engine::api::core::{
 
 use crate::ops::Sampler;
 
+pub use library::pin_libraries;
 pub use template::{chat_template, json_value};
 
 /// What a model script's `ec` may reach: the device it computes on, the directory its weight files must be in, and
