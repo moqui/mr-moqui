@@ -266,6 +266,9 @@ function findSessions(p) {
         const seen = ms(row.lastUpdatedStamp) ?? 0
         if (!live.has(row.visitId) || live.get(row.visitId) < seen) live.set(row.visitId, seen)
     }
+    // the caller's own session is live whatever its row says: web sessions are written in the background, so one just
+    // signed in has no row yet (its own account page did not list it)
+    if (current && !live.has(current)) live.set(current, now)
     let visits = find(VISIT)
     if (userIds) visits = visits.condition("userId", "in", userIds.length ? userIds : ["_NA_"])
     else visits = visits.condition("userId", "is-not-null", null)
