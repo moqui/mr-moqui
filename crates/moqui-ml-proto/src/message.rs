@@ -213,10 +213,15 @@ pub struct DeviceInfo {
     /// a helper before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bf16: Option<bool>,
-    /// Whether it is an integrated GPU (Burn's Vulkan tells; `ml@helper` `auto` takes the Vulkan helper only for a
-    /// discrete one); absent is unknown, and from a helper before it.
+    /// Whether it is an integrated GPU (Vulkan tells, candle's and Burn's); absent is unknown, and from a helper before
+    /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrated: Option<bool>,
+    /// An integrated GPU's probe against the CPU (plans/Candle-Vulkan.md VK4): whether it won, so `ml@device` `auto`
+    /// takes it. Said in the status once the engine is ready ([`crate::READY_STATUS`]); absent where it was not
+    /// weighed (a discrete GPU, an integrated one beside a better GPU or with `ml@device` named), and in the hello.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beats_cpu: Option<bool>,
 }
 
 /// What a helper holds and waits on.
@@ -270,6 +275,12 @@ pub fn runs_per_device(hello: &Hello) -> bool {
 /// [`crate::FILES_LOCATIONS`] or later. One before it ignores them, so it cannot read a model kept in one.
 pub fn reads_files_locations(hello: &Hello) -> bool {
     agree(hello).is_ok_and(|version| version >= crate::FILES_LOCATIONS)
+}
+
+/// Whether a helper welcomed to `protocol` says its status, unasked, once its engine is ready after the configure
+/// ([`crate::READY_STATUS`]); one before it does not, and the server takes it as ready once the configure is sent.
+pub fn says_ready_status(protocol: u32) -> bool {
+    protocol >= crate::READY_STATUS
 }
 
 fn agree_range(theirs: (u32, u32)) -> Result<u32, ProtoError> {

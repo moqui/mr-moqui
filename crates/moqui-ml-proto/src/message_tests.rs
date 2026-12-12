@@ -260,6 +260,7 @@ fn every_message_round_trips() {
         free_bytes: Some(23_000 << 20),
         bf16: Some(true),
         integrated: None,
+        beats_cpu: None,
     };
     let memory = Memory {
         total_bytes: Some(64 << 30),
@@ -540,10 +541,12 @@ fn the_handshake_refuses_versions_that_do_not_meet() {
 /// (from before it) still speaks, at version 1, and is taken to run every session on the configure's engine.
 #[test]
 fn a_helper_before_version_2_runs_every_session_on_one_engine() {
-    assert_eq!(PROTOCOL, (1, 3));
+    assert_eq!(PROTOCOL, (1, 4));
     let current = Hello::new("0.0.1", TensorEngine::Burn);
-    assert_eq!(agree(&current), Ok(crate::FILES_LOCATIONS));
+    assert_eq!(agree(&current), Ok(crate::READY_STATUS));
     assert!(runs_per_device(&current) && reads_files_locations(&current));
+    // a helper of version 4 says its status once ready (plans/Candle-Vulkan.md V6); one welcomed before it does not
+    assert!(says_ready_status(crate::READY_STATUS) && !says_ready_status(crate::FILES_LOCATIONS));
     // a helper of version 2 runs per device, but does not read the files locations
     let two = Hello {
         protocol: (1, 2),

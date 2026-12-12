@@ -29,7 +29,8 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
     `stat`, `devices`, `driver/` and two `sys/vm` values, and `/sys`'s `devices`, `bus`, `class`, `dev`, `module` and
     `fs/cgroup`;
   - **writing** its kernel cache (the models location's `.kernels`: Burn's compiled kernels, and candle's Vulkan
-    pipeline cache, `candle-vulkan-pipelines.bin`, loaded when the engine starts and written at shutdown) and the spill
+    pipeline cache, `candle-vulkan-pipelines.bin`, loaded when the engine starts and written at shutdown, and the
+    integrated GPU's probe, `device-probe.json`) and the spill
     directory (the runtime's `tmp/ml-helper`), never executing from them;
   - **the devices** `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/urandom`, `/dev/random` and the GPUs' (`/dev/nvidia*`,
     `/dev/dri`, `/dev/kfd`), read, written and given ioctls.
@@ -46,15 +47,17 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   ([Built-In-Models, Where a model's files are](../ai/Built-In-Models.md#where-a-models-files-are)). On a kernel
   without Landlock or seccomp, or on macOS, it reads what its user may: each limit not there is said in its log. A
   download is the server's.
-- **Found** by `ml@helper`: `auto` takes a GPU build when one is installed and its hello reports a working GPU of its
-  kind: the CUDA build (`moqui-ml-helper-cuda`, candle's), then the Vulkan build (`moqui-ml-helper-vulkan`, Burn's) for
-  a GPU its hello says is not integrated, else `moqui-ml-helper`. With `ml@engine` `auto` (the default) the helper
-  runs each session on the engine its device needs, so the Vulkan build's CPU sessions are candle's
-  (plans/archive/ML-Helper.md H7; a Vulkan build of protocol version 1, from before, is not taken); with `ml@engine`
-  `candle` or `burn` only a build whose GPU runs on that engine is taken (a Burn CUDA build packaged under the CUDA name
-  serves `burn`; the Vulkan build is never tried for candle, whose sessions would leave its GPU unused). Each is looked
-  for beside the server's executable, then on the `PATH` (`moqui_helper::lookup`). A name is looked for in the same
-  places; a path is used as it is. The choice is made once for the engine, on a thread of its own, and said in the log.
+- **Found** by `ml@helper` (plans/Candle-Vulkan.md V6): `auto` takes the CUDA build (`moqui-ml-helper-cuda`,
+  candle's) when it is installed and its hello reports a working CUDA GPU, else `moqui-ml-helper`, the default helper:
+  the CPU, Metal on macOS, and candle's Vulkan where it was built with `glslc`, whose own `ml@device` `auto` then takes
+  a discrete Vulkan GPU, else an integrated one that won its probe against the CPU, else the CPU. So the order a
+  session's device is taken in is CUDA, Metal, a discrete Vulkan GPU, an integrated Vulkan GPU that won its probe, the
+  CPU. With `ml@engine` `candle` or `burn` the CUDA build is taken only when its GPU runs on that engine (a Burn CUDA
+  build under the CUDA name serves `burn`); with `auto` (the default) one of protocol version 1, which runs every
+  session on one engine, only when that is candle. Burn's Vulkan build (`--features burn-vulkan`, a developer's option
+  in no package) is not looked for: `ml@helper` names it. Each is looked for beside the server's executable, then on the
+  `PATH` (`moqui_helper::lookup`). A name is looked for in the same places; a path is used as it is. The choice is made
+  once for the engine, on a thread of its own, and said in the log.
 
 ## Framing
 
@@ -77,18 +80,25 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   2. Otherwise the server answers `welcome` with the version agreed (the highest both speak), which the helper checks is
   one of its own, then `configure`. A helper whose version or revision is not the server's (one left from another
   build) is used all the same; the server logs a warning naming both builds and how to rebuild it, once a process.
-- **The versions are 1, 2 and 3** (each side speaks each). A new device or engine name reads (kept as it came, passed
+- **The versions are 1 to 4** (each side speaks each). A new device or engine name reads (kept as it came, passed
   over by a server that does not know it); a changed message or a changed meaning is a new version. Fields and messages
   added within version 1 (H-6: `ask_place`/`placed` and its `note`, a device's `bf16`, an admission refusal's `gpu`;
   `placed`'s `plan`) are optional on both sides. **Version 2** (H-7, plans/archive/ML-Helper.md H7) is a helper that runs each session on
   its device's engine when the configure's `per_device` says so (`ml@engine` `auto`), with a spec's `engine` and a
   device's `integrated`, all optional. At version 1 (a helper from before) the server takes `per_device` as off: every
   session on the configure's engine, a device's engine, GPU and a family's order as before H7, and `ml@helper` `auto`
-  does not take a Vulkan helper of version 1 for `ml@engine` `auto` (it would run every session on candle). A helper
+  did not take a Burn Vulkan helper of version 1 for `ml@engine` `auto` (it would run every session on candle). A helper
   of version 2 with a server of version 1 gets a configure without `per_device`, which means off. **Version 3** is a
   helper that reads the configure's `files_locations` (the catalog models' own files locations) as read roots. One of
   version 2 or 1 ignores them, so the server refuses to open a model whose directory is in one on it, naming the stale
-  helper and `./moq build`; a helper of version 3 with a server before it gets a configure without them.
+  helper and `./moq build`; a helper of version 3 with a server before it gets a configure without them. **Version 4**
+  is a helper that says its `status`, unasked (no call), once its engine is ready after the configure: its devices as
+  `ml@device` `auto` weighs them, an integrated GPU with `beats_cpu`, whether it won its probe against the CPU
+  (plans/Candle-Vulkan.md VK4: run by the engine as it starts with `ml@device` `auto` when an integrated Vulkan GPU is
+  the only GPU, kept in the kernel cache's `device-probe.json`). The server waits for that status (as long as for the
+  hello) before it takes the helper as ready, and takes `beats_cpu` into the hello's devices, so its placement takes
+  the integrated GPU where the helper's `auto` does. Welcomed to version 3 or earlier, the helper says no such status
+  and the server does not wait for one.
 
 ## Calls
 

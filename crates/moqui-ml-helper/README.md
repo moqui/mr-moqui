@@ -12,7 +12,8 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
   configure, then the server's messages read on one thread that never waits on a call (an open on a thread of its
   own, each session's calls on its session's thread, every answer through one writer thread and a bounded queue).
 - `src/hello.rs`: the devices this build computes on, each GPU opened and probed, its memory as admission measures it
-  (the status measures it again).
+  (the status measures it again), and an integrated GPU's probe against the CPU, said in the status once the engine is
+  ready ([Built-in models, Devices and `auto`](../../docs/ai/Built-In-Models.md#devices-and-auto)).
 - `src/sandbox.rs`: no core dump; on Linux Landlock to the configure's directories, its own executable and the few
   system files a CPU or GPU stack reads, and a seccomp filter against new sockets
   ([Ml-Helper, The boundary](../../docs/interfaces/Ml-Helper.md#the-boundary)).
@@ -39,22 +40,24 @@ moqui-ml-helper list --verify --models /srv/models
 
 | Build | Features | Installed as | `./moq build` |
 | --- | --- | --- | --- |
-| CPU (Metal and Accelerate on macOS) | none | `moqui-ml-helper` | always, for a package with `ml` |
+| Default: the CPU, with candle's Vulkan where `glslc` is (Metal and Accelerate on macOS) | `vulkan` where `glslc` is found, else none | `moqui-ml-helper` | always, for a package with `ml` |
 | candle's CUDA | `cuda` ([A CUDA build](../../docs/Build-Test.md#a-cuda-build)) | `moqui-ml-helper-cuda` | `--ml-helper cuda` |
-| Burn's Vulkan | `burn-vulkan` ([A Burn build](../../docs/Build-Test.md#a-burn-build)) | `moqui-ml-helper-vulkan` | `--ml-helper vulkan` |
-| candle's Vulkan (needs `glslc`; [Candle-Vulkan](../../plans/Candle-Vulkan.md) V6 packages it) | `vulkan` | | |
+| Burn's engine, a developer's option | `burn`, `burn-vulkan`, `burn-cuda`, `burn-metal` ([A Burn build](../../docs/Build-Test.md#a-burn-build)) | named in `ml@helper` | no |
 
-Every build makes one binary, `moqui-ml-helper`, which `./moq build` puts beside moqui under its name. Where each is
+Every build makes one binary, `moqui-ml-helper`, which `./moq build` puts beside moqui under its name. Without `glslc`
+(`GLSLC`, then the `PATH`) `./moq build` warns, naming the package to install, and builds the default helper without
+Vulkan. Where each is
 built, what the packages carry, sizes and what each needs at run time:
 [Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers); installing one and how the server chooses:
 [Built-in models, The helper process](../../docs/ai/Built-In-Models.md#the-helper-process). Its hello carries its
 version and the commit it was built from (`build.rs`), which the server compares with its own.
 
 ```sh
-./moq build                                             # moqui and the CPU helper, target/release
+./moq build                                             # moqui and the default helper (Vulkan where glslc is), target/release
 PATH=/usr/local/cuda-13.1/bin:$PATH ./moq build --ml-helper cuda   # and moqui-ml-helper-cuda beside them
-./moq build --ml-helper vulkan                          # and moqui-ml-helper-vulkan
 cargo build -p moqui-ml-helper                          # the CPU helper alone, beside target/debug/moqui
+cargo build -p moqui-ml-helper --features vulkan        # with candle's Vulkan (needs glslc)
+cargo build -p moqui-ml-helper --features burn-vulkan   # Burn's Vulkan, a developer's option
 ```
 
 ## Test
@@ -64,5 +67,6 @@ cargo test -p moqui-ml-helper                                       # the loop, 
 cargo build -p moqui-ml-helper && cargo test -p moqui-llm --features ml --test ml_helper   # the binary, killed and restarted
 # a GPU build under its sandbox: tiny weights on its device
 MOQUI_ML_HELPER=<target>/debug/moqui-ml-helper MOQUI_ML_HELPER_DEVICE=cuda cargo test -p moqui-llm --features ml --test ml_helper
+MOQUI_ML_HELPER=<target>/debug/moqui-ml-helper MOQUI_ML_HELPER_DEVICE=vulkan cargo test -p moqui-llm --features ml --test ml_helper
 MOQUI_ML_HELPER_DEVICE=metal cargo test -p moqui-llm --features ml --test ml_helper   # on a Mac, the plain build's Metal
 ```
