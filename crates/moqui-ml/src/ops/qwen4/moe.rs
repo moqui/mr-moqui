@@ -161,9 +161,9 @@ impl Moe {
                     stacked_forward([gate, up, down], x, &routes)?
                 }
                 experts => {
-                    let (host, routes) = if x.device().is_cuda() {
+                    let (host, routes) = if x.device().is_cuda() || x.device().is_vulkan() {
                         // Routed on the GPU, which holds the router (its f32 product on the host cost a decode step 50 us
-                        // a layer); then the input and its routes to the host in one copy.
+                        // a layer on CUDA); then the input and its routes to the host in one copy.
                         self.routed_to_host(x)?
                     } else {
                         // One copy of the input to the host, routed there by the CPU's copy of the router.

@@ -20,7 +20,8 @@
 //! holds on the device from what the weights leave free ([`MAX_AUTO_CONTEXTS`] at most), less a reserve on each GPU for
 //! the other models ([`PlacementConfig::reserve_others`]).
 //!
-//! A GPU that shares the system's RAM (a Mac's Metal) holds the whole model or the load is refused ([`Plan::shared`]).
+//! A GPU that shares the system's RAM (a Mac's Metal, an integrated GPU on Vulkan) holds the whole model or the load is
+//! refused ([`Plan::shared`]).
 //!
 //! The working area per prompt token and the fixed reserve are calibrated on the reference box (an RTX 5070 Ti of 16
 //! GB), and hold on an M1 Pro of 32 GB (plans/Qwen4-Metal.md); an 8 GB GPU is the other configuration it is meant for.
@@ -100,7 +101,7 @@ impl KvCache {
 /// How a load is placed. Every field has a default meant for one GPU of 16 GB.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacementConfig {
-    /// `cpu`, `cuda:N` or `metal` (`moqui_ml`'s device names); `auto` the best this binary has.
+    /// `cpu`, `cuda:N`, `vulkan:N` or `metal` (`moqui_ml`'s device names); `auto` the best this binary has.
     pub device: String,
     /// Device memory the model may use; `None` for what the device has free less [`Self::reserve`].
     pub device_memory: Option<u64>,
@@ -125,7 +126,7 @@ pub struct PlacementConfig {
     /// The threads a decode step's CPU work (the experts held there beside a GPU, or the whole step on a CPU alone)
     /// runs on; `None` for a quarter of the logical CPUs ([`super::model::default_decode_threads`]), 0 for all.
     pub cpu_decode_threads: Option<usize>,
-    /// A second GPU (`cuda:N`) that holds the first layers whole (their weights, experts and state), as many as the
+    /// A second GPU (`cuda:N`, or `vulkan:N` beside a Vulkan one) that holds the first layers whole (their weights, experts and state), as many as the
     /// device has no room for; `None` to hold those layers' experts on the CPU.
     pub second_device: Option<String>,
     /// Whether to load the multi-token prediction block, to draft tokens: on the device, with its cache for the

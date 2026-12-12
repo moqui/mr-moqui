@@ -667,8 +667,11 @@ impl Qwen4 {
                     let second_free = crate::device::gpu_memory(s).and_then(|m| m.available_bytes);
                     Plan::split(config, &sizes, free, second_free)?
                 }
-                // Metal's memory is the system's; an override of the experts' placement is planned as on any GPU.
-                None if device.is_metal() && config.cpu_expert_layers.is_none() => {
+                // Metal's memory is the system's, as an integrated GPU's on Vulkan is; an override of the experts'
+                // placement is planned as on any GPU.
+                None if (device.is_metal() || crate::device::is_integrated_gpu(&device))
+                    && config.cpu_expert_layers.is_none() =>
+                {
                     let available = crate::hardware::memory().available_bytes;
                     let plan = Plan::shared(config, &sizes, free, available)?;
                     let need = plan.fixed + plan.device_experts;

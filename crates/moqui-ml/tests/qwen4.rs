@@ -19,7 +19,7 @@
 use std::path::PathBuf;
 
 use candle_core::quantized::gguf_file::Content;
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 use moqui_ml::ops::qwen4::Placement;
 use moqui_ml::ops::qwen4::{EngramTable, NgramHash, NgramHistory, Qwen4};
 use moqui_ml::tensor::Device;
@@ -62,31 +62,39 @@ fn env(k: &str, d: usize) -> usize {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
 }
 
-/// The GPU's name: `MOQUI_QWEN4_DEVICE`, else `cuda:N` (`MOQUI_QWEN4_CUDA`, 0) in a CUDA build and `metal` in a Metal
-/// one.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+/// The GPU's name: `MOQUI_QWEN4_DEVICE`, else `cuda:N` (`MOQUI_QWEN4_CUDA`, 0) in a CUDA build, `metal` in a Metal
+/// one and `vulkan:0` in a Vulkan one.
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn gpu_name() -> String {
     std::env::var("MOQUI_QWEN4_DEVICE").unwrap_or_else(|_| {
         if cfg!(feature = "cuda") {
             format!("cuda:{}", env("MOQUI_QWEN4_CUDA", 0))
-        } else {
+        } else if cfg!(feature = "metal") {
             "metal".to_string()
+        } else {
+            "vulkan:0".to_string()
         }
     })
 }
 
-#[cfg(any(feature = "cuda", feature = "metal"))]
+/// Whether the tests run on a Vulkan GPU.
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
+fn on_vulkan() -> bool {
+    gpu_name().starts_with("vulkan")
+}
+
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn gpu_kind() -> moqui_ml::device::DeviceKind {
     moqui_ml::device::DeviceKind::parse(&gpu_name()).unwrap()
 }
 
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn gpu() -> Device {
     moqui_ml::device::device(moqui_ml::device::Engine::Candle, gpu_kind()).unwrap()
 }
 
 /// A GPU's free memory in GiB.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn free_gib(device: &Device) -> f64 {
     device.synchronize().unwrap();
     moqui_ml::device::gpu_memory(device)
@@ -96,7 +104,7 @@ fn free_gib(device: &Device) -> f64 {
 
 /// The model on [`gpu`] (the routed experts of the first `cpu_layers` layers on the CPU), with the cache
 /// (`MOQUI_QWEN4_KV`), the split (`MOQUI_QWEN4_SPLIT`) and QSA (`MOQUI_QWEN4_DENSE` for none) the environment says.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn placed(cpu_layers: usize, mtp: bool) -> Placement {
     Placement {
         device: gpu(),
@@ -113,13 +121,18 @@ fn placed(cpu_layers: usize, mtp: bool) -> Placement {
     }
 }
 
-/// The layers whose experts stay on the CPU beside one CUDA GPU of 16 GB; Metal holds the model whole.
-#[cfg(any(feature = "cuda", feature = "metal"))]
-const ONE_GPU_CPU_LAYERS: usize = if cfg!(feature = "cuda") { 18 } else { 0 };
+/// The layers whose experts stay on the CPU beside one discrete GPU of 16 GB (CUDA's or Vulkan's); Metal holds the
+/// model whole.
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
+const ONE_GPU_CPU_LAYERS: usize = if cfg!(any(feature = "cuda", feature = "vulkan")) {
+    18
+} else {
+    0
+};
 
 /// llama.cpp's reference for a long prompt (`testdata/qwen4/long_{tokens}.json`), what it gave on [`quant`]'s file:
 /// another quantization's answers are in a file of their own, over the same prompt.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn long_reference(tokens: usize) -> serde_json::Value {
     let read = |name: String| -> serde_json::Value {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -139,7 +152,7 @@ fn long_reference(tokens: usize) -> serde_json::Value {
 }
 
 /// The directory of the two shards and their names in it, for a [`ModelSpec`](moqui_ml::session::ModelSpec).
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn model_files() -> (PathBuf, Vec<String>) {
     let shards = [body(), engram()];
     let names = shards
@@ -149,7 +162,7 @@ fn model_files() -> (PathBuf, Vec<String>) {
     (shards[0].parent().unwrap().to_path_buf(), names)
 }
 
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn prompt_of(reference: &serde_json::Value) -> Vec<u32> {
     reference["prompt"]
         .as_array()
@@ -431,11 +444,12 @@ fn trace_against_llama_cpp() {
         .unwrap();
 }
 
-/// The model on a GPU, the routed experts of the first `MOQUI_QWEN4_CPU_EXPERT_LAYERS` layers (18 in a CUDA
-/// build, none in a Metal one) on the CPU: agrees with llama.cpp as on the CPU, and times a prompt and 64 greedy tokens. GPU `MOQUI_QWEN4_CUDA` (default
-/// 0, in PCI bus order when `CUDA_DEVICE_ORDER=PCI_BUS_ID`).
+/// The model on a GPU, the routed experts of the first `MOQUI_QWEN4_CPU_EXPERT_LAYERS` layers (18 in a CUDA or Vulkan
+/// build, none in a Metal one) on the CPU: agrees with llama.cpp as on the CPU, and times a prompt and 64 greedy tokens
+/// (on Vulkan, with the ops that ran on the CPU through a round trip). GPU `MOQUI_QWEN4_DEVICE` (`vulkan:N` for
+/// Vulkan's), else `MOQUI_QWEN4_CUDA` (default 0, in PCI bus order when `CUDA_DEVICE_ORDER=PCI_BUS_ID`).
 /// `MOQUI_QWEN4_KV`: the attention cache's type on the GPU, `f16` (the default), `f32` or `fp8`.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn kv_cache_from_env() -> moqui_ml::tensor::DType {
     let name = std::env::var("MOQUI_QWEN4_KV").unwrap_or_else(|_| "f16".to_string());
     moqui_ml::ops::qwen4::KvCache::parse(&name)
@@ -445,15 +459,24 @@ fn kv_cache_from_env() -> moqui_ml::tensor::DType {
 }
 
 /// `MOQUI_QWEN4_SPLIT=<ordinal>:<layers>`: a second GPU holding the first layers whole.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn split_from_env() -> Option<(Device, usize)> {
     let v = std::env::var("MOQUI_QWEN4_SPLIT").ok()?;
     let (o, n) = v.split_once(':')?;
-    let device = Device::from_candle(&candle_core::Device::new_cuda(o.parse().ok()?).unwrap());
+    let ordinal: usize = o.parse().ok()?;
+    let device = if on_vulkan() {
+        moqui_ml::device::device(
+            moqui_ml::device::Engine::Candle,
+            moqui_ml::device::DeviceKind::parse(&format!("vulkan:{ordinal}")).unwrap(),
+        )
+        .unwrap()
+    } else {
+        Device::from_candle(&candle_core::Device::new_cuda(ordinal).unwrap())
+    };
     Some((device, n.parse().ok()?))
 }
 
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB), a GPU and about 20 GB of memory"]
 fn agrees_on_gpu() {
@@ -478,10 +501,19 @@ fn agrees_on_gpu() {
     }
     // Timing: the code prompt, then 64 tokens chosen greedily.
     let mut state = model.state(4096).unwrap();
+    candle_core::vulkan::reset_fallback_counts();
     let started = std::time::Instant::now();
     let mut logits = model.forward(references()[1].prompt, &mut state).unwrap();
     device.synchronize().unwrap();
     let prefill = started.elapsed().as_secs_f32();
+    if on_vulkan() {
+        // The ops of the prompt that ran on the CPU through a round trip: what is left to port.
+        println!(
+            "Vulkan fallbacks in the prompt: {:?}",
+            candle_core::vulkan::fallback_counts()
+        );
+        candle_core::vulkan::reset_fallback_counts();
+    }
     let started = std::time::Instant::now();
     for _ in 0..64 {
         let next = logits
@@ -501,11 +533,18 @@ fn agrees_on_gpu() {
         decode,
         64.0 / decode
     );
+    if on_vulkan() {
+        // Those of the 64 decode steps.
+        println!(
+            "Vulkan fallbacks in 64 decode steps: {:?}",
+            candle_core::vulkan::fallback_counts()
+        );
+    }
 }
 
 /// Decoding alone on a GPU, for a profiler (`nsys profile`): the code prompt, then `MOQUI_QWEN4_TOKENS` (32) greedy
 /// tokens, with the placement of [`agrees_on_gpu`].
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB), a GPU and about 20 GB of memory"]
 fn decode_on_gpu() {
@@ -831,7 +870,7 @@ fn prefill_on_cpu() {
 /// fits what the device has, and the device memory the weights, the state and the prompt took is shown.
 /// `MOQUI_QWEN4_CPU_EXPERT_LAYERS` overrides the plan's count of layers on the CPU, `MOQUI_QWEN4_PREFILL_CHUNK` the prompt's
 /// chunk (512); `MOQUI_QWEN4_SECOND_CUDA` names a second GPU for the first layers.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB), a GPU and about 20 GB of memory"]
 fn default_placement_on_gpu() {
@@ -914,7 +953,7 @@ fn default_placement_on_gpu() {
 
 /// A checked call stepped back to after its first tokens: the next token's logits do not depend on the token thrown
 /// away (to the bit), and are what a call of only the kept tokens gives (to the batched kernels' rounding).
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
 fn rollback_on_gpu() {
@@ -962,7 +1001,7 @@ fn rollback_on_gpu() {
 /// (128) tokens decoded a token at a time and with 1, 2 and 3 drafts a step. The drafted runs give the same tokens, up to
 /// a near-tie the check's batched kernels round otherwise (where the run's tokens may part): shown with the drafts'
 /// acceptance and each run's speed.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
 fn mtp_on_gpu() {
@@ -1079,7 +1118,7 @@ fn mtp_on_gpu() {
 /// `MOQUI_QWEN4_LONG=12000` for 12000) is parked with its snapshot where its messages end, another conversation runs in the same caches, and the first is
 /// resumed: it goes on sampling, drafts and all, as a run never parked does (to the token), and so does its snapshot.
 /// The placement as `mtp_on_gpu`'s (`MOQUI_QWEN4_SPLIT`, `MOQUI_QWEN4_KV`).
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
 fn parks_on_gpu() {
@@ -1174,7 +1213,7 @@ fn parks_on_gpu() {
 /// kernels round otherwise, so a run may part at a near tie), and the tokens a second over the batch against one
 /// context's. Greedy and sampled, two drafts a step; `MOQUI_QWEN4_BATCH` contexts (4) of the reference prompts and
 /// `testdata/qwen4/long_3000.json`. The placement as `mtp_on_gpu`'s.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
 fn batches_on_gpu() {
@@ -1272,7 +1311,7 @@ fn batches_on_gpu() {
 /// queue, which runs the chunks a prefill does: the same tokens to the bit. Then a row beside a piece against it alone
 /// (within [`TIE`]), three prompts queued at once (the shortest first, one waiting for room), and a prompt queued
 /// behind a pending token as a prefill of it, to the bit. The placement as `mtp_on_gpu`'s.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
 fn long_prompt_beside_decoding_on_gpu() {
@@ -1527,7 +1566,7 @@ fn long_prompt_beside_decoding_on_gpu() {
 /// 12000), then llama.cpp's 32 greedy tokens after them fed in, our log probabilities against llama.cpp's (QSA too).
 /// `MOQUI_QWEN4_DENSE` runs every position's attention instead, to compare; the placement as `decode_on_gpu`'s
 /// (`MOQUI_QWEN4_SPLIT`, `MOQUI_QWEN4_KV`).
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
 fn long_context_on_gpu() {
@@ -1610,7 +1649,7 @@ fn long_context_on_gpu() {
 /// must give the answer: QSA picks the needle's blocks from the whole context. Shows the prompt's and decode's speed and
 /// the GPUs' free memory; the placement as `decode_on_gpu`'s (`MOQUI_QWEN4_SPLIT`, `MOQUI_QWEN4_KV`, fp8 for 256k on
 /// two cards of 16 GB).
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB), GPU memory for the context and a prompt file (MOQUI_QWEN4_NEEDLE)"]
 fn needle_on_gpu() {
@@ -1670,7 +1709,7 @@ fn needle_on_gpu() {
 /// as a model that places itself, on the GPU (with a second CUDA one where there is one). Greedy turns of one conversation
 /// (the second going on from the first's kept context), a tool call in Qwen's XML (another conversation, which
 /// parks the first), the first's third turn (resumed), a sampled reply with the block drafting, a thinking reply. `MOQUI_QWEN4_CONTEXT` (32768) and `MOQUI_QWEN4_KV` (`auto`) set the context.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB), a GPU and about 20 GB of memory"]
 fn chat_on_gpu() {
@@ -1878,7 +1917,7 @@ fn chat_on_gpu() {
 
 /// `model.step(contexts, options)` from a model script: two contexts stepped together, greedy with drafts, their first
 /// tokens llama.cpp's; one options object for both, or one each; a context given twice refused.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
 fn steps_from_a_script_on_gpu() {
@@ -2010,7 +2049,7 @@ return {{load, info, generate, reset}}
 /// Several callers on one loaded model (the catalog's `batches`, plans/Qwen4-Local.md S4): `MOQUI_QWEN4_BATCH` (4)
 /// sessions of `ml/qwen4.js` share it, their replies stepped together, against the same replies one after another on
 /// one session; each reply on topic, the tokens a second over all of them shown.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
 fn serves_sessions_together_on_gpu() {
@@ -2118,7 +2157,7 @@ fn serves_sessions_together_on_gpu() {
 /// a question: the reply's pieces keep coming while that prompt runs (the longest wait between them under a second).
 /// Then the long message again, stopped in its prompt: it ends there with no output, well before its prompt would.
 /// Shows the long prompt's time alone first.
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
 fn long_prompt_beside_a_reply_on_gpu() {

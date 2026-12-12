@@ -353,14 +353,25 @@ pub fn save_kernel_caches() {
 
 /// What a GPU has free now and in all, for admission (plans/archive/ML-Helper.md H-6): candle's CUDA by its driver
 /// (`cuMemGetInfo`, for the whole device, other processes' use included); candle's Metal by its working set
-/// (`recommendedMaxWorkingSetSize` less what the device has allocated; compiled only on macOS); Burn's GPUs and
-/// candle's Vulkan, whose runtimes say nothing of the device's free memory, an estimate: what the system reported free
-/// when the helper looked ([`set_reported_memory`]: nvidia-smi or amdgpu's sysfs, before it confined itself) less what
-/// their pools (CubeCL's, candle's suballocator) reserve now beyond what they did then. `None` for a CPU, or what
-/// cannot be read.
+/// (`recommendedMaxWorkingSetSize` less what the device has allocated; compiled only on macOS); candle's Vulkan by its
+/// memory budget where the device reports one (`VK_EXT_memory_budget`: the budget less the process's use); Burn's GPUs
+/// and candle's Vulkan without a budget, whose runtimes say nothing of the device's free memory, an estimate: what the
+/// system reported free when the helper looked ([`set_reported_memory`]: nvidia-smi or amdgpu's sysfs, before it
+/// confined itself) less what their pools (CubeCL's, candle's suballocator) reserve now beyond what they did then.
+/// `None` for a CPU, or what cannot be read.
 pub fn gpu_memory(device: &Device) -> Option<crate::hardware::Memory> {
     if device.is_cpu() {
         return None;
+    }
+    // Vulkan's own budget, where the device reports one (VK_EXT_memory_budget): what the process may still allocate.
+    #[cfg(feature = "vulkan")]
+    if let Some(candle_core::Device::Vulkan(vulkan)) = device.as_candle() {
+        if let Some(free) = vulkan.memory_available() {
+            return Some(crate::hardware::Memory {
+                total_bytes: Some(vulkan.info().memory),
+                available_bytes: Some(free),
+            });
+        }
     }
     #[cfg(any(feature = "burn", feature = "vulkan"))]
     if let Some(reserved) = pool_reserved(device) {
