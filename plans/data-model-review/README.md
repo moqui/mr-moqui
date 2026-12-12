@@ -13,11 +13,11 @@ Nothing in the model is changed by a read. A read writes its own file and nothin
 | Party and communication | `mantle.party` and below | [Party.md](Party.md) |
 | Accounting and ledger | `mantle.account.*`, `mantle.ledger.*`, `mantle.other.*` | [Accounting.md](Accounting.md) |
 | Order, sales, shipment, facility | `mantle.order.*`, `mantle.sales.*`, `mantle.shipment.*`, `mantle.facility` | [Order.md](Order.md) |
-| Product and inventory | `mantle.product.*` | Product.md |
-| Work, production, maintenance | `mantle.work.*` | Work.md |
-| Request and support | `mantle.request.*` | Request.md |
-| People | `mantle.humanres.*` | People.md |
-| Marketing, forum, public, Smithy, EDI | `mantle.marketing.*`, `mantle.forum`, `mantle.public`, `mantle.smithy`, `mantle.edi`, `ironstone.*` | Marketing-Public.md |
+| Product and inventory | `mantle.product.*` | [Product.md](Product.md) |
+| Work, production, maintenance | `mantle.work.*` | [Work.md](Work.md) |
+| Request and support | `mantle.request.*` | [Request.md](Request.md) |
+| People | `mantle.humanres.*` | [People.md](People.md) |
+| Marketing, forum, public, Smithy, EDI | `mantle.marketing.*`, `mantle.forum`, `mantle.public`, `mantle.smithy`, `mantle.edi`, `ironstone.*` | [Marketing-Public.md](Marketing-Public.md) |
 | Framework: security and server | `moqui.security.*`, `moqui.server.*`, `moqui.service.*`, `moqui.basic` (not email), `moqui.entity.*`, `moqui.edge`, `moqui.monitor` | Framework-Core.md |
 | Framework: resource, screen, mail, tools | `moqui.resource.*`, `moqui.screen.*`, `moqui.basic.email`, `moqui.report`, `moqui.database`, `moqui.etl`, `moqui.dev*`, `moqui.terminal`, `moqui.calc` | Framework-Content.md |
 | Framework: chat, calls, agents, maps | `moqui.chat`, `moqui.call`, `moqui.xmpp`, `moqui.agent*`, `moqui.llm`, `moqui.maps` | Framework-Comms.md |

@@ -1,8 +1,9 @@
 # Data model review
 
 Status 2026-12-12: first pass, analysis and proposals; decisions Q1 to Q9 made the same day
-([section 8](#8-decisions)); the domain reads are next, their results in [data-model-review/](data-model-review/);
-nothing in the model changed. Every count below was measured on the entity
+([section 8](#8-decisions)); the eight Mantle domain reads done and the three framework reads to come, their results
+in [data-model-review/](data-model-review/) and what they changed, with decisions R1 to R17, in
+[section 10](#10-what-the-domain-reads-found); nothing in the model changed. Every count below was measured on the entity
 definitions of that day (framework, agent-code, dev-aide, mr-mantle, mr-boss) and on Moqui Java's (`../moqui`: the
 framework and every component under `runtime/component`). The proposals come from reading every entity's name, key,
 field list and description, not from reading every service that uses it: each one needs its domain read before it is
@@ -594,6 +595,70 @@ sections above, and the decisions the reads raised.
   `GlAccountTypePartyDefault` is written by a screen and read by no posting; budget approval and the `PaymentReview`
   race above; `PartySetting` holds JSON in 255 characters for the project settings.
 
+**Batch 2, 2026-12-12: [Product](data-model-review/Product.md), [Work](data-model-review/Work.md),
+[Request](data-model-review/Request.md), [People](data-model-review/People.md),
+[Marketing-Public](data-model-review/Marketing-Public.md).**
+
+- **Q1 across the eight Mantle domains.** Of the dated associations something writes, about 25 keep the natural key
+  and 15 are exceptions; 7 more were settings rows or events misfiled as associations (a sequenced id in any case),
+  and about a dozen are written by nothing.
+
+  | | Entities |
+  |---|---|
+  | Natural key | `PartyContactMech`, `PartyClassificationAppl`, `PartyGeoPoint`, `ContactBookParty`, `FacilityContactMech`, `FacilityParty`, `FacilityFeature`, `SalesLeadSourceBinding`, `ReturnParty`, `ProductParty`, `ProductCategoryFeatGrpAppl`, `ProductFeatureGroupAppl`, `ProductStoreFacility`, `ProductStoreParty`, `ProductStoreGroupMember`, `ProductStoreGroupParty`, `ProductPriceListParty`, `WorkEffortProduct`, `WorkEffortAssetAssign`, `WorkEffortGitRepository`, `RequestParty`, `RequirementParty`, `RequestTag`, `ContactListParty`, `GlAccountCategoryMember` |
+  | Exception: read as of another date, or several periods for one key | `WorkEffortParty` (a time entry reads the assignment at its own start), `WorkEffortAssoc` (routing releases, sprints, recurrence instances), `ProductAssoc`, `ProductCategoryMember` (prices and tax read membership at an order's date), `ProductFeatureAppl`, `ProductCategoryRollup`, `ProductStoreProduct`, `ProductStoreCategory`, `ProductSubscriptionResource`, `AssetPartyAssignment`, `SalesOpportunityParty`, `EmplPositionParty`, `EmploymentBenefit`, `EmplPositionClassSkill`, `MarketingCampaignParty` |
+  | A settings row or an event, not an association | `TaxAuthorityParty`, `SupplierScorecardCriterion`, `ProductionReason`, `ProductStoreSetting`, `ProductStoreEmail`, `ContactListEmail`, `TrackingCodeVisit` |
+
+  The catalog and Commerce services date rows on purpose, through one writer that makes a successor row with a future
+  start (`saveDated`, `product/StoreAdmin.js`); under the split it and the other shared writers work in two modes.
+  Twice during the port a natural key had to gain a date because a feature became effective dated
+  (`ProductStoreProduct`, `EmplPositionClassSkill`): the change section 2 refuses after the release. Q1 stands as
+  decided (R10), with this table as its list.
+- **K5.** `WorkEffort`'s production fields are three extensions: `WorkEffortMethod` (14 fields), `ProductionRun` (25),
+  `ProductionOperation` (10); no view selects any of them. Twelve of `Request`'s 14 added fields go to
+  `OrderChangeRequest [requestId]` and one to `WarrantyClaim [requestId]`. `PhysicalInventory`'s 22 count fields to an
+  `InventoryCount` extension.
+- **M10: most of the parallel models are not parallel.** Prices: price lists run as a registered `ProductPriceModify`
+  service over `ProductPrice`. Paid access: the Shop contract pays for `Subscription` terms and renews through order
+  recurrence. Bills of material: `ProductAssoc` is replaced only for manufacturing BOMs of non-kit products, by a
+  user's action per product. Standard cost: nothing names `AssetStandardCost`. Employment, leave and most of payroll:
+  the new code writes the legacy entities. Tracking: the new code writes the legacy rows and nothing reads them. What
+  is parallel: the legacy pay calculation (`hr/PayrollServices.xml`, 14 entities, no screen, the product's only real
+  tax tables), and `ProductDimension` beside `ProductUomDimension`, which the first pass missed.
+- **M5, the approval model** is designed in [People, 3.5](data-model-review/People.md): `ApprovalKind`,
+  `ApprovalPolicy` (a rule row per step; rows of one `sequenceNum` are parallel), `Approval`, `ApprovalDecision`,
+  `ApprovalContributor` in place of the user-id lists, with every People, Order, Accounting and Party form mapped.
+  Not folded in: the event values of `ReturnAuthorizationDecision`, `InvoiceHold` release, `AccountingLockException`,
+  `CurrencyRateProposal`, `WarrantyDecision` (an assessment by one person), `ArticleFeedback`'s review.
+- **R6, the audience.** A case marks an internal message by the event's type or a purpose row, in five copies of the
+  rule; Projects reads two of the types the other way for a client. Proposed values `AudInternal`, `AudCustomer`,
+  `AudPublic`, replacing three audience enumerations. `RequestContent` and `EmploymentApplicationContent` decide
+  their audience by content type or a flag, so `RecordContent` needs `audienceEnumId` too.
+- **M9, status flow.** A case workflow can be a `StatusFlow`. The engine's status check finds a transition by the old
+  and new status alone, in any flow (`crates/moqui-core/src/service/call.rs`), so a second flow over the same statuses
+  needs a flow-aware check. The organization's-view merge is dropped: of its six candidates only two kinds of
+  `MarketingVocabulary` fit.
+- **M7, the forum's mail.** The forum keeps its own delivery ledger, bounces, suppression and opt-outs and never
+  reads `MessageDelivery`, `MessageSuppression` or `PartyConsent`: an address that bounced on a Marketing message is
+  still mailed by the forum, and the reverse. `CampaignRecipient` hands off to `MessageDelivery` and is not a second
+  queue. `ForumJobRun` does not repeat `ServiceJobRun`.
+- **M6, operation keys.** People has its own retry scheme (a find by key and user, no unique index, three field
+  types), and work's five keyed entities are found then created the same way: these can race. Product uses
+  `PostingOperation`; `ProductCatalogOperation` is a batch with items, not a receipt.
+- **M8 dropped in part:** the People import batches are not `EtlRun`s, and `KioskAttempt` is not a bucket counter.
+- **D1.** No entity filter names a People entity: scope is checked in service code; `departmentPartyId` on a
+  transaction is the department at the time. `siteId` is never updated; `PublicSite` has no organization.
+  `Asset.ownerPartyId` changes when a serialized asset is sold, so receipts and issuances need their own
+  organization.
+- **Names.** [Marketing-Public, 6](data-model-review/Marketing-Public.md) classes about 75 string fields as a
+  lifecycle, an enumeration or a code.
+- **Faults in behavior found on the way** (to be filed): My Account shows a request's parties every note, service
+  notes included; `ForumIntegration.js:395` reads `ProductStoreProduct` by store and product alone; carrier rating
+  reads the deprecated `ProductDimension` while the catalog writes `ProductUomDimension`; only one of work's fourteen
+  approval forms refuses its author; `ExpenseClaim` and `PeopleCase` creation and five work operation keys can race;
+  `create#Request` with one party as customer and client writes one key twice; `AssetBookEvent.operationKey` is 40
+  characters where the service accepts 255.
+
 **Decisions the reads raised**, each with the read's proposal in its file:
 
 | | Question | State |
@@ -607,6 +672,14 @@ sections above, and the decisions the reads raised.
 | R7 | The state of accounting's legacy entities (`BillingAccount*`, `GlReconciliation*`, the gift card entities, `TaxAuthorityCategory`, `InvoiceTerm`) | with R2's list, once all reads are in |
 | R8 | `PostingOperation`: Mantle's operation record under a general name, or the framework's `OperationResult` | after the framework read |
 | R9 | Smaller ones, each with a proposal in its file: `PartyIdentification` to a sequenced id; a rate type; a dated `AccountingPolicy` for the accounting switches of `PartyAcctgPreference`; `GlAccountTypePartyDefault` wired in or commented out; `TestCarrierLabel` in the production model; `OrderRecurrence` and the other extensions; `allowSolicitation` derived from consent; party files in `RecordContent`; `CommunicationEvent` outside the organization rule; `operationKey` required on decisions | open, taken together at the end |
+| R10 | Whether Q1 stands (natural keys with 15 exceptions and two modes in the shared writers) or every dated row gets a sequenced id | Decided 2026-12-12: Q1 stands, the split as the reads found it. The table above is the list: about 25 natural keys, 15 sequenced ids. |
+| R11 | Forum mail | Decided: forum email and digests are `MessageDelivery` rows; bounces write `MessageSuppression`, which every sender checks; a member's stop is a `PartyConsent` row with a site scope and a purpose. `ForumOutbox`, the event feed, stays. |
+| R12 | The audience values | Decided: internal, external, public. External means the outside parties of the record (its customer, client or supplier, as its roles say). An empty value reads as internal. `RecordContent` carries the same field. |
+| R13 | The legacy pay calculation: history only, kept as the record until a real localization exists, or removed | open |
+| R14 | The approval model's package (`mantle.approval`), its route resolved at each read or frozen at the request, and "what waits for me" from a candidate entity or from notifications | open |
+| R15 | The engine's status check made aware of the flow, so a case workflow can be a `StatusFlow` | open |
+| R16 | `WorkEffortAssoc` split: routing operation standards and recurrence instances as entities of their own | open |
+| R17 | Smaller ones from batch 2, each with a proposal in its file: `WarrantyDecision` outside the approval model; a rule against approving your own production report; `Request.organizationPartyId` and `WorkEffort.organizationPartyId` empty for a confidential case or a person's own task; the organization on `AssetReceipt`, `AssetIssuance`, `AssetDetail`; legacy manufacturing BOM rows converted by the ETL or by a user; `ProductDimension` against `ProductUomDimension`; `PerformanceNote` and `ForumReviewNote` outside Q3; tags with an owner and a definition entity; `EventRegistrationPolicy` renamed an offer; `PlanSchedule`'s key; stopping the legacy tracking and `ContactListCommStatus` writes; a unique index for People's operation keys now or with R8; `payDate` to `payDay` | open, taken together at the end |
 
 ## Appendix
 
