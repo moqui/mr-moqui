@@ -161,3 +161,20 @@ pub fn print_vulkan_fallbacks(name: &str, kind: DeviceKind) {
     moqui_ml::candle_core::vulkan::reset_fallback_counts();
     println!("  {name}: ops run on the CPU (count): {counts:?}");
 }
+
+/// On candle's Vulkan with `CANDLE_VULKAN_PROFILE=1` (set when the device opened), prints the GPU time by kernel since
+/// the last call, the most first, and clears it; otherwise nothing.
+pub fn print_vulkan_profile(name: &str, kind: DeviceKind) {
+    if test_engine() != Engine::Candle || !matches!(kind, DeviceKind::Vulkan(_)) {
+        return;
+    }
+    let profile = moqui_ml::candle_core::vulkan::take_profile();
+    if profile.is_empty() {
+        return;
+    }
+    let total: f64 = profile.iter().filter(|p| !p.0.starts_with('(')).map(|p| p.2).sum();
+    println!("  {name}: GPU time {total:.1} ms");
+    for (kernel, count, ms) in profile.iter().take(16) {
+        println!("    {kernel:<24} {count:>7} {ms:>9.2} ms {:>5.1}%", ms / total * 100.0);
+    }
+}
