@@ -32,11 +32,18 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="changedByUserId" type="text-medium"/>
         <field name="changedInVisitId" type="text-medium"/>
         <field name="artifactStack" type="text-long"/>
+        <!-- not in Java (plans/Data-Model-Review.md F6, fault S8): the rows of one write of one record share changeId, the
+            auditHistorySeqId of its first row, and changedDate; changeOperation is create, update or delete (a delete logs
+            each audited field's value as oldValueText). Both are empty on rows from before them. -->
+        <field name="changeId" type="id"/>
+        <field name="changeOperation" type="text-short"/>
         <!-- index for common query looking for changes to a certain field on a certain entity -->
         <index name="ENTAUDLOG_FLD1PK"><index-field name="changedEntityName"/><index-field name="changedFieldName"/>
             <index-field name="pkPrimaryValue"/></index>
         <index name="ENTAUDLOG_ENTPKPR"><index-field name="changedEntityName"/><index-field name="pkPrimaryValue"/></index>
         <index name="ENTAUDLOG_PKPRIM"><index-field name="pkPrimaryValue"/></index>
+        <!-- the changes by the second key value: an association's other side ("what was this person on") -->
+        <index name="ENTAUDLOG_ENTPKSEC"><index-field name="changedEntityName"/><index-field name="pkSecondaryValue"/></index>
     </entity>
 
     <entity entity-name="SequenceValueItem" package="moqui.entity" use="transactional" cache="never">

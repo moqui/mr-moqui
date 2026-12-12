@@ -89,9 +89,10 @@ along with this software (see the LICENSE.md file). If not, see
             }
             changeList = Array.from(found?.changeList || []).map(row => Object.assign({}, row, recordLink(row), {
                 whatText: row.description,
-                // a value the registration does not show reads as its marker (set, changed, cleared), never the value
+                // a value the registration does not show reads as its marker (set, changed, cleared, deleted), never the
+                // value; a deleted record's value has no after
                 beforeText: row.masked ? row.before || '' : (row.before ?? ''),
-                afterText: row.masked ? row.after || '(' + row.marker + '; not shown)' : (row.after ?? ''),
+                afterText: row.masked ? row.after || '(' + row.marker + '; not shown)' : row.marker === 'deleted' ? '(deleted)' : (row.after ?? ''),
                 sessionText: row.correlation || ''}))
             // the list's paging is the service's (changeListCount and its page fields)
             changeListCount = Number(found?.changeListCount || 0)
@@ -228,6 +229,11 @@ along with this software (see the LICENSE.md file). If not, see
                     </field>
                     <field name="pkSecondaryValue">
                         <header-field title="PK 2"><text-find size="30" default-operator="equals"/></header-field>
+                        <default-field><display also-hidden="false"/></default-field>
+                    </field>
+                    <field name="changeOperation">
+                        <header-field title="Change"><drop-down allow-empty="true"><option key="create"/><option key="update"/>
+                            <option key="delete"/></drop-down></header-field>
                         <default-field><display also-hidden="false"/></default-field>
                     </field>
                     <field name="oldValueText">
