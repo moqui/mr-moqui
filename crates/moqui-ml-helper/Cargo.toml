@@ -34,8 +34,31 @@ moqui-ml = { workspace = true }
 moqui-ml-proto = { workspace = true }
 moqui-ml-meta = { workspace = true }
 serde_json = { workspace = true }
+# The serve mode (src/api, plans/Candle-Vulkan.md §6 RH2): OpenAI's API over HTTP from the helper's own engine, so a
+# GPU in another machine serves a server. The API's reading and writing are moqui-ml-api's (the server's gateway links
+# it too); the audio a transcription decodes and a speech call encodes, moqui-audio's (the engine links it already).
+moqui-ml-api = { workspace = true }
+moqui-audio = { workspace = true }
+# HTTP/1.1 on hyper alone (no axum or tower), on a small Tokio runtime; the engine's calls stay on threads of their own.
+tokio = { workspace = true, features = ["rt", "net", "time", "sync", "macros", "io-util"] }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+bytes = { workspace = true }
+# HTTPS on rustls with aws-lc (the workspace's one crypto provider; ring stays off).
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+# The keys held as their SHA-256 and compared in constant time.
+sha2 = { workspace = true }
+subtle = { workspace = true }
 # The engine's own log, written to standard error for the server's supervisor to keep and pass on.
 tracing = { workspace = true }
+
+[dev-dependencies]
+# A self-signed certificate for the serve mode's HTTPS test, and its client.
+rcgen = { workspace = true }
+base64 = { workspace = true }
+# Clients bound to other loopback addresses, for the serve mode's test of an attacker of several.
+socket2 = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # No core dump; the protocol's output on its own descriptor, standard output pointed at standard error so a library's

@@ -23,12 +23,12 @@
 //!   the model's `api-config` say, by `enable_thinking` or a `reasoning_effort` other than `off`), `schema` (a response schema, held by the script's grammar) and `cache` (the user and the
 //!   conversation, so a conversation's next turn reuses its key/value cache and goes to the session that has it).
 //! - **The stream** ([`open_stream`]): the engine's [`LocalEngine::chat`] runs on a thread of its own within the
-//!   process-wide permits ([`super::with_permit`]), its text read by [`ToolText`] (moqui-ml-api's, which the helper's
-//!   serve mode shares; plans/Candle-Vulkan.md §6) into the facade's own events, written
+//!   process-wide permits ([`super::with_permit`]), its text read by [`ScriptText`] (moqui-ml-api's `script`, which
+//!   the helper's serve mode shares; plans/Candle-Vulkan.md §6) into the facade's own events, written
 //!   as the fake protocol's event stream (`started`, `text`, `reasoning`, `tool`, `args`, `tool_end`, `usage`,
 //!   `finish`), or a `local_error` event naming the [`LocalError`]'s code. The call's deadline and its abort (a cancel,
 //!   or the caller no longer reading) end the engine's call.
-//! - **Tool calls** ([`ToolText`]), per template family (the engine's [`LocalEngine::tool_format`], the script's
+//! - **Tool calls** (moqui-ml-api's `ToolText`), per template family (the engine's [`LocalEngine::tool_format`], the script's
 //!   `info`), as the endpoint protocols decode theirs, and only when tools were offered: Hermes' and Qwen's
 //!   `<tool_call>{"name": ..., "arguments": ...}</tool_call>`, or Qwen's XML inside the same tags
 //!   (`<function=name><parameter=p>value</parameter></function>`, Qwen3-Coder's and Qwen4's), anywhere in the reply (an unclosed one at the end read
@@ -51,7 +51,8 @@ use crate::provider::{CancelToken, ModelRequest, Role};
 use crate::registry::Target;
 use moqui_core::outbound::OpenResponse;
 use moqui_lib::sync::Abort;
-use moqui_ml_api::tool_text::{Piece, ToolFormat, ToolText};
+use moqui_ml_api::script::{CallIds, Generated, ScriptText};
+use moqui_ml_api::tool_text::Piece;
 
 /// The chat body the `local` protocol sends itself: the messages, the tools and the options a chat script takes.
 pub fn encode(request: &ModelRequest, target: &Target) -> Json {
@@ -199,16 +200,14 @@ fn event(value: &Json) -> Vec<u8> {
 }
 
 /// The pieces as the fake protocol's events.
-fn piece_events(pieces: Vec<Piece>, next_call: &mut u32, call_ids: &str) -> Vec<u8> {
+fn piece_events(pieces: Vec<Piece>, ids: &mut CallIds) -> Vec<u8> {
     let mut bytes = Vec::new();
     for piece in pieces {
         match piece {
             Piece::Text(text) => bytes.extend(event(&json!({"type": "text", "delta": text}))),
             Piece::Reasoning(text) => bytes.extend(event(&json!({"type": "reasoning", "delta": text}))),
             Piece::Call { name, arguments } => {
-                let index = *next_call;
-                *next_call += 1;
-                let id = format!("call_{call_ids}_{index}");
+                let (index, id) = ids.next_call();
                 bytes.extend(event(&json!({"type": "tool", "index": index, "id": id, "name": name})));
                 bytes.extend(event(&json!({"type": "args", "index": index, "delta": arguments})));
                 bytes.extend(event(&json!({"type": "tool_end", "index": index})));
@@ -229,29 +228,11 @@ fn run(
 ) {
     let cancel = CancelToken::new();
     let call = Call::new(Some(Instant::now() + timeout), Some(&cancel));
-    let tools: Vec<String> = request
-        .options
-        .get("tools")
-        .and_then(Json::as_array)
-        .map(|tools| {
-            tools
-                .iter()
-                .filter_map(|tool| tool.get("function").unwrap_or(tool).get("name")?.as_str())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut parser: Option<ToolText> = None;
-    let mut next_call = 0u32;
-    let call_ids = format!(
-        "{:x}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() & 0xffff_ffff_ffff)
-    );
+    let mut parser: Option<ScriptText> = None;
+    let mut ids = CallIds::new();
     if sender
         .send(event(
-            &json!({"type": "started", "model": model.name, "id": format!("local-{call_ids}")}),
+            &json!({"type": "started", "model": model.name, "id": format!("local-{}", ids.prefix())}),
         ))
         .is_err()
     {
@@ -274,12 +255,7 @@ fn run(
             // cold calls load the model inside the engine's bounds: the family's tool format, known before the reply
             // streams (no tools: none needed), and its context, for the next call's limit and the gateway's `/models`
             let format = engine.tool_format(model, request, &call);
-            let format = if tools.is_empty() {
-                ToolFormat::Hermes
-            } else {
-                ToolFormat::of(format.as_deref())
-            };
-            let parser = parser.insert(ToolText::new(format, tools.clone()).with_schemas(request.options.get("tools")));
+            let parser = parser.insert(ScriptText::new(format.as_deref(), &request.options));
             engine.chat(
                 model,
                 request,
@@ -289,7 +265,7 @@ fn run(
                     if pieces.is_empty() {
                         return !abort.is_aborted();
                     }
-                    sender.send(piece_events(pieces, &mut next_call, &call_ids)).is_ok() && !abort.is_aborted()
+                    sender.send(piece_events(pieces, &mut ids)).is_ok() && !abort.is_aborted()
                 },
                 &call,
             )
@@ -301,22 +277,17 @@ fn run(
     match result {
         Ok(reply) => {
             let mut pieces = Vec::new();
-            let calls = match parser.as_mut() {
-                Some(parser) => {
-                    parser.finish(&mut pieces);
-                    parser.calls()
-                }
-                None => 0,
-            };
-            bytes.extend(piece_events(pieces, &mut next_call, &call_ids));
+            if let Some(parser) = parser.as_mut() {
+                parser.finish(&mut pieces);
+            }
+            bytes.extend(piece_events(pieces, &mut ids));
             bytes.extend(event(
                 &json!({"type": "usage", "input": reply.input, "cached_input": reply.cached,
                 "cache_write": 0, "output": reply.output, "reasoning": reply.reasoning, "estimated": reply.estimated}),
             ));
-            let finish = if calls > 0 && reply.finish == "stop" {
-                "tool_calls"
-            } else {
-                reply.finish.as_str()
+            let finish = match parser.as_ref() {
+                Some(parser) => parser.finish_reason(&reply.finish),
+                None => reply.finish.as_str(),
             };
             bytes.extend(event(&json!({"type": "finish", "reason": finish})));
         }
@@ -364,26 +335,18 @@ pub fn error_of(code: &str, message: &str) -> LocalError {
     }
 }
 
-/// A chat reply of the script's `generate` result: its text, finish and usage.
+/// A chat reply of the script's `generate` result: its text, finish and usage (moqui-ml-api's [`Generated`]).
 pub fn reply_of(result: &Json) -> ChatReply {
-    let count = |path: &str| result.pointer(path).and_then(Json::as_u64).unwrap_or(0);
+    let generated = Generated::of(result);
     ChatReply {
-        text: result
-            .get("text")
-            .and_then(Json::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        finish: result
-            .get("finish")
-            .and_then(Json::as_str)
-            .unwrap_or("stop")
-            .to_string(),
-        input: count("/usage/input"),
-        cached: count("/usage/cached"),
-        output: count("/usage/output"),
-        reasoning: count("/usage/reasoning"),
+        text: generated.text,
+        finish: generated.finish,
+        input: generated.input,
+        cached: generated.cached,
+        output: generated.output,
+        reasoning: generated.reasoning,
         estimated: false,
-        first_token_ms: result.pointer("/timings/first_token_ms").and_then(Json::as_u64),
+        first_token_ms: generated.first_token_ms,
     }
 }
 

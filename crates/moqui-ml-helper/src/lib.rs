@@ -27,7 +27,10 @@
 //!   and a seccomp filter against new sockets.
 //! - [`log`]: the engine's own log, to standard error, which the server keeps and passes on; a model script's log lines
 //!   go to the server as messages.
+//! - [`api`]: the serve mode, `moqui-ml-helper serve` (plans/Candle-Vulkan.md §6, RH2): OpenAI's API over HTTP from
+//!   this engine, for a server or a desktop on another machine.
 
+pub mod api;
 pub mod hello;
 pub mod log;
 pub mod sandbox;

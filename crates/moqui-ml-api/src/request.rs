@@ -148,6 +148,11 @@ impl Effort {
             _ => return None,
         })
     }
+
+    /// Whether a chat model thinks at this effort (Qwen3's `enable_thinking`): medium or more.
+    pub fn thinks(self) -> bool {
+        matches!(self, Effort::Medium | Effort::High | Effort::Max)
+    }
 }
 
 /// A request's checked fields, its model not yet resolved.

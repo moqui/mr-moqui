@@ -19,6 +19,9 @@ crate and no transport: the caller parses HTTP, keeps its own keys, quotas and l
   server and vLLM serve, the model list.
 - `src/tool_text.rs`: `ToolText`, a chat model's text read into text, reasoning and tool calls per template family as
   it streams (`<tool_call>` JSON, Qwen's XML, Llama 3's JSON).
+- `src/script.rs`: a chat script's `generate` read as the reply: its tokens through `ToolText` for the model's tool
+  format (`ScriptText`), the calls' ids, its answer's usage and finish (`Generated`, `finish_of`); the server's local
+  protocol (moqui-llm `local::chat`) and the helper's serve mode both read it so.
 - Refusals are `ApiError`s: a status and OpenAI's `{"error": {...}}`.
 
 ## Test
