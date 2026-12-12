@@ -185,6 +185,9 @@ model's fit, what is loaded and waiting, unload, shut down).
 
 - `crates/moqui-ml-proto` (the frames and messages; `cargo test -p moqui-ml-proto`), `crates/moqui-ml/src/wire.rs`
   (the conversions; `cargo test -p moqui-ml --lib wire`).
+- `crates/moqui-ml-api` (OpenAI's API for the engine's models, no candle: the gateway's reading of requests and
+  writing of answers, and `ToolText`, the reading of tool calls from a chat model's text; the helper's serve mode is to
+  link it, [Candle-Vulkan](../../plans/Candle-Vulkan.md) §6; `cargo test -p moqui-ml-api`).
 - `crates/moqui-ml-helper` (the helper: `src/serve.rs` the loop, `src/hello.rs`, `src/sandbox.rs`, `src/log.rs`;
   `cargo test -p moqui-ml-helper` drives its loop over pipes with the real engine on tiny weights).
 - `crates/moqui-llm/src/local/remote` (the server's side; `cargo test -p moqui-llm --features ml --lib local::` runs

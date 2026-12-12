@@ -586,7 +586,8 @@ catalogs, and start its helper at the first call; one that does not start is log
   `reasoning_effort` other than `off`; a response
   schema as `schema`; the user and the conversation as `cache`), the call runs on a thread of its own within the
   engine's permits, and its text streams back as the facade's events: text, `<think>` as reasoning, and tool calls,
-  only when tools were offered, read per the template family the script's `info` names (`<tool_call>{json}</tool_call>`,
+  only when tools were offered, read (`ToolText`, `crates/moqui-ml-api/src/tool_text.rs`) per the template family the
+  script's `info` names (`<tool_call>{json}</tool_call>`,
   an unclosed one at the end too; for Llama 3's family alone its JSON reply naming an offered tool, so a JSON answer
   is text; arguments given as a JSON string read as their object). The usage is the script's (the prompt, the cached
   part, the reply and its reasoning); a reply the caller stops ends in the script, which reports its usage and keeps

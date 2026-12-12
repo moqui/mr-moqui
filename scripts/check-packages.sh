@@ -7,7 +7,7 @@
 # joins) and with only XMPP (xmpp, without the call media) and with only the LAN path (lan) and with only media processing (media), the vault crate natively and as its wasm module (whose
 # tree must hold no getrandom), and the framework with none (what the browser build links); the entity crate alone (without the test-support the workspace's tests turn on); the report crate without
 # xlsx (as the browser links it); the dev kit without its file watcher (as Lite links it); the Tools crate alone (on
-# moqui-core with only the features it asks for); the channels crate without mesh radios; the mesh crate with only its helper protocol; the helpers' crate on each feature and the media protocol alone and with its fake; the Overture crate alone (its tests, which no host feature set builds); the audio crate alone; the machine learning crate alone (its CPU build, its Burn engine on Flex, Vulkan and (on macOS) Metal, and its CUDA builds, candle's and Burn's, where the CUDA toolkit is); its metadata and helper protocol crates alone, with no candle, Burn or gemm in their trees; the engine's helper binary on its CPU, Vulkan and (where the CUDA toolkit is) CUDA builds, and the server's packages and the host with ml, with no candle, Burn or gemm in their trees (the engine runs in the helper); the drivers with no
+# moqui-core with only the features it asks for); the channels crate without mesh radios; the mesh crate with only its helper protocol; the helpers' crate on each feature and the media protocol alone and with its fake; the Overture crate alone (its tests, which no host feature set builds); the audio crate alone; the machine learning crate alone (its CPU build, its Burn engine on Flex, Vulkan and (on macOS) Metal, and its CUDA builds, candle's and Burn's, where the CUDA toolkit is); its metadata, helper protocol and OpenAI API crates alone, with no candle, Burn or gemm in their trees (nor a framework or server crate in the API's); the engine's helper binary on its CPU, Vulkan and (where the CUDA toolkit is) CUDA builds, and the server's packages and the host with ml, with no candle, Burn or gemm in their trees (the engine runs in the helper); the drivers with no
 # database client, with their tests; the mail crate without imap (the send half alone, as Lite links it); the
 # terminal client on its own feature sets (the model alone is what moqui-core's tests link); the lib crate with only its
 # container driver and its fake engine (docker-fake), with its tests and opt-in test; then the scripted TUI
@@ -133,11 +133,13 @@ for args in "-p moqui" "-p moqui --no-default-features --features enterprise" "-
         exit 1
     fi
 done
-# The engine's catalog, store, need and hardware detection, and the helper protocol, alone (plans/archive/ML-Helper.md
-# §2.1): the server links them without the engine, so neither may bring candle, Burn or gemm into its tree.
+# The engine's catalog, store, need and hardware detection, the helper protocol, and OpenAI's API (the gateway's and the
+# helper's serve mode's translation), alone (plans/archive/ML-Helper.md §2.1, plans/Candle-Vulkan.md §6): the server
+# links them without the engine, so none may bring candle, Burn or gemm into its tree.
 run -p moqui-ml-meta --all-targets "$@"
 run -p moqui-ml-proto --all-targets "$@"
-for crate in moqui-ml-meta moqui-ml-proto; do
+run -p moqui-ml-api --all-targets "$@"
+for crate in moqui-ml-meta moqui-ml-proto moqui-ml-api; do
     echo "== cargo tree -p $crate: no candle, Burn or gemm" >&2
     ml_tree=$(cargo tree -p "$crate" --target all -e normal --prefix none --format '{p}')
     if grep -E '^(candle|burn|gemm|cubecl)' <<<"$ml_tree"; then
@@ -145,6 +147,14 @@ for crate in moqui-ml-meta moqui-ml-proto; do
         exit 1
     fi
 done
+# OpenAI's API is linked by the helper too: no other moqui crate and no server or HTTP client (or their families) in
+# its tree.
+echo "== cargo tree -p moqui-ml-api: no other moqui crate, server or HTTP client" >&2
+api_tree=$(cargo tree -p moqui-ml-api --target all -e normal --prefix none --format '{p}')
+if grep -E '^((tokio|axum|hyper|reqwest|ureq)(-[a-z-]+)?|moqui-[a-z-]+) ' <<<"$api_tree" | grep -v '^moqui-ml-api '; then
+    echo "moqui-ml-api links the crates above; the helper links it without the framework or a server" >&2
+    exit 1
+fi
 run -p moqui-channels --no-default-features --all-targets "$@"
 # The iMessage adapter alone (plans/archive/Comms-Messaging2.md §5).
 run -p moqui-channels --no-default-features --features imessage --all-targets "$@"
