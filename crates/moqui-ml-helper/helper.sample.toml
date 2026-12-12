@@ -1,0 +1,44 @@
+# A standalone moqui-ml-helper's settings: moqui-ml-helper serve --config helper.toml (and pull and list with the same
+# --config). Every setting has a default; a line starting with "# name =" is one, shown with an example value: take
+# out the "# " to set it. A setting not known, or one that does not read, keeps the helper from starting, naming it.
+# Relative paths are this file's directory's. The full list and what each does: docs/interfaces/Ml-Helper.md,
+# Standalone, in MR Moqui's repository (https://github.com/moqui/mr-moqui).
+
+# Where the models are kept: pull writes each into <models-location>/<id>, and serve and list look there.
+models-location = "models"
+# model-roots = ["/mnt/big/models"]   # other directories a model's files-location may be in
+
+# The device the models compute on: auto (a GPU this build has, else the CPU), cpu, vulkan, vulkan:1, cuda, cuda:1
+# or metal. auto takes CUDA (the CUDA build), Metal (macOS), a discrete Vulkan GPU, then an integrated one that won
+# its probe against the CPU.
+device = "auto"
+# engine = "auto"                     # the tensor engine: auto, candle or burn (a Burn build)
+# threads = 0                         # compute threads; 0 is the engine's own count
+# max-concurrent = 4                  # calls at once, or "auto" (from the device)
+# max-memory-mb = 0                   # what loaded models may hold in the host's memory; 0: no limit but what is free
+# idle-unload-minutes = 30            # a model not used this long is unloaded
+
+# Where serve listens (--listen over it). Off loopback it needs keys, and TLS here or a reverse proxy in front of it.
+listen = "127.0.0.1:8090"
+# The keys clients send as "Authorization: Bearer <key>": a file of one key a line, each at least 16 characters (for
+# example: openssl rand -hex 32 >> keys.txt). Give each server its own line. Keep the file readable by its owner alone.
+# keys = "keys.txt"
+# HTTPS: a PEM certificate (its chain, the leaf first) and its key. Without them, off loopback, put a reverse proxy
+# that terminates TLS in front of it.
+# tls-cert = "cert.pem"
+# tls-key = "key.pem"
+
+# catalogs = ["my-catalog.json"]      # model catalogs beside the one the helper carries
+# scripts = "/src/mr-moqui/runtime/components/base/framework/ml"   # development: model scripts in place of its own
+
+# The models offered, each a [[model]] with its catalog id (moqui-ml-helper list shows them). With none, every catalog
+# model whose files are in models-location is offered. A model's own settings are optional.
+# [[model]]
+# id = "qwen3-4b-q4_k_m"
+# context-length = 8192               # its context window
+# device = "vulkan:1"                 # its own device, over the device above
+# files-location = "/mnt/big/qwen3-4b"   # its files' own directory in place of <models-location>/<id>
+# settings = { temperature = 0.6 }    # merged over its catalog entry's settings
+
+# [[model]]
+# id = "qwen3-embedding-0.6b"
