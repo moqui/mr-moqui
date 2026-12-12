@@ -68,11 +68,38 @@ fn landlock() -> bool {
             .is_ok_and(|lsm| lsm.split(',').any(|name| name == "landlock"))
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("moqui-ml-helper-serve-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+/// A test's own directory, removed when it is dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("moqui-ml-helper-serve-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir.canonicalize().unwrap())
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// An address of this machine's that is not loopback (the one it would send from), if it has one; no packet is sent.
+fn own_address() -> Option<std::net::IpAddr> {
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    probe.connect("192.0.2.1:9").ok()?;
+    let address = probe.local_addr().ok()?.ip();
+    (!address.is_loopback() && !address.is_unspecified()).then_some(address)
 }
 
 fn spec(id: &str, mode: Mode, script: PathBuf, dir: PathBuf, files: Vec<String>) -> ModelSpec {
@@ -215,7 +242,11 @@ fn post(mut stream: impl Read + Write, path: &str, body: &Json) -> (u16, Json) {
 }
 
 fn connect(port: u16) -> TcpStream {
-    let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    connect_to(std::net::IpAddr::from([127, 0, 0, 1]), port)
+}
+
+fn connect_to(address: std::net::IpAddr, port: u16) -> TcpStream {
+    let stream = TcpStream::connect((address, port)).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     stream
 }
@@ -245,7 +276,7 @@ fn certificate(dir: &Path) -> (PathBuf, PathBuf, rustls::pki_types::CertificateD
 
 #[test]
 fn the_binary_serves_https_under_its_sandbox_and_reads_nothing_given_after() {
-    let dir = scratch("tls");
+    let dir = Scratch::new("tls");
     let (cert, key, der) = certificate(&dir);
     let (child, port, mut lines, log) = start(
         &dir,
@@ -320,10 +351,16 @@ fn the_binary_serves_off_loopback_only_confined() {
         eprintln!("passed over: this kernel has no Landlock, so the helper would not serve off loopback");
         return;
     }
-    let dir = scratch("strict");
-    // off loopback with a key: it serves, since both Landlock and seccomp hold it (it exits 2 when one does not)
-    let (child, port, lines, _log) = start(&dir, "0.0.0.0:0", &[]);
-    let (status, answer) = post(connect(port), "/v1/models", &json!({}));
+    let Some(address) = own_address() else {
+        eprintln!("passed over: this machine has no address but loopback");
+        return;
+    };
+    let dir = Scratch::new("strict");
+    // off loopback (on this machine's own address alone, with a key): it serves, since both Landlock and seccomp hold
+    // it (it exits 3 when one does not: the library's test of that decision)
+    let listen = std::net::SocketAddr::new(address, 0).to_string();
+    let (child, port, lines, _log) = start(&dir, &listen, &[]);
+    let (status, answer) = post(connect_to(address, port), "/v1/models", &json!({}));
     drop(child);
     assert!(lines.iter().any(|line| line.contains("held by Landlock")), "{lines:#?}");
     assert_eq!(status, 405, "{answer}");
@@ -331,7 +368,7 @@ fn the_binary_serves_off_loopback_only_confined() {
 
 #[test]
 fn the_binary_will_not_serve_off_loopback_without_keys() {
-    let dir = scratch("open");
+    let dir = Scratch::new("open");
     let output = helper()
         .args(["serve", "--listen", "0.0.0.0:0", "--config"])
         .arg(settings(&dir))

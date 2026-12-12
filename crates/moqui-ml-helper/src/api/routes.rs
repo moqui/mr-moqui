@@ -36,7 +36,6 @@
 use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Instant;
 
 use bytes::Bytes;
 use hyper::body::{Body as _, Incoming};
@@ -48,8 +47,8 @@ use serde_json::Value as Json;
 use tokio::sync::mpsc;
 
 use super::calls::{self, Reply};
-use super::server::{Body, Out, Watch};
-use super::{State, ANSWER_GRACE, FORM_OVERHEAD};
+use super::server::{Body, Cut, Out, Watch};
+use super::{State, FORM_OVERHEAD};
 
 /// The pieces of an answer that wait for its connection: a few of a stream's frames.
 const OUT_QUEUE: usize = 64;
@@ -94,12 +93,18 @@ fn closing(mut response: Response<Body>) -> Response<Body> {
 /// Whether `host` (a `Host` header's, or an `Origin`'s authority: a name or an address, with or without a port) is
 /// this machine's loopback: `localhost`, or a loopback address.
 fn loopback_host(host: &str) -> bool {
+    let port_ok = |port: &str| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
     let name = match host.strip_prefix('[') {
-        // [::1]:port
-        Some(rest) => rest.split_once(']').map_or("", |(address, _)| address),
+        // [::1], [::1]:port
+        Some(rest) => match rest.split_once(']') {
+            Some((address, "")) => address,
+            Some((address, after)) if after.strip_prefix(':').is_some_and(port_ok) => address,
+            _ => return false,
+        },
         None => match host.rsplit_once(':') {
-            Some((name, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => name,
-            _ => host,
+            Some((name, port)) if port_ok(port) => name,
+            Some(_) => return false,
+            None => host,
         },
     };
     let name = name.strip_suffix('.').unwrap_or(name);
@@ -112,6 +117,13 @@ fn loopback_host(host: &str) -> bool {
 /// With no keys: the request comes from this machine's own name for itself, and from no web page of another origin.
 fn local_only(headers: &HeaderMap) -> Result<(), ApiError> {
     let forbidden = |code: &str, message: &str| ApiError::new(403, "invalid_request_error", Some(code), None, message);
+    let once = |name: hyper::header::HeaderName| headers.get_all(name).iter().count() <= 1;
+    if !once(hyper::header::HOST) || !once(hyper::header::ORIGIN) {
+        return Err(forbidden(
+            "duplicate_header",
+            "a request to a helper with no keys has one Host and at most one Origin",
+        ));
+    }
     let host = headers.get(hyper::header::HOST).and_then(|value| value.to_str().ok());
     if !host.is_some_and(loopback_host) {
         return Err(forbidden(
@@ -307,7 +319,6 @@ fn is_json(content_type: Option<&str>) -> bool {
 /// A call (`kind`, or rerank when `None`): its body read here, then read, checked and run on a thread of its own; the
 /// answer is its first piece, whole or the start of a stream.
 async fn call(state: Arc<State>, kind: Option<Kind>, request: Request<Incoming>, caller: String) -> Response<Body> {
-    let started = Instant::now();
     let content_type = request
         .headers()
         .get(hyper::header::CONTENT_TYPE)
@@ -332,10 +343,14 @@ async fn call(state: Arc<State>, kind: Option<Kind>, request: Request<Incoming>,
         Ok(body) => body,
         Err(error) => return refusal(&error),
     };
-    // the answer's pieces wait for the client until the engine's call time is out, then a little more
-    let call_timeout = state.engine.config().call_timeout;
     let (sender, mut pieces) = mpsc::channel(OUT_QUEUE);
-    let reply = Reply::new(sender, started + call_timeout + ANSWER_GRACE);
+    let cut = Arc::new(Cut::default());
+    let reply = Reply::new(
+        sender,
+        tokio::runtime::Handle::current(),
+        Arc::clone(&cut),
+        state.limits.answer_grace,
+    );
     let thread_state = Arc::clone(&state);
     let started_thread = std::thread::Builder::new()
         .name("ml-api-call".to_string())
@@ -357,12 +372,12 @@ async fn call(state: Arc<State>, kind: Option<Kind>, request: Request<Incoming>,
             body,
         }) => answer(status, content_type, body),
         Some(Out::Start(content_type)) => {
-            // the client has the time to write slowly past the call's own, and no more
-            let deadline =
-                tokio::time::Instant::from_std(started + call_timeout + ANSWER_GRACE + state.limits.write_stall);
             let mut response = Response::new(Body::Stream {
                 pieces,
-                deadline: Box::pin(tokio::time::sleep_until(deadline)),
+                cut,
+                stall: state.limits.write_stall,
+                wake: None,
+                ended: false,
             });
             response
                 .headers_mut()
@@ -372,7 +387,7 @@ async fn call(state: Arc<State>, kind: Option<Kind>, request: Request<Incoming>,
                 .insert(hyper::header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
             response
         }
-        Some(Out::Data(_) | Out::Abort) | None => refusal(&ApiError::new(
+        Some(Out::Data(_) | Out::End | Out::Abort) | None => refusal(&ApiError::new(
             500,
             "server_error",
             None,

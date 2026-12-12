@@ -21,8 +21,9 @@
 //! - **Cancel**: the answer's channel closing (the client went away, or its connection was closed as stalled) gives up
 //!   an open's wait in the queue and stops the call: a chat is asked to stop (its script ends with its answer and its
 //!   kept cache), the others are stopped. A piece waits for a client reading slowly only until the engine's
-//!   `call_timeout` and [`super::ANSWER_GRACE`] from the request: then the call is stopped too, so a slow reader holds
-//!   no session past the call's own time.
+//!   `call_timeout` and [`super::Limits::answer_grace`] from when its engine call was sent (not the queue's wait or the load):
+//!   then the call is stopped too, so a slow reader holds no session past the call's own time. A streamed answer is
+//!   ended as whole only when its call ended so ([`Out::End`]); a call stopped, failed or panicked leaves it unended.
 //! - **Chat**: the request read into moqui-ml-api's `Ask` and its chat body; the script's `info` (its tool format and
 //!   context) asked once per model; its tokens read by `ScriptText` into the API's events, shaped and written whole
 //!   or as a stream that starts with its first piece. A refusal before the start is an error with its status; after,
@@ -33,6 +34,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -48,9 +50,9 @@ use moqui_ml_api::rerank::{self, Rerank};
 use moqui_ml_api::script::{self, CallIds, Generated, ScriptText};
 use moqui_ml_api::{embeddings, ApiError};
 use serde_json::{json, Value as Json};
-use tokio::sync::mpsc::{self, error::TrySendError};
+use tokio::sync::mpsc;
 
-use super::server::Out;
+use super::server::{Cut, Out};
 use super::{ChatInfo, Offered, State};
 
 /// How often a call looks whether its client is gone.
@@ -63,9 +65,6 @@ const STT_RATE: u32 = 16_000;
 const MAX_AUDIO_SECONDS: usize = 600;
 /// A reranker's instruction, as Qwen3-Reranker's model card gives it, unless the model's settings name a `task`.
 const RERANK_TASK: &str = "Given a web search query, retrieve relevant passages that answer the query";
-
-/// How often a call whose client reads slowly tries again to hand it a piece.
-const SEND_POLL: Duration = Duration::from_millis(5);
 
 /// A call's request, read.
 pub(super) enum Call {
@@ -85,19 +84,43 @@ impl Call {
 /// A call's side of its answer's channel.
 pub(super) struct Reply {
     sender: mpsc::Sender<Out>,
+    /// The runtime the answer's connection is on, whose timer a send waits on.
+    runtime: tokio::runtime::Handle,
     started: AtomicBool,
-    /// The longest a piece waits for a client reading slowly: past it the call is stopped, so a slow reader holds an
-    /// engine session no longer than the call's own time.
-    deadline: Instant,
+    /// A piece was not taken (the client gone, or too slow) or the answer failed: nothing more is sent, and the
+    /// stream is not ended as whole.
+    broken: AtomicBool,
+    /// The longest a piece waits for a client reading slowly, set as each engine call is sent ([`Reply::arm`]): past
+    /// it the call is stopped, so a slow reader holds an engine session no longer than the call's own time. A queue's
+    /// wait, a model's load and the body's read before it do not count.
+    deadline: Mutex<Option<Instant>>,
+    /// Told when the call lets its answer go, from which the client has the stall's time to take the rest.
+    cut: Arc<Cut>,
+    /// [`super::Limits::answer_grace`].
+    grace: Duration,
 }
 
 impl Reply {
-    pub(super) fn new(sender: mpsc::Sender<Out>, deadline: Instant) -> Self {
+    pub(super) fn new(
+        sender: mpsc::Sender<Out>,
+        runtime: tokio::runtime::Handle,
+        cut: Arc<Cut>,
+        grace: Duration,
+    ) -> Self {
         Reply {
             sender,
+            runtime,
             started: AtomicBool::new(false),
-            deadline,
+            broken: AtomicBool::new(false),
+            deadline: Mutex::new(None),
+            cut,
+            grace,
         }
+    }
+
+    /// An engine call of `timeout` is sent now: its pieces wait for the client at most that and the grace.
+    fn arm(&self, timeout: Duration) {
+        *super::lock(&self.deadline) = Some(Instant::now() + timeout + self.grace);
     }
 
     /// The client is gone: its connection dropped the answer.
@@ -109,22 +132,42 @@ impl Reply {
         self.started.load(Ordering::SeqCst)
     }
 
-    /// Hands `out` to the answer, waiting for room until the deadline; false when the client is gone or too slow.
+    /// Hands `out` to the answer, waiting for room until the deadline; false (and nothing sent after) when the client
+    /// is gone or too slow.
     fn send(&self, out: Out) -> bool {
-        let mut out = out;
-        loop {
-            match self.sender.try_send(out) {
-                Ok(()) => return true,
-                Err(TrySendError::Closed(_)) => return false,
-                Err(TrySendError::Full(back)) => {
-                    if Instant::now() >= self.deadline {
-                        tracing::debug!("a client took its answer too slowly: its call is stopped");
-                        return false;
-                    }
-                    out = back;
-                    std::thread::sleep(SEND_POLL);
-                }
+        if self.broken.load(Ordering::SeqCst) {
+            return false;
+        }
+        let deadline = *super::lock(&self.deadline);
+        let sending = self.sender.send(out);
+        // the timer is made and waited on inside the runtime's context
+        let sent = self.runtime.block_on(async {
+            match deadline {
+                Some(deadline) => tokio::time::timeout_at(deadline.into(), sending)
+                    .await
+                    .is_ok_and(|sent| sent.is_ok()),
+                None => sending.await.is_ok(),
             }
+        });
+        if !sent {
+            self.broken.store(true, Ordering::SeqCst);
+            tracing::debug!("a client went away or took its answer too slowly: its call is stopped");
+        }
+        sent
+    }
+
+    /// The streamed answer failed part way: its body is left unended.
+    fn abort(&self) {
+        if self.started() {
+            self.send(Out::Abort);
+            self.broken.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The call is done: a streamed answer is ended as whole, unless it broke.
+    fn finish(&self) {
+        if self.started() {
+            self.send(Out::End);
         }
     }
 
@@ -153,6 +196,12 @@ impl Reply {
             return false;
         }
         bytes.is_empty() || self.send(Out::Data(bytes))
+    }
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        self.cut.end();
     }
 }
 
@@ -251,12 +300,15 @@ fn run(state: &State, at: usize, call: Call, caller: &str, reply: &Reply) {
             Kind::Speech => speech_call(state, model, &request, caller, reply),
         },
     }));
-    if ran.is_err() {
-        tracing::error!(model = %model.spec.id, "a call panicked");
-        if reply.started() {
-            reply.send(Out::Abort);
-        } else {
-            reply.refuse(&server_error("the call failed"));
+    match ran {
+        Ok(()) => reply.finish(),
+        Err(_) => {
+            tracing::error!(model = %model.spec.id, "a call panicked");
+            if reply.started() {
+                reply.abort();
+            } else {
+                reply.refuse(&server_error("the call failed"));
+            }
         }
     }
 }
@@ -336,6 +388,7 @@ fn run_call(
         }
     };
     let timeout = state.engine.config().call_timeout;
+    reply.arm(timeout);
     std::thread::scope(|scope| {
         let (done, ended) = std::sync::mpsc::channel::<()>();
         scope.spawn(move || loop {
@@ -744,9 +797,7 @@ fn speech_call(state: &State, model: &Offered, request: &api_request::Request, c
         Ok(other) if !reply.started() => reply.refuse(&unexpected(model, &other)),
         Err(error) if !reply.started() => reply.refuse(&engine_error(&error)),
         // the audio so far went out: the body is left unended, so it is not taken as whole
-        _ => {
-            reply.send(Out::Abort);
-        }
+        _ => reply.abort(),
     }
 }
 

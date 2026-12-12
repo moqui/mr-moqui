@@ -16,22 +16,25 @@
 //! a certificate, on a Tokio runtime of one thread (the engine's calls run on threads of their own).
 //!
 //! - **Connections** ([`Slots`]) are at most [`Limits::connections`] at once. A connection is *pending* until a request
-//!   on it passes the key (or, with no keys, the loopback checks): at most [`Limits::pending`] are pending, and
-//!   [`Limits::pending_per_peer`] of one address. A new connection past either evicts the oldest pending one (of its
-//!   own address first), and one past the whole cap evicts the oldest pending one, or is answered 503 (closed, with
-//!   TLS) when none is pending. So clients with no key cannot hold the connections from a client with one: a keyed
-//!   client's connection passes its key within moments of opening, while an idler is the oldest pending one.
+//!   on it passes the key (or, with no keys, the loopback checks), and counted in its address's group (an IPv4 address,
+//!   an IPv6 /64). Evictions are made only when a new connection needs a slot: then one pending connection goes, of the
+//!   group with the most pending, its oldest that has had [`Limits::pending_grace`] to send its request, or any of its
+//!   own when its group holds more than its share of the slots; when none may go the newcomer is answered 503 (closed,
+//!   with TLS). Connections past their key are never evicted. So clients with no key, however many connections they
+//!   churn from a few groups, cannot keep a keyed client out: its connection is young in a small group, and passes its
+//!   key within moments; and a keyed client's own burst is not evicted while there is room. After each accept the
+//!   connection reads the head it may have sent before the next is taken.
 //! - **Time**: a pending connection's first request head within [`Limits::first_head_timeout`] (the TLS handshake
 //!   included); each later head within [`Limits::header_timeout`] (hyper's, which also closes a keep-alive connection
 //!   that long idle); a body within [`Limits::body_timeout`] (the routes'). A client that has taken none of an answer
-//!   for [`Limits::write_stall`] is gone, and a streamed answer ends by its deadline ([`Body::Stream`]) however slowly
-//!   its client reads: either closes the connection, which stops its call.
+//!   for [`Limits::write_stall`] is gone; a streamed answer's client has `write_stall` from the end of its call to take
+//!   the rest ([`Body::Stream`]), however slowly it reads; either closes the connection, which stops its call.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -53,10 +56,23 @@ const WATCH_EVERY: Duration = Duration::from_millis(100);
 /// The 503s to connections past the cap being written at once; past them a connection is closed unanswered.
 const REFUSING: usize = 32;
 
+/// The group a peer's connections are counted in: an IPv4 address, or an IPv6 address's /64 (what one host or one
+/// network is given), so a host cannot pass for many by its own addresses.
+fn group_of(peer: IpAddr) -> IpAddr {
+    match peer.to_canonical() {
+        IpAddr::V6(address) => {
+            let [a, b, c, d, ..] = address.segments();
+            IpAddr::V6(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+        }
+        address => address,
+    }
+}
+
 /// A pending connection, in the order they came.
 struct Pending {
     id: u64,
-    peer: IpAddr,
+    group: IpAddr,
+    since: Instant,
     evict: Arc<Evict>,
 }
 
@@ -89,40 +105,55 @@ impl Slots {
         })
     }
 
+    /// The pending connection to evict for a newcomer of `group`: of the group with the most pending connections, its
+    /// oldest that may go. One may go once it has had [`Limits::pending_grace`] to send its request, or at once when its
+    /// group holds more than its share (the connections over the groups pending, the newcomer's counted).
+    fn victim(&self, inner: &SlotsInner, group: IpAddr, now: Instant) -> Option<usize> {
+        let mut counts: HashMap<IpAddr, usize> = HashMap::new();
+        for pending in &inner.pending {
+            *counts.entry(pending.group).or_default() += 1;
+        }
+        let groups = counts.len() + usize::from(!counts.contains_key(&group));
+        let share = (self.limits.connections / groups.max(1)).max(1);
+        let mut best: Option<(usize, usize)> = None;
+        // oldest first: the first that may go of each group is its oldest
+        for (at, pending) in inner.pending.iter().enumerate() {
+            let count = counts.get(&pending.group).copied().unwrap_or(0);
+            let may_go = now.saturating_duration_since(pending.since) >= self.limits.pending_grace || count > share;
+            if may_go && best.is_none_or(|(most, _)| count > most) {
+                best = Some((count, at));
+            }
+        }
+        best.map(|(_, at)| at)
+    }
+
     /// Evicts the pending connection at `at`: its slot passes to the new one.
     fn evict(inner: &mut SlotsInner, at: usize) {
         if let Some(pending) = inner.pending.remove(at) {
             inner.open -= 1;
             pending.evict.evicted.store(true, Ordering::SeqCst);
             pending.evict.notify.notify_one();
-            tracing::debug!(peer = %pending.peer, "a pending connection was evicted for a newer one");
+            tracing::debug!(group = %pending.group, "a pending connection was evicted for a newer one");
         }
     }
 
-    /// A slot for a new connection from `peer`, pending; `None` when every slot is held by a connection past its key.
+    /// A slot for a new connection from `peer`, pending: when every slot is held, one evicted for it ([`Slots::victim`]);
+    /// `None` when none may go.
     pub(super) fn take(self: &Arc<Self>, peer: IpAddr) -> Option<Slot> {
+        let group = group_of(peer);
+        let now = Instant::now();
         let mut inner = lock(&self.inner);
-        let of_peer = inner.pending.iter().filter(|pending| pending.peer == peer).count();
-        if of_peer >= self.limits.pending_per_peer {
-            if let Some(at) = inner.pending.iter().position(|pending| pending.peer == peer) {
-                Self::evict(&mut inner, at);
-            }
-        }
-        if inner.pending.len() >= self.limits.pending {
-            Self::evict(&mut inner, 0);
-        }
         if inner.open >= self.limits.connections {
-            if inner.pending.is_empty() {
-                return None;
-            }
-            Self::evict(&mut inner, 0);
+            let at = self.victim(&inner, group, now)?;
+            Self::evict(&mut inner, at);
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let evict = Arc::new(Evict::default());
         inner.open += 1;
         inner.pending.push_back(Pending {
             id,
-            peer,
+            group,
+            since: now,
             evict: Arc::clone(&evict),
         });
         Some(Slot {
@@ -159,6 +190,11 @@ impl Slot {
 
     fn admitted(&self) -> bool {
         self.admitted.load(Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(super) fn evicted(&self) -> bool {
+        self.evict.evicted.load(Ordering::SeqCst)
     }
 }
 
@@ -269,12 +305,30 @@ pub(super) enum Out {
         content_type: &'static str,
         body: Bytes,
     },
-    /// An answer that streams, of this type: its pieces follow, and it ends when the call lets its sender go.
+    /// An answer that streams, of this type: its pieces follow, then [`Out::End`].
     Start(&'static str),
     Data(Bytes),
-    /// The streamed answer failed part way: its body is left unended (a chunked body without its last chunk), so a
-    /// client does not take it as whole.
+    /// The streamed answer is whole: only after it does its body end cleanly.
+    End,
+    /// The streamed answer failed part way.
     Abort,
+}
+
+/// When a call let its answer go (its thread done with it), from which its client has [`Limits::write_stall`] to take
+/// the rest.
+#[derive(Default)]
+pub(super) struct Cut {
+    ended: Mutex<Option<Instant>>,
+}
+
+impl Cut {
+    pub(super) fn end(&self) {
+        lock(&self.ended).get_or_insert_with(Instant::now);
+    }
+
+    fn ended(&self) -> Option<Instant> {
+        *lock(&self.ended)
+    }
 }
 
 /// An answer's body: whole, or the pieces of a call as they come.
@@ -282,9 +336,15 @@ pub(super) enum Body {
     Full(Option<Bytes>),
     Stream {
         pieces: mpsc::Receiver<Out>,
-        /// When the answer must have been taken: past it the body fails and the connection is closed, however slowly
-        /// its client has been reading.
-        deadline: Pin<Box<tokio::time::Sleep>>,
+        cut: Arc<Cut>,
+        /// The time a client has to take the rest once the call let its answer go; past it the body fails and the
+        /// connection is closed, however slowly the client has been reading.
+        stall: Duration,
+        /// The wake at the cut, once the call ended.
+        wake: Option<Pin<Box<tokio::time::Sleep>>>,
+        /// [`Out::End`] came: the body ends cleanly. Any other end (a call stopped, a panic, a piece not taken in time)
+        /// is an error, so the chunked body is left without its last chunk and a client does not take it as whole.
+        ended: bool,
     },
 }
 
@@ -293,25 +353,39 @@ impl hyper::body::Body for Body {
     type Error = io::Error;
 
     fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
-        match self.get_mut() {
-            Body::Full(bytes) => Poll::Ready(bytes.take().map(|bytes| Ok(Frame::data(bytes)))),
-            Body::Stream { pieces, deadline } => {
-                if deadline.as_mut().poll(cx).is_ready() {
-                    return Poll::Ready(Some(Err(io::Error::other("the answer passed its deadline"))));
-                }
-                loop {
-                    return match pieces.poll_recv(cx) {
-                        Poll::Ready(Some(Out::Data(bytes))) => Poll::Ready(Some(Ok(Frame::data(bytes)))),
-                        Poll::Ready(Some(Out::Abort)) => {
-                            Poll::Ready(Some(Err(io::Error::other("the answer failed part way"))))
-                        }
-                        // never sent after the start
-                        Poll::Ready(Some(Out::Whole { .. } | Out::Start(_))) => continue,
-                        Poll::Ready(None) => Poll::Ready(None),
-                        Poll::Pending => Poll::Pending,
-                    };
-                }
+        let (pieces, cut, stall, wake, ended) = match self.get_mut() {
+            Body::Full(bytes) => return Poll::Ready(bytes.take().map(|bytes| Ok(Frame::data(bytes)))),
+            Body::Stream {
+                pieces,
+                cut,
+                stall,
+                wake,
+                ended,
+            } => (pieces, cut, *stall, wake, ended),
+        };
+        if let Some(at) = cut.ended() {
+            let deadline = at + stall;
+            let wake = wake.get_or_insert_with(|| Box::pin(tokio::time::sleep_until(deadline.into())));
+            if Instant::now() >= deadline || wake.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Some(Err(io::Error::other(
+                    "the client did not take its answer in time",
+                ))));
             }
+        }
+        loop {
+            return match pieces.poll_recv(cx) {
+                Poll::Ready(Some(Out::Data(bytes))) => Poll::Ready(Some(Ok(Frame::data(bytes)))),
+                Poll::Ready(Some(Out::End)) => {
+                    *ended = true;
+                    continue;
+                }
+                Poll::Ready(Some(Out::Abort)) => Poll::Ready(Some(Err(io::Error::other("the answer failed part way")))),
+                // never sent after the start
+                Poll::Ready(Some(Out::Whole { .. } | Out::Start(_))) => continue,
+                Poll::Ready(None) if *ended => Poll::Ready(None),
+                Poll::Ready(None) => Poll::Ready(Some(Err(io::Error::other("the answer ended before its end")))),
+                Poll::Pending => Poll::Pending,
+            };
         }
     }
 
@@ -361,7 +435,7 @@ pub(super) async fn serve(
                 }
             },
         };
-        let Some(slot) = state.slots.take(peer.ip().to_canonical()) else {
+        let Some(slot) = state.slots.take(peer.ip()) else {
             tracing::warn!(
                 "a connection past the {} open at once was refused",
                 state.limits.connections
@@ -402,6 +476,9 @@ pub(super) async fn serve(
                 }
             }
         });
+        // the new connection reads the head it may have sent before the next is accepted, so a burst passes its key
+        // rather than waiting pending behind the whole backlog
+        tokio::task::yield_now().await;
     }
 }
 

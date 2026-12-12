@@ -35,6 +35,11 @@ fn loopback_hosts_are_this_machines_own_names() {
         "192.168.1.2:80",
         "[::2]:80",
         "0.0.0.0",
+        "localhost:",
+        "[::1]x",
+        "[::1]:",
+        "[::1]:80x",
+        "127.0.0.1:80:80",
         "127.0.0.1.nip.io",
     ] {
         assert!(!loopback_host(host), "{host}");

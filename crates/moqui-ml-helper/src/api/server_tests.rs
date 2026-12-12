@@ -13,9 +13,9 @@
  */
 
 use std::net::IpAddr;
-use std::sync::atomic::Ordering;
+use std::time::Duration;
 
-use super::Slots;
+use super::{group_of, Slots};
 use crate::api::Limits;
 
 fn ip(text: &str) -> IpAddr {
@@ -23,34 +23,71 @@ fn ip(text: &str) -> IpAddr {
 }
 
 #[test]
-fn pending_connections_are_evicted_oldest_first_and_admitted_ones_never() {
-    let limits = Limits {
-        connections: 3,
-        pending: 2,
-        pending_per_peer: 1,
+fn a_group_is_an_ipv4_address_or_an_ipv6_slash_64() {
+    assert_eq!(group_of(ip("10.0.0.1")), ip("10.0.0.1"));
+    assert_eq!(group_of(ip("::ffff:10.0.0.1")), ip("10.0.0.1"));
+    assert_eq!(
+        group_of(ip("2001:db8:1:2:aaaa::1")),
+        group_of(ip("2001:db8:1:2:bbbb::9"))
+    );
+    assert_ne!(group_of(ip("2001:db8:1:2::1")), group_of(ip("2001:db8:1:3::1")));
+}
+
+#[test]
+fn no_eviction_while_there_is_room() {
+    let slots = Slots::new(&Limits {
+        connections: 32,
         ..Limits::default()
-    };
-    let slots = Slots::new(&limits);
+    });
+    // a burst of one client: all pending, none evicted
+    let burst: Vec<_> = (0..32).map(|_| slots.take(ip("10.0.0.1")).unwrap()).collect();
+    assert!(burst.iter().all(|slot| !slot.evicted()));
+    assert_eq!(slots.counts(), (32, 32));
+    // every slot pending in one group, all young: its group is over its share of two groups, so its oldest goes
+    let other = slots.take(ip("10.0.0.2")).unwrap();
+    assert!(burst[0].evicted());
+    assert!(!other.evicted());
+}
+
+#[test]
+fn the_biggest_group_gives_way_and_a_young_connection_of_a_small_one_never() {
+    let slots = Slots::new(&Limits {
+        connections: 6,
+        pending_grace: Duration::from_secs(60),
+        ..Limits::default()
+    });
+    let keyed = slots.take(ip("10.0.0.9")).unwrap();
+    let attacker: Vec<_> = (0..5).map(|_| slots.take(ip("10.0.0.1")).unwrap()).collect();
+    // full: a newcomer of another group evicts the attacker's oldest (its group over its share of 3)
+    let newcomer = slots.take(ip("10.0.0.7")).unwrap();
+    assert!(attacker[0].evicted());
+    assert!(!keyed.evicted());
+    // the attacker churns: its own connections go, never the young ones of the small groups
+    let churned: Vec<_> = (0..8).filter_map(|_| slots.take(ip("10.0.0.1"))).collect();
+    assert!(!keyed.evicted() && !newcomer.evicted());
+    assert!(!churned.is_empty());
+    // past their key, connections are never evicted; with every slot past it or young within its share, none goes
+    keyed.admit();
+    newcomer.admit();
+    let open = slots.counts().0;
+    assert_eq!(open, 6);
+}
+
+#[test]
+fn pending_connections_past_their_grace_may_go_whatever_their_group() {
+    let slots = Slots::new(&Limits {
+        connections: 2,
+        pending_grace: Duration::ZERO,
+        ..Limits::default()
+    });
     let first = slots.take(ip("10.0.0.1")).unwrap();
-    // the same address again: its own oldest goes
-    let second = slots.take(ip("10.0.0.1")).unwrap();
-    assert!(first.evict.evicted.load(Ordering::SeqCst));
-    assert_eq!(slots.counts(), (1, 1));
+    let second = slots.take(ip("10.0.0.2")).unwrap();
     second.admit();
-    let third = slots.take(ip("10.0.0.2")).unwrap();
-    let fourth = slots.take(ip("10.0.0.3")).unwrap();
-    assert_eq!(slots.counts(), (3, 2));
-    // full: the oldest pending goes, never the admitted one
-    let fifth = slots.take(ip("10.0.0.4")).unwrap();
-    assert!(third.evict.evicted.load(Ordering::SeqCst));
-    assert!(!second.evict.evicted.load(Ordering::SeqCst));
-    fourth.admit();
-    fifth.admit();
+    let third = slots.take(ip("10.0.0.3")).unwrap();
+    assert!(first.evicted());
+    third.admit();
     // every slot past its key: none to give
-    assert!(slots.take(ip("10.0.0.5")).is_none());
-    // the evicted ones' slots passed on already; the others' come back when dropped
-    drop((first, third));
-    assert_eq!(slots.counts(), (3, 0));
-    drop((second, fourth, fifth));
+    assert!(slots.take(ip("10.0.0.4")).is_none());
+    drop((first, second, third));
     assert_eq!(slots.counts(), (0, 0));
 }

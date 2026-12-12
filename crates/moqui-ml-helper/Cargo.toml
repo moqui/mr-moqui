@@ -57,6 +57,8 @@ tracing = { workspace = true }
 # A self-signed certificate for the serve mode's HTTPS test, and its client.
 rcgen = { workspace = true }
 base64 = { workspace = true }
+# Clients bound to other loopback addresses, for the serve mode's test of an attacker of several.
+socket2 = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # No core dump; the protocol's output on its own descriptor, standard output pointed at standard error so a library's

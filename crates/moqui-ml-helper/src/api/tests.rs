@@ -75,6 +75,20 @@ const RERANK: &str = r"
 })
 ";
 
+/// A chat model that takes 1.5 s to load, then answers 3,000 tokens at once.
+const SLOW_LOAD: &str = r"
+;({
+  load() { const until = Date.now() + 1500; while (Date.now() < until) {} return {}; },
+  info(model) { return {context: 8192, tool_format: 'hermes'}; },
+  generate(model, messages, options, onToken) {
+    for (let i = 0; i < 3000; i++) {
+      if (onToken('x') === false) break;
+    }
+    return {text: '', finish: 'stop', usage: {input: 1, output: 3000}};
+  },
+})
+";
+
 const KEY: &str = "test-key-0123456789abcdef";
 
 /// A serve-mode helper on loopback in this process, stopped when dropped.
@@ -112,6 +126,7 @@ fn serve(
         spec(&dir, "stt", Mode::Stt, STT),
         spec(&dir, "tts", Mode::Tts, TTS),
         spec(&dir, "rerank", Mode::Classify, RERANK),
+        spec(&dir, "slow-load", Mode::Chat, SLOW_LOAD),
     ];
     let mut config = EngineConfig {
         models_location: dir.clone(),
@@ -276,7 +291,7 @@ fn every_route_answers_on_loopback() {
         .iter()
         .map(|m| m["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["chat", "embed", "stt", "tts", "rerank"]);
+    assert_eq!(ids, ["chat", "embed", "stt", "tts", "rerank", "slow-load"]);
     assert_eq!(served.get("/v1/models/embed").json()["id"], "embed");
     let missing = served.get("/v1/models/nope");
     assert_eq!(missing.status, 404);
@@ -800,18 +815,19 @@ fn idlers_with_no_key_cannot_hold_the_connections_from_a_client_with_one() {
         |_| {},
         |limits| {
             limits.connections = 4;
-            limits.pending = 2;
-            limits.pending_per_peer = 2;
+            limits.pending_grace = Duration::from_millis(200);
         },
     );
-    // more idlers than the pending may be: each new one evicts the oldest
-    let mut idlers: Vec<TcpStream> = (0..6).map(|_| served.connect()).collect();
+    // idlers in every slot; once past their grace, each newcomer evicts the oldest
+    let mut idlers: Vec<TcpStream> = (0..4).map(|_| served.connect()).collect();
     std::thread::sleep(Duration::from_millis(300));
+    idlers.push(served.connect());
     assert!(
         closed_within(&mut idlers[0], Duration::from_secs(2)),
         "the oldest idler was evicted"
     );
-    // a keyed client is answered all the same, and its connections stay
+    // a keyed client is answered all the same once the idlers had their grace, and its connections stay
+    std::thread::sleep(Duration::from_millis(300));
     let mut keyed: Vec<TcpStream> = (0..4).map(|_| kept(&served, KEY)).collect();
     // every slot is held past its key: one more is answered 503, and closed
     let refused = exchange(
@@ -876,7 +892,7 @@ fn slow_and_idle_clients_are_closed_and_their_calls_stopped() {
 
 #[test]
 fn a_slow_reader_holds_no_session_past_the_calls_time() {
-    // the call's own time short, and the stall long: the call's deadline is what lets the session go
+    // the call's own time and grace short, the stall longer: the call's deadline is what lets the session go
     let served = serve(
         "deadline",
         None,
@@ -884,9 +900,12 @@ fn a_slow_reader_holds_no_session_past_the_calls_time() {
         |engine| {
             engine.max_concurrent = 1;
             engine.call_timeout = Duration::from_secs(1);
-            engine.queue_timeout = Duration::from_secs(14);
+            engine.queue_timeout = Duration::from_secs(10);
         },
-        |limits| limits.write_stall = Duration::from_secs(60),
+        |limits| {
+            limits.answer_grace = Duration::from_millis(200);
+            limits.write_stall = Duration::from_secs(4);
+        },
     );
     let reader = unread(
         &served,
@@ -898,6 +917,145 @@ fn a_slow_reader_holds_no_session_past_the_calls_time() {
     let started = Instant::now();
     let next = served.post("/v1/audio/speech", &json!({"model": "tts", "input": "3"}));
     assert_eq!(next.status, 200, "{}", next.text());
-    assert!(started.elapsed() < Duration::from_secs(12), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "before the stall: {:?}",
+        started.elapsed()
+    );
+    // the call stopped at its deadline: what was sent is not ended as whole (no last chunk), so the client cannot take
+    // a truncated PCM for the whole speech
+    let mut reader = reader;
+    reader.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+    let mut raw = Vec::new();
+    let _ = reader.read_to_end(&mut raw);
+    assert!(raw.starts_with(b"HTTP/1.1 200"));
+    assert!(!raw.ends_with(b"\r\n0\r\n\r\n"), "the stream was ended as whole");
     drop(reader);
+}
+
+#[test]
+fn a_keyed_burst_from_one_address_is_all_answered() {
+    let served = serve("burst", Some(KEY), None, |_| {}, |_| {});
+    let addr = served.addr;
+    let body = json!({"model": "nope", "input": "abc"}).to_string();
+    let answers: Vec<u16> = std::thread::scope(|scope| {
+        let callers: Vec<_> = (0..32)
+            .map(|_| {
+                let body = body.clone();
+                scope.spawn(move || {
+                    let stream = TcpStream::connect(addr).unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                    exchange(
+                        stream,
+                        &head("POST", "/v1/embeddings", Some(KEY), "application/json", body.len()),
+                        body.as_bytes(),
+                    )
+                    .status
+                })
+            })
+            .collect();
+        callers.into_iter().map(|caller| caller.join().unwrap()).collect()
+    });
+    assert!(answers.iter().all(|status| *status == 404), "{answers:?}");
+}
+
+/// Idlers with no key, churned from `addresses` (127.0.0.2 on) for `run`, each opened at most every `every`.
+#[cfg(target_os = "linux")]
+fn churn(served: &Served, addresses: u8, every: Duration, run: Duration) -> Vec<std::thread::JoinHandle<usize>> {
+    (0..addresses)
+        .map(|n| {
+            let addr = served.addr;
+            std::thread::spawn(move || {
+                let source: SocketAddr = format!("127.0.0.{}:0", n + 2).parse().unwrap();
+                let until = Instant::now() + run;
+                let mut held = std::collections::VecDeque::new();
+                let mut opened = 0;
+                while Instant::now() < until {
+                    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+                    if socket.bind(&source.into()).is_ok() && socket.connect(&addr.into()).is_ok() {
+                        opened += 1;
+                        held.push_back(socket);
+                        if held.len() > 40 {
+                            held.pop_front();
+                        }
+                    }
+                    std::thread::sleep(every);
+                }
+                opened
+            })
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_churning_attacker_of_several_addresses_cannot_keep_a_keyed_client_out() {
+    let served = serve("churn", Some(KEY), None, |_| {}, |limits| limits.connections = 16);
+    let attackers = churn(&served, 6, Duration::from_micros(500), Duration::from_secs(4));
+    std::thread::sleep(Duration::from_millis(500));
+    let mut answered = 0;
+    let tries = 20;
+    for _ in 0..tries {
+        let mut stream = served.connect();
+        // a client 50 ms away: its head comes well after its connection
+        std::thread::sleep(Duration::from_millis(50));
+        let sent = stream.write_all(head("GET", "/v1/models", Some(KEY), "application/json", 0).as_bytes());
+        let mut raw = Vec::new();
+        let _ = stream.read_to_end(&mut raw);
+        if sent.is_ok() && raw.starts_with(b"HTTP/1.1 200") {
+            answered += 1;
+        }
+    }
+    let opened: usize = attackers.into_iter().map(|attacker| attacker.join().unwrap()).sum();
+    assert!(
+        opened > 1000,
+        "the attack was too slow to test anything: {opened} connections"
+    );
+    assert_eq!(
+        answered, tries,
+        "{answered} of {tries} keyed requests answered against {opened} connections"
+    );
+}
+
+#[test]
+fn a_stream_after_a_slow_load_is_not_cut() {
+    // the load (1.5 s) is longer than the call's time (1 s), its grace and the stall together: the send's deadline
+    // counts from the call, and the body's cut from the call's end
+    let served = serve(
+        "slowload",
+        None,
+        None,
+        |engine| engine.call_timeout = Duration::from_secs(1),
+        |limits| {
+            limits.answer_grace = Duration::from_millis(100);
+            limits.write_stall = Duration::from_millis(300);
+        },
+    );
+    let stream = served.post(
+        "/v1/chat/completions",
+        &json!({"model": "slow-load", "stream": true, "messages": [{"role": "user", "content": "hi"}]}),
+    );
+    assert_eq!(stream.status, 200);
+    let events = stream.events();
+    assert_eq!(events.last().map(String::as_str), Some("[DONE]"), "{}", stream.text());
+    let text: String = events
+        .iter()
+        .filter(|event| *event != "[DONE]")
+        .filter_map(|event| serde_json::from_str::<Json>(event).ok())
+        .filter_map(|chunk| chunk["choices"][0]["delta"]["content"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(text.len(), 3000);
+}
+
+#[test]
+fn off_loopback_it_serves_only_confined() {
+    let held = || (Ok((true, "fully enforced")), Ok(()));
+    let no_landlock = || (Ok((false, "not supported by this kernel")), Ok(()));
+    let no_seccomp = || (Ok((true, "fully enforced")), Err("no seccomp".to_string()));
+    assert_eq!(super::confined(true, held), Ok(()));
+    assert_eq!(super::confined(true, no_landlock), Err(super::EXIT_UNCONFINED));
+    assert_eq!(super::confined(true, no_seccomp), Err(super::EXIT_UNCONFINED));
+    // on loopback, or told to: said and served
+    assert_eq!(super::confined(false, no_landlock), Ok(()));
+    assert_ne!(super::EXIT_UNCONFINED, super::cli::EXIT_USAGE);
 }

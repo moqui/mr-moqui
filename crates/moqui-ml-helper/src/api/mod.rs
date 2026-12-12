@@ -58,13 +58,12 @@ pub struct Limits {
     /// The most bytes of a transcription's audio (the server's `max-audio-bytes` default); its form may be
     /// [`FORM_OVERHEAD`] more.
     pub audio_bytes: u64,
-    /// The connections open at once; one more evicts the oldest pending connection, or when none is pending is
-    /// answered 503 (closed, with TLS).
+    /// The connections open at once. One more evicts a pending connection (no request on it past the key yet) of the
+    /// address group with the most pending, or when none may go is answered 503 (closed, with TLS).
     pub connections: usize,
-    /// The connections pending (no request on them past the key yet) at once; one more evicts the oldest.
-    pub pending: usize,
-    /// The connections of one address pending at once; one more evicts that address's oldest.
-    pub pending_per_peer: usize,
+    /// How long a pending connection is kept from eviction while its group holds no more than its share, so it has
+    /// the time to send its request.
+    pub pending_grace: Duration,
     /// The time a new connection has to send a request that passes the key (its TLS handshake included).
     pub first_head_timeout: Duration,
     /// The time a request's head may take to come, and a keep-alive connection may wait for its next one (hyper's).
@@ -74,19 +73,18 @@ pub struct Limits {
     /// A TLS handshake's time.
     pub handshake_timeout: Duration,
     /// A client that takes none of an answer for this long is gone: its connection is closed, which stops its call. A
-    /// streamed answer must also be taken within the engine's `call_timeout`, [`ANSWER_GRACE`] and this.
+    /// streamed answer's client has this from the end of its call to take the rest.
     pub write_stall: Duration,
+    /// How long past an engine call's `call_timeout` (from when the call is sent) it waits to hand its answer's pieces
+    /// to a client reading slowly before it is stopped.
+    pub answer_grace: Duration,
 }
 
 /// The bytes of a transcription form past its audio: its text fields and the parts' headers.
 pub const FORM_OVERHEAD: usize = 64 * 1024;
 
-/// How long past the engine's `call_timeout` a call may wait to hand its answer's pieces to a client reading slowly
-/// before it is stopped.
-pub const ANSWER_GRACE: Duration = Duration::from_secs(5);
-
-/// The exit code of a helper that would serve off loopback unconfined.
-pub const EXIT_UNCONFINED: i32 = 2;
+/// The exit code of a helper that would serve off loopback unconfined (2 is the arguments').
+pub const EXIT_UNCONFINED: i32 = 3;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -94,13 +92,13 @@ impl Default for Limits {
             json_body: 8 * 1024 * 1024,
             audio_bytes: 10 * 1024 * 1024,
             connections: 64,
-            pending: 16,
-            pending_per_peer: 4,
+            pending_grace: Duration::from_secs(1),
             first_head_timeout: Duration::from_secs(10),
             header_timeout: Duration::from_secs(30),
             body_timeout: Duration::from_secs(120),
             handshake_timeout: Duration::from_secs(10),
             write_stall: Duration::from_secs(60),
+            answer_grace: Duration::from_secs(5),
         }
     }
 }
@@ -151,6 +149,41 @@ impl State {
     }
 }
 
+/// Holds the process with `apply` (Landlock's answer, seccomp's), saying how; `Err` with [`EXIT_UNCONFINED`] when
+/// `strict` and either does not hold, the problems said as errors (else as warnings).
+fn confined(
+    strict: bool,
+    apply: impl FnOnce() -> (Result<(bool, &'static str), String>, Result<(), String>),
+) -> Result<(), i32> {
+    let (landlock, seccomp) = apply();
+    let landlock = match landlock {
+        Ok((true, how)) => {
+            tracing::info!("held by Landlock to its directories and its models, binding and connecting no port: {how}");
+            Ok(())
+        }
+        Ok((false, how)) => Err(format!("not held by Landlock: {how}")),
+        Err(error) => Err(format!("not held by Landlock: {error}")),
+    };
+    let seccomp = match seccomp {
+        Ok(()) => {
+            tracing::info!("no new socket (seccomp): it accepts on its listener only");
+            Ok(())
+        }
+        Err(error) => Err(format!("new sockets are not refused (seccomp): {error}")),
+    };
+    for problem in [&landlock, &seccomp].into_iter().filter_map(|held| held.as_ref().err()) {
+        if strict {
+            tracing::error!("{problem}: a helper off loopback serves only confined (--allow-unconfined serves anyway)");
+        } else {
+            tracing::warn!("{problem}");
+        }
+    }
+    if strict && (landlock.is_err() || seccomp.is_err()) {
+        return Err(EXIT_UNCONFINED);
+    }
+    Ok(())
+}
+
 /// Serves `setup` until `shutdown` completes (the binary's never does: a signal ends it); the exit code.
 pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) -> i32 {
     let Setup {
@@ -170,34 +203,14 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
         tracing::info!(device = %device.name, free = ?device.free_bytes, total = ?device.total_bytes, "a device the engine computes on");
     }
     if confine {
-        let landlock = match crate::sandbox::confine_serving(&config.configure, &config.model_paths()) {
-            Ok((true, how)) => {
-                tracing::info!(
-                    "held by Landlock to its directories and its models, binding and connecting no port: {how}"
-                );
-                Ok(())
-            }
-            Ok((false, how)) => Err(format!("not held by Landlock: {how}")),
-            Err(error) => Err(format!("not held by Landlock: {error}")),
-        };
-        let seccomp = match crate::sandbox::no_new_sockets() {
-            Ok(()) => {
-                tracing::info!("no new socket (seccomp): it accepts on its listener only");
-                Ok(())
-            }
-            Err(error) => Err(format!("new sockets are not refused (seccomp): {error}")),
-        };
-        for problem in [&landlock, &seccomp].into_iter().filter_map(|held| held.as_ref().err()) {
-            if strict {
-                tracing::error!(
-                    "{problem}: a helper off loopback serves only confined (--allow-unconfined serves anyway)"
-                );
-            } else {
-                tracing::warn!("{problem}");
-            }
-        }
-        if strict && (landlock.is_err() || seccomp.is_err()) {
-            return EXIT_UNCONFINED;
+        let held = confined(strict, || {
+            (
+                crate::sandbox::confine_serving(&config.configure, &config.model_paths()),
+                crate::sandbox::no_new_sockets(),
+            )
+        });
+        if let Err(code) = held {
+            return code;
         }
     }
     if keys.is_none() {
