@@ -1557,3 +1557,34 @@ fn auto_legs_count_the_agents_chat_model_and_are_kept() {
     engine.shutdown();
     cpu.shutdown();
 }
+
+/// A family's GPU variant passed over for a fit too large says why: a variant that places itself (Qwen4), its plan's
+/// refusal at its settings; another, its need against the GPU's free memory.
+#[test]
+fn a_variant_too_large_says_its_plans_refusal_or_its_need() {
+    let report = |plan: Option<ml::PlanReport>| ml::FitReport {
+        fit: ml::Fit::TooLarge,
+        device: Some("cuda:0".to_string()),
+        need: Need {
+            weights_bytes: 2 << 30,
+            working_bytes: 0,
+            exact: true,
+        },
+        free: Some(1 << 30),
+        total: Some(16 << 30),
+        note: None,
+        plan,
+    };
+    let plain = too_large("asr", DeviceKind::Cuda(0), &report(None));
+    assert!(plain.contains("2048.0 MiB needed, 1024.0 MiB free"), "{plain}");
+    let refused = ml::PlanReport {
+        refused: Some("Qwen4's dense weights, cache and working area need 9.0 GB of the device's memory".to_string()),
+        ..ml::PlanReport::default()
+    };
+    let planned = too_large("qwen4", DeviceKind::Cuda(0), &report(Some(refused)));
+    assert_eq!(
+        planned,
+        "qwen4 does not fit cuda:0 at its settings: Qwen4's dense weights, cache and working area need 9.0 GB of the \
+         device's memory"
+    );
+}

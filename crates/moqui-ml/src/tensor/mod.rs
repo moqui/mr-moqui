@@ -636,11 +636,12 @@ impl Device {
         }
     }
 
-    /// Whether the device is a Vulkan GPU (Burn's).
+    /// Whether the device is a Vulkan GPU (candle's or Burn's).
     #[inline]
     pub fn is_vulkan(&self) -> bool {
         match self {
-            Device::Cpu | Device::Candle(_) => false,
+            Device::Cpu => false,
+            Device::Candle(d) => d.0.is_vulkan(),
             #[cfg(feature = "burn")]
             Device::Burn(d) => d.is_vulkan(),
         }

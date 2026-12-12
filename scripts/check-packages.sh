@@ -113,6 +113,19 @@ if [ -n "$nvcc_dir" ]; then
     # Burn's CUDA (compiled at run time with NVRTC; its LLVM is downloaded prebuilt at build time)
     PATH="$nvcc_dir:$PATH" run -p moqui-ml --features burn-cuda --all-targets "$@"
 fi
+# candle's Vulkan (plans/Candle-Vulkan.md, an option until V6 packages it) where glslc is (GLSLC, else on the PATH): its
+# shaders are compiled when candle builds; skipped, saying so, without it
+glslc_found=""
+if [ -n "${GLSLC:-}" ] && [ -x "$GLSLC" ]; then
+    glslc_found=$GLSLC
+elif command -v glslc >/dev/null 2>&1; then
+    glslc_found=$(command -v glslc)
+fi
+if [ -n "$glslc_found" ]; then
+    run -p moqui-ml --features vulkan --all-targets "$@"
+else
+    echo "== skipped: moqui-ml and moqui-ml-helper with candle's vulkan (no glslc; GLSLC names one)" >&2
+fi
 # The engine's helper binary (plans/archive/ML-Helper.md §2.1, H-4) on each of its builds: the CPU (Metal and Accelerate
 # on macOS), Burn's Vulkan (moqui-ml-helper-vulkan) and candle's CUDA (moqui-ml-helper-cuda) where nvcc is.
 run -p moqui-ml-helper --all-targets "$@"
@@ -121,6 +134,9 @@ if [ "$(uname -s)" != Darwin ] || [ -n "${VULKAN_SDK:-}" ]; then
 fi
 if [ -n "$nvcc_dir" ]; then
     PATH="$nvcc_dir:$PATH" run -p moqui-ml-helper --features cuda --all-targets "$@"
+fi
+if [ -n "$glslc_found" ]; then
+    run -p moqui-ml-helper --features vulkan --all-targets "$@"
 fi
 # The server links no engine: the packages with the ml feature and the host with it alone hold no candle, Burn or gemm
 # on any target (moqui-llm's ml is the helper protocol and the supervisor; the engine is moqui-ml-helper's).

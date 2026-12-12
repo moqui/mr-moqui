@@ -333,6 +333,9 @@ rustls-platform-verifier = "0.7"
 # The query strings the desktop and mobile client reads and writes (crates/moqui-client offline, sync). Already in the
 # graph under reqwest.
 url = "2"
+# The standalone ML helper's settings file (crates/moqui-ml-helper src/standalone/settings.rs): parsing and serde only.
+# The helper's alone (the Burn builds had it under cubecl); not in the server's tree.
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 # TLS acceptor for the public HTTPS listener. aws-lc via the rustls entry above; ring stays off.
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
 # The public key of a presented certificate, which the edge link and the apps' LAN path pin (moqui-lib tls_pin.rs). Already in the graph
@@ -625,8 +628,8 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # Q8_K, and fused ops for Gated DeltaNet,
 # hyper-connections, decoder steps and gated attention (candle_nn::gated_delta_net, hyper_connection, fused).
 # candle-nn comes from the same workspace.
-candle-core = { git = "https://github.com/moqui/candle", rev = "b876b5df3115d6ccd4abd725db66e75431e59498" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "b876b5df3115d6ccd4abd725db66e75431e59498" }
+candle-core = { git = "https://github.com/moqui/candle", rev = "6e85282d923719f0d4c5bcdadf2f32f06e74cd4d" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "6e85282d923719f0d4c5bcdadf2f32f06e74cd4d" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 # yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-decode-bounds (docs/Build-Test.md Forks): an update's values nest at

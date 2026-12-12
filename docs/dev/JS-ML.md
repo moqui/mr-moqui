@@ -46,7 +46,8 @@ resource or network access, and weight files only inside the model's directory. 
 A callback that returns `false` ends a `speak` or `generate` loop. A script may have `reset(model)`, which gives the
 next caller of the session its model (the framework's chat script keeps its conversations' caches there).
 
-A chat model whose catalog settings say `batches` (Qwen4) is shared: up to `contexts` sessions hold one loaded model
+A chat model whose catalog settings say `batches` (Qwen4) is shared: up to `contexts` sessions (with none set, as many
+as its loaded model says as its own `contexts`, one until it has loaded: Qwen4's plan's number) hold one loaded model
 at once (their callers join it rather than load another; past them a caller waits for a place), and its script steps
 their calls together. It has `start(model, messages, opts, onToken)`, which runs a call's prompt in and gives back a
 job of its own, and `step(model, jobs)`, a step of every running call that streams each one's tokens through its own
@@ -285,11 +286,13 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
 (plans/Qwen4-Local.md §5; `ml/qwen4.js`).
 
 - `new ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
-  cpu_expert_layers, engram_cache_mb, reserve_mb, decode_threads})`: Qwen4 (`qwen4exp`) from its body's and its
+  cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads})`: Qwen4 (`qwen4exp`) from its body's and its
   engram's GGUF, placed by its own plan on `device` (the session's by default), `second_device` (`auto`, the default:
   another CUDA GPU, used only when the first lacks room; `none`; `cuda:N`) and the RAM, its attention cache sized for
   `context` tokens (8192) at `kv_cache` (`auto`, `f32`, `f16`, `fp8`) for each of `contexts` contexts on the device
-  (1), with the multi-token prediction block unless `mtp` is false. A plan that does not fit refuses the load. `plan`
+  (with none given, as many as its plan finds room for beside the weights, 1 to 8, each GPU it uses keeping
+  `reserve_others_mb` (8192) free for the other models), with the multi-token prediction
+  block unless `mtp` is false. A plan that does not fit refuses the load. `plan`
   (what went where), `context_length`, `contexts`, `mtp`, `meta(key)` (the body's GGUF metadata), `tokenizer()` (the
   body's), `context({seed})`: a `Qwen4Context` for the context length, its caches allocated then, and `step(contexts,
   options)`: a step of each of several contexts (as their own `step`, `options` one object for all or an array of

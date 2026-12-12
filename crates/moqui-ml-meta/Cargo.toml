@@ -19,6 +19,8 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 # A catalog entry skipped (failure tolerance: logged, not fatal).
 tracing = { workspace = true }
+# A download's redirect resolved against its URL (src/store/download.rs; the HTTP client is the host's).
+url = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # The store's free-space check (statvfs).

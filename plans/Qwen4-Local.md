@@ -694,6 +694,9 @@ agent's work. What stays open for Qwen4 itself, by what it would buy:
     (a row with `location` is now a model added by hand, so a field of its own, or the hand model's meaning widened),
     which the store reads the files from (their hashes checked as now) and the helper's confinement adds for that
     model alone, rather than one root for every model.
+  - **Done 2026-12-12** (merge 7edf5445d) for the items below: the Set up page with the catalog's offered settings, the
+    plan before a load, a refusal's numbers, the helper a model wants, the agent model action, and contexts chosen at
+    the load with room for others (`reserve_others_mb`, the user's rule; the reference box keeps one context at 128k).
   - *Its other settings* on the same page: `contexts`, `kv_cache` and `max_tokens` (`contextLength`), `parked_mb`,
     `mtp_drafts`, the sampling settings; with the plan's answer shown before a load (what fits on the GPUs at those
     settings, as `placement_plans` prints it) and a refusal's numbers after one.

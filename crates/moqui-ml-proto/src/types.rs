@@ -38,6 +38,7 @@ use serde_json::Value;
 pub use moqui_ml_meta::catalog::{CatalogEntry, FileLoad, Mode};
 pub use moqui_ml_meta::device::DeviceKind;
 pub use moqui_ml_meta::hardware::Memory;
+use moqui_ml_meta::store::need::need_of_files_with;
 pub use moqui_ml_meta::store::need::{HeldOn, Need};
 use moqui_ml_meta::store::{Store, StoreError};
 
@@ -369,10 +370,11 @@ impl std::fmt::Display for TensorEngine {
 
 /// Which tensor engine a session runs on (`ml@engine`, plans/archive/ML-Helper.md H7): with `per_device` (`auto`, the
 /// conf's default) each session on the engine its device needs: the CPU on candle's (where q8_0's quantizing loads are)
-/// in any build, Vulkan on Burn's, CUDA and Metal on the engine this build runs them on (candle's, or Burn's in a build
-/// with Burn's alone; `engine` where it has both); else (`candle`, `burn`) every session on `engine`, Burn's CPU being
-/// Flex. A model's own engine (`asked`: its row's `burn-cpu`) comes first. `auto` is resolved to a device first; here
-/// it answers `engine`.
+/// in any build; CUDA and Metal on the engine this build runs them on (candle's, or Burn's in a build with Burn's
+/// alone; `engine` where it has both); Vulkan on candle's where candle's is the build's Vulkan
+/// ([`BuiltWith::candle_vulkan`](moqui_ml_meta::device::BuiltWith::candle_vulkan)), else Burn's; else
+/// (`candle`, `burn`) every session on `engine`, Burn's CPU being Flex. A model's own engine (`asked`: its row's
+/// `burn-cpu`) comes first. `auto` is resolved to a device first; here it answers `engine`.
 pub fn session_engine(
     engine: TensorEngine,
     per_device: bool,
@@ -393,6 +395,7 @@ pub fn session_engine(
     };
     match kind {
         DeviceKind::Cpu => TensorEngine::Candle,
+        DeviceKind::Vulkan(_) if built.candle_vulkan() => TensorEngine::Candle,
         DeviceKind::Vulkan(_) => TensorEngine::Burn,
         DeviceKind::Cuda(_) => either(built.cuda, built.burn_cuda),
         DeviceKind::Metal(_) => either(built.metal, built.burn_metal),
@@ -400,12 +403,14 @@ pub fn session_engine(
     }
 }
 
-/// Whether `engine` runs the GPU `kind` at all (candle has no Vulkan); never for the CPU or `auto`.
-pub fn runs_gpu(engine: TensorEngine, kind: DeviceKind) -> bool {
-    !matches!(
-        (engine, kind),
-        (_, DeviceKind::Cpu | DeviceKind::Auto) | (TensorEngine::Candle, DeviceKind::Vulkan(_))
-    )
+/// Whether `engine` runs the GPU `kind` at all in a helper `built` so: candle runs Vulkan only where its `vulkan` is
+/// the build's Vulkan (a burn-vulkan helper's Vulkan GPUs are Burn's alone); never for the CPU or `auto`.
+pub fn runs_gpu(engine: TensorEngine, kind: DeviceKind, built: &moqui_ml_meta::device::BuiltWith) -> bool {
+    match (engine, kind) {
+        (_, DeviceKind::Cpu | DeviceKind::Auto) => false,
+        (TensorEngine::Candle, DeviceKind::Vulkan(_)) => built.candle_vulkan(),
+        _ => true,
+    }
 }
 
 /// A model's device as its `LlmLocalModel` row names it: a device name ([`DeviceKind::parse`]), or one of Burn's named
@@ -529,6 +534,112 @@ impl ModelSpec {
             lib_roots: Vec::new(),
         })
     }
+
+    /// What a session of catalog model `entry` in `store` runs, by `script` (its `script` location resolved) with the
+    /// script libraries `lib_roots`, and `own`'s settings over the entry's when it has some: its settings merged over
+    /// the entry's, its device and dtype, and the need measured again from the files where it names either. Its
+    /// weights are held where `held_on` says for a device (`None`: the engine's own) and an engine asked. The server
+    /// builds a spec so from an `LlmLocalModel` row, the standalone helper from its settings file.
+    ///
+    /// # Errors
+    ///
+    /// The model's directory is outside the store, its device does not read, or its files' headers do not.
+    pub fn from_catalog_own(
+        entry: &CatalogEntry,
+        store: &Store,
+        script: PathBuf,
+        lib_roots: Vec<PathBuf>,
+        own: Option<&OwnSettings>,
+        held_on: &dyn Fn(Option<DeviceKind>, Option<TensorEngine>) -> HeldOn,
+    ) -> Result<ModelSpec, String> {
+        let mut spec =
+            ModelSpec::from_catalog(entry, store, script, held_on(None, None)).map_err(|error| error.to_string())?;
+        spec.lib_roots = lib_roots;
+        let Some(own) = own else {
+            return Ok(spec);
+        };
+        spec.settings = own.merged(&spec.settings);
+        (spec.device, spec.engine) = own.device()?;
+        if own.dtype.is_some() {
+            spec.dtype.clone_from(&own.dtype);
+        }
+        if own.dtype.is_some() || own.device.is_some() {
+            // measured as the store measures the entry's own (Store::need): each file as it loads, with the settings'
+            // `quantize` where the device quantizes
+            let weights = weight_files(store, entry, false);
+            spec.need = need_of_files_with(
+                &weights,
+                spec.dtype.as_deref(),
+                held_on(spec.device, spec.engine),
+                quantizes(&spec.settings),
+                spec.need.working_bytes,
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        Ok(spec)
+    }
+}
+
+/// A model's own settings over its catalog entry's: an `LlmLocalModel` row's on a server, a `[[model]]` of the
+/// standalone helper's settings file (plans/Candle-Vulkan.md §6, RH3).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnSettings {
+    /// A JSON object merged over the entry's settings.
+    pub settings: Option<Value>,
+    /// The script's `max_tokens`.
+    pub context_length: Option<u32>,
+    /// A device name as `ml@device` and a row give it ([`parse_device`]: `cuda:1`, `burn-cpu`).
+    pub device: Option<String>,
+    pub dtype: Option<String>,
+}
+
+impl OwnSettings {
+    /// `base` with these settings merged over it, then the context length as `max_tokens` and the dtype as `dtype`.
+    pub fn merged(&self, base: &Value) -> Value {
+        let mut settings = base.as_object().cloned().unwrap_or_default();
+        if let Some(Value::Object(own)) = &self.settings {
+            for (key, value) in own {
+                settings.insert(key.clone(), value.clone());
+            }
+        }
+        if let Some(tokens) = self.context_length {
+            settings.insert("max_tokens".to_string(), Value::from(tokens));
+        }
+        if let Some(dtype) = &self.dtype {
+            settings.insert("dtype".to_string(), Value::from(dtype.clone()));
+        }
+        Value::Object(settings)
+    }
+
+    /// The device it names and the engine that asks for, `None` for none.
+    ///
+    /// # Errors
+    ///
+    /// A device that does not read.
+    pub fn device(&self) -> Result<(Option<DeviceKind>, Option<TensorEngine>), String> {
+        let Some(text) = self.device.as_deref() else {
+            return Ok((None, None));
+        };
+        parse_device(text)
+            .map(|(device, engine)| (Some(device), engine))
+            .map_err(|error| format!("its device {text:?}: {error}"))
+    }
+}
+
+/// Whether a model's settings ask its script to quantize (`quantize: "q8_0"`), as the store's need reads them.
+pub fn quantizes(settings: &Value) -> bool {
+    settings.get("quantize").is_some_and(Value::is_string)
+}
+
+/// A catalog model's weight files in `store` (only those there when `present`), each with how its script loads it.
+pub fn weight_files(store: &Store, entry: &CatalogEntry, present: bool) -> Vec<(PathBuf, FileLoad)> {
+    entry
+        .weight_files()
+        .filter_map(|file| {
+            let path = store.file_path(&entry.id, &file.path).ok()?;
+            (!present || path.is_file()).then(|| (path, file.load.clone()))
+        })
+        .collect()
 }
 
 /// The bounds of an open (`moqui_ml::session::OpenBounds`). Its `give_up` is a `Cancel` of the open's call.
@@ -559,6 +670,62 @@ pub struct FitReport {
     pub total: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// For a model that places itself (Qwen4), its own plan at its settings (plans/Qwen4-Local.md §6): added within
+    /// version 1, absent from a helper before it and for every other model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<PlanReport>,
+}
+
+/// What a model that places itself would put where at its settings on this machine now, before it loads (the Built-in
+/// page's preview; `moqui_ml::ops::qwen4::Plan`): the device and its budget, what it puts there, the layers whose
+/// experts stay in RAM, the first layers on a second GPU, and the contexts it holds with their caches. When the plan
+/// refuses, `refused` says why with its numbers and the figures are zero.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanReport {
+    /// The device it would load on (`cuda:0`).
+    pub device: String,
+    /// What it may use there: its free memory less the reserve, or the configured budget.
+    pub budget: u64,
+    /// The weights it puts there whatever the experts' placement, the caches, the states, the working area and the
+    /// run's own.
+    pub fixed: u64,
+    /// The routed experts on the device, and on how many of the model's layers.
+    pub device_experts: u64,
+    pub layers: usize,
+    pub device_layers: usize,
+    /// The layers, from the first, whose experts stay in RAM, and their bytes.
+    pub cpu_layers: usize,
+    pub host_experts: u64,
+    /// Room kept on the device to copy a layer held in RAM up for a prompt.
+    pub prompt_copy: u64,
+    /// A second GPU that holds the first layers whole, with their count, what they take there and its budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_device: Option<String>,
+    pub second_layers: usize,
+    pub second_used: u64,
+    pub second_budget: u64,
+    /// The tokens a context holds, the contexts on the devices, whether the plan chose their number, their caches'
+    /// bytes and the cache's element type (`f16`).
+    pub context: usize,
+    pub contexts: usize,
+    pub contexts_chosen: bool,
+    pub cache: u64,
+    /// What chosen contexts, more than one, leave free on each GPU the plan uses for the other models (0 when it chose
+    /// one, or the contexts were set), and why it chose no more (`a second would move a layer to the second GPU`).
+    #[serde(default)]
+    pub reserve_others: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contexts_limit: Option<String>,
+    /// What the plan leaves free of the device's budget, and of the second GPU's where it puts layers there.
+    #[serde(default)]
+    pub device_free: u64,
+    #[serde(default)]
+    pub second_free: u64,
+    pub kv_cache: String,
+    /// The plan in a line, as the model's log says it at a load.
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 /// What a fit on one of Burn's GPUs does not see (its runtime says nothing of the device's free memory): with `known`,

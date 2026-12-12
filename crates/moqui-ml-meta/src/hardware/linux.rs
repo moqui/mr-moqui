@@ -128,6 +128,11 @@ pub(super) fn drm_gpus() -> Vec<Gpu> {
             free_bytes: total.zip(used).map(|(t, u)| t.saturating_sub(u)),
             used: false,
             source: "sysfs".to_string(),
+            // the device link's target is the card's PCI directory, named by its address
+            pci: fs::canonicalize(&device).ok().and_then(|path| {
+                path.file_name()
+                    .and_then(|name| super::pci_address(&name.to_string_lossy()))
+            }),
         });
     }
     gpus
