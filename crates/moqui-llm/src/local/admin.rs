@@ -19,8 +19,9 @@
 //! Built-in page".
 //!
 //! - **Who.** Reading the page, Load, Unload, the settings, Try it and Bind need `AgentAdmin`, as the endpoint models
-//!   do. Download, Remove, Add from disk and Confirm also need `ML_MODEL_ADMIN`: they change what is on the server's
-//!   disk, or let a script brought with a model run. A refusal names the permission.
+//!   do. Download, Remove, Add from disk, Confirm and a catalog model's files location also need `ML_MODEL_ADMIN`: they
+//!   change what is on the server's disk, let a script brought with a model run, or widen what the model helper reads.
+//!   A refusal names the permission.
 //! - **Paths.** A directory or file added from disk, and a script of its own directory, are held to `ml@models-location`
 //!   and `ml@model-roots` with symbolic links resolved (moqui-ml's `Store::allowed`); a script must be a `.js` file
 //!   directly in the model's directory. Its SHA-256 is shown, and Confirm is given that hash: a file that changed since
@@ -88,6 +89,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, load_local_model)?;
     rust_service!(map, unload_local_model)?;
     rust_service!(map, store_local_model_settings)?;
+    rust_service!(map, store_local_model_files_location)?;
     rust_service!(map, try_local_model)?;
     rust_service!(map, bind_local_model)
 }
@@ -155,7 +157,7 @@ fn manager() -> bool {
     if permitted(ML_MODEL_ADMIN) {
         true
     } else {
-        add_error("Downloading, removing and adding built-in models and confirming their scripts needs the ML_MODEL_ADMIN permission");
+        add_error("Downloading, removing and adding built-in models, confirming their scripts and setting where their files are needs the ML_MODEL_ADMIN permission");
         false
     }
 }
@@ -1004,6 +1006,24 @@ pub(crate) fn remove_local_model(parameters: &Parameters, facade: &EntityFacade)
     #[cfg(feature = "ml")]
     {
         engine_side::remove(parameters, facade)
+    }
+    #[cfg(not(feature = "ml"))]
+    {
+        engine_side::refuse(parameters, facade)
+    }
+}
+
+/// `store#LocalModelFilesLocation`: where catalog model `localModelId`'s files are read from in place of its directory
+/// in the store (AgentAdmin and ML_MODEL_ADMIN): `filesLocation`, an absolute path to an existing directory outside the
+/// system's trees and the runtime (other than the models location), kept resolved; empty clears it. The engine takes
+/// it at once, restarting the model helper when what it reads changed. Out: `filesLocation`, `filesText`.
+pub(crate) fn store_local_model_files_location(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !manager() {
+        return Ok(BTreeMap::new());
+    }
+    #[cfg(feature = "ml")]
+    {
+        engine_side::files_location(parameters, facade)
     }
     #[cfg(not(feature = "ml"))]
     {

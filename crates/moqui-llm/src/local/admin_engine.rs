@@ -34,7 +34,7 @@ use super::{
     registry, size_text, text, valid_hand_id, Out, Parameters, ADMIN_CALL, FEATURES, ML_MODEL_ADMIN,
 };
 use crate::local::engine::{self, own_script_path, BuiltIn, FetchState};
-use crate::local::models::{MlSettings, Sources};
+use crate::local::models::{check_files_location, MlSettings, Sources};
 use crate::local::remote;
 use crate::local::{rows, with_permit, Call};
 
@@ -62,9 +62,23 @@ impl Here {
                 },
                 Err(why) => {
                     let sources = Sources::of_factory(factory);
+                    let catalog = sources.catalog();
+                    // the catalog models' own files locations, checked as the engine checks them
+                    let store = settings.store();
+                    let rows = factory.entity().map(|entity| rows::list(&entity)).transpose();
+                    for row in rows.ok().flatten().unwrap_or_default() {
+                        let Some(location) = row.files_location.as_deref().filter(|_| !row.is_hand()) else {
+                            continue;
+                        };
+                        if catalog.get(&row.id).is_some() {
+                            let checked =
+                                check_files_location(location, &settings.runtime, &settings.models_location).ok();
+                            store.set_files_location(&row.id, checked);
+                        }
+                    }
                     Here {
-                        catalog: sources.catalog(),
-                        store: settings.store(),
+                        catalog,
+                        store,
                         sources,
                         settings,
                         engine: Err(why),
@@ -95,6 +109,24 @@ impl Here {
             total: memory.total_bytes,
             note: None,
         })
+    }
+
+    /// Where a catalog model's files are read from, for the page: its own files location, or the store's directory (and
+    /// why its row's location is not taken, when it is refused).
+    fn files_text(&self, id: &str, row: Option<&LocalModelRow>) -> String {
+        if let Some(own) = self.store.files_location(id) {
+            return format!("{} (its own location)", own.display());
+        }
+        let store = format!("{} (the store)", self.store.location().join(id).display());
+        match row.and_then(|row| row.files_location.as_deref()) {
+            Some(location) => {
+                match check_files_location(location, &self.settings.runtime, &self.settings.models_location) {
+                    Err(why) => format!("{store}: {why}"),
+                    Ok(_) => format!("{store}; {location} is taken at its next use"),
+                }
+            }
+            None => store,
+        }
     }
 
     /// What a catalog model's family says on the page: the family, and where its sessions last opened.
@@ -559,6 +591,8 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             ),
             ("retry", Value::Bool(state == "failed")),
             ("familyText", Value::string(here.family_text(entry))),
+            ("filesLocation", opt(row.and_then(|row| row.files_location.as_ref()))),
+            ("filesText", Value::string(here.files_text(&entry.id, row))),
         ];
         fields.extend(fit_fields(fit.as_ref()));
         catalog_list.push(map(fields));
@@ -1035,7 +1069,11 @@ pub(super) fn remove(parameters: &Parameters, facade: &EntityFacade) -> Out {
         let family = here.catalog.get(&id).and_then(|entry| entry.family.clone());
         let still = still_using(facade, &id, family.as_deref())?;
         unload();
-        if let Err(error) = here.store.remove(&id) {
+        let removed = match here.catalog.get(&id) {
+            Some(entry) => here.store.remove_entry(entry),
+            None => here.store.remove(&id),
+        };
+        if let Err(error) = removed {
             add_error(format!("The files of {id} were not removed: {error}"));
             return Ok(BTreeMap::new());
         }
@@ -1156,4 +1194,80 @@ pub(super) fn unload(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         }
     };
     Ok(out([("unloaded", count(engine.unload(&id) as u64))]))
+}
+
+/// `store#LocalModelFilesLocation` (AgentAdmin and ML_MODEL_ADMIN, checked by the caller): where catalog model
+/// `localModelId`'s files are read from, `filesLocation` checked ([`check_files_location`]) and kept resolved on its
+/// row, an empty one cleared (the store again); the running engine takes it at once, restarting its helper when what
+/// the helper reads changed. Refuses a model in no catalog and one being downloaded. Out: `filesLocation`, `filesText`.
+pub(super) fn files_location(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some(here) = Here::of_current() else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(id) = text(parameters, "localModelId") else {
+        add_error("localModelId is required");
+        return Ok(BTreeMap::new());
+    };
+    if here.catalog.get(&id).is_none() {
+        add_error(format!(
+            "{id} is in no model catalog: a files location is a catalog model's (one added from disk is read from its \
+             own location)"
+        ));
+        return Ok(BTreeMap::new());
+    }
+    if let Ok(engine) = &here.engine {
+        if matches!(engine.fetch_state(&id), Some(FetchState::Running(_))) {
+            add_error(format!(
+                "{id} is being downloaded: change where its files are once its download has ended"
+            ));
+            return Ok(BTreeMap::new());
+        }
+    }
+    let resolved = match text(parameters, "filesLocation") {
+        None => None,
+        Some(location) => {
+            match check_files_location(&location, &here.settings.runtime, &here.settings.models_location) {
+                Ok(dir) => Some(dir.display().to_string()),
+                Err(why) => {
+                    add_error(why);
+                    return Ok(BTreeMap::new());
+                }
+            }
+        }
+    };
+    let _authz = disable_authz();
+    let mut row = match facade
+        .find(rows::LOCAL_MODEL)?
+        .eq("localModelId", Value::string(&id))
+        .use_cache(false)
+        .disable_authz()
+        .one()?
+    {
+        Some(row) => row,
+        None => {
+            let mut row = facade.make_value(rows::LOCAL_MODEL)?;
+            row.set("localModelId", Value::string(&id));
+            row
+        }
+    };
+    row.set("filesLocation", opt(resolved.as_ref()));
+    row.set("lastUpdatedByUserId", opt(current_user()));
+    row.create_or_update(facade)?;
+    match &here.engine {
+        Ok(engine) => {
+            engine.apply_files_location(&id, resolved.as_deref());
+        }
+        Err(_) => {
+            here.store
+                .set_files_location(&id, resolved.as_ref().map(std::path::PathBuf::from));
+        }
+    }
+    let shown = LocalModelRow {
+        files_location: resolved.clone(),
+        ..LocalModelRow::default()
+    };
+    Ok(out([
+        ("filesLocation", opt(resolved)),
+        ("filesText", Value::string(here.files_text(&id, Some(&shown)))),
+    ]))
 }

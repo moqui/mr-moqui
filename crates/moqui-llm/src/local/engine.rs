@@ -630,11 +630,13 @@ impl BuiltIn {
                         |dir| dir.display().to_string()
                     )
                 );
-                self.engine.set_files_locations(self.store.files_locations());
             }
             changed
         };
         if changed {
+            // the store's whole set as it is now (a change taken meanwhile is in it), outside the lock: a running
+            // helper's stop waits for its grace
+            self.engine.set_files_locations(self.store.files_locations());
             self.forget(id);
             self.unload(id);
         }
