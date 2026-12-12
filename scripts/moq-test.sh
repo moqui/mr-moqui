@@ -166,6 +166,7 @@ done
 [ "$p" != dev ] || p=debug
 if [ "$pkg" = moqui-release ]; then
     # the release tools: a report or the notices written where --out says, naming the command
+    [ -z "${CARGO_STUB_NOTICES_FAIL:-}" ] || exit 1
     [ -z "$out" ] || printf 'moqui-release stub: %s\n' "$all" >"$out"
     exit 0
 fi
@@ -1918,9 +1919,18 @@ if have zip && have unzip && have tar && have gzip; then
         "$M" archive --ml-helper-downloads "$O/dl/again.zip"
     check "the refused archive is not written" 1 '' -- test -e "$O/dl/again.zip"
     lacks "archive without --ml-helper-downloads writes none" 'moqui-ml-helper-0' -- "$M" archive "$O/dl/plain.zip"
+    if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+        check "the download's files belong to no one of this machine" 0 " 0/0 .*$dl_top/helper\.toml" -- tar -tzvf "$O/dl/$dl"
+    fi
+    # the notices are made before anything is written: one that fails leaves no archive
+    check "notices that fail stop the archive" 1 'could not write the notices of moqui-ml-helper-' -- \
+        env CARGO_STUB_NOTICES_FAIL=1 "$M" archive -f --ml-helper-downloads "$O/dl/nonotices.zip"
+    check "no archive is written when the notices fail" 1 '' -- test -e "$O/dl/nonotices.zip"
     # the CUDA helper of the same build gets its own download; one of another build is refused
     printf '#!/bin/sh\necho "moqui-ml-helper 0.1.0 (revision stub, built with cpu, cuda)"\n' >"$R/target/release/moqui-ml-helper-cuda"
     chmod +x "$R/target/release/moqui-ml-helper-cuda"
+    mkdir -p "$R/target/ml-helper-cuda"
+    echo 13.1 >"$R/target/ml-helper-cuda/nvcc-used-release"
     check "archive --binary --ml-helper-downloads -f writes the CUDA helper's too" 0 \
         "Created $O/dl/moqui-ml-helper-0\.1\.0-[a-z]+-[a-z0-9_]+-cuda\.tar\.gz" -- \
         "$M" archive --binary -f --ml-helper-downloads "$O/dl/bin.gz"
@@ -1929,8 +1939,13 @@ if have zip && have unzip && have tar && have gzip; then
         tar -tzf "$O/dl/$dl_cuda"
     check "the CUDA download's notices are the CUDA build's" 0 '--features cuda ' -- \
         tar -xzOf "$O/dl/$dl_cuda" "${dl_cuda%.tar.gz}/THIRD-PARTY-NOTICES.txt"
-    check "the CUDA download's README says what it needs" 0 'NVIDIA driver' -- \
+    check "the CUDA download's README names the runtime of its toolkit" 0 'cuda-cudart-13-1' -- \
         tar -xzOf "$O/dl/$dl_cuda" "${dl_cuda%.tar.gz}/README.txt"
+    rm -rf "$R/target/ml-helper-cuda"
+    printf '#!/bin/sh\n' >"$R/target/release/moqui-ml-helper-cuda"
+    check "a CUDA helper that does not say its build is refused" 1 \
+        'moqui-ml-helper-cuda is of another build \(revision unknown\)' -- \
+        "$M" archive -f --ml-helper-downloads "$O/dl/server.zip"
     printf '#!/bin/sh\necho "moqui-ml-helper 0.1.0 (revision other, built with cpu, cuda)"\n' >"$R/target/release/moqui-ml-helper-cuda"
     check "a CUDA helper of another build is refused" 1 \
         'moqui-ml-helper-cuda is of another build \(revision other\) than target/release/moqui-ml-helper \(stub\)' -- \

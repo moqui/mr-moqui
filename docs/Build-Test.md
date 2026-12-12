@@ -236,18 +236,22 @@ directory, one for each helper beside the binary:
 | `...-cpu.tar.gz` | a default helper without Vulkan, packaged with `--cpu-ml-helper` | not a release's |
 
 `<version>` is the helper's own (`--version`), `<arch>` `x86_64` or `aarch64`. Each expands to a directory of its
-name with the binary; `helper.toml`, the sample settings (`crates/moqui-ml-helper/helper.sample.toml`, every setting
+name with the binary (stripped: on macOS `strip -x` and signed again ad hoc; a Windows `.exe` has its debug info in
+its PDB); `helper.toml`, the sample settings (`crates/moqui-ml-helper/helper.sample.toml`, every setting
 shown and commented: the models location, the models offered, the device, `listen`, keys and TLS; a test reads it as
 it is and with every setting set); `README.txt` (what it is, `list`, `pull` and `serve`, keys and TLS, the server's
 conf for it, what it needs at run time, and the docs); `LICENSE.md`; and `THIRD-PARTY-NOTICES.txt`. Beside each is
 `<file>.sha256`, its SHA-256 in `sha256sum`'s format: `sha256sum -c <file>.sha256` (macOS `shasum -a 256 -c`,
 Windows `(Get-FileHash <file> -Algorithm SHA256).Hash`). The notices are written by `moqui-release notices
---package moqui-ml-helper --features <the build's>` ([crates/moqui-release](../crates/moqui-release/README.md)): the
-crates `cargo tree -e normal` lists for that build, each one's licence and notice files (a git crate's workspace's
-too: candle's MIT and Apache-2.0 at its root, and ggml's MIT notice that candle-vulkan-kernels carries for the shaders
-it ports, which the CUDA and Metal kernels get as well, since they adapt ggml's and llama.cpp's), each text once with
-the crates it covers, and the MIT terms for a crate with no file. A download already there is refused before
-anything is written, unless `-f`. CI's `release` pipeline writes them with the archive; its image needs a `glslc` new
+--package moqui-ml-helper --features <the build's>` ([crates/moqui-release](../crates/moqui-release/README.md)), after
+`cargo fetch --locked`: the crates `cargo tree -e normal,no-proc-macro` lists for that build, each one's licence and
+notice files (a git crate's workspace's too: candle's MIT and Apache-2.0 at its root; the deeper files a few crates
+keep, such as regex-syntax's Unicode licence and aws-lc's; and ggml's MIT notice, which candle-vulkan-kernels carries
+for the shaders it ports and which candle-core's quantized code and the CUDA and Metal kernels get as well, since they
+port ggml's and llama.cpp's), each text once with the crates it covers, and the MIT or Apache-2.0 terms for a crate
+with no file. The notices are made, and a download already there refused (unless `-f`), before the archive is
+written. The files' modes, owners (0) and times (the commit's) are the same whoever builds them, and a macOS tar
+carries no extended attributes. CI's `release` pipeline writes them with the archive; its image needs a `glslc` new
 enough (Debian 13's is not), or `./moq archive` refuses its helper.
 
 **Sizes** (x86_64 Linux, release, Dec 9, 2026; stripped, and that gzipped with `-9`):

@@ -264,10 +264,11 @@ $(ml_helper_glslc_hint)"
 # The helpers' downloads (plans/Candle-Vulkan.md §6, RH5): with --ml-helper-downloads, beside the archive, one for each
 # ML helper beside the binary $2 (the default one, and the CUDA one when it was built), each moqui-ml-helper-<version>-
 # <os>-<arch>-<kind>.tar.gz (.zip on Windows) with its .sha256, in the directory $1; $3 force. A helper on its own: for
-# a GPU in another machine (moqui-ml-helper serve), or beside a server built without glslc. With $4 (check) only
-# checked, before the archive is written: the helpers, and that no download is there already unless $3.
+# a GPU in another machine (moqui-ml-helper serve), or beside a server built without glslc. With $4 (check), before
+# the archive is written: the helpers checked, no download there already unless $3, and their notices made (in
+# ARCHIVE_ML_NOTICES), so nothing is written when one of them fails; without it the downloads are written.
 archive_ml_helper_downloads() {
-    local dir=$1 bin=$2 force=$3 check=${4:-} helper cuda kind
+    local dir=$1 bin=$2 force=$3 check=${4:-} helper cuda kind used
     package_has_ml "$(basename "$(dirname "$bin")")" ||
         die "--ml-helper-downloads: the $(package_name "${OPT_PACKAGE:-release}") package has no built-in engine, which the ML helpers are for"
     helper=$(ml_helper_beside "$bin") || exit 1
@@ -275,16 +276,26 @@ archive_ml_helper_downloads() {
     [ -f "$cuda" ] || cuda=
     if [ -n "$cuda" ] && ! dry_run; then
         # the CUDA helper is built by ./moq build --ml-helper cuda only: one of another commit than the default helper
-        # is an earlier build's
+        # is an earlier build's, and one whose commit is not known cannot be said to be this one's
         local mine theirs
         mine=$(ml_helper_revision "$helper")
         theirs=$(ml_helper_revision "$cuda")
-        [ "$mine" = "$theirs" ] ||
+        [ -n "$mine" ] && [ "$mine" = "$theirs" ] ||
             die "$(rel "$cuda") is of another build (revision ${theirs:-unknown}) than $(rel "$helper") (${mine:-unknown}): build it again with ./moq build --ml-helper cuda, or remove it to leave its download out"
+        # the toolkit it was built with (build_ml_helper_gpu's stamp), for the runtime packages its README names
+        used=$ROOT/target/ml-helper-cuda/nvcc-used-$(package_profile "$(archive_binary_package "$bin")")
+        ARCHIVE_ML_CUDA_TOOLKIT=$(awk '{ print $NF }' "$used" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+$' || true)
+    fi
+    if [ -n "$check" ] && ! dry_run; then
+        ARCHIVE_ML_NOTICES=$(mktemp -d "${TMPDIR:-/tmp}/moq-ml-notices.XXXXXX") || die "could not make a temp directory"
     fi
     kind=$(ml_helper_download_kind "$helper")
     archive_ml_helper_download "$dir" "$helper" "$kind" "$force" "$check"
     [ -z "$cuda" ] || archive_ml_helper_download "$dir" "$cuda" cuda "$force" "$check"
+    if [ -z "$check" ] && [ -n "${ARCHIVE_ML_NOTICES:-}" ]; then
+        rm -rf -- "$ARCHIVE_ML_NOTICES"
+        ARCHIVE_ML_NOTICES=
+    fi
 }
 
 # The revision the helper $1 was built from, as its --version says it.
@@ -338,12 +349,46 @@ ml_helper_kind_features() {
     esac
 }
 
+# The notices of the helper of the kind $1, version $2, for the platform $3, written to $4 (moqui-release notices, from
+# the crates that build links).
+ml_helper_download_notices() {
+    release_tool notices --root "$ROOT" --package moqui-ml-helper --features "$(ml_helper_kind_features "$1")" \
+        --title "Third-party notices of moqui-ml-helper $2 for $3, built with $(ml_helper_kind_words "$1")" \
+        --out "$4" >&2
+}
+
+# Strip the staged helper $1, as the sizes in docs/Build-Test.md are: symbols only a debugger reads. On macOS with -x
+# and signed again (ad hoc, as the linker signed it), since stripping breaks the signature; on Windows nothing, the
+# debug info being in a PDB beside the .exe. A file that is not an ELF or Mach-O binary (a test's stand-in) is left.
+ml_helper_strip() {
+    local file=$1 magic
+    magic=$(od -An -tx1 -N4 "$file" 2>/dev/null | tr -d ' \n')
+    case $MOQ_UNAME:$magic in
+        Darwin:cffaedfe | Darwin:cafebabe)
+            if ! command -v strip >/dev/null 2>&1 || ! command -v codesign >/dev/null 2>&1; then
+                warn "no strip or codesign here: the ML helper's download carries its symbols"
+                return 0
+            fi
+            strip -x "$file" && codesign --force --sign - "$file" >/dev/null 2>&1 ||
+                die "could not strip and sign $(rel "$file")"
+            ;;
+        Linux:7f454c46 | *BSD:7f454c46)
+            if ! command -v strip >/dev/null 2>&1; then
+                warn "no strip here (binutils): the ML helper's download carries its symbols"
+                return 0
+            fi
+            strip "$file" || die "could not strip $(rel "$file")"
+            ;;
+    esac
+}
+
 # One helper's download: the helper $2 of the kind $3 in the directory $1, $4 force, $5 check only (that it is not
-# there already). Its top directory holds the binary, helper.toml (crates/moqui-ml-helper/helper.sample.toml),
-# README.txt, LICENSE.md and THIRD-PARTY-NOTICES.txt (moqui-release notices, from the crates that build links); beside
-# it the archive's SHA-256 in sha256sum's format.
+# there already, and its notices made). Its top directory holds the binary (stripped), helper.toml
+# (crates/moqui-ml-helper/helper.sample.toml), README.txt, LICENSE.md and THIRD-PARTY-NOTICES.txt; beside it the
+# archive's SHA-256 in sha256sum's format. The files' modes, owners and times are the same whoever builds it (the
+# times the commit's), and a macOS tar carries no extended attributes.
 archive_ml_helper_download() {
-    local dir=$1 helper=$2 kind=$3 force=$4 check=$5 version platform name ext out stage top exe
+    local dir=$1 helper=$2 kind=$3 force=$4 check=$5 version platform name ext out stage top exe notices
     if dry_run; then
         version=VERSION
     else
@@ -363,40 +408,55 @@ archive_ml_helper_download() {
     if [ -z "$force" ]; then
         [ ! -e "$out" ] && [ ! -e "$out.sha256" ] || die "$(rel "$out") is there already; -f replaces it and its .sha256"
     fi
-    [ -z "$check" ] || return 0
-    exe=$(basename "$helper")
     if dry_run; then
-        show_cmd cargo run -q -p moqui-release -- notices --package moqui-ml-helper --features "$(ml_helper_kind_features "$kind")" --out "$name/THIRD-PARTY-NOTICES.txt"
-        show_cmd tar -czf "$out" "$name"
+        [ -z "$check" ] && show_cmd tar -czf "$out" "$name" ||
+            show_cmd cargo run -q -p moqui-release -- notices --package moqui-ml-helper --features "$(ml_helper_kind_features "$kind")" --out "$name/THIRD-PARTY-NOTICES.txt"
         return 0
     fi
+    notices=${ARCHIVE_ML_NOTICES:-}/$kind.txt
+    if [ -n "$check" ]; then
+        ml_helper_download_notices "$kind" "$version" "$platform" "$notices" || die "could not write the notices of $name"
+        return 0
+    fi
+    exe=$(basename "$helper")
     stage=$(mktemp -d "$dir/.moq-ml-helper.XXXXXX") || die "could not make a temp directory in $(rel "$dir")"
     (
         trap 'rm -rf "$stage"' EXIT
         top=$stage/$name
         mkdir "$top" || die "could not stage $name"
-        cp -p "$helper" "$top/$exe" && chmod 755 "$top/$exe" || die "could not stage $name/$exe"
+        cp "$helper" "$top/$exe" && chmod 755 "$top/$exe" || die "could not stage $name/$exe"
+        ml_helper_strip "$top/$exe"
         cp "$ROOT/crates/moqui-ml-helper/helper.sample.toml" "$top/helper.toml" || die "could not stage $name/helper.toml"
         [ ! -f "$ROOT/LICENSE.md" ] || cp "$ROOT/LICENSE.md" "$top/LICENSE.md" || die "could not stage $name/LICENSE.md"
-        release_tool notices --root "$ROOT" --package moqui-ml-helper --features "$(ml_helper_kind_features "$kind")" \
-            --title "Third-party notices of moqui-ml-helper $version for $platform, built with $(ml_helper_kind_words "$kind")" \
-            --out "$top/THIRD-PARTY-NOTICES.txt" >&2 || die "could not write the notices of $name"
-        ml_helper_download_readme "$top/README.txt" "$name" "$top/$exe" "$kind" "$ext" || die "could not write $name/README.txt"
-        # the same modes whatever the umask, and in a tar no owner of this machine's
+        if [ -f "$notices" ]; then
+            cp "$notices" "$top/THIRD-PARTY-NOTICES.txt"
+        else
+            ml_helper_download_notices "$kind" "$version" "$platform" "$top/THIRD-PARTY-NOTICES.txt"
+        fi || die "could not write the notices of $name"
+        ml_helper_download_readme "$top/README.txt" "$name" "$helper" "$kind" "$ext" || die "could not write $name/README.txt"
+        # the same modes whatever the umask, the commit's time, and in a tar no owner of this machine's
         chmod 755 "$top" && chmod 644 "$top/helper.toml" "$top/README.txt" "$top/THIRD-PARTY-NOTICES.txt" &&
             { [ ! -f "$top/LICENSE.md" ] || chmod 644 "$top/LICENSE.md"; } || die "could not stage $name"
-        local -a owner
-        owner=()
+        local stamp
+        stamp=$(git -C "$ROOT" log -1 --format=%cd --date=format-local:%Y%m%d%H%M.%S 2>/dev/null) || stamp=
+        [ -z "$stamp" ] || touch -t "$stamp" "$top" "$top"/* || die "could not stage $name"
+        local -a flags
+        flags=()
         if tar --version 2>/dev/null | grep -q 'GNU tar'; then
-            owner=(--owner=0 --group=0 --numeric-owner)
+            flags=(--owner=0 --group=0 --numeric-owner --sort=name)
         elif tar --version 2>/dev/null | grep -q bsdtar; then
-            owner=(--uid 0 --gid 0)
+            flags=(--uid 0 --gid 0)
+        fi
+        if [ "$MOQ_UNAME" = Darwin ]; then
+            # BSD tar otherwise stores AppleDouble files for macOS extended attributes, as source-archive says
+            export COPYFILE_DISABLE=1
+            flags+=(--no-xattrs)
         fi
         rm -f -- "$out.part"
         if [ "$ext" = zip ]; then
-            (cd "$stage" && zip -qr "$out.part" "$name")
+            (cd "$stage" && zip -qrX "$out.part" "$name")
         else
-            tar -czf "$out.part" ${owner[@]+"${owner[@]}"} -C "$stage" "$name"
+            tar -cf - ${flags[@]+"${flags[@]}"} -C "$stage" "$name" | gzip -9 -n >"$out.part"
         fi || {
             rm -f -- "$out.part"
             die "could not write $(rel "$out")"
@@ -411,7 +471,7 @@ archive_ml_helper_download() {
 # README.txt of a helper's download. $1 file, $2 its top directory's name, $3 the binary, $4 its kind, $5 the archive's
 # extension.
 ml_helper_download_readme() {
-    local file=$1 name=$2 bin=$3 kind=$4 ext=$5 exe commit check run=./ needs
+    local file=$1 name=$2 bin=$3 kind=$4 ext=$5 exe commit check run=./ needs ported cuda=${ARCHIVE_ML_CUDA_TOOLKIT:-}
     exe=$(basename "$bin")
     commit=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null) || commit=
     case $ext in
@@ -423,15 +483,31 @@ ml_helper_download_readme() {
   macOS: shasum -a 256 -c $name.tar.gz.sha256" ;;
     esac
     case $kind in
-        vulkan) needs="The Vulkan loader (libvulkan.so.1: libvulkan1 on Debian and Ubuntu; vulkan-1.dll comes with
+        vulkan)
+            needs="The Vulkan loader (libvulkan.so.1: libvulkan1 on Debian and Ubuntu; vulkan-1.dll comes with
   a Windows GPU driver) and the GPU's driver (mesa-vulkan-drivers for AMD and Intel on Linux, NVIDIA's
-  own). Without them it starts, finds no GPU and computes on the CPU." ;;
-        cuda) needs="The NVIDIA driver, and the CUDA runtime libraries of the toolkit it was built with or a later
-  one of the same major version (cudart, cuBLAS and cuRAND: on Debian and Ubuntu, from NVIDIA's
-  repository, for 13.1 cuda-cudart-13-1, libcublas-13-1 and libcurand-13-1). Without the driver it does
-  not start." ;;
-        metal) needs="Nothing more: Metal and Accelerate are macOS's own." ;;
-        *) needs="Nothing more: it computes on the CPU." ;;
+  own). Without them it starts, finds no GPU and computes on the CPU."
+            ported="ggml's for the Vulkan shaders and quantized code"
+            ;;
+        cuda)
+            if [ -n "$cuda" ]; then
+                needs="The NVIDIA driver, and the CUDA $cuda runtime libraries it was built with, or a later ${cuda%%.*}.x
+  (cudart, cuBLAS and cuRAND: on Debian and Ubuntu, from NVIDIA's repository, cuda-cudart-${cuda%%.*}-${cuda#*.},
+  libcublas-${cuda%%.*}-${cuda#*.} and libcurand-${cuda%%.*}-${cuda#*.}). Without the driver it does not start."
+            else
+                needs="The NVIDIA driver, and the CUDA runtime libraries (cudart, cuBLAS and cuRAND) matching the
+  toolkit it was built with. Without the driver it does not start."
+            fi
+            ported="ggml's for the CUDA kernels and quantized code"
+            ;;
+        metal)
+            needs="Nothing more: Metal and Accelerate are macOS's own."
+            ported="ggml's for the Metal kernels and quantized code"
+            ;;
+        *)
+            needs="Nothing more: it computes on the CPU."
+            ported="ggml's for the quantized code"
+            ;;
     esac
     {
         printf '%s\n\n' "$name"
@@ -451,8 +527,8 @@ Contents
                             device, where it listens, keys and TLS
   README.txt                this file
   LICENSE.md                MR Moqui's licence: CC0 1.0 Universal plus a Grant of Patent License
-  THIRD-PARTY-NOTICES.txt   the licences and notices of the crates it links (candle, and ggml's for
-                            the Vulkan shaders, among them)
+  THIRD-PARTY-NOTICES.txt   the licences and notices of the crates it links (candle's, and
+                            $ported, among them)
 
 Check the download, before unpacking it, against the .sha256 beside it
 $check
@@ -499,6 +575,8 @@ task_archive() {
     local no_gpl_helper='' ml_downloads=''
     local binary='' conf_given='' took
     ARCHIVE_CPU_ML_HELPER=
+    ARCHIVE_ML_NOTICES=
+    ARCHIVE_ML_CUDA_TOOLKIT=
     OPT_PACKAGE=
     OPT_NOBUILD=
     OPT_EMBED=
