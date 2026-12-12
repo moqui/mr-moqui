@@ -22,9 +22,26 @@ fn args(list: &[&str]) -> Vec<String> {
 
 #[test]
 fn the_arguments_are_read_with_or_without_an_equals_sign() {
-    let parsed = parse(&args(&["--listen=127.0.0.1:0", "--config", "c.json", "--keys", "k"])).unwrap();
+    let parsed = parse(&args(&[
+        "--listen=127.0.0.1:0",
+        "--config",
+        "c.json",
+        "--keys",
+        "k",
+        "--model",
+        "a",
+        "--model=b",
+        "--models",
+        "/srv/models",
+    ]))
+    .unwrap();
     assert_eq!(parsed.listen.as_deref(), Some("127.0.0.1:0"));
-    assert_eq!(parsed.config.as_deref(), Some(std::path::Path::new("c.json")));
+    assert_eq!(parsed.flags.config.as_deref(), Some(std::path::Path::new("c.json")));
+    assert_eq!(parsed.flags.model, ["a", "b"]);
+    assert_eq!(
+        parsed.flags.models.as_deref(),
+        Some(std::path::Path::new("/srv/models"))
+    );
     assert!(!parsed.allow_unconfined);
     assert!(parse(&args(&["--allow-unconfined"])).unwrap().allow_unconfined);
     assert!(parse(&args(&["--listen"])).is_err());
@@ -46,7 +63,10 @@ fn a_listener_off_loopback_needs_keys() {
     std::fs::write(&keys, "# the server\n0123456789abcdef0123\n").unwrap();
     let open = Args {
         listen: Some("0.0.0.0:0".to_string()),
-        config: Some(file.clone()),
+        flags: crate::standalone::Flags {
+            config: Some(file.clone()),
+            ..crate::standalone::Flags::default()
+        },
         ..Args::default()
     };
     let refused = setup(&open).err().unwrap();
@@ -67,7 +87,10 @@ fn a_listener_off_loopback_needs_keys() {
     );
     let loopback = Args {
         listen: Some("127.0.0.1:0".to_string()),
-        config: Some(file),
+        flags: crate::standalone::Flags {
+            config: Some(file),
+            ..crate::standalone::Flags::default()
+        },
         ..Args::default()
     };
     assert!(!setup(&loopback).unwrap().strict, "on loopback it warns and serves");

@@ -71,6 +71,7 @@ use quickjs_oxide::engine::api::core::{
 
 use crate::ops::Sampler;
 
+pub use library::pin_libraries;
 pub use template::{chat_template, json_value};
 
 /// What a model script's `ec` may reach: the device it computes on, the directory its weight files must be in, and
@@ -133,7 +134,12 @@ fn device_report(device: &Device) -> serde_json::Value {
     let engine = device.engine().to_string();
     let built = crate::device::built_with();
     let backends: &[(&str, bool)] = match device.engine() {
-        crate::tensor::Engine::Candle => &[("cpu", built.cpu), ("metal", built.metal), ("cuda", built.cuda)],
+        crate::tensor::Engine::Candle => &[
+            ("cpu", built.cpu),
+            ("metal", built.metal),
+            ("cuda", built.cuda),
+            ("vulkan", built.vulkan),
+        ],
         crate::tensor::Engine::Burn => &[
             ("cpu", built.burn),
             ("cuda", built.burn_cuda),

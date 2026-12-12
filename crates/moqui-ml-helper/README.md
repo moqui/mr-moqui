@@ -18,10 +18,22 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
   ([Ml-Helper, The boundary](../../docs/interfaces/Ml-Helper.md#the-boundary)).
 - `src/log.rs`: the engine's own log to standard error, which the server keeps.
 - `src/main.rs`: the binary; standard output taken aside for the protocol.
-- `src/api/`: the serve mode, `moqui-ml-helper serve --listen <addr:port> --config <file> [--keys <file>]
+- `src/api/`: the serve mode, `moqui-ml-helper serve --listen <addr:port> [--config <file>] [--keys <file>]
   [--tls-cert <pem> --tls-key <pem>] [--allow-unconfined]`: OpenAI's API over HTTP from this engine (moqui-ml-api's
   reading and writing), for a server on another machine ([Ml-Helper, Serve
   mode](../../docs/interfaces/Ml-Helper.md#serve-mode), [Candle-Vulkan](../../plans/Candle-Vulkan.md) §6).
+- `src/standalone/`: the helper with no server
+  ([Ml-Helper, Standalone](../../docs/interfaces/Ml-Helper.md#standalone)): its settings (a TOML `--config` and flags
+  such as `--models` and `--model`), the framework's model scripts and catalog carried in the binary (`build.rs` lists
+  `runtime/components/base/framework/ml`), written out to a private copy in the user's cache and pinned to their
+  hashes, and `moqui-ml-helper pull <model>` and `list`, the store's downloads (moqui-ml-meta's, the server's too)
+  over reqwest. `pull` runs unconfined; `serve` never downloads.
+
+```sh
+moqui-ml-helper pull qwen3-4b-q4_k_m --models /srv/models          # resumed, SHA-256 checked
+moqui-ml-helper serve --listen 127.0.0.1:8090 --models /srv/models --model qwen3-4b-q4_k_m
+moqui-ml-helper list --verify --models /srv/models
+```
 
 ## Builds
 
@@ -30,6 +42,7 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
 | CPU (Metal and Accelerate on macOS) | none | `moqui-ml-helper` | always, for a package with `ml` |
 | candle's CUDA | `cuda` ([A CUDA build](../../docs/Build-Test.md#a-cuda-build)) | `moqui-ml-helper-cuda` | `--ml-helper cuda` |
 | Burn's Vulkan | `burn-vulkan` ([A Burn build](../../docs/Build-Test.md#a-burn-build)) | `moqui-ml-helper-vulkan` | `--ml-helper vulkan` |
+| candle's Vulkan (needs `glslc`; [Candle-Vulkan](../../plans/Candle-Vulkan.md) V6 packages it) | `vulkan` | | |
 
 Every build makes one binary, `moqui-ml-helper`, which `./moq build` puts beside moqui under its name. Where each is
 built, what the packages carry, sizes and what each needs at run time:
@@ -47,7 +60,7 @@ cargo build -p moqui-ml-helper                          # the CPU helper alone, 
 ## Test
 
 ```sh
-cargo test -p moqui-ml-helper                                       # its loop over pipes and the serve mode, tiny weights
+cargo test -p moqui-ml-helper                                       # the loop, serve and standalone, tiny weights
 cargo build -p moqui-ml-helper && cargo test -p moqui-llm --features ml --test ml_helper   # the binary, killed and restarted
 # a GPU build under its sandbox: tiny weights on its device
 MOQUI_ML_HELPER=<target>/debug/moqui-ml-helper MOQUI_ML_HELPER_DEVICE=cuda cargo test -p moqui-llm --features ml --test ml_helper

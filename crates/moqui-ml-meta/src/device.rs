@@ -123,6 +123,8 @@ pub struct BuiltWith {
     pub cpu: bool,
     pub metal: bool,
     pub cuda: bool,
+    /// candle's Vulkan (plans/Candle-Vulkan.md).
+    pub vulkan: bool,
     pub accelerate: bool,
     /// Burn, on Flex.
     pub burn: bool,
@@ -132,13 +134,14 @@ pub struct BuiltWith {
 }
 
 impl BuiltWith {
-    /// The names of what is built in, in a fixed order (`cpu`, `metal`, `cuda`, `accelerate`, `burn`, `burn-cuda`,
-    /// `burn-vulkan`, `burn-metal`).
+    /// The names of what is built in, in a fixed order (`cpu`, `metal`, `cuda`, `vulkan`, `accelerate`, `burn`,
+    /// `burn-cuda`, `burn-vulkan`, `burn-metal`).
     pub fn names(&self) -> Vec<&'static str> {
         let all = [
             ("cpu", self.cpu),
             ("metal", self.metal),
             ("cuda", self.cuda),
+            ("vulkan", self.vulkan),
             ("accelerate", self.accelerate),
             ("burn", self.burn),
             ("burn-cuda", self.burn_cuda),
@@ -148,6 +151,13 @@ impl BuiltWith {
         all.iter().filter(|(_, on)| *on).map(|(name, _)| *name).collect()
     }
 
+    /// Whether candle's Vulkan is the build's Vulkan: built, and Burn's not. In a build with both (no package has
+    /// them; plans/Candle-Vulkan.md V6 drops Burn's from the packages) Vulkan stays Burn's, as its hello lists Burn's
+    /// GPUs and numbering, and candle's is refused.
+    pub fn candle_vulkan(&self) -> bool {
+        self.vulkan && !self.burn_vulkan
+    }
+
     /// The flags of `names` as [`BuiltWith::names`] gives them (a helper's hello); a name not known is left out.
     pub fn from_names<S: AsRef<str>>(names: &[S]) -> BuiltWith {
         let has = |name: &str| names.iter().any(|n| n.as_ref() == name);
@@ -155,6 +165,7 @@ impl BuiltWith {
             cpu: has("cpu"),
             metal: has("metal"),
             cuda: has("cuda"),
+            vulkan: has("vulkan"),
             accelerate: has("accelerate"),
             burn: has("burn"),
             burn_cuda: has("burn-cuda"),

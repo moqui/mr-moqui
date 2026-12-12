@@ -65,7 +65,7 @@ use moqui_ml_proto::types::{
 };
 use serde_json::Value as Json;
 
-pub use choose::{built_helper, choose, probe, Chosen, CPU_HELPER, CUDA_HELPER, VULKAN_HELPER};
+pub use choose::{built_helper, choose, installed, probe, Chosen, CPU_HELPER, CUDA_HELPER, VULKAN_HELPER};
 use link::{NotReady, Reply, Unready, Wire};
 
 /// How long a helper has to say hello (a GPU's driver starting, its probe's kernels compiled).
@@ -497,6 +497,7 @@ impl RemoteEngine {
                 free: memory.available_bytes,
                 total: memory.total_bytes,
                 note: None,
+                plan: None,
             };
         }
         let hello = self.hello();
@@ -516,6 +517,7 @@ impl RemoteEngine {
                 free: memory.available_bytes,
                 total: memory.total_bytes,
                 note: None,
+                plan: None,
             },
         }
     }
@@ -1064,27 +1066,31 @@ pub fn held_on(config: &EngineConfig, asked: Option<TensorEngine>, kind: DeviceK
 }
 
 /// The GPU of `hello` a session on `kind` loads on (its model asking `asked`): the one named, or for `auto` the first
-/// GPU there whose session engine runs it ([`engine_on`]: with `ml@engine` `auto` every GPU the helper opened; with
-/// `candle` not Vulkan) and that is not integrated (the helper's `auto` takes an integrated GPU only by name, as it can
-/// be slower than the CPU); none for the CPU or a GPU the hello does not name.
+/// GPU there whose session engine runs it ([`engine_on`]) and that is not integrated (the helper's `auto` takes an
+/// integrated GPU only by name, as it can be slower than the CPU) nor candle's Vulkan (taken only by name until `auto`
+/// weighs it, plans/Candle-Vulkan.md V6); none for the CPU or a GPU the hello does not name.
 fn gpu_of<'h>(
     hello: &'h Hello,
     config: &EngineConfig,
     asked: Option<TensorEngine>,
     kind: DeviceKind,
 ) -> Option<&'h DeviceInfo> {
-    let runs = |info: &&DeviceInfo| {
-        info.kind
-            .known()
-            .is_some_and(|known| runs_gpu(engine_on(config, asked, known, Some(hello)), known))
+    let built = BuiltWith::from_names(&hello.built_with);
+    // the GPU's kind and the engine its session runs on, where that engine runs it
+    let on = |info: &DeviceInfo| {
+        let known = info.kind.known()?;
+        let engine = engine_on(config, asked, known, Some(hello));
+        runs_gpu(engine, known, &built).then_some((known, engine))
     };
+    let runs = |info: &&DeviceInfo| on(info).is_some();
     match kind {
         DeviceKind::Cpu => None,
-        DeviceKind::Auto => hello
-            .devices
-            .iter()
-            .filter(|info| info.integrated != Some(true))
-            .find(runs),
+        DeviceKind::Auto => hello.devices.iter().find(|info| {
+            info.integrated != Some(true)
+                && on(info).is_some_and(|(known, engine)| {
+                    !(engine == TensorEngine::Candle && matches!(known, DeviceKind::Vulkan(_)))
+                })
+        }),
         kind => hello
             .devices
             .iter()
@@ -1130,6 +1136,7 @@ fn fit_on_gpu(
         free: gpu.free_bytes,
         total: gpu.total_bytes,
         note: (engine == TensorEngine::Burn).then(|| burn_gpu_note(gpu.free_bytes.is_some())),
+        plan: None,
     }
 }
 
@@ -1223,6 +1230,7 @@ pub fn hardware_of(hello: Option<&Hello>) -> Hardware {
                 free_bytes: device.free_bytes,
                 used: true,
                 source: "metal".to_string(),
+                pci: None,
             })
     });
     let mut found = hardware::detect_with(&built, || metal);

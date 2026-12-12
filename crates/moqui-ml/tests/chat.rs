@@ -780,7 +780,7 @@ ec.ml.Qwen4 = function (body) {
     const sd = ec.ml.load(body)
     const end = sd.meta("tokenizer.ggml.eos_token_id")
     return {
-        mtp: false, plan: "fake",
+        mtp: false, plan: "fake", contexts: 1,
         tokenizer: () => ec.ml.tokenizer(sd),
         meta: name => sd.meta(name),
         context: () => context([], null),

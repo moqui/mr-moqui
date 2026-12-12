@@ -362,7 +362,8 @@ pub enum Fit {
 
 /// How a model would fit now, and where: the fit, the GPU it would load on (none for the CPU), its need there (at the
 /// dtype it loads at), and that memory's free and total bytes; and what the figures do not see, when something
-/// (`note`: a Burn GPU's free memory is an estimate, or not known).
+/// (`note`: a Burn GPU's free memory is an estimate, or not known); for a model that places itself, its own plan at its
+/// settings (`plan`, [`self_plan`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FitReport {
     pub fit: Fit,
@@ -371,6 +372,7 @@ pub struct FitReport {
     pub free: Option<u64>,
     pub total: Option<u64>,
     pub note: Option<String>,
+    pub plan: Option<moqui_ml_proto::types::PlanReport>,
 }
 
 /// A model with sessions, for System.
@@ -764,57 +766,78 @@ impl Engine {
             }
         }
         let capacity = batches(spec);
-        if capacity > 0 {
-            // A model sessions share: join its busy slot (no thread of its own), waiting while it loads, is full or
-            // gives its model a fresh state; an idle one is taken as a slot is, and only with none is one loaded.
-            let limit = bounds
-                .wait
-                .map_or(inner.config.queue_timeout, |wait| wait.min(inner.config.queue_timeout));
-            let until = Instant::now() + limit;
-            loop {
-                let busy_one = st.slots.iter().position(|s| s.shared(&key) && s.busy);
-                let releasing = st
-                    .slots
-                    .iter()
-                    .any(|s| s.capacity > 0 && s.key == key && s.releasing && !s.control.dead());
-                match busy_one {
-                    Some(index) if st.slots[index].tx.is_some() && st.slots[index].holders < capacity => {
-                        st.take(caller);
-                        let slot = &mut st.slots[index];
-                        slot.holders += 1;
-                        slot.caller = Some(caller.to_string());
-                        let (id, tx, control) = (slot.id, slot.tx.clone().expect("loaded"), Arc::clone(&slot.control));
-                        return Ok(self.session(id, tx, control, spec, caller, options));
+        // the shared slot checked again after a turn in the queue: another open may have loaded the model meanwhile
+        loop {
+            if capacity > 0 {
+                // A model sessions share: join its busy slot (no thread of its own), waiting while it loads, is full or
+                // gives its model a fresh state; an idle one is taken as a slot is, and only with none is one loaded.
+                let limit = bounds
+                    .wait
+                    .map_or(inner.config.queue_timeout, |wait| wait.min(inner.config.queue_timeout));
+                let until = Instant::now() + limit;
+                loop {
+                    let busy_one = st.slots.iter().position(|s| s.shared(&key) && s.busy);
+                    let releasing = st
+                        .slots
+                        .iter()
+                        .any(|s| s.capacity > 0 && s.key == key && s.releasing && !s.control.dead());
+                    match busy_one {
+                        // the loaded model's own capacity: its script's, where its plan chose it
+                        Some(index)
+                            if st.slots[index].tx.is_some() && st.slots[index].holders < st.slots[index].capacity =>
+                        {
+                            st.take(caller);
+                            let slot = &mut st.slots[index];
+                            slot.holders += 1;
+                            slot.caller = Some(caller.to_string());
+                            let (id, tx, control) =
+                                (slot.id, slot.tx.clone().expect("loaded"), Arc::clone(&slot.control));
+                            return Ok(self.session(id, tx, control, spec, caller, options));
+                        }
+                        None if !releasing => break,
+                        _ => {}
                     }
-                    None if !releasing => break,
-                    _ => {}
+                    if st.shutdown {
+                        return Err(fail(ErrorKind::Closed("the engine has shut down".to_string())));
+                    }
+                    if bounds.give_up.is_some_and(|give_up| give_up()) {
+                        return Err(fail(ErrorKind::Busy(format!(
+                            "the caller stopped waiting for a place on {}",
+                            spec.id
+                        ))));
+                    }
+                    let now = Instant::now();
+                    if now >= until {
+                        let shared = st.slots.iter().find(|s| s.shared(&key));
+                        let places = shared.map_or(capacity, |s| s.capacity);
+                        let loading = if shared.is_some_and(|s| s.tx.is_none()) {
+                            " while it loads"
+                        } else {
+                            ""
+                        };
+                        return Err(fail(ErrorKind::Busy(format!(
+                            "waited {:.1} s for a place among {}'s {places} sessions{loading}",
+                            limit.as_secs_f64(),
+                            spec.id
+                        ))));
+                    }
+                    st = inner
+                        .changed
+                        .wait_timeout(st, (until - now).min(GIVE_UP_POLL))
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0;
                 }
-                if st.shutdown {
-                    return Err(fail(ErrorKind::Closed("the engine has shut down".to_string())));
-                }
-                if bounds.give_up.is_some_and(|give_up| give_up()) {
-                    return Err(fail(ErrorKind::Busy(format!(
-                        "the caller stopped waiting for a place on {}",
-                        spec.id
-                    ))));
-                }
-                let now = Instant::now();
-                if now >= until {
-                    return Err(fail(ErrorKind::Busy(format!(
-                        "waited {:.1} s for a place among {}'s {capacity} sessions",
-                        limit.as_secs_f64(),
-                        spec.id
-                    ))));
-                }
-                st = inner
-                    .changed
-                    .wait_timeout(st, (until - now).min(GIVE_UP_POLL))
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0;
             }
-        }
-        if st.queued() > 0 || st.busy() + st.reserved >= max || st.holding(caller) >= inner.session_share() {
-            st = inner.wait_turn(st, spec, caller, &bounds).map_err(fail)?;
+            if st.queued() > 0 || st.busy() + st.reserved >= max || st.holding(caller) >= inner.session_share() {
+                st = inner.wait_turn(st, spec, caller, &bounds).map_err(fail)?;
+                let loaded_meanwhile = capacity > 0 && st.slots.iter().any(|s| s.shared(&key) && s.busy);
+                if loaded_meanwhile {
+                    // join it rather than load a copy: the turn goes to the next waiter
+                    inner.dispatch(&mut st);
+                    continue;
+                }
+            }
+            break;
         }
         // A thread is ours from here: take a slot before the lock goes, or give the thread back.
         st.take(caller);
@@ -868,10 +891,14 @@ impl Engine {
         let started = Inner::spawn(inner, spec, id, Arc::clone(&control), &need, device);
         let mut st = inner.lock();
         match started {
-            Ok(tx) => {
+            Ok((tx, places)) => {
                 if let Some(slot) = st.slots.iter_mut().find(|s| s.id == id) {
                     slot.tx = Some(tx.clone());
                     slot.loading = false;
+                    // a shared model holds the sessions its script says once loaded (1 until then, with none set)
+                    if slot.capacity > 0 {
+                        slot.capacity = places.max(1);
+                    }
                 }
                 // sessions waiting to share it
                 inner.changed.notify_all();
@@ -957,12 +984,24 @@ impl Engine {
                 free: memory.available_bytes,
                 total: memory.total_bytes,
                 note: None,
+                plan: None,
             }
         };
         let Ok(device) = inner.session_device(spec) else {
             return host(spec.need);
         };
         let place = inner.placement(spec, &device);
+        if places_itself(spec) {
+            // its own plan, while it is not loaded (loaded, the device's free memory no longer has it in)
+            let key = spec.key();
+            let loaded = inner.lock().slots.iter().any(|s| s.key == key);
+            let mut report = host(place.need);
+            report.plan = (!loaded).then(|| self_plan(spec, &device)).flatten();
+            if report.plan.as_ref().is_some_and(|plan| plan.refused.is_some()) {
+                report.fit = Fit::TooLarge;
+            }
+            return report;
+        }
         let Some(gpu) = place.gpu else {
             return host(place.need);
         };
@@ -999,6 +1038,7 @@ impl Engine {
             free,
             total: memory.total_bytes,
             note,
+            plan: None,
         }
     }
 
@@ -1210,23 +1250,42 @@ fn places_itself(spec: &ModelSpec) -> bool {
     spec.settings.get("places_itself").and_then(serde_json::Value::as_bool) == Some(true)
 }
 
-/// The sessions that share one loaded model of `spec` at once: its settings' `contexts` (1) where they say `batches`
-/// (Qwen4: the script steps every running call's tokens together, `start` and `step`), else 0, a session each.
+/// The sessions that share one loaded model of `spec` at once, before it loads: its settings' `contexts` (1, a whole
+/// number however written) where they say `batches` (Qwen4: the script steps every running call's tokens together,
+/// `start` and `step`), else 0, a session each. Once loaded, its slot holds what its model says
+/// (`worker::places_of`: with no `contexts` set, the number Qwen4's plan chose at its load).
 pub(super) fn batches(spec: &ModelSpec) -> usize {
     if spec.settings.get("batches").and_then(serde_json::Value::as_bool) != Some(true) {
         return 0;
     }
     spec.settings
         .get("contexts")
-        .and_then(serde_json::Value::as_u64)
-        .map_or(1, |n| (n as usize).max(1))
+        .and_then(serde_json::Value::as_f64)
+        .filter(|n| n.is_finite() && n.fract() == 0.0 && *n >= 1.0)
+        .map_or(1, |n| n as usize)
+}
+
+/// The plan of a model that places itself on `device` at its settings, where the engine has its planner: Qwen4's
+/// (`ml/qwen4.js`, [`crate::ops::qwen4::preview`]). `None` for another model, or one whose files are not its own.
+pub(super) fn self_plan(spec: &ModelSpec, device: &Device) -> Option<moqui_ml_proto::types::PlanReport> {
+    if !places_itself(spec) || spec.script.file_name().and_then(|name| name.to_str()) != Some("qwen4.js") {
+        return None;
+    }
+    crate::ops::qwen4::preview::report_of(&spec.dir, &spec.files, &spec.settings, &device::device_name(device))
 }
 
 /// The host bytes `spec`'s settings give it for parked conversations (`parked_mb`).
 fn parked_bytes(spec: &ModelSpec) -> u64 {
+    setting_mb(spec, "parked_mb")
+}
+
+/// The host bytes a MiB setting of `spec`'s gives it (`parked_mb`, Qwen4's engram row cache `engram_cache_mb`), 0 when
+/// it has none.
+fn setting_mb(spec: &ModelSpec, key: &str) -> u64 {
     spec.settings
-        .get("parked_mb")
+        .get(key)
         .and_then(serde_json::Value::as_f64)
+        .filter(|mb| mb.is_finite())
         .map_or(0, |mb| (mb.max(0.0) as u64) * MIB)
 }
 
@@ -1307,7 +1366,7 @@ impl Inner {
                 gpu: None,
                 need: Need {
                     weights_bytes: 0,
-                    working_bytes: working_of(&spec.need) + parked_bytes(spec),
+                    working_bytes: working_of(&spec.need) + parked_bytes(spec) + setting_mb(spec, "engram_cache_mb"),
                     exact: true,
                 },
             };
@@ -1614,12 +1673,12 @@ impl Inner {
         control: Arc<Control>,
         need: &Need,
         device: Device,
-    ) -> Result<Sender<ToWorker>, SessionError> {
+    ) -> Result<(Sender<ToWorker>, usize), SessionError> {
         let fail = |kind| SessionError::new(&spec.id, spec.mode, kind);
         let memory = device.clone();
         let heap = script_heap_bytes(self.config.heap_floor_mb, need);
         let (tx, inbox) = mpsc::channel();
-        let (loaded_tx, loaded): (Sender<Result<(), SessionError>>, Receiver<_>) = mpsc::channel();
+        let (loaded_tx, loaded): (Sender<Result<usize, SessionError>>, Receiver<_>) = mpsc::channel();
         let hook = Arc::clone(&self.hooks.logger);
         let model = spec.id.clone();
         let weak = Arc::downgrade(self);
@@ -1662,7 +1721,7 @@ impl Inner {
             .map_err(|e| fail(ErrorKind::Load(format!("the session thread did not start: {e}"))))?;
         let limit = self.config.load_timeout.saturating_add(self.config.stop_grace);
         match loaded.recv_timeout(limit) {
-            Ok(Ok(())) => Ok(tx),
+            Ok(Ok(places)) => Ok((tx, places)),
             Ok(Err(err)) => Err(err),
             Err(RecvTimeoutError::Timeout) => {
                 control.kill();

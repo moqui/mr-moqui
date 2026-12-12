@@ -22,9 +22,11 @@
 //   replaces it). The context is `max_tokens` (an admin's `contextLength`), 8192 when not set; the attention cache is
 //   allocated for all of it at load, so the plan refuses a context that does not fit. The placement settings:
 //   `kv_cache` (`auto`, `f32`, `f16`, `fp8`), `second_device` (`auto`: another CUDA GPU when the first lacks room;
-//   `none`; `cuda:N`), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`, `reserve_mb`, `decode_threads`,
+//   `none`; `cuda:N`), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`, `reserve_mb`, `reserve_others_mb`
+//   (what contexts the plan chooses leave on each GPU for the other models, 8192), `decode_threads`,
 //   `mtp_drafts` (tokens the block drafts a step, 2; 0 loads no block), and `contexts` (conversations held on the
-//   device at once, each with its caches for the whole context, 1).
+//   device at once, each with its caches for the whole context; when not set, as many as the plan finds room for
+//   beside the weights, 1 to 8). The model says them as `contexts`, the sessions the engine shares it among.
 // - **Thinking.** `reasoning_effort` (`off`, `low`, `high`, `xhigh`: the template's; the conf's levels send it) says how
 //   much it thinks, `off` not at all; without it `enable_thinking` (false) says whether, at the template's `high`.
 // - **Sampling.** `temperature`, `top_k`, `top_p`, `min_p`, `presence_penalty` and `repetition_penalty`, each a call
@@ -86,18 +88,19 @@ function load(weights, conf) {
     const engram = file_of(weights, c.engram, /-00002-of-00002\.gguf$/, "engram")
     const context = pick("max_tokens", {}, c, 8192)
     const drafts = pick("mtp_drafts", {}, c, 2)
-    const contexts = Math.max(1, Math.floor(pick("contexts", {}, c, 1)))
+    const asked = pick("contexts", {}, c, null)
     const q = new ec.ml.Qwen4(body, engram, {
         device: c.device,
         second_device: c.second_device,
         context,
-        contexts,
+        contexts: given(asked) ? Math.max(1, Math.floor(asked)) : undefined,
         kv_cache: c.kv_cache,
         mtp: drafts > 0,
         prefill_chunk: c.prefill_chunk,
         cpu_expert_layers: c.cpu_expert_layers,
         engram_cache_mb: c.engram_cache_mb,
         reserve_mb: c.reserve_mb,
+        reserve_others_mb: c.reserve_others_mb,
         decode_threads: c.decode_threads
     })
     const tok = q.tokenizer()
@@ -109,11 +112,14 @@ function load(weights, conf) {
         if (id !== null) eos.add(id)
     }
     const slots = []
-    // every conversation is a snapshot of a slot's context, or resumed into its caches: the caches allocated once
-    for (let i = 0; i < contexts; i++) slots.push({root: q.context(), key: null, running: false})
+    // every conversation is a snapshot of a slot's context, or resumed into its caches: the caches allocated once, for
+    // as many contexts as the plan made room for
+    for (let i = 0; i < q.contexts; i++) slots.push({root: q.context(), key: null, running: false})
     return C.chat_model(tok, template, c, {
         q,
         slots,
+        // the sessions the engine lets share the model: a place each (its plan's number when the settings set none)
+        contexts: slots.length,
         eos,
         context,
         drafts,

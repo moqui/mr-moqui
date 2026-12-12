@@ -31,8 +31,8 @@ R2); [Mechanical.md](Mechanical.md), the renames and type changes that need no j
    section 8 (the decisions, which govern).
 2. Read the domain's entity definitions in full, with their extensions and views: under
    `runtime/components/addon/mr-mantle/entity/<domain>/` for Mantle, `runtime/components/base/framework/entity/` for
-   the framework. The Moqui Java definitions are in `../moqui/framework/entity` and
-   `../moqui/runtime/component/mantle-udm/entity`, for what an entity was before the port.
+   the framework. The Moqui Java definitions are in the Java checkout beside this one (`../moqui`): the framework's
+   `framework/entity` and its mantle-udm component's `entity` directory, for what an entity was before the port.
 3. For each proposal that touches the domain, find what the code does: the services and scripts
    (`runtime/components/addon/*/service`, `script`, and for the framework `runtime/components/base/*/service` and the
    Rust in `crates/`), the screens (`runtime/components/addon/mr-marble`, `mr-boss`, `mr-pass`, and

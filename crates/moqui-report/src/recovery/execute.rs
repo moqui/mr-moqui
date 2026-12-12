@@ -164,7 +164,9 @@ pub(crate) fn start(
     };
     let token = moqui_core::user::random_string(32).map_err(fail)?;
     let tx = entity.transactions_for(ACTION)?;
-    let mut row = tx.run(TransactionAttribute::ForceNew, None, || {
+    // the key is unique (MON_ACTION_IDEM_UQ): of two members persisting one decision's action at once (an escalation
+    // takes no lease), the second's insert fails and it answers the first's row (plans/Data-Model-Review.md, fault T5)
+    let created = tx.run(TransactionAttribute::ForceNew, None, || {
         let mut row = entity.make_value(ACTION)?;
         row.set_sequenced_id_primary(entity)?;
         for name in ["decisionId", "incidentId", "action", "target", "adapterId", "scopeKey"] {
@@ -180,7 +182,16 @@ pub(crate) fn start(
         row.set("verifyAfterDate", stamp(now + verify_after));
         row.create(entity)?;
         Ok(row)
-    })?;
+    });
+    let mut row = match created {
+        Ok(row) => row,
+        Err(err) => {
+            if let Some(existing) = entity.find(ACTION)?.eq("idempotencyKey", Value::string(&key)).one()? {
+                return Ok(Some(existing));
+            }
+            return Err(err);
+        }
+    };
     incident::add_evidence(
         entity,
         &field(&row, "incidentId"),

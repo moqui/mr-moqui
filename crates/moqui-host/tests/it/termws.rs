@@ -1148,6 +1148,81 @@ fn run_as_person_refuses_a_user_with_no_os_account_and_an_administrator_names_on
     );
     let (listed, _) = terminal_service(&gate, "john.doe", "find#TerminalOsAccounts", &[]);
     assert!(listed["accounts"].as_array().unwrap().is_empty(), "{listed}");
+
+    // the mapping is the account's, by its id (plans/Data-Model-Review.md, fault S1): an administrator renames the
+    // account, which keeps its OS account, and gives the old username to a new account, which does not get it
+    let (_, errors) = terminal_service(
+        &gate,
+        "john.doe",
+        "store#TerminalOsAccount",
+        &[("username", "john.doe"), ("osUsername", "johnd")],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    {
+        let factory = gate.server.factory();
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        let old = facade
+            .find("moqui.security.UserAccount")
+            .unwrap()
+            .eq("username", moqui_lib::object::Value::string("john.doe"))
+            .one()
+            .unwrap()
+            .expect("john.doe");
+        let old_id = moqui_lib::object::to_plain_string(old.get("userId").unwrap());
+        let mut renamed = facade.make_value("moqui.security.UserAccount").unwrap();
+        renamed.set("userId", moqui_lib::object::Value::string(&old_id));
+        renamed.set("username", moqui_lib::object::Value::string("john.renamed"));
+        renamed.update(&facade).unwrap();
+        let mut taker = facade.make_value("moqui.security.UserAccount").unwrap();
+        taker.set("userId", moqui_lib::object::Value::string("TERM_NAME_TAKER"));
+        taker.set("username", moqui_lib::object::Value::string("john.doe"));
+        for field in [
+            "currentPassword",
+            "passwordSalt",
+            "passwordHashType",
+            "passwordBase64",
+            "passwordSetDate",
+            "userFullName",
+        ] {
+            if let Some(value) = old.get(field) {
+                taker.set(field, value.clone());
+            }
+        }
+        taker.create(&facade).unwrap();
+        // the same groups, so the new account may open host sessions and is refused for its OS account alone
+        let groups = facade
+            .find("moqui.security.UserGroupMember")
+            .unwrap()
+            .eq("userId", moqui_lib::object::Value::string(&old_id))
+            .list()
+            .unwrap();
+        for group in groups.values() {
+            let mut member = group.clone();
+            member.set("userId", moqui_lib::object::Value::string("TERM_NAME_TAKER"));
+            member.create(&facade).unwrap();
+        }
+    }
+    gate.server.factory().flush_sessions().unwrap();
+    let (listed, _) = terminal_service(&gate, "john.renamed", "find#TerminalOsAccounts", &[]);
+    let accounts = listed["accounts"].as_array().unwrap();
+    assert_eq!(accounts.len(), 1, "{listed}");
+    assert_eq!(
+        accounts[0]["username"], "john.renamed",
+        "the account kept its OS account: {listed}"
+    );
+    assert_eq!(accounts[0]["osUsername"], "johnd");
+    let taker = Page::signed_in(gate.server.address(), "john.doe");
+    let refused = taker.call(
+        "open",
+        Some(serde_json::json!({"kind": "host", "profileName": "plain"})),
+    );
+    assert_eq!(
+        refused["reasonCode"], "noOsAccount",
+        "an account given another's old username has no OS account: {refused}"
+    );
 }
 
 /// A host session as another OS account, live (plans/archive/Terminal-Fancy2.md §4.6): on a Linux server set up for it (a

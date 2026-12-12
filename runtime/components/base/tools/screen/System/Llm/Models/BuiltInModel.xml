@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- A catalog model's setup, from the Built-in page's Set up (plans/Qwen4-Local.md §6, "Setting up a local model";
+    docs/ai/Built-In-Models.md, "Setting up a model"): where it would load at its settings before a load (a model that
+    places itself: its own plan, the model helper's answer) and its last load's refusal with the numbers; the GPU build
+    of the model helper it wants when that is not here; the settings its catalog entry offers, each changed alone and
+    checked by its type, applied at its next load; and for a chat model an LlmModel on the local endpoint for agents.
+    The services are org.moqui.agent.LocalModelServices (crates/moqui-llm/src/local/admin_setup.rs), each needing
+    AgentAdmin. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Set up" default-menu-index="3" default-menu-include="false">
+
+    <parameter name="localModelId" required="true"/>
+
+    <transition name="builtIn"><default-response url="../BuiltIn"/></transition>
+    <!-- a choice setting's choices, for its drop-down -->
+    <transition name="settingChoices" read-only="true">
+        <actions>
+            <service-call name="org.moqui.agent.LocalModelServices.get#LocalModelSetup" out-map="found"
+                    in-map="{localModelId: localModelId, settingName: settingName}"/>
+            <script><![CDATA[
+                const setting = Array.from(found?.settingList || [])[0]
+                const match = String(term || '').toLowerCase()
+                const options = Array.from(setting?.choiceList || []).map(row => ({value: row.choice, label: row.choice}))
+                ec.web.sendJsonResponse(options.filter(row => !match || row.label.toLowerCase().includes(match)))
+            ]]></script>
+        </actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="storeSetting">
+        <service-call name="org.moqui.agent.LocalModelServices.store#LocalModelSetting" out-map="storeOut"
+                in-map="{localModelId: localModelId, settingName: settingName, value: value ?? ''}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">${settingName}: ${storeOut.valueText}. It applies at the model's next load.</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="makeAgentModel">
+        <service-call name="org.moqui.agent.LocalModelServices.create#LocalModelAgentModel" out-map="agentOut"
+                in-map="{localModelId: localModelId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Made model ${agentOut.modelId} on the local endpoint: bind Assist or another feature to it</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+
+    <actions>
+        <service-call name="org.moqui.agent.LocalModelServices.get#LocalModelSetup" out-map="context"
+                in-map="{localModelId: localModelId}" ignore-error="true"/>
+        <script><![CDATA[
+            recordFound = !!name
+            settingRows = Array.from(settingList || [])
+            planRows = Array.from(planList || [])
+        ]]></script>
+    </actions>
+    <widgets>
+        <container id="SetupHeader" style="row items-center q-mb-sm">
+            <link url="builtIn" text="Built-in models" icon="sym_o_arrow_back" link-type="anchor" style="q-mr-md"/>
+            <label type="h6" style="q-my-none" text="${recordFound ? 'Set up ' + name : 'Not available'}"/>
+        </container>
+        <section name="SetupSection" condition="recordFound"><widgets>
+            <label type="p" style="m-muted" condition="description" text="${description}"/>
+            <label type="p" style="text-warning" condition="helperText" text="${helperText}"/>
+
+            <section name="PlanSection" condition="placesItself || refusedText"><widgets>
+            <container-box id="SetupPlanBox"><box-header title="Where it would load"/><box-body>
+                <section-iterate name="PlanLines" list="planRows" entry="planRow"><widgets>
+                    <label type="p" style="q-mb-xs" text="${planRow.line}"/>
+                </widgets></section-iterate>
+                <label type="p" style="text-negative" condition="planRefused" text="${planRefused}"/>
+                <label type="p" style="m-muted" condition="planNote" text="${planNote}"/>
+                <label type="p" style="text-negative" condition="refusedText" text="${refusedText}"/>
+                <label type="p" style="text-caption m-muted" condition="planText" text="${planText}"/>
+            </box-body></container-box>
+            </widgets></section>
+
+            <container-box id="SetupSettingsBox"><box-header title="Its settings"/><box-body-nopad>
+                <label type="p" style="q-pa-md m-muted q-mb-none" text="${appliedText}"/>
+                <form-list name="SettingList" list="settingRows" skip-form="true" paginate="false">
+                    <field name="title"><default-field title="Setting"><display/></default-field></field>
+                    <field name="valueText"><default-field title="Value"><display/></default-field></field>
+                    <field name="sourceText"><default-field title="From"><display/></default-field></field>
+                    <field name="allowedText"><default-field title="Takes"><display/></default-field></field>
+                    <field name="description"><default-field title="What it does"><display/></default-field></field>
+                    <field name="actions"><default-field title="">
+                        <container-dialog id="ChangeSetting_${settingName}" button-text="Change" icon="sym_o_edit" width="560" title="Change ${title}">
+                            <label type="p" text="${description ?? ''}"/>
+                            <label type="p" style="m-muted" text="It takes ${allowedText}. Empty clears it, and the catalog's value or the model's own applies. It applies at the model's next load."/>
+                            <form-single name="ChangeSetting_${settingName}" transition="storeSetting"
+                                    map="{localModelId: localModelId, settingName: settingName, value: storedValue}">
+                                <field name="localModelId"><default-field><hidden/></default-field></field>
+                                <field name="settingName"><default-field><hidden/></default-field></field>
+                                <field name="value">
+                                    <conditional-field condition="pickValue == true" title="Value" tooltip="Empty clears it">
+                                        <drop-down allow-empty="true">
+                                            <dynamic-options transition="settingChoices" server-search="true" min-length="0"
+                                                    parameter-map="{localModelId: localModelId, settingName: settingName}"/>
+                                        </drop-down>
+                                    </conditional-field>
+                                    <default-field title="Value" tooltip="Empty clears it"><text-line size="20"/></default-field>
+                                </field>
+                                <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                            </form-single>
+                        </container-dialog>
+                    </default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="title"/><field-ref name="valueText"/></column>
+                        <column><field-ref name="allowedText"/><field-ref name="actions"/></column>
+                    </columns>
+                </form-list>
+                <label type="p" style="q-pa-md m-muted" condition="!settingRows.length" text="Its catalog entry offers no settings to set here; Settings on the Built-in page takes their JSON."/>
+            </box-body-nopad></container-box>
+
+            <section name="AgentSection" condition="mode == 'chat'"><widgets>
+            <container-box id="SetupAgentBox"><box-header title="Its use by agents"/><box-body>
+                <label type="p" text="${agentText}"/>
+                <link url="makeAgentModel" link-type="hidden-form-link" text="Make a model for agents" icon="sym_o_smart_toy"
+                        condition="canMakeAgent" parameter-map="{localModelId: localModelId}"/>
+            </box-body></container-box>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

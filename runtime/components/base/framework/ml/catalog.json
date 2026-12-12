@@ -722,7 +722,23 @@
         "sv",
         "cs"
       ],
-      "working_memory_mb": 3072
+      "working_memory_mb": 3072,
+      "settings_offered": [
+        {"name": "enable_thinking", "title": "Thinking", "type": "boolean", "unset": "false", "description": "Whether it thinks when a call does not say."},
+        {"name": "temperature", "type": "number", "min": 0, "max": 2, "description": "Sampling temperature, when a call gives none."},
+        {"name": "top_k", "type": "integer", "min": 0, "max": 1000, "description": "Sampling from the most likely tokens only, when a call gives no top_k."},
+        {"name": "top_p", "type": "number", "min": 0, "max": 1, "description": "Sampling from the tokens of this much probability, when a call gives no top_p."},
+        {"name": "repetition_penalty", "type": "number", "min": 0.5, "max": 2, "unset": "1 (none)", "description": "Divides the likelihood of a repeated token, when a call gives none."},
+        {"name": "max_conversations", "title": "Kept conversations", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "Conversations whose caches are kept between turns."}
+      ],
+      "agent": {
+        "tier": "fast",
+        "max_output": 2048,
+        "reasoning": {
+          "none": {"enable_thinking": false},
+          "high": {"enable_thinking": true}
+        }
+      }
     },
     {
       "id": "qwen3-4b-q4_k_m",
@@ -773,13 +789,29 @@
         "sv",
         "cs"
       ],
-      "working_memory_mb": 3584
+      "working_memory_mb": 3584,
+      "settings_offered": [
+        {"name": "enable_thinking", "title": "Thinking", "type": "boolean", "unset": "false", "description": "Whether it thinks when a call does not say."},
+        {"name": "temperature", "type": "number", "min": 0, "max": 2, "description": "Sampling temperature, when a call gives none."},
+        {"name": "top_k", "type": "integer", "min": 0, "max": 1000, "description": "Sampling from the most likely tokens only, when a call gives no top_k."},
+        {"name": "top_p", "type": "number", "min": 0, "max": 1, "description": "Sampling from the tokens of this much probability, when a call gives no top_p."},
+        {"name": "repetition_penalty", "type": "number", "min": 0.5, "max": 2, "unset": "1 (none)", "description": "Divides the likelihood of a repeated token, when a call gives none."},
+        {"name": "max_conversations", "title": "Kept conversations", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "Conversations whose caches are kept between turns."}
+      ],
+      "agent": {
+        "tier": "fast",
+        "max_output": 2048,
+        "reasoning": {
+          "none": {"enable_thinking": false},
+          "high": {"enable_thinking": true}
+        }
+      }
     },
     {
       "id": "qwen4-35b-a3b-ud-q4_k_xl",
       "mode": "chat",
       "name": "Qwen4 35B-A3B (UD-Q4_K_XL)",
-      "description": "A large mixture-of-experts chat model (35B weights, about 3B active a token) at about 4.5 bits, for tool use, coding and long documents: on one or two CUDA GPUs of 16 GB, the experts that do not fit in RAM, its multi-token prediction drafting 2 tokens a step. 131072 tokens of context by default; 262144 with the fp8 cache (kv_cache) on two GPUs. Conversations past the one on the GPUs are parked in RAM (parked_mb) and resumed when they go on. Sampling at the model card's settings, by thinking or not.",
+      "description": "A large mixture-of-experts chat model (35B weights, about 3B active a token) at about 4.5 bits, for tool use, coding and long documents: on one or two CUDA GPUs of 16 GB, the experts that do not fit in RAM, its multi-token prediction drafting 2 tokens a step. 131072 tokens of context by default; 262144 with the fp8 cache (kv_cache) on two GPUs. As many conversations as the GPUs hold beside the weights stay there (contexts), and those past them are parked in RAM (parked_mb) and resumed when they go on. Sampling at the model card's settings, by thinking or not.",
       "script": "component://framework/ml/qwen4.js",
       "settings": {
         "places_itself": true,
@@ -788,7 +820,6 @@
         "second_device": "auto",
         "mtp_drafts": 2,
         "top_k": 20,
-        "contexts": 1,
         "parked_mb": 8192,
         "batches": true
       },
@@ -836,7 +867,40 @@
         "cs"
       ],
       "devices": ["gpu"],
-      "working_memory_mb": 12288
+      "keeps_up_on": ["cuda"],
+      "working_memory_mb": 12288,
+      "settings_offered": [
+        {"name": "contexts", "title": "Contexts on the GPUs", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPUs hold beside the weights, 1 to 8", "description": "Conversations held on the GPUs at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM."},
+        {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on a GPU and f32 on the CPU; fp8 takes half of f16's memory, for 262144 tokens of context on two GPUs."},
+        {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3"], "description": "A second GPU that holds the first layers whole: auto takes another CUDA GPU when the first lacks room; none keeps those layers' experts in RAM."},
+        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "Tokens the multi-token prediction block drafts a step; 0 loads no block (less memory, slower replies)."},
+        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
+        {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},
+        {"name": "cpu_expert_layers", "title": "Layers with experts in RAM", "type": "integer", "min": 0, "max": 64, "unset": "as many on the GPU as fit", "description": "The layers, from the first, whose experts stay in RAM."},
+        {"name": "prefill_chunk", "title": "Prompt piece (tokens)", "type": "integer", "min": 16, "max": 16384, "unset": "512", "description": "The longest piece a prompt runs in on the GPU; it bounds the GPU's working area."},
+        {"name": "reserve_mb", "title": "GPU memory left alone (MiB)", "type": "integer", "min": 0, "max": 65536, "unset": "512", "description": "Memory of each GPU the plan leaves for the driver and other programs."},
+        {"name": "reserve_others_mb", "title": "Kept for other models (MiB)", "type": "integer", "min": 0, "max": 262144, "unset": "8192 a GPU: the 1.7B speech models and the embedder", "description": "Memory on each GPU it uses that the contexts its plan chooses leave for the other models; the first context, and contexts set here, are not held to it."},
+        {"name": "engram_cache_mb", "title": "Engram row cache (MiB)", "type": "integer", "min": 0, "max": 65536, "unset": "none", "description": "RAM for a cache of the engram's rows in front of the disk, for a slow disk or little RAM."},
+        {"name": "decode_threads", "title": "Decode threads", "type": "integer", "min": 0, "max": 1024, "max_of": "cpus", "unset": "a quarter of the logical CPUs", "description": "The threads a decode step's work in RAM runs on; 0 is all of them."},
+        {"name": "enable_thinking", "title": "Thinking", "type": "boolean", "unset": "false", "description": "Whether it thinks when a call gives no reasoning effort (the agents' reasoning levels give one)."},
+        {"name": "temperature", "type": "number", "min": 0, "max": 2, "unset": "the model card's: 1.0 thinking, 0.7 not", "description": "Sampling temperature, when a call gives none."},
+        {"name": "top_k", "type": "integer", "min": 0, "max": 1000, "description": "Sampling from the most likely tokens only, when a call gives no top_k."},
+        {"name": "top_p", "type": "number", "min": 0, "max": 1, "unset": "the model card's: 0.95 thinking, 0.8 not", "description": "Sampling from the tokens of this much probability, when a call gives no top_p."},
+        {"name": "min_p", "type": "number", "min": 0, "max": 1, "unset": "0", "description": "Leaves out the tokens less likely than this share of the most likely one."},
+        {"name": "presence_penalty", "type": "number", "min": 0, "max": 2, "unset": "the model card's: 0 thinking, 1.5 not", "description": "Makes a token already in the reply less likely, when a call gives none."},
+        {"name": "repetition_penalty", "type": "number", "min": 0.5, "max": 2, "unset": "1 (none)", "description": "Divides the likelihood of a repeated token, when a call gives none."}
+      ],
+      "agent": {
+        "tier": "balanced",
+        "max_output": 16000,
+        "reasoning": {
+          "none": {"reasoning_effort": "off"},
+          "low": {"reasoning_effort": "low"},
+          "medium": {"reasoning_effort": "low"},
+          "high": {"reasoning_effort": "high"},
+          "max": {"reasoning_effort": "xhigh"}
+        }
+      }
     },
     {
       "id": "qwen4-35b-a3b-ud-iq4_nl",
@@ -899,7 +963,38 @@
         "cs"
       ],
       "devices": ["gpu"],
-      "working_memory_mb": 3072
+      "keeps_up_on": ["metal"],
+      "working_memory_mb": 3072,
+      "settings_offered": [
+        {"name": "contexts", "title": "Contexts on the GPU", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPU holds beside the weights, 1 to 8", "description": "Conversations held on the GPU at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM."},
+        {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on the GPU; fp8, its own, takes half of f16's memory, for 65536 tokens of context on a Mac of 32 GB."},
+        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "Tokens the multi-token prediction block drafts a step; 0 loads no block (less memory, slower replies)."},
+        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
+        {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},
+        {"name": "cpu_expert_layers", "title": "Layers with experts in RAM", "type": "integer", "min": 0, "max": 64, "unset": "as many on the GPU as fit", "description": "The layers, from the first, whose experts stay in RAM."},
+        {"name": "prefill_chunk", "title": "Prompt piece (tokens)", "type": "integer", "min": 16, "max": 16384, "unset": "512", "description": "The longest piece a prompt runs in on the GPU; it bounds the GPU's working area."},
+        {"name": "reserve_mb", "title": "Memory left alone (MiB)", "type": "integer", "min": 0, "max": 65536, "unset": "512", "description": "Memory the plan leaves for the system and other programs."},
+        {"name": "engram_cache_mb", "title": "Engram row cache (MiB)", "type": "integer", "min": 0, "max": 65536, "unset": "none", "description": "RAM for a cache of the engram's rows in front of the disk, for a slow disk or little RAM."},
+        {"name": "decode_threads", "title": "Decode threads", "type": "integer", "min": 0, "max": 1024, "max_of": "cpus", "unset": "a quarter of the logical CPUs", "description": "The threads a decode step's work in RAM runs on; 0 is all of them."},
+        {"name": "enable_thinking", "title": "Thinking", "type": "boolean", "unset": "false", "description": "Whether it thinks when a call gives no reasoning effort (the agents' reasoning levels give one)."},
+        {"name": "temperature", "type": "number", "min": 0, "max": 2, "unset": "the model card's: 1.0 thinking, 0.7 not", "description": "Sampling temperature, when a call gives none."},
+        {"name": "top_k", "type": "integer", "min": 0, "max": 1000, "description": "Sampling from the most likely tokens only, when a call gives no top_k."},
+        {"name": "top_p", "type": "number", "min": 0, "max": 1, "unset": "the model card's: 0.95 thinking, 0.8 not", "description": "Sampling from the tokens of this much probability, when a call gives no top_p."},
+        {"name": "min_p", "type": "number", "min": 0, "max": 1, "unset": "0", "description": "Leaves out the tokens less likely than this share of the most likely one."},
+        {"name": "presence_penalty", "type": "number", "min": 0, "max": 2, "unset": "the model card's: 0 thinking, 1.5 not", "description": "Makes a token already in the reply less likely, when a call gives none."},
+        {"name": "repetition_penalty", "type": "number", "min": 0.5, "max": 2, "unset": "1 (none)", "description": "Divides the likelihood of a repeated token, when a call gives none."}
+      ],
+      "agent": {
+        "tier": "balanced",
+        "max_output": 16000,
+        "reasoning": {
+          "none": {"reasoning_effort": "off"},
+          "low": {"reasoning_effort": "low"},
+          "medium": {"reasoning_effort": "low"},
+          "high": {"reasoning_effort": "high"},
+          "max": {"reasoning_effort": "xhigh"}
+        }
+      }
     }
   ]
 }

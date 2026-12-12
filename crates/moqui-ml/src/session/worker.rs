@@ -251,12 +251,13 @@ struct Loaded {
     runtime: Runtime,
 }
 
-/// The session thread's body: start, report the load on `loaded`, then serve messages until the channel closes or the
-/// session ends (a panic, a poisoned runtime, a failed reset).
+/// The session thread's body: start, report the load on `loaded` (with the sessions a shared model holds at once,
+/// [`places_of`]), then serve messages until the channel closes or the session ends (a panic, a poisoned runtime, a
+/// failed reset).
 pub(super) fn run(
-    start: Start,
+    mut start: Start,
     control: Arc<Control>,
-    loaded: Sender<Result<(), SessionError>>,
+    loaded: Sender<Result<usize, SessionError>>,
     inbox: Receiver<ToWorker>,
 ) {
     quickjs_oxide::engine::api::core::declare_thread_stack(STACK);
@@ -269,7 +270,10 @@ pub(super) fn run(
     control.finish();
     let mut session = match made {
         Ok(Ok(session)) if !control.closed() => {
-            let _ = loaded.send(Ok(()));
+            if start.batch > 0 {
+                start.batch = places_of(&session, start.batch);
+            }
+            let _ = loaded.send(Ok(start.batch));
             session
         }
         Ok(Ok(_)) => {
@@ -472,6 +476,21 @@ fn call_load(
         .call(&load, Value::Object(script.clone()), &[weights, conf])
         .map_err(|e| ErrorKind::Load(error_text(&mut context.clone(), control, e)))?;
     settle(runtime, &mut cx, model).map_err(|e| ErrorKind::Load(error_text(&mut context.clone(), control, e)))
+}
+
+/// The sessions a model sessions share holds at once, as its loaded model says them (its `contexts`: Qwen4's are its
+/// plan's when its settings set none), else `asked`, what its settings said.
+fn places_of(session: &Loaded, asked: usize) -> usize {
+    let mut cx = session.context.clone();
+    get(&mut cx, &session.model, "contexts")
+        .ok()
+        .and_then(|value| match value {
+            Value::Int(n) => Some(f64::from(n)),
+            Value::Float(f) => Some(f),
+            _ => None,
+        })
+        .filter(|n| n.is_finite() && *n >= 1.0)
+        .map_or(asked, |n| n as usize)
 }
 
 /// A fresh model state for the next caller: `reset(model)` when the script has it, else `load` again (cheap by the

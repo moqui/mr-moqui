@@ -583,7 +583,8 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="displayUserId" related="userId"/></relationship>
         <index name="DEVICE_CRED_CODE" unique="true"><index-field name="registrationCodeHash"/></index>
         <index name="DEVICE_CRED_USER"><index-field name="displayUserId"/></index>
-        <index name="DEVICE_CRED_OPKEY"><index-field name="operationKey"/></index>
+        <!-- unique: two registrations at once under one key cannot both make a device (plans/Data-Model-Review.md, fault T5) -->
+        <index name="DEVICE_CRED_OPKEY_UQ" unique="true"><index-field name="operationKey"/></index>
     </entity>
     <entity entity-name="UserSshKey" package="moqui.security" use="configuration" cache="never">
         <description>A public key a user logs in with on the built-in SSH server (ssh-server@enabled, on ssh-server@port). The key is matched by its

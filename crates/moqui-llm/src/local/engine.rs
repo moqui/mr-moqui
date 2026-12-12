@@ -84,7 +84,8 @@ use moqui_ml_meta::device::DeviceKind;
 use moqui_ml_meta::store::need::{device_class, need_of_files_with, HeldOn, Need};
 use moqui_ml_meta::store::{mib, Fetch, Progress, Status, Store, StoreError};
 use moqui_ml_proto::types::{
-    self as ml, Chunk, DownloadPolicy, ErrorKind, ModelSpec, Pcm, Request, Response, SessionError,
+    self as ml, quantizes, weight_files, Chunk, DownloadPolicy, ErrorKind, ModelSpec, Pcm, Request, Response,
+    SessionError,
 };
 
 use moqui_core::context::ExecutionContextFactory;
@@ -431,6 +432,16 @@ pub struct BuiltIn {
     /// The files locations (model and resolved directory) found to be mount points in this run, for rows that record
     /// none.
     files_mounts: Mutex<HashSet<(String, PathBuf)>>,
+    /// Each model's last load that was refused or failed, when and why (with an admission refusal's numbers, or its
+    /// script's own, as Qwen4's plan says them), until it next opens ([`BuiltIn::refusal`]).
+    refusals: Mutex<HashMap<String, Refused>>,
+}
+
+/// A model's load that was refused or failed: when, and the engine's words with their numbers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub at: Instant,
+    pub message: String,
 }
 
 /// A catalog model's `filesLocation` and `filesMounted` as its row has them.
@@ -448,6 +459,21 @@ pub struct Resolved {
     pub device: DeviceKind,
     /// Why it is not the first choice, when it is not (a GPU variant that did not fit or open).
     pub fallback: Option<String>,
+}
+
+/// Why a family's GPU variant `id` is passed over for not fitting `device` ([`BuiltIn::family_session`]): a variant
+/// that places itself, its own plan's refusal at its settings (with the plan's numbers: its need on the host is not its
+/// need on the GPU); any other, its need and the GPU's free memory.
+pub(crate) fn too_large(id: &str, device: DeviceKind, report: &ml::FitReport) -> String {
+    match report.plan.as_ref().and_then(|plan| plan.refused.as_ref()) {
+        Some(refused) => format!("{id} does not fit {} at its settings: {refused}", device.name()),
+        None => format!(
+            "{id} does not fit {}'s memory ({} needed, {} free)",
+            device.name(),
+            mib(report.need.total()),
+            report.free.map_or_else(|| "unknown".to_string(), mib)
+        ),
+    }
 }
 
 /// A family's variants in the order a session tries them, each with the device it opens on: with a GPU, the variants
@@ -595,7 +621,14 @@ impl BuiltIn {
             runtime: settings.runtime.clone(),
             files_taken: Mutex::new(HashMap::new()),
             files_mounts: Mutex::new(HashSet::new()),
+            refusals: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Model `id`'s last load that was refused (it did not fit: the admission's numbers) or failed (its script's
+    /// error, which for a model that places itself has its plan's numbers), when it has not opened since.
+    pub fn refusal(&self, id: &str) -> Option<Refused> {
+        lock(&self.refusals).get(id).cloned()
     }
 
     /// Takes every catalog model's files location from its row ([`BuiltIn::apply_files_location`]), as the engine
@@ -1050,30 +1083,16 @@ impl BuiltIn {
     /// need then estimated from their catalog sizes).
     fn catalog_spec(&self, entry: &CatalogEntry, row: Option<&LocalModelRow>) -> Result<ModelSpec, String> {
         let script = self.sources.script(&entry.script)?;
-        let mut spec = ModelSpec::from_catalog(entry, &self.store, script, self.held_on_for(None, None))
-            .map_err(|error| error.to_string())?;
-        spec.lib_roots.clone_from(&self.lib_roots);
-        if let Some(row) = row {
-            spec.settings = merged_settings(&spec.settings, row);
-            (spec.device, spec.engine) = row_device(row)?;
-            if row.dtype.is_some() {
-                spec.dtype.clone_from(&row.dtype);
-            }
-            if row.dtype.is_some() || row.device.is_some() {
-                // measured as the store measures the entry's own (Store::need): each file as it loads, with the
-                // settings' `quantize` where the device quantizes
-                let weights = weight_files(&self.store, entry, false);
-                spec.need = need_of_files_with(
-                    &weights,
-                    spec.dtype.as_deref(),
-                    self.held_on_for(spec.device, spec.engine),
-                    quantizes(&spec.settings),
-                    spec.need.working_bytes,
-                )
-                .map_err(|error| error.to_string())?;
-            }
-        }
-        Ok(spec)
+        let own = row.map(LocalModelRow::own_settings);
+        // the standalone helper builds its specs from its settings file the same way (moqui-ml-proto)
+        ModelSpec::from_catalog_own(
+            entry,
+            &self.store,
+            script,
+            self.lib_roots.clone(),
+            own.as_ref(),
+            &|device, asked| self.held_on_for(device, asked),
+        )
     }
 
     /// [`BuiltIn::hand_spec`], kept while the row and the file metadata of its location, directory and script are
@@ -1407,13 +1426,7 @@ impl BuiltIn {
             if on_gpu && more {
                 let report = self.engine.fit_report(&spec);
                 if report.fit == ml::Fit::TooLarge {
-                    let why = format!(
-                        "{} does not fit {}'s memory ({} needed, {} free)",
-                        entry.id,
-                        device.name(),
-                        mib(report.need.total()),
-                        report.free.map_or_else(|| "unknown".to_string(), mib)
-                    );
+                    let why = too_large(&entry.id, *device, &report);
                     self.said_fallback(family, &entry.id, &why);
                     fallback.get_or_insert(why);
                     continue;
@@ -1498,7 +1511,26 @@ impl BuiltIn {
             affinity,
         };
         let who = caller_key.map_or_else(caller, str::to_string);
-        let session = self.engine.open_bounded(spec, &who, Json::Object(options), bounds)?;
+        let opened = self.engine.open_bounded(spec, &who, Json::Object(options), bounds);
+        match &opened {
+            Ok(_) => {
+                lock(&self.refusals).remove(&spec.id);
+            }
+            Err(error)
+                if matches!(
+                    error.kind,
+                    ErrorKind::Admission(_) | ErrorKind::Load(_) | ErrorKind::Script(_)
+                ) =>
+            {
+                let refused = Refused {
+                    at: Instant::now(),
+                    message: error.to_string(),
+                };
+                lock(&self.refusals).insert(spec.id.clone(), refused);
+            }
+            Err(_) => {}
+        }
+        let session = opened?;
         call.note_opened(&spec.id);
         Ok(session)
     }
@@ -1977,21 +2009,9 @@ impl TranscribeStream for Stream {
 }
 
 /// `base` (a catalog entry's settings) with a row's over it: its `settingsJson`, `contextLength` as `max_tokens` and
-/// `dtype`.
+/// `dtype` ([`ml::OwnSettings::merged`]).
 fn merged_settings(base: &Json, row: &LocalModelRow) -> Json {
-    let mut settings = base.as_object().cloned().unwrap_or_default();
-    if let Some(Json::Object(own)) = &row.settings {
-        for (key, value) in own {
-            settings.insert(key.clone(), value.clone());
-        }
-    }
-    if let Some(tokens) = row.context_length {
-        settings.insert("max_tokens".to_string(), Json::from(tokens));
-    }
-    if let Some(dtype) = &row.dtype {
-        settings.insert("dtype".to_string(), Json::from(dtype.clone()));
-    }
-    Json::Object(settings)
+    row.own_settings().merged(base)
 }
 
 /// What model `name` needs in memory with `store` and `catalog`: a catalog model's files as they are in the store
@@ -2036,22 +2056,6 @@ pub fn need_for(
         working_bytes(row, &found.weights),
     )
     .ok()
-}
-
-/// Whether a model's settings ask its script to quantize (`quantize: "q8_0"`), as the store's need reads them.
-fn quantizes(settings: &Json) -> bool {
-    settings.get("quantize").is_some_and(Json::is_string)
-}
-
-/// A catalog model's weight files in `store` (only those there when `present`), each with how its script loads it.
-fn weight_files(store: &Store, entry: &CatalogEntry, present: bool) -> Vec<(PathBuf, FileLoad)> {
-    entry
-        .weight_files()
-        .filter_map(|file| {
-            let path = store.file_path(&entry.id, &file.path).ok()?;
-            (!present || path.is_file()).then(|| (path, file.load.clone()))
-        })
-        .collect()
 }
 
 /// The weight files of a model added by hand, each loaded whole and quantized as its settings say (no catalog entry
@@ -2103,12 +2107,7 @@ pub(crate) fn device_of(row: &LocalModelRow) -> Result<Option<DeviceKind>, Strin
 /// A row's device and the engine it asks for (`burn-cpu`: Burn's Flex; plans/archive/ML-Helper.md H7), as
 /// `moqui_ml_proto::types::parse_device` reads them.
 pub(crate) fn row_device(row: &LocalModelRow) -> Result<(Option<DeviceKind>, Option<ml::TensorEngine>), String> {
-    let Some(text) = row.device.as_deref() else {
-        return Ok((None, None));
-    };
-    ml::parse_device(text)
-        .map(|(device, engine)| (Some(device), engine))
-        .map_err(|error| format!("its device {text:?}: {error}"))
+    row.own_settings().device()
 }
 
 /// The working memory of a model added by hand: its settings' `working_memory_mb`; else for a chat model's GGUF its
