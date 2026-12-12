@@ -1962,6 +1962,20 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
+   The check never changes a column's type or a table's key, so the changes of December 2026 are made by hand on a
+   database made before them. On Postgres:
+
+   ```sql
+   ALTER TABLE git_deployment ALTER COLUMN fetch_token_hash TYPE TEXT;
+   DROP TABLE terminal_os_account; DROP TABLE terminal_session_share;
+   ```
+
+   On MySQL, the same with `MODIFY COLUMN fetch_token_hash TEXT`, and `business_dataset`'s `field_seq_ids` and
+   `condition_seq_ids` to `TEXT` (Postgres keeps every text field as `TEXT` already).
+
+   The two terminal tables are made again at the next start, keyed by the user's id; name the OS accounts again
+   ([Terminal](ui/Terminal.md#os-accounts)).
+
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 
 ### Optional services

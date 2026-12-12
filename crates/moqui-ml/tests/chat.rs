@@ -640,13 +640,18 @@ fn a_whole_cache_is_reused_only_by_a_prompt_with_all_of_its_messages() {
     let (other, _) = cached(json!([system, user("what is the time")]));
     assert_eq!(other, 0, "another conversation");
     // the first conversation's next turn: its messages, then the generation prompt's tokens
-    let next = json!([system, user("what is the weather"), {"role": "assistant", "content": reply}, user("and tomorrow")]);
+    let next =
+        json!([system, user("what is the weather"), {"role": "assistant", "content": reply}, user("and tomorrow")]);
     let (reused, two) = cached(next.clone());
     let first_input = one["usage"]["input"].as_u64().unwrap();
-    assert!(reused + 3 >= first_input && reused < two["usage"]["input"].as_u64().unwrap(), "{reused}: {two}");
+    assert!(
+        reused + 3 >= first_input && reused < two["usage"]["input"].as_u64().unwrap(),
+        "{reused}: {two}"
+    );
     // a guess at what the first conversation said next (its start, then a reply and a question of the guesser's):
     // its cache is now the second turn's, which the guess does not have whole, so nothing is reused
-    let guess = json!([system, user("what is the weather"), {"role": "assistant", "content": "sunny"}, user("and today")]);
+    let guess =
+        json!([system, user("what is the weather"), {"role": "assistant", "content": "sunny"}, user("and today")]);
     let (guessed, _) = cached(guess);
     assert_eq!(guessed, 0, "a guess at another conversation's turn");
     // the conversation goes on with its own cache, kept beside the others
@@ -1146,6 +1151,20 @@ fn pieces_are_whole_characters_and_reasoning_is_counted() {
 // ---------------------------------------------------------------------------------------------------------------------
 // The real models (opt-in)
 
+/// The devices the real models run on (tests/common/mod.rs `real_devices`), one entry a device: a GGUF's activations
+/// are f32 whatever the device, as its norms are.
+fn real_chat_devices() -> Vec<common::RealDevice> {
+    let mut seen = Vec::new();
+    common::real_devices()
+        .into_iter()
+        .filter(|d| {
+            let new = !seen.contains(&d.kind);
+            seen.push(d.kind);
+            new
+        })
+        .collect()
+}
+
 fn real_dir(name: &str) -> PathBuf {
     models_dir().join(name)
 }
@@ -1183,39 +1202,69 @@ fn real_qwen3_1_7b_logits_match_transformers() {
     let scratch = scratch("real-logits");
     let script = logits_script(&scratch);
     let file = "Qwen3-1.7B-Q8_0.gguf";
-    let engine = engine(DeviceKind::Cpu);
-    let mut s = spec("real-logits", Mode::Embed, script, &dir, &[file], json!({"file": file}));
-    s.need.working_bytes = 2 << 30;
-    let session = engine.open(&s, "test", json!({})).expect("open");
     let ids: Vec<u64> = reference["ids"]
         .as_array()
         .unwrap()
         .iter()
         .map(|v| v.as_u64().unwrap())
         .collect();
-    let got = logits_of(&session, &ids);
-    // the reference keeps each position's top 20 logits by id: compare those, and the top token
-    for (pos, (row, top)) in got.iter().zip(reference["top"].as_array().unwrap()).enumerate() {
-        let mut worst = 0f32;
-        for pair in top.as_array().unwrap() {
-            let (id, value) = (pair[0].as_u64().unwrap() as usize, pair[1].as_f64().unwrap() as f32);
-            worst = worst.max((row[id] - value).abs());
-        }
-        let best = argmaxes(std::slice::from_ref(row))[0];
-        println!(
-            "position {pos}: top token {best} (reference {}), max diff {worst:.4}",
-            top[0][0]
+    for device in real_chat_devices() {
+        let engine = engine(device.kind);
+        let mut s = spec(
+            "real-logits",
+            Mode::Embed,
+            script.clone(),
+            &dir,
+            &[file],
+            json!({"file": file}),
         );
-        assert_eq!(best as u64, top[0][0].as_u64().unwrap(), "the top token at {pos}");
-        // candle multiplies Q8_0 weights by activations quantized to 8 bits too (as llama.cpp does), where the
-        // reference multiplies the dequantized weights in f32: logits of 20 to 30 move by up to about one
-        assert!(worst < 1.5, "position {pos}: the top logits differ by {worst}");
+        s.need.working_bytes = 2 << 30;
+        let session = engine.open(&s, "test", json!({})).expect("open");
+        let got = logits_of(&session, &ids);
+        // the reference keeps each position's top 20 logits by id: compare those, and the top token
+        for (pos, (row, top)) in got.iter().zip(reference["top"].as_array().unwrap()).enumerate() {
+            let mut worst = 0f32;
+            for pair in top.as_array().unwrap() {
+                let (id, value) = (pair[0].as_u64().unwrap() as usize, pair[1].as_f64().unwrap() as f32);
+                worst = worst.max((row[id] - value).abs());
+            }
+            let best = argmaxes(std::slice::from_ref(row))[0];
+            println!(
+                "{}: position {pos}: top token {best} (reference {}), max diff {worst:.4}",
+                device.name, top[0][0]
+            );
+            assert_eq!(
+                best as u64,
+                top[0][0].as_u64().unwrap(),
+                "{}: the top token at {pos}",
+                device.name
+            );
+            // candle's CPU multiplies Q8_0 weights by activations quantized to 8 bits too (as llama.cpp does), where
+            // the reference multiplies the dequantized weights in f32: logits of 20 to 30 move by up to about one. A
+            // GPU multiplies by the activations in f32, or for many rows rounded to f16.
+            assert!(
+                worst < 1.5,
+                "{}: position {pos}: the top logits differ by {worst}",
+                device.name
+            );
+        }
+        common::print_vulkan_fallbacks(&device.name, device.kind);
+        drop(session);
+        engine.shutdown();
     }
 }
 
 fn real_title_and_summary(file_dir: &str, file: &str) {
+    for device in real_chat_devices() {
+        println!("{file} on {}", device.name);
+        real_title_and_summary_on(file_dir, file, device.kind);
+        common::print_vulkan_fallbacks(&device.name, device.kind);
+    }
+}
+
+fn real_title_and_summary_on(file_dir: &str, file: &str, device: DeviceKind) {
     let dir = real_dir(file_dir);
-    let engine = engine(DeviceKind::Cpu);
+    let engine = engine(device);
     let session = engine
         .open(&real_spec(&dir, file, json!({"max_tokens": 8192})), "test", json!({}))
         .expect("open");
@@ -1263,14 +1312,28 @@ fn real_qwen3_1_7b_writes_a_title_and_a_summary() {
     real_title_and_summary("qwen3-1.7b-q8_0", "Qwen3-1.7B-Q8_0.gguf");
 }
 
+#[test]
+#[ignore = "needs runtime/models/qwen3-4b-q4_k_m (opt-in)"]
+fn real_qwen3_4b_writes_a_title_and_a_summary() {
+    real_title_and_summary("qwen3-4b-q4_k_m", "Qwen3-4B-Q4_K_M.gguf");
+}
+
 /// Ten turns of one conversation on Qwen3-1.7B: each turn reuses the kept prefix (the template renders the last reply
 /// without the generation prompt's empty think block, so a turn cuts the cache back to there), and the kept cache's
 /// buffers stay near what it holds, far from a whole context (8192 positions of 224 KiB).
 #[test]
 #[ignore = "needs runtime/models/qwen3-1.7b-q8_0 (opt-in)"]
 fn real_qwen3_1_7b_ten_turns_keep_the_cache_bounded() {
+    for device in real_chat_devices() {
+        println!("on {}", device.name);
+        ten_turns_on(device.kind);
+        common::print_vulkan_fallbacks(&device.name, device.kind);
+    }
+}
+
+fn ten_turns_on(device: DeviceKind) {
     let dir = real_dir("qwen3-1.7b-q8_0");
-    let engine = engine(DeviceKind::Cpu);
+    let engine = engine(device);
     let session = engine
         .open(&real_spec(&dir, "Qwen3-1.7B-Q8_0.gguf", json!({})), "test", json!({}))
         .expect("open");
@@ -1352,6 +1415,8 @@ fn timings_of_the_real_ggufs() {
             json!([user("Hi")]),
             json!({"temperature": 0, "max_tokens": 4}),
         );
+        common::print_vulkan_fallbacks("warm-up", device);
+        common::print_vulkan_profile("warm-up", device);
         let (_, result) = generate(
             &session,
             json!([user(&format!(
@@ -1359,6 +1424,8 @@ fn timings_of_the_real_ggufs() {
             ))]),
             json!({"temperature": 0, "max_tokens": 128, "enable_thinking": false}),
         );
+        common::print_vulkan_fallbacks(entry, device);
+        common::print_vulkan_profile(entry, device);
         let t = &result["timings"];
         let input = result["usage"]["input"].as_f64().unwrap();
         let output = result["usage"]["output"].as_f64().unwrap();
@@ -1370,6 +1437,36 @@ fn timings_of_the_real_ggufs() {
             input / prefill_ms * 1000.0,
             (output - 1.0).max(1.0) / decode_ms * 1000.0,
             resident_mib()
+        );
+        // As llama-bench measures (pp512, tg128), best of three: a prompt of about 500 tokens alone (one token out,
+        // each round's text new to the cache), and 128 tokens decoded after a short prompt. With
+        // CANDLE_VULKAN_PROFILE=1, the GPU time by kernel of the last round of each.
+        let (mut pp, mut tg) = (0f64, 0f64);
+        for round in 0..3 {
+            let (_, first) = generate(
+                &session,
+                json!([user(&format!(
+                    "Round {round}. {}",
+                    "A lazy dog sleeps under the quick brown fox. ".repeat(50)
+                ))]),
+                json!({"temperature": 0, "max_tokens": 1, "enable_thinking": false}),
+            );
+            let ms = first["timings"]["prefill_ms"].as_f64().unwrap().max(1.0);
+            pp = pp.max(first["usage"]["input"].as_f64().unwrap() / ms * 1000.0);
+        }
+        common::print_vulkan_profile("prompt alone", device);
+        for _ in 0..3 {
+            let (_, decode) = generate(
+                &session,
+                json!([user("Count from one to a hundred, in words.")]),
+                json!({"temperature": 0, "max_tokens": 128, "enable_thinking": false}),
+            );
+            let ms = decode["timings"]["decode_ms"].as_f64().unwrap().max(1.0);
+            tg = tg.max((decode["usage"]["output"].as_f64().unwrap() - 1.0).max(1.0) / ms * 1000.0);
+        }
+        common::print_vulkan_profile("decode alone", device);
+        println!(
+            "  {entry} | {device:?} | prompt alone {pp:.0} tok/s | 128 decoded after a short prompt {tg:.1} tok/s"
         );
         drop(session);
         engine.shutdown();
