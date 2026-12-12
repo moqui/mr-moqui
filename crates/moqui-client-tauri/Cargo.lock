@@ -381,8 +381,7 @@ dependencies = [
 [[package]]
 name = "candle-core"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d11c8be87cfbaef9ebb62fb3f850d1fc8e00cc1d11d393fdbe55a4d5c2cdb325"
+source = "git+https://github.com/moqui/candle?rev=e563ded8e6f6e910d900834e42ba81e673650b6e#e563ded8e6f6e910d900834e42ba81e673650b6e"
 dependencies = [
  "accelerate-src",
  "byteorder",
@@ -412,8 +411,7 @@ dependencies = [
 [[package]]
 name = "candle-metal-kernels"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e9fdf9f3fb13fb677fec22802f85515e4bdf9a2b8fa153efb5454eced755932"
+source = "git+https://github.com/moqui/candle?rev=e563ded8e6f6e910d900834e42ba81e673650b6e#e563ded8e6f6e910d900834e42ba81e673650b6e"
 dependencies = [
  "block2",
  "half",
@@ -428,12 +426,12 @@ dependencies = [
 [[package]]
 name = "candle-nn"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "437fabe77547c2447c7bdf3cc946e19db29a2832440176b419f77c80b0a9a05e"
+source = "git+https://github.com/moqui/candle?rev=e563ded8e6f6e910d900834e42ba81e673650b6e#e563ded8e6f6e910d900834e42ba81e673650b6e"
 dependencies = [
  "accelerate-src",
  "candle-core",
  "candle-metal-kernels",
+ "float8",
  "half",
  "libc",
  "num-traits",

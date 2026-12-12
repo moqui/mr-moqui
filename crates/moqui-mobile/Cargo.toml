@@ -104,6 +104,9 @@ exclude = ["patches"]
 # wry with its Android IPC and initialization scripts for the main frame of the app's own origins (patches/README.md).
 [patch.crates-io]
 wry = { path = "patches/wry" }
+# candle 0.11.1 at moqui's fork, which moqui-ml's Qwen4 does not build without (docs/Build-Test.md Forks)
+candle-core = { git = "https://github.com/moqui/candle", rev = "e563ded8e6f6e910d900834e42ba81e673650b6e" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "e563ded8e6f6e910d900834e42ba81e673650b6e" }
 # stun-proto and stun-types at moqui's fork, as the repository's workspace has them (docs/Build-Test.md Forks), so the
 # source release (./moq source-archive) vendors one copy of each.
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
