@@ -629,7 +629,8 @@ impl Plan {
             return Err(Error::Device(format!(
                 "Qwen4 needs {:.1} GB of memory here, and {:.1} GB is to be had ({} of the GPU's working set free, {} of \
                  RAM available): close other programs, or lower its context (max_tokens), hold its cache at fp8 \
-                 (kv_cache) or draft no tokens (mtp_drafts 0)",
+                 (kv_cache), draft no tokens (mtp_drafts 0) or keep the first layers' experts on the CPU \
+                 (cpu_expert_layers)",
                 gb(fixed + device_experts),
                 gb(budget),
                 free.map_or("an unknown amount".to_string(), |f| format!("{:.1} GB", gb(f))),
