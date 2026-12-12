@@ -427,8 +427,24 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
         drafted run parts from the plain one at margins up to 0.63, where f16's were 0.21: a key or value the batched
         and single kernels differ in can round a whole step apart. On the way: the fork's CUDA casts to and from e4m3
         named the wrong kernels.
-     3. *QSA:* the indexer (its projections and norms, an f16 or fp8 cache of a raw and a pooled key a position), the
-        top-2048 choice, and sparse attention for prompts and decode.
+     3. *QSA.* First version done (2026-12-11), right and slow; the fast one next.
+        - `qsa::Indexer` beside each attention layer, the MTP block's too. Raw keys come from `k_proj`. A block of 4's
+          key is their mean, normalized and rotated to its first position, kept in a buffer of the context's blocks
+          (f32, 1.4 KB a token over the 11 layers; the plan counts it). The incomplete block's raw keys are the only
+          other state, so a step back keeps those rows (as the convolutions do) and cuts the blocks by length.
+        - Queries: 4 heads, normalized and rotated. A block's score is the sum of the heads' `relu(q . k) / sqrt(128)`.
+          The best 512 of the blocks a token sees, and its own incomplete block, are what it attends to: our fork's
+          `attention_gated_selected` (the per-token kernel reading a list of positions).
+        - The blocks are scored on the GPU and picked on the host, which is the slow part: a 12,000-token prompt 2,070
+          tok/s, against 3,430 dense and llama.cpp's 4,830. Decode at short context 103.7 tok/s against 105.5 without
+          it (the indexer's few small operations a layer).
+        - `long_context_on_cuda` (llama.cpp's 32 greedy tokens after 3,000 and 12,000 tokens of this plan, fed in):
+          at 3,000 the log probabilities within 0.030 of llama.cpp's on average with QSA and 0.033 dense. At 12,000,
+          where QSA keeps a sixth of the positions, 0.111 against 0.172 dense, our top token llama.cpp's 29 and 27
+          times of 32. The rest is likely ties among blocks scored a little differently (ours f32).
+        - Next: the choice on the GPU (a radix select of each row's 512 best), the blocks' scores fused, a decode
+          kernel that splits the positions over blocks (68 us for 2048 positions now), a prompt kernel on the tensor
+          cores over each group of tokens' picks (as llama.cpp groups 8), and the block keys at f16 or fp8.
      4. *Several contexts:* see below.
    - *The settings*, a model's (the catalog entry's `settings` with its `LlmLocalModel.settingsJson` merged over them,
      which the System app edits), named as `chat.js`' are:

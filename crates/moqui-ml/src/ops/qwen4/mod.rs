@@ -32,6 +32,7 @@ pub mod mtp;
 pub mod ngram;
 pub mod placement;
 pub mod ple;
+pub mod qsa;
 pub mod row_cache;
 
 pub use attention::{Attention, AttentionState};
@@ -44,6 +45,7 @@ pub use mtp::{DraftStats, Mtp, MtpState};
 pub use ngram::{NgramHash, NgramHistory};
 pub use placement::{KvCache, ModelSizes, PlacementConfig, Plan};
 pub use ple::{Ple, PleState};
+pub use qsa::{Indexer, IndexerState};
 pub use row_cache::{CacheStats, RowCache};
 
 use crate::error::{Error, OpContext, Result};

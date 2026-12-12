@@ -24,6 +24,7 @@ fn sizes() -> ModelSizes {
         layer_dense: vec![GIB / 4; 4],
         layer_kv_per_token: vec![0; 4],
         layer_state: vec![0; 4],
+        layer_index_per_token: vec![0; 4],
         mtp: 0,
         mtp_kv_per_token: 0,
         cpu_prompts: vec![false; 4],

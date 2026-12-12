@@ -36,6 +36,7 @@ use super::mtp::Mtp;
 use super::ngram::{NgramHash, NgramHistory};
 use super::placement::{ModelSizes, PlacementConfig, Plan};
 use super::ple::{Ple, PleState};
+use super::qsa::Indexer;
 use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::{Linear, LinearWeight};
 use crate::tensor::{DType, Device, Tensor};
@@ -64,6 +65,11 @@ impl Gguf {
             content,
             device: device.clone(),
         })
+    }
+
+    /// Whether the file has the tensor `name`.
+    fn has(&self, name: &str) -> bool {
+        self.content.tensor_infos.contains_key(name)
     }
 
     fn fail(&self, e: impl std::fmt::Display) -> Error {
@@ -258,6 +264,9 @@ pub struct Placement {
     pub mtp: bool,
     /// The attention caches' element type (f32 on the CPU; f16 on a GPU halves them).
     pub kv_cache: DType,
+    /// Whether the attention layers run QSA's indexer (the model's sparse attention past about 2048 positions);
+    /// without it they attend to every position (to compare).
+    pub qsa: bool,
 }
 
 /// A quarter of the logical CPUs, at least one: about where a decode step's expert products use up the memory's
@@ -277,6 +286,7 @@ impl Placement {
             split: None,
             mtp: false,
             kv_cache: DType::F32,
+            qsa: true,
         }
     }
 }
@@ -312,8 +322,8 @@ pub struct Checkpoint {
 #[derive(Debug, Clone)]
 pub enum MixerTrail {
     Linear(super::delta_net::DeltaTrail),
-    /// The cache's length before the call.
-    Full(usize),
+    /// The cache's length before the call, and its indexer's rows (QSA).
+    Full(usize, Option<Tensor>),
 }
 
 impl Qwen4 {
@@ -352,6 +362,11 @@ impl Qwen4 {
             g.usize("attention.key_length")?,
         );
         let (rope_dims, rope_theta) = (g.usize("rope.dimension_count")?, g.f64("rope.freq_base")?);
+        // QSA: the indexer's sizes, and each layer's block (0 for none).
+        let index_heads = g.usize("attention.indexer.head_count").unwrap_or(0);
+        let index_dim = g.usize("attention.indexer.key_length").unwrap_or(0);
+        let index_top_k = g.usize("attention.indexer.top_k").unwrap_or(0);
+        let compress = g.u64s("attention.compress_ratios").unwrap_or_default();
         let top_k = g.usize("expert_used_count")?;
 
         // The MTP block's layer is loaded as the layers are, on the main device, after them.
@@ -412,6 +427,26 @@ impl Qwen4 {
                     rope_dims,
                     inv_freq: Attention::inv_freq(rope_dims, rope_theta, &layer_device)?,
                     eps,
+                    indexer: match compress.get(il).copied().unwrap_or(0) as usize {
+                        block
+                            if block > 0 && placement.qsa && index_heads > 0 && g.has(&p("indexer.q_proj.weight")) =>
+                        {
+                            Some(Indexer {
+                                q: g.linear(&p("indexer.q_proj.weight"))?,
+                                k: g.linear(&p("indexer.k_proj.weight"))?,
+                                q_norm: g.dense(&p("indexer.q_norm.weight"), None)?,
+                                k_norm: g.dense(&p("indexer.k_norm.weight"), None)?,
+                                heads: index_heads,
+                                dim: index_dim,
+                                rope_dims,
+                                inv_freq: Attention::inv_freq(rope_dims, rope_theta, &layer_device)?,
+                                block,
+                                top_k: index_top_k,
+                                eps,
+                            })
+                        }
+                        _ => None,
+                    },
                 })
             };
             // The layers the main device has no room for hold their experts on the expert device (a second GPU), or
@@ -594,6 +629,7 @@ impl Qwen4 {
                 .map(|d| (d, plan.second_layers)),
             mtp: config.mtp,
             kv_cache,
+            qsa: true,
         };
         let mut model = Self::load_on(body, engram, &placement)?;
         model.prefill_chunk = config.prefill_chunk;
@@ -652,7 +688,13 @@ impl Qwen4 {
             }
             match (&cp.mixers[il], &mut state.mixers[il]) {
                 (MixerTrail::Linear(trail), MixerState::Linear(s)) => *s = trail.state_after(keep)?,
-                (MixerTrail::Full(len), MixerState::Full(s)) => s.len = len + keep,
+                (MixerTrail::Full(len, rows), MixerState::Full(s)) => {
+                    s.len = len + keep;
+                    if let (Some(rows), Some(index), Mixer::Full(attn)) = (rows, s.index.as_mut(), &layer.mixer) {
+                        let block = attn.indexer.as_ref().map_or(1, |ix| ix.block);
+                        *index = index.after(rows, *len, keep, block)?;
+                    }
+                }
                 _ => return Err(Error::op(OP, &[], format!("layer {il}'s trail is not its mixer's"))),
             }
         }
@@ -735,10 +777,12 @@ impl Qwen4 {
                     }
                     (Mixer::Linear(net), MixerState::Linear(s)) => (net.forward(&mix.mixed, s)?, "linear_attn_out"),
                     (Mixer::Full(attn), MixerState::Full(s)) => {
+                        let len = s.len;
+                        let (out, rows) = attn.forward_recorded(&mix.mixed, s)?;
                         if record {
-                            trails.push(MixerTrail::Full(s.len));
+                            trails.push(MixerTrail::Full(len, rows));
                         }
-                        (attn.forward(&mix.mixed, s)?, "attn_output")
+                        (out, "attn_output")
                     }
                     _ => return Err(Error::op(OP, &[], format!("layer {il}'s state is not its mixer's"))),
                 };

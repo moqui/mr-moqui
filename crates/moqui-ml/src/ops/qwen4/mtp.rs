@@ -168,7 +168,9 @@ impl Qwen4 {
         while out.len() < n {
             // 1. Drafts: the confirmed pairs, then a chain of the block's own residual.
             let (res, l) = self.mtp_forward(&pend_h, &pend_t, &mut mtp)?;
+            // The chained drafts' rows go: the cache's length and the indexer's state back to the confirmed pairs'.
             let confirmed = mtp.attn.len;
+            let confirmed_index = mtp.attn.index.clone();
             let mut drafted = vec![argmax_rows(&l)?[0]];
             let mut last = res.narrow(0, pend_t.len() - 1, 1).op(OP, &[("res", &res)])?;
             while drafted.len() < drafts {
@@ -177,6 +179,7 @@ impl Qwen4 {
                 last = res;
             }
             mtp.attn.len = confirmed;
+            mtp.attn.index = confirmed_index;
             // 2. The check: the last token and the drafts.
             let mut batch = vec![*out.last().expect("a token")];
             batch.extend_from_slice(&drafted);

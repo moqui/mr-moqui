@@ -303,6 +303,7 @@ fn agrees_on_cuda() {
         split: split_from_env(),
         mtp: std::env::var_os("MOQUI_QWEN4_MTP").is_some(),
         kv_cache: kv_cache_from_env(),
+        qsa: std::env::var_os("MOQUI_QWEN4_DENSE").is_none(),
     };
     let started = std::time::Instant::now();
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
@@ -365,6 +366,7 @@ fn decode_on_cuda() {
         split: split_from_env(),
         mtp: std::env::var_os("MOQUI_QWEN4_MTP").is_some(),
         kv_cache: kv_cache_from_env(),
+        qsa: std::env::var_os("MOQUI_QWEN4_DENSE").is_none(),
     };
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
     if std::env::var_os("MOQUI_QWEN4_COLD_ENGRAM").is_some() {
@@ -774,6 +776,7 @@ fn rollback_on_cuda() {
         split: split_from_env(),
         mtp: false,
         kv_cache: kv_cache_from_env(),
+        qsa: std::env::var_os("MOQUI_QWEN4_DENSE").is_none(),
     };
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
     let prompt = REFERENCE[1].prompt;
@@ -832,6 +835,7 @@ fn mtp_on_cuda() {
         split: split_from_env(),
         mtp: true,
         kv_cache: kv_cache_from_env(),
+        qsa: std::env::var_os("MOQUI_QWEN4_DENSE").is_none(),
     };
     let mut model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
     model.prefill_chunk = 512;
@@ -898,4 +902,105 @@ fn mtp_on_cuda() {
             }
         }
     }
+}
+
+/// Past QSA's 2048 positions: 3000 tokens of text (`testdata/qwen4/long_3000.json`; `MOQUI_QWEN4_LONG=12000` for
+/// 12000), then llama.cpp's 32 greedy tokens after them fed in, our log probabilities against llama.cpp's (QSA too).
+/// `MOQUI_QWEN4_DENSE` runs every position's attention instead, to compare; the placement as `decode_on_cuda`'s
+/// (`MOQUI_QWEN4_SPLIT`, `MOQUI_QWEN4_KV`).
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB) and a CUDA GPU of 16 GB"]
+fn long_context_on_cuda() {
+    let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let reference: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(format!(
+            "{}/testdata/qwen4/long_{}.json",
+            env!("CARGO_MANIFEST_DIR"),
+            env("MOQUI_QWEN4_LONG", 3000)
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let prompt: Vec<u32> = reference["prompt"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap() as u32)
+        .collect();
+    let top: Vec<(u32, f32)> = reference["top"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p[0].as_u64().unwrap() as u32, p[1].as_f64().unwrap() as f32))
+        .collect();
+    let device = Device::from_candle(&candle_core::Device::new_cuda(env("MOQUI_QWEN4_CUDA", 0)).unwrap());
+    let placement = Placement {
+        device: device.clone(),
+        cpu_expert_layers: env("MOQUI_QWEN4_CPU_EXPERT_LAYERS", 0),
+        engram_cache: 0,
+        decode_threads: moqui_ml::ops::qwen4::model::default_decode_threads(),
+        split: split_from_env(),
+        mtp: false,
+        kv_cache: kv_cache_from_env(),
+        qsa: std::env::var_os("MOQUI_QWEN4_DENSE").is_none(),
+    };
+    let mut model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
+    model.prefill_chunk = 512;
+    let mut state = model.state(prompt.len() + 64).unwrap();
+    let started = std::time::Instant::now();
+    let mut lp = log_softmax(&model.forward(&prompt, &mut state).unwrap());
+    let took = started.elapsed().as_secs_f32();
+    println!(
+        "{} tokens in {took:.2}s ({:.0} tok/s), {}",
+        prompt.len(),
+        prompt.len() as f32 / took,
+        if placement.qsa { "QSA" } else { "dense" }
+    );
+    let mut order: Vec<u32> = (0..lp.len() as u32).collect();
+    order.sort_by(|&a, &b| lp[b as usize].total_cmp(&lp[a as usize]));
+    let ours: Vec<(u32, f32)> = order[..5].iter().map(|&i| (i, lp[i as usize])).collect();
+    println!("  top 5  {ours:?}");
+    println!("  llama  {top:?}");
+    // llama.cpp's 32 greedy tokens fed in: at each step its token's log probability against ours, and how far it is
+    // below our best.
+    let generated: Vec<u32> = reference["generated"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap() as u32)
+        .collect();
+    let steps = reference["steps"].as_array().unwrap();
+    let (mut sum, mut worst, mut top1, mut close) = (0f32, 0f32, 0, 0);
+    for (step, &next) in generated.iter().enumerate() {
+        let theirs = steps[step]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p[0].as_u64().unwrap() as u32 == next)
+            .map(|p| p[1].as_f64().unwrap() as f32)
+            .unwrap();
+        let diff = (lp[next as usize] - theirs).abs();
+        let best = lp.iter().cloned().fold(f32::MIN, f32::max);
+        let gap = best - lp[next as usize];
+        sum += diff;
+        worst = worst.max(diff);
+        top1 += usize::from(gap == 0.0);
+        close += usize::from(gap <= 0.35);
+        lp = log_softmax(&model.forward(&[next], &mut state).unwrap());
+    }
+    let n = generated.len();
+    println!(
+        "  llama.cpp's {n} tokens: log probabilities within {:.3} of ours on average, {worst:.3} at most; our top {top1} times, within 0.35 of it {close} times",
+        sum / n as f32
+    );
+    assert!(
+        close * 10 >= n * 9,
+        "llama.cpp's tokens within 0.35 of our best only {close} of {n} times"
+    );
+    assert!(
+        sum / (n as f32) < 0.15,
+        "llama.cpp's log probabilities differ from ours by {} on average",
+        sum / n as f32
+    );
 }

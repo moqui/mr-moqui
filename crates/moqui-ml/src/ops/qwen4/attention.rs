@@ -25,8 +25,8 @@
 //! (`qk_norm_rope`), the keys and values written into a cache sized for the context (`kv_write`), and causal attention
 //! with the gate (`attention_gated`).
 //!
-//! The model's sparse attention (QSA: an indexer picks at most 2048 cached tokens for each query) is left out: up to
-//! that many tokens it keeps them all, so dense attention is exact there.
+//! The model's sparse attention (QSA, [`super::qsa`]): an indexer picks the cached positions each token attends to,
+//! at most 2048 and its own block's; up to about that many it picks them all.
 
 use candle_nn::fused::AttentionShape;
 
@@ -34,6 +34,7 @@ use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::Linear;
 use crate::tensor::{DType, Device, Tensor};
 
+use super::qsa::{Indexer, IndexerState};
 use super::{fused, on_candle};
 
 const OP: &str = "qwen4.attention";
@@ -59,6 +60,8 @@ pub struct Attention {
     /// The rotation's inverse frequencies, `theta^(-2i / rope_dims)` for each pair, `(rope_dims / 2,)` on the device.
     pub inv_freq: Tensor,
     pub eps: f64,
+    /// QSA's indexer, where the layer has one (and the placement runs it).
+    pub indexer: Option<Indexer>,
 }
 
 /// The keys and values so far: a cache `(2, kv_heads, capacity, head_dim)` (keys, then values) and the positions
@@ -67,6 +70,8 @@ pub struct Attention {
 pub struct AttentionState {
     pub cache: Tensor,
     pub len: usize,
+    /// The indexer's, for a layer with one.
+    pub index: Option<IndexerState>,
 }
 
 impl Attention {
@@ -81,11 +86,20 @@ impl Attention {
     /// An empty cache of `capacity` positions on `device`, of `dtype` (f32; on CUDA f16 too).
     pub fn state(&self, capacity: usize, device: &Device, dtype: DType) -> Result<AttentionState> {
         let cache = Tensor::zeros((2, self.kv_heads, capacity, self.head_dim), dtype, device).op(OP, &[])?;
-        Ok(AttentionState { cache, len: 0 })
+        let index = match &self.indexer {
+            Some(ix) => Some(ix.state(capacity, device)?),
+            None => None,
+        };
+        Ok(AttentionState { cache, len: 0, index })
     }
 
     /// The layer's output for `x` `(T, d)`, whose tokens follow the state's.
     pub fn forward(&self, x: &Tensor, state: &mut AttentionState) -> Result<Tensor> {
+        Ok(self.forward_recorded(x, state)?.0)
+    }
+
+    /// [`Self::forward`], with the indexer's rows a step back reads ([`IndexerState::after`]), for a layer with one.
+    pub fn forward_recorded(&self, x: &Tensor, state: &mut AttentionState) -> Result<(Tensor, Option<Tensor>)> {
         let (t, _) = x.dims2().op(OP, &[("x", x)])?;
         let (hk, dh) = (self.kv_heads, self.head_dim);
         let capacity = state.cache.dim(2).op(OP, &[("cache", &state.cache)])?;
@@ -95,6 +109,14 @@ impl Attention {
                 message: format!("{} tokens after {} fill the context of {capacity}", t, state.len),
             });
         }
+        // The indexer reads the layer's input first, as llama.cpp's graph orders it.
+        let (sel, rows) = match (&self.indexer, state.index.as_mut()) {
+            (Some(ix), Some(index)) => {
+                let (sel, rows) = ix.select(x, index)?;
+                (sel, Some(rows))
+            }
+            _ => (None, None),
+        };
         let qg = self.q.forward(x)?;
         let k = self.k.forward(x)?;
         let v = self.v.forward(x)?;
@@ -122,12 +144,16 @@ impl Attention {
         let cache = on_candle(OP, &state.cache)?;
         candle_nn::fused::kv_write(&cache, &k, &v, state.len).map_err(fail)?;
         let scale = 1.0 / (dh as f32).sqrt();
+        let sel = match &sel {
+            Some(s) => Some(on_candle(OP, s)?),
+            None => None,
+        };
         let attn = fused(
             OP,
             &operands,
-            candle_nn::fused::attention_gated(&q, &cache, &qgc, state.len, scale),
+            candle_nn::fused::attention_gated_selected(&q, &cache, &qgc, state.len, scale, sel.as_ref()),
         )?;
         state.len += t;
-        self.o.forward(&attn)
+        Ok((self.o.forward(&attn)?, rows))
     }
 }

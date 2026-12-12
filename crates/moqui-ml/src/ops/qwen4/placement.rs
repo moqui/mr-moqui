@@ -156,6 +156,9 @@ pub struct ModelSizes {
     pub layer_dense: Vec<u64>,
     pub layer_kv_per_token: Vec<u64>,
     pub layer_state: Vec<u64>,
+    /// By layer, QSA's block keys per token (f32, a key of `indexer.key_length` a block; 0 for a layer without
+    /// an indexer). Counted with the layer's cache wherever it is.
+    pub layer_index_per_token: Vec<u64>,
     /// The MTP block's weights (its layer and the parts around it; not its indexer) and its cache per token.
     pub mtp: u64,
     pub mtp_kv_per_token: u64,
@@ -191,6 +194,7 @@ impl ModelSizes {
             layer_dense: vec![0; layers],
             layer_kv_per_token: vec![0; layers],
             layer_state: vec![0; layers],
+            layer_index_per_token: vec![0; layers],
             mtp: 0,
             mtp_kv_per_token: 0,
             cpu_prompts: vec![false; layers],
@@ -203,8 +207,8 @@ impl ModelSizes {
                 .strip_prefix("blk.")
                 .and_then(|r| r.split('.').next())
                 .and_then(|n| n.parse().ok());
-            // The MTP block, the sparse attention's indexer and the token table (read a row at a time on the host)
-            // are not on the device.
+            // The MTP block (counted apart) and the token table (read a row at a time on the host) are not on the
+            // device with the layers; QSA's indexers are, in the layers' weights.
             if layer.is_some_and(|l| l >= layers) && !name.contains(".indexer.") {
                 let dequantized = matches!(info.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16);
                 sizes.mtp += if dequantized && !name.contains("_exps.") {
@@ -213,7 +217,7 @@ impl ModelSizes {
                     stored
                 };
             }
-            if layer.is_some_and(|l| l >= layers) || name.contains(".indexer.") || name == "token_embd.weight" {
+            if layer.is_some_and(|l| l >= layers) || name == "token_embd.weight" {
                 continue;
             }
             match (layer, name.contains("_exps.")) {
@@ -255,11 +259,21 @@ impl ModelSizes {
         let (kv_heads, head) = (meta("attention.head_count_kv")?, meta("attention.key_length")?);
         let (v_heads, state) = (meta("ssm.time_step_rank")?, meta("ssm.state_size")?);
         let channels = 2 * meta("ssm.group_count")? * state + v_heads * state;
+        let index_dim = meta("attention.indexer.key_length").unwrap_or(0);
+        let compress: Vec<u64> = content
+            .metadata
+            .get("qwen4exp.attention.compress_ratios")
+            .and_then(|v| v.to_vec().ok())
+            .map(|v| v.iter().map(|r| r.to_i32().map_or(0, |r| r.max(0) as u64)).collect())
+            .unwrap_or_default();
         for l in 0..layers {
             if recurrent(l) {
                 sizes.layer_state[l] = (v_heads * state * state + 3 * channels) * 4;
             } else {
                 sizes.layer_kv_per_token[l] = 2 * kv_heads * head * 4;
+                if let Some(&block) = compress.get(l).filter(|&&b| b > 0) {
+                    sizes.layer_index_per_token[l] = index_dim * 4 / block;
+                }
             }
         }
         sizes.kv_per_token = sizes.layer_kv_per_token.iter().sum();
@@ -323,7 +337,8 @@ impl Plan {
             }
         };
         let fixed = sizes.dense
-            + cache_bytes(config, sizes.kv_per_token) * config.context as u64
+            + (cache_bytes(config, sizes.kv_per_token) + sizes.layer_index_per_token.iter().sum::<u64>())
+                * config.context as u64
             + sizes.state
             + WORK_PER_TOKEN * config.prefill_chunk as u64
             + RUNTIME
@@ -400,7 +415,7 @@ impl Plan {
         let layer = |l: usize| {
             sizes.layer_dense[l]
                 + sizes.experts[l]
-                + cache_bytes(config, sizes.layer_kv_per_token[l]) * context
+                + (cache_bytes(config, sizes.layer_kv_per_token[l]) + sizes.layer_index_per_token[l]) * context
                 + sizes.layer_state[l]
         };
         let working = WORK_PER_TOKEN * config.prefill_chunk as u64 + RUNTIME;
