@@ -369,10 +369,10 @@ impl std::fmt::Display for TensorEngine {
 
 /// Which tensor engine a session runs on (`ml@engine`, plans/archive/ML-Helper.md H7): with `per_device` (`auto`, the
 /// conf's default) each session on the engine its device needs: the CPU on candle's (where q8_0's quantizing loads are)
-/// in any build, Vulkan on Burn's, CUDA and Metal on the engine this build runs them on (candle's, or Burn's in a build
-/// with Burn's alone; `engine` where it has both); else (`candle`, `burn`) every session on `engine`, Burn's CPU being
-/// Flex. A model's own engine (`asked`: its row's `burn-cpu`) comes first. `auto` is resolved to a device first; here
-/// it answers `engine`.
+/// in any build; CUDA, Metal and Vulkan on the engine this build runs them on (candle's, or Burn's in a build with
+/// Burn's alone; `engine` where it has both; Vulkan on Burn's where neither does, as before candle had it); else
+/// (`candle`, `burn`) every session on `engine`, Burn's CPU being Flex. A model's own engine (`asked`: its row's
+/// `burn-cpu`) comes first. `auto` is resolved to a device first; here it answers `engine`.
 pub fn session_engine(
     engine: TensorEngine,
     per_device: bool,
@@ -393,6 +393,7 @@ pub fn session_engine(
     };
     match kind {
         DeviceKind::Cpu => TensorEngine::Candle,
+        DeviceKind::Vulkan(_) if built.vulkan => either(true, built.burn_vulkan),
         DeviceKind::Vulkan(_) => TensorEngine::Burn,
         DeviceKind::Cuda(_) => either(built.cuda, built.burn_cuda),
         DeviceKind::Metal(_) => either(built.metal, built.burn_metal),
@@ -400,12 +401,10 @@ pub fn session_engine(
     }
 }
 
-/// Whether `engine` runs the GPU `kind` at all (candle has no Vulkan); never for the CPU or `auto`.
-pub fn runs_gpu(engine: TensorEngine, kind: DeviceKind) -> bool {
-    !matches!(
-        (engine, kind),
-        (_, DeviceKind::Cpu | DeviceKind::Auto) | (TensorEngine::Candle, DeviceKind::Vulkan(_))
-    )
+/// Whether `engine` runs the GPU `kind` at all (both run CUDA, Metal and Vulkan, in a build with it); never for the CPU
+/// or `auto`.
+pub fn runs_gpu(_engine: TensorEngine, kind: DeviceKind) -> bool {
+    !matches!(kind, DeviceKind::Cpu | DeviceKind::Auto)
 }
 
 /// A model's device as its `LlmLocalModel` row names it: a device name ([`DeviceKind::parse`]), or one of Burn's named

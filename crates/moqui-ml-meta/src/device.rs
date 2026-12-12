@@ -123,6 +123,8 @@ pub struct BuiltWith {
     pub cpu: bool,
     pub metal: bool,
     pub cuda: bool,
+    /// candle's Vulkan (plans/Candle-Vulkan.md).
+    pub vulkan: bool,
     pub accelerate: bool,
     /// Burn, on Flex.
     pub burn: bool,
@@ -132,13 +134,14 @@ pub struct BuiltWith {
 }
 
 impl BuiltWith {
-    /// The names of what is built in, in a fixed order (`cpu`, `metal`, `cuda`, `accelerate`, `burn`, `burn-cuda`,
-    /// `burn-vulkan`, `burn-metal`).
+    /// The names of what is built in, in a fixed order (`cpu`, `metal`, `cuda`, `vulkan`, `accelerate`, `burn`,
+    /// `burn-cuda`, `burn-vulkan`, `burn-metal`).
     pub fn names(&self) -> Vec<&'static str> {
         let all = [
             ("cpu", self.cpu),
             ("metal", self.metal),
             ("cuda", self.cuda),
+            ("vulkan", self.vulkan),
             ("accelerate", self.accelerate),
             ("burn", self.burn),
             ("burn-cuda", self.burn_cuda),
@@ -155,6 +158,7 @@ impl BuiltWith {
             cpu: has("cpu"),
             metal: has("metal"),
             cuda: has("cuda"),
+            vulkan: has("vulkan"),
             accelerate: has("accelerate"),
             burn: has("burn"),
             burn_cuda: has("burn-cuda"),

@@ -842,9 +842,9 @@ pub fn held_on(config: &EngineConfig, asked: Option<TensorEngine>, kind: DeviceK
 }
 
 /// The GPU of `hello` a session on `kind` loads on (its model asking `asked`): the one named, or for `auto` the first
-/// GPU there whose session engine runs it ([`engine_on`]: with `ml@engine` `auto` every GPU the helper opened; with
-/// `candle` not Vulkan) and that is not integrated (the helper's `auto` takes an integrated GPU only by name, as it can
-/// be slower than the CPU); none for the CPU or a GPU the hello does not name.
+/// GPU there whose session engine runs it ([`engine_on`]) and that is not integrated (the helper's `auto` takes an
+/// integrated GPU only by name, as it can be slower than the CPU) nor candle's Vulkan (taken only by name until `auto`
+/// weighs it, plans/Candle-Vulkan.md V6); none for the CPU or a GPU the hello does not name.
 fn gpu_of<'h>(
     hello: &'h Hello,
     config: &EngineConfig,
@@ -862,6 +862,12 @@ fn gpu_of<'h>(
             .devices
             .iter()
             .filter(|info| info.integrated != Some(true))
+            .filter(|info| {
+                !info.kind.known().is_some_and(|known| {
+                    matches!(known, DeviceKind::Vulkan(_))
+                        && engine_on(config, asked, known, Some(hello)) == TensorEngine::Candle
+                })
+            })
             .find(runs),
         kind => hello
             .devices
