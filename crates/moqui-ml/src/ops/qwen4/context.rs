@@ -404,7 +404,8 @@ impl Context {
             });
         }
         if !prompting.is_empty() {
-            // the step's rows held to the working area the plan sized for a prefill chunk
+            // the step's rows held to the working area the plan sized: a prefill chunk and every context's pending token
+            // and drafts beside it
             let others: usize = calls.iter().flatten().map(Call::rows).sum();
             let chunk = model.prefill_chunk;
             let mut left = if chunk == 0 {
