@@ -8304,6 +8304,7 @@ dependencies = [
  "moqui-helper",
  "moqui-lib",
  "moqui-ml",
+ "moqui-ml-api",
  "moqui-ml-helper",
  "moqui-ml-meta",
  "moqui-ml-proto",

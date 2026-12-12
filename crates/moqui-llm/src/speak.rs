@@ -45,8 +45,8 @@ use crate::usage::{CallRecord, CallSource};
 
 /// The feature a text to speech model is bound to.
 pub const FEATURE: &str = "speak";
-/// The longest text spoken in one call, in characters.
-pub const MAX_TEXT_CHARS: usize = 4_000;
+/// The longest text spoken in one call, in characters (the API's, which the gateway's speech route holds to too).
+pub const MAX_TEXT_CHARS: usize = moqui_ml_api::audio::MAX_SPEECH_CHARS;
 /// How long a call may take when the caller sets no limit.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 /// The most audio one call gives: ten minutes at 24 kHz. A model or endpoint that goes on past it fails the call.
@@ -71,13 +71,11 @@ pub struct Speech<'a> {
     pub speed: Option<f32>,
 }
 
-/// Whether `voice` is a plain voice id (letters, digits, `_`, `-`, `.`; 1 to 64), so it is never more than a name.
+/// Whether `voice` is a plain voice id (letters, digits, `_`, `-`, `.`; 1 to 64), so it is never more than a name: the
+/// API's rule, which the gateway's speech route holds to too.
 #[must_use]
 pub fn plain_voice(voice: &str) -> bool {
-    (1..=64).contains(&voice.len())
-        && voice
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+    moqui_ml_api::audio::plain_voice(voice)
 }
 
 /// `speech` checked: some text, at most [`MAX_TEXT_CHARS`], a plain voice and language, a speed in 0.25..=4.
