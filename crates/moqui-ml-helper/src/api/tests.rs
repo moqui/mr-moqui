@@ -1035,12 +1035,14 @@ fn keyed_against_churn(name: &str, attackers: u8, held: usize) {
 
 #[cfg(target_os = "linux")]
 #[test]
+#[ignore = "opens thousands of loopback connections, which fails when the machine is short of sockets (TIME_WAIT); the eviction rules are tested by server_tests.rs; run with --ignored"]
 fn a_churning_attacker_of_several_addresses_cannot_keep_a_keyed_client_out() {
     keyed_against_churn("churn", 6, 0);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
+#[ignore = "opens thousands of loopback connections, which fails when the machine is short of sockets (TIME_WAIT); the eviction rules are tested by server_tests.rs; run with --ignored"]
 fn a_keyed_client_holding_half_the_slots_still_opens_more_against_churn() {
     // the share is of the slots pending connections can hold, not of all of them
     keyed_against_churn("churn-held-one", 1, 8);
@@ -1048,6 +1050,7 @@ fn a_keyed_client_holding_half_the_slots_still_opens_more_against_churn() {
 
 #[cfg(target_os = "linux")]
 #[test]
+#[ignore = "opens thousands of loopback connections, which fails when the machine is short of sockets (TIME_WAIT); the eviction rules are tested by server_tests.rs; run with --ignored"]
 fn a_keyed_client_holding_slots_still_opens_more_against_many_churning_addresses() {
     keyed_against_churn("churn-held-many", 6, 4);
 }
