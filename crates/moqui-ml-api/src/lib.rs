@@ -29,6 +29,8 @@
 //!   ([`audio::transcript_json`]), rerank results ([`rerank::answer`]) and the model list ([`models`]).
 //! - **Tool calls in text** ([`tool_text::ToolText`]): a chat model's text read into text, reasoning and calls per
 //!   template family as it streams.
+//! - **A chat script's reply** ([`script`]): its tokens read into the API's events and its answer into the usage and
+//!   the finish, as the server's local protocol and the helper's serve mode both read them.
 //! - **Refusals** are [`ApiError`]s, OpenAI's error shape with its status.
 //! - **Bounds**: the crate holds a request's content to its bounds (the messages, the prompt's characters, the tools
 //!   and schemas, the inputs, the documents, a form's parts); the size of the body read is the caller's to limit before
@@ -43,6 +45,7 @@ pub mod embeddings;
 pub mod models;
 pub mod request;
 pub mod rerank;
+pub mod script;
 pub mod tool_text;
 
 pub use answer::{Event, Finish, Usage};
