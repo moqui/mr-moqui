@@ -210,7 +210,7 @@ Our own backend in the fork, shaped like the CUDA work: `candle-core`'s `vulkan`
 
 | Phase | Work | Done when |
 |---|---|---|
-| RH1 | The translation moved out of the gateway into a crate the helper can link, with `ToolText`; the gateway on it unchanged | The gateway's tests pass on the moved code |
+| RH1 | **Done 2026-12-12** (merge ba4383bff, follow-up 6ba103b8b): `crates/moqui-ml-api`, the translation (Chat Completions, Responses, models, embeddings, audio, rerank) and `ToolText`, with no server or candle in its tree; the gateway on it, unchanged but for embeddings held to 2,048 inputs and, on the built-in engine, sized; three review rounds | The gateway's tests pass on the moved code |
 | RH2 | `moqui-ml-helper serve`: the HTTP routes above, streaming, keys, TLS, bounds, the sandbox with its listener | A serve-mode helper on loopback answers each route, and its tests run it so |
 | RH3 | Standalone: settings, embedded scripts and catalog, `pull` | A helper with no server downloads a model and serves it |
 | RH4 | The server on a remote helper: its conf, the docs, Assist's eval run through it on loopback | `moqui test tools --agents` on a remote helper's Qwen4 gives the local helper's pass rate |
