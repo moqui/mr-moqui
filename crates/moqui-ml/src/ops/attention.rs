@@ -188,25 +188,28 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
     }
 
     // A decode step on a Vulkan GPU: candle's kernel for a few f32 queries that see every key, in two dispatches
-    // where the general path takes five; a layout it does not take (a key's values not contiguous) goes the general
-    // way.
+    // where the general path takes four; a case it does not take (a key's values not contiguous) goes the general way,
+    // and a device's failure is the error.
     let all_keys = opts
         .causal
         .diagonal(sq, skv)
         .is_none_or(|diagonal| diagonal >= skv as isize - 1);
-    if opts.attn_mask.is_none() && all_keys && dtype == DType::F32 && groups * sq <= 16 && d <= 256 && dv <= 256 {
+    if opts.attn_mask.is_none() && all_keys && dtype == DType::F32 {
         if let (Some(qc), Some(kc), Some(vc)) = (q4.as_candle(), k4.as_candle(), v4.as_candle()) {
-            let fused = || {
-                qc.contiguous()
-                    .and_then(|qc| candle_nn::ops::sdpa(&qc, kc, vc, None, false, scale as f32, 1.0))
-            };
-            if let Some(Ok(out)) = qc.device().is_vulkan().then(fused) {
-                let out = Tensor::from_candle(out).op(OP, &all)?;
-                return if rank == 3 {
-                    out.squeeze(0).op(OP, &all)
-                } else {
-                    Ok(out)
-                };
+            if qc.device().is_vulkan() {
+                let fused = qc
+                    .contiguous()
+                    .and_then(|qc| candle_nn::ops::sdpa_decode(&qc, kc, vc, scale as f32))
+                    .map_err(tensor::Error::from)
+                    .op(OP, &all)?;
+                if let Some(out) = fused {
+                    let out = Tensor::from_candle(out).op(OP, &all)?;
+                    return if rank == 3 {
+                        out.squeeze(0).op(OP, &all)
+                    } else {
+                        Ok(out)
+                    };
+                }
             }
         }
     }
