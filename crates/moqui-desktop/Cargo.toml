@@ -156,8 +156,8 @@ stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d0
 # with upstream's #780 (an out-of-order update no longer stays pending)
 yrs = { git = "https://github.com/moqui/y-crdt", rev = "3832ef26988a6115672e4b00bb164a0d366fd5a6" }
 # candle 0.11.1 at moqui's fork (docs/Build-Test.md Forks), for Qwen4 (crates/moqui-ml/src/ops/qwen4)
-candle-core = { git = "https://github.com/moqui/candle", rev = "05415a6d15d890de177cf8355c2d8a5f3f68b798" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "05415a6d15d890de177cf8355c2d8a5f3f68b798" }
+candle-core = { git = "https://github.com/moqui/candle", rev = "5a2b9b766bbf8979a0cb19069bfed136af9c3add" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "5a2b9b766bbf8979a0cb19069bfed136af9c3add" }
 
 # As in the repository's workspace and target/moqui-app: a debug build leaves the framework and component crates at
 # opt-level 0 with full debug info and optimizes the other dependencies (.cargo/config.toml). Here they are not

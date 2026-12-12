@@ -33,7 +33,9 @@
 use super::model::{MixerState, Qwen4, Qwen4State};
 use super::mtp::{DraftStats, MtpState};
 use crate::error::{Error, OpContext, Result};
-use crate::ops::sample::{draw_sparse, sparse_probabilities, speculate, SampleOptions, Sampler};
+use crate::ops::sample::{
+    draw_sparse, penalized, sparse_probabilities, sparse_probabilities_of, speculate, SampleOptions, Sampler,
+};
 use crate::tensor::{DType, Tensor};
 
 const OP: &str = "qwen4.context";
@@ -44,6 +46,10 @@ pub const MAX_DRAFTS: usize = 8;
 /// The unread pairs past which a run of single steps has the block read them.
 const PAIRS_HELD: usize = 64;
 
+/// The most candidates a row's top-k on the device gives (the top-k and the tokens the penalties count); past them the
+/// row is read whole.
+const MAX_CANDIDATES: usize = 4096;
+
 /// A sequence's states, its tokens and the pending one.
 #[derive(Debug, Clone)]
 pub struct Context {
@@ -53,8 +59,8 @@ pub struct Context {
     /// The tokens decided since the last prompt (what the penalties count).
     generated: Vec<u32>,
     pending: Option<u32>,
-    /// The next token's logits, once worked out: after a prompt, or a pending token run for [`Self::logits`].
-    logits: Option<Vec<f32>>,
+    /// The next token's logits `(1, vocab)` on the device, once worked out: after a prompt, or the pending token run.
+    logits: Option<Tensor>,
     /// The residual `(1, hc, d)` of the last token run, with the block.
     last_h: Option<Tensor>,
     pend_h: Vec<Tensor>,
@@ -233,6 +239,11 @@ impl Context {
 
     /// The next token's logits (the pending token run first), for a caller choosing the token itself.
     pub fn logits(&mut self, model: &Qwen4) -> Result<Vec<f32>> {
+        row(&self.next_logits(model)?, 0)
+    }
+
+    /// The next token's logits `(1, vocab)` on the device, the pending token run first.
+    fn next_logits(&mut self, model: &Qwen4) -> Result<Tensor> {
         if let Some(token) = self.pending {
             self.full(1)?;
             let (h, logits) = model.forward_hidden(&[token], &mut self.state)?;
@@ -281,11 +292,12 @@ impl Context {
         let room = self.max_len.saturating_sub(self.tokens.len() + 1);
         let drafts = drafts.min(MAX_DRAFTS).min(room);
         let Some(pending) = self.pending.filter(|_| self.mtp.is_some() && drafts > 0) else {
-            let logits = self.logits(model)?;
+            let logits = self.next_logits(model)?;
             let token = if greedy {
-                argmax(&logits)
+                argmax_rows(&logits)?[0]
             } else {
-                draw_sparse(&dist(&logits, opts, &self.generated, &[])?, self.rng.next_f64())
+                let p = Dists::new(&logits, opts, &self.generated, &[])?.row(0, &[])?;
+                draw_sparse(&p, self.rng.next_f64())
             };
             self.decide(model, token)?;
             return Ok(vec![token]);
@@ -303,7 +315,7 @@ impl Context {
             if greedy {
                 drafted.push(argmax_rows(&l)?[0]);
             } else {
-                let q = dist(&row(&l, 0)?, opts, &self.generated, &drafted)?;
+                let q = Dists::new(&l, opts, &self.generated, &drafted)?.row(0, &drafted)?;
                 drafted.push(draw_sparse(&q, self.rng.next_f64()));
                 qs.push(q);
             }
@@ -328,10 +340,11 @@ impl Context {
             let kept = drafted.iter().zip(&chosen).take_while(|(a, b)| a == b).count();
             (kept, chosen[kept])
         } else {
+            let ps = Dists::new(&l, opts, &self.generated, &drafted)?;
             let mut kept = 0;
             let mut after = None;
             for i in 0..drafts {
-                let p = dist(&row(&l, i)?, opts, &self.generated, &drafted[..i])?;
+                let p = ps.row(i, &drafted[..i])?;
                 let (u, v) = (self.rng.next_f64(), self.rng.next_f64());
                 match speculate(&p, &qs[i], drafted[i], u, v) {
                     None => kept += 1,
@@ -343,10 +356,7 @@ impl Context {
             }
             let after = match after {
                 Some(t) => t,
-                None => draw_sparse(
-                    &dist(&row(&l, drafts)?, opts, &self.generated, &drafted)?,
-                    self.rng.next_f64(),
-                ),
+                None => draw_sparse(&ps.row(drafts, &drafted)?, self.rng.next_f64()),
             };
             (kept, after)
         };
@@ -371,22 +381,78 @@ impl Context {
     }
 }
 
-/// The distribution over the next token after the tokens decided and `extra` (drafts not yet kept).
-fn dist(logits: &[f32], opts: &SampleOptions, generated: &[u32], extra: &[u32]) -> Result<Vec<(u32, f32)>> {
-    let mut previous = generated.to_vec();
-    previous.extend_from_slice(extra);
-    sparse_probabilities(logits, opts, &previous).map_err(|m| Error::op(OP, &[], m))
+/// Tokens and their logits or probabilities.
+type Pairs = Vec<(u32, f32)>;
+
+/// The distributions of rows of logits `(rows, vocab)` to sample from, after the tokens decided (`generated`) and
+/// each row's drafts not yet kept. With a top-k, on a GPU, a top-k there gives each row's candidates (the top-k and the
+/// tokens the penalties count) in one small copy; otherwise, or where those cannot decide (ties at the k-th), a row is
+/// read whole.
+struct Dists<'a> {
+    logits: &'a Tensor,
+    opts: &'a SampleOptions,
+    generated: &'a [u32],
+    /// Each row's highest and the penalized tokens' `(index, logit)`.
+    candidates: Option<Vec<[Pairs; 2]>>,
 }
 
-/// The index of the largest of `logits`.
-fn argmax(logits: &[f32]) -> u32 {
-    let mut best = 0;
-    for (i, v) in logits.iter().enumerate() {
-        if *v > logits[best] {
-            best = i;
+impl<'a> Dists<'a> {
+    /// `logits`' rows, their drafts among `drafts`.
+    fn new(logits: &'a Tensor, opts: &'a SampleOptions, generated: &'a [u32], drafts: &[u32]) -> Result<Self> {
+        let mut dists = Dists {
+            logits,
+            opts,
+            generated,
+            candidates: None,
+        };
+        let Some(c) = logits.as_candle().filter(|c| c.device().is_cuda()) else {
+            return Ok(dists);
+        };
+        let Some(k) = opts.top_k.filter(|&k| k > 0 && opts.temperature > 0.0) else {
+            return Ok(dists);
+        };
+        let mut seen: Vec<u32> = if penalized(opts) {
+            generated.iter().chain(drafts).copied().collect()
+        } else {
+            Vec::new()
+        };
+        seen.sort_unstable();
+        seen.dedup();
+        let (rows, vocab) = c.dims2().op(OP, &[("logits", logits)])?;
+        // one past the top-k and the penalized, to tell the k-th from a tie with those outside
+        let (n, m) = (k + seen.len() + 1, seen.len());
+        if n >= vocab || n > MAX_CANDIDATES {
+            return Ok(dists);
         }
+        let got = (|| candle_nn::fused::top_k(&c.to_dtype(candle_core::DType::F32)?, n, &seen)?.to_vec2::<u32>())()
+            .map_err(|e| Error::op(OP, &[("logits", logits)], e))?;
+        let pairs = |r: &[u32], from: usize, len: usize| -> Vec<(u32, f32)> {
+            (from..from + len)
+                .map(|j| (r[j], f32::from_bits(r[n + m + j])))
+                .collect()
+        };
+        dists.candidates = Some(
+            got.iter()
+                .take(rows)
+                .map(|r| [pairs(r, 0, n), pairs(r, n, m)])
+                .collect(),
+        );
+        Ok(dists)
     }
-    best as u32
+
+    /// Row `i`'s distribution, its drafts `extra`.
+    fn row(&self, i: usize, extra: &[u32]) -> Result<Vec<(u32, f32)>> {
+        let mut previous = self.generated.to_vec();
+        previous.extend_from_slice(extra);
+        if let Some([top, pen]) = self.candidates.as_ref().and_then(|c| c.get(i)) {
+            if let Some(p) =
+                sparse_probabilities_of(top, pen, self.opts, &previous).map_err(|m| Error::op(OP, &[], m))?
+            {
+                return Ok(p);
+            }
+        }
+        sparse_probabilities(&row(self.logits, i)?, self.opts, &previous).map_err(|m| Error::op(OP, &[], m))
+    }
 }
 
 /// Row `i` of `logits` `(rows, vocab)` on the host.

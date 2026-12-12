@@ -485,7 +485,13 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      follow the main model's distribution (a unit test draws 200,000 through it). At the thinking settings
      (temperature 1.0, top-k 20, top-p 0.95) over two GPUs: 100 tok/s plain, 122-124 at one draft (83-84% kept),
      109-149 at two and three (52-91% kept, by the prompt). Below greedy drafting's 140-163: each draft's and check
-     row's logits cross to the host; a top-k on the GPU would save that.
+     row's logits crossed to the host, and the selection there took about 0.7 ms a row.
+     - *The top-k on the GPU (2026-12-12).* Our fork's `top_k` gives each row's `k + n + 1` highest logits (`n` the
+       tokens the penalties count) and the penalized tokens' logits in one small copy, in two stages (a chunk of 4,096's
+       best, then the row's): about 35 us a call. Those decide the distribution exactly
+       (`ops::sample::sparse_probabilities_of`); a tie at the k-th with the one past it reads the row as before. The
+       same tokens and drafts kept as before: plain 105 tok/s (99), two drafts 143 and 171 (120 and 143), three 135
+       and 185 (108 and 146). A step's sampling went from 0.8-3 ms to 0.06.
    - *Several contexts.* A context is its states: the 30 delta-rule layers' state and convolution rows (about 64 MB),
      the PLE rows and n-gram history (small), and the attention caches (and QSA's) to its length. Needed:
      - a context pool: the running context's states on the GPU, the others parked in RAM (60 GB here), copied up
@@ -516,7 +522,7 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      reply 130 (79% of drafts kept), a paragraph of prose 94 (36% kept, the presence penalty no part of it); a tool
      call held to its grammar 75. Through the server's built-in engine (`qwen4_answers_through_its_binding`), the
      first open 54 s with the files' SHA-256 checks, a title in 0.35 s.
-   - *Next:* several contexts (above); a grammar's mask on the GPU with drafting; the sampled path's top-k on the GPU.
+   - *Next:* several contexts (above); a grammar's mask on the GPU with drafting.
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
 

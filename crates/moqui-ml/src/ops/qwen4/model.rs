@@ -649,11 +649,10 @@ impl Qwen4 {
     }
 
     /// The residual after the last layer of each of `tokens` `(T, hc, d)` (what the MTP block reads) and the logits of
-    /// the last `(vocab,)`. A prompt's piece; the caller splits a long prompt.
-    pub fn forward_hidden(&self, tokens: &[u32], state: &mut Qwen4State) -> Result<(Tensor, Vec<f32>)> {
+    /// the last `(1, vocab)` on the device. A prompt's piece; the caller splits a long prompt.
+    pub fn forward_hidden(&self, tokens: &[u32], state: &mut Qwen4State) -> Result<(Tensor, Tensor)> {
         let pass = self.on_pool(tokens.len(), || self.run(tokens, state, &mut |_, _| {}, false, false))?;
-        let logits = (|| pass.logits.squeeze(0)?.to_vec1::<f32>())().op(OP, &[("logits", &pass.logits)])?;
-        Ok((pass.res, logits))
+        Ok((pass.res, pass.logits))
     }
 
     /// A check of drafted tokens: each of `tokens`'s residual `(T, hc, d)` and logits `(T, vocab)`, the state left
