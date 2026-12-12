@@ -340,9 +340,9 @@ Remove deletes only the files whose SHA-256 is the catalog's, leaving the direct
 is not the catalog's.
 
 It widens what the sandboxed helper reads and where the store writes, so it is set on the Built-in page by a holder of
-`ML_MODEL_ADMIN` and checked (`check_files_location` and `files_location_for`, `crates/moqui-llm/src/local/models.rs`, on
-moqui-ml-meta's `store::location`, which a [standalone helper's](../interfaces/Ml-Helper.md#standalone) `files-location`
-shares):
+`ML_MODEL_ADMIN` and checked (`check_files_location` and `files_location_for`, `crates/moqui-llm/src/local/models.rs`,
+on moqui-ml-meta's `store::location`, which a [standalone helper's](../interfaces/Ml-Helper.md#standalone)
+`files-location` shares):
 an absolute path to an existing directory, kept resolved (symbolic links followed), that is
 
 - in the models location (which the helper reads and the store writes already), or else not `/`, not in or above a
@@ -827,7 +827,8 @@ server reads them):
 | `moqui models hardware [--json]` | The hardware report below, with the hello of the helper `ml@helper` chooses (started to read it). |
 
 Downloads go through the server's outbound HTTP client, a stream per file (moqui-ml-meta's `store::download`, which a
-[standalone helper's](../interfaces/Ml-Helper.md#standalone) `moqui-ml-helper pull` shares over its own client). Hugging Face redirects a file to its CDN;
+[standalone helper's](../interfaces/Ml-Helper.md#standalone) `moqui-ml-helper pull` shares over its own client).
+Hugging Face redirects a file to its CDN;
 the redirect is followed by hand, https only, at most five, with no credentials (none is needed). Internal addresses
 are refused on a production instance, as for a stored row's requests. A resumed download whose `206` starts anywhere
 but where the part stopped is asked again for the whole file. A download that brings no byte for 60 s is closed (and

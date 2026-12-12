@@ -337,12 +337,19 @@ moqui-ml-helper serve --listen 127.0.0.1:8090 [--config helper.toml] [--models <
   downloaded, or whose files location is refused is said in the log and not offered; with none left the helper does
   not start.
 - **Scripts** (`scripts.rs`): the binary carries `runtime/components/base/framework/ml` (the catalog, the model
-  scripts and `lib/`; `build.rs` lists them). A session reads its script and `ec.ml.require` its libraries as files,
-  so with no `scripts` set they are written out to `<models-location>/.scripts/ml-<hash>/`, made aside and renamed into
-  place and checked against the binary's copy at each start; the sandbox reads the models location already, and the
-  store and a files location pass over its hidden directories. A catalog entry's script must be the framework's
-  (`component://framework/ml/...`), the only scripts a standalone helper has; `scripts` points them at a directory of
-  one's own (development).
+  scripts and `lib/`; `build.rs` lists them). A session reads its script and `ec.ml.require` its libraries as files
+  (the engine takes no script text), so with no `scripts` set they are written out to a private copy, `ml-<hash>/` in
+  the user's cache (`$XDG_CACHE_HOME` or `~/.cache`, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows, then
+  `moqui-ml-helper/`), else in the models location's `.scripts/` (a read-only models location is no obstacle while
+  the cache can be written; with neither, the helper says to give `--scripts`). The copy's scripts run in the helper
+  and answer its clients, so it must be the user's alone: on Unix it is made 0700 with files 0600, and a place or copy
+  that is a symbolic link, is not owned by the helper's user, or that its group or others may write is never used (a
+  place is passed over for the next; a copy that is not exactly the binary's is written aside and put in place, the
+  bad one renamed aside first). It is checked again just before use, and each model's carried script is pinned to its
+  SHA-256, which the session checks on the bytes it runs. Another build's copy unused for 30 days is removed. The
+  sandbox reads the script directory as the configure's script and library roots. A catalog entry's script must be the
+  framework's (`component://framework/ml/...`), the only scripts a standalone helper has; `scripts` points them at a
+  directory of one's own (development).
 - **Downloads** (`pull.rs`, `http.rs`): `pull` fetches through the store's fetch and moqui-ml-meta's `Download`, the
   server's own downloads ([`moqui models`](../ai/Built-In-Models.md#moqui-models)): each file streamed into
   `<file>.part`, resumed with a `Range` request, put in place only when its SHA-256 is the catalog's; redirects

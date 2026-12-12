@@ -150,6 +150,31 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
     );
     assert_eq!((read.engine.max_concurrent, read.engine.max_memory_mb), (2, 1024));
     assert_eq!(read.models.len(), 3);
+
+    // a --config given relative to the current directory: what it names relative to itself is in its directory
+    let dir = Scratch(scratch("standalone-relative"));
+    std::fs::write(
+        dir.0.join("helper.toml"),
+        "keys = \"keys.txt\"\ncatalogs = [\"mine.json\"]\n[[model]]\nid = \"a\"\nfiles-location = \"disk/a\"\n",
+    )
+    .unwrap();
+    let up: PathBuf = std::env::current_dir()
+        .unwrap()
+        .components()
+        .skip(1)
+        .map(|_| "..")
+        .collect();
+    let relative = up.join(dir.0.strip_prefix("/").unwrap()).join("helper.toml");
+    assert!(relative.is_relative());
+    let read = settings::read(&Flags {
+        config: Some(relative),
+        ..flags()
+    })
+    .unwrap();
+    assert_eq!(read.keys, Some(dir.0.join("keys.txt")));
+    assert_eq!(read.catalogs, [dir.0.join("mine.json")]);
+    assert_eq!(read.models[0].files_location, Some(dir.0.join("disk/a")));
+    assert_eq!(read.engine.models_location, dir.0.join("models"));
 }
 
 #[test]
@@ -203,7 +228,8 @@ fn the_framework_scripts_and_catalog_are_carried_and_written_out_once() {
     let dir = Scratch(scratch("standalone-scripts"));
     let models = dir.0.join("models");
     std::fs::create_dir_all(&models).unwrap();
-    let written = scripts::write_out(&models).unwrap();
+    let places = [models.join(".scripts")];
+    let written = scripts::write_out(&places).unwrap();
     assert_eq!(written, models.join(".scripts").join(format!("ml-{}", scripts::hash())));
     assert_eq!(
         std::fs::read(written.join("lib/transformer.js")).unwrap(),
@@ -211,7 +237,7 @@ fn the_framework_scripts_and_catalog_are_carried_and_written_out_once() {
     );
     let made = std::fs::metadata(written.join("chat.js")).unwrap().modified().unwrap();
     assert_eq!(
-        scripts::write_out(&models).unwrap(),
+        scripts::write_out(&places).unwrap(),
         written,
         "the same directory again"
     );
@@ -223,7 +249,7 @@ fn the_framework_scripts_and_catalog_are_carried_and_written_out_once() {
     // a copy changed by hand, or with a file added, is written again
     std::fs::write(written.join("chat.js"), "changed").unwrap();
     std::fs::write(written.join("extra.js"), "added").unwrap();
-    scripts::write_out(&models).unwrap();
+    scripts::write_out(&places).unwrap();
     assert_eq!(
         std::fs::read(written.join("chat.js")).unwrap(),
         std::fs::read(source.join("chat.js")).unwrap()
@@ -244,11 +270,118 @@ fn the_framework_scripts_and_catalog_are_carried_and_written_out_once() {
         assert!(error.contains(why), "{location}: {error}");
     }
 
-    // with no script directory set, the standalone settings use this copy for every model's script and libraries
-    let standalone = Standalone::open(settings::parse("", &dir.0, &flags()).unwrap()).unwrap();
-    assert_eq!(standalone.script_dir().unwrap(), written);
-    // and the store passes over it
-    assert!(standalone.store.list().is_empty());
+    // the places are the user's cache, then the models location's
+    let defaults = scripts::places(&models);
+    assert_eq!(defaults.last(), Some(&models.join(".scripts")));
+    if let Some(cache) = scripts::user_cache() {
+        assert_eq!(defaults[0], cache);
+    }
+
+    // with no script directory set, the standalone settings use a copy for every model's script and libraries, each
+    // model's carried script pinned to its hash; the store passes over the copy
+    let weights = safetensors();
+    let catalog = json!({"format": 1, "models": [{
+        "id": "carried-embed", "mode": "embed", "script": "component://framework/ml/qwen3_embed.js",
+        "files": [{"path": "model.safetensors", "url": "https://models.example/w", "sha256": sha256(&weights),
+            "size": weights.len()}],
+        "licence": {"code": "MIT", "weights": "MIT"}, "attribution": "Test", "embedding": {"dims": 4},
+    }]});
+    std::fs::write(dir.0.join("catalog.json"), catalog.to_string()).unwrap();
+    std::fs::create_dir_all(models.join("carried-embed")).unwrap();
+    std::fs::write(models.join("carried-embed/model.safetensors"), &weights).unwrap();
+    let mut read = settings::parse("catalogs = [\"catalog.json\"]", &dir.0, &flags()).unwrap();
+    read.script_places = places.to_vec();
+    let standalone = Standalone::open(read).unwrap();
+    assert_eq!(
+        standalone.script_dir().unwrap(),
+        ScriptDir {
+            dir: written.clone(),
+            carried: true
+        }
+    );
+    let config = standalone.config().unwrap();
+    assert_eq!(config.configure.lib_roots, std::slice::from_ref(&written));
+    let spec = &config.models[0];
+    assert_eq!(spec.script, written.join("qwen3_embed.js"));
+    assert_eq!(
+        spec.script_sha256.as_deref(),
+        Some(sha256(scripts::file("qwen3_embed.js").unwrap()).as_str())
+    );
+    let listed: Vec<String> = standalone.store.list().into_iter().map(|model| model.id).collect();
+    assert_eq!(listed, ["carried-embed"]);
+}
+
+/// The copy runs in the helper and answers its clients: one that is a link, or that others may write, is never used
+/// (written again, what a link pointed to left alone); a place that is a link or others may write is passed over for
+/// the next; with none left it says to give --scripts. Another build's copy unused for 30 days, and work directories
+/// left behind, are removed.
+#[cfg(unix)]
+#[test]
+fn a_copy_or_place_that_is_a_link_or_not_the_users_alone_is_never_used() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = Scratch(scratch("standalone-scripts-trust"));
+    let place = dir.0.join("cache");
+    let target = place.join(format!("ml-{}", scripts::hash()));
+    let chmod = |path: &Path, mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    let mode = |path: &Path| std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777;
+
+    // ml-<hash> a link to a directory anyone may write, holding a script of its own
+    std::fs::create_dir_all(&place).unwrap();
+    chmod(&place, 0o700);
+    let open = dir.0.join("open");
+    std::fs::create_dir_all(&open).unwrap();
+    chmod(&open, 0o777);
+    std::fs::write(open.join("chat.js"), "planted").unwrap();
+    symlink(&open, &target).unwrap();
+    assert_eq!(scripts::write_out(std::slice::from_ref(&place)).unwrap(), target);
+    assert!(!std::fs::symlink_metadata(&target).unwrap().file_type().is_symlink());
+    assert_eq!(
+        std::fs::read(target.join("chat.js")).unwrap(),
+        scripts::file("chat.js").unwrap()
+    );
+    assert_eq!(
+        std::fs::read(open.join("chat.js")).unwrap(),
+        b"planted",
+        "what the link pointed to is left alone"
+    );
+    assert_eq!((mode(&target), mode(&target.join("chat.js"))), (0o700, 0o600));
+
+    // a file of the copy others may write, or the copy's directory, is written again
+    chmod(&target.join("lib/transformer.js"), 0o666);
+    scripts::write_out(std::slice::from_ref(&place)).unwrap();
+    assert_eq!(mode(&target.join("lib/transformer.js")), 0o600);
+    chmod(&target, 0o777);
+    scripts::write_out(std::slice::from_ref(&place)).unwrap();
+    assert_eq!(mode(&target), 0o700);
+
+    // a place that is a link, or that others may write, is passed over for the next
+    let linked = dir.0.join("linked");
+    symlink(&place, &linked).unwrap();
+    let models = dir.0.join("models/.scripts");
+    let used = scripts::write_out(&[linked.clone(), models.clone()]).unwrap();
+    assert!(used.starts_with(&models), "{}", used.display());
+    assert_eq!(mode(&models), 0o700);
+    chmod(&place, 0o777);
+    let refused = scripts::write_out(&[place.clone(), linked]).unwrap_err();
+    assert!(
+        refused.contains("written by its group or others") && refused.contains("--scripts"),
+        "{refused}"
+    );
+    chmod(&place, 0o700);
+
+    // another build's copy unused for 30 days, and a work directory left behind, are removed; a recent one stays
+    let aged = |name: &str, days: u64| {
+        let path = place.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        let when = std::time::SystemTime::now() - Duration::from_secs(days * 24 * 3600);
+        std::fs::File::open(&path).unwrap().set_modified(when).unwrap();
+        path
+    };
+    let old = aged("ml-0000000000000000", 40);
+    let recent = aged("ml-1111111111111111", 2);
+    let work = aged(".ml-2222222222222222.1.tmp", 1);
+    scripts::write_out(std::slice::from_ref(&place)).unwrap();
+    assert!(!old.exists() && !work.exists() && recent.exists());
 }
 
 /// The requests a file server saw: each path and its `Range`.

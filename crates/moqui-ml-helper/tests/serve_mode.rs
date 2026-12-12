@@ -442,27 +442,38 @@ fn the_binary_serves_from_standalone_settings() {
     }
 }
 
-/// With nothing but a models location, it writes out the scripts it carries and serves nothing it has not downloaded;
-/// `list` shows the framework's catalog, and `pull` refuses a model no catalog has, before any network.
+/// With nothing but a models location, it writes out the scripts it carries to the user's cache (the models
+/// location's `.scripts` when there is no cache to write) and serves nothing it has not downloaded; `list` shows the
+/// framework's catalog, and `pull` refuses a model no catalog has, before any network.
 #[test]
 fn the_binary_writes_out_its_scripts_lists_its_catalog_and_pulls_only_catalog_models() {
     let dir = Scratch::new("carried");
     let models = dir.join("models");
-    let output = helper()
-        .args(["serve", "--listen", "127.0.0.1:0", "--models"])
-        .arg(&models)
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(2), "{said}");
-    assert!(said.contains("no model to offer"), "{said}");
-    let written: Vec<PathBuf> = std::fs::read_dir(models.join(".scripts"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    assert_eq!(written.len(), 1, "{written:?}");
-    for file in ["catalog.json", "chat.js", "qwen3_embed.js", "lib/transformer.js"] {
-        assert!(written[0].join(file).is_file(), "{file}");
+    let blocked = dir.join("not-a-directory");
+    std::fs::write(&blocked, "").unwrap();
+    // a cache of the test's own, then one that cannot be made
+    for (cache, place) in [
+        (dir.join("cache"), dir.join("cache/moqui-ml-helper")),
+        (blocked, models.join(".scripts")),
+    ] {
+        let output = helper()
+            .env("XDG_CACHE_HOME", &cache)
+            .env("HOME", dir.join("home"))
+            .args(["serve", "--listen", "127.0.0.1:0", "--models"])
+            .arg(&models)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{said}");
+        assert!(said.contains("no model to offer"), "{said}");
+        let written: Vec<PathBuf> = std::fs::read_dir(&place)
+            .unwrap_or_else(|error| panic!("{}: {error}\n{said}", place.display()))
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(written.len(), 1, "{written:?}");
+        for file in ["catalog.json", "chat.js", "qwen3_embed.js", "lib/transformer.js"] {
+            assert!(written[0].join(file).is_file(), "{file}");
+        }
     }
 
     let output = helper().args(["list", "--models"]).arg(&models).output().unwrap();

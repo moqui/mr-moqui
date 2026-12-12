@@ -52,9 +52,10 @@ sha2 = { workspace = true }
 subtle = { workspace = true }
 # The engine's own log, written to standard error for the server's supervisor to keep and pass on.
 tracing = { workspace = true }
-# The standalone helper (src/standalone, plans/Candle-Vulkan.md §6 RH3): its settings file, TOML (already in the graph
-# under cubecl), and `pull`'s downloads over reqwest's blocking client (the workspace's, on rustls with aws-lc), which
-# only `pull` uses: `serve` makes no socket once confined.
+# The standalone helper (src/standalone, plans/Candle-Vulkan.md §6 RH3): its settings file, TOML (new to the default
+# helper's build; the Burn builds had it under cubecl; never in the server's tree), and `pull`'s downloads over
+# reqwest's blocking client (the workspace's, on rustls with aws-lc), which only `pull` uses: `serve` makes no socket
+# once confined.
 toml = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }

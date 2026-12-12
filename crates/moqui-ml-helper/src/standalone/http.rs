@@ -16,13 +16,14 @@
 //! [`Transport`] on reqwest's blocking client, TLS on rustls with aws-lc checked against the OS trust store (a proxy
 //! from `HTTPS_PROXY` taken as reqwest takes it). No redirect is followed here (the download follows them, https only)
 //! and no header is sent but the download's `Range` (no user agent). Each wait, for an answer's head and for each read
-//! of its body, is bounded by the download's stall time, so a stalled download fails and resumes at the next pull; its
-//! stop flag is looked at between reads. Only `pull` makes one: `serve` never connects out (its sandbox refuses a new
-//! socket).
+//! of its body, is bounded by the download's stall time, so a stalled download fails and resumes at the next pull; the
+//! whole exchange by the request's [`Get::timeout`] (moqui-ml-meta's `FILE_TIMEOUT`) and its abort, both looked at
+//! before each read. Only `pull` makes one: `serve` never connects out (its sandbox refuses a new socket).
 
-use std::time::Duration;
+use std::io::Read;
+use std::time::{Duration, Instant};
 
-use moqui_ml_meta::store::download::{self, Answer, Download, Get, Transport};
+use moqui_ml_meta::store::download::{self, Abort, Answer, Download, Get, Transport};
 
 /// What a connection may take to open.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -84,8 +85,32 @@ fn cause(error: reqwest::Error) -> String {
     text
 }
 
+/// An answer's body, ended once its exchange's time is up or its abort is set.
+struct Bounded {
+    response: reqwest::blocking::Response,
+    until: Instant,
+    timeout: Duration,
+    abort: Abort,
+}
+
+impl Read for Bounded {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if (self.abort)() {
+            return Err(std::io::Error::other("stopped"));
+        }
+        if Instant::now() >= self.until {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("the download took longer than {} s", self.timeout.as_secs()),
+            ));
+        }
+        self.response.read(buffer)
+    }
+}
+
 impl Transport for Https {
     fn get(&self, get: Get) -> Result<Answer, String> {
+        let until = Instant::now() + get.timeout;
         if (get.abort)() {
             return Err(format!("{}: stopped", self.redacted(&get.url)));
         }
@@ -104,7 +129,12 @@ impl Transport for Https {
         Ok(Answer {
             status: response.status().as_u16(),
             headers,
-            reader: Box::new(response),
+            reader: Box::new(Bounded {
+                response,
+                until,
+                timeout: get.timeout,
+                abort: get.abort,
+            }),
         })
     }
 }

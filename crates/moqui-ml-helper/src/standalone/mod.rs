@@ -16,7 +16,8 @@
 //! Standalone): its own settings, the framework's scripts and catalog carried in the binary, and model downloads.
 //!
 //! - [`settings`]: the TOML settings file and the flags over it.
-//! - [`scripts`]: the framework's model scripts and catalog in the binary, written out under the models location.
+//! - [`scripts`]: the framework's model scripts and catalog in the binary, written out to a private copy in the user's
+//!   cache (else the models location), each model's script pinned to its hash.
 //! - [`pull`]: `moqui-ml-helper pull <model>` and `list`, the store's downloads (moqui-ml-meta's, the server's too) over
 //!   [`http::Https`]; never reachable from `serve`, whose sandbox refuses every new socket.
 //! - [`Standalone`] here: the catalog, the store with each model's own files location checked as the server checks one
@@ -32,6 +33,8 @@ use moqui_ml_meta::store::need::HeldOn;
 use moqui_ml_meta::store::{is_mount_point, Status, Store};
 use moqui_ml_proto::message::Configure;
 use moqui_ml_proto::types::{ModelSpec, TensorEngine};
+
+use sha2::{Digest, Sha256};
 
 use crate::api::config::{Config, SERVED};
 
@@ -110,25 +113,23 @@ impl Standalone {
         own_location(&entry.id, real, None, mount, &self.store, &self.catalog)
     }
 
-    /// The script directory: the settings' own, else the binary's scripts written out under the models location.
+    /// The script directory: the settings' own, else the binary's scripts written out to a private copy in the first
+    /// of the settings' [`Settings::script_places`] that can hold one.
     ///
     /// # Errors
     ///
-    /// The settings' directory is not one, or the binary's were not written.
-    pub fn script_dir(&self) -> Result<PathBuf, String> {
+    /// The settings' directory is not one, or the binary's were written nowhere.
+    pub fn script_dir(&self) -> Result<ScriptDir, String> {
         match &self.settings.scripts {
-            Some(dir) if dir.is_dir() => Ok(dir.clone()),
+            Some(dir) if dir.is_dir() => Ok(ScriptDir {
+                dir: dir.clone(),
+                carried: false,
+            }),
             Some(dir) => Err(format!("scripts {} is not a directory", dir.display())),
-            None => {
-                let models = &self.settings.engine.models_location;
-                std::fs::create_dir_all(models).map_err(|error| format!("{}: {error}", models.display()))?;
-                scripts::write_out(models).map_err(|why| {
-                    format!(
-                        "the model scripts were not written out under {}: {why}",
-                        models.display()
-                    )
-                })
-            }
+            None => Ok(ScriptDir {
+                dir: scripts::write_out(&self.settings.script_places)?,
+                carried: true,
+            }),
         }
     }
 
@@ -175,8 +176,8 @@ impl Standalone {
         let engine = self.settings.engine.clone();
         let configure = Configure {
             kernel_cache: Some(engine.models_location.join(".kernels")),
-            lib_roots: vec![scripts.clone()],
-            script_roots: vec![scripts],
+            lib_roots: vec![scripts.dir.clone()],
+            script_roots: vec![scripts.dir],
             spill: None,
             files_locations: self.store.files_locations(),
             engine,
@@ -184,12 +185,13 @@ impl Standalone {
         Ok(Config { configure, models })
     }
 
-    /// The spec of `model` with the scripts in `scripts`.
+    /// The spec of `model` with the scripts in `scripts`: a carried script pinned to the binary's hash of it, which the
+    /// session checks on the bytes it runs.
     ///
     /// # Errors
     ///
     /// Why it cannot be offered.
-    pub fn spec(&self, model: &Model, scripts: &Path) -> Result<ModelSpec, String> {
+    pub fn spec(&self, model: &Model, scripts: &ScriptDir) -> Result<ModelSpec, String> {
         let entry = self
             .catalog
             .get(&model.id)
@@ -218,21 +220,35 @@ impl Standalone {
                 ))
             }
         }
-        let script = script_of(&entry.script, scripts)?;
+        let script = script_of(&entry.script, &scripts.dir)?;
         let engine = &self.settings.engine;
         let held_on = |device: Option<DeviceKind>, asked: Option<TensorEngine>| {
             held_on(engine.engine, engine.per_device, asked, device.unwrap_or(engine.device))
         };
-        ModelSpec::from_catalog_own(
+        let mut spec = ModelSpec::from_catalog_own(
             entry,
             &self.store,
             script,
-            vec![scripts.to_path_buf()],
+            vec![scripts.dir.clone()],
             Some(&model.own),
             &held_on,
         )
-        .map_err(|why| format!("model {}: {why}", model.id))
+        .map_err(|why| format!("model {}: {why}", model.id))?;
+        if scripts.carried {
+            let carried = entry.script.strip_prefix(FRAMEWORK_ML).and_then(scripts::file);
+            let bytes = carried.ok_or_else(|| format!("model {}: the binary carries no {}", model.id, entry.script))?;
+            spec.script_sha256 = Some(Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect());
+        }
+        Ok(spec)
     }
+}
+
+/// The directory a standalone helper's model scripts are read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptDir {
+    pub dir: PathBuf,
+    /// The binary's own scripts written out ([`scripts`]), not a directory the settings name.
+    pub carried: bool,
 }
 
 /// The file of a catalog entry's script `location` in `scripts`, the framework's `ml/` directory: a standalone helper

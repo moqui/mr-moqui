@@ -333,8 +333,8 @@ rustls-platform-verifier = "0.7"
 # The query strings the desktop and mobile client reads and writes (crates/moqui-client offline, sync). Already in the
 # graph under reqwest.
 url = "2"
-# The standalone ML helper's settings file (crates/moqui-ml-helper src/standalone/settings.rs). Already in the graph under
-# cubecl; parsing and serde only.
+# The standalone ML helper's settings file (crates/moqui-ml-helper src/standalone/settings.rs): parsing and serde only.
+# The helper's alone (the Burn builds had it under cubecl); not in the server's tree.
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 # TLS acceptor for the public HTTPS listener. aws-lc via the rustls entry above; ring stays off.
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }

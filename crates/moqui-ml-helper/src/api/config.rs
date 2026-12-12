@@ -79,7 +79,8 @@ pub fn load(flags: &crate::standalone::Flags) -> Result<Loaded, String> {
     if let Some(path) = raw {
         if flags.any_but_config() {
             return Err(format!(
-                "{} is the raw settings (a configure and model specs): --models, --model and the other setting flags                  are the standalone settings' (a .toml file)",
+                "{} is the raw settings (a configure and model specs): --models, --model and the other setting flags \
+                 are the standalone settings' (a .toml file)",
                 path.display()
             ));
         }

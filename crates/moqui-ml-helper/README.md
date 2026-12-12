@@ -24,8 +24,8 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
   mode](../../docs/interfaces/Ml-Helper.md#serve-mode), [Candle-Vulkan](../../plans/Candle-Vulkan.md) §6).
 - `src/standalone/`: the helper with no server ([Ml-Helper, Standalone](../../docs/interfaces/Ml-Helper.md#standalone)):
   its settings (a TOML `--config` and flags such as `--models` and `--model`), the framework's model scripts and catalog
-  carried in the binary (`build.rs` lists `runtime/components/base/framework/ml`) and written out under the models
-  location, and `moqui-ml-helper pull <model>` and `list`, the store's downloads (moqui-ml-meta's, the server's too)
+  carried in the binary (`build.rs` lists `runtime/components/base/framework/ml`) and written out to a private copy
+  in the user's cache, and `moqui-ml-helper pull <model>` and `list`, the store's downloads (moqui-ml-meta's, the server's too)
   over reqwest. `pull` runs unconfined; `serve` never downloads.
 
 ```sh
@@ -58,7 +58,7 @@ cargo build -p moqui-ml-helper                          # the CPU helper alone, 
 ## Test
 
 ```sh
-cargo test -p moqui-ml-helper                                       # its loop over pipes, the serve mode, standalone, tiny weights
+cargo test -p moqui-ml-helper                                       # the loop, serve and standalone, tiny weights
 cargo build -p moqui-ml-helper && cargo test -p moqui-llm --features ml --test ml_helper   # the binary, killed and restarted
 # a GPU build under its sandbox: tiny weights on its device
 MOQUI_ML_HELPER=<target>/debug/moqui-ml-helper MOQUI_ML_HELPER_DEVICE=cuda cargo test -p moqui-llm --features ml --test ml_helper

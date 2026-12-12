@@ -166,6 +166,9 @@ pub struct Settings {
     pub engine: EngineConfig,
     /// A script directory in place of the binary's (development).
     pub scripts: Option<PathBuf>,
+    /// Where the binary's scripts may be written out, in order ([`super::scripts::places`]: the user's cache, then the
+    /// models location's `.scripts`).
+    pub script_places: Vec<PathBuf>,
     /// Catalogs beside the framework's.
     pub catalogs: Vec<PathBuf>,
     /// The models named; none offers every catalog model whose files are here.
@@ -187,13 +190,15 @@ pub fn read(flags: &Flags) -> Result<Settings, String> {
             let text =
                 std::fs::read_to_string(path).map_err(|error| format!("{} did not read: {error}", path.display()))?;
             let file = parse_file(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+            // absolute, so what the file names relative to itself does not depend on the current directory later
             let base = path
                 .parent()
                 .filter(|dir| !dir.as_os_str().is_empty())
                 .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+            let base = base.canonicalize().unwrap_or_else(|_| absolute(base));
             (file, base)
         }
-        None => (File::default(), PathBuf::from(".")),
+        None => (File::default(), absolute(PathBuf::from("."))),
     };
     resolve(file, &base, flags)
 }
@@ -204,7 +209,7 @@ pub fn read(flags: &Flags) -> Result<Settings, String> {
 ///
 /// As [`read`].
 pub fn parse(text: &str, base: &Path, flags: &Flags) -> Result<Settings, String> {
-    resolve(parse_file(text)?, base, flags)
+    resolve(parse_file(text)?, &absolute(base.to_path_buf()), flags)
 }
 
 fn parse_file(text: &str) -> Result<File, String> {
@@ -247,9 +252,11 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
         None => file.max_memory_mb.unwrap_or(0),
     };
     let threads = usize::try_from(file.threads.unwrap_or(0)).map_err(|_| "threads is too large".to_string())?;
+    let models_location = absolute(models_location);
+    let script_places = super::scripts::places(&models_location);
     let engine = EngineConfig {
         enabled: true,
-        models_location: absolute(models_location),
+        models_location,
         model_roots: file
             .model_roots
             .into_iter()
@@ -286,7 +293,7 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
         models.push(Model {
             id: model.id,
             own,
-            files_location: model.files_location.map(|path| within(base, path)),
+            files_location: model.files_location.map(|path| absolute(within(base, path))),
         });
     }
     for id in &flags.model {
@@ -299,18 +306,23 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
     }
     Ok(Settings {
         engine,
+        script_places,
         scripts: flags
             .scripts
             .clone()
             .map(|path| within(here, path))
             .or_else(|| file.scripts.map(|path| within(base, path)))
             .map(absolute),
-        catalogs: file.catalogs.into_iter().map(|path| within(base, path)).collect(),
+        catalogs: file
+            .catalogs
+            .into_iter()
+            .map(|path| absolute(within(base, path)))
+            .collect(),
         models,
         listen: file.listen,
-        keys: file.keys.map(|path| within(base, path)),
-        tls_cert: file.tls_cert.map(|path| within(base, path)),
-        tls_key: file.tls_key.map(|path| within(base, path)),
+        keys: file.keys.map(|path| absolute(within(base, path))),
+        tls_cert: file.tls_cert.map(|path| absolute(within(base, path))),
+        tls_key: file.tls_key.map(|path| absolute(within(base, path))),
     })
 }
 
