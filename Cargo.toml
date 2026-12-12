@@ -612,15 +612,15 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # A dependency of a dependency (turn-server-proto's) held at moqui's fork (docs/Build-Test.md Forks). stun-types comes
 # from the same workspace, so both are patched to keep one copy in the graph.
 [patch.crates-io]
-# candle 0.11.1 at moqui's fork, branch moqui/0.11.1 (docs/Build-Test.md Forks), for Qwen4
+# candle 0.11.1 at moqui's fork, its main: upstream's main with ours merged (docs/Build-Test.md Forks), for Qwen4
 # (crates/moqui-ml/src/ops/qwen4): the IQ4_NL and IQ4_XS quantizations, Q8_0 weights' activations quantized at Q8_0 on the x86 repack
 # path (it took Q8_K) and a partial last tile there, CPU paths for QTensor::indexed_moe_forward and a whole SwiGLU mixture of
 # experts (moe_swiglu_cpu) with an expert-major AVX-512 kernel for prompts, AVX2 quantization of activations to Q8_0 and
 # Q8_K, and fused ops for Gated DeltaNet,
 # hyper-connections, decoder steps and gated attention (candle_nn::gated_delta_net, hyper_connection, fused).
 # candle-nn comes from the same workspace.
-candle-core = { git = "https://github.com/moqui/candle", rev = "d1e8fb36efd0b84635f3a918af8df49cf39ce722" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "d1e8fb36efd0b84635f3a918af8df49cf39ce722" }
+candle-core = { git = "https://github.com/moqui/candle", rev = "eb1276e976a9061fafb3cde241c94ebf734d560d" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "eb1276e976a9061fafb3cde241c94ebf734d560d" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 # yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-decode-bounds (docs/Build-Test.md Forks): an update's values nest at

@@ -38,7 +38,8 @@ The references are cloned in `../3p_other`:
 
 ## 3. The spike (S0 to S2)
 
-- **S0, candle.** candle is at moqui's fork, branch `moqui/0.11.1` ([Build-Test, Forks](../docs/Build-Test.md#forks)):
+- **S0, candle.** candle is at moqui's fork, its `main`: upstream's `main` with ours merged; it was branch
+  `moqui/0.11.1` until 2026-12-12 ([Build-Test, Forks](../docs/Build-Test.md#forks)):
   - the IQ4_NL and IQ4_XS quantizations;
   - Q8_0 weights kept off the x86 repack path, which quantized their activations at Q8_K: the hyper-connection
     projections came out 1-3% off ggml's;

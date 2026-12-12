@@ -148,16 +148,13 @@ exclude = ["patches"]
 # tauri-runtime-cef with a grant of the one desktop capture the app's own picker chose, for macOS (patches/README.md)
 tauri-runtime-cef = { path = "patches/tauri-runtime-cef" }
 # candle 0.11.1 at moqui's fork, which moqui-ml's Qwen4 does not build without (docs/Build-Test.md Forks)
-candle-core = { git = "https://github.com/moqui/candle", rev = "e563ded8e6f6e910d900834e42ba81e673650b6e" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "e563ded8e6f6e910d900834e42ba81e673650b6e" }
+candle-core = { git = "https://github.com/moqui/candle", rev = "eb1276e976a9061fafb3cde241c94ebf734d560d" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "eb1276e976a9061fafb3cde241c94ebf734d560d" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 # yrs 0.28.2 at moqui's fork, its decode depth and reservations bounded (docs/Build-Test.md Forks; SEC-TLS-95, -117),
 # with upstream's #780 (an out-of-order update no longer stays pending)
 yrs = { git = "https://github.com/moqui/y-crdt", rev = "3832ef26988a6115672e4b00bb164a0d366fd5a6" }
-# candle 0.11.1 at moqui's fork (docs/Build-Test.md Forks), for Qwen4 (crates/moqui-ml/src/ops/qwen4)
-candle-core = { git = "https://github.com/moqui/candle", rev = "d1e8fb36efd0b84635f3a918af8df49cf39ce722" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "d1e8fb36efd0b84635f3a918af8df49cf39ce722" }
 
 # As in the repository's workspace and target/moqui-app: a debug build leaves the framework and component crates at
 # opt-level 0 with full debug info and optimizes the other dependencies (.cargo/config.toml). Here they are not

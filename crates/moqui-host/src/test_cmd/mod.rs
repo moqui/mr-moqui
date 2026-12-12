@@ -1348,7 +1348,7 @@ fn print_coverage(
 /// The built-in engine on the real runtime's models (`ml@models-location` resolved against it, not the scratch runtime
 /// the run boots in), as a server has them: for acceptance specs and a live agent run, whose model may be a built-in
 /// one (`what` names them in the log).
-#[cfg(feature = "ml")]
+#[cfg(all(feature = "ml", feature = "embedded-postgres"))]
 pub(super) fn use_real_models(fixture: &fixture::TestFixture, runtime: &Path, what: &str) {
     let configured = fixture.factory.conf_setting("ml", "models-location");
     let real = std::fs::canonicalize(runtime).unwrap_or_else(|_| runtime.to_path_buf());

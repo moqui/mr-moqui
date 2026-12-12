@@ -199,11 +199,12 @@ fn int(v: &Value) -> Option<u64> {
     }
 }
 
-/// A layer's token mixer.
+/// A layer's token mixer. Each is boxed: with Burn's tensors beside candle's, attention is about twice the delta net's
+/// size, and both are large beside a box.
 #[derive(Debug, Clone)]
 pub enum Mixer {
-    Linear(GatedDeltaNet),
-    Full(Attention),
+    Linear(Box<GatedDeltaNet>),
+    Full(Box<Attention>),
 }
 
 /// One decoder layer.
@@ -400,7 +401,7 @@ impl Qwen4 {
                 None
             };
             let mixer = if recurrent.get(il).copied().unwrap_or(false) {
-                Mixer::Linear(GatedDeltaNet {
+                Mixer::Linear(Box::new(GatedDeltaNet {
                     qkvz: g.linear(&p("attn_qkv_gate.weight"))?,
                     beta_alpha: g.linear(&p("ssm_beta_alpha.weight"))?,
                     conv: g.dense(&p("ssm_conv1d.weight"), None)?,
@@ -412,9 +413,9 @@ impl Qwen4 {
                     v_heads,
                     head_dim: state,
                     eps,
-                })
+                }))
             } else {
-                Mixer::Full(Attention {
+                Mixer::Full(Box::new(Attention {
                     q: g.linear(&p("attn_q.weight"))?,
                     k: g.linear(&p("attn_k.weight"))?,
                     v: g.linear(&p("attn_v.weight"))?,
@@ -447,7 +448,7 @@ impl Qwen4 {
                         }
                         _ => None,
                     },
-                })
+                }))
             };
             // The layers the main device has no room for hold their experts on the expert device (a second GPU), or
             // on the CPU.
