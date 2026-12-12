@@ -431,6 +431,16 @@ pub struct BuiltIn {
     /// The files locations (model and resolved directory) found to be mount points in this run, for rows that record
     /// none.
     files_mounts: Mutex<HashSet<(String, PathBuf)>>,
+    /// Each model's last load that was refused or failed, when and why (with an admission refusal's numbers, or its
+    /// script's own, as Qwen4's plan says them), until it next opens ([`BuiltIn::refusal`]).
+    refusals: Mutex<HashMap<String, Refused>>,
+}
+
+/// A model's load that was refused or failed: when, and the engine's words with their numbers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub at: Instant,
+    pub message: String,
 }
 
 /// A catalog model's `filesLocation` and `filesMounted` as its row has them.
@@ -595,7 +605,14 @@ impl BuiltIn {
             runtime: settings.runtime.clone(),
             files_taken: Mutex::new(HashMap::new()),
             files_mounts: Mutex::new(HashSet::new()),
+            refusals: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Model `id`'s last load that was refused (it did not fit: the admission's numbers) or failed (its script's
+    /// error, which for a model that places itself has its plan's numbers), when it has not opened since.
+    pub fn refusal(&self, id: &str) -> Option<Refused> {
+        lock(&self.refusals).get(id).cloned()
     }
 
     /// Takes every catalog model's files location from its row ([`BuiltIn::apply_files_location`]), as the engine
@@ -1498,7 +1515,26 @@ impl BuiltIn {
             affinity,
         };
         let who = caller_key.map_or_else(caller, str::to_string);
-        let session = self.engine.open_bounded(spec, &who, Json::Object(options), bounds)?;
+        let opened = self.engine.open_bounded(spec, &who, Json::Object(options), bounds);
+        match &opened {
+            Ok(_) => {
+                lock(&self.refusals).remove(&spec.id);
+            }
+            Err(error)
+                if matches!(
+                    error.kind,
+                    ErrorKind::Admission(_) | ErrorKind::Load(_) | ErrorKind::Script(_)
+                ) =>
+            {
+                let refused = Refused {
+                    at: Instant::now(),
+                    message: error.to_string(),
+                };
+                lock(&self.refusals).insert(spec.id.clone(), refused);
+            }
+            Err(_) => {}
+        }
+        let session = opened?;
         call.note_opened(&spec.id);
         Ok(session)
     }

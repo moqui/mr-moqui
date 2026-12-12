@@ -65,7 +65,7 @@ use moqui_ml_proto::types::{
 };
 use serde_json::Value as Json;
 
-pub use choose::{built_helper, choose, probe, Chosen, CPU_HELPER, CUDA_HELPER, VULKAN_HELPER};
+pub use choose::{built_helper, choose, installed, probe, Chosen, CPU_HELPER, CUDA_HELPER, VULKAN_HELPER};
 use link::{NotReady, Reply, Unready, Wire};
 
 /// How long a helper has to say hello (a GPU's driver starting, its probe's kernels compiled).

@@ -96,7 +96,7 @@ impl Here {
 
     /// The fit of `name` and where (its budget, plans/archive/ML-Helper.md H-6), or none (its files cannot be
     /// measured).
-    fn fit_of(&self, name: &str, row: Option<&LocalModelRow>) -> Option<FitReport> {
+    pub(crate) fn fit_of(&self, name: &str, row: Option<&LocalModelRow>) -> Option<FitReport> {
         if let Ok(engine) = &self.engine {
             return engine.fit_report(name);
         }
