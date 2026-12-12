@@ -8423,14 +8423,26 @@ dependencies = [
 name = "moqui-ml-helper"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "hyper",
+ "hyper-util",
  "landlock",
  "libc",
+ "moqui-audio",
  "moqui-ml",
+ "moqui-ml-api",
  "moqui-ml-meta",
  "moqui-ml-proto",
+ "rcgen",
  "rustix 1.1.6",
+ "rustls",
  "seccompiler",
  "serde_json",
+ "sha2 0.11.3",
+ "subtle",
+ "tokio",
+ "tokio-rustls",
  "tracing",
 ]
 

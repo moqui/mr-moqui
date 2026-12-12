@@ -29,7 +29,7 @@ use serde_json::json;
 use super::{serve, Options};
 
 /// `w`, 4 x 4 f32: 2 on the diagonal, and 1 at row 0, column 3.
-fn safetensors() -> Vec<u8> {
+pub(crate) fn safetensors() -> Vec<u8> {
     let mut values = [0f32; 16];
     for i in 0..4 {
         values[i * 5] = 2.0;
@@ -48,7 +48,7 @@ fn safetensors() -> Vec<u8> {
 }
 
 /// An embedder on the tiny weights: a text's vector is `[length, 1, 0, 0] x w`; it logs each call.
-const EMBED: &str = r"
+pub(crate) const EMBED: &str = r"
 ;({
   load(weights, conf) {
     const sd = ec.ml.load(weights.files['model.safetensors']);
@@ -63,7 +63,7 @@ const EMBED: &str = r"
 ";
 
 /// Speech: `frames` frames of 1920 samples (each sample its frame's number), or until stopped when `frames` is 0.
-const TTS: &str = r"
+pub(crate) const TTS: &str = r"
 ;({
   load() { return {}; },
   voices() { return ['a']; },
@@ -93,7 +93,7 @@ const STT: &str = r"
 ";
 
 /// A model of `mode` with `script`, its one file the tiny weights.
-fn spec(dir: &Path, id: &str, mode: Mode, script: &str) -> ModelSpec {
+pub(crate) fn spec(dir: &Path, id: &str, mode: Mode, script: &str) -> ModelSpec {
     let model = dir.join(id);
     std::fs::create_dir_all(&model).unwrap();
     std::fs::write(model.join("model.safetensors"), safetensors()).unwrap();
@@ -121,7 +121,7 @@ fn spec(dir: &Path, id: &str, mode: Mode, script: &str) -> ModelSpec {
     }
 }
 
-fn scratch(name: &str) -> PathBuf {
+pub(crate) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("moqui-ml-helper-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

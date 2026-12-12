@@ -763,4 +763,4 @@ fn body_kind(body: &Body) -> &'static str {
 
 #[cfg(test)]
 #[path = "serve_tests.rs"]
-mod tests;
+pub(crate) mod tests;

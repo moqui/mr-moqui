@@ -13,8 +13,9 @@
  */
 
 //! `moqui-ml-helper`: the built-in machine learning engine as a process the server starts and talks to over its
-//! standard input and output (plans/archive/ML-Helper.md §2.1; docs/interfaces/Ml-Helper.md). It takes no arguments but
-//! `--version`; everything it runs with comes in the server's configure.
+//! standard input and output (plans/archive/ML-Helper.md §2.1; docs/interfaces/Ml-Helper.md). With no arguments it is
+//! that: everything it runs with comes in the server's configure. `--version` says its build; `serve ...` serves
+//! OpenAI's API over HTTP instead (plans/Candle-Vulkan.md §6, RH2; `moqui_ml_helper::api`).
 
 use std::io::{Read, Write};
 
@@ -32,6 +33,14 @@ fn main() {
     moqui_ml_helper::log::init();
     if let Err(error) = moqui_ml_helper::sandbox::no_core_dumps() {
         tracing::warn!("core dumps were not turned off (RLIMIT_CORE=0): {error}");
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((first, rest)) = args.split_first() {
+        if first == "serve" {
+            std::process::exit(moqui_ml_helper::api::cli::main(rest));
+        }
+        eprintln!("moqui-ml-helper: {first} is not a command (serve, --version, or none to speak to a server)");
+        std::process::exit(moqui_ml_helper::api::cli::EXIT_USAGE);
     }
     let (input, output) = protocol_pipes();
     let code = moqui_ml_helper::serve(input, output, moqui_ml_helper::Options::helper());

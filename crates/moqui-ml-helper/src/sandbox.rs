@@ -32,6 +32,11 @@
 //!   (and `io_uring_setup`, whose operations a filter cannot see) with an error, so the helper cannot reach a pathname
 //!   Unix socket, such as a local database's, which Landlock before its ABI 9 does not cover, nor send UDP. The sockets
 //!   a GPU driver made at the hello stay usable.
+//! - **Serving** ([`confine_serving`], the serve mode, plans/Candle-Vulkan.md §6 RH2): the same, with the offered
+//!   models' scripts, directories and libraries read too, and its listener's port the one TCP port it may bind
+//!   (Landlock's ABI 4; it bound it before, so it binds nothing more), still connecting nowhere. Accepting on the
+//!   listener makes no new socket, so seccomp holds as in the stdin mode. A kernel before ABI 4 has no TCP rules: the
+//!   seccomp filter alone keeps it from opening a socket to connect or bind with.
 
 use std::path::{Path, PathBuf};
 
@@ -178,14 +183,27 @@ fn existing(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 /// enforced, and how, for the log.
 #[cfg(target_os = "linux")]
 pub fn confine(configure: &Configure) -> Result<(bool, &'static str), String> {
+    confine_to(configure, &[], None)
+}
+
+/// [`confine`] for the serve mode: `read` (the offered models' scripts, directories and libraries) read too, and
+/// `port`, its listener's, the one TCP port it may bind (see the module notes).
+#[cfg(target_os = "linux")]
+pub fn confine_serving(configure: &Configure, read: &[PathBuf], port: u16) -> Result<(bool, &'static str), String> {
+    confine_to(configure, read, Some(port))
+}
+
+#[cfg(target_os = "linux")]
+fn confine_to(configure: &Configure, read: &[PathBuf], port: Option<u16>) -> Result<(bool, &'static str), String> {
     use landlock::{
-        make_bitflags, path_beneath_rules, Access, AccessFs, AccessNet, CompatLevel, Compatible, RestrictSelfAttr,
-        Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope, ABI,
+        make_bitflags, path_beneath_rules, Access, AccessFs, AccessNet, CompatLevel, Compatible, NetPort,
+        RestrictSelfAttr, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetError, RulesetStatus, Scope, ABI,
     };
     // ABI 9 handles connecting to a pathname Unix socket (granted nowhere); an older kernel takes what it has
     let abi = ABI::V9;
     let exe = std::env::current_exe().ok();
-    let reach = reach(configure, exe.as_deref());
+    let mut reach = reach(configure, exe.as_deref());
+    reach.data = existing(reach.data.into_iter().chain(read.iter().cloned()).collect());
     let read = make_bitflags!(AccessFs::{ReadFile | ReadDir});
     let never = make_bitflags!(AccessFs::{
         Execute | MakeChar | MakeBlock | MakeFifo | MakeSock | MakeSym | IoctlDev | ResolveUnix
@@ -202,6 +220,10 @@ pub fn confine(configure: &Configure) -> Result<(bool, &'static str), String> {
         .and_then(|ruleset| ruleset.add_rules(path_beneath_rules(&reach.system, read)))
         .and_then(|ruleset| ruleset.add_rules(path_beneath_rules(&reach.write, written)))
         .and_then(|ruleset| ruleset.add_rules(path_beneath_rules(&reach.devices, devices)))
+        // the serve mode's listener: bound before this, so binding it again is all a rule allows; no port to connect
+        .and_then(|ruleset| {
+            ruleset.add_rules(port.map(|port| Ok::<_, RulesetError>(NetPort::new(port, AccessNet::BindTcp))))
+        })
         // the threads started before it too (a GPU driver's, at the hello), where the kernel can (ABI 8)
         .and_then(|ruleset| ruleset.all_threads(true))
         .and_then(|ruleset| ruleset.restrict_self())
@@ -216,6 +238,12 @@ pub fn confine(configure: &Configure) -> Result<(bool, &'static str), String> {
 /// Landlock is Linux's; elsewhere the helper reads what its user may.
 #[cfg(not(target_os = "linux"))]
 pub fn confine(_configure: &Configure) -> Result<(bool, &'static str), String> {
+    Ok((false, "not available on this system (Linux only)"))
+}
+
+/// Landlock is Linux's; elsewhere the serving helper reads and binds what its user may.
+#[cfg(not(target_os = "linux"))]
+pub fn confine_serving(_configure: &Configure, _read: &[PathBuf], _port: u16) -> Result<(bool, &'static str), String> {
     Ok((false, "not available on this system (Linux only)"))
 }
 
