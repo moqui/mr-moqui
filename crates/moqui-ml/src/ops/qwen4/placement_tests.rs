@@ -24,6 +24,8 @@ fn sizes() -> ModelSizes {
         layer_dense: vec![GIB / 4; 4],
         layer_kv_per_token: vec![0; 4],
         layer_state: vec![0; 4],
+        mtp: 0,
+        mtp_kv_per_token: 0,
         cpu_prompts: vec![false; 4],
     }
 }
@@ -143,4 +145,28 @@ fn two_gpus_too_small_together_say_what_each_needs() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("2.8 GB of cuda:1") && err.contains("and 2.0 GB"), "{err}");
+}
+
+#[test]
+fn the_mtp_block_and_its_cache_are_on_the_device_when_loaded() {
+    // Half a GB of block and a quarter of cache: the budget that held two layers' experts holds one.
+    let sizes = ModelSizes {
+        mtp: GIB / 2,
+        mtp_kv_per_token: 1 << 10,
+        ..sizes()
+    };
+    let with = PlacementConfig {
+        mtp: true,
+        context: 1 << 18,
+        ..config(GIB * 11 / 2)
+    };
+    assert_eq!(
+        Plan::new(&config(GIB * 11 / 2), &sizes, None)
+            .unwrap()
+            .cpu_expert_layers,
+        2
+    );
+    let plan = Plan::new(&with, &sizes, None).unwrap();
+    assert_eq!(plan.cpu_expert_layers, 3);
+    assert_eq!(plan.fixed, 2 * GIB + RUNTIME + GIB * 3 / 4);
 }

@@ -62,6 +62,9 @@ pub struct PlacementConfig {
     /// A second GPU (`cuda:N`) that holds the first layers whole (their weights, experts and state), as many as the
     /// device has no room for; `None` to hold those layers' experts on the CPU.
     pub second_device: Option<String>,
+    /// Whether to load the multi-token prediction block, to draft tokens: on the device, with its cache for the
+    /// context ([`ModelSizes::mtp`]).
+    pub mtp: bool,
 }
 
 impl Default for PlacementConfig {
@@ -76,6 +79,7 @@ impl Default for PlacementConfig {
             engram_cache: 0,
             cpu_decode_threads: None,
             second_device: None,
+            mtp: false,
         }
     }
 }
@@ -97,6 +101,9 @@ pub struct ModelSizes {
     pub layer_dense: Vec<u64>,
     pub layer_kv_per_token: Vec<u64>,
     pub layer_state: Vec<u64>,
+    /// The MTP block's weights (its layer and the parts around it; not its indexer) and its cache per token.
+    pub mtp: u64,
+    pub mtp_kv_per_token: u64,
     /// Per layer, whether its experts, held on the CPU, run a prompt's tokens there rather than being copied up to the
     /// device: where our candle fork has the CPU kernel for their dtypes (and on a device with no grouped expert GEMM,
     /// always). Those layers need no room on the device to be copied into.
@@ -129,6 +136,8 @@ impl ModelSizes {
             layer_dense: vec![0; layers],
             layer_kv_per_token: vec![0; layers],
             layer_state: vec![0; layers],
+            mtp: 0,
+            mtp_kv_per_token: 0,
             cpu_prompts: vec![false; layers],
         };
         let mut dtypes: Vec<[Option<GgmlDType>; 3]> = vec![[None; 3]; layers];
@@ -141,6 +150,14 @@ impl ModelSizes {
                 .and_then(|n| n.parse().ok());
             // The MTP block, the sparse attention's indexer and the token table (read a row at a time on the host)
             // are not on the device.
+            if layer.is_some_and(|l| l >= layers) && !name.contains(".indexer.") {
+                let dequantized = matches!(info.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16);
+                sizes.mtp += if dequantized && !name.contains("_exps.") {
+                    elems * 4
+                } else {
+                    stored
+                };
+            }
             if layer.is_some_and(|l| l >= layers) || name.contains(".indexer.") || name == "token_embd.weight" {
                 continue;
             }
@@ -191,6 +208,9 @@ impl ModelSizes {
             }
         }
         sizes.kv_per_token = sizes.layer_kv_per_token.iter().sum();
+        if meta("nextn_predict_layers").unwrap_or(0) > 0 {
+            sizes.mtp_kv_per_token = 2 * kv_heads * head * 4;
+        }
         sizes.state = sizes.layer_state.iter().sum();
         Ok(sizes)
     }
@@ -219,6 +239,15 @@ pub struct Plan {
     pub second_used: u64,
 }
 
+/// The MTP block on the device, with its cache for the context, where the config loads it.
+fn mtp_bytes(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
+    if config.mtp {
+        sizes.mtp + sizes.mtp_kv_per_token * config.context as u64
+    } else {
+        0
+    }
+}
+
 impl Plan {
     /// Places `sizes` within `config`'s budget, or the device's `free` memory less the reserve. An error when the
     /// dense weights and the working area alone do not fit.
@@ -237,7 +266,8 @@ impl Plan {
             + sizes.kv_per_token * config.context as u64
             + sizes.state
             + WORK_PER_TOKEN * config.prefill_chunk as u64
-            + RUNTIME;
+            + RUNTIME
+            + mtp_bytes(config, sizes);
         if fixed > budget {
             return Err(Error::Device(format!(
                 "Qwen4's dense weights, cache and working area need {:.1} GB of the device, which has {:.1} GB for it",
@@ -311,7 +341,7 @@ impl Plan {
             sizes.layer_dense[l] + sizes.experts[l] + sizes.layer_kv_per_token[l] * context + sizes.layer_state[l]
         };
         let working = WORK_PER_TOKEN * config.prefill_chunk as u64 + RUNTIME;
-        let outside = sizes.dense - sizes.layer_dense.iter().sum::<u64>();
+        let outside = sizes.dense - sizes.layer_dense.iter().sum::<u64>() + mtp_bytes(config, sizes);
         // From the last layer down, while they fit on the device.
         let mut used = outside + working;
         let mut first = layers;

@@ -69,6 +69,29 @@ pub struct DeltaState {
     pub s: Tensor,
 }
 
+/// What a recorded call leaves to take its state back to after any of its tokens ([`GatedDeltaNet::forward_recorded`]):
+/// the convolution's rows before the call and the call's inputs, and the state after each token.
+#[derive(Debug, Clone)]
+pub struct DeltaTrail {
+    /// `(taps - 1 + T, channels)`.
+    pub rows: Tensor,
+    /// `T` states, each `(v_heads, head_dim, head_dim)`.
+    pub states: Vec<Tensor>,
+}
+
+impl DeltaTrail {
+    /// The state as it was after the first `keep` (at least 1) of the call's tokens.
+    pub fn state_after(&self, keep: usize) -> Result<DeltaState> {
+        let hist = self.rows.dim(0).op(OP, &[("rows", &self.rows)])? - self.states.len();
+        let conv = (|| self.rows.narrow(0, keep, hist)?.contiguous())().op(OP, &[("rows", &self.rows)])?;
+        let s = self.states.get(keep - 1).cloned().ok_or_else(|| Error::Invalid {
+            op: OP.to_string(),
+            message: format!("keep {keep} of a call of {} tokens", self.states.len()),
+        })?;
+        Ok(DeltaState { conv, s })
+    }
+}
+
 impl GatedDeltaNet {
     /// A state before any token: zeros.
     pub fn state(&self, device: &Device) -> Result<DeltaState> {
@@ -84,7 +107,20 @@ impl GatedDeltaNet {
 
     /// The layer's output for `x` `(T, d)`, the state moved on past its tokens.
     pub fn forward(&self, x: &Tensor, state: &mut DeltaState) -> Result<Tensor> {
-        x.dims2().op(OP, &[("x", x)])?;
+        Ok(self.run(x, state, false)?.0)
+    }
+
+    /// [`Self::forward`], with what it takes to step the state back to after any of the tokens: the rule runs a token
+    /// at a time, each token's state kept (a few tokens' check of drafted tokens; a call's state is a new tensor, so
+    /// keeping it costs no copy).
+    pub fn forward_recorded(&self, x: &Tensor, state: &mut DeltaState) -> Result<(Tensor, DeltaTrail)> {
+        let (out, trail) = self.run(x, state, true)?;
+        let trail = trail.ok_or_else(|| Error::op(OP, &[("x", x)], "no trail recorded"))?;
+        Ok((out, trail))
+    }
+
+    fn run(&self, x: &Tensor, state: &mut DeltaState, record: bool) -> Result<(Tensor, Option<DeltaTrail>)> {
+        let t = x.dims2().op(OP, &[("x", x)])?.0;
         let (hk, hv, dh) = (self.k_heads, self.v_heads, self.head_dim);
         let key_dim = hk * dh;
         let value_dim = hv * dh;
@@ -96,7 +132,13 @@ impl GatedDeltaNet {
             Ok((qkv, qkvz.narrow(1, 2 * key_dim + value_dim, value_dim)?))
         })()
         .op(OP, &operands)?;
+        let prev = state.conv.clone();
         let conv = super::causal_conv(OP, &qkv, &mut state.conv, &self.conv, 1, true)?;
+        let rows = if record {
+            Some(Tensor::cat(&[&prev, &qkv], 0).op(OP, &operands)?)
+        } else {
+            None
+        };
         let candle = |t: &Tensor| {
             t.as_candle()
                 .cloned()
@@ -111,6 +153,27 @@ impl GatedDeltaNet {
             gate_silu: false,
         };
         let s = candle(&state.s)?;
+        if let Some(rows) = rows {
+            // A token at a time, each token's state kept.
+            let (conv, ba, z) = (candle(&conv)?, candle(&ba)?, candle(&z)?);
+            let (dt_bias, a, norm) = (candle(&self.dt_bias)?, candle(&self.a)?, candle(&self.norm)?);
+            let mut outs = Vec::with_capacity(t);
+            let mut states = Vec::with_capacity(t);
+            let mut s = s;
+            for i in 0..t {
+                let row = |m: &candle_core::Tensor| m.narrow(0, i, 1);
+                let (out, next) =
+                    (|| gated_delta_net(&row(&conv)?, &row(&ba)?, &row(&z)?, &dt_bias, &a, &norm, &s, cfg))()
+                        .map_err(|e| Error::op(OP, &operands, e))?;
+                outs.push(out);
+                states.push(Tensor::from_candle(next.clone()).op(OP, &operands)?);
+                s = next;
+            }
+            let out = candle_core::Tensor::cat(&outs, 0).map_err(|e| Error::op(OP, &operands, e))?;
+            state.s = states[t - 1].clone();
+            let gated = Tensor::from_candle(out).op(OP, &operands)?;
+            return Ok((self.out.forward(&gated)?, Some(DeltaTrail { rows, states })));
+        }
         let out = if x.device().is_cpu() && x.dim(0).op(OP, &[("x", x)])? == 1 && s.is_contiguous() {
             // A decode step: the state updated in place (a new 2 MB buffer each step, faulted in and written whole,
             // cost more than the rule's arithmetic).
@@ -141,7 +204,7 @@ impl GatedDeltaNet {
             out
         };
         let gated = Tensor::from_candle(out).op(OP, &operands)?;
-        self.out.forward(&gated)
+        Ok((self.out.forward(&gated)?, None))
     }
 }
 

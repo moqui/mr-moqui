@@ -18,8 +18,8 @@
 //! The residual starts as `hc` copies of the token's embedding; each of the 40 layers mixes it into the token mixer
 //! (Gated DeltaNet, or full attention every fourth layer) and writes the output back, then the same for the experts; the
 //! second layer first adds the per-layer n-gram embedding. A last mix with no injection is the output norm, and the
-//! output head gives the logits. The MTP block (the GGUF's last `blk`), the vision tower and the sparse attention's
-//! indexer are not loaded.
+//! output head gives the logits. The MTP block (the GGUF's last `blk`) is loaded where the placement asks for it
+//! ([`super::mtp`]); the vision tower and the sparse attention's indexer are not.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -32,6 +32,7 @@ use super::delta_net::{DeltaState, GatedDeltaNet};
 use super::engram::EngramTable;
 use super::hyper::{combine, HyperConnection};
 use super::moe::{Expert, Experts, Moe};
+use super::mtp::Mtp;
 use super::ngram::{NgramHash, NgramHistory};
 use super::placement::{ModelSizes, PlacementConfig, Plan};
 use super::ple::{Ple, PleState};
@@ -148,7 +149,13 @@ impl Gguf {
     }
 
     fn hyper(&mut self, prefix: &str, hc: usize, d: usize, low_rank: usize, eps: f64) -> Result<HyperConnection> {
-        let (norm, down, up) = if prefix == "output" {
+        let (norm, down, up) = if prefix.ends_with(".nextn") {
+            (
+                format!("{prefix}.hc_head_norm.weight"),
+                format!("{prefix}.hc_head_down.weight"),
+                format!("{prefix}.hc_head_up.weight"),
+            )
+        } else if prefix == "output" {
             (
                 "output_hc_norm.weight".to_string(),
                 "output_hc_down.weight".to_string(),
@@ -213,6 +220,8 @@ pub struct Qwen4 {
     pub layers: Vec<Layer>,
     pub head_hc: HyperConnection,
     pub output: Linear,
+    /// The multi-token prediction block, where the placement loads it.
+    pub mtp: Option<Mtp>,
     pub hc: usize,
     pub d: usize,
     /// Where the dense weights, the state and the residual are.
@@ -242,6 +251,9 @@ pub struct Placement {
     /// residual then crosses between the GPUs once a forward pass, where a second GPU holding only experts has it
     /// cross twice a layer.
     pub split: Option<(Device, usize)>,
+    /// Whether to load the multi-token prediction block (on `device`, its experts too unless every layer's are on the
+    /// CPU), to draft tokens ([`super::mtp`]).
+    pub mtp: bool,
 }
 
 /// A quarter of the logical CPUs, at least one: about where a decode step's expert products use up the memory's
@@ -259,6 +271,7 @@ impl Placement {
             engram_cache: 0,
             decode_threads: default_decode_threads(),
             split: None,
+            mtp: false,
         }
     }
 }
@@ -276,6 +289,26 @@ pub struct Qwen4State {
     pub history: NgramHistory,
     pub ple: Vec<Option<PleState>>,
     pub mixers: Vec<MixerState>,
+    /// What the last recorded call ([`Qwen4::forward_checked`]) leaves to step back to after any of its tokens.
+    pub checkpoint: Option<Checkpoint>,
+}
+
+/// A recorded call's way back: the history before it and its tokens, and each layer's trail.
+#[derive(Debug, Clone)]
+pub struct Checkpoint {
+    pub tokens: Vec<u32>,
+    pub history: NgramHistory,
+    /// The PLE convolution's rows before the call and the call's own.
+    pub ple: Vec<Option<Tensor>>,
+    pub mixers: Vec<MixerTrail>,
+}
+
+/// A layer's part of a [`Checkpoint`].
+#[derive(Debug, Clone)]
+pub enum MixerTrail {
+    Linear(super::delta_net::DeltaTrail),
+    /// The cache's length before the call.
+    Full(usize),
 }
 
 impl Qwen4 {
@@ -316,8 +349,17 @@ impl Qwen4 {
         let (rope_dims, rope_theta) = (g.usize("rope.dimension_count")?, g.f64("rope.freq_base")?);
         let top_k = g.usize("expert_used_count")?;
 
-        let mut layers = Vec::with_capacity(n_layers);
-        for il in 0..n_layers {
+        // The MTP block's layer is loaded as the layers are, on the main device, after them.
+        let nextn = if placement.mtp {
+            g.usize("nextn_predict_layers").unwrap_or(0)
+        } else {
+            0
+        };
+        if placement.mtp && nextn != 1 {
+            return Err(g.fail(format!("{nextn} MTP blocks: one is supported")));
+        }
+        let mut layers = Vec::with_capacity(n_layers + nextn);
+        for il in 0..n_layers + nextn {
             let p = |name: &str| format!("blk.{il}.{name}");
             // The layer's device: the second GPU for the first layers of a split, else the main device.
             let split = placement.split.as_ref().filter(|(_, n)| il < *n);
@@ -411,12 +453,27 @@ impl Qwen4 {
             });
         }
         g.device = placement.device.clone();
+        let mtp = if nextn == 1 {
+            let layer = layers.pop().ok_or_else(|| g.fail("no MTP layer"))?;
+            let p = |name: &str| format!("blk.{n_layers}.nextn.{name}");
+            Some(Mtp {
+                layer,
+                eh_proj: g.linear(&p("eh_proj.weight"))?,
+                enorm: g.dense(&p("enorm.weight"), None)?,
+                hnorm: g.dense(&p("hnorm.weight"), None)?,
+                head_hc: g.hyper(&format!("blk.{n_layers}.nextn"), hc, d, low_rank, eps)?,
+                eps,
+            })
+        } else {
+            None
+        };
         Ok(Qwen4 {
             embed: EngramTable::open_tensor(body, "token_embd.weight")?,
             engram: EngramTable::open(engram)?.with_cache(placement.engram_cache),
             hash,
             head_hc: g.hyper("output", hc, d, low_rank, eps)?,
             output: g.linear("output.weight")?,
+            mtp,
             layers,
             hc,
             d,
@@ -453,6 +510,7 @@ impl Qwen4 {
             history: NgramHistory::new(),
             ple,
             mixers,
+            checkpoint: None,
         })
     }
 
@@ -527,6 +585,7 @@ impl Qwen4 {
             split: second
                 .filter(|_| plan.second_layers > 0)
                 .map(|d| (d, plan.second_layers)),
+            mtp: config.mtp,
         };
         let mut model = Self::load_on(body, engram, &placement)?;
         model.prefill_chunk = config.prefill_chunk;
@@ -541,7 +600,71 @@ impl Qwen4 {
         state: &mut Qwen4State,
         trace: &mut dyn FnMut(&str, &Tensor),
     ) -> Result<Vec<f32>> {
+        let pass = self.run(tokens, state, trace, false, false)?;
+        (|| pass.logits.squeeze(0)?.to_vec1::<f32>())().op(OP, &[("logits", &pass.logits)])
+    }
+
+    /// The residual after the last layer of each of `tokens` `(T, hc, d)` (what the MTP block reads) and the logits of
+    /// the last `(vocab,)`. A prompt's piece; the caller splits a long prompt.
+    pub fn forward_hidden(&self, tokens: &[u32], state: &mut Qwen4State) -> Result<(Tensor, Vec<f32>)> {
+        let pass = self.on_pool(tokens.len(), || self.run(tokens, state, &mut |_, _| {}, false, false))?;
+        let logits = (|| pass.logits.squeeze(0)?.to_vec1::<f32>())().op(OP, &[("logits", &pass.logits)])?;
+        Ok((pass.res, logits))
+    }
+
+    /// A check of drafted tokens: each of `tokens`'s residual `(T, hc, d)` and logits `(T, vocab)`, the state left
+    /// able to step back to after any of them ([`Self::rollback`]). The delta rule runs a token at a time.
+    pub fn forward_checked(&self, tokens: &[u32], state: &mut Qwen4State) -> Result<(Tensor, Tensor)> {
+        let pass = self.on_pool(tokens.len(), || self.run(tokens, state, &mut |_, _| {}, true, true))?;
+        Ok((pass.res, pass.logits))
+    }
+
+    /// The state stepped back to after the first `keep` (1 ..= T) tokens of the last [`Self::forward_checked`] call.
+    pub fn rollback(&self, state: &mut Qwen4State, keep: usize) -> Result<()> {
+        let cp = state
+            .checkpoint
+            .take()
+            .ok_or_else(|| Error::op(OP, &[], "no checked call to step back from"))?;
+        let t = cp.tokens.len();
+        if keep == 0 || keep > t {
+            return Err(Error::op(
+                OP,
+                &[],
+                format!("keep {keep} of a checked call of {t} tokens"),
+            ));
+        }
+        if keep == t {
+            return Ok(());
+        }
+        state.history = cp.history;
+        state.history.rows(&self.hash, &cp.tokens[..keep]);
+        for (il, layer) in self.layers.iter().enumerate() {
+            if let (Some(ple), Some(rows)) = (&layer.ple, &cp.ple[il]) {
+                state.ple[il] = Some(PleState::after(rows, keep, ple.history()?)?);
+            }
+            match (&cp.mixers[il], &mut state.mixers[il]) {
+                (MixerTrail::Linear(trail), MixerState::Linear(s)) => *s = trail.state_after(keep)?,
+                (MixerTrail::Full(len), MixerState::Full(s)) => s.len = len + keep,
+                _ => return Err(Error::op(OP, &[], format!("layer {il}'s trail is not its mixer's"))),
+            }
+        }
+        Ok(())
+    }
+
+    /// The layers over `tokens`: the residual after the last `(T, hc, d)` on the main device, and the logits of every
+    /// token (`all`) or the last, each recording a checkpoint (`record`).
+    fn run(
+        &self,
+        tokens: &[u32],
+        state: &mut Qwen4State,
+        trace: &mut dyn FnMut(&str, &Tensor),
+        record: bool,
+        all: bool,
+    ) -> Result<Pass> {
         let t = tokens.len();
+        let mut ple_rows: Vec<Option<Tensor>> = vec![None; self.layers.len()];
+        let mut trails: Vec<MixerTrail> = Vec::with_capacity(if record { self.layers.len() } else { 0 });
+        let history_before = if record { Some(state.history.clone()) } else { None };
         let ids: Vec<u64> = tokens.iter().map(|&t| t as u64).collect();
         let first = self.layers.first().map_or(&self.device, |l| &l.device);
         let emb = self.embed.gather(&ids, first)?;
@@ -585,14 +708,30 @@ impl Qwen4 {
                             n
                         }
                     };
-                    res = ple.forward(&res, &embedded, ple_state)?;
+                    res = if record {
+                        let (out, rows) = ple.forward_recorded(&res, &embedded, ple_state)?;
+                        ple_rows[il] = Some(rows);
+                        out
+                    } else {
+                        ple.forward(&res, &embedded, ple_state)?
+                    };
                     trace(&format!("ple_out-{il}"), &res);
                 }
                 let mix = layer.mixer_hc.mix(&res)?;
                 trace(&format!("hc_mixed-{il}"), &mix.mixed);
                 let (out, name) = match (&layer.mixer, &mut state.mixers[il]) {
+                    (Mixer::Linear(net), MixerState::Linear(s)) if record => {
+                        let (out, trail) = net.forward_recorded(&mix.mixed, s)?;
+                        trails.push(MixerTrail::Linear(trail));
+                        (out, "linear_attn_out")
+                    }
                     (Mixer::Linear(net), MixerState::Linear(s)) => (net.forward(&mix.mixed, s)?, "linear_attn_out"),
-                    (Mixer::Full(attn), MixerState::Full(s)) => (attn.forward(&mix.mixed, s)?, "attn_output"),
+                    (Mixer::Full(attn), MixerState::Full(s)) => {
+                        if record {
+                            trails.push(MixerTrail::Full(s.len));
+                        }
+                        (attn.forward(&mix.mixed, s)?, "attn_output")
+                    }
                     _ => return Err(Error::op(OP, &[], format!("layer {il}'s state is not its mixer's"))),
                 };
                 trace(&format!("{name}-{il}"), &out);
@@ -605,16 +744,32 @@ impl Qwen4 {
             }
             Ok(())
         })?;
-        let last = res
-            .narrow(0, t - 1, 1)
-            .and_then(|r| r.to_device(&self.device))
-            .op(OP, &[("res", &res)])?;
-        let mixed = self.head_hc.mix(&last)?.mixed;
+        if let Some(history) = history_before {
+            state.checkpoint = Some(Checkpoint {
+                tokens: tokens.to_vec(),
+                history,
+                ple: ple_rows,
+                mixers: trails,
+            });
+        }
+        let res = res.to_device(&self.device).op(OP, &[("res", &res)])?;
+        let rows = if all {
+            res.clone()
+        } else {
+            res.narrow(0, t - 1, 1).op(OP, &[("res", &res)])?
+        };
+        let mixed = self.head_hc.mix(&rows)?.mixed;
         trace("result_norm", &mixed);
         let logits = self.output.forward(&mixed)?;
         trace("result_output", &logits);
-        (|| logits.squeeze(0)?.to_vec1::<f32>())().op(OP, &[("logits", &logits)])
+        Ok(Pass { res, logits })
     }
+}
+
+/// What [`Qwen4::run`] gives: the residual after the last layer `(T, hc, d)` and the logits `(rows, vocab)`.
+struct Pass {
+    res: Tensor,
+    logits: Tensor,
 }
 
 fn inject(inject: &Option<Tensor>, il: usize) -> Result<&Tensor> {

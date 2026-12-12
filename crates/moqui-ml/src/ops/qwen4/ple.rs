@@ -55,6 +55,14 @@ pub struct Ple {
 #[derive(Debug, Clone)]
 pub struct PleState(pub Tensor);
 
+impl PleState {
+    /// The state after the first `keep` tokens of a recorded call, from its rows ([`Ple::forward_recorded`]).
+    pub fn after(rows: &Tensor, keep: usize, history: usize) -> Result<PleState> {
+        let s = (|| rows.narrow(0, keep, history)?.contiguous())().op(OP, &[("rows", rows)])?;
+        Ok(PleState(s))
+    }
+}
+
 impl Ple {
     /// The rows of history the convolution needs.
     pub fn history(&self) -> Result<usize> {
@@ -72,6 +80,24 @@ impl Ple {
 
     /// The residual `hidden` `(T, hc, d)` with the n-gram embeddings `emb` `(T, ple_dim)` added.
     pub fn forward(&self, hidden: &Tensor, emb: &Tensor, state: &mut PleState) -> Result<Tensor> {
+        Ok(self.run(hidden, emb, state, false)?.0)
+    }
+
+    /// [`Self::forward`], with the convolution's rows before the call and the call's own, `(history + T, hc * d)`: the
+    /// state after the first `keep` tokens is `rows[keep..keep + history]` ([`PleState::after`]).
+    pub fn forward_recorded(&self, hidden: &Tensor, emb: &Tensor, state: &mut PleState) -> Result<(Tensor, Tensor)> {
+        let (out, rows) = self.run(hidden, emb, state, true)?;
+        let rows = rows.ok_or_else(|| crate::error::Error::op(OP, &[("hidden", hidden)], "no rows recorded"))?;
+        Ok((out, rows))
+    }
+
+    fn run(
+        &self,
+        hidden: &Tensor,
+        emb: &Tensor,
+        state: &mut PleState,
+        record: bool,
+    ) -> Result<(Tensor, Option<Tensor>)> {
         let (t, hc, d) = hidden.dims3().op(OP, &[("hidden", hidden)])?;
         let streams = |x: &Tensor, w: &Tensor| -> Result<Tensor> {
             let x = x.reshape((t, hc, d)).op(OP, &[("x", x)])?;
@@ -91,8 +117,16 @@ impl Ple {
         let normalized = streams(&gated, &self.norm_conv)?
             .reshape((t, hc * d))
             .op(OP, &[("gated", &gated)])?;
+        let prev = state.0.clone();
         let conv = super::causal_conv(OP, &normalized, &mut state.0, &self.conv, self.dilation, true)?;
-        (|| (hidden + gated)? + conv.reshape((t, hc, d))?)().op(OP, &[("hidden", hidden), ("conv", &conv)])
+        let rows = if record {
+            Some(Tensor::cat(&[&prev, &normalized], 0).op(OP, &[("normalized", &normalized)])?)
+        } else {
+            None
+        };
+        let out =
+            (|| (hidden + gated)? + conv.reshape((t, hc, d))?)().op(OP, &[("hidden", hidden), ("conv", &conv)])?;
+        Ok((out, rows))
     }
 }
 

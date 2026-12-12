@@ -15,7 +15,8 @@
 //! Qwen4 (`qwen4exp` in a GGUF; Qwen4-35B-A3B) on candle (plans/Qwen4-Local.md). The blocks no other model here has: the n-gram hash and its table read from the file
 //! (`ngram`, `engram`), the hyper-connections that replace the residual and its norms (`hyper`), the per-layer n-gram
 //! embedding (`ple`), the Gated DeltaNet linear attention (`delta_net`), the gated full attention (`attention`) and the
-//! experts (`moe`); and the whole text model on the CPU from a GGUF (`model`).
+//! experts (`moe`); the whole text model on the CPU from a GGUF (`model`), and its multi-token prediction block with
+//! greedy drafting (`mtp`).
 //!
 //! Each follows llama.cpp's `src/models/qwen4exp.cpp`, since a GGUF's tensors are laid out for it, and is checked
 //! against transformers' `modeling_qwen4_moe.py` where the two are written differently. They take and give the
@@ -27,6 +28,7 @@ pub mod engram;
 pub mod hyper;
 pub mod model;
 pub mod moe;
+pub mod mtp;
 pub mod ngram;
 pub mod placement;
 pub mod ple;
@@ -38,6 +40,7 @@ pub use engram::{EngramTable, ENGRAM_TENSOR};
 pub use hyper::{combine, HyperConnection, Mix};
 pub use model::{Placement, Qwen4, Qwen4State};
 pub use moe::{Expert, Experts, Moe};
+pub use mtp::{DraftStats, Mtp, MtpState};
 pub use ngram::{NgramHash, NgramHistory};
 pub use placement::{ModelSizes, PlacementConfig, Plan};
 pub use ple::{Ple, PleState};

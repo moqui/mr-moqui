@@ -291,6 +291,7 @@ fn agrees_on_cuda() {
             moqui_ml::ops::qwen4::model::default_decode_threads(),
         ),
         split: split_from_env(),
+        mtp: std::env::var_os("MOQUI_QWEN4_MTP").is_some(),
     };
     let started = std::time::Instant::now();
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
@@ -351,6 +352,7 @@ fn decode_on_cuda() {
             moqui_ml::ops::qwen4::model::default_decode_threads(),
         ),
         split: split_from_env(),
+        mtp: std::env::var_os("MOQUI_QWEN4_MTP").is_some(),
     };
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
     if std::env::var_os("MOQUI_QWEN4_COLD_ENGRAM").is_some() {
@@ -742,4 +744,138 @@ fn default_placement_on_cuda() {
         512.0 / prefill,
         64.0 / decode
     );
+}
+
+/// A checked call stepped back to after its first tokens: the next token's logits do not depend on the token thrown
+/// away (to the bit), and are what a call of only the kept tokens gives (to the batched kernels' rounding).
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB) and a CUDA GPU of 16 GB"]
+fn rollback_on_cuda() {
+    let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let device = Device::from_candle(&candle_core::Device::new_cuda(env("MOQUI_QWEN4_CUDA", 0)).unwrap());
+    let placement = Placement {
+        device: device.clone(),
+        cpu_expert_layers: env("MOQUI_QWEN4_CPU_EXPERT_LAYERS", 0),
+        engram_cache: 0,
+        decode_threads: moqui_ml::ops::qwen4::model::default_decode_threads(),
+        split: split_from_env(),
+        mtp: false,
+    };
+    let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
+    let prompt = REFERENCE[1].prompt;
+    let (x, y, w) = (
+        REFERENCE[1].generated[0],
+        REFERENCE[1].generated[1],
+        REFERENCE[1].generated[2],
+    );
+    let after = |checked: &[u32], keep: usize| {
+        let mut state = model.state(4096).unwrap();
+        model.forward(prompt, &mut state).unwrap();
+        model.forward_checked(checked, &mut state).unwrap();
+        model.rollback(&mut state, keep).unwrap();
+        model.forward(&[w], &mut state).unwrap()
+    };
+    let a = after(&[x, y, 1000], 2);
+    let b = after(&[x, y, 7], 2);
+    assert_eq!(a, b, "the thrown-away token changed what follows");
+    let c = after(&[x, y], 2);
+    let diff = a.iter().zip(&c).fold(0f32, |m, (p, q)| m.max((p - q).abs()));
+    println!("stepped back against checked alone: logits differ by at most {diff:.4}");
+    assert!(diff < 0.1, "stepped back {diff} from a call of the kept tokens alone");
+    // And to after the first token only: the same whatever was thrown away, and against a call of it alone (a single
+    // token's kernels, which round otherwise) the same choice.
+    let d = after(&[x, y, 1000], 1);
+    assert_eq!(d, after(&[x, 5, 6], 1), "the thrown-away tokens changed what follows");
+    let e = after(&[x], 1);
+    let top = |l: &[f32]| (0..l.len()).fold(0, |b, i| if l[i] > l[b] { i } else { b });
+    let diff = d.iter().zip(&e).fold(0f32, |m, (p, q)| m.max((p - q).abs()));
+    println!(
+        "stepped back to one token against it alone: top {} ({:.3}) and {} ({:.3}), logits differ by at most {diff:.4}",
+        top(&d),
+        d[top(&d)],
+        top(&e),
+        e[top(&e)]
+    );
+    assert_eq!(top(&d), top(&e));
+}
+
+/// Greedy decoding with the MTP block drafting (`MOQUI_QWEN4_SPLIT` and `MOQUI_QWEN4_CPU_EXPERT_LAYERS` place the
+/// model as for `decode_on_cuda`; `MOQUI_QWEN4_MTP` loads the block there too): for each reference prompt, `MOQUI_QWEN4_TOKENS`
+/// (128) tokens decoded a token at a time and with 1, 2 and 3 drafts a step. The drafted runs give the same tokens, up to
+/// a near-tie the check's batched kernels round otherwise (where the run's tokens may part): shown with the drafts'
+/// acceptance and each run's speed.
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB) and a CUDA GPU of 16 GB"]
+fn mtp_on_cuda() {
+    let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let device = Device::from_candle(&candle_core::Device::new_cuda(env("MOQUI_QWEN4_CUDA", 0)).unwrap());
+    let placement = Placement {
+        device: device.clone(),
+        cpu_expert_layers: env("MOQUI_QWEN4_CPU_EXPERT_LAYERS", 0),
+        engram_cache: 0,
+        decode_threads: moqui_ml::ops::qwen4::model::default_decode_threads(),
+        split: split_from_env(),
+        mtp: true,
+    };
+    let mut model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
+    model.prefill_chunk = 512;
+    let n = env("MOQUI_QWEN4_TOKENS", 128);
+    let argmax = |l: &[f32]| (0..l.len()).fold(0, |b, i| if l[i] > l[b] { i } else { b }) as u32;
+    for r in &REFERENCE {
+        // Warm, then the plain run, timed after its prompt.
+        model.generate_mtp(r.prompt, 4, 1, 4096).unwrap();
+        let mut state = model.state(4096).unwrap();
+        let mut logits = model.forward(r.prompt, &mut state).unwrap();
+        let started = std::time::Instant::now();
+        let mut plain = Vec::with_capacity(n);
+        let mut margins = Vec::new();
+        while plain.len() < n {
+            let next = argmax(&logits);
+            let second = (0..logits.len())
+                .filter(|&i| i as u32 != next)
+                .fold(f32::MIN, |m, i| m.max(logits[i]));
+            margins.push(logits[next as usize] - second);
+            plain.push(next);
+            if plain.len() < n {
+                logits = model.forward(&[next], &mut state).unwrap();
+            }
+        }
+        let plain_rate = (n - 1) as f32 / started.elapsed().as_secs_f32();
+        println!("{}: plain {plain_rate:.1} tok/s", r.name);
+        for drafts in 1..=3 {
+            let started = std::time::Instant::now();
+            let (got, stats) = model.generate_mtp(r.prompt, n, drafts, 4096).unwrap();
+            let took = started.elapsed().as_secs_f32();
+            let same = got.iter().zip(&plain).take_while(|(a, b)| a == b).count();
+            println!(
+                "  {drafts} drafts: {:.1} tok/s with the prompt, {} steps, {}/{} drafts accepted ({:.0}%), the first {same} of {n} tokens as the plain run's",
+                n as f32 / took,
+                stats.steps,
+                stats.accepted,
+                stats.drafted,
+                100.0 * stats.accepted as f32 / stats.drafted.max(1) as f32
+            );
+            // The drafts are the block's work: most of them right.
+            assert!(
+                stats.accepted * 2 > stats.drafted,
+                "{drafts} drafts: {} of {} accepted",
+                stats.accepted,
+                stats.drafted
+            );
+            // Where the runs part, the plain run's two best were close (the check's batched kernels round otherwise).
+            if same < n {
+                println!(
+                    "    parted at {same}: the plain run's {} by {:.3} over the next, the drafted run's {}",
+                    plain[same], margins[same], got[same]
+                );
+                assert!(
+                    margins[same] < 0.5,
+                    "parted at {same} where the plain run's choice led by {}",
+                    margins[same]
+                );
+            }
+        }
+    }
 }

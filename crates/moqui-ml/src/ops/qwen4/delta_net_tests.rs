@@ -153,3 +153,26 @@ fn forward_matches_the_formulas_in_pieces_or_whole() {
     }
     close(&pieces, &want, 1e-4);
 }
+
+#[test]
+fn a_recorded_call_steps_back_to_after_any_of_its_tokens() {
+    let w = weights();
+    let net = layer(&w);
+    let t = 7;
+    let x = seq(t * D_MODEL, 28);
+    let want = reference(&w, &x, t);
+    let rows = |start: usize, len: usize| tensor(&x[start * D_MODEL..(start + len) * D_MODEL], &[len, D_MODEL]);
+    let flat = |y: Tensor| y.flatten_all().unwrap().to_vec1::<f32>().unwrap();
+    // Two tokens, then four recorded: the recorded call's outputs are the layer's, and stepping back to after any of
+    // its tokens then running the rest gives the whole run's outputs.
+    for keep in 1..=4 {
+        let mut state = net.state(&Device::Cpu).unwrap();
+        let mut got = flat(net.forward(&rows(0, 2), &mut state).unwrap());
+        let (out, trail) = net.forward_recorded(&rows(2, 4), &mut state).unwrap();
+        close(&flat(out), &want[2 * D_MODEL..6 * D_MODEL], 1e-4);
+        let mut state = trail.state_after(keep).unwrap();
+        got.extend(&want[2 * D_MODEL..(2 + keep) * D_MODEL]);
+        got.extend(flat(net.forward(&rows(2 + keep, t - 2 - keep), &mut state).unwrap()));
+        close(&got, &want, 1e-4);
+    }
+}

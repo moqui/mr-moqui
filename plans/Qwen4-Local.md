@@ -18,7 +18,7 @@ active per token. Beside the body is a table of 20.5B parameters, the n-gram "en
 - Experts: 256 routed experts, 8 per token, plus one shared expert, each 512 wide.
 - The per-layer n-gram embedding (PLE), before the second layer: 16 rows of 128 per token, hashed from the last two
   and three tokens into the engram, gated into each stream and passed through a dilated convolution.
-- One MTP layer, not used yet.
+- One MTP layer: drafting for greedy decoding (§4, S3), not yet in the engine.
 
 The references are cloned in `../3p_other`:
 - transformers' `qwen4_moe`;
@@ -372,6 +372,35 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        access) have the driver stage through the host. At a few megabytes it was not ordered on the destination's
        stream, so a kernel there read the previous layer's buffer. The fork now moves tensors between GPUs through the
        host; a test reproduces the failure without the fix.
+   - *MTP drafting, 2026-12-11 (steps 1-4 of its plan).*
+     - **The block.** `Placement::mtp` / `PlacementConfig::mtp` load it (`blk.40`) on the main device, and the plan
+       counts it with its cache (about 0.6 GB). `Qwen4::mtp_forward` reads pairs: the main model's residual at `q - 1`
+       (zeros before the first token) and the token at `q`, at the main model's positions. Its residual chains
+       further drafts.
+     - **The check.** `Qwen4::forward_checked` gives every token's residual and logits, recording a checkpoint;
+       `Qwen4::rollback` steps the state back to after any of its tokens. The pieces:
+       - the n-gram history: replayed;
+       - the PLE and convolution rows: the rows before plus the call's;
+       - the delta rule: run a token at a time in a check, each token's state kept, about 0.4 ms for four tokens;
+       - attention: its length.
+       `rollback_on_cuda`: the next token's logits are the same to the bit whatever was thrown away.
+     - **Greedy drafting.** `Qwen4::generate_mtp`: the block drafts, the main model checks, the kept drafts and its
+       choice follow, both states step back. The block's cache drops its chained rows; the confirmed pairs go
+       through it at the next step.
+     - **Results** (`mtp_on_cuda`, 128 tokens, two prompts):
+
+       | | plain | 1 draft | 2 drafts | 3 drafts |
+       |---|---|---|---|---|
+       | two GPUs | 97-100 tok/s | 141-143 (84-86% accepted) | 147-160 (76-78%) | 153-159 (64-72%) |
+       | one GPU, 20 CPU layers | 70-71 | 93-99 (88-97%) | 99-107 (82-90%) | 89-96 (70-73%) |
+
+       llama.cpp with its MTP over two GPUs: 129-148 at one draft, 127-175 at two.
+     - The drafted runs give the plain run's tokens up to a near-tie: they part where its top two were 0.01-0.21
+       apart, since the check's batched kernels round otherwise than a single token's (by about 0.3 on the top logit).
+     - Found on the way, in candle: `CudaDevice::new` used the per-thread default stream, so work queued from two
+       threads had no order between them. Decode steps on the CPU experts' thread pool read each other's tensors half
+       written once a step's outputs stayed on the GPU. The fork gives a device a stream of its own, with cudarc's
+       event tracking off (on, it cost 8% of decode).
 5. **Then the engine (§5).**
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
@@ -436,5 +465,5 @@ The M1 Pro is not there yet:
 - Admission across devices, including the CPU's repacked or stacked experts.
 - How the model script calls these fused blocks.
 - The engram read from the file a row at a time (as now), or held in RAM.
-- MTP drafting, and QSA beyond 2048 tokens.
+- MTP drafting in the engine's decode loop (settings, sampling with a temperature), and QSA beyond 2048 tokens.
 - Then measure against Assist's endpoint model, as [Future-Plans](Future-Plans.md#machine-learning) asks.

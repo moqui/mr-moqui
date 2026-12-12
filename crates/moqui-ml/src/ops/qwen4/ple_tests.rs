@@ -145,3 +145,35 @@ fn forward_matches_the_formulas_in_pieces_or_whole() {
     }
     close(&pieces, &want, 1e-5);
 }
+
+#[test]
+fn a_recorded_call_steps_back_to_after_any_of_its_tokens() {
+    let w = weights();
+    let ple = layer(&w);
+    let t = 11;
+    let hidden = seq(t * C, 17);
+    let emb = seq(t * PLE_DIM, 18);
+    let want = reference(&w, &hidden, &emb, t);
+    let run = |state: &mut PleState, start: usize, len: usize, record: bool| {
+        let h = tensor(&hidden[start * C..(start + len) * C], &[len, HC, DIM]);
+        let e = tensor(&emb[start * PLE_DIM..(start + len) * PLE_DIM], &[len, PLE_DIM]);
+        let (out, rows) = if record {
+            let (out, rows) = ple.forward_recorded(&h, &e, state).unwrap();
+            (out, Some(rows))
+        } else {
+            (ple.forward(&h, &e, state).unwrap(), None)
+        };
+        (out.flatten_all().unwrap().to_vec1::<f32>().unwrap(), rows)
+    };
+    // Five tokens, then four recorded (fewer than the convolution's 9 rows of history), stepped back and run on.
+    for keep in 1..=4 {
+        let mut state = ple.state(&Device::Cpu).unwrap();
+        let mut got = run(&mut state, 0, 5, false).0;
+        let (out, rows) = run(&mut state, 5, 4, true);
+        close(&out, &want[5 * C..9 * C], 1e-5);
+        let mut state = PleState::after(&rows.unwrap(), keep, ple.history().unwrap()).unwrap();
+        got.extend(&want[5 * C..(5 + keep) * C]);
+        got.extend(run(&mut state, 5 + keep, t - 5 - keep, false).0);
+        close(&got, &want, 1e-5);
+    }
+}
