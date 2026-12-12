@@ -305,7 +305,8 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/models --model qwen3-4
 
 A helper with no server to configure it ([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6, RH3;
 `crates/moqui-ml-helper/src/standalone`) has its own settings, carries the framework's model scripts and catalog, and
-downloads models itself:
+downloads models itself. It needs nothing else of MR Moqui, so it comes as a download of its own (RH5): see
+[Installing from a download](#installing-from-a-download).
 
 ```sh
 moqui-ml-helper list [--verify] [--config helper.toml] [--models <dir>]
@@ -396,6 +397,30 @@ moqui-ml-helper serve --listen 127.0.0.1:8090 [--config helper.toml] [--models <
   without any sandbox, as a command of its own: `serve` never downloads, and once confined cannot open a socket.
   `list` shows each catalog model, its size and whether its files are here (by size; `--verify` hashes them, changing
   nothing).
+
+#### Installing from a download
+
+A release's helpers are downloads of their own, written by `./moq archive --ml-helper-downloads`
+([Build-Test, The ML helpers](../Build-Test.md#the-ml-helpers)): `moqui-ml-helper-<version>-<os>-<arch>-<kind>.tar.gz`
+(`.zip` on Windows), the kind `vulkan`, `metal` or `cuda`, each with `<file>.sha256` beside it. One expands to a
+directory of its name holding the binary (`moqui-ml-helper`, or `moqui-ml-helper-cuda`), `helper.toml` (these
+settings, each commented with its default or an example: `crates/moqui-ml-helper/helper.sample.toml`), `README.txt`,
+`LICENSE.md` and `THIRD-PARTY-NOTICES.txt` (the crates it links, candle and ggml's shaders among them, with their
+licences):
+
+```sh
+sha256sum -c moqui-ml-helper-0.1.0-linux-x86_64-vulkan.tar.gz.sha256     # macOS: shasum -a 256 -c
+tar -xzf moqui-ml-helper-0.1.0-linux-x86_64-vulkan.tar.gz
+cd moqui-ml-helper-0.1.0-linux-x86_64-vulkan
+./moqui-ml-helper --version                       # its version, commit and what it was built with
+./moqui-ml-helper list --config helper.toml       # helper.toml's models location is models/, beside it
+./moqui-ml-helper pull qwen3-4b-q4_k_m --config helper.toml
+./moqui-ml-helper serve --config helper.toml      # 127.0.0.1:8090 until helper.toml's listen says otherwise
+```
+
+Edit `helper.toml` first: the models location, the `[[model]]`s to offer (none offers every model whose files are
+there), the device, and for another machine `listen` off loopback with `keys` and `tls-cert` and `tls-key` (above).
+The server's side is [A server on a remote helper](#a-server-on-a-remote-helper).
 
 ### A server on a remote helper
 

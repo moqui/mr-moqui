@@ -186,6 +186,8 @@ pub struct Package {
     /// None for a path package.
     pub source: Option<String>,
     pub manifest: PathBuf,
+    /// Its `authors`, for a notice whose crate carries no licence file.
+    pub authors: Vec<String>,
 }
 
 impl Package {
@@ -204,20 +206,23 @@ impl Package {
 
 /// The packages of the lock at a manifest, as it is (`--locked --offline`).
 pub fn cargo_packages(root: &Path, manifest: &Path) -> Result<Vec<Package>, String> {
+    cargo_packages_with(root, manifest, &[])
+}
+
+/// As [`cargo_packages`], with more of cargo metadata's arguments (`--all-features`).
+pub fn cargo_packages_with(root: &Path, manifest: &Path, more: &[&str]) -> Result<Vec<Package>, String> {
     let manifest_text = manifest.to_string_lossy();
-    let out = cmd::run(
-        root,
-        "cargo",
-        &[
-            "metadata",
-            "--format-version",
-            "1",
-            "--locked",
-            "--offline",
-            "--manifest-path",
-            &manifest_text,
-        ],
-    )?;
+    let mut args = vec![
+        "metadata",
+        "--format-version",
+        "1",
+        "--locked",
+        "--offline",
+        "--manifest-path",
+        &manifest_text,
+    ];
+    args.extend_from_slice(more);
+    let out = cmd::run(root, "cargo", &args)?;
     if !out.ok {
         return Err(format!(
             "cargo metadata for {}: {}",
@@ -244,6 +249,11 @@ pub fn packages_of(json: &str) -> Result<Vec<Package>, String> {
             license_file: text(p, "license_file"),
             source: text(p, "source"),
             manifest: PathBuf::from(text(p, "manifest_path").unwrap_or_default()),
+            authors: p
+                .get("authors")
+                .and_then(Value::as_array)
+                .map(|all| all.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default(),
         })
         .collect())
 }

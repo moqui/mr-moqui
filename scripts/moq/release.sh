@@ -106,6 +106,12 @@ task_release_test() {
             *) die "no step $step to skip: $RELEASE_TEST_STEPS" ;;
         esac
     done
+    # a release's ML helper has candle's Vulkan (plans/Candle-Vulkan.md VK2, RH5): refused before hours of suites
+    # rather than by the archive at the end
+    if ! release_skipped build && ml_helper_vulkan_system && ! ml_helper_find_glslc >/dev/null; then
+        die "release-test builds the release's ML helper, which must have candle's Vulkan: $(ml_helper_glslc_why) (--skip build runs the rest).
+$(ml_helper_glslc_hint)"
+    fi
     [ -n "$version" ] || version=$(workspace_version)
     [ -n "$version" ] || die "no [workspace.package] version in Cargo.toml: give --version"
     [ -n "$dir" ] || dir="$ROOT/target/release-test/$version-$(date +%Y%m%d-%H%M%S)"
@@ -151,7 +157,7 @@ task_release_test() {
     archive="$dir/mr-moqui-$version.zip"
     if release_skipped build; then suite_skip "release build" "--skip build"; else
         suite "moq build --release" "$MOQ" build --release
-        suite "moq archive" "$MOQ" archive "$archive"
+        suite "moq archive" "$MOQ" archive --ml-helper-downloads "$archive"
         suite "moqui embedded checksum" "$(binary_path release)" embedded checksum
     fi
     source="$dir/mr-moqui-source-$version.tar.gz"
@@ -219,7 +225,9 @@ not run and the archives' SHA-256. The steps, in order; one that fails does not 
                tests (hours, not minutes)
   clients      the suites of test-clients
   android      scripts/check-android.sh, not run without the Android targets and NDK
-  build        build --release, archive, moqui embedded checksum
+  build        build --release, archive --ml-helper-downloads (the helpers' downloads beside it;
+               refused before any step runs without a glslc, except on macOS: a
+               release's helper has candle's Vulkan), moqui embedded checksum
   source       source-archive (a clean checkout), then scripts/test-source-archive.sh, not run
                without podman or docker and its build image
 --skip leaves steps out (--skip acceptance,android). Each step's log, JUnit and test-client output
