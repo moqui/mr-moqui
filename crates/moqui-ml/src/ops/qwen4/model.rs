@@ -667,10 +667,22 @@ impl Qwen4 {
                     let second_free = crate::device::gpu_memory(s).and_then(|m| m.available_bytes);
                     Plan::split(config, &sizes, free, second_free)?
                 }
-                // Metal's memory is the system's; an override of the experts' placement is planned as on any GPU.
-                None if device.is_metal() && config.cpu_expert_layers.is_none() => {
+                // Metal's memory is the system's, as an integrated GPU's on Vulkan is where its heap is the system's RAM
+                // (not a carve-out of it); an override of the experts' placement is planned as on any GPU.
+                None if shares_system_memory(&device) && config.cpu_expert_layers.is_none() => {
                     let available = crate::hardware::memory().available_bytes;
-                    let plan = Plan::shared(config, &sizes, free, available)?;
+                    let plan = match Plan::shared(config, &sizes, free, available) {
+                        Ok(plan) => plan,
+                        // On Vulkan, the experts that do not fit on the GPU go to the CPU as beside a discrete one.
+                        Err(e) if device.is_vulkan() => {
+                            tracing::info!(
+                                "Qwen4 does not fit whole on {}: {e}",
+                                crate::device::device_name(&device)
+                            );
+                            Plan::new(config, &sizes, free)?
+                        }
+                        Err(e) => return Err(e),
+                    };
                     let need = plan.fixed + plan.device_experts;
                     if available.is_some_and(|a| need > a) {
                         tracing::warn!(
@@ -986,4 +998,22 @@ fn inject(inject: &Option<Tensor>, il: usize) -> Result<&Tensor> {
     inject
         .as_ref()
         .ok_or_else(|| Error::op(OP, &[], format!("layer {il}'s mix has no injection weights")))
+}
+
+/// Whether a GPU's tensors live in the system's memory, so that experts left to the CPU would take the same RAM: Metal's,
+/// and an integrated GPU on Vulkan whose heap is the system's RAM (nearly all of it, not a carve-out set aside for the
+/// GPU, as an AMD APU's BIOS can make one: this box's 9900X has a heap of 16 GB of its 60).
+fn shares_system_memory(device: &Device) -> bool {
+    if device.is_metal() {
+        return true;
+    }
+    if !crate::device::is_integrated_gpu(device) {
+        return false;
+    }
+    #[cfg(feature = "vulkan")]
+    if let Some(candle_core::Device::Vulkan(vulkan)) = device.as_candle() {
+        let total = crate::hardware::memory().total_bytes;
+        return total.is_some_and(|total| vulkan.info().memory >= total / 10 * 9);
+    }
+    false
 }
