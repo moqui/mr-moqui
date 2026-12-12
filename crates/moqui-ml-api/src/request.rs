@@ -252,8 +252,8 @@ pub fn parse_body(body: &[u8]) -> Result<Map<String, Json>, ApiError> {
 }
 
 /// The model a request names: a string that is not blank, trimmed.
-pub(crate) fn model_of(fields: &mut Map<String, Json>) -> Result<String, ApiError> {
-    match fields.remove("model") {
+pub(crate) fn model_in(fields: &Map<String, Json>) -> Result<String, ApiError> {
+    match fields.get("model") {
         Some(Json::String(model)) if !model.trim().is_empty() => Ok(model.trim().to_string()),
         _ => Err(invalid(
             Some("model"),
@@ -261,6 +261,13 @@ pub(crate) fn model_of(fields: &mut Map<String, Json>) -> Result<String, ApiErro
             "model must name a model",
         )),
     }
+}
+
+/// The model a request names ([`model_in`]), taken out of its fields.
+pub(crate) fn model_of(fields: &mut Map<String, Json>) -> Result<String, ApiError> {
+    let model = model_in(fields)?;
+    fields.remove("model");
+    Ok(model)
 }
 
 /// Check a request body for `kind`: a JSON object of allowlisted fields with a `model` and the content the API needs,
@@ -379,7 +386,7 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
             }
         }
         Kind::Embeddings => match fields.get("input") {
-            Some(input) if input.is_string() || input.is_array() => crate::embeddings::check_input(input)?,
+            Some(input) if input.is_string() || input.is_array() => crate::embeddings::check_count(input)?,
             _ => return Err(invalid(Some("input"), "invalid_value", "input must be text or a list")),
         },
         Kind::Speech => check_speech(&fields)?,

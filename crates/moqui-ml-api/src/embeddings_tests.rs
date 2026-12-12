@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use serde_json::json;
+use serde_json::{json, Value as Json};
 
 use super::*;
 
@@ -39,24 +39,38 @@ fn embeddings_are_read_and_written() {
     assert_eq!(packed["data"][0]["embedding"], "AACAPw==");
 }
 
-/// The input's bounds, on the request's path and the engine's: the count of inputs, an input's characters (or tokens),
-/// and the characters in all.
+/// The count of inputs holds on every path (OpenAI's own limit); an input's size and the size of all of them are the
+/// built-in engine's alone (read), so an endpoint's pass-through (prepare) is held only to its own server's.
 #[test]
-fn the_input_is_bounded_on_every_path() {
+fn the_input_is_bounded_on_its_paths() {
+    let prepared = |input: &Json| {
+        let body = json!({"model": "m", "input": input}).to_string();
+        crate::request::prepare(crate::request::Kind::Embeddings, body.as_bytes())
+    };
     let many = json!(vec!["a"; MAX_INPUTS + 1]);
+    assert_eq!(check_count(&many).unwrap_err().param.as_deref(), Some("input"));
+    assert_eq!(
+        read(&json!({"input": many})).unwrap_err().param.as_deref(),
+        Some("input")
+    );
+    assert_eq!(prepared(&many).unwrap_err().param.as_deref(), Some("input"));
     let long = json!(["x".repeat(MAX_INPUT_CHARS + 1)]);
-    let tokens = json!(vec![1; MAX_INPUT_CHARS + 1]);
     let total = json!(vec![
         "x".repeat(MAX_INPUT_CHARS);
         MAX_PROMPT_CHARS / MAX_INPUT_CHARS + 1
     ]);
-    for input in [&many, &long, &tokens, &total] {
-        assert_eq!(check_input(input).unwrap_err().param.as_deref(), Some("input"));
-        assert_eq!(read(&json!({"input": input})).unwrap_err().status, 400);
-        let body = json!({"model": "m", "input": input}).to_string();
-        let refused = crate::request::prepare(crate::request::Kind::Embeddings, body.as_bytes()).unwrap_err();
+    for input in [&long, &total] {
+        let refused = read(&json!({"input": input})).unwrap_err();
         assert_eq!(refused.param.as_deref(), Some("input"), "{refused}");
+        assert!(prepared(input).is_ok(), "an endpoint's limits are its own");
     }
+    // token lists: an input's tokens, and their count in the total
+    let tokens = json!(vec![1; MAX_INPUT_CHARS + 1]);
+    let refused = check_input(&tokens).unwrap_err();
+    assert!(refused.message.contains("tokens"), "{refused}");
+    let token_lists = json!(vec![vec![1; MAX_INPUT_CHARS]; MAX_PROMPT_CHARS / MAX_INPUT_CHARS + 1]);
+    assert!(check_input(&token_lists).is_err());
+    assert!(prepared(&tokens).is_ok());
     assert!(check_input(&json!(vec!["a"; MAX_INPUTS])).is_ok());
     assert!(check_input(&json!([[1, 2], [3]])).is_ok());
 }
