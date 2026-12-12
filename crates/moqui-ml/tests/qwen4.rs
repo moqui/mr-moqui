@@ -972,6 +972,7 @@ fn long_context_on_cuda() {
         .collect();
     let steps = reference["steps"].as_array().unwrap();
     let (mut sum, mut worst, mut top1, mut close) = (0f32, 0f32, 0, 0);
+    let decode_started = std::time::Instant::now();
     for (step, &next) in generated.iter().enumerate() {
         let theirs = steps[step]
             .as_array()
@@ -990,6 +991,10 @@ fn long_context_on_cuda() {
         lp = log_softmax(&model.forward(&[next], &mut state).unwrap());
     }
     let n = generated.len();
+    println!(
+        "  {n} decode steps after it: {:.1} tok/s (each step's logits read on the host)",
+        n as f32 / decode_started.elapsed().as_secs_f32()
+    );
     println!(
         "  llama.cpp's {n} tokens: log probabilities within {:.3} of ours on average, {worst:.3} at most; our top {top1} times, within 0.35 of it {close} times",
         sum / n as f32

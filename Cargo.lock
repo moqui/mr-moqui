@@ -1646,7 +1646,7 @@ dependencies = [
 [[package]]
 name = "candle-core"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=e563ded8e6f6e910d900834e42ba81e673650b6e#e563ded8e6f6e910d900834e42ba81e673650b6e"
+source = "git+https://github.com/moqui/candle?rev=61cba76ce8d27b2204674d1ffcb810b348545f71#61cba76ce8d27b2204674d1ffcb810b348545f71"
 dependencies = [
  "accelerate-src",
  "byteorder",
@@ -1678,7 +1678,7 @@ dependencies = [
 [[package]]
 name = "candle-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=e563ded8e6f6e910d900834e42ba81e673650b6e#e563ded8e6f6e910d900834e42ba81e673650b6e"
+source = "git+https://github.com/moqui/candle?rev=61cba76ce8d27b2204674d1ffcb810b348545f71#61cba76ce8d27b2204674d1ffcb810b348545f71"
 dependencies = [
  "cudaforge",
 ]
@@ -1686,7 +1686,7 @@ dependencies = [
 [[package]]
 name = "candle-metal-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=e563ded8e6f6e910d900834e42ba81e673650b6e#e563ded8e6f6e910d900834e42ba81e673650b6e"
+source = "git+https://github.com/moqui/candle?rev=61cba76ce8d27b2204674d1ffcb810b348545f71#61cba76ce8d27b2204674d1ffcb810b348545f71"
 dependencies = [
  "block2",
  "half",
@@ -1701,7 +1701,7 @@ dependencies = [
 [[package]]
 name = "candle-nn"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=e563ded8e6f6e910d900834e42ba81e673650b6e#e563ded8e6f6e910d900834e42ba81e673650b6e"
+source = "git+https://github.com/moqui/candle?rev=61cba76ce8d27b2204674d1ffcb810b348545f71#61cba76ce8d27b2204674d1ffcb810b348545f71"
 dependencies = [
  "accelerate-src",
  "candle-core",

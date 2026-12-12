@@ -25,12 +25,14 @@
 //! - Up to 512 blocks a token sees them all: its attention is the dense one, so a context of up to about 2,050 positions
 //!   needs no selection.
 //!
-//! This first version scores the blocks with the engine's operations and picks the best on the host: right, and slow
-//! for long prompts (each token's scores cross to the host).
+//! Our candle fork's fused operations do the work (`candle_nn::fused::qsa_*`): the blocks a call completes pooled,
+//! normed and rotated into the block keys (`qsa_pool`), the queries normed and rotated (`qsa_query`), a few tokens'
+//! scores in one call (`qsa_scores`; a prompt's by the engine's product, a chunk of tokens at a time), and each
+//! token's best picked where the scores are (`qsa_select`: a radix select a token on CUDA).
 
 use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::Linear;
-use crate::tensor::{nn, DType, Device, Tensor};
+use crate::tensor::{DType, Device, Tensor};
 
 const OP: &str = "qwen4.qsa";
 
@@ -91,30 +93,6 @@ impl Indexer {
         })
     }
 
-    /// `x` `(T, rot, ...)`'s first `rope_dims` of each row rotated (NeoX's halves) to `positions` (`T`).
-    fn rotate(&self, x: &Tensor, positions: &[u32]) -> Result<Tensor> {
-        let operands = [("x", x)];
-        let device = x.device();
-        (|| -> crate::tensor::Result<Tensor> {
-            let half = self.rope_dims / 2;
-            let pos: Vec<f32> = positions.iter().map(|&p| p as f32).collect();
-            let pos = Tensor::from_vec(pos, (positions.len(), 1), &device)?;
-            let angle = pos.broadcast_mul(&self.inv_freq.unsqueeze(0)?)?; // (T, half)
-            let rank = x.rank();
-            // (T, 1, half) for (T, heads, dim), (T, half) for (T, dim).
-            let angle = if rank == 3 { angle.unsqueeze(1)? } else { angle };
-            let (cos, sin) = (angle.cos()?, angle.sin()?);
-            let last = rank - 1;
-            let a = x.narrow(last, 0, half)?;
-            let b = x.narrow(last, half, half)?;
-            let rest = x.narrow(last, self.rope_dims, self.dim - self.rope_dims)?;
-            let ra = (a.broadcast_mul(&cos)? - b.broadcast_mul(&sin)?)?;
-            let rb = (a.broadcast_mul(&sin)? + b.broadcast_mul(&cos)?)?;
-            Tensor::cat(&[&ra, &rb, &rest], last)
-        })()
-        .op(OP, &operands)
-    }
-
     /// The indexer over `x` `(T, d)`, whose tokens follow the state's: the state moved on, and each token's positions
     /// to attend to `(T, n)` u32 (`u32::MAX` for none) on `x`'s device, or `None` where every token sees all of its
     /// positions. Gives too the rows a step back reads ([`IndexerState::after`]).
@@ -128,28 +106,23 @@ impl Indexer {
         let rows = Tensor::cat(&[&state.tail, &raw], 0).op(OP, &[("raw", &raw)])?;
         let n_rows = len0 % block + t;
         let complete = n_rows / block;
+        let c = |t: &Tensor| {
+            t.as_candle()
+                .cloned()
+                .ok_or_else(|| Error::op(OP, &[("x", x)], "needs candle's tensors"))
+        };
         if complete > 0 {
-            let b0 = len0 / block;
-            let positions: Vec<u32> = (0..complete).map(|i| ((b0 + i) * block) as u32).collect();
-            let pooled = (|| {
-                rows.narrow(0, 0, complete * block)?
-                    .reshape((complete, block, dim))?
-                    .mean(1)
-            })()
-            .op(OP, &[("rows", &rows)])?;
-            let pooled = nn::rms_norm(&pooled, &self.k_norm, eps).op(OP, &[("pooled", &pooled)])?;
-            let pooled = self.rotate(&pooled, &positions)?;
-            let (dst, src) = (
-                state
-                    .blocks
-                    .as_candle()
-                    .ok_or_else(|| Error::op(OP, &[], "needs candle's tensors"))?,
-                pooled
-                    .as_candle()
-                    .ok_or_else(|| Error::op(OP, &[], "needs candle's tensors"))?,
-            );
-            dst.slice_set(src, 0, b0)
-                .map_err(|e| Error::op(OP, &[("blocks", &state.blocks)], e))?;
+            candle_nn::fused::qsa_pool(
+                &c(&rows)?,
+                &c(&state.blocks)?,
+                len0 / block,
+                complete,
+                block,
+                &c(&self.k_norm)?,
+                &c(&self.inv_freq)?,
+                eps,
+            )
+            .map_err(|e| Error::op(OP, &[("rows", &rows), ("blocks", &state.blocks)], e))?;
         }
         state.tail = (|| {
             rows.narrow(0, complete * block, n_rows - complete * block)?
@@ -163,56 +136,53 @@ impl Indexer {
         if seen <= picks {
             return Ok((None, rows));
         }
-        let q = self.q.forward(x)?;
-        let q = q.reshape((t, self.heads, dim)).op(OP, &[("q", &q)])?;
-        let q = nn::rms_norm(&q, &self.q_norm, eps).op(OP, &[("q", &q)])?;
-        let positions: Vec<u32> = (len0..len0 + t).map(|p| p as u32).collect();
-        let q = self.rotate(&q, &positions)?;
+        let raw_q = self.q.forward(x)?;
+        let q = candle_nn::fused::qsa_query(
+            &c(&raw_q)?,
+            self.heads,
+            &c(&self.q_norm)?,
+            &c(&self.inv_freq)?,
+            len0,
+            eps,
+        )
+        .map_err(|e| Error::op(OP, &[("q", &raw_q)], e))
+        .and_then(|q| Tensor::from_candle(q).op(OP, &[]))?;
         let keys = state.blocks.narrow(0, 0, seen).op(OP, &[("blocks", &state.blocks)])?;
-        // The scores a chunk of tokens at a time, about 16M values each, to the host.
-        let n = picks * block + block - 1;
-        let mut sel = vec![u32::MAX; t * n];
+        let scale = 1.0 / (dim as f64).sqrt();
+        // A few tokens (a decode step, a check of drafts): their scores in one fused call.
+        if t <= 16 {
+            let scores = candle_nn::fused::qsa_scores(&c(&q)?, &c(&state.blocks)?, seen, scale as f32)
+                .and_then(|sc| candle_nn::fused::qsa_select(&sc, len0, block, picks))
+                .map_err(|e| Error::op(OP, &[("q", &q), ("blocks", &state.blocks)], e))?;
+            return Ok((Some(Tensor::from_candle(scores).op(OP, &[])?), rows));
+        }
+        // The scores a chunk of tokens at a time (about 16M values each), each chunk's choice made where they are.
         let chunk = (16usize << 20) / (self.heads * seen).max(1);
         let chunk = chunk.clamp(1, t);
-        let scale = 1.0 / (dim as f64).sqrt();
+        let mut parts = Vec::with_capacity(t.div_ceil(chunk));
         for c0 in (0..t).step_by(chunk) {
             let c = chunk.min(t - c0);
-            let scores = (|| -> crate::tensor::Result<Vec<f32>> {
+            let scores = (|| -> crate::tensor::Result<Tensor> {
                 let qc = q.narrow(0, c0, c)?.reshape((c * self.heads, dim))?.contiguous()?;
                 qc.matmul(&keys.t()?)?
                     .relu()?
                     .reshape((c, self.heads, seen))?
                     .sum(1)?
-                    .affine(scale, 0.0)?
-                    .flatten_all()?
-                    .to_vec1::<f32>()
+                    .affine(scale, 0.0)
             })()
             .op(OP, &[("q", &q), ("blocks", &keys)])?;
-            for i in 0..c {
-                let ti = c0 + i;
-                let p = len0 + ti;
-                let visible = (p + 1) / block;
-                let row = &scores[i * seen..i * seen + visible];
-                let mut order: Vec<u32> = (0..visible as u32).collect();
-                if visible > picks {
-                    order.select_nth_unstable_by(picks - 1, |&a, &b| row[b as usize].total_cmp(&row[a as usize]));
-                    order.truncate(picks);
-                }
-                let out = &mut sel[ti * n..(ti + 1) * n];
-                let mut k = 0;
-                for &b in &order {
-                    for j in 0..block {
-                        out[k] = b * block as u32 + j as u32;
-                        k += 1;
-                    }
-                }
-                for j in visible * block..=p {
-                    out[k] = j as u32;
-                    k += 1;
-                }
-            }
+            let sc = scores
+                .as_candle()
+                .ok_or_else(|| Error::op(OP, &[("scores", &scores)], "needs candle's tensors"))?;
+            let sel = candle_nn::fused::qsa_select(sc, len0 + c0, block, picks)
+                .map_err(|e| Error::op(OP, &[("scores", &scores)], e))?;
+            parts.push(Tensor::from_candle(sel).op(OP, &[])?);
         }
-        let sel = Tensor::from_vec(sel, (t, n), &x.device()).op(OP, &[])?;
+        let sel = if parts.len() == 1 {
+            parts.pop().expect("a part")
+        } else {
+            Tensor::cat(&parts, 0).op(OP, &[])?
+        };
         Ok((Some(sel), rows))
     }
 }

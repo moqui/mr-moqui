@@ -442,9 +442,20 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
           at 3,000 the log probabilities within 0.030 of llama.cpp's on average with QSA and 0.033 dense. At 12,000,
           where QSA keeps a sixth of the positions, 0.111 against 0.172 dense, our top token llama.cpp's 29 and 27
           times of 32. The rest is likely ties among blocks scored a little differently (ours f32).
-        - Next: the choice on the GPU (a radix select of each row's 512 best), the blocks' scores fused, a decode
-          kernel that splits the positions over blocks (68 us for 2048 positions now), a prompt kernel on the tensor
-          cores over each group of tokens' picks (as llama.cpp groups 8), and the block keys at f16 or fp8.
+        - *On the GPU (2026-12-11, the fork's `qsa_*`).*
+          - The choice: `qsa_select`, a radix select a token (four passes of 8 bits).
+          - A prompt: `qsa_group` gathers each group of 8 tokens' picked blocks (their union, with a byte mask a
+            block of the tokens that picked it), and `attention_gated_mma_sel` runs the group's 64 query rows over them
+            on the tensor cores, from an f16, f32 or e4m3 cache.
+          - Decode: the per-token kernel splits a token's positions over blocks and `attention_combine` merges them
+            (one token over 2048 positions 68 to 16 us; dense decode gains as much).
+          - The indexer fused: `qsa_pool`, `qsa_query` and `qsa_scores` (a few tokens), about 8 launches a layer in
+            place of 35.
+          - A 12,000-token prompt 2,070 to 3,320-3,350 tok/s (f16; fp8 3,170), against dense's 3,430 and llama.cpp's
+            4,830. The 32 decode steps after it 85.6 tok/s (the test reads each step's whole log softmax on the host).
+            QSA's own decode work at 12k is about 0.6 ms a step: the selected attention 313 us (scattered rows), the
+            scores 144 us, the choice 102 us.
+          - Still to come: the block keys at f16 or fp8, the scores of a long context's prompt fused (cuBLAS now).
      4. *Several contexts:* see below.
    - *The settings*, a model's (the catalog entry's `settings` with its `LlmLocalModel.settingsJson` merged over them,
      which the System app edits), named as `chat.js`' are:

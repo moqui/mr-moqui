@@ -151,7 +151,15 @@ impl Attention {
         let attn = fused(
             OP,
             &operands,
-            candle_nn::fused::attention_gated_selected(&q, &cache, &qgc, state.len, scale, sel.as_ref()),
+            candle_nn::fused::attention_gated_selected(
+                &q,
+                &cache,
+                &qgc,
+                state.len,
+                scale,
+                sel.as_ref(),
+                self.indexer.as_ref().map_or(1, |ix| ix.block),
+            ),
         )?;
         state.len += t;
         Ok((self.o.forward(&attn)?, rows))
