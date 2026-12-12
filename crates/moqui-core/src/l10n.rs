@@ -14,7 +14,8 @@
 
 //! `ec.l10n`: localized messages and formatting in the session locale and time zone.
 //!
-//! The formatters are in `moqui_lib::format`. The locale is the session locale, else `en_US`.
+//! The formatters are in `moqui_lib::format`. The locale is the session locale, else the request's
+//! `Accept-Language`, else the locale `instance@default-locale` names at start (MoquiDefaultConf's `en_US`).
 //! The time zone is the session time zone (the user's `UserAccount.timeZone`), else the server's: the zone
 //! `instance@default-time-zone` names at start (MoquiDefaultConf's `UTC`), as Java's `TimeZone.setDefault` makes it the JVM
 //! default that `ec.user.getTimeZone()` falls back to.
@@ -38,16 +39,75 @@ const LOCALIZED_MESSAGE: &str = "moqui.basic.LocalizedMessage";
 const MAX_ORIGINAL: usize = 255;
 const DEFAULT_LOCALE: &str = "en_US";
 
-/// The session locale such as `en_US`, else the request's `Accept-Language`, else `en_US` (Java's `UserFacade.getLocale`
-/// falls back to the request locale the same way).
+/// The session locale such as `en_US`, else the request's `Accept-Language`, else the server's ([`server_locale`]).
+/// Java's `UserFacade.getLocale` takes the request locale before its own fallback the same way; the server locale is
+/// what `instance@default-locale` named at start.
 pub fn locale() -> String {
     crate::user::locale()
         .ok()
         .flatten()
         .filter(|text| !text.is_empty())
         .or_else(crate::web::request_locale)
-        .map(|text| text.replace('-', "_"))
+        .unwrap_or_else(server_locale)
+        .replace('-', "_")
+}
+
+/// The server's locale once [`init_server_locale`] has read it.
+static SERVER_LOCALE: RwLock<Option<String>> = RwLock::new(None);
+
+#[cfg(test)]
+thread_local! {
+    /// A server locale this test holds, over the process's, so a `zh` here stays on this thread.
+    static HELD_SERVER_LOCALE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `name` as a stored locale: trimmed, with `-` written as `_` (`zh-CN` is `zh_CN`). Empty after trimming is none.
+fn locale_name(name: &str) -> Option<String> {
+    let name = name.trim().replace('-', "_");
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+/// The start, which keeps the locale the conf's `instance` `default-locale` names (`name`), `en_US` from
+/// MoquiDefaultConf unless the runtime names another. An empty name leaves the locale as it was. A hyphen becomes
+/// an underscore (`zh-CN` is stored as `zh_CN`).
+pub fn init_server_locale(name: &str) {
+    let Some(name) = locale_name(name) else {
+        return;
+    };
+    *write(&SERVER_LOCALE) = Some(name.clone());
+    tracing::info!("Default locale {name}");
+}
+
+/// The locale a session with no user locale and no `Accept-Language` is in: what `instance@default-locale` named at
+/// start, else `en_US`. A unit test with no start has `en_US`, MoquiDefaultConf's default.
+pub fn server_locale() -> String {
+    #[cfg(test)]
+    if let Some(held) = HELD_SERVER_LOCALE.with(|held| held.borrow().clone()) {
+        return held;
+    }
+    read(&SERVER_LOCALE)
+        .clone()
+        .filter(|text| !text.is_empty())
         .unwrap_or_else(|| DEFAULT_LOCALE.to_string())
+}
+
+/// Run `body` with [`server_locale`] answering `name` on this thread. An empty name holds nothing, so the process
+/// locale, else `en_US`, answers. Tests use it so one thread's deployment locale stays off the others.
+#[cfg(test)]
+fn with_server_locale<T>(name: &str, body: impl FnOnce() -> T) -> T {
+    struct Restore(Option<String>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HELD_SERVER_LOCALE.with(|held| *held.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = HELD_SERVER_LOCALE.with(|held| std::mem::replace(&mut *held.borrow_mut(), locale_name(name)));
+    let _restore = Restore(previous);
+    body()
 }
 
 thread_local! {

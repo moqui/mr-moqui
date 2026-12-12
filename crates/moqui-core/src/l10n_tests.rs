@@ -241,6 +241,54 @@ fn the_request_locale_is_the_fallback_when_the_session_has_none() {
     crate::user::session::set_locale(None);
 }
 
+/// Account locale, else the request's `Accept-Language`, else the server locale `instance@default-locale` named at
+/// start, else `en_US`. The server locale is held on this thread.
+#[test]
+fn the_server_locale_is_the_fallback_when_the_session_and_the_request_have_none() {
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let _web = crate::web::install(Default::default());
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            crate::user::session::set_locale(None);
+            crate::web::set_request_locale(None);
+        }
+    }
+    let _clear = Clear;
+    crate::user::session::set_locale(None);
+    crate::web::set_request_locale(None);
+
+    // `en_US` is the shipped default, so storing it does not change what another test reads. An empty name leaves it.
+    {
+        struct Restore(Option<String>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                *moqui_lib::sync::write(&super::SERVER_LOCALE) = self.0.take();
+            }
+        }
+        let _restore = Restore(moqui_lib::sync::read(&super::SERVER_LOCALE).clone());
+        super::init_server_locale("en-US");
+        assert_eq!(super::server_locale(), "en_US");
+        super::init_server_locale("");
+        assert_eq!(moqui_lib::sync::read(&super::SERVER_LOCALE).as_deref(), Some("en_US"));
+    }
+
+    super::with_server_locale("", || assert_eq!(super::locale(), "en_US"));
+    super::with_server_locale("zh-CN", || assert_eq!(super::locale(), "zh_CN"));
+    super::with_server_locale("zh", || {
+        assert_eq!(super::locale(), "zh");
+        crate::web::set_request_locale(Some("fr-CA,fr;q=0.8,en;q=0.5"));
+        assert_eq!(super::locale(), "fr_CA");
+        crate::user::session::set_locale(Some("de"));
+        assert_eq!(super::locale(), "de");
+        crate::web::set_request_locale(None);
+        assert_eq!(super::locale(), "de");
+    });
+    crate::user::session::set_locale(None);
+    assert_eq!(super::locale(), "en_US");
+}
+
 /// Timestamp text without an offset is read in the session time zone, Java's `ec.user.getTimeZone()`: the user's, else
 /// the server's, which a test with no start has as UTC (MoquiDefaultConf's `instance@default-time-zone`). A zone the session
 /// names that is not known is the server's too. Offsets, millis and dates are the same in any zone.
