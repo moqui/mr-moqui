@@ -158,6 +158,7 @@ impl Server {
                 free_bytes: None,
                 bf16: None,
                 integrated: None,
+                beats_cpu: None,
             }]),
         };
         let helper = std::thread::spawn(move || serve(to_read, from_write, options));
@@ -177,7 +178,9 @@ impl Server {
         // its build: the version and the source revision it was started with
         assert_eq!(hello.version, "test");
         assert_eq!(hello.revision.as_deref(), Some("test-revision"));
-        server.send(Envelope::new(Body::Welcome { protocol: 1 }));
+        server.send(Envelope::new(Body::Welcome {
+            protocol: moqui_ml_proto::PROTOCOL.1,
+        }));
         let mut engine = EngineConfig {
             models_location: server.dir.clone(),
             idle_unload_minutes: 0,
@@ -188,6 +191,14 @@ impl Server {
         let mut configure = Configure::of(engine);
         configure.spill = Some(server.spill.clone());
         server.send(Envelope::new(Body::Configure(configure)));
+        // its engine ready, it says its status unasked (READY_STATUS), its devices as auto weighs them
+        let ready = server.answer();
+        assert_eq!(ready.call, None, "{ready:?}");
+        let Body::Status(status) = ready.body else {
+            panic!("the helper says its status once ready: {ready:?}");
+        };
+        assert_eq!(status.devices.len(), 1);
+        assert_eq!(status.devices[0].beats_cpu, None);
         server
     }
 
@@ -501,6 +512,45 @@ fn a_refused_hello_or_another_version_exits_with_the_version_code() {
         write_message(&mut to, &Envelope::new(answer), None).unwrap();
         assert_eq!(helper.join().unwrap(), moqui_ml_proto::EXIT_VERSION);
     }
+}
+
+/// A helper welcomed to a version before READY_STATUS (a server of an older build) says no status unasked: the first
+/// answer after its configure is the one asked for.
+#[test]
+fn a_helper_welcomed_before_ready_status_says_no_status_unasked() {
+    let (to_read, mut to) = std::io::pipe().unwrap();
+    let (mut from, from_write) = std::io::pipe().unwrap();
+    let options = Options {
+        version: "test".to_string(),
+        revision: "test-revision".to_string(),
+        confine: false,
+        hooks: None,
+        devices: Some(Vec::new()),
+    };
+    let helper = std::thread::spawn(move || serve(to_read, from_write, options));
+    assert!(matches!(
+        read_message(&mut from, None).unwrap().unwrap().body,
+        Body::Hello(_)
+    ));
+    let older = moqui_ml_proto::READY_STATUS - 1;
+    write_message(&mut to, &Envelope::new(Body::Welcome { protocol: older }), None).unwrap();
+    let engine = EngineConfig {
+        idle_unload_minutes: 0,
+        device: DeviceKind::Cpu,
+        ..EngineConfig::default()
+    };
+    write_message(&mut to, &Envelope::new(Body::Configure(Configure::of(engine))), None).unwrap();
+    write_message(&mut to, &Envelope::of_call(7, Body::AskStatus), None).unwrap();
+    let answer = loop {
+        let message = read_message(&mut from, None).unwrap().unwrap();
+        if !matches!(message.body, Body::Log(_)) {
+            break message;
+        }
+    };
+    assert_eq!(answer.call, Some(7), "{answer:?}");
+    assert!(matches!(answer.body, Body::Status(_)), "{answer:?}");
+    drop(to);
+    assert_eq!(helper.join().unwrap(), 0);
 }
 
 #[test]

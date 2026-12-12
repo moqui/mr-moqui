@@ -367,7 +367,9 @@ fn a_catalog_models_own_files_location_is_read_and_given_to_the_helper() {
     // the row changed elsewhere to the system's: taken at the next use, and refused
     *location.lock().unwrap() = Some("/etc".to_string());
     let refused = embed(&engine).unwrap_err();
-    assert!(refused.message().contains("system's /etc"), "{refused}");
+    // named as resolved (macOS's /etc is /private/etc)
+    let etc = format!("system's {}", std::fs::canonicalize("/etc").unwrap().display());
+    assert!(refused.message().contains(&etc), "{refused}");
     assert!(
         engine.engine().files_locations().is_empty(),
         "nothing more for the helper to read"
@@ -1070,6 +1072,7 @@ fn claimed_gpu(total: u64) -> moqui_ml_proto::message::DeviceInfo {
         free_bytes: Some(total),
         bf16: Some(true),
         integrated: None,
+        beats_cpu: None,
     }
 }
 

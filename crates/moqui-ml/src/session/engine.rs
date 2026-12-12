@@ -644,18 +644,27 @@ impl Engine {
     /// `max_concurrent` of 0 is computed from the device ([`auto_concurrent`]).
     pub fn new(config: EngineConfig, hooks: EngineHooks) -> Engine {
         let mut config = config;
+        let compute_threads = super::pool::init_compute_pool(config.threads);
+        // Burn's GPU kernels compiled once per machine, under the models (a resolved location: a relative one, the
+        // default a test leaves, keeps CubeCL's own); a session on Burn may run with any ml@engine (`auto`'s Vulkan)
+        if config.models_location.is_absolute() {
+            let kernels = config.models_location.join(".kernels");
+            crate::device::set_kernel_cache(&kernels);
+            // auto meets a GPU that is not discrete alone: its probe against the CPU, on the pool just sized, says
+            // whether auto takes it (plans/Candle-Vulkan.md VK4), before the session threads are sized for the device
+            // auto takes; candle's Vulkan is not used with ml@engine burn
+            if config.device == DeviceKind::Auto
+                && (config.engine == crate::tensor::Engine::Candle || config.per_device)
+            {
+                crate::device::weigh_probed_gpu(&kernels);
+            }
+        }
         if config.max_concurrent == 0 {
             config.max_concurrent = auto_concurrent(&config, &hooks);
             tracing::info!(
                 "ml@max-concurrent auto: {} session threads on this device",
                 config.max_concurrent
             );
-        }
-        let compute_threads = super::pool::init_compute_pool(config.threads);
-        // Burn's GPU kernels compiled once per machine, under the models (a resolved location: a relative one, the
-        // default a test leaves, keeps CubeCL's own); a session on Burn may run with any ml@engine (`auto`'s Vulkan)
-        if config.models_location.is_absolute() {
-            crate::device::set_kernel_cache(&config.models_location.join(".kernels"));
         }
         let inner = Arc::new(Inner {
             config,

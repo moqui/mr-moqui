@@ -24,8 +24,9 @@
 //!   cards of `/sys/class/drm` on Linux (AMD's VRAM from amdgpu).
 //! - What this binary was built with, and the hints: an NVIDIA card on a build without CUDA would be used by a CUDA
 //!   build (or is usable by candle's Vulkan in a vulkan build, or by the burn engine in a burn-cuda or burn-vulkan
-//!   build); an AMD or Intel GPU is used by candle's Vulkan in a vulkan build (`ml@device vulkan`) or by Burn's Vulkan
-//!   in a burn-vulkan build, a discrete one by `auto` and an integrated one by `ml@device vulkan`.
+//!   build); an AMD or Intel GPU is used by candle's Vulkan in a vulkan build (`ml@device` `auto` takes a discrete one,
+//!   and an integrated one that beat the CPU in its probe) or by Burn's Vulkan in a burn-vulkan build, a discrete one by
+//!   `auto` and an integrated one by `ml@device vulkan`.
 //!
 //! Nothing here fails: a reading the platform does not give is `None` or left out.
 
@@ -302,16 +303,20 @@ pub fn legs_per_gpu(total: u64) -> usize {
         .max(1)
 }
 
+/// How candle's Vulkan takes a GPU, in the hints (plans/Candle-Vulkan.md VK4).
+const CANDLE_VULKAN_HINT: &str =
+    "usable by candle's Vulkan (ml@device auto: a discrete GPU, an integrated one that beats the CPU; vulkan:N names one)";
+
 /// The hints of §2.4 for the GPUs found.
 pub fn hints(gpus: &[Gpu], built: &BuiltWith) -> Vec<String> {
     let mut hints = Vec::new();
     for gpu in gpus {
         match gpu.vendor {
             GpuVendor::Nvidia if !built.cuda && built.candle_vulkan() => {
-                hints.push(format!("{}: usable by candle's Vulkan (ml@device vulkan)", gpu.name));
+                hints.push(format!("{}: {CANDLE_VULKAN_HINT}", gpu.name));
             }
             GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Other if built.candle_vulkan() => {
-                hints.push(format!("{}: usable by candle's Vulkan (ml@device vulkan)", gpu.name));
+                hints.push(format!("{}: {CANDLE_VULKAN_HINT}", gpu.name));
             }
             GpuVendor::Nvidia if !built.cuda && (built.burn_cuda || built.burn_vulkan) => hints.push(format!(
                 "{}: usable by the burn engine (ml@engine burn, ml@device {})",

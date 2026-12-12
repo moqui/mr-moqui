@@ -171,10 +171,14 @@ fn a_gpu_model_names_the_helper_it_wants_when_that_is_not_here() {
     // installed and no helper has said hello yet: where it is, which ml@helper auto takes
     let note = helper_note(&entry, None, &some).expect("a note");
     assert!(note.contains("no helper has started yet"), "{note}");
-    // a Vulkan model asks for the Vulkan build
+    // a Vulkan model asks for the default helper built with glslc (plans/Candle-Vulkan.md V6)
     let vulkan = entry_with_vulkan();
     let note = helper_note(&vulkan, Some(&[DeviceKind::Cuda(0)]), &none).expect("a note");
-    assert!(note.contains("--ml-helper vulkan"), "{note}");
+    assert!(
+        note.contains("built where glslc is") && note.contains("the helper running has none"),
+        "{note}"
+    );
+    assert_eq!(helper_note(&vulkan, Some(&[DeviceKind::Vulkan(0)]), &none), None);
 }
 
 fn entry_with_vulkan() -> CatalogEntry {

@@ -27,10 +27,11 @@ pub enum DeviceKind {
     Cpu,
     Metal(usize),
     Cuda(usize),
-    /// A Vulkan GPU (Burn's), by its index among the discrete GPUs.
+    /// A Vulkan GPU: candle's (discrete GPUs numbered first, then integrated ones), or Burn's in a burn-vulkan build.
     Vulkan(usize),
-    /// The best device the engine has: on candle CUDA if built and present, then Metal, then the CPU; on Burn CUDA,
-    /// then Vulkan's discrete GPU, then Flex.
+    /// The best device the engine has: on candle CUDA if built and present, then Metal, then a discrete Vulkan GPU, then
+    /// an integrated one that won its probe against the CPU, then the CPU; on Burn CUDA, then Vulkan's discrete GPU,
+    /// then Flex.
     Auto,
 }
 

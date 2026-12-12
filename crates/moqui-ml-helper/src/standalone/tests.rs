@@ -714,6 +714,7 @@ fn serve_runs_from_its_settings_with_a_model_in_a_files_location_of_its_own() {
             free_bytes: None,
             bf16: None,
             integrated: None,
+            beats_cpu: None,
         }]),
     };
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
