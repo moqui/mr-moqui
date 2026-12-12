@@ -214,7 +214,7 @@ Our own backend in the fork, shaped like the CUDA work: `candle-core`'s `vulkan`
 | RH2 | **Done 2026-12-12** (merge f5938b81a, six review rounds; the churn tests opt-in). `moqui-ml-helper serve`: the HTTP routes above, streaming, keys, TLS, bounds, the sandbox with its listener | A serve-mode helper on loopback answers each route, and its tests run it so |
 | RH3 | **Done 2026-12-12** (merge ca98969b8, five review rounds; a real pull of qwen3-embedding-0.6b served standalone). Standalone: settings, embedded scripts and catalog, `pull` | A helper with no server downloads a model and serves it |
 | RH4 | **Done 2026-12-12** (merge 4d34a9565, three review rounds; the eval through it is run at the end). The server on a remote helper: its conf, the docs, Assist's eval run through it on loopback | `moqui test tools --agents` on a remote helper's Qwen4 gives the local helper's pass rate |
-| RH5 | The downloads: release builds of each helper package, with `glslc` | The packages are published with a release |
+| RH5 | **Done 2026-12-12** (merge daaa9cb3a, two review rounds; `./moq archive --ml-helper-downloads`, the Vulkan download 11.1 MB and the CUDA one 27.1 MB, with notices from `moqui-release notices`; the build image installs Debian's glslc, which skips one bf16 variant). The downloads: release builds of each helper package, with `glslc` | The packages are published with a release |
 
 These phases do not wait on V1 to V5, except that the Vulkan package needs V6. RH1 and RH2 can go first or alongside.
 
