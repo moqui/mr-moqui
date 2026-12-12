@@ -569,7 +569,10 @@ order), and `ml@helper` `auto` does not take such a Vulkan helper. `ec.ml.device
 The server runs the engine in `moqui-ml-helper`, a program of its own (plans/archive/ML-Helper.md H1): a crash, an
 out-of-memory or a GPU driver fault in the engine is the helper's, and the server links no candle or Burn. Its
 protocol, frames of a JSON header and raw samples over its standard input and output, is
-[Ml-Helper](../interfaces/Ml-Helper.md); the desktop and Android apps keep the engine in their own process.
+[Ml-Helper](../interfaces/Ml-Helper.md); the desktop and Android apps keep the engine in their own process. A helper
+on another machine (a GPU server, a workstation) serves OpenAI's API instead (`moqui-ml-helper serve`), and a server
+uses its models as an endpoint of the `chat-completions` protocol, with the catalog's reasoning levels and each
+conversation's cache kept there ([Ml-Helper, A server on a remote helper](../interfaces/Ml-Helper.md#a-server-on-a-remote-helper)).
 
 - **Which program** (`ml@helper`). `auto` takes a GPU helper when one is installed and its hello reports a working GPU
   of its kind (started, its hello read, its input closed: the GPU opened and its probe run): `moqui-ml-helper-cuda`

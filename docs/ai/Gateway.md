@@ -119,6 +119,11 @@ the `LlmCall` row are the other routes'. The code is `crates/moqui-llm/src/gatew
 call and its log) on `crates/moqui-ml-api` (`chat`: the request read and the engine's body; `answer`: the events written
 as the API's answer; `tool_text`: the calls read from the model's text).
 
+A helper's serve mode answers the same routes from the same reading ([Ml-Helper, Serve
+mode](../interfaces/Ml-Helper.md#serve-mode)), so the built-in models of a helper on another machine are an endpoint of
+the `chat-completions` protocol here, which the gateway passes calls through to as any model server's ([Ml-Helper, A
+server on a remote helper](../interfaces/Ml-Helper.md#a-server-on-a-remote-helper)).
+
 **The request** is read into the local protocol's chat (the messages, tools and options a chat script takes) and sent
 through the protocol's own open, so the endpoint's slot, the engine's permits and the call's deadline and cancel apply:
 
