@@ -655,7 +655,15 @@ impl Engine {
         // Burn's GPU kernels compiled once per machine, under the models (a resolved location: a relative one, the
         // default a test leaves, keeps CubeCL's own); a session on Burn may run with any ml@engine (`auto`'s Vulkan)
         if config.models_location.is_absolute() {
-            crate::device::set_kernel_cache(&config.models_location.join(".kernels"));
+            let kernels = config.models_location.join(".kernels");
+            crate::device::set_kernel_cache(&kernels);
+            // auto meets an integrated GPU alone: its probe against the CPU, on the pool just sized, says whether auto
+            // takes it (plans/Candle-Vulkan.md VK4); candle's Vulkan is not used with ml@engine burn
+            if config.device == DeviceKind::Auto
+                && (config.engine == crate::tensor::Engine::Candle || config.per_device)
+            {
+                crate::device::weigh_integrated_gpu(&kernels);
+            }
         }
         let inner = Arc::new(Inner {
             config,

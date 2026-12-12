@@ -15,8 +15,10 @@
 //! Devices (plans/archive/Machine-Learning.md §2.1.1, Hardware; §2.1.4, `ml@device`; plans/ML-Burn-Engine.md §2,
 //! `ml@engine`): of the engine `ml@engine` names, the CPU always, and each GPU when this binary was built with its
 //! feature and the device is present: on candle Metal, CUDA and Vulkan (plans/Candle-Vulkan.md), on Burn CUDA and
-//! Vulkan (the CPU there is Flex); and `auto`, which takes the best one there is (not candle's Vulkan yet: V6). What
-//! hardware the machine has beyond what this binary can use is hardware detection's, not this module's.
+//! Vulkan (the CPU there is Flex); and `auto`, which takes the best one there is: on candle CUDA, then Metal, then a
+//! discrete Vulkan GPU, then an integrated one that won its probe against the CPU ([`probe`], plans/Candle-Vulkan.md
+//! VK4), then the CPU. What hardware the machine has beyond what this binary can use is hardware detection's, not this
+//! module's.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -109,30 +111,123 @@ pub struct VulkanGpu {
     pub memory: u64,
     /// Its PCI address (`0000:01:00.0`), where the driver reports it.
     pub pci_address: Option<String>,
+    /// The driver's name (`radv`, `NVIDIA`), where it reports one.
+    pub driver: String,
 }
 
 /// The GPUs candle's Vulkan numbers, software devices (lavapipe) left out; none without the vulkan feature or a Vulkan
-/// loader.
+/// loader. Listed once in the process (`auto` asks at each session).
 pub fn vulkan_gpus() -> Vec<VulkanGpu> {
     #[cfg(feature = "vulkan")]
     {
         use candle_core::vulkan::VulkanDeviceType;
-        candle_core::vulkan::list_devices()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|d| d.device_type != VulkanDeviceType::Cpu)
-            .map(|d| VulkanGpu {
-                ordinal: d.ordinal,
-                integrated: d.is_integrated(),
-                name: d.name,
-                vendor_id: d.vendor_id,
-                memory: d.memory,
-                pci_address: d.pci_address,
+        static LISTED: OnceLock<Vec<VulkanGpu>> = OnceLock::new();
+        LISTED
+            .get_or_init(|| {
+                candle_core::vulkan::list_devices()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|d| d.device_type != VulkanDeviceType::Cpu)
+                    .map(|d| VulkanGpu {
+                        ordinal: d.ordinal,
+                        integrated: d.is_integrated(),
+                        name: d.name,
+                        vendor_id: d.vendor_id,
+                        memory: d.memory,
+                        pci_address: d.pci_address,
+                        driver: d.driver,
+                    })
+                    .collect()
             })
-            .collect()
+            .clone()
     }
     #[cfg(not(feature = "vulkan"))]
     Vec::new()
+}
+
+/// The Vulkan GPU `auto` takes of `gpus` (as [`vulkan_gpus`] lists them): the first discrete one, else the first
+/// integrated one when `won` says it won its probe against the CPU; none else.
+pub fn auto_vulkan(gpus: &[VulkanGpu], won: impl Fn(&VulkanGpu) -> bool) -> Option<usize> {
+    gpus.iter()
+        .find(|gpu| !gpu.integrated)
+        .or_else(|| gpus.iter().find(|gpu| gpu.integrated).filter(|gpu| won(gpu)))
+        .map(|gpu| gpu.ordinal)
+}
+
+/// Whether `auto` meets an integrated GPU with nothing better: what this binary has of CUDA, Metal and discrete Vulkan
+/// GPUs (`cuda`, `metal`: one opened), and the Vulkan GPUs there are. The integrated GPU's ordinal, when it does.
+pub fn integrated_alone(cuda: bool, metal: bool, gpus: &[VulkanGpu]) -> Option<usize> {
+    if cuda || metal || gpus.iter().any(|gpu| !gpu.integrated) {
+        return None;
+    }
+    gpus.iter().find(|gpu| gpu.integrated).map(|gpu| gpu.ordinal)
+}
+
+/// The integrated GPU's probe, once weighed in this process ([`weigh_integrated_gpu`]): its ordinal and whether it won.
+fn weighed() -> std::sync::MutexGuard<'static, Option<(usize, bool)>> {
+    static WEIGHED: Mutex<Option<(usize, bool)>> = Mutex::new(None);
+    WEIGHED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether candle's Vulkan GPU `ordinal`, an integrated one, won its probe against the CPU in this process (so `auto`
+/// takes it): `None` when it was not weighed (a discrete GPU, a GPU of a CUDA or Metal machine, no probe run yet).
+pub fn integrated_gpu_won(ordinal: usize) -> Option<bool> {
+    weighed().and_then(|(weighed, won)| (weighed == ordinal).then_some(won))
+}
+
+/// Weighs an integrated GPU for `auto` (plans/Candle-Vulkan.md VK4): when candle's Vulkan is this build's and its only
+/// GPU is an integrated one (no CUDA or Metal GPU opens, no discrete Vulkan GPU is there), its probe against the CPU,
+/// remembered in `dir`'s record (the kernel cache) or measured now (well under a second on each), says whether `auto`
+/// takes it. Once a process; the engine calls it as it starts with `ml@device` `auto`, after the compute pool is
+/// sized. Nothing in a build without candle's Vulkan.
+pub fn weigh_integrated_gpu(dir: &std::path::Path) {
+    #[cfg(feature = "vulkan")]
+    {
+        static WEIGHED_ONCE: std::sync::Once = std::sync::Once::new();
+        WEIGHED_ONCE.call_once(|| {
+            let built = built_with();
+            if !built.candle_vulkan() {
+                return;
+            }
+            let gpus = vulkan_gpus();
+            let cuda = built.cuda && cuda(0).is_ok();
+            let metal = built.metal && metal(0).is_ok();
+            let Some(ordinal) = integrated_alone(cuda, metal, &gpus) else {
+                return;
+            };
+            let Some(gpu) = gpus.into_iter().find(|gpu| gpu.ordinal == ordinal) else {
+                return;
+            };
+            let key = probe::ProbeKey {
+                gpu: gpu.name.clone(),
+                vendor_id: gpu.vendor_id,
+                driver: gpu.driver.clone(),
+                cpu: crate::hardware::cpu().model.unwrap_or_default(),
+                threads: rayon::current_num_threads(),
+                engine: env!("CARGO_PKG_VERSION").to_string(),
+            };
+            let measured = probe::verdict(dir, &key, || {
+                let on_gpu = vulkan(ordinal).map_err(|e| e.to_string())?;
+                let gpu_device = on_gpu.as_candle().ok_or("not candle's device")?.clone();
+                let gpu_time = probe::benchmark(&gpu_device).map_err(|e| e.to_string())?;
+                let cpu_time = probe::benchmark(&candle_core::Device::Cpu).map_err(|e| e.to_string())?;
+                Ok((gpu_time, cpu_time))
+            });
+            let took = |ms: Option<f64>| ms.map_or_else(|| "no time".to_string(), |ms| format!("{ms:.1} ms"));
+            tracing::info!(
+                "ml@device auto: the integrated GPU vulkan:{ordinal} ({}) took {} for its probe, the CPU {}: auto \
+                 takes the {} (remembered in {}; ml@device vulkan:{ordinal} or cpu names one outright)",
+                gpu.name,
+                took(measured.gpu_ms),
+                took(measured.cpu_ms),
+                if measured.gpu_wins { "GPU" } else { "CPU" },
+                dir.join(probe::PROBE_RECORD).display()
+            );
+            *weighed() = Some((ordinal, measured.gpu_wins));
+        });
+    }
+    #[cfg(not(feature = "vulkan"))]
+    let _ = dir;
 }
 
 fn candle_device(kind: DeviceKind) -> Result<Device> {
@@ -152,6 +247,15 @@ fn candle_device(kind: DeviceKind) -> Result<Device> {
             if built.metal {
                 if let Ok(d) = metal(0) {
                     return Ok(d);
+                }
+            }
+            if built.candle_vulkan() {
+                let won = |gpu: &VulkanGpu| integrated_gpu_won(gpu.ordinal) == Some(true);
+                if let Some(ordinal) = auto_vulkan(&vulkan_gpus(), won) {
+                    match vulkan(ordinal) {
+                        Ok(d) => return Ok(d),
+                        Err(e) => said_once(&e),
+                    }
                 }
             }
             Ok(Device::Cpu)
@@ -624,6 +728,9 @@ fn cuda_refused(ordinal: usize, error: &str) -> String {
     };
     format!("cuda:{ordinal} cannot run this binary's kernels: {error}{hint}")
 }
+
+#[path = "device_probe.rs"]
+pub mod probe;
 
 #[cfg(test)]
 #[path = "device_tests.rs"]

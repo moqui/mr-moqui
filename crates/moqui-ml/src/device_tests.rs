@@ -162,3 +162,58 @@ fn two_sessions_share_one_metal_device() {
     let y = x.matmul(&w.t().unwrap()).unwrap();
     assert_eq!(y.dims(), [1, 2]);
 }
+
+fn gpu(ordinal: usize, name: &str, integrated: bool) -> VulkanGpu {
+    VulkanGpu {
+        ordinal,
+        name: name.to_string(),
+        vendor_id: if integrated { 0x1002 } else { 0x10de },
+        integrated,
+        memory: 16 << 30,
+        pci_address: None,
+        driver: String::new(),
+    }
+}
+
+/// `auto` on candle's Vulkan (plans/Candle-Vulkan.md V6, VK4): the first discrete GPU; an integrated one only alone
+/// and only when it won its probe; else none (the CPU).
+#[test]
+fn auto_takes_a_discrete_vulkan_gpu_then_an_integrated_one_that_won_its_probe() {
+    let both = [
+        gpu(0, "NVIDIA GeForce RTX 5070 Ti", false),
+        gpu(1, "NVIDIA GeForce RTX 5060 Ti", false),
+        gpu(2, "AMD Radeon Graphics (RADV RAPHAEL_MENDOCINO)", true),
+    ];
+    assert_eq!(auto_vulkan(&both, |_| true), Some(0));
+    assert_eq!(
+        auto_vulkan(&both, |_| false),
+        Some(0),
+        "the discrete GPU needs no probe"
+    );
+    let alone = [gpu(0, "AMD Radeon Graphics (RADV RAPHAEL_MENDOCINO)", true)];
+    assert_eq!(auto_vulkan(&alone, |_| true), Some(0));
+    assert_eq!(auto_vulkan(&alone, |_| false), None, "lost its probe: the CPU");
+    assert_eq!(auto_vulkan(&[], |_| true), None);
+}
+
+/// The probe runs only where an integrated GPU would be `auto`'s: not beside a CUDA or Metal GPU or a discrete Vulkan
+/// one.
+#[test]
+fn an_integrated_gpu_is_weighed_only_when_it_is_the_one_gpu() {
+    let igpu = gpu(0, "Intel(R) Graphics", true);
+    assert_eq!(integrated_alone(false, false, std::slice::from_ref(&igpu)), Some(0));
+    assert_eq!(
+        integrated_alone(true, false, std::slice::from_ref(&igpu)),
+        None,
+        "CUDA first"
+    );
+    assert_eq!(
+        integrated_alone(false, true, std::slice::from_ref(&igpu)),
+        None,
+        "Metal first"
+    );
+    let with_discrete = [gpu(0, "Radeon RX 7900", false), gpu(1, "Intel(R) Graphics", true)];
+    assert_eq!(integrated_alone(false, false, &with_discrete), None);
+    assert_eq!(integrated_alone(false, false, &[]), None);
+    assert_eq!(integrated_gpu_won(5), None, "not weighed");
+}
