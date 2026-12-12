@@ -185,6 +185,26 @@ fn format_covers_numbers_dates_and_currency() {
 }
 
 #[test]
+fn a_chinese_session_prints_month_numbers_and_weeks_from_monday() {
+    let context = entity_context();
+    let _entered = context.enter();
+    crate::user::session::set_time_zone(Some("UTC"));
+    let march = Value::Timestamp("2024-03-05T14:07:09Z".parse().unwrap());
+    let sunday = Value::Timestamp("2023-12-31T12:00:00Z".parse().unwrap());
+    assert_eq!(format_value(&march, Some("EEE, d MMM")).unwrap(), "Tue, 5 Mar");
+    assert_eq!(format_value(&sunday, Some("Y-ww")).unwrap(), "2024-01");
+    crate::user::session::set_locale(Some("zh_CN"));
+    assert_eq!(format_value(&march, Some("EEE, d MMM")).unwrap(), "周二, 5 3月");
+    assert_eq!(format_value(&sunday, Some("Y-ww")).unwrap(), "2023-53");
+    crate::user::session::set_locale(None);
+    assert_eq!(
+        super::format_value_in(&march, Some("EEEE, MMMM d"), Some("zh-CN")).unwrap(),
+        "周二, 3月 5"
+    );
+    assert_eq!(format_value(&march, Some("EEE, d MMM")).unwrap(), "Tue, 5 Mar");
+}
+
+#[test]
 fn parse_by_pattern_number_by_locale_and_round_by_the_currency() {
     use std::str::FromStr;
     let context = ExecutionContextFactory::test_context();

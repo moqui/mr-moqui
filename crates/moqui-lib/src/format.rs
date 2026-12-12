@@ -420,42 +420,59 @@ pub fn format_currency(value: Decimal, symbol: &str, fraction_digits: usize, loc
     }
 }
 
-/// A time stamp in `zone`. The default pattern is `yyyy-MM-dd HH:mm`.
+/// A time stamp in `zone` and `locale`. The default pattern is `yyyy-MM-dd HH:mm`. A language of
+/// `zh` prints `1月` and `周一` and counts weeks from Monday. Any other locale uses English names
+/// and weeks from Sunday.
 ///
 /// # Errors
 ///
 /// Returns an error for a date pattern letter that is not supported.
-pub fn format_timestamp(value: Timestamp, pattern: Option<&str>, zone: &TimeZone) -> Result<String, Error> {
+pub fn format_timestamp(
+    value: Timestamp,
+    pattern: Option<&str>,
+    zone: &TimeZone,
+    locale: &str,
+) -> Result<String, Error> {
     let zoned: ZonedDateTime = value.to_zoned_datetime(zone.clone());
-    crate::datefmt::format(
+    crate::datefmt::format_in(
         &zoned,
         pattern.filter(|text| !text.is_empty()).unwrap_or("yyyy-MM-dd HH:mm"),
+        locale,
     )
 }
 
-/// A date. Dates have no zone, so the civil date is formatted as is. Default `yyyy-MM-dd`.
+/// A date in `locale`. Dates have no zone, so the civil date is formatted as is. Default `yyyy-MM-dd`.
+/// A language of `zh` prints `1月` and `周一` and counts weeks from Monday.
 ///
 /// # Errors
 ///
 /// Returns an error for a date pattern letter that is not supported.
-pub fn format_date(value: Date, pattern: Option<&str>) -> Result<String, Error> {
+pub fn format_date(value: Date, pattern: Option<&str>, locale: &str) -> Result<String, Error> {
     let zoned = value
         .to_datetime(Time::midnight())
         .to_zoned_datetime(TimeZone::UTC)
         .map_err(|err| Error::new(err.to_string()))?;
-    crate::datefmt::format(&zoned, pattern.filter(|text| !text.is_empty()).unwrap_or("yyyy-MM-dd"))
+    crate::datefmt::format_in(
+        &zoned,
+        pattern.filter(|text| !text.is_empty()).unwrap_or("yyyy-MM-dd"),
+        locale,
+    )
 }
 
-/// A time of day. Default `HH:mm:ss`.
+/// A time of day in `locale`. Default `HH:mm:ss`. A language of `zh` prints `周一` for a weekday letter.
 ///
 /// # Errors
 ///
 /// Returns an error for a date pattern letter that is not supported.
-pub fn format_time(value: Time, pattern: Option<&str>) -> Result<String, Error> {
+pub fn format_time(value: Time, pattern: Option<&str>, locale: &str) -> Result<String, Error> {
     let zoned = DateTime::from_parts(Date::constant(1970, 1, 1), value)
         .to_zoned_datetime(TimeZone::UTC)
         .map_err(|err| Error::new(err.to_string()))?;
-    crate::datefmt::format(&zoned, pattern.filter(|text| !text.is_empty()).unwrap_or("HH:mm:ss"))
+    crate::datefmt::format_in(
+        &zoned,
+        pattern.filter(|text| !text.is_empty()).unwrap_or("HH:mm:ss"),
+        locale,
+    )
 }
 
 #[cfg(test)]
@@ -492,15 +509,15 @@ mod tests {
                 "timestamp" => {
                     let value = Timestamp::from_str(vector["value"].as_str().expect("value")).expect("timestamp");
                     let zone = TimeZone::get(vector["tz"].as_str().unwrap_or("UTC")).expect("zone");
-                    format_timestamp(value, pattern, &zone).expect("timestamp")
+                    format_timestamp(value, pattern, &zone, locale).expect("timestamp")
                 }
                 "date" => {
                     let value = Date::from_str(vector["value"].as_str().expect("value")).expect("date");
-                    format_date(value, pattern).expect("date")
+                    format_date(value, pattern, locale).expect("date")
                 }
                 "time" => {
                     let value = Time::from_str(vector["value"].as_str().expect("value")).expect("time");
-                    format_time(value, pattern).expect("time")
+                    format_time(value, pattern, locale).expect("time")
                 }
                 other => panic!("unknown vector kind {other}"),
             };

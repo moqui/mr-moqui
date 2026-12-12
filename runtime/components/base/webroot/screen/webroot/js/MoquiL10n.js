@@ -268,6 +268,14 @@
 
     const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const ZH_MONTHS = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
+    // Index 0 is Sunday, the same order as f.weekday.
+    const ZH_WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+    // A locale whose language is Chinese (zh, zh_CN, zh-CN).
+    const chineseLocale = (locale) => String(locale || "").split(/[_-]/)[0].toLowerCase() === "zh";
+    // Days from the week's first day: Monday is 0 for Chinese, otherwise Sunday is 0. sundayZero is 0 for Sunday.
+    const weekOrigin = (sundayZero, chinese) => (chinese ? (sundayZero + 6) % 7 : sundayZero);
 
     const pad = (value, width) => {
         const text = String(Math.abs(value));
@@ -288,16 +296,19 @@
 
     const dayOfYear = (year, month, day) => Math.round((Date.UTC(year, month - 1, day) - Date.UTC(year, 0, 1)) / 86400000) + 1;
     const isLeap = (year) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
-    // The week year and week of a date in the en_US calendar (datefmt.rs week_of_year): weeks from Sunday, week 1 holds January 1.
-    const weekOfYear = (f) => {
+    // The week year and week of a date (datefmt.rs week_of_year): week 1 holds January 1. Weeks start on Monday for a zh
+    // locale and on Sunday otherwise.
+    const weekOfYear = (f, chinese) => {
+        const origin = weekOrigin(f.weekday, chinese);
         const doy = dayOfYear(f.year, f.month, f.day);
-        if (doy - f.weekday + 6 > (isLeap(f.year) ? 366 : 365)) return [f.year + 1, 1];
-        const jan1 = new Date(Date.UTC(f.year, 0, 1)).getUTCDay();
+        if (doy - origin + 6 > (isLeap(f.year) ? 366 : 365)) return [f.year + 1, 1];
+        const jan1 = weekOrigin(new Date(Date.UTC(f.year, 0, 1)).getUTCDay(), chinese);
         return [f.year, Math.floor((doy - 1 + jan1) / 7) + 1];
     };
 
     // fields: { year, month, day, hour, minute, second, nano, weekday (0 Sunday), offset (seconds), zone }
     const formatFields = (f, pattern) => {
+        const chinese = chineseLocale(state.locale);
         const chars = Array.from(pattern);
         let out = "";
         let index = 0;
@@ -337,20 +348,24 @@
                 case "y": case "u": out += count === 2 ? pad(((f.year % 100) + 100) % 100, 2) : pad(f.year, count); break;
                 case "M": case "L":
                     if (count <= 2) out += pad(f.month, count);
+                    else if (chinese) out += ZH_MONTHS[f.month - 1];
                     else if (count === 3) out += MONTHS[f.month - 1].slice(0, 3);
                     else out += MONTHS[f.month - 1];
                     break;
                 case "d": out += pad(f.day, count); break;
                 case "D": out += pad(dayOfYear(f.year, f.month, f.day), count); break;
                 case "F": out += pad(Math.floor((f.day - 1) / 7) + 1, count); break;
-                case "W": out += pad(Math.floor((f.day - 1 + new Date(Date.UTC(f.year, f.month - 1, 1)).getUTCDay()) / 7) + 1, count); break;
-                case "w": out += pad(weekOfYear(f)[1], count); break;
+                case "W": out += pad(Math.floor((f.day - 1 + weekOrigin(new Date(Date.UTC(f.year, f.month - 1, 1)).getUTCDay(), chinese)) / 7) + 1, count); break;
+                case "w": out += pad(weekOfYear(f, chinese)[1], count); break;
                 case "Y": {
-                    const year = weekOfYear(f)[0];
+                    const year = weekOfYear(f, chinese)[0];
                     out += count === 2 ? pad(((year % 100) + 100) % 100, 2) : pad(year, count);
                     break;
                 }
-                case "E": out += count >= 4 ? WEEKDAYS[f.weekday] : WEEKDAYS[f.weekday].slice(0, 3); break;
+                case "E":
+                    if (chinese) out += ZH_WEEKDAYS[f.weekday];
+                    else out += count >= 4 ? WEEKDAYS[f.weekday] : WEEKDAYS[f.weekday].slice(0, 3);
+                    break;
                 case "a": out += f.hour < 12 ? "AM" : "PM"; break;
                 case "H": out += pad(f.hour, count); break;
                 case "k": out += pad(f.hour === 0 ? 24 : f.hour, count); break;

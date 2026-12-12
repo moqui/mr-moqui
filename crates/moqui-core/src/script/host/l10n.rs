@@ -81,7 +81,8 @@ fn localize(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `format(value, pattern)`, and Java's `format(value, pattern, locale, timeZone)`: a time stamp in the named zone (an
-/// IANA name; empty or null is the session's), as the call handling schedules read a local time.
+/// IANA name; empty or null is the session's), as the call handling schedules read a local time. The locale is the one
+/// named, else the session's: a language of `zh` prints `1月` and `周一` and counts weeks from Monday.
 fn format(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let host = call.value_or_null(0);
     let pattern = call.opt_text(1);
@@ -98,6 +99,10 @@ fn format(call: &mut Call<'_>) -> Result<Ret, HostError> {
         },
         _ => host,
     };
+    let locale = call
+        .opt_text(2)
+        .filter(|text| !text.trim().is_empty())
+        .map_or_else(l10n::locale, |text| text.trim().replace('-', "_"));
     let zone = call.opt_text(3).filter(|zone| !zone.trim().is_empty());
     if let (Some(zone), Value::Timestamp(stamp)) = (zone.as_deref(), &host) {
         let zone = jiff::tz::TimeZone::get(zone.trim())
@@ -106,11 +111,11 @@ fn format(call: &mut Call<'_>) -> Result<Ret, HostError> {
             .as_deref()
             .filter(|p| !p.is_empty())
             .unwrap_or("yyyy-MM-dd HH:mm");
-        return moqui_lib::format::format_timestamp(*stamp, Some(pattern), &zone)
+        return moqui_lib::format::format_timestamp(*stamp, Some(pattern), &zone, &locale)
             .map(Ret::from)
             .map_err(|err| failed(err.message()));
     }
-    l10n::format_value(&host, pattern.as_deref())
+    l10n::format_value_in(&host, pattern.as_deref(), Some(&locale))
         .map(Ret::from)
         .map_err(|err| failed(err.message()))
 }
