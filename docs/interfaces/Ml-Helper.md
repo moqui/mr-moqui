@@ -11,7 +11,7 @@ process](../ai/Built-In-Models.md#the-helper-process).
 
 Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#versions) · [calls](#calls) ·
 [messages](#messages) · [samples](#samples) · [errors and the end](#errors-and-the-end) ·
-[the server's side](#the-servers-side) · [code and tests](#code-and-tests)
+[the server's side](#the-servers-side) · [serve mode](#serve-mode) · [code and tests](#code-and-tests)
 
 ## The boundary
 
@@ -181,15 +181,73 @@ model's fit, what is loaded and waiting, unload, shut down).
 - **The Built-in page and `moqui models hardware`** read the helper's hello (`hardware_of`); `moqui models hardware`
   starts the chosen helper to read it (`probe`).
 
+## Serve mode
+
+`moqui-ml-helper serve` is the helper as an HTTP server speaking OpenAI's API from its own engine, so a machine with a
+GPU serves a server or a desktop on another ([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6, RH2;
+`crates/moqui-ml-helper/src/api`). The API is `crates/moqui-ml-api`'s, which the server's
+[gateway](../ai/Gateway.md) speaks too: the same reading of requests, with the same bounds, and the same answers.
+
+```sh
+moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt \
+    --tls-cert cert.pem --tls-key key.pem
+```
+
+- **The settings** (`--config`, `src/api/config.rs`) are, for now, the `configure` the server would send, as JSON
+  (the engine's settings, `lib_roots`, `script_roots`, `kernel_cache`, `spill`), and the models offered, each the
+  engine's model spec (`moqui_ml_proto::types::ModelSpec`): `{"configure": {...}, "models": [{...}, ...]}`. A model
+  is named by its `id`; one of voice activity is not offered (said in the log), one offered twice is refused. RH3
+  adds friendlier standalone settings, with the framework's scripts and catalog built in, in this one place.
+- **Keys** (`--keys`): one a line (blank lines and `#` lines passed over), each at least 16 characters, held only as
+  its SHA-256; a request's `Authorization: Bearer <key>` is compared with every key in constant time. A key is
+  required unless the listener is on loopback: off loopback without `--keys` the helper does not start (exit 2).
+  A missing or wrong key is 401 `invalid_api_key` with `WWW-Authenticate: Bearer`, before the body is read. The key's
+  number in the file is the caller the engine shares its sessions by, and a chat's cache namespace.
+- **TLS** (`--tls-cert`, `--tls-key`, PEM, the chain's leaf first): rustls on aws-lc, TLS 1.2 and 1.3, HTTP/1.1.
+  Without them off loopback the log says to put a reverse proxy that terminates TLS in front of it.
+- **Routes** (model names are the engine's model ids; one not offered is 404 `model_not_found`, one of another mode 400
+  `unsupported_model`):
+
+  | Route | Mode | |
+  | --- | --- | --- |
+  | `GET /v1/models`, `GET /v1/models/{id}` | any | a chat model's `context_length` once its script's `info` said it |
+  | `POST /v1/chat/completions`, `POST /v1/responses` | chat | whole or streamed, as the gateway's chat on the built-in engine; thinking at the request's effort (medium or more), none asked none; the output limit the request's, else 1,024, at most the script's context |
+  | `POST /v1/embeddings` | embed | text input, `float` or `base64`, `dimensions` only the model's own |
+  | `POST /v1/audio/transcriptions` | stt | a `multipart/form-data` form, WAV or Ogg Opus, at most 10 minutes |
+  | `POST /v1/audio/speech` | tts | `wav` (the default) and `opus` whole, `pcm` streamed as it is spoken |
+  | `POST /v1/rerank` | classify | llama.cpp's and vLLM's shape; each document's score is the model's P(yes) to the query (a boolean classify with the query as its instruction, and the reranker's retrieval task unless the model's settings name one) |
+
+- **Calls** run each on a thread of their own through the engine's sessions, as the stdin mode's do: the engine's
+  queue, shares, admission and batching apply, and a chat opens on the session that keeps its conversation's cache. A
+  client that goes away (its connection closed, or closed as stalled) gives up its open's wait and stops its call: a
+  chat is asked to stop and keeps its cache. Refusals are OpenAI's shape: busy 503 `model_busy`, a model that does
+  not fit or load 503 `model_not_available`, a call past `call_timeout` 504, a prompt over the context 400
+  `context_length_exceeded`; the engine's detail is in the log, not the answer. A stream that fails after it started
+  ends with the API's error frame; PCM speech is left unended.
+- **Limits** (`src/api/mod.rs` `Limits`): moqui-ml-api's bounds on every route; a JSON body at most 8 MiB and a
+  transcription's audio 10 MiB (413 past either, by `Content-Length` before a byte is read); 64 connections at once
+  (one more is 503, or closed with TLS); a request's head within 30 s, its body within 120 s (408), a TLS handshake
+  within 10 s; a connection idle with nothing in hand for 120 s is closed, and one whose client has taken none of its
+  answer for 60 s, which stops its call.
+- **The sandbox**: the settings, keys and certificate are read and the listener bound first; the devices are opened
+  and probed as the stdin mode's hello does. Then Landlock holds it as above, with the offered models' scripts,
+  directories and libraries read too, and its listener's port the only TCP port it may bind (Landlock's ABI 4; it
+  bound it already), connecting nowhere. Accepting a connection makes no new socket, so the seccomp filter refuses
+  `socket` as in the stdin mode. On a kernel before ABI 4 Landlock has no TCP rules, and the seccomp filter alone keeps
+  it from opening a socket to connect or bind with. Its log says what is held and what is not.
+
 ## Code and tests
 
 - `crates/moqui-ml-proto` (the frames and messages; `cargo test -p moqui-ml-proto`), `crates/moqui-ml/src/wire.rs`
   (the conversions; `cargo test -p moqui-ml --lib wire`).
 - `crates/moqui-ml-api` (OpenAI's API for the engine's models, no candle: the gateway's reading of requests and
-  writing of answers, and `ToolText`, the reading of tool calls from a chat model's text; the helper's serve mode is to
-  link it, [Candle-Vulkan](../../plans/Candle-Vulkan.md) §6; `cargo test -p moqui-ml-api`).
-- `crates/moqui-ml-helper` (the helper: `src/serve.rs` the loop, `src/hello.rs`, `src/sandbox.rs`, `src/log.rs`;
-  `cargo test -p moqui-ml-helper` drives its loop over pipes with the real engine on tiny weights).
+  writing of answers, `ToolText`, the reading of tool calls from a chat model's text, and `script`, a chat script's reply
+  read; the helper's serve mode links it, [Candle-Vulkan](../../plans/Candle-Vulkan.md) §6; `cargo test -p
+  moqui-ml-api`).
+- `crates/moqui-ml-helper` (the helper: `src/serve.rs` the loop, `src/hello.rs`, `src/sandbox.rs`, `src/log.rs`, and
+  `src/api` the serve mode; `cargo test -p moqui-ml-helper` drives its loop over pipes with the real engine on tiny
+  weights, serves every route of the serve mode on loopback in its own process (a stream, a tool call, the keys, the
+  bounds, a cancel on disconnect, HTTPS), and runs the built binary's serve mode under its sandbox).
 - `crates/moqui-llm/src/local/remote` (the server's side; `cargo test -p moqui-llm --features ml --lib local::` runs
   the facade's engine tests through the helper's loop in the test's own process), and `crates/moqui-llm/tests/
   ml_helper.rs` (the built binary: every mode, a cancel, a kill and the start again, a model outside its reach refused

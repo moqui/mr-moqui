@@ -18,6 +18,10 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
   ([Ml-Helper, The boundary](../../docs/interfaces/Ml-Helper.md#the-boundary)).
 - `src/log.rs`: the engine's own log to standard error, which the server keeps.
 - `src/main.rs`: the binary; standard output taken aside for the protocol.
+- `src/api/`: the serve mode, `moqui-ml-helper serve --listen <addr:port> --config <file> [--keys <file>]
+  [--tls-cert <pem> --tls-key <pem>]`: OpenAI's API over HTTP from this engine (moqui-ml-api's reading and writing),
+  for a server on another machine ([Ml-Helper, Serve mode](../../docs/interfaces/Ml-Helper.md#serve-mode),
+  [Candle-Vulkan](../../plans/Candle-Vulkan.md) §6).
 
 ## Builds
 
@@ -43,7 +47,7 @@ cargo build -p moqui-ml-helper                          # the CPU helper alone, 
 ## Test
 
 ```sh
-cargo test -p moqui-ml-helper                                       # its loop over pipes, the real engine, tiny weights
+cargo test -p moqui-ml-helper                                       # its loop over pipes and the serve mode, tiny weights
 cargo build -p moqui-ml-helper && cargo test -p moqui-llm --features ml --test ml_helper   # the binary, killed and restarted
 # a GPU build under its sandbox: tiny weights on its device
 MOQUI_ML_HELPER=<target>/debug/moqui-ml-helper MOQUI_ML_HELPER_DEVICE=cuda cargo test -p moqui-llm --features ml --test ml_helper
