@@ -22,7 +22,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
-use moqui_core::context::{Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
+use moqui_core::context::{client_text, Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
 use moqui_core::screen::{RenderOptions, RenderOrigin, RenderOutput, PAGE_PATH_HEADER};
 use moqui_core::user::CodeLogin;
 use moqui_lib::object::Value;
@@ -519,7 +519,7 @@ impl InProcess {
             .map_err(link_error)?;
         match rx.recv() {
             Ok(Ok(value)) => Ok(value),
-            Ok(Err(err)) => Err(LinkError::Remote(err.message().to_string())),
+            Ok(Err(err)) => Err(LinkError::Remote(client_text(err.message()))),
             Err(_) => Err(LinkError::Remote("request worker dropped the result".into())),
         }
     }
@@ -1010,11 +1010,17 @@ pub(crate) fn page_path_header(path: &str) -> String {
     out
 }
 
+/// A failed request as the client shows it: the message without a script's stack and source lines
+/// ([`client_text`]), as a web answer has it. Those go to the log.
 fn link_error(err: Error) -> LinkError {
     if err.kind() == ErrorKind::AuthenticationRequired {
         return LinkError::Auth("Authentication required".into());
     }
-    LinkError::Remote(err.to_string())
+    let shown = client_text(err.message());
+    if shown != err.message() {
+        tracing::warn!("Terminal request failed: {}", err.diagnostic());
+    }
+    LinkError::Remote(shown)
 }
 
 fn value_map(fields: &BTreeMap<String, String>) -> BTreeMap<String, Value> {

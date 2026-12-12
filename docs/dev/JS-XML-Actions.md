@@ -324,7 +324,9 @@ is its first child element only.
 - `originalValue` is the database row before an update or delete, with `get-original-value="true"`; else null.
 - `get-entire-entity="true"` fills the fields the write does not set from the database row, for an update or delete.
 - `set-results="true"` copies the non-primary-key field names the actions set in the rule's frame onto the value.
-- A failure is reported as "entity ECA `<id>` on `<operation>` of `<entity>`: ...".
+- A failure is reported as "entity ECA `<id>` on `<operation>` of `<entity>`: ...", and a refusal the actions throw (an
+  error marked `moquiRefusal: true`, as Mantle's `denied()` throws) reaches the caller as thrown, the rule named in the
+  log only.
 
 **Email ECA** (`service/email_eca.rs`, [Mail-Inbound](../interfaces/Mail-Inbound.md)). Each rule runs when its
 condition passes. A rule that fails is logged and the others still run.
