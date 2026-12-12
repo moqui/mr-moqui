@@ -45,6 +45,12 @@
 //!   `settingsJson`, `contextLength` as the script's `max_tokens`, `device`, `dtype` (the memory need measured again at
 //!   it), and `idleUnloadMinutes`, which unloads an idle model sooner than `ml@idle-unload-minutes` ([`install`]'s
 //!   reaper looks every 30 s).
+//! - **A catalog model's own files location** (its row's `filesLocation`, [`BuiltIn::apply_files_location`]): its files
+//!   are read from that directory in place of its directory in the store, once [`files_location_for`] passes it. A
+//!   refused one (a disk not mounted yet) leaves the model with no files, answering why, never the store's, and is
+//!   checked again at each use. The engine takes every catalog model's at [`install`], and a row changed since at the
+//!   model's next use (or at once from the Built-in page). The helper reads only the directories it was configured
+//!   with, so a change of the set restarts it ([`super::remote::RemoteEngine::set_files_locations`]).
 //! - **A family** (plans/archive/ML-Helper.md §2.2, H-6): a model on the local endpoint may name a catalog family
 //!   (`qwen3-asr`) in place of a model's id. Each session resolves it from the helper's GPUs ([`family_order`]): with
 //!   a GPU, the variants meant for one (those for a GPU alone first) on it, each passed over when it does not fit the
@@ -83,7 +89,7 @@ use moqui_ml_proto::types::{
 
 use moqui_core::context::ExecutionContextFactory;
 
-use super::models::{HttpFetch, MlSettings, Sources};
+use super::models::{files_location_for, mount_point, HttpFetch, MlSettings, Sources};
 use super::remote::{Event, HelperConf, OpenBounds, RemoteEngine as Engine, RemoteSession as Session};
 use super::rows::LocalModelRow;
 use super::{
@@ -148,6 +154,7 @@ pub fn install(factory: &ExecutionContextFactory) {
         }));
         match started {
             Ok(engine) => {
+                engine.apply_files_locations();
                 tracing::info!(
                     models = engine.catalog.models.len(),
                     store = %settings.models_location.display(),
@@ -416,7 +423,18 @@ pub struct BuiltIn {
     auto: Mutex<Option<(AutoKey, usize)>>,
     /// The variants whose fallback has been logged (once per model).
     fell_back: Mutex<HashSet<String>>,
+    /// The runtime directory, which a model's files location is held out of ([`check_files_location`]).
+    runtime: PathBuf,
+    /// Each catalog model's `filesLocation` (and whether it was a mount point) as its row said it when last taken
+    /// ([`BuiltIn::apply_files_location`]).
+    files_taken: Mutex<HashMap<String, Option<FilesWanted>>>,
+    /// The files locations (model and resolved directory) found to be mount points in this run, for rows that record
+    /// none.
+    files_mounts: Mutex<HashSet<(String, PathBuf)>>,
 }
+
+/// A catalog model's `filesLocation` and `filesMounted` as its row has them.
+type FilesWanted = (String, Option<bool>);
 
 /// What `auto` legs were worked out for: the GPU's name and memory, and the agent's chat model.
 type AutoKey = (String, Option<u64>, Option<String>);
@@ -548,6 +566,8 @@ impl BuiltIn {
             lib_roots: lib_roots.clone(),
             script_roots: script_roots(&sources, &catalog),
             spill: settings.spill.clone(),
+            files_locations: Vec::new(),
+            runtime: settings.runtime.clone(),
         };
         let engine = match spawn {
             Some(spawn) => Engine::with_spawn(config, conf, spawn),
@@ -572,7 +592,107 @@ impl BuiltIn {
             resolved: Mutex::new(HashMap::new()),
             auto: Mutex::new(None),
             fell_back: Mutex::new(HashSet::new()),
+            runtime: settings.runtime.clone(),
+            files_taken: Mutex::new(HashMap::new()),
+            files_mounts: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// Takes every catalog model's files location from its row ([`BuiltIn::apply_files_location`]), as the engine
+    /// starts, so the helper's first configure has them.
+    pub fn apply_files_locations(&self) {
+        for entry in &self.catalog.models {
+            let row = self.row(&entry.id).filter(|row| !row.is_hand());
+            self.apply_files_location(&entry.id, row.as_ref());
+        }
+    }
+
+    /// Takes catalog model `id`'s files location as its row `row` has it (none: its directory in the store), when it is
+    /// not the one taken last, the last was refused, or it was a mount point and nothing is mounted on it now: checked
+    /// ([`files_location_for`]) and set on the store (a refused one leaves the model with no files, logged when its
+    /// reason changes, and is checked again at the next use), and on a change the helper given the store's set of
+    /// locations, which takes a running one off when the set changed (stopped once the lock is let go), and the
+    /// model's spec forgotten and its sessions unloaded. Whether the model's directory changed.
+    pub fn apply_files_location(&self, id: &str, row: Option<&LocalModelRow>) -> bool {
+        let Some(entry) = self.catalog.get(id) else {
+            return false;
+        };
+        let wanted = row.and_then(|row| row.files_location.clone().map(|text| (text, row.files_mounted)));
+        let (changed, restart) = {
+            // held until the helper has the set, so two changes reach it in the order they were taken; its stop waits
+            // until the lock is let go
+            let mut taken = lock(&self.files_taken);
+            let refused = self.store.files_refused(id);
+            // taken again when its disk went away, or (a row that records nothing) when it became a mount point
+            let unset = matches!(wanted, Some((_, None)));
+            let disk_changed = self.store.own_location(id).is_some_and(|own| {
+                let mount = mount_point(&own.dir);
+                (own.mount && !mount) || (unset && !own.mount && mount)
+            });
+            if refused.is_none() && !disk_changed && taken.get(id).is_some_and(|last| *last == wanted) {
+                return false;
+            }
+            let checked = wanted.as_ref().map(|(text, mounted)| {
+                let checked = files_location_for(id, text, *mounted, &self.runtime, &self.store, &self.catalog);
+                match checked {
+                    // a row that records nothing (a data load): a mount point found there is kept, by the directory
+                    // it resolves to, for the run
+                    Ok(own) if mounted.is_none() => {
+                        let key = (id.to_string(), own.dir.clone());
+                        let mut mounts = lock(&self.files_mounts);
+                        if own.mount {
+                            mounts.insert(key);
+                            Ok(own)
+                        } else if mounts.contains(&key) {
+                            Err(format!(
+                                "the files location {} was a mount point earlier in this run, and nothing is mounted \
+                                 on it now",
+                                own.dir.display()
+                            ))
+                        } else {
+                            Ok(own)
+                        }
+                    }
+                    other => other,
+                }
+            });
+            match &checked {
+                Some(Err(why)) => {
+                    taken.remove(id);
+                    if refused.as_ref() != Some(why) {
+                        tracing::error!(
+                            model = id,
+                            "built-in model {id} has no files to read until its files location is put right or \
+                             cleared: {why}"
+                        );
+                    }
+                }
+                _ => {
+                    taken.insert(id.to_string(), wanted.clone());
+                }
+            }
+            let changed = self.store.set_files_location(entry, checked.clone());
+            let mut restart = None;
+            if changed {
+                let reads = match &checked {
+                    None => Some(format!("the store ({})", self.store.location().join(id).display())),
+                    Some(Ok(own)) => Some(own.dir.display().to_string()),
+                    Some(Err(_)) => None,
+                };
+                if let Some(reads) = reads {
+                    tracing::info!(model = id, "built-in model {id} reads its files from {reads}");
+                }
+                restart = Some(self.engine.set_files_locations(self.store.files_locations()));
+            }
+            (changed, restart)
+        };
+        // a helper taken off stops here, the lock let go
+        drop(restart);
+        if changed {
+            self.forget(id);
+            self.unload(id);
+        }
+        changed
     }
 
     /// `calls/agent@local-legs` `auto` (plans/archive/ML-Helper.md §2.2, H-6): on the helper's GPU, two legs per 16 GB
@@ -730,10 +850,18 @@ impl BuiltIn {
         let entry = self.catalog.get(id).ok_or_else(|| {
             format!("{id} is in no model catalog (a component's ml/catalog.json), so there is nothing to download")
         })?;
+        // its row's files location taken (checked again when it was refused)
+        let row = self.row(id).filter(|row| !row.is_hand());
+        self.apply_files_location(id, row.as_ref());
+        if let Some(why) = self.store.files_refused(id) {
+            return Err(format!(
+                "{id} is not downloaded, since its files location is refused: {why}"
+            ));
+        }
         if self.download == DownloadPolicy::Never {
             return Err(format!(
                 "ml@download is never on this server: copy the files of {id} into {}",
-                self.store.location().join(id).display()
+                self.store.model_dir(id).map_err(|error| error.to_string())?.display()
             ));
         }
         if self.store.status(entry) == Status::Present {
@@ -857,7 +985,9 @@ impl BuiltIn {
     /// added by hand.
     fn named(&self, name: &str) -> Option<Named<'_>> {
         if let Some(entry) = self.catalog.get(name).or_else(|| self.variant_of(name)) {
-            return Some(Named::Catalog(entry, self.row(&entry.id).filter(|row| !row.is_hand())));
+            let row = self.row(&entry.id).filter(|row| !row.is_hand());
+            self.apply_files_location(&entry.id, row.as_ref());
+            return Some(Named::Catalog(entry, row));
         }
         self.row(name).filter(LocalModelRow::is_hand).map(Named::Hand)
     }
@@ -889,6 +1019,13 @@ impl BuiltIn {
             return Err(LocalError::Invalid(format!(
                 "model {} ({}) is a {} model, not {mode}",
                 model.id, entry.id, entry.mode
+            )));
+        }
+        if let Some(why) = self.store.files_refused(&entry.id) {
+            // never the store's in its place, nor a download there
+            return Err(LocalError::NotDownloaded(format!(
+                "model {} ({}) has no files to read: {why}",
+                model.id, entry.id
             )));
         }
         match self.store.status(entry) {
@@ -1055,16 +1192,30 @@ impl BuiltIn {
         };
         let what = format!("model {} ({}) is not downloaded{here}", model.id, entry.id);
         LocalError::NotDownloaded(match self.download {
-            DownloadPolicy::Ask => format!(
-                "{what}: an administrator downloads it ({}, its licence {} / {}) with `moqui models fetch {}`",
-                mib(entry.download_bytes()),
-                entry.licence.code,
-                entry.licence.weights,
-                entry.id
-            ),
+            // `moqui models fetch` reads no database, so it writes the store, not a files location of the model's own
+            DownloadPolicy::Ask => match self.store.files_location(&entry.id) {
+                Some(dir) => format!(
+                    "{what}: an administrator downloads it ({}, its licence {} / {}) into its files location {} with \
+                     Download on System's Built-in page",
+                    mib(entry.download_bytes()),
+                    entry.licence.code,
+                    entry.licence.weights,
+                    dir.display()
+                ),
+                None => format!(
+                    "{what}: an administrator downloads it ({}, its licence {} / {}) with `moqui models fetch {}`",
+                    mib(entry.download_bytes()),
+                    entry.licence.code,
+                    entry.licence.weights,
+                    entry.id
+                ),
+            },
             DownloadPolicy::Never => format!(
                 "{what}, and ml@download is never: copy its files into {}",
-                self.store.location().join(&entry.id).display()
+                self.store
+                    .model_dir(&entry.id)
+                    .unwrap_or_else(|_| self.store.location().join(&entry.id))
+                    .display()
             ),
             DownloadPolicy::Auto => format!("{what}: {}", self.fetch_in_background(entry)),
         })

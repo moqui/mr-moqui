@@ -317,6 +317,62 @@ models/
 - Every path is held to `ml@models-location` and `ml@model-roots`, with symbolic links resolved: a model directory
   linked elsewhere is refused.
 
+### Where a model's files are
+
+A catalog model's files are in the store's directory of its id unless its `LlmLocalModel` row has a `filesLocation`: a
+directory of its own, such as one on another disk for a model too large for the runtime's (Qwen4's 36 GB). Its files
+are then read from there in place of the store's directory, checked there by size and SHA-256 as in the store, and a
+download writes there; the helper may read that directory (below), so no `ml@model-roots` entry and no link in the
+store is needed. The directory stays the admin's: only the catalog's files are listed there, and a catalog file there
+that is a symbolic link is none of its files (not present, verified or replaced). A download never makes the
+directory, never writes a fetch's part through a link or removes a directory at the part's name, and never replaces a
+file there that is not the catalog's (it names the file instead); Verify names such a file rather than removing it, and
+Remove deletes only the files whose SHA-256 is the catalog's, leaving the directory, any other file and any file that
+is not the catalog's.
+
+It widens what the sandboxed helper reads and where the store writes, so it is set on the Built-in page by a holder of
+`ML_MODEL_ADMIN` and checked (`check_files_location` and `files_location_for`, `crates/moqui-llm/src/local/models.rs`):
+an absolute path to an existing directory, kept resolved (symbolic links followed), that is
+
+- in the models location (which the helper reads and the store writes already), or else not `/`, not in or above a
+  system, temporary or shared tree (`/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/run`, `/usr`, `/bin`, `/sbin`, `/root`,
+  `/tmp`, and macOS's `/private/etc`, `/private/var`, `/private/tmp`, `/System`, `/Library`), not in `/var` other than
+  an ostree system's homes and mounts (`/var/home`, `/var/mnt`, `/var/srv`, `/var/opt`, `/var/media`, each only where
+  `/home`, `/mnt` and the rest lead there; so never `/var/roothome` or `/var/usrlocal`, nor `/var/opt` elsewhere), not a
+  system library directory (`/lib`, `/lib32`, `/lib64`, `/libx32`), not the homes' directory (`/home`, `/Users`,
+  `/var/home`) or a user's home itself, not in a hidden directory anywhere under the homes (`~/.ssh`, `~/.cache`,
+  `/home/.ecryptfs`) or a macOS user's `~/Library`, and the same of the server user's home when it is elsewhere; a
+  directory such as `~/models` may;
+- not the runtime directory, above it or in it other than in the models location (its `conf/`, `db/` and `.env` stay
+  out of the helper's reach);
+- not the models location itself or above it, not in another model's directory there or its `.kernels`, and not
+  another model's files location, in one or holding one.
+
+Whether the directory is a mount point (another disk's) when it is set is kept on the row (`filesMounted`): while
+nothing is mounted on it, its empty directory on the disk beneath is refused, by the engine at each use and by a
+download before each directory and file it makes, so a download never fills that disk. A data load that sets a
+`filesLocation` on a mount point should set `filesMounted="Y"` with it: with none, the engine looks at each use and
+keeps a mount point it finds there (by the directory it resolves to) for the rest of the run, but a server started
+while the disk is not mounted takes the empty directory as it is until the disk is mounted. A bind mount from the same
+filesystem is not seen as a mount point.
+
+A location refused, whether as it is set or when the engine takes it (a row written some other way, a disk not mounted
+yet when the server starts), leaves the model with no files: a call answers `notDownloaded` saying why, Download is
+refused, and the store's directory is never read or written in its place (what is left there is still listed on the
+Built-in page, and Remove takes it). It is checked again at each use, so a disk mounted later is taken at the model's
+next call. The engine takes every catalog model's location as it starts, one changed since at the model's next use, and
+one set on the Built-in page at once. The helper's sandbox is fixed when it is configured, so a change of the locations
+it reads stops the running helper, said in the log ("the ML helper is stopped and starts again at the next use … its
+sessions end, as at any restart"): every session it holds ends, and the next call starts one configured with the new
+set. Each location is checked again as a helper starts, and the helper keeps one only while it resolves to itself: one
+refused then, or whose link now resolves elsewhere, is left out and logged, a model in it is refused saying why, and
+once it passes again the model's next call starts the helper again with it (ending its sessions too), at most once a
+minute for a location; within the minute the call is refused saying so. A location in the store or one of
+`ml@model-roots` is read already, so it restarts nothing. A helper of a build before this (protocol version 2) ignores
+the locations: a model kept in one is refused naming the stale helper and `./moq build`. `moqui models` reads no
+database, so it sees only the store, and `moqui models fetch` writes there: a model with a location of its own is
+downloaded from the Built-in page.
+
 `ml@download` decides when a fetch happens: `ask` (an admin presses Download in System), `auto` (at first use) or
 `never` (air-gapped: copy the files in). A download only ever brings the weight files the catalog lists.
 
@@ -515,7 +571,8 @@ protocol, frames of a JSON header and raw samples over its standard input and ou
   and it is started again with backoff (half a second, doubling to 30 s, back to half a second after a run of a
   minute). The next call opens its session in the new helper; a model loads there again at its first use.
 - **Confined** (Linux): once configured, before its first session, the helper holds every one of its threads with
-  Landlock to reading the models (`ml@models-location`, `ml@model-roots`), the components' script libraries and model
+  Landlock to reading the models (`ml@models-location`, `ml@model-roots`, each catalog model's own files location),
+  the components' script libraries and model
   scripts, its own executable file, the system's libraries (`/usr`, `/lib*`) and the few files of `/etc`, `/proc` and
   `/sys` a CPU or GPU stack reads; to writing only its kernel cache (the models location's `.kernels`) and its spill
   directory; and to the GPUs' device files. It cannot read the runtime beside the server's binary (`.env`, `conf/`,
@@ -616,7 +673,8 @@ catalogs, and start its helper at the first call; one that does not start is log
 - **Readiness.** The readiness provider `llm.localModels` puts a warning under "Needs attention" on the System home
   for each feature bound to a local model that cannot answer: `NOT_BUILT_IN` (no engine in this build, `ml@enabled`
   false, or an engine that failed to start, with why), `NOT_IN_CATALOG` or `NOT_DOWNLOADED` (naming `moqui models
-  fetch`, or with `ml@download` `never` the directory to copy into).
+  fetch`, or for a model with its own files location Download on the Built-in page, or with `ml@download` `never` the
+  directory to copy into, its own files location when it has one; or why its files location is refused).
 
 ### Families
 
@@ -777,27 +835,31 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
 | --- | --- |
 | Hardware | What the server found (below), and the models' store and roots. |
 | Installed | Each catalog model with files here and each model added from disk: mode, size, dtype or GGUF, device, loaded and the memory it holds, the features bound to it, the speed tried here per device, its script and whether it needs a confirmation, and a fit mark. Load, Unload, Try it, Bind, Settings, Confirm script and Remove. |
-| Catalog | Every catalog model with its licence, attribution and notice, shown again in Download's dialog; its state (not downloaded, partly, downloading with its progress, failed with why, downloaded), Download or Try again, and a fit mark. |
+| Catalog | Every catalog model with its licence, attribution and notice, shown again in Download's dialog; its state (not downloaded, partly, downloading with its progress, failed with why, downloaded), where its files are read from (the store, or its own files location, with why a location is refused), Download or Try again, Files location, and a fit mark. |
 | Add from disk | A model added by hand (below). |
 
-- **Who.** Every service needs `AgentAdmin`, as the endpoint models do. Download, Remove, Add from disk and Confirm also
-  need `ML_MODEL_ADMIN`: they change what is on the server's disk, or let a script brought with a model run, which
-  chooses code the server runs. It is sealed (only a holder grants it) and seeded on `ADMIN_ADV`, as `CONF_EDIT` is.
-  Without it the page shows Add from disk and Download disabled, saying why.
+- **Who.** Every service needs `AgentAdmin`, as the endpoint models do. Download, Remove, Add from disk, Confirm and
+  Files location also need `ML_MODEL_ADMIN`: they change what is on the server's disk, let a script brought with a model
+  run, which chooses code the server runs, or widen what the model helper reads. It is sealed (only a holder grants it)
+  and seeded on `ADMIN_ADV`, as `CONF_EDIT` is. Without it the page shows Add from disk and Download disabled, saying
+  why.
 - **The fit mark** is the engine's admission check (§2.1.4, `Engine::fit_spec`) against this machine now: fits, tight
   (more than 80% of what is free, or only once other models are unloaded) or too large (more than the machine, the
   GPU or `ml@max-memory-mb` has), with its budget beside it: where it would load and what it needs there at the dtype
   it loads at, and what is free (`on cuda:0: needs 4.3 GiB, 14.9 GiB of 15.9 GiB free`, or `in memory: …`). The
   running helper answers it; with none running it is the same check with nothing loaded, on the GPU the helper's last
   hello named, else the host's memory. A family's variant shows its family and where its sessions last opened.
+- **Files location** (`store#LocalModelFilesLocation`) sets where a catalog model's files are read from, checked as
+  [Where a model's files are](#where-a-models-files-are) says; empty clears it, the store again. It is refused while
+  the model downloads.
 - **Download** starts the engine's background fetch (the path `ml@download` `auto` uses), whatever `ml@download` but
   `never`; a failed one is forgotten and tried at once. Refresh the page to see its progress.
-- **Remove** unloads the model and deletes a catalog model's files (its settings stay); it is refused while the model
-  downloads. For a model added from disk it deletes its rows (`LlmLocalModel`, its `LlmModel` rows on the local endpoint
-  and their `LlmModelCapability` rows), and its files only when its directory is one of `ml@models-location`'s own and
-  no catalog model's. It is refused while a feature binding (as the model or the fallback) or a gateway alias names one
-  of those `LlmModel` rows, and while another model added from disk is in the directory it would delete (a catalog
-  model's too).
+- **Remove** unloads the model and deletes a catalog model's files (its settings stay; in its own files location only
+  the files whose SHA-256 is the catalog's, naming any left); it is refused while the model downloads. For a model added
+  from disk it deletes its rows (`LlmLocalModel`, its `LlmModel` rows on the local endpoint and their
+  `LlmModelCapability` rows), and its files only when its directory is one of `ml@models-location`'s own and no catalog
+  model's. It is refused while a feature binding (as the model or the fallback) or a gateway alias names one of those
+  `LlmModel` rows, and while another model added from disk is in the directory it would delete (a catalog model's too).
 - **Settings per model** are an `LlmLocalModel` row, for a catalog model a row with no location: `contextLength` (the
   script's `max_tokens`), `device` and `dtype` (the memory need measured again at them), `idleUnloadMinutes` (unloads
   the model sooner than `ml@idle-unload-minutes`; a reaper looks every 30 s) and `settingsJson`, merged over the catalog

@@ -66,6 +66,8 @@ impl Scratch {
             lib_roots: Vec::new(),
             script_roots: vec![self.0.clone()],
             spill: self.0.join("spill"),
+            files_locations: Vec::new(),
+            runtime: self.0.join("runtime"),
         }
     }
 
@@ -144,6 +146,92 @@ fn an_idle_helper_is_stopped_and_started_again_at_the_next_need() {
             ..
         })
     ));
+}
+
+/// A change of the catalog models' own files locations stops the helper that runs (its sandbox is fixed at its
+/// configure), and the next open starts one configured with them; the same locations again change nothing.
+#[test]
+fn a_changed_files_location_starts_the_helper_again_configured_with_it() {
+    let scratch = Scratch::new("files");
+    let engine = RemoteEngine::with_spawn(
+        scratch.config(),
+        scratch.conf("auto", None),
+        in_process(EngineHooks::default()),
+    );
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    let configured = |engine: &RemoteEngine| {
+        lock(&engine.inner.run)
+            .as_ref()
+            .map(|run| run.wire.configure().files_locations.clone())
+    };
+    assert_eq!(configured(&engine), Some(Vec::new()));
+    let own = scratch.0.join("disk");
+    std::fs::create_dir_all(&own).unwrap();
+    crate::local::models::allow_test_root(&scratch.0);
+    assert!(engine.set_files_locations(vec![own.clone()]).changed());
+    assert!(!engine.helper().1 && configured(&engine).is_none(), "stopped");
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    assert_eq!(configured(&engine), Some(vec![own.clone()]), "started again with it");
+    assert!(
+        !engine.set_files_locations(vec![own.clone()]).changed(),
+        "the same again"
+    );
+    assert!(engine.helper().1, "and the helper runs on");
+    // checked again as a helper starts: one refused now is left out, said in the log
+    assert!(engine
+        .set_files_locations(vec![own.clone(), PathBuf::from("/etc")])
+        .changed());
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    assert_eq!(configured(&engine), Some(vec![own.clone()]), "/etc left out");
+    // a model in one left out (not there as the helper started) is refused saying so, not left to the sandbox; once
+    // it is there, the helper starts again with it
+    let late = scratch.0.join("late");
+    assert!(engine.set_files_locations(vec![own.clone(), late.clone()]).changed());
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    assert_eq!(configured(&engine), Some(vec![own.clone()]), "not there yet");
+    let mut in_late = scratch.spec();
+    in_late.dir = late.join("tiny");
+    let Err(refused) = engine.open_bounded(&in_late, "user-1", json!({}), OpenBounds::default()) else {
+        panic!("refused");
+    };
+    assert!(
+        matches!(&refused.kind, ErrorKind::Config(why) if why.contains("not given")),
+        "{refused:?}"
+    );
+    std::fs::create_dir_all(late.join("tiny")).unwrap();
+    std::fs::write(late.join("tiny/config.json"), "{}").unwrap();
+    assert_eq!(embed(&engine, &in_late), vec![vec![3.0, 1.0]]);
+    assert_eq!(configured(&engine), Some(vec![own.clone(), late.clone()]), "taken back");
+    // left out again and back within the minute: not taken back again yet (a restart ends every session)
+    assert!(engine.set_files_locations(vec![own.clone()]).changed());
+    std::fs::rename(&late, scratch.0.join("away")).unwrap();
+    assert!(engine.set_files_locations(vec![own.clone(), late.clone()]).changed());
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    std::fs::rename(scratch.0.join("away"), &late).unwrap();
+    let Err(damped) = engine.open_bounded(&in_late, "user-1", json!({}), OpenBounds::default()) else {
+        panic!("damped");
+    };
+    assert!(
+        matches!(&damped.kind, ErrorKind::Config(why) if why.contains("less than")),
+        "{damped:?}"
+    );
+    engine.shutdown();
+    // a helper of an older build ignores the files locations: a model in one is refused naming the stale build
+    let older = Hello {
+        protocol: (1, 2),
+        ..Hello::new("0.0.1", TensorEngine::Candle)
+    };
+    let mut kept = scratch.spec();
+    kept.dir = own.join("tiny");
+    let why = stale_for_files(&older, std::slice::from_ref(&own), &kept).expect("refused");
+    assert!(why.contains("older build") && why.contains("./moq build"), "{why}");
+    assert_eq!(
+        stale_for_files(&older, std::slice::from_ref(&own), &scratch.spec()),
+        None,
+        "in the store"
+    );
+    let current = Hello::new("0.0.1", TensorEngine::Candle);
+    assert_eq!(stale_for_files(&current, std::slice::from_ref(&own), &kept), None);
 }
 
 /// A helper of this server's build says so; one of another build (a helper left from an older `./moq build`) is used,

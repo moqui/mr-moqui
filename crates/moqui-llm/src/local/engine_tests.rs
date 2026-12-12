@@ -315,6 +315,134 @@ fn a_catalog_model_embeds_and_classifies_through_the_local_engine_and_says_how_i
     engine.shutdown();
 }
 
+/// A catalog model's row with a files location of its own: its files are read there in place of the store, and the
+/// helper is configured to read it (started again when it changes). One refused (a disk not mounted yet, the system's)
+/// leaves the model with no files, never the store's, and nothing is downloaded for it; it is checked again at each
+/// use, so the directory appearing is taken at the next, and saving the same text again works. Cleared, it is the
+/// store's directory again.
+#[test]
+fn a_catalog_models_own_files_location_is_read_and_given_to_the_helper() {
+    let scratch = Scratch::new("own-files");
+    let disk = Scratch::new("own-files-disk");
+    crate::local::models::allow_test_root(&disk.0);
+    scratch.downloaded("tiny-embed");
+    let own = disk.0.canonicalize().unwrap().join("tiny-embed");
+    let own_text = own.display().to_string();
+    let location: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(Some(own_text.clone())));
+    let rows_location = Arc::clone(&location);
+    let fetch = Arc::new(MemoryFetch::default());
+    let engine = scratch
+        .engine("auto", Arc::clone(&fetch) as Arc<dyn Fetch + Send + Sync>)
+        .with_rows(Arc::new(move |name| {
+            (name == "tiny-embed").then(|| LocalModelRow {
+                id: name.to_string(),
+                files_location: rows_location.lock().unwrap().clone(),
+                ..LocalModelRow::default()
+            })
+        }));
+    let embedder = model("embed-model", "tiny-embed");
+    let texts = ["ab".to_string()];
+    let embed = |engine: &BuiltIn| engine.embed(&embedder, &texts, EmbedKind::Document, &within());
+    // not there yet (a disk not mounted): no files at all, not the store's, and no download with ml@download auto
+    engine.apply_files_locations();
+    assert!(engine.engine().files_locations().is_empty());
+    let refused = embed(&engine).unwrap_err();
+    assert_eq!(refused.code(), "notDownloaded", "{refused}");
+    assert!(refused.message().contains("has no files to read") && refused.message().contains("is not there"));
+    assert!(
+        !engine.status(&embedder).downloaded,
+        "the store's files are not read in its place"
+    );
+    let download = engine.start_download("tiny-embed").unwrap_err();
+    assert!(download.contains("refused"), "{download}");
+    assert_eq!(fetch.1.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing fetched");
+    // the disk mounted: taken at the next use
+    disk.write("tiny-embed/config.json", CONFIG);
+    assert_eq!(embed(&engine).unwrap(), [vec![1.0, 1.0, 0.0, 0.0]]);
+    assert_eq!(
+        engine.engine().files_locations(),
+        std::slice::from_ref(&own),
+        "the helper reads it"
+    );
+    // the row changed elsewhere to the system's: taken at the next use, and refused
+    *location.lock().unwrap() = Some("/etc".to_string());
+    let refused = embed(&engine).unwrap_err();
+    assert!(refused.message().contains("system's /etc"), "{refused}");
+    assert!(
+        engine.engine().files_locations().is_empty(),
+        "nothing more for the helper to read"
+    );
+    // its own refused once, then given again by the Built-in page with the same text: read at once
+    *location.lock().unwrap() = Some(own_text.clone());
+    std::fs::rename(&own, disk.0.join("away")).unwrap();
+    assert!(embed(&engine).is_err());
+    std::fs::rename(disk.0.join("away"), &own).unwrap();
+    let saved = LocalModelRow {
+        id: "tiny-embed".to_string(),
+        files_location: Some(own_text.clone()),
+        ..LocalModelRow::default()
+    };
+    assert!(engine.apply_files_location("tiny-embed", Some(&saved)));
+    assert!(engine.status(&embedder).downloaded);
+    assert_eq!(engine.engine().files_locations(), std::slice::from_ref(&own));
+    // set as another disk's mount point, and nothing mounted on it now: refused, never written beneath
+    let mounted = LocalModelRow {
+        files_mounted: Some(true),
+        ..saved.clone()
+    };
+    assert!(engine.apply_files_location("tiny-embed", Some(&mounted)));
+    let unmounted = engine.store().files_refused("tiny-embed").expect("refused");
+    assert!(unmounted.contains("nothing is mounted"), "{unmounted}");
+    assert!(engine.apply_files_location("tiny-embed", Some(&saved)));
+    // cleared: the store's directory
+    *location.lock().unwrap() = None;
+    assert!(engine.status(&embedder).downloaded, "the store's files");
+    assert!(engine.engine().files_locations().is_empty());
+    engine.shutdown();
+}
+
+/// A row that records nothing of its mount (a data load): a mount point found at its location, at the first take or
+/// later, is kept for the run, and once nothing is mounted there the location is refused, not read beneath; mounted
+/// again, it is read again.
+#[test]
+fn an_unrecorded_mount_is_found_and_then_refused_while_unmounted() {
+    use crate::local::models::set_test_mount;
+    let scratch = Scratch::new("own-mount");
+    let disk = Scratch::new("own-mount-disk");
+    crate::local::models::allow_test_root(&disk.0);
+    disk.write("tiny-embed/config.json", CONFIG);
+    let own = disk.0.canonicalize().unwrap().join("tiny-embed");
+    let row = LocalModelRow {
+        id: "tiny-embed".to_string(),
+        files_location: Some(own.display().to_string()),
+        files_mounted: None,
+        ..LocalModelRow::default()
+    };
+    let rows_row = row.clone();
+    let engine = scratch
+        .engine("never", Arc::new(MemoryFetch::default()))
+        .with_rows(Arc::new(move |name| (name == "tiny-embed").then(|| rows_row.clone())));
+    let embedder = model("embed-model", "tiny-embed");
+    // not a mount at the first take: taken as it is
+    engine.apply_files_locations();
+    assert!(engine.status(&embedder).downloaded);
+    assert!(!engine.store().own_location("tiny-embed").unwrap().mount);
+    // the disk mounted later: found at the next use and kept
+    set_test_mount(&own, true);
+    assert!(engine.status(&embedder).downloaded);
+    assert!(engine.store().own_location("tiny-embed").unwrap().mount, "found");
+    // unmounted: refused at the next use, never read beneath
+    set_test_mount(&own, false);
+    assert!(!engine.status(&embedder).downloaded);
+    let why = engine.store().files_refused("tiny-embed").expect("refused");
+    assert!(why.contains("nothing is mounted"), "{why}");
+    // mounted again: read again
+    set_test_mount(&own, true);
+    assert!(engine.status(&embedder).downloaded);
+    set_test_mount(&own, false);
+    engine.shutdown();
+}
+
 #[test]
 fn a_chat_model_streams_its_reply_keeps_a_conversation_and_reports_its_context() {
     let scratch = Scratch::new("chat");
