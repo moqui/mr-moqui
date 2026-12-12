@@ -61,8 +61,8 @@ pub struct Limits {
     /// The connections open at once. One more evicts a pending connection (no request on it past the key yet) of the
     /// address group with the most pending, or when none may go is answered 503 (closed, with TLS).
     pub connections: usize,
-    /// How long a pending connection is kept from eviction while its group holds no more than its share, so it has
-    /// the time to send its request.
+    /// How long a pending connection is kept from eviction while its group holds no more pending than its cap (see
+    /// `server::Slots`), so it has the time to send its request (a TLS handshake, a slow link).
     pub pending_grace: Duration,
     /// The time a new connection has to send a request that passes the key (its TLS handshake included).
     pub first_head_timeout: Duration,

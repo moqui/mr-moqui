@@ -34,6 +34,8 @@ fn a_group_is_an_ipv4_address_or_an_ipv6_slash_64() {
     // a NAT64 peer is the IPv4 address it carries; a link-local one is its own
     assert_eq!(group_of(ip("64:ff9b::a00:1")), ip("10.0.0.1"));
     assert_ne!(group_of(ip("fe80::1")), group_of(ip("fe80::2")));
+    assert_ne!(group_of(ip("64:ff9b:1::a00:1")), group_of(ip("64:ff9b:1::a00:2")));
+    assert_eq!(group_of(ip("64:ff9b:1::a00:1")), ip("64:ff9b:1::a00:1"));
 }
 
 #[test]
@@ -126,4 +128,26 @@ fn pending_connections_past_their_grace_may_go_whatever_their_group() {
     assert!(slots.take(ip("10.0.0.4")).is_none());
     drop((first, second, third));
     assert_eq!(slots.counts(), (0, 0));
+}
+
+#[test]
+fn a_client_with_no_key_behind_a_keyed_ones_address_cannot_lock_others_out() {
+    let slots = Slots::new(&Limits {
+        connections: 8,
+        pending_grace: Duration::from_secs(60),
+        ..Limits::default()
+    });
+    // a keyed client, and one with no key at its address (one NAT), which fills the pool with young connections
+    let keyed = slots.take(ip("10.0.0.9")).unwrap();
+    keyed.admit();
+    let shared: Vec<_> = (0..7).map(|_| slots.take(ip("10.0.0.9")).unwrap()).collect();
+    assert!(shared.iter().all(|slot| !slot.evicted()));
+    // a newcomer of another group still gets a slot: the shared group is over its cap (half the pool at most)
+    let other = slots.take(ip("10.0.0.1")).unwrap();
+    assert!(!other.evicted());
+    assert_eq!(shared.iter().filter(|slot| slot.evicted()).count(), 1);
+    // and the shared group's own newcomers cannot take the other group's young slot while it is over its cap
+    let more: Vec<_> = (0..6).filter_map(|_| slots.take(ip("10.0.0.9"))).collect();
+    assert!(!other.evicted(), "{} taken", more.len());
+    assert!(!keyed.evicted());
 }
