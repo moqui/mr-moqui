@@ -1042,7 +1042,9 @@ fn bound_millis(text: &str, format: Option<&str>) -> Option<i64> {
         return Some(now);
     };
     let stamp = jiff::Timestamp::from_millisecond(now).ok()?;
-    let written = moqui_lib::format::format_timestamp(stamp, Some(pattern), &crate::l10n::time_zone()).ok()?;
+    let written =
+        moqui_lib::format::format_timestamp(stamp, Some(pattern), &crate::l10n::time_zone(), &crate::l10n::locale())
+            .ok()?;
     crate::l10n::parse_timestamp_format(&written, Some(pattern))
         .as_ref()
         .and_then(stamp_millis)
@@ -1109,7 +1111,7 @@ mod time_range_tests {
         assert!(apply_check(&after_now, &Value::string("soon")).is_empty());
         // this month is not before now read as a month
         let this_month =
-            moqui_lib::format::format_timestamp(jiff::Timestamp::now(), Some("MM/yyyy"), &crate::l10n::time_zone())
+            moqui_lib::format::format_timestamp(jiff::Timestamp::now(), Some("MM/yyyy"), &crate::l10n::time_zone(), "")
                 .unwrap();
         assert!(apply_check(&after_now, &Value::string(&this_month)).is_empty());
         // the bounds are inclusive

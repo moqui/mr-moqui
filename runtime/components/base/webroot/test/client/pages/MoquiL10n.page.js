@@ -10,16 +10,23 @@ test("the shared vectors format the same way as the server", async () => {
     const response = await fetch("/files/crates/moqui-lib/testdata/format-vectors.json");
     const vectors = await response.json();
     assert.ok(vectors.length > 20);
-    for (const vector of vectors) {
-        const locale = vector.locale || "en_US";
-        let got;
-        if (vector.kind === "number") got = l10n.formatNumber(vector.value, vector.pattern, locale);
-        else if (vector.kind === "currency") got = l10n.formatCurrencyAmount(vector.value, vector.symbol, vector.fractionDigits === undefined ? 2 : vector.fractionDigits, locale);
-        else if (vector.kind === "timestamp") got = l10n.formatTimestamp(vector.value, vector.pattern, vector.tz || "UTC");
-        else if (vector.kind === "date") got = l10n.formatDate(vector.value, vector.pattern);
-        else if (vector.kind === "time") got = l10n.formatTime(vector.value, vector.pattern);
-        else assert.fail("unknown vector kind " + vector.kind);
-        assert.equal(got, vector.expect, JSON.stringify(vector));
+    const priorLocale = l10n.locale;
+    try {
+        for (const vector of vectors) {
+            const locale = vector.locale || "en_US";
+            // Date patterns read the formatter's locale (1月 and weeks from Monday for zh).
+            l10n.setLocale(locale);
+            let got;
+            if (vector.kind === "number") got = l10n.formatNumber(vector.value, vector.pattern, locale);
+            else if (vector.kind === "currency") got = l10n.formatCurrencyAmount(vector.value, vector.symbol, vector.fractionDigits === undefined ? 2 : vector.fractionDigits, locale);
+            else if (vector.kind === "timestamp") got = l10n.formatTimestamp(vector.value, vector.pattern, vector.tz || "UTC");
+            else if (vector.kind === "date") got = l10n.formatDate(vector.value, vector.pattern);
+            else if (vector.kind === "time") got = l10n.formatTime(vector.value, vector.pattern);
+            else assert.fail("unknown vector kind " + vector.kind);
+            assert.equal(got, vector.expect, JSON.stringify(vector));
+        }
+    } finally {
+        l10n.setLocale(priorLocale);
     }
 });
 

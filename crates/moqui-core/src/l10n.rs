@@ -390,22 +390,34 @@ pub fn epoch_millis_text(text: &str) -> Option<i64> {
         .filter(|millis| (1_000_000_000_000..4_102_444_800_000).contains(millis))
 }
 
-/// `ec.l10n.format`: a value as text. A string is itself. Dates use the zone, numbers use the
-/// pattern or the default of grouping with up to twelve fraction digits, and a map or list is JSON.
+/// `ec.l10n.format`: a value as text. A string is itself. Dates use the zone and the session locale,
+/// numbers use the pattern or the default of grouping with up to twelve fraction digits, and a map or list is JSON.
 ///
 /// # Errors
 ///
 /// Returns an error for a pattern that is not supported.
 pub fn format_value(value: &Value, pattern: Option<&str>) -> Result<String, Error> {
-    let locale = locale();
+    format_value_in(value, pattern, None)
+}
+
+/// [`format_value`] in the locale given (`en_US`, `zh_CN`), else the session's. A hyphen is stored as an underscore.
+/// A language of `zh` prints `1月` and `周一` and counts week fields from Monday.
+///
+/// # Errors
+///
+/// Returns an error for a pattern that is not supported.
+pub fn format_value_in(value: &Value, pattern: Option<&str>, in_locale: Option<&str>) -> Result<String, Error> {
+    let locale = in_locale
+        .filter(|text| !text.trim().is_empty())
+        .map_or_else(locale, |text| text.trim().replace('-', "_"));
     let pattern = pattern.filter(|text| !text.is_empty());
     Ok(match value {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
         Value::Bool(flag) => flag.to_string(),
-        Value::Timestamp(stamp) => format::format_timestamp(*stamp, pattern, &time_zone())?,
-        Value::Date(date) => format::format_date(*date, pattern)?,
-        Value::Time(time) => format::format_time(*time, pattern)?,
+        Value::Timestamp(stamp) => format::format_timestamp(*stamp, pattern, &time_zone(), &locale)?,
+        Value::Date(date) => format::format_date(*date, pattern, &locale)?,
+        Value::Time(time) => format::format_time(*time, pattern, &locale)?,
         Value::F64(number) => format::format_float(*number, pattern, &locale)?,
         Value::I32(_) | Value::I64(_) | Value::Decimal(_) => {
             let number = decimal_of(value).unwrap_or_default();

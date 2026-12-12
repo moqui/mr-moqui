@@ -247,7 +247,7 @@ Localized text, and formatting and parsing in the session's locale and time zone
 | Member | |
 |---|---|
 | `localize(text, locale)` | The text in the locale given, else the session's; the text itself when there is no `LocalizedMessage` |
-| `format(value, pattern, locale, timeZone)` | A number, date, time or timestamp as text; a timestamp in the zone named (an IANA name), else the session's. `ec.entity.databaseTimeZone` as the zone is ignored |
+| `format(value, pattern, locale, timeZone)` | A number, date, time or timestamp as text; a timestamp in the zone named (an IANA name), else the session's. `ec.entity.databaseTimeZone` as the zone is ignored. A `zh` locale prints `1月` and `周一` and counts weeks from Monday |
 | `formatNumber(value, pattern)`, `formatValue(value, pattern)` | `format` |
 | `formatCurrency(amount, uomId, fractionDigits, locale, hideSymbol)` | An amount with the currency's symbol and digits |
 | `formatCurrencyNoSymbol(amount, uomId, fractionDigits)` | The same without the symbol |
