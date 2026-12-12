@@ -147,20 +147,12 @@ fn nvidia_smi_rows_and_the_hints() {
     };
     let lines = hints(&all, &candle_vulkan);
     assert_eq!(lines.len(), 3, "{lines:?}");
-    assert!(
-        lines
-            .iter()
-            .all(|line| line.ends_with("usable by candle's Vulkan (ml@device vulkan)")),
-        "{lines:?}"
-    );
+    assert!(lines.iter().all(|line| line.ends_with(CANDLE_VULKAN_HINT)), "{lines:?}");
     let both = BuiltWith {
         cuda: true,
         ..candle_vulkan
     };
-    assert_eq!(
-        hints(&all, &both),
-        ["AMD GPU (card1): usable by candle's Vulkan (ml@device vulkan)"]
-    );
+    assert_eq!(hints(&all, &both), [format!("AMD GPU (card1): {CANDLE_VULKAN_HINT}")]);
 }
 
 #[test]

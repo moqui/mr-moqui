@@ -1234,8 +1234,15 @@ pub fn hardware_of(hello: Option<&Hello>) -> Hardware {
     });
     let mut found = hardware::detect_with(&built, || metal);
     for gpu in &mut found.gpus {
+        // an NVIDIA card through CUDA, or through candle's Vulkan (the hello names it as nvidia-smi does)
+        let through_vulkan = hello.is_some_and(|hello| {
+            hello
+                .devices
+                .iter()
+                .any(|device| matches!(device.kind.known(), Some(DeviceKind::Vulkan(_))) && device.name == gpu.name)
+        });
         gpu.used = match gpu.vendor {
-            GpuVendor::Nvidia => kinds.iter().any(|kind| matches!(kind, DeviceKind::Cuda(_))),
+            GpuVendor::Nvidia => through_vulkan || kinds.iter().any(|kind| matches!(kind, DeviceKind::Cuda(_))),
             GpuVendor::Apple => kinds.iter().any(|kind| matches!(kind, DeviceKind::Metal(_))),
             _ => kinds.iter().any(|kind| matches!(kind, DeviceKind::Vulkan(_))),
         };
