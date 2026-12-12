@@ -32,6 +32,11 @@
 //!
 //! **Parking.** [`Context::park`] copies a context to host memory, so its caches can hold another's;
 //! [`Parked::resume`] writes it back into a context's caches (see the `park` module).
+//!
+//! **A prompt in pieces.** A prompt given to [`Context::queue`] runs a piece at each [`Context::step_many`] in the same
+//! call of the main model as the other contexts' tokens (plans/Qwen4-Local.md §6, "A long prompt holds up the others'
+//! replies"): a step's prompt rows are the model's prefill chunk less the others' rows, so the others keep getting a
+//! token about every chunk's time, and a context alone runs its prompt in the chunks [`Context::prefill`] would.
 
 use super::model::{MixerState, Qwen4, Qwen4State, Seq};
 use super::mtp::{DraftStats, MtpSeq, MtpState};
@@ -66,6 +71,8 @@ pub struct Context {
     /// The tokens decided since the last prompt (what the penalties count).
     generated: Vec<u32>,
     pending: Option<u32>,
+    /// A prompt's tokens not run yet, after the pending token ([`Self::queue`]).
+    queued: Vec<u32>,
     /// The next token's logits `(1, vocab)` on the device, once worked out: after a prompt, or the pending token run.
     logits: Option<Tensor>,
     /// The residual `(1, hc, d)` of the last token run, with the block.
@@ -93,6 +100,7 @@ impl Qwen4 {
             tokens: Vec::new(),
             generated: Vec::new(),
             pending: None,
+            queued: Vec::new(),
             logits: None,
             last_h: None,
             pend_h: Vec::new(),
@@ -116,9 +124,28 @@ impl Context {
         self.pending
     }
 
-    /// The tokens run and the pending one.
+    /// The tokens run and the pending one (not the queued).
     pub fn len(&self) -> usize {
         self.tokens.len() + usize::from(self.pending.is_some())
+    }
+
+    /// The prompt's tokens queued and not run yet.
+    pub fn queued(&self) -> usize {
+        self.queued.len()
+    }
+
+    /// `tokens` queued after the context's (the pending token first), a prompt a step runs a piece of
+    /// ([`Self::step_many`]); a step of a context with tokens queued decides none. [`Self::prefill`] and
+    /// [`Self::logits`] run what is queued first.
+    pub fn queue(&mut self, tokens: &[u32]) -> Result<()> {
+        self.full(usize::from(self.pending.is_some()) + self.queued.len() + tokens.len())?;
+        self.queued.extend_from_slice(tokens);
+        Ok(())
+    }
+
+    /// The queued tokens dropped (a call stopped in its prompt): the context stands where its last piece left it.
+    pub fn drop_queued(&mut self) {
+        self.queued.clear();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -206,44 +233,60 @@ impl Context {
         Ok(())
     }
 
-    /// Runs `tokens` after the context's (the pending token first), a piece of the model's prefill chunk at a time,
-    /// the block reading their pairs after each. The penalties count from here.
+    /// Runs `tokens` after the context's (the pending token and the queued first), a piece of the model's prefill chunk
+    /// at a time, the block reading their pairs after each. The penalties count from here.
     pub fn prefill(&mut self, model: &Qwen4, tokens: &[u32]) -> Result<()> {
-        let pending = self.pending;
-        let mut run: Vec<u32> = pending.into_iter().collect();
+        self.full(usize::from(self.pending.is_some()) + self.queued.len() + tokens.len())?;
+        let mut run: Vec<u32> = self.pending.into_iter().collect();
+        run.append(&mut self.queued);
         run.extend_from_slice(tokens);
         if run.is_empty() {
             return Ok(());
         }
-        self.full(run.len())?;
-        self.pending = None;
         let chunk = if model.prefill_chunk == 0 {
             run.len()
         } else {
             model.prefill_chunk
         };
-        let mut before = match self.mtp {
-            Some(_) => Some(self.before(model)?),
-            None => None,
-        };
-        for (n, piece) in run.chunks(chunk).enumerate() {
+        for piece in run.chunks(chunk) {
+            let pending = self.pending.take().is_some();
             let (h, logits) = model.forward_hidden(piece, &mut self.state)?;
-            if let Some(before) = before.as_mut() {
-                for (i, &token) in piece.iter().enumerate() {
-                    // the pending token's pair was taken when it was decided
-                    if !(n == 0 && i == 0 && pending.is_some()) {
-                        self.pend_h.push(before.clone());
-                        self.pend_t.push(token);
-                    }
-                    *before = h.narrow(0, i, 1).op(OP, &[("h", &h)])?;
-                }
-                self.read_pairs(model)?;
-            }
-            self.tokens.extend_from_slice(piece);
-            self.logits = Some(logits);
+            self.ran(model, piece, pending, &h, logits)?;
         }
-        self.last_h = before;
         self.generated.clear();
+        Ok(())
+    }
+
+    /// The next piece of the queued prompt, at most `most` tokens (the pending token first): its tokens, and whether
+    /// the pending token leads them. Taken off the queue; [`Self::ran`] records them once run.
+    fn take_piece(&mut self, most: usize) -> (Vec<u32>, bool) {
+        let pending = self.pending.is_some();
+        let mut run: Vec<u32> = self.pending.into_iter().collect();
+        let n = most.saturating_sub(run.len()).min(self.queued.len());
+        run.extend(self.queued.drain(..n));
+        (run, pending)
+    }
+
+    /// A prompt's piece run (`piece`, its residual `h` `(T, hc, d)` and the last token's logits): the block's pairs
+    /// for its tokens (the pending token's was taken when it was decided), read now, and the tokens run.
+    fn ran(&mut self, model: &Qwen4, piece: &[u32], pending: bool, h: &Tensor, logits: Tensor) -> Result<()> {
+        if pending {
+            self.pending = None;
+        }
+        if self.mtp.is_some() {
+            let mut before = self.before(model)?;
+            for (i, &token) in piece.iter().enumerate() {
+                if !(i == 0 && pending) {
+                    self.pend_h.push(before.clone());
+                    self.pend_t.push(token);
+                }
+                before = h.narrow(0, i, 1).op(OP, &[("h", h)])?;
+            }
+            self.last_h = Some(before);
+            self.read_pairs(model)?;
+        }
+        self.tokens.extend_from_slice(piece);
+        self.logits = Some(logits);
         Ok(())
     }
 
@@ -254,6 +297,9 @@ impl Context {
 
     /// The next token's logits `(1, vocab)` on the device, the pending token run first.
     fn next_logits(&mut self, model: &Qwen4) -> Result<Tensor> {
+        if !self.queued.is_empty() {
+            self.prefill(model, &[])?;
+        }
         if let Some(token) = self.pending {
             self.full(1)?;
             let (h, logits) = model.forward_hidden(&[token], &mut self.state)?;
@@ -305,11 +351,22 @@ impl Context {
     /// A step of each of several contexts (each with its options and drafts, as [`Self::step`]), the main model run
     /// once over all of their tokens (a batched step: the weights read once for all of them). The contexts must not
     /// share caches (snapshots of one another). Each one's tokens, in order.
+    ///
+    /// A context with a prompt queued ([`Self::queue`]) runs a piece of it in the same call and decides no token (its
+    /// tokens are empty): the step's prompt rows are the model's prefill chunk less the other contexts' rows (at least
+    /// half the chunk), given to the shortest prompts first. Its first token comes at the step after its prompt's last
+    /// piece, as after [`Self::prefill`].
     pub fn step_many(model: &Qwen4, steps: &mut [(&mut Context, &SampleOptions, usize)]) -> Result<Vec<Vec<u32>>> {
         // What each runs the main model on; the drafting ones' drafts made a round at a time for all of them at once.
         let mut calls: Vec<Option<Call>> = Vec::with_capacity(steps.len());
         let mut drafting: Vec<Drafting> = Vec::new();
+        let mut prompting: Vec<usize> = Vec::new();
         for (at, (c, _, drafts)) in steps.iter_mut().enumerate() {
+            if !c.queued.is_empty() {
+                prompting.push(at);
+                calls.push(Some(Call::Waiting));
+                continue;
+            }
             let room = c.max_len.saturating_sub(c.tokens.len() + 1);
             let want = (*drafts).min(MAX_DRAFTS).min(room);
             match (c.pending, c.mtp.as_ref()) {
@@ -346,12 +403,33 @@ impl Context {
                 qs: d.qs,
             });
         }
+        if !prompting.is_empty() {
+            // the step's rows held to the working area the plan sized for a prefill chunk
+            let others: usize = calls.iter().flatten().map(Call::rows).sum();
+            let chunk = model.prefill_chunk;
+            let mut left = if chunk == 0 {
+                usize::MAX
+            } else {
+                chunk.saturating_sub(others).max(chunk.div_ceil(2))
+            };
+            // a short prompt through first: a call's first token waits on no one's long prompt
+            prompting.sort_by_key(|&at| steps[at].0.queued.len());
+            for at in prompting {
+                if left == 0 {
+                    break;
+                }
+                let (run, pending) = steps[at].0.take_piece(left);
+                left -= run.len();
+                calls[at] = Some(Call::Prompt { run, pending });
+            }
+        }
         let calls: Vec<Call> = calls.into_iter().map(|c| c.expect("each step's call")).collect();
         let tokens: Vec<Option<Vec<u32>>> = calls.iter().map(Call::tokens).collect();
         let mut seqs = Vec::with_capacity(steps.len());
         for ((c, _, _), (call, tokens)) in steps.iter_mut().zip(calls.iter().zip(&tokens)) {
             if let Some(tokens) = tokens {
                 c.full(tokens.len())?;
+                // a check can step back and wants every row's logits; a pending token or a prompt's piece the last's
                 let check = matches!(call, Call::Check { .. });
                 seqs.push(Seq {
                     tokens,
@@ -369,8 +447,8 @@ impl Context {
         .into_iter();
         drop(seqs);
         let mut out = Vec::with_capacity(steps.len());
-        for ((c, opts, _), call) in steps.iter_mut().zip(calls) {
-            let pass = if matches!(call, Call::Ready) { None } else { ran.next() };
+        for (((c, opts, _), call), tokens) in steps.iter_mut().zip(calls).zip(&tokens) {
+            let pass = if tokens.is_some() { ran.next() } else { None };
             out.push(c.finish(model, opts, call, pass)?);
         }
         Ok(out)
@@ -460,6 +538,17 @@ impl Context {
         let greedy = opts.temperature == 0.0;
         let (pending, drafted, qs) = match call {
             Call::Check { pending, drafted, qs } => (pending, drafted, qs),
+            Call::Waiting => return Ok(Vec::new()),
+            Call::Prompt { run, pending } => {
+                let (h, logits) =
+                    pass.ok_or_else(|| Error::op(OP, &[], "a prompt's piece without the model's call"))?;
+                self.ran(model, &run, pending, &h, logits)?;
+                if self.queued.is_empty() {
+                    // the penalties count from the prompt's end
+                    self.generated.clear();
+                }
+                return Ok(Vec::new());
+            }
             Call::Ready | Call::Pending(_) => {
                 if let (Call::Pending(token), Some((h, logits))) = (&call, pass) {
                     self.pending = None;
@@ -551,6 +640,10 @@ struct Drafting {
 enum Call {
     /// Nothing: the next token's logits are at hand (after a prompt).
     Ready,
+    /// Nothing: a prompt queued that the step's rows left no room for.
+    Waiting,
+    /// A piece of the queued prompt (the pending token first, when `pending`).
+    Prompt { run: Vec<u32>, pending: bool },
     /// The pending token, for the next one's logits.
     Pending(u32),
     /// The pending token and the block's drafts, to check them; the drafts' distributions when sampling.
@@ -565,13 +658,24 @@ impl Call {
     /// The tokens the main model runs, if any.
     fn tokens(&self) -> Option<Vec<u32>> {
         match self {
-            Call::Ready => None,
+            Call::Ready | Call::Waiting => None,
+            Call::Prompt { run, .. } => Some(run.clone()),
             Call::Pending(t) => Some(vec![*t]),
             Call::Check { pending, drafted, .. } => {
                 let mut batch = vec![*pending];
                 batch.extend_from_slice(drafted);
                 Some(batch)
             }
+        }
+    }
+
+    /// The rows it adds to the main model's call.
+    fn rows(&self) -> usize {
+        match self {
+            Call::Ready | Call::Waiting => 0,
+            Call::Prompt { run, .. } => run.len(),
+            Call::Pending(_) => 1,
+            Call::Check { drafted, .. } => 1 + drafted.len(),
         }
     }
 }

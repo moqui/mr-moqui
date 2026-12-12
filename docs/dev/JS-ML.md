@@ -299,8 +299,13 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   one each), the block drafting for all of them a round at a time and the model run once over all of their tokens,
   each one's tokens in order. The contexts must have caches of their own (not snapshots of one another). On two
   16 GB GPUs four contexts stepped together give about 1.6 times the tokens a second of one at a time, eight about 2
-  times.
-- A `Qwen4Context`: `prefill(ids)` runs tokens after the context's; `step({temperature, top_k, top_p, min_p,
+  times. A context with a prompt queued runs a piece of it in the same call and gives no tokens: the step's prompt
+  rows are `prefill_chunk` (512) less the others' rows, the shortest prompt first, so the others keep getting tokens
+  while a long prompt runs (beside a 100k-token prompt, a decoding context's longest wait about a quarter of a
+  second), and a context alone runs its prompt in the chunks `prefill` would.
+- A `Qwen4Context`: `prefill(ids)` runs tokens after the context's (what is queued first); `queue(ids)` queues them
+  instead, a prompt its steps run a piece at a time (the model's `step`, or its own), `queued` what is left of it and
+  `drop_queued()` dropping that (a call stopped in its prompt); `step({temperature, top_k, top_p, min_p,
   presence_penalty, repetition_penalty, drafts})` decides the next tokens and gives them (one, or with `drafts` the
   block's drafts the model keeps and the token after them, by speculative sampling when sampling, so they follow the
   model's distribution); `logits()` the next token's logits `(vocab,)` and `accept(id)` a caller's own choice of it

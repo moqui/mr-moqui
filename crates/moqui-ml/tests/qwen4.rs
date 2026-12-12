@@ -1262,6 +1262,161 @@ fn batches_on_gpu() {
     }
 }
 
+/// A long prompt beside a reply (plans/Qwen4-Local.md §6, "A long prompt holds up the others' replies"): one context
+/// decoding (greedy, two drafts a step) while another's prompt of `MOQUI_QWEN4_LONG_PROMPT` tokens (32768:
+/// `testdata/qwen4/long_12000.json`'s text over and over) is queued and run a piece a step in the same calls of the
+/// model (`Context::queue`, `Context::step_many`). The decoder's tokens keep coming (its longest wait between steps
+/// under a second, where a prompt run whole holds it for the prompt's many seconds); each context's tokens as when it
+/// runs alone, up to a near tie (the batched kernels round otherwise), and the long one's log probabilities after its
+/// prompt within [`TIE`] of a whole prefill's. Shows the prompt's time against a lone prefill's, and alone through the
+/// queue, which runs the chunks a prefill does: the same tokens to the bit. The placement as `mtp_on_gpu`'s.
+#[cfg(any(feature = "cuda", feature = "metal"))]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
+fn long_prompt_beside_decoding_on_gpu() {
+    use moqui_ml::ops::qwen4::Context;
+    use std::time::Instant;
+    let text = prompt_of(&long_reference(12000));
+    let len = env("MOQUI_QWEN4_LONG_PROMPT", 32768);
+    let long: Vec<u32> = text.iter().copied().cycle().take(len).collect();
+    let short = references()[0].prompt;
+    let placement = placed(0, true);
+    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    model.prefill_chunk = 512;
+    let opts = moqui_ml::ops::SampleOptions {
+        temperature: 0.0,
+        ..Default::default()
+    };
+    // the decoder's tokens and the long one's checked against their runs alone
+    let (n, m) = (64, 32);
+    let root_a = model.context(short.len() + 8192, 1).unwrap();
+    let root_b = model.context(len + 256, 2).unwrap();
+    let step = |c: &mut Context, out: &mut Vec<u32>| out.extend(c.step(&model, &opts, 2).unwrap());
+    let top = |lp: &[f32]| (0..lp.len()).fold(0, |b, i| if lp[i] > lp[b] { i } else { b });
+
+    // Each alone: the decoder, then the long prompt prefilled whole, then queued and stepped alone.
+    let mut a = root_a.snapshot().unwrap();
+    a.prefill(&model, short).unwrap();
+    let mut want_a = Vec::new();
+    let started = Instant::now();
+    while want_a.len() < n {
+        step(&mut a, &mut want_a);
+    }
+    let alone_tps = want_a.len() as f32 / started.elapsed().as_secs_f32();
+    want_a.truncate(n);
+    // each run's context let go before the next (a check's recorded states are a few hundred MB)
+    drop(a);
+    let mut b = root_b.snapshot().unwrap();
+    let started = Instant::now();
+    b.prefill(&model, &long).unwrap();
+    let whole = log_softmax(&b.logits(&model).unwrap());
+    let whole_s = started.elapsed().as_secs_f32();
+    let mut want_b = Vec::new();
+    while want_b.len() < m {
+        step(&mut b, &mut want_b);
+    }
+    want_b.truncate(m);
+    drop(b);
+    let mut b = root_b.snapshot().unwrap();
+    let started = Instant::now();
+    b.queue(&long).unwrap();
+    let mut steps_alone = 0;
+    while b.queued() > 0 {
+        assert!(Context::step_many(&model, &mut [(&mut b, &opts, 2)]).unwrap()[0].is_empty());
+        steps_alone += 1;
+    }
+    let queued = log_softmax(&b.logits(&model).unwrap());
+    let queued_s = started.elapsed().as_secs_f32();
+    let mut got_b = Vec::new();
+    while got_b.len() < m {
+        step(&mut b, &mut got_b);
+    }
+    got_b.truncate(m);
+    assert_eq!(got_b, want_b, "queued alone, the same tokens as a whole prefill's");
+    assert_eq!(queued, whole, "queued alone, the same chunks as a whole prefill's");
+    drop(b);
+    let free = |what: &str| {
+        let second = placement.split.as_ref().map(|(d, _)| free_gib(d));
+        println!(
+            "  free {what}: {:.2} GiB, {second:.2?} on the second GPU",
+            free_gib(&placement.device)
+        );
+    };
+    free("before together");
+
+    // Together: the decoder going, then the long prompt queued beside it.
+    let mut a = root_a.snapshot().unwrap();
+    a.prefill(&model, short).unwrap();
+    let mut got_a = Vec::new();
+    while got_a.len() < 8 {
+        step(&mut a, &mut got_a);
+    }
+    let mut b = root_b.snapshot().unwrap();
+    b.queue(&long).unwrap();
+    let (mut during, mut steps, mut longest) = (0, 0, 0f32);
+    let started = Instant::now();
+    let mut last = started;
+    while b.queued() > 0 {
+        let a_goes = a.max_len() > a.len() + 16;
+        let got = if a_goes {
+            Context::step_many(&model, &mut [(&mut a, &opts, 2), (&mut b, &opts, 2)]).unwrap()
+        } else {
+            Context::step_many(&model, &mut [(&mut b, &opts, 2)]).unwrap()
+        };
+        if a_goes {
+            assert!(!got[0].is_empty(), "the decoder gets tokens at every step");
+            during += got[0].len();
+            got_a.extend(&got[0]);
+            let now = Instant::now();
+            longest = longest.max((now - last).as_secs_f32());
+            last = now;
+        }
+        steps += 1;
+    }
+    let pieces = log_softmax(&b.logits(&model).unwrap());
+    let together_s = started.elapsed().as_secs_f32();
+    let mut got_b = Vec::new();
+    while got_b.len() < m {
+        let got = Context::step_many(&model, &mut [(&mut a, &opts, 2), (&mut b, &opts, 2)]).unwrap();
+        got_a.extend(&got[0]);
+        got_b.extend(&got[1]);
+    }
+    got_a.truncate(n);
+    got_b.truncate(m);
+    let same = |x: &[u32], y: &[u32]| x.iter().zip(y).take_while(|(p, q)| p == q).count();
+    let (same_a, same_b) = (same(&got_a, &want_a), same(&got_b, &want_b));
+    let worst = (0..whole.len())
+        .filter(|&i| whole[i] > -10.0)
+        .map(|i| (pieces[i] - whole[i]).abs())
+        .fold(0f32, f32::max);
+    println!(
+        "a prompt of {len} tokens: whole {whole_s:.2}s ({:.0} tok/s); queued alone {queued_s:.2}s ({:.0} tok/s, {steps_alone} steps); beside a decoder {together_s:.2}s ({:.0} tok/s, {steps} steps)",
+        len as f32 / whole_s,
+        len as f32 / queued_s,
+        len as f32 / together_s
+    );
+    println!(
+        "the decoder: alone {alone_tps:.1} tok/s; during the prompt {:.1} tok/s ({during} tokens), its longest wait {:.0} ms",
+        during as f32 / together_s,
+        longest * 1000.0
+    );
+    println!(
+        "the same as alone: the decoder {same_a} of {n}, the long one {same_b} of {m}; its log probabilities after the prompt within {worst:.4} of a whole prefill's"
+    );
+    assert!(longest < 1.0, "the decoder waited {longest:.2}s for a step");
+    assert_eq!(
+        top(&pieces),
+        top(&whole),
+        "the prompt's next token as a whole prefill's"
+    );
+    assert!(
+        worst < TIE,
+        "log probabilities after the pieces {worst} from a whole prefill's"
+    );
+    // up to the France prompt's near tie at its fifth token
+    assert!(same_a >= 4, "{same_a}");
+}
+
 /// Past QSA's 2048 positions: 3000 tokens of text (`testdata/qwen4/long_3000.json`; `MOQUI_QWEN4_LONG=12000` for
 /// 12000), then llama.cpp's 32 greedy tokens after them fed in, our log probabilities against llama.cpp's (QSA too).
 /// `MOQUI_QWEN4_DENSE` runs every position's attention instead, to compare; the placement as `decode_on_gpu`'s
