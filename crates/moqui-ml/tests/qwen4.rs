@@ -603,6 +603,12 @@ fn decode_on_gpu() {
     }
     let decode = started.elapsed().as_secs_f32();
     println!("decode {n} tokens {decode:.2}s ({:.1} tok/s)", n as f32 / decode);
+    if on_vulkan() {
+        println!(
+            "Vulkan fallbacks since the load: {:?}",
+            candle_core::vulkan::fallback_counts()
+        );
+    }
     if let Some(stats) = model.engram.cache_stats() {
         println!("engram cache: hit rate {:.1}%", stats.hit_rate() * 100.0);
     }

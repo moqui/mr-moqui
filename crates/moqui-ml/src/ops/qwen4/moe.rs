@@ -87,6 +87,12 @@ pub const GROUPED_FROM: usize = 32;
 /// tok/s against 150); from 6 MMQ is (four contexts stepped together 215 to 237 tok/s greedy, 198 to 229 sampled).
 pub const MMQ_FROM: usize = 6;
 
+/// The fewest tokens whose experts, held on a Vulkan GPU, run grouped ([`vulkan_grouped_forward`]): a prompt's piece. The
+/// routing is read to the host to group them, a wait a batched decode step would pay in each layer; fewer tokens than
+/// this are not measured yet.
+#[cfg(feature = "vulkan")]
+pub const VULKAN_GROUPED_FROM: usize = GROUPED_FROM;
+
 /// The fewest tokens whose experts run grouped on Metal ([`metal_grouped_forward`]): each expert's weights read once for
 /// the tokens that chose it, as tiles of a matrix product, rather than a product per (token, expert).
 #[cfg(feature = "metal")]
@@ -127,7 +133,7 @@ struct Routes {
 impl Moe {
     /// The layer's output for `x` `(T, d)`.
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        #[cfg(any(feature = "cuda", feature = "metal"))]
+        #[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
         let rows = x.dim(0).op(OP, &[("x", x)])?;
         let routed = || -> Result<Tensor> {
             Ok(match &self.experts {
@@ -149,6 +155,16 @@ impl Moe {
                 } if rows >= METAL_GROUPED_FROM && x.device().is_metal() => {
                     let routes = self.route(x, &self.router)?;
                     metal_grouped_forward([gate, up, down], x, &routes)?
+                }
+                #[cfg(feature = "vulkan")]
+                Experts::Stacked {
+                    gate,
+                    up,
+                    down,
+                    on_cpu: false,
+                } if rows >= VULKAN_GROUPED_FROM && x.device().is_vulkan() => {
+                    let routes = self.route(x, &self.router)?;
+                    vulkan_grouped_forward([gate, up, down], x, &routes)?
                 }
                 Experts::Stacked {
                     gate,
@@ -381,6 +397,36 @@ fn metal_grouped_forward([gate, up, down]: [&QMatMul; 3], x: &Tensor, routes: &R
         let h = candle_nn::fused::silu_mul(&gx, &ux)?;
         let (t, k, w) = h.dims3()?;
         let Some(y) = d.moe_grouped_forward(&h.reshape((t * k, w))?, &groups)? else {
+            return Ok(None);
+        };
+        candle_nn::fused::weighted_sum(&y, &routes.weights).map(Some)
+    };
+    match run().map_err(fail)? {
+        Some(out) => Tensor::from_candle(out).op(OP, &[("x", x)]),
+        None => stacked_forward([gate, up, down], x, routes),
+    }
+}
+
+/// [`stacked_forward`] for many tokens on a Vulkan GPU: each expert's rows read once for a tile of the pairs that chose
+/// it (our candle fork's `QTensor::moe_mmq_forward` there, the pairs grouped on the host). [`stacked_forward`] where a
+/// dtype has no kernel.
+#[cfg(feature = "vulkan")]
+fn vulkan_grouped_forward([gate, up, down]: [&QMatMul; 3], x: &Tensor, routes: &Routes) -> Result<Tensor> {
+    let fail = |e: candle_core::Error| Error::op(OP, &[("x", x)], e);
+    let (QMatMul::QTensor(g), QMatMul::QTensor(u), QMatMul::QTensor(d)) = (gate, up, down) else {
+        return stacked_forward([gate, up, down], x, routes);
+    };
+    let xc = on_candle(OP, x)?;
+    let run = || -> candle_core::Result<Option<candle_core::Tensor>> {
+        let (Some(gx), Some(ux)) = (
+            g.moe_mmq_forward(&xc, &routes.ids)?,
+            u.moe_mmq_forward(&xc, &routes.ids)?,
+        ) else {
+            return Ok(None);
+        };
+        let h = candle_nn::fused::silu_mul(&gx, &ux)?;
+        let (t, k, w) = h.dims3()?;
+        let Some(y) = d.moe_mmq_forward(&h.reshape((t * k, w))?, &routes.ids)? else {
             return Ok(None);
         };
         candle_nn::fused::weighted_sum(&y, &routes.weights).map(Some)
