@@ -12107,6 +12107,9 @@
                 }
                 formFocus.navigate();
                 const redirectedFrom = this.currentPath;
+                // what is shown now, for a path that turns out to be no screen (leaveShell)
+                const shown = { href: root.location.href, pathList: this.currentPathList, extraPathList: this.extraPathList,
+                    parameters: this.currentParameters, containers: this.activeContainers };
                 const urlInfo = moqui.parseHref(url);
                 // the extra path comes from the menu data when the screen has one
                 this.extraPathList = [];
@@ -12129,6 +12132,12 @@
                 moqui.request(menuDataUrl).then((result) => {
                     if (menuGeneration !== this.menuLoadGeneration) return;
                     if (Array.isArray(result.json)) {
+                        const last = result.json[result.json.length - 1];
+                        if (last && last.leavesScreen && moqui.isEmptyObject(bodyParameters || {})) {
+                            this.leaveShell(screenUrl, shown, pushState);
+                            if (onComplete) this.callOnComplete(onComplete, redirectedFrom);
+                            return;
+                        }
                         this.navMenuList = result.json;
                         if (onComplete) this.callOnComplete(onComplete, redirectedFrom);
                     }
@@ -12142,6 +12151,23 @@
                 root.document.documentElement.scrollTop = 0;
                 root.document.body.scrollTop = 0;
             },
+            // A path that ends in a transition that answers no screen (leavesScreen in the menu data: a download, a record
+            // link's resolver, followed from a toast or a plain link) is the browser's own request, under the screens' path.
+            // The shell goes back to what it shows, in its history too: a download leaves this page where it was, and Back
+            // from another page returns to it.
+            leaveShell(screenUrl, shown, pushState) {
+                this.currentParameters = shown.parameters;
+                this.currentPathList = shown.pathList;
+                this.extraPathList = shown.extraPathList;
+                this.activeContainers = shown.containers;
+                if (pushState) {
+                    root.history.replaceState(null, this.ScreenTitle, shown.href);
+                    this.rememberHistory();
+                    this.urlListeners.forEach((callback) => callback(this.currentLinkUrl, this));
+                }
+                this.replacePage(screenUrl);
+            },
+            replacePage(url) { root.location.replace(url); },
             callOnComplete(onComplete, redirectedFrom) {
                 if (!onComplete) return;
                 const route = this.getRoute();

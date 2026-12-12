@@ -440,6 +440,11 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
         entry.insert("group".into(), text(&l10n::localize(&item.menu_group)?));
     }
     entry.insert("extraPathList".into(), Value::List(extra_encoded));
+    // a path that ends in a transition whose response is no screen (a download, a record link's resolver): the shell has
+    // nothing to show for it and leaves it to the browser (setUrl in WebrootVue.qvt.js). It is not run here.
+    if info.target_transition_name.is_some() && !urls::info_is_screen_url(&info) {
+        entry.insert("leavesScreen".into(), Value::Bool(true));
+    }
     entry.insert(
         "screenDocList".into(),
         screen_docs(&info.target_screen.location, &last_path)?,

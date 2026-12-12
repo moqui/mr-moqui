@@ -132,7 +132,9 @@ The response is chosen after the actions (`pick_response`):
 3. Else the `default-response`.
 
 The response's `url` is a `${}` template, and its `parameter` elements and `parameter-map` are evaluated in the
-context the actions left. A `type="none"` response sends nothing: the actions answered.
+context the actions left. A `type="none"` response sends nothing: the actions answered. When they left errors and
+answered nothing themselves, the errors are the answer, as JSON with their status (400 for a refusal): a drop-down's
+choices that are refused say why.
 
 A transition with no `service-call` and no `actions` is read-only: a link, not a post.
 

@@ -1048,7 +1048,7 @@ fn response_leaves_screen(response: &super::definition::ResponseDef) -> bool {
             .any(|parameter| parameter.name == "renderMode")
 }
 
-fn info_is_screen_url(info: &ScreenUrlInfo) -> bool {
+pub(super) fn info_is_screen_url(info: &ScreenUrlInfo) -> bool {
     !info
         .transition(None)
         .is_some_and(|transition| response_leaves_screen(&transition.default_response))

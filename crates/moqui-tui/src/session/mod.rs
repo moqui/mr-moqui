@@ -49,9 +49,9 @@ use walk::RecordWalk;
 
 pub use lists::page_count_of;
 use overlays::filtered;
-#[cfg(feature = "ui")]
-pub(crate) use shell::terminal_url;
-pub use shell::{ColumnEntry, Columns, Editor, Menu, MenuAct, MenuEntry, Palette, PaletteRow, Prompt, PromptThen};
+pub use shell::{
+    terminal_url, ColumnEntry, Columns, Editor, Menu, MenuAct, MenuEntry, Palette, PaletteRow, Prompt, PromptThen,
+};
 pub use structure::{TreeNode, TreeState};
 
 /// Messages kept for Alt+M (section 1.2).
@@ -1839,9 +1839,12 @@ impl Session {
             FocusKind::Link => self.follow_link(&item.key),
             FocusKind::List => {
                 let at = self.row_at(&item.key);
-                let editable = self.index.rows.contains_key(&(item.key.clone(), at));
+                let row = self.index.rows.get(&(item.key.clone(), at));
+                let editable = row.is_some();
+                let has_form = row.is_some_and(|row| row.form.is_some());
                 // Modern: Enter follows the row's first link, else edits the row (`e` always edits). Classic: a row
-                // that has fields to edit opens its editor, else its first link (Right follows).
+                // that has a form opens its editor, else its first link (Right follows); a row with click-to-edit
+                // values alone opens its record, as a click on the row's link does, else its editor.
                 if self.scheme == KeyScheme::Modern {
                     if !self.follow_row_link(&item.key, at) {
                         if editable {
@@ -1852,12 +1855,16 @@ impl Session {
                     }
                     return;
                 }
-                if editable {
+                if has_form {
                     self.edit_row();
                     return;
                 }
                 if !self.follow_row_link(&item.key, at) {
-                    self.nothing_to_open(&item.key, at);
+                    if editable {
+                        self.edit_row();
+                    } else {
+                        self.nothing_to_open(&item.key, at);
+                    }
                 }
             }
             FocusKind::Dialog => self.open_dialog(&item.key),

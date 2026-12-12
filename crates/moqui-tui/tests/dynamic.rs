@@ -294,6 +294,65 @@ fn a_row_form_posts_its_row_and_the_editor_closes() {
         .any(|call| matches!(call, LinkCall::Level { path, .. } if path == "/item")));
 }
 
+/// A list that posts nowhere, with click-to-edit values in its rows (Marble's Find Task): `e` opens the row's values,
+/// each saved by its own editor, and Enter opens the record in both key schemes; a row with neither says so.
+#[test]
+fn a_row_of_click_to_edit_values_is_edited_and_enter_opens_its_record() {
+    let rows: Vec<_> = ["T1", "T2"]
+        .into_iter()
+        .map(|id| {
+            let mut cells = vec![serde_json::json!({"t":"link", "id":format!("Tasks.id.{id}"), "text":id,
+                "url":format!("/item?itemId={id}")})];
+            if id == "T1" {
+                cells.push(serde_json::json!({"t":"field", "id":"Tasks.due.T1", "name":"due", "title":"", "w":{
+                    "kind":"editable", "text":"2026-12-01", "url":"/tasks/row", "parameterName":"value", "widgetType":"date",
+                    "parameters":{"workEffortId":"T1", "field":"due"}}}));
+            }
+            serde_json::json!({"id":id, "cells":cells})
+        })
+        .collect();
+    let screen = serde_json::json!({"v":1, "screen":{"path":"/tasks", "title":"Tasks"}, "c":[
+        {"t":"formList", "id":"Tasks", "name":"Tasks", "columns":[{"title":"ID"}, {"title":"Due Date"}], "rows":rows}]})
+    .to_string();
+    let opened = |link: &FakeLink| {
+        calls(link)
+            .iter()
+            .any(|call| matches!(call, LinkCall::Level { path, .. } if path == "/item"))
+    };
+    for scheme in [KeyScheme::Modern, KeyScheme::Classic] {
+        let (mut session, link) = started("/tasks", &[&screen]);
+        session.set_key_scheme_override(Some(scheme));
+        focus(&mut session, &link, "Tasks");
+        press(&mut session, &link, Key::Char('e'));
+        assert_eq!(session.top_overlay(), Some(&Overlay::Row("Tasks".to_string(), 0)));
+        assert_eq!(session.focus_id(), "Tasks.due.T1");
+        press(&mut session, &link, Key::Enter);
+        assert!(matches!(session.top_overlay(), Some(Overlay::Editor(_))));
+        press(&mut session, &link, Key::Backspace);
+        typed(&mut session, &link, "5");
+        press(&mut session, &link, Key::Enter);
+        assert_eq!(
+            transitions(&link).last(),
+            Some(&(
+                "/tasks/row".to_string(),
+                map(&[("workEffortId", "T1"), ("field", "due"), ("value", "2026-12-05")])
+            ))
+        );
+
+        let (mut session, link) = started("/tasks", &[&screen]);
+        session.set_key_scheme_override(Some(scheme));
+        focus(&mut session, &link, "Tasks");
+        press(&mut session, &link, Key::Down);
+        press(&mut session, &link, Key::Char('e'));
+        assert!(session.row_editing().is_none());
+        assert_eq!(session.message(), "This row has nothing to edit.");
+        press(&mut session, &link, Key::Up);
+        press(&mut session, &link, Key::Enter);
+        assert!(session.row_editing().is_none());
+        assert!(opened(&link));
+    }
+}
+
 /// Modern: Enter follows a row's link even when the row has fields, `e` edits it, and Right moves on from the list.
 #[test]
 fn modern_enter_follows_a_row_with_fields_and_e_edits_it() {

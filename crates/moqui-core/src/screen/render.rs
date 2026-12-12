@@ -2628,6 +2628,11 @@ fn respond(
         }
         if screen_has_error() {
             save_error_parameters();
+            // the actions refused and wrote no answer of their own: the errors, not an empty body a drop-down's choices
+            // or a data read could not tell from no rows
+            if !web::output_sent() {
+                send_refusal_if_errors();
+            }
         }
         return Ok(());
     }

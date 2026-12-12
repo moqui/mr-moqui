@@ -45,7 +45,17 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
             }
             Overlay::Row(list, row) => {
                 let nodes = session.row_nodes(list, *row);
-                let title = format!("Row {} · Enter or Ctrl+S saves · Esc closes", row + 1);
+                let saves = session
+                    .index()
+                    .rows
+                    .get(&(list.clone(), *row))
+                    .is_some_and(|info| info.form.is_some());
+                let keys = if saves {
+                    "Enter or Ctrl+S saves"
+                } else {
+                    "Enter edits a value"
+                };
+                let title = format!("Row {} · {keys} · Esc closes", row + 1);
                 body_box(paint, session, breakpoints, canvas, class, &title, &nodes);
             }
             Overlay::Menu(menu) => menu_box(paint, menu, canvas),

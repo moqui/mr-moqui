@@ -208,6 +208,29 @@ test("the shell mounts: links, dark mode, and the latest page address", async ()
         await Promise.resolve();
         assert.deepEqual(errors, [currentError], "the current request retains ordinary failure feedback");
 
+        // a path the menu data says answers no screen (a download, a record link's resolver from a toast) is the browser's request
+        // under /apps, with its parameters; the shell keeps what it shows: route, title, containers and address
+        const replaced = [], shownHref = location.href, container = {}, menus = reloads.length;
+        vm.replacePage = (url) => replaced.push(url);
+        go("JobDetail", "shown");
+        pending[6].resolve(result("/apps/system/JobDetail", "Job Detail"));
+        await Promise.resolve();
+        vm.addContainer("Part", container);
+        vm.setUrl("/apps/Commons/openRecord?id=C%201&recordEntityName=Claim", null, (route) => completions.push({ label: "record", path: route.path }));
+        assert.equal(pending[7].url, "/menuData/apps/Commons/openRecord?id=C%201&recordEntityName=Claim");
+        pending[7].resolve({ json: [{ path: "/apps/Commons" }, { path: "/apps/Commons/openRecord", pathWithParams: "/apps/Commons/openRecord", leavesScreen: true }] });
+        await Promise.resolve();
+        assert.deepEqual(replaced, ["/apps/Commons/openRecord?id=C%201&recordEntityName=Claim"]);
+        assert.equal(vm.currentLinkUrl, "/qapps/system/JobDetail?jobName=Demo");
+        assert.equal(vm.activeContainers.Part, container);
+        assert.equal(vm.navMenuList[0].path, "/apps/system/JobDetail");
+        assert.equal(location.href, shownHref);
+        assert.equal(reloads.length, menus + 1, "what is shown is not loaded again");
+        assert.deepEqual(completions[completions.length - 1], { label: "record", path: "/apps/system/JobDetail" });
+        go("JobList", "back-to-list");
+        pending[8].resolve(result("/apps/system/JobList", "Job List"));
+        await Promise.resolve();
+
         // a form's submit the server answered with its screen again (screenAgain, url=".") at other parameters than the address's
         // is that screen again: the submitted form takes the cursor, no other; the next navigation is another screen
         const pack = { $el: { id: "PackItem" } }, other = { $el: { id: "AddLine" } };

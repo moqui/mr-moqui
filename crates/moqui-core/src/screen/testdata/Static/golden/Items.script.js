@@ -214,6 +214,7 @@ return function render(_ctx, _cache) {
       href: (_ctx.$scope['mqDisable_1ab7368ac2a0790f']!==false)?undefined:(_ctx.$mq.url('/Items/viewItem',{'itemId':(_ctx.item.itemId)},_ctx.$mq.merge({'pageIndex':_ctx.$scope['pageIndex']},null))),
       disable: _ctx.$scope['mqDisable_1ab7368ac2a0790f']!==false,
       class: "m-link-text",
+      "data-browser-navigation": "",
       "aria-disabled": _ctx.$scope['mqDisable_1ab7368ac2a0790f']!==false,
       tabindex: (_ctx.$scope['mqDisable_1ab7368ac2a0790f']!==false)?-1:undefined,
       onClick: $event => ((_ctx.$scope['mqDisable_1ab7368ac2a0790f']!==false) && $event.preventDefault())

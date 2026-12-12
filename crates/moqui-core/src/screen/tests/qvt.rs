@@ -579,7 +579,11 @@ fn an_alias_transition_link_points_at_the_screen() {
         "{out}"
     );
     // type=none is not a screen URL, so the anchor is <a>. The alias above stays m-link. In a list cell a screen link is text.
-    assert!(out.contains("<a href=\"/List/gone\" class=\"m-link-text\">"), "{out}");
+    // It is the browser's to follow, so the shell does not take the click (onScreenAnchorClick in WebrootVue.qvt.js).
+    assert!(
+        out.contains("<a href=\"/List/gone\" class=\"m-link-text\" data-browser-navigation>"),
+        "{out}"
+    );
     assert!(!out.contains("<m-link href=\"/List/gone\">"), "{out}");
     // An http(s) value with url-type screen is that string, not a screen walk.
     assert!(
@@ -1334,9 +1338,9 @@ fn a_section_in_a_list_cell_keeps_the_list_and_link_styles_are_expanded() {
         r#"<m-container-dialog id="RefuseDialog_0" color="negative" button-text="Refuse" title="Refuse"><template v-slot:button><q-btn dense flat no-caps class="m-link" label="Refuse"></q-btn></template>"#,
         r#"id="RefuseForm_reason_0""#,
         // the link after the section, in this row and the next: a text link of the list with the row's id
-        r#"<a href="/open" id="Cells_open_0_open" class="m-link-text">Open A1</a>"#,
-        r#"<a href="/open" id="Cells_open_1_open" class="m-link-text">Open A2</a>"#,
-        r#"<a href="/open" id="Cells_chip_1_open">"#,
+        r#"<a href="/open" id="Cells_open_0_open" class="m-link-text" data-browser-navigation>Open A1</a>"#,
+        r#"<a href="/open" id="Cells_open_1_open" class="m-link-text" data-browser-navigation>Open A2</a>"#,
+        r#"<a href="/open" id="Cells_chip_1_open" data-browser-navigation>"#,
         // btn-type from an expression: primary in the first row, danger (negative) in the second
         r#"<q-btn dense unelevated no-caps color="primary" class="m-link">Chip</q-btn>"#,
         r#"<q-btn dense unelevated no-caps class="m-btn-tonal text-negative m-link">Chip</q-btn>"#,
@@ -1912,7 +1916,7 @@ fn form_list_views_and_the_markdown_view() {
     assert!(out.contains("'stage':'todo','stage_display':'To do'"), "{out}");
     assert!(out.contains("'points':3,'points_display':'3.0'"), "{out}");
     assert!(
-        out.contains("class=\"m-link-text\">Write &#123;&#123;spec}}</a>"),
+        out.contains("class=\"m-link-text\" data-browser-navigation>Write &#123;&#123;spec}}</a>"),
         "{out}"
     );
     // a list without a transition: no moves, its key the title field; a card per row, outside any row form
