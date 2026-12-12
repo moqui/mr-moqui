@@ -469,8 +469,10 @@ fn the_binary_writes_out_its_scripts_lists_its_catalog_and_pulls_only_catalog_mo
         let written: Vec<PathBuf> = std::fs::read_dir(&place)
             .unwrap_or_else(|error| panic!("{}: {error}\n{said}", place.display()))
             .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_dir())
             .collect();
         assert_eq!(written.len(), 1, "{written:?}");
+        assert!(written[0].with_extension("lock").is_file(), "its lock beside it");
         for file in ["catalog.json", "chat.js", "qwen3_embed.js", "lib/transformer.js"] {
             assert!(written[0].join(file).is_file(), "{file}");
         }

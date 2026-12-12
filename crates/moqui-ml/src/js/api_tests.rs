@@ -469,6 +469,50 @@ fn require_loads_libraries_once_from_the_lib_roots() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A pinned root (the standalone helper's carried scripts) runs a library only when its bytes are the pinned ones, and
+/// refuses a name it has no pin for; another root is not held to them.
+#[test]
+fn require_runs_a_pinned_roots_libraries_only_as_pinned() {
+    use sha2::Digest;
+    let dir = std::env::temp_dir().join(format!("moqui-ml-require-pinned-{}", std::process::id()));
+    let lib = dir.join("pinned/lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::create_dir_all(dir.join("free/lib")).unwrap();
+    let good = "({ name: 'good' })";
+    std::fs::write(lib.join("good.js"), good).unwrap();
+    std::fs::write(lib.join("changed.js"), "({ name: 'planted' })").unwrap();
+    std::fs::write(lib.join("extra.js"), "({ name: 'extra' })").unwrap();
+    std::fs::write(dir.join("free/lib/free.js"), "({ name: 'free' })").unwrap();
+    let hex = |text: &str| -> String { sha2::Sha256::digest(text).iter().map(|b| format!("{b:02x}")).collect() };
+    let pins = std::collections::BTreeMap::from([
+        ("lib/good.js".to_string(), hex(good)),
+        ("lib/changed.js".to_string(), hex("({ name: 'original' })")),
+    ]);
+    super::pin_libraries(&dir.join("pinned"), pins).unwrap();
+    let options = quickjs_oxide::engine::api::core::RuntimeOptions::default();
+    let runtime =
+        quickjs_oxide::engine::api::core::Runtime::with_host(quickjs_oxide::engine::api::core::SystemHost, options);
+    let mut context = runtime.context();
+    let mut env = super::MlEnv::new(crate::tensor::Device::Cpu);
+    env.lib_roots = vec![dir.join("pinned"), dir.join("free")];
+    super::install(&mut context, env).unwrap();
+    for (source, want) in [
+        ("ec.ml.require('lib/good.js').name", "good"),
+        ("ec.ml.require('lib/free.js').name", "free"),
+        ("ec.ml.require('lib/changed.js').name", "not the library pinned"),
+        ("ec.ml.require('lib/extra.js').name", "not one of the libraries pinned"),
+    ] {
+        let message = context
+            .eval(&format!("try {{ {source} }} catch (e) {{ e.message }}"))
+            .map(|v| context.print_value(&v).unwrap())
+            .unwrap();
+        assert!(message.contains(want), "{source}: {message}");
+    }
+    drop(context);
+    drop(runtime);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_logger_joins_its_arguments() {
     let js = js();

@@ -344,16 +344,26 @@ moqui-ml-helper serve --listen 127.0.0.1:8090 [--config helper.toml] [--models <
   scripts and `lib/`; `build.rs` lists them). A session reads its script and `ec.ml.require` its libraries as files
   (the engine takes no script text), so with no `scripts` set they are written out to a private copy, `ml-<hash>/` in
   the user's cache (`$XDG_CACHE_HOME` or `~/.cache`, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows, then
-  `moqui-ml-helper/`), else in the models location's `.scripts/` (a read-only models location is no obstacle while
-  the cache can be written; with neither, the helper says to give `--scripts`). The copy's scripts run in the helper
-  and answer its clients, so it must be the user's alone: on Unix it is made 0700 with files 0600, and a place or copy
-  that is a symbolic link, is not owned by the helper's user, or that its group or others may write is never used (a
-  place is passed over for the next; a copy that is not exactly the binary's is written aside and put in place, the
-  bad one renamed aside first). It is checked again just before use, and each model's carried script is pinned to its
-  SHA-256, which the session checks on the bytes it runs. Another build's copy unused for 30 days is removed. The
-  sandbox reads the script directory as the configure's script and library roots. A catalog entry's script must be the
-  framework's (`component://framework/ml/...`), the only scripts a standalone helper has; `scripts` points them at a
-  directory of one's own (development).
+  `moqui-ml-helper/`), else in the models location's `.scripts/` (a read-only or shared models location is no
+  obstacle while the cache can be used; with neither, the helper says to give `--scripts`). The scripts run in the
+  helper and answer its clients, so:
+  - **At start** a place is used only when it is the user's alone and every directory above it is safe (OpenSSH's
+    rule: owned by the user or root, written by no one else unless sticky; a group that is the user's own private
+    group counts as the user), and the copy only when it is exactly the binary's files and nothing else, every entry
+    a real directory or file of the user's alone (on Unix made 0700, files 0600). A copy that is not is written again:
+    under a new name, renamed into place, and only when a copy is there and still not right, that one moved aside
+    first (a link itself, never what it points to, is removed).
+  - **At use** each model's script is pinned to its SHA-256, which the session checks on the bytes it runs, and every
+    library of the copy too: `ec.ml.require` runs a library from it only when its bytes are the binary's, and refuses
+    a name the binary does not carry (`moqui_ml::js::pin_libraries`; the server pins nothing).
+  - A serving helper holds a shared lock on `ml-<hash>.lock` beside its copy for as long as it runs (`flock` on Unix,
+    `LockFileEx` on Windows). Another build's copy is removed only when it has not been used for 30 days and its lock
+    can be taken alone; the copies in a later place (an older `.scripts`) as soon as their locks can. Work directories
+    the user left, over an hour old, are removed.
+
+  The sandbox reads the script directory as the configure's script and library roots. A catalog entry's script must
+  be the framework's (`component://framework/ml/...`), the only scripts a standalone helper has; `scripts` points
+  them at a directory of one's own (development), which is neither checked nor pinned.
 - **Downloads** (`pull.rs`, `http.rs`): `pull` fetches through the store's fetch and moqui-ml-meta's `Download`, the
   server's own downloads ([`moqui models`](../ai/Built-In-Models.md#moqui-models)): each file streamed into
   `<file>.part`, resumed with a `Range` request, put in place only when its SHA-256 is the catalog's; redirects

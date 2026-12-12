@@ -18,8 +18,8 @@
 //! - [`settings`]: the TOML settings file and the flags over it.
 //! - [`scripts`]: the framework's model scripts and catalog in the binary, written out to a private copy in the user's
 //!   cache (else the models location), each model's script pinned to its hash.
-//! - [`pull`]: `moqui-ml-helper pull <model>` and `list`, the store's downloads (moqui-ml-meta's, the server's too) over
-//!   [`http::Https`]; never reachable from `serve`, whose sandbox refuses every new socket.
+//! - [`pull`]: `moqui-ml-helper pull <model>` and `list`, the store's downloads (moqui-ml-meta's, the server's too)
+//!   over [`http::Https`]; never reachable from `serve`, whose sandbox refuses every new socket.
 //! - [`Standalone`] here: the catalog, the store with each model's own files location checked as the server checks one
 //!   (moqui-ml-meta's `store::location`), and the serve mode's [`Config`] built as the server builds a model's spec
 //!   (`ModelSpec::from_catalog_own`) and its configure.
@@ -33,8 +33,6 @@ use moqui_ml_meta::store::need::HeldOn;
 use moqui_ml_meta::store::{is_mount_point, Status, Store};
 use moqui_ml_proto::message::Configure;
 use moqui_ml_proto::types::{ModelSpec, TensorEngine};
-
-use sha2::{Digest, Sha256};
 
 use crate::api::config::{Config, SERVED};
 
@@ -126,10 +124,13 @@ impl Standalone {
                 carried: false,
             }),
             Some(dir) => Err(format!("scripts {} is not a directory", dir.display())),
-            None => Ok(ScriptDir {
-                dir: scripts::write_out(&self.settings.script_places)?,
-                carried: true,
-            }),
+            None => {
+                let dir = scripts::write_out(&self.settings.script_places)?;
+                // every library a session requires from the copy runs only as the binary carries it
+                moqui_ml::js::pin_libraries(&dir, scripts::pins())
+                    .map_err(|error| format!("{}: {error}", dir.display()))?;
+                Ok(ScriptDir { dir, carried: true })
+            }
         }
     }
 
@@ -237,7 +238,7 @@ impl Standalone {
         if scripts.carried {
             let carried = entry.script.strip_prefix(FRAMEWORK_ML).and_then(scripts::file);
             let bytes = carried.ok_or_else(|| format!("model {}: the binary carries no {}", model.id, entry.script))?;
-            spec.script_sha256 = Some(Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect());
+            spec.script_sha256 = Some(scripts::sha256_hex(bytes));
         }
         Ok(spec)
     }
@@ -259,7 +260,10 @@ pub struct ScriptDir {
 /// A script of another component, a path that leaves the directory, or no such file.
 pub fn script_of(location: &str, scripts: &Path) -> Result<PathBuf, String> {
     let path = location.strip_prefix(FRAMEWORK_ML).ok_or_else(|| {
-        format!("its script {location} is not the framework's ({FRAMEWORK_ML}...), the only scripts a standalone helper has")
+        format!(
+            "its script {location} is not the framework's ({FRAMEWORK_ML}...), the only scripts a standalone helper \
+             has"
+        )
     })?;
     check_relative_path(path).map_err(|why| format!("its script {location}: {why}"))?;
     let file = scripts.join(path);

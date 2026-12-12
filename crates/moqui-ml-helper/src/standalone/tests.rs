@@ -311,10 +311,11 @@ fn the_framework_scripts_and_catalog_are_carried_and_written_out_once() {
     assert_eq!(listed, ["carried-embed"]);
 }
 
-/// The copy runs in the helper and answers its clients: one that is a link, or that others may write, is never used
-/// (written again, what a link pointed to left alone); a place that is a link or others may write is passed over for
-/// the next; with none left it says to give --scripts. Another build's copy unused for 30 days, and work directories
-/// left behind, are removed.
+/// The copy runs in the helper and answers its clients: one that is a link, that others may write, or that holds
+/// anything else is never used (written again, what a link pointed to left alone); a place that is a link, that others
+/// may write, or below a directory others may write is passed over for the next; with none left it says to give
+/// --scripts. Another build's copy unused for 30 days, work directories left behind, and a later place's copies no
+/// helper holds are removed.
 #[cfg(unix)]
 #[test]
 fn a_copy_or_place_that_is_a_link_or_not_the_users_alone_is_never_used() {
@@ -382,6 +383,30 @@ fn a_copy_or_place_that_is_a_link_or_not_the_users_alone_is_never_used() {
     let work = aged(".ml-2222222222222222.1.tmp", 1);
     scripts::write_out(std::slice::from_ref(&place)).unwrap();
     assert!(!old.exists() && !work.exists() && recent.exists());
+
+    // once an earlier place is used, the copies of a later one that no helper holds are removed; the one this process
+    // holds (its lock taken when it used it above) stays
+    let unused = models.join("ml-3333333333333333");
+    std::fs::create_dir_all(&unused).unwrap();
+    scripts::write_out(&[place.clone(), models.clone()]).unwrap();
+    assert!(!unused.exists());
+    assert!(models.join(format!("ml-{}", scripts::hash())).exists(), "held");
+
+    // an entry the binary does not carry, an empty directory too, has the copy written again
+    std::fs::create_dir_all(target.join("lib/empty")).unwrap();
+    scripts::write_out(std::slice::from_ref(&place)).unwrap();
+    assert!(!target.join("lib/empty").exists());
+
+    // a place below a directory others may write (and not sticky) is refused, as anyone could move it away and put
+    // their own there; below a sticky one it is used
+    let shared = dir.0.join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    chmod(&shared, 0o777);
+    let refused = scripts::write_out(&[shared.join("moqui-ml-helper")]).unwrap_err();
+    assert!(refused.contains("who could replace it"), "{refused}");
+    chmod(&shared, 0o1777);
+    scripts::write_out(&[shared.join("moqui-ml-helper")]).unwrap();
+    chmod(&shared, 0o700);
 }
 
 /// The requests a file server saw: each path and its `Range`.
