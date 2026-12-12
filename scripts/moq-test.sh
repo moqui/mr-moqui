@@ -128,8 +128,10 @@ touch "$webroot/screen/webroot/libs/NOTICES.md"
 printf '{"output": "screen/webroot/libs", "projects": [], "script": "noop.sh"}\n' >"$webroot/build/js-build.json"
 : >"$webroot/build/noop.sh"
 echo '{"notices":{"path":"NOTICES.md","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},"libraries":[]}' >"$webroot/screen/webroot/libs/MANIFEST.json"
-mkdir -p "$R/crates/moqui-embedded" "$R/.cargo"
+mkdir -p "$R/crates/moqui-embedded" "$R/crates/moqui-ml-helper" "$R/.cargo"
 cp "$SRC/crates/moqui-embedded/archive-excludes.txt" "$R/crates/moqui-embedded/"
+# the sample settings the ML helper's downloads carry (archive --ml-helper-downloads)
+cp "$SRC/crates/moqui-ml-helper/helper.sample.toml" "$R/crates/moqui-ml-helper/"
 cp "$SRC/.cargo/config.toml" "$R/.cargo/"
 cat >"$R/target/release/moqui" <<'EOF'
 #!/bin/sh
@@ -151,15 +153,22 @@ echo "cargo: $*" >>"$(dirname "$0")/../cargo.log"
 echo "wrapper: ${RUSTC_WRAPPER-unset}" >>"$(dirname "$0")/../wrapper.log"
 [ -z "${CARGO_STUB_FAIL:-}" ] || exit 1
 [ "$1" != clean ] || exit 0
+all="$*"
 p=debug
 t=
 pkg=
 features=
+out=
 while [ $# -gt 0 ]; do
-    case $1 in --release) p=release ;; --profile) p=$2; shift ;; --target-dir) t=$2; shift ;; -p) pkg=$2; shift ;; --features) features=$2; shift ;; esac
+    case $1 in --release) p=release ;; --profile) p=$2; shift ;; --target-dir) t=$2; shift ;; -p) pkg=$2; shift ;; --features) features=$2; shift ;; --out) out=$2; shift ;; esac
     shift
 done
 [ "$p" != dev ] || p=debug
+if [ "$pkg" = moqui-release ]; then
+    # the release tools: a report or the notices written where --out says, naming the command
+    [ -z "$out" ] || printf 'moqui-release stub: %s\n' "$all" >"$out"
+    exit 0
+fi
 if [ "$pkg" = moqui-ml-helper ]; then
     # the ML helper: in the workspace's target (the CPU one) or a target directory of its own (a GPU one)
     [ -z "${CARGO_STUB_ML_FAIL:-}" ] || exit 1
@@ -1330,6 +1339,20 @@ check "release-test writes its report from the results directory" 0 \
     dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
 check "release-test archives into its results directory" 0 'moq archive .*/target/release-test/9.9.9-[0-9-]+/mr-moqui-9.9.9.zip$' -- \
     dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+check "release-test writes the ML helpers' downloads with the archive" 0 'moq archive --ml-helper-downloads .*/mr-moqui-9.9.9.zip$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+if [ "$(uname -s)" != Darwin ]; then
+    # a release's helper has candle's Vulkan (plans/Candle-Vulkan.md RH5): no glslc stops release-test before its steps
+    check "release-test refuses to start without glslc" 1 \
+        "must have candle.s Vulkan: GLSLC is set to $FIX/no-glslc, which does not run \(--skip build runs the rest\)" -- \
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+    check "its refusal says how to install glslc" 1 'sudo apt install glslc' -- \
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+    lacks "release-test runs no step before refusing" 'cargo|results in' -- \
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip regression,acceptance,clients,android,source
+    check "release-test --skip build needs no glslc" 0 'skipped release build \(--skip build\)' -- \
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+fi
 check "release-test lists a skipped step" 0 'skipped acceptance suite \(--skip acceptance\)' -- \
     dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
 check "release-test keeps each suite's JUnit" 0 'demo --junit .*/target/release-test/9.9.9-[0-9-]+/junit/moqui-test-demo$' -- \
@@ -1863,6 +1886,66 @@ if have zip && have unzip && have tar && have gzip; then
             env GLSLC="$FIX/no-glslc" "$M" archive --cpu-ml-helper "$O/novk.zip"
         env MOQ_ML_HELPER= "$M" build >/dev/null 2>&1
     fi
+    # --ml-helper-downloads: each ML helper beside the archive on its own (plans/Candle-Vulkan.md §6, RH5), with its
+    # sample settings, README, licence, notices (moqui-release notices: the cargo stub here) and SHA-256
+    rm -f "$R/target/release/moqui-ml-helper-cuda"
+    mkdir -p "$O/dl"
+    kind=vulkan
+    [ "$(uname -s)" != Darwin ] || kind=metal
+    check "archive --ml-helper-downloads writes the helper's download" 0 \
+        "Created $O/dl/moqui-ml-helper-0\.1\.0-[a-z]+-[a-z0-9_]+-$kind\.tar\.gz \(.*\) and its \.sha256" -- \
+        "$M" archive --ml-helper-downloads "$O/dl/server.zip"
+    check "the server's archive is written with it" 0 '' -- test -f "$O/dl/server.zip"
+    dl=$(cd "$O/dl" && ls moqui-ml-helper-*-$kind.tar.gz 2>/dev/null | head -n 1)
+    dl_top=${dl%.tar.gz}
+    for part in moqui-ml-helper helper.toml README.txt THIRD-PARTY-NOTICES.txt; do
+        check "the download holds $part" 0 "^$dl_top/$part\$" -- tar -tzf "$O/dl/$dl"
+    done
+    check "the download's helper.toml is the sample" 0 '^listen = "127\.0\.0\.1:8090"$' -- \
+        tar -xzOf "$O/dl/$dl" "$dl_top/helper.toml"
+    check "the download's notices are its build's" 0 \
+        "moqui-release stub: .*notices .*--package moqui-ml-helper --features $([ "$kind" = vulkan ] && echo vulkan) " -- \
+        tar -xzOf "$O/dl/$dl" "$dl_top/THIRD-PARTY-NOTICES.txt"
+    check "the README says how to check the download" 0 "sha256sum -c $dl\.sha256" -- \
+        tar -xzOf "$O/dl/$dl" "$dl_top/README.txt"
+    check "the README says how to serve" 0 '\./moqui-ml-helper serve --config helper\.toml' -- \
+        tar -xzOf "$O/dl/$dl" "$dl_top/README.txt"
+    check "the .sha256 is the download's" 0 "^[0-9a-f]{64}  $dl\$" -- cat "$O/dl/$dl.sha256"
+    if have sha256sum; then
+        check "the .sha256 checks the download" 0 "$dl: OK" -- sh -c "cd '$O/dl' && sha256sum -c '$dl.sha256'"
+    fi
+    check "a download there already is refused before the archive" 1 'is there already; -f replaces it and its \.sha256' -- \
+        "$M" archive --ml-helper-downloads "$O/dl/again.zip"
+    check "the refused archive is not written" 1 '' -- test -e "$O/dl/again.zip"
+    lacks "archive without --ml-helper-downloads writes none" 'moqui-ml-helper-0' -- "$M" archive "$O/dl/plain.zip"
+    # the CUDA helper of the same build gets its own download; one of another build is refused
+    printf '#!/bin/sh\necho "moqui-ml-helper 0.1.0 (revision stub, built with cpu, cuda)"\n' >"$R/target/release/moqui-ml-helper-cuda"
+    chmod +x "$R/target/release/moqui-ml-helper-cuda"
+    check "archive --binary --ml-helper-downloads -f writes the CUDA helper's too" 0 \
+        "Created $O/dl/moqui-ml-helper-0\.1\.0-[a-z]+-[a-z0-9_]+-cuda\.tar\.gz" -- \
+        "$M" archive --binary -f --ml-helper-downloads "$O/dl/bin.gz"
+    dl_cuda=$(cd "$O/dl" && ls moqui-ml-helper-*-cuda.tar.gz 2>/dev/null | head -n 1)
+    check "the CUDA download holds moqui-ml-helper-cuda" 0 "^${dl_cuda%.tar.gz}/moqui-ml-helper-cuda\$" -- \
+        tar -tzf "$O/dl/$dl_cuda"
+    check "the CUDA download's notices are the CUDA build's" 0 '--features cuda ' -- \
+        tar -xzOf "$O/dl/$dl_cuda" "${dl_cuda%.tar.gz}/THIRD-PARTY-NOTICES.txt"
+    check "the CUDA download's README says what it needs" 0 'NVIDIA driver' -- \
+        tar -xzOf "$O/dl/$dl_cuda" "${dl_cuda%.tar.gz}/README.txt"
+    printf '#!/bin/sh\necho "moqui-ml-helper 0.1.0 (revision other, built with cpu, cuda)"\n' >"$R/target/release/moqui-ml-helper-cuda"
+    check "a CUDA helper of another build is refused" 1 \
+        'moqui-ml-helper-cuda is of another build \(revision other\) than target/release/moqui-ml-helper \(stub\)' -- \
+        "$M" archive -f --ml-helper-downloads "$O/dl/server.zip"
+    rm -f "$R/target/release/moqui-ml-helper-cuda"
+    if [ "$(uname -s)" != Darwin ]; then
+        check "a helper packaged without Vulkan is a cpu download" 0 'moqui-ml-helper-0\.1\.0-[a-z]+-[a-z0-9_]+-cpu\.tar\.gz' -- \
+            env GLSLC="$FIX/no-glslc" "$M" archive -f --cpu-ml-helper --ml-helper-downloads "$O/dl/server.zip"
+        check "a helper without Vulkan is refused its download too" 1 'has no candle.s Vulkan .*--cpu-ml-helper' -- \
+            env GLSLC="$FIX/no-glslc" "$M" archive -f --ml-helper-downloads "$O/dl/server.zip"
+        env MOQ_ML_HELPER= "$M" build >/dev/null 2>&1
+    fi
+    check "archive --lite --ml-helper-downloads is refused" 1 'Lite package has no built-in engine' -- \
+        "$M" archive --lite --ml-helper-downloads "$O/dl/lite.zip"
+    rm -rf "$O/dl"
     check "archive --with-tests keeps the tests" 0 ' tested/components/base/fw-z/test/acceptance/Walk.spec.js' -- \
         sh -c "'$M' archive --with-tests '$O/tested.zip' && unzip -l '$O/tested.zip'"
     check "archive --with-tests keeps the test set" 0 ' tested/components/test/tc/component.xml' -- unzip -l "$O/tested.zip"

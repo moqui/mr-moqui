@@ -1204,18 +1204,22 @@ ml_helper_find_glslc() {
     printf '%s\n' "$found"
 }
 
-# The warning of a build without glslc: why (none, GLSLC naming one that does not run, or one too old, with its
-# version), that the default helper is built without candle's Vulkan, and how to install one.
-ml_helper_glslc_warning() {
-    local found why
+# Why there is no glslc for the helper's build: none, GLSLC naming one that does not run, or one too old (with its
+# version).
+ml_helper_glslc_why() {
+    local found
     if ! found=$(ml_helper_glslc_candidate); then
-        why="no glslc here"
+        echo "no glslc here"
     elif ! "$found" --version >/dev/null 2>&1; then
-        why="GLSLC is set to $found, which does not run"
+        echo "GLSLC is set to $found, which does not run"
     else
-        why="$found ($("$found" --version 2>/dev/null | head -n 1)) is too old for candle's Vulkan shaders, which need GL_EXT_bfloat16"
+        echo "$found ($("$found" --version 2>/dev/null | head -n 1)) is too old for candle's Vulkan shaders, which need GL_EXT_bfloat16"
     fi
-    warn "$why: the ML helper is built without candle's Vulkan, so it computes on the CPU; the rest of the build goes on.
+}
+
+# How to install a glslc new enough, on each system: the lines after a warning or refusal without one.
+ml_helper_glslc_hint() {
+    cat <<'EOF'
   glslc compiles candle's Vulkan shaders when the helper builds (docs/Build-Test.md, The ML helpers).
   To use a GPU through Vulkan, install one with GL_EXT_bfloat16 (shaderc 2026.1, glslang 16, or newer) and build again:
     Ubuntu 26.04:      sudo apt install glslc (Debian 13's is too old: the LunarG Vulkan SDK, or set GLSLC)
@@ -1223,7 +1227,15 @@ ml_helper_glslc_warning() {
     Arch:              sudo pacman -S shaderc
     openSUSE:          sudo zypper install shaderc
     Windows:           the LunarG Vulkan SDK (winget install KhronosGroup.VulkanSDK), which carries glslc
-    elsewhere:         set GLSLC to the compiler's path"
+    elsewhere:         set GLSLC to the compiler's path
+EOF
+}
+
+# The warning of a build without glslc: why (ml_helper_glslc_why), that the default helper is built without candle's
+# Vulkan, and how to install one (ml_helper_glslc_hint).
+ml_helper_glslc_warning() {
+    warn "$(ml_helper_glslc_why): the ML helper is built without candle's Vulkan, so it computes on the CPU; the rest of the build goes on.
+$(ml_helper_glslc_hint)"
 }
 
 # Whether the ML helper $1 says it was built with candle's Vulkan (its --version names what it was built with).

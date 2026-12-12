@@ -152,9 +152,10 @@ sha256_line() {
 # level is asked for), and beside it the checksums of its parts and of the .gz (moqui embedded checksum), which the
 # binary checks at startup when the file is put where it looks; for a package with ml, the built-in engine's CPU helper
 # gzipped beside it as <name>-ml-helper.gz (plans/archive/ML-Helper.md H-5); and the GPL helper as <name>-gpl-helper.gz
-# with <name>-gpl-helper-SOURCE-OFFER.txt, unless $3 is 0 (--no-gpl-helper). $1 the file name, $2 force.
+# with <name>-gpl-helper-SOURCE-OFFER.txt, unless $3 is 0 (--no-gpl-helper); with $4 (--ml-helper-downloads) the ML
+# helpers' downloads beside it. $1 the file name, $2 force.
 archive_binary() {
-    local file=$1 force=$2 no_gpl=$3 out sums bin default helper='' helper_out='' gpl='' gpl_out='' gpl_offer=''
+    local file=$1 force=$2 no_gpl=$3 ml_downloads=$4 out sums bin default helper='' helper_out='' gpl='' gpl_out='' gpl_offer=''
     need_tool gzip
     [ -n "$OPT_EMBED" ] || OPT_EMBED=production
     default=moqui-$(date +%Y%m%d).gz
@@ -192,11 +193,13 @@ archive_binary() {
     if [ -n "$gpl_out" ]; then
         gpl=$(gpl_helper_for_package "$(archive_binary_package "$bin")") || exit 1
     fi
+    [ -z "$ml_downloads" ] || archive_ml_helper_downloads "$(dirname "$out")" "$bin" "$force" check
     if dry_run; then
         show_cmd gzip -9 -c "$bin" ">" "$out"
         show_cmd "$bin" embedded checksum ">" "$sums"
         [ -z "$helper" ] || show_cmd gzip -9 -c "$helper" ">" "$helper_out"
         [ -z "$gpl" ] || show_cmd gzip -9 -c "$gpl" ">" "$gpl_out"
+        [ -z "$ml_downloads" ] || archive_ml_helper_downloads "$(dirname "$out")" "$bin" "$force"
         return 0
     fi
     info "Writing $(rel "$out")"
@@ -237,6 +240,7 @@ archive_binary() {
         gpl_helper_source_offer "$gpl_offer" "$gpl" || die "could not write $(rel "$gpl_offer")"
         info "Created $(rel "$gpl_out") ($(tidy_human_kb "$(du -sk "$gpl_out" | awk '{print $1}')")) and $(rel "$gpl_offer"): the GPL helper (GPL-3.0, a separate program) and its source offer; gunzip it beside moqui as $(basename "$gpl") (mode 755) for mesh radios and media processing"
     fi
+    [ -z "$ml_downloads" ] || archive_ml_helper_downloads "$(dirname "$out")" "$bin" "$force"
 }
 
 # Whether the ML helper $1 packaged has candle's Vulkan, said; one without it is refused except on macOS (Metal is its
@@ -250,13 +254,249 @@ archive_ml_helper_vulkan() {
     elif [ -n "${ARCHIVE_CPU_ML_HELPER:-}" ]; then
         warn "the ML helper packaged has no candle's Vulkan (built without glslc): it computes on the CPU (--cpu-ml-helper)"
     else
-        die "the ML helper $(rel "$helper") has no candle's Vulkan (built without a glslc new enough for its shaders; ./moq build said why): build it where one is (docs/Build-Test.md, The ML helpers), or package it so with --cpu-ml-helper"
+        die "the ML helper $(rel "$helper") has no candle's Vulkan (built without a glslc new enough for its shaders; ./moq build said why): build it where one is, or package it so with --cpu-ml-helper
+$(ml_helper_glslc_hint)"
     fi
+}
+
+# ========== the ML helpers' downloads ==========
+
+# The helpers' downloads (plans/Candle-Vulkan.md §6, RH5): with --ml-helper-downloads, beside the archive, one for each
+# ML helper beside the binary $2 (the default one, and the CUDA one when it was built), each moqui-ml-helper-<version>-
+# <os>-<arch>-<kind>.tar.gz (.zip on Windows) with its .sha256, in the directory $1; $3 force. A helper on its own: for
+# a GPU in another machine (moqui-ml-helper serve), or beside a server built without glslc. With $4 (check) only
+# checked, before the archive is written: the helpers, and that no download is there already unless $3.
+archive_ml_helper_downloads() {
+    local dir=$1 bin=$2 force=$3 check=${4:-} helper cuda kind
+    package_has_ml "$(basename "$(dirname "$bin")")" ||
+        die "--ml-helper-downloads: the $(package_name "${OPT_PACKAGE:-release}") package has no built-in engine, which the ML helpers are for"
+    helper=$(ml_helper_beside "$bin") || exit 1
+    cuda=$(dirname "$bin")/$(ml_helper_name cuda)
+    [ -f "$cuda" ] || cuda=
+    if [ -n "$cuda" ] && ! dry_run; then
+        # the CUDA helper is built by ./moq build --ml-helper cuda only: one of another commit than the default helper
+        # is an earlier build's
+        local mine theirs
+        mine=$(ml_helper_revision "$helper")
+        theirs=$(ml_helper_revision "$cuda")
+        [ "$mine" = "$theirs" ] ||
+            die "$(rel "$cuda") is of another build (revision ${theirs:-unknown}) than $(rel "$helper") (${mine:-unknown}): build it again with ./moq build --ml-helper cuda, or remove it to leave its download out"
+    fi
+    kind=$(ml_helper_download_kind "$helper")
+    archive_ml_helper_download "$dir" "$helper" "$kind" "$force" "$check"
+    [ -z "$cuda" ] || archive_ml_helper_download "$dir" "$cuda" cuda "$force" "$check"
+}
+
+# The revision the helper $1 was built from, as its --version says it.
+ml_helper_revision() {
+    "$1" --version 2>/dev/null | sed -n 's/.*(revision \([^,)]*\).*/\1/p' | head -n 1
+}
+
+# The kind of the default helper $1, in its download's name: metal on macOS, vulkan with candle's Vulkan, else cpu
+# (packaged so with --cpu-ml-helper; archive_ml_helper_vulkan refuses it otherwise).
+ml_helper_download_kind() {
+    if ! ml_helper_vulkan_system; then
+        echo metal
+    elif dry_run || ml_helper_has_vulkan "$1"; then
+        echo vulkan
+    else
+        echo cpu
+    fi
+}
+
+# The OS and CPU of this build in a download's name: linux, macos or windows, and x86_64 or aarch64.
+ml_helper_download_platform() {
+    local os arch
+    case $MOQ_UNAME in
+        Linux) os=linux ;;
+        Darwin) os=macos ;;
+        MINGW* | MSYS* | CYGWIN*) os=windows ;;
+        *) os=$(printf '%s' "$MOQ_UNAME" | tr '[:upper:]' '[:lower:]') ;;
+    esac
+    arch=$(uname -m)
+    case $arch in
+        x86_64 | amd64 | AMD64) arch=x86_64 ;;
+        aarch64 | arm64 | ARM64) arch=aarch64 ;;
+    esac
+    printf '%s-%s\n' "$os" "$arch"
+}
+
+# What the helper of the kind $1 is built with, in words.
+ml_helper_kind_words() {
+    case $1 in
+        vulkan) echo "the CPU and a GPU through candle's Vulkan" ;;
+        cuda) echo "the CPU and an NVIDIA GPU through candle's CUDA" ;;
+        metal) echo "the CPU and Apple's GPU through Metal" ;;
+        *) echo "the CPU alone (built without glslc)" ;;
+    esac
+}
+
+# The cargo features the helper of the kind $1 was built with, for its notices.
+ml_helper_kind_features() {
+    case $1 in
+        vulkan | cuda) echo "$1" ;;
+    esac
+}
+
+# One helper's download: the helper $2 of the kind $3 in the directory $1, $4 force, $5 check only (that it is not
+# there already). Its top directory holds the binary, helper.toml (crates/moqui-ml-helper/helper.sample.toml),
+# README.txt, LICENSE.md and THIRD-PARTY-NOTICES.txt (moqui-release notices, from the crates that build links); beside
+# it the archive's SHA-256 in sha256sum's format.
+archive_ml_helper_download() {
+    local dir=$1 helper=$2 kind=$3 force=$4 check=$5 version platform name ext out stage top exe
+    if dry_run; then
+        version=VERSION
+    else
+        version=$("$helper" --version 2>/dev/null | sed -n 's/^moqui-ml-helper \([^ ]*\) .*/\1/p' | head -n 1)
+        [ -n "$version" ] || die "$(rel "$helper") --version did not say its version"
+    fi
+    platform=$(ml_helper_download_platform)
+    name=moqui-ml-helper-$version-$platform-$kind
+    ext=tar.gz
+    if moq_on_windows; then
+        ext=zip
+        need_tool zip
+    else
+        need_tool tar gzip
+    fi
+    out=$dir/$name.$ext
+    if [ -z "$force" ]; then
+        [ ! -e "$out" ] && [ ! -e "$out.sha256" ] || die "$(rel "$out") is there already; -f replaces it and its .sha256"
+    fi
+    [ -z "$check" ] || return 0
+    exe=$(basename "$helper")
+    if dry_run; then
+        show_cmd cargo run -q -p moqui-release -- notices --package moqui-ml-helper --features "$(ml_helper_kind_features "$kind")" --out "$name/THIRD-PARTY-NOTICES.txt"
+        show_cmd tar -czf "$out" "$name"
+        return 0
+    fi
+    stage=$(mktemp -d "$dir/.moq-ml-helper.XXXXXX") || die "could not make a temp directory in $(rel "$dir")"
+    (
+        trap 'rm -rf "$stage"' EXIT
+        top=$stage/$name
+        mkdir "$top" || die "could not stage $name"
+        cp -p "$helper" "$top/$exe" && chmod 755 "$top/$exe" || die "could not stage $name/$exe"
+        cp "$ROOT/crates/moqui-ml-helper/helper.sample.toml" "$top/helper.toml" || die "could not stage $name/helper.toml"
+        [ ! -f "$ROOT/LICENSE.md" ] || cp "$ROOT/LICENSE.md" "$top/LICENSE.md" || die "could not stage $name/LICENSE.md"
+        release_tool notices --root "$ROOT" --package moqui-ml-helper --features "$(ml_helper_kind_features "$kind")" \
+            --title "Third-party notices of moqui-ml-helper $version for $platform, built with $(ml_helper_kind_words "$kind")" \
+            --out "$top/THIRD-PARTY-NOTICES.txt" >&2 || die "could not write the notices of $name"
+        ml_helper_download_readme "$top/README.txt" "$name" "$top/$exe" "$kind" "$ext" || die "could not write $name/README.txt"
+        # the same modes whatever the umask, and in a tar no owner of this machine's
+        chmod 755 "$top" && chmod 644 "$top/helper.toml" "$top/README.txt" "$top/THIRD-PARTY-NOTICES.txt" &&
+            { [ ! -f "$top/LICENSE.md" ] || chmod 644 "$top/LICENSE.md"; } || die "could not stage $name"
+        local -a owner
+        owner=()
+        if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+            owner=(--owner=0 --group=0 --numeric-owner)
+        elif tar --version 2>/dev/null | grep -q bsdtar; then
+            owner=(--uid 0 --gid 0)
+        fi
+        rm -f -- "$out.part"
+        if [ "$ext" = zip ]; then
+            (cd "$stage" && zip -qr "$out.part" "$name")
+        else
+            tar -czf "$out.part" ${owner[@]+"${owner[@]}"} -C "$stage" "$name"
+        fi || {
+            rm -f -- "$out.part"
+            die "could not write $(rel "$out")"
+        }
+        mv -f -- "$out.part" "$out" || die "could not move $(rel "$out.part") to $(rel "$out")"
+        sha256_line "$out" >"$out.sha256.part" && mv -f -- "$out.sha256.part" "$out.sha256" ||
+            die "could not write $(rel "$out.sha256")"
+    ) || exit $?
+    info "Created $(rel "$out") ($(tidy_human_kb "$(du -sk "$out" | awk '{print $1}')")) and its .sha256: moqui-ml-helper $version on its own, built with $(ml_helper_kind_words "$kind")"
+}
+
+# README.txt of a helper's download. $1 file, $2 its top directory's name, $3 the binary, $4 its kind, $5 the archive's
+# extension.
+ml_helper_download_readme() {
+    local file=$1 name=$2 bin=$3 kind=$4 ext=$5 exe commit check run=./ needs
+    exe=$(basename "$bin")
+    commit=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null) || commit=
+    case $ext in
+        zip)
+            check="  PowerShell: (Get-FileHash $name.zip -Algorithm SHA256).Hash, the hash in $name.zip.sha256"
+            run=.\\
+            ;;
+        *) check="  sha256sum -c $name.tar.gz.sha256
+  macOS: shasum -a 256 -c $name.tar.gz.sha256" ;;
+    esac
+    case $kind in
+        vulkan) needs="The Vulkan loader (libvulkan.so.1: libvulkan1 on Debian and Ubuntu; vulkan-1.dll comes with
+  a Windows GPU driver) and the GPU's driver (mesa-vulkan-drivers for AMD and Intel on Linux, NVIDIA's
+  own). Without them it starts, finds no GPU and computes on the CPU." ;;
+        cuda) needs="The NVIDIA driver, and the CUDA runtime libraries of the toolkit it was built with or a later
+  one of the same major version (cudart, cuBLAS and cuRAND: on Debian and Ubuntu, from NVIDIA's
+  repository, for 13.1 cuda-cudart-13-1, libcublas-13-1 and libcurand-13-1). Without the driver it does
+  not start." ;;
+        metal) needs="Nothing more: Metal and Accelerate are macOS's own." ;;
+        *) needs="Nothing more: it computes on the CPU." ;;
+    esac
+    {
+        printf '%s\n\n' "$name"
+        printf "MR Moqui's machine learning helper, built with %s,\n" "$(ml_helper_kind_words "$kind")"
+        printf 'from ./moq archive on %s%s.\n' "$(date +%Y-%m-%d)" "${commit:+ (commit $commit)}"
+        "$bin" --version 2>/dev/null | sed 's/^/  /'
+        cat <<EOF
+
+It runs local models (chat, embeddings, reranking, speech to text and text to speech) and serves them over
+HTTP in OpenAI's API, so a machine with a GPU serves an MR Moqui server, or any OpenAI client, on another. It
+also serves as the local helper beside an MR Moqui server, which starts it itself when it is beside moqui as
+$exe.
+
+Contents
+  $exe$(printf '%*s' $((26 - ${#exe})) '')the program
+  helper.toml               its settings, commented: the models location, the models offered, the
+                            device, where it listens, keys and TLS
+  README.txt                this file
+  LICENSE.md                MR Moqui's licence: CC0 1.0 Universal plus a Grant of Patent License
+  THIRD-PARTY-NOTICES.txt   the licences and notices of the crates it links (candle, and ggml's for
+                            the Vulkan shaders, among them)
+
+Check the download, before unpacking it, against the .sha256 beside it
+$check
+
+Run (edit helper.toml first: models-location, the [[model]]s to offer, device and listen)
+  ${run}$exe list --config helper.toml
+      the catalog's models, and which of them are here
+  ${run}$exe pull qwen3-4b-q4_k_m --config helper.toml
+      downloads a model into models-location (resumed, SHA-256 checked)
+  ${run}$exe serve --config helper.toml
+      serves the models there on helper.toml's listen: OpenAI's API under /v1
+  ${run}$exe --version
+      its version, the commit it was built from and what it was built with
+
+Keys and TLS
+  On loopback (127.0.0.1:8090, the sample's listen) it serves without keys, to this machine alone. Off
+  loopback it needs keys: a file of one key a line, each at least 16 characters (openssl rand -hex 32),
+  named by keys = in helper.toml or --keys; clients send one as "Authorization: Bearer <key>". Give each
+  server its own line. Serve HTTPS with tls-cert and tls-key (PEM), or put a reverse proxy that terminates
+  TLS in front of it. On Linux it serves off loopback only when Landlock and seccomp hold it; on macOS
+  and Windows, which have neither, only with --allow-unconfined.
+
+The server's side
+  An MR Moqui server uses it as an endpoint of the chat-completions protocol in its conf's llm-facade,
+  each model by the helper's model id, and binds features to them:
+    <endpoint id="gpu-box" protocol="chat-completions" url="https://gpu-box.lan:8090"
+            allow-private-network="true"/>
+    <model id="qwen3-remote" endpoint="gpu-box" name="qwen3-4b-q4_k_m" tier="balanced"/>
+    <bind feature="assist" model="qwen3-remote"/>
+  with its key, one line of the helper's keys file, in the server's runtime/.env:
+    moqui_conf__llm_facade__endpoint__GPU_BOX__api_key=<the key>
+
+Needs
+  $needs
+
+More: https://github.com/moqui/mr-moqui/blob/master/docs/interfaces/Ml-Helper.md (Serve mode, Standalone,
+A server on a remote helper), and docs/ai/Built-In-Models.md there for the models and devices.
+EOF
+    } >"$file"
 }
 
 task_archive() {
     local file='' conf=$PRODUCTION_CONF force='' with_save='' no_data='' named='' tgz='' with_tests='' with_dev=''
-    local no_gpl_helper=''
+    local no_gpl_helper='' ml_downloads=''
     local binary='' conf_given='' took
     ARCHIVE_CPU_ML_HELPER=
     OPT_PACKAGE=
@@ -294,6 +534,7 @@ task_archive() {
             --with-dev) with_dev=1 ;;
             --no-gpl-helper) no_gpl_helper=0 ;;
             --cpu-ml-helper) ARCHIVE_CPU_ML_HELPER=1 ;;
+            --ml-helper-downloads) ml_downloads=1 ;;
             --no-data) no_data=1 ;;
             -f | --force) force=1 ;;
             -*) die "unknown option $1" ;;
@@ -312,7 +553,7 @@ task_archive() {
             [ -z "$OPT_EMBED" ] || [ "$OPT_EMBED" = all ] || die "--with-tests and --with-dev build in --embed all"
             OPT_EMBED=all
         fi
-        archive_binary "$file" "$force" "$no_gpl_helper"
+        archive_binary "$file" "$force" "$no_gpl_helper" "$ml_downloads"
         return
     fi
     local out name
@@ -367,6 +608,7 @@ task_archive() {
     # which moqui_binary built with it (under --nobuild, the debug binary's when that is the newer)
     ARCHIVE_ML_HELPER=$(ml_helper_beside "$bin") || exit 1
     [ -z "$ARCHIVE_ML_HELPER" ] || archive_ml_helper_vulkan "$ARCHIVE_ML_HELPER"
+    [ -z "$ml_downloads" ] || archive_ml_helper_downloads "$(dirname "$out")" "$bin" "$force" check
     # the GPL helper beside moqui, for a package with the mesh or media, unless --no-gpl-helper (plans/archive/Media.md
     # D30): built now, as a package's (its media subcommand too), or under --nobuild the one there
     ARCHIVE_GPL_HELPER=
@@ -435,6 +677,7 @@ task_archive() {
         archive_write "$stage" "$out" "$name" "$bin" "$conf" "$no_data" "$tgz" "${#entries[@]}" "${entries[@]}" \
             "${excludes[@]}"
     ) || exit $?
+    [ -z "$ml_downloads" ] || ! dry_run || archive_ml_helper_downloads "$(dirname "$out")" "$bin" "$force"
     dry_run && return 0
     info "Created $(rel "$out") ($(tidy_human_kb "$(du -sk "$out" | awk '{print $1}')")), which expands to $name/"
     if [ -n "$seal_left" ]; then
@@ -443,6 +686,7 @@ task_archive() {
     if [ -z "$no_data" ] && { [ -e "$RUNTIME_DIR/.env" ] || [ -d "$RUNTIME_DIR/cert" ]; }; then
         warn "the archive holds .env and cert/, the secrets of this instance; keep it private"
     fi
+    [ -z "$ml_downloads" ] || archive_ml_helper_downloads "$(dirname "$out")" "$bin" "$force"
 }
 
 # Stage the archive's top directory in $1 and write it to $2. Then: name, binary, conf, no_data, tgz, the number of
@@ -588,6 +832,15 @@ with --embed-opensearch and --embed-chromium) into install/ when first needed; t
 start when a part differs (docs/Run-Deploy.md, Deploy a single binary).
   ./moq archive --binary --embed-opensearch --embed-chromium dist/
 
+With --ml-helper-downloads it also writes, in the archive's directory, a download of each ML helper
+beside the binary, for a machine that runs the helper on its own (moqui-ml-helper serve) or a server
+built without glslc: moqui-ml-helper-<version>-<os>-<arch>-<kind>.tar.gz (.zip on Windows), kind
+vulkan (cpu with --cpu-ml-helper, metal on macOS), and -cuda when ./moq build --ml-helper cuda built
+that one (of the same commit). Each expands to a directory of its name with the binary, helper.toml
+(sample settings), README.txt, LICENSE.md and THIRD-PARTY-NOTICES.txt (the crates it links, from
+moqui-release notices), and has its SHA-256 beside it, <file>.sha256 (sha256sum -c).
+  ./moq archive --ml-helper-downloads dist/mr-moqui.zip
+
 Options:
 $PACKAGE_OPTIONS_HELP
 $EMBED_OPTIONS_HELP
@@ -607,6 +860,8 @@ $EMBED_OPTIONS_HELP
                        MOQ_PACKAGE_GPL_HELPER=0
       --cpu-ml-helper  Package an ML helper built without candle's Vulkan (no glslc new enough), which
                        is refused otherwise except on macOS
+      --ml-helper-downloads  The ML helpers' downloads beside the archive, each with its .sha256 (a
+                       release's)
   -f, --force          Replace the file when it is there
 EOF
 }
