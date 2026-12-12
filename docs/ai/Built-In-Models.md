@@ -588,20 +588,28 @@ order). `ec.ml.devices()` names each device's `engine`.
 2. **Metal** on macOS, which every macOS build has.
 3. **A discrete Vulkan GPU**, through candle's Vulkan in the default helper built where `glslc` is: `vulkan:0`, the
    first discrete GPU in the driver's order (AMD's and Intel's cards, and NVIDIA's without the CUDA helper).
-4. **An integrated Vulkan GPU that won its probe** against the CPU (VK4). The first time `auto` meets an integrated GPU
-   with no better one (no CUDA, Metal or discrete Vulkan GPU), the engine runs a short benchmark on each as it starts
-   (a 256-row by 2,048-square f32 product and eight one-row steps, best of three; tens of milliseconds) and keeps the
-   GPU only when it takes under 90% of the CPU's time. The result is kept in the models location's
-   `.kernels/device-probe.json`, beside candle's Vulkan pipeline cache, keyed by the GPU, its driver, the CPU, the
-   compute threads and the engine's version, so it runs again only when one of those changes. A probe that fails, or
-   whose process ends during it, is kept as lost. The 9900X's two-unit RADV GPU took 11 ms against its CPU's 4.8 ms
-   and lost. Many integrated GPUs are slower than the CPU and short of memory, which is why one is measured first.
+4. **An integrated Vulkan GPU that won its probe** against the CPU (VK4); a virtual or other Vulkan GPU too, anything
+   not discrete. The first time `auto` meets one with no better GPU (no CUDA, Metal or discrete Vulkan GPU), the
+   engine runs a short benchmark on each as it starts (a 256-row by 2,048-square f32 product and eight one-row steps,
+   best of three; tens of milliseconds), before it sizes its session threads, and keeps the GPU only when it takes
+   under 90% of the CPU's time. The result is kept in the models location's `.kernels/device-probe.json`, beside
+   candle's Vulkan pipeline cache, keyed by the GPU (its name, vendor and device), its driver (its name and the Vulkan
+   version it reports), the CPU, the compute threads, the helper's build revision and the benchmark's version: a new
+   build, a driver update that moves its Vulkan version, or another CPU measures again. Deleting the file measures
+   again at the helper's next start (`ml@helper-idle-exit-minutes`, or a restart of the server). A probe that fails,
+   or whose process ends during it, is kept as lost until a build of another revision. The 9900X's two-unit RADV GPU
+   took 11 ms against its CPU's 4.8 ms and lost. Many integrated GPUs are slower than the CPU and short of memory,
+   which is why one is measured first.
 5. **The CPU.**
 
 `ml@device` still names a device outright: `vulkan:1` (an integrated GPU that lost its probe included), `cuda:1` or
 `cpu`. The helper says each integrated GPU's result to the server in its status once its engine is ready (protocol
 version 4, [Ml-Helper](../interfaces/Ml-Helper.md#versions)), so the server places a model where the helper's `auto`
-does.
+does; `moqui models` reads the record for the helper's revision.
+
+The CUDA helper is the CPU and CUDA alone: on a machine with an NVIDIA card and an AMD or Intel GPU, `ml@helper`
+`auto` takes the CUDA helper for the NVIDIA card, and the other GPU goes unused (`ml@helper moqui-ml-helper` takes the
+default helper, whose Vulkan has both).
 
 ## The helper process
 

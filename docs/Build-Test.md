@@ -167,16 +167,20 @@ builds it too:
   computes on the CPU, with Metal and Accelerate on macOS, and elsewhere on a GPU through candle's Vulkan
   ([Candle-Vulkan](../plans/Candle-Vulkan.md) VK2, VK3) when `glslc` is found:
   - **glslc** compiles candle's Vulkan shaders when the helper builds, as `nvcc` does CUDA's kernels. The build looks
-    for it as candle's build does: `GLSLC` when it is set (and only it: one that does not run is none), else `glslc` on
-    the `PATH`. Found, the helper is built with `--features vulkan` and `GLSLC` naming it. Not found, `./moq build`
+    for it as candle's build does: `GLSLC` when it is set (a path, or a name on the `PATH`; only it), else `glslc` on
+    the `PATH`. It must run and be new enough for the shaders, which need `GL_EXT_bfloat16` (shaderc 2026.1, glslang
+    16, or newer: Ubuntu 26.04's and Fedora 44's are; Debian 13's 2025.2 is not): the build compiles a small shader
+    with it first. Found, the helper is built with `--features vulkan` and `GLSLC` naming it, and a failure of that
+    build stops the build. Not found (none, one that does not run, or one too old, with its version), `./moq build`
     warns, naming the package to install on each system, and builds the helper without Vulkan; the rest of the build
-    goes on. The packages: Debian and Ubuntu `sudo apt install glslc`, Fedora `sudo dnf install glslc`, Arch `sudo
-    pacman -S shaderc`, openSUSE `sudo zypper install shaderc`, Windows the LunarG Vulkan SDK (`winget install
-    KhronosGroup.VulkanSDK`, which puts `glslc.exe` on the `PATH`); elsewhere set `GLSLC` to the compiler's path.
-    The shaders need a `glslc` with `GL_EXT_bfloat16` (shaderc 2026.1, glslang 16, or newer: Ubuntu 26.04's and Fedora
-    44's are; Debian 13's 2025.2 is not). With an older one the build with Vulkan fails, and `./moq build` warns, naming
-    its version, and builds the helper again without Vulkan. So the build image (`podman/Containerfile.build`, Debian
-    13) installs none, and the images' helpers have no Vulkan. macOS has no Vulkan build: Metal is its GPU.
+    goes on. The packages: Ubuntu 26.04 `sudo apt install glslc` (Debian 13's is too old: the LunarG Vulkan SDK, or
+    set `GLSLC`), Fedora `sudo dnf install glslc`, Arch `sudo pacman -S shaderc`, openSUSE `sudo zypper install
+    shaderc`, Windows the LunarG Vulkan SDK (`winget install KhronosGroup.VulkanSDK`, which puts `glslc.exe` on the
+    `PATH`); elsewhere set `GLSLC` to the compiler's path. The build image (`podman/Containerfile.build`, Debian 13)
+    installs none, so the images' helpers have no Vulkan. macOS has no Vulkan build: Metal is its GPU.
+  - The helper's `--version` names what it was built with (`built with cpu, vulkan`). `./moq run --nobuild` and the
+    other tasks that take a built helper warn when it has no Vulkan though a `glslc` new enough is here (a plain `cargo
+    build -p moqui-ml-helper`, which has no `--features vulkan`; `./moq build` replaces it).
   - Vulkan adds 1.3 MiB to the stripped helper (0.4 MiB gzipped), and the build of its shaders about a second.
   - The helper opens the Vulkan loader (`libvulkan.so.1`, `vulkan-1.dll`) only when it looks for a GPU, so it runs
     where there is none, on the CPU.
@@ -212,7 +216,8 @@ it unless `--nobuild` (which takes the debug binary and its helper when that is 
 helper beside it), and `--binary`
 writes it gzipped beside the binary (`moqui-YYYYMMDD-ml-helper.gz`); the images (`podman/build.sh`) carry it beside
 moqui and check that it starts on their base; the desktop bundle stages it as an `externalBin` beside the app and the
-sidecar (Metal on a Mac). Each carries candle's Vulkan where it was built with `glslc`. The CUDA helper goes in none
+sidecar (Metal on a Mac). Each carries candle's Vulkan where it was built with `glslc`; `./moq archive` says so, and
+refuses a helper without it (except on macOS) unless `--cpu-ml-helper` says to package it so. The CUDA helper goes in none
 of them: it is optional, built where the GPU and its toolkit are and installed beside the server's binary
 ([Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process)). Lite has none: it has no built-in
 engine.
