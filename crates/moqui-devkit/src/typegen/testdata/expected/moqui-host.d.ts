@@ -2321,8 +2321,12 @@ interface MoquiMlSampleOptions {
     temperature?: number;
     top_k?: number;
     top_p?: number;
+    /** Drop a token under `min_p` times the most probable one's probability (after top_p). */
+    min_p?: number;
     repetition_penalty?: number;
-    /** The tokens so far, for the repetition penalty: one list, or one per row. */
+    /** vLLM's: subtracted from the logit of each token in `history`. */
+    presence_penalty?: number;
+    /** The tokens so far, for the repetition and presence penalties: one list, or one per row. */
     history?: MoquiMlNumberList | MoquiMlNumberList[];
     seed?: number;
 }

@@ -474,8 +474,16 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      | `repetition_penalty` | 1.0 | |
 
      The model card (Qwen/Qwen4-35B-A3B, "Best Practices") gives no values of its own for coding or tool use: top-k 20
-     in both modes. The GGUF carries the thinking ones (`general.sampling.*`). Our sampler (`ops::sample`) has
-     temperature, top-k, top-p and the repetition penalty; min-p and the presence penalty are to add.
+     in both modes. The GGUF carries the thinking ones (`general.sampling.*`). Our sampler (`ops::sample`) has them all
+     since 2026-12-11 (min-p and vLLM's presence penalty added, `ec.ml.sample` too).
+   - *Sampling with MTP (2026-12-11).* `Qwen4::generate` (`GenerateOptions`: the sample options, `mtp_drafts`, a seed)
+     samples on the host from `sparse_probabilities` (top-k by a linear selection, the steps after it over the
+     candidates). With drafts it is speculative sampling (`ops::sample::speculate`): a draft drawn from the block's
+     distribution is kept with the chance `min(1, p / q)`, else replaced by a draw from `max(0, p - q)`, so the tokens
+     follow the main model's distribution (a unit test draws 200,000 through it). At the thinking settings
+     (temperature 1.0, top-k 20, top-p 0.95) over two GPUs: 100 tok/s plain, 122-124 at one draft (83-84% kept),
+     109-149 at two and three (52-91% kept, by the prompt). Below greedy drafting's 140-163: each draft's and check
+     row's logits cross to the host; a top-k on the GPU would save that.
    - *Several contexts.* A context is its states: the 30 delta-rule layers' state and convolution rows (about 64 MB),
      the PLE rows and n-gram history (small), and the attention caches (and QSA's) to its length. Needed:
      - a context pool: the running context's states on the GPU, the others parked in RAM (60 GB here), copied up

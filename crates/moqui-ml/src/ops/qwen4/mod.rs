@@ -41,7 +41,7 @@ pub use engram::{EngramTable, ENGRAM_TENSOR};
 pub use hyper::{combine, HyperConnection, Mix};
 pub use model::{Placement, Qwen4, Qwen4State};
 pub use moe::{Expert, Experts, Moe};
-pub use mtp::{DraftStats, Mtp, MtpState};
+pub use mtp::{DraftStats, GenerateOptions, Mtp, MtpState};
 pub use ngram::{NgramHash, NgramHistory};
 pub use placement::{KvCache, ModelSizes, PlacementConfig, Plan};
 pub use ple::{Ple, PleState};

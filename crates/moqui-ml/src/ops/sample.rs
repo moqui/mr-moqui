@@ -15,7 +15,13 @@
 //! Sampling the next token (plans/archive/Machine-Learning.md §2.1.1; §2.1.2, `sample`): the steps of transformers'
 //! `generate` in its order (repetition penalty, temperature, top-k, top-p) on one row of logits, then a draw from a
 //! seeded generator of our own (SplitMix64), so a seed gives the same tokens on every platform and release. A
-//! temperature of 0 is greedy (the first highest logit, as `argmax`).
+//! temperature of 0 is greedy (the first highest logit, as `argmax`). vLLM's presence penalty (subtracted from the
+//! logit of each previous token, before the temperature) and min-p (after top-p: a token goes when its probability is
+//! under `min_p` times the highest) are the steps llama.cpp and vLLM add.
+//!
+//! [`sparse_probabilities`] gives the same distribution as its tokens with any probability, for a model's sampling
+//! loop that only reads those (with a top-k, a linear selection in place of a sort of the vocabulary), and
+//! [`speculate`] checks a drafted token against it, as speculative sampling does.
 
 use crate::tensor::{DType, Tensor};
 
@@ -35,6 +41,10 @@ pub struct SampleOptions {
     /// transformers' repetition penalty over the previous tokens: a positive logit divided by it, a negative one
     /// multiplied; 1 is none.
     pub repetition_penalty: f64,
+    /// vLLM's presence penalty: subtracted from the logit of each token among the previous ones; 0 is none.
+    pub presence_penalty: f64,
+    /// Drop a token whose probability (after top-p) is under `min_p` times the highest; `None` or 0 keeps all.
+    pub min_p: Option<f64>,
 }
 
 impl Default for SampleOptions {
@@ -44,6 +54,8 @@ impl Default for SampleOptions {
             top_k: None,
             top_p: None,
             repetition_penalty: 1.0,
+            presence_penalty: 0.0,
+            min_p: None,
         }
     }
 }
@@ -127,8 +139,9 @@ impl Sampler {
     }
 }
 
-/// The distribution one row of logits is sampled from, after the repetition penalty, temperature, top-k and top-p;
-/// for a temperature of 0, all on the highest logit. Logits with a NaN, or with no finite value, are refused.
+/// The distribution one row of logits is sampled from, after the repetition and presence penalties, temperature,
+/// top-k, top-p and min-p; for a temperature of 0, all on the highest logit. Logits with a NaN, or with no finite value,
+/// are refused.
 pub fn probabilities(logits: &[f32], opts: &SampleOptions, previous: &[u32]) -> std::result::Result<Vec<f32>, String> {
     if logits.is_empty() {
         return Err("no logits".to_string());
@@ -140,17 +153,7 @@ pub fn probabilities(logits: &[f32], opts: &SampleOptions, previous: &[u32]) -> 
         return Err("no logit is finite".to_string());
     }
     let mut row = logits.to_vec();
-    if opts.repetition_penalty != 1.0 {
-        let p = opts.repetition_penalty as f32;
-        let mut seen = previous.to_vec();
-        seen.sort_unstable();
-        seen.dedup();
-        for &t in &seen {
-            if let Some(l) = row.get_mut(t as usize) {
-                *l = if *l < 0.0 { *l * p } else { *l / p };
-            }
-        }
-    }
+    penalize(&mut row, opts, previous);
     if opts.temperature == 0.0 {
         let mut one = vec![0.0; row.len()];
         if let Some(slot) = one.get_mut(argmax(&row) as usize) {
@@ -193,7 +196,144 @@ pub fn probabilities(logits: &[f32], opts: &SampleOptions, previous: &[u32]) -> 
             *q /= total;
         }
     }
+    if let Some(m) = opts.min_p.filter(|&m| m > 0.0) {
+        let floor = m as f32 * probs.iter().copied().fold(0.0, f32::max);
+        for q in probs.iter_mut() {
+            if *q < floor {
+                *q = 0.0;
+            }
+        }
+        let total: f32 = probs.iter().sum();
+        for q in probs.iter_mut() {
+            *q /= total;
+        }
+    }
     Ok(probs)
+}
+
+/// The repetition and presence penalties on the previous tokens' logits (each token once).
+fn penalize(row: &mut [f32], opts: &SampleOptions, previous: &[u32]) {
+    if opts.repetition_penalty == 1.0 && opts.presence_penalty == 0.0 {
+        return;
+    }
+    let (p, presence) = (opts.repetition_penalty as f32, opts.presence_penalty as f32);
+    let mut seen = previous.to_vec();
+    seen.sort_unstable();
+    seen.dedup();
+    for &t in &seen {
+        if let Some(l) = row.get_mut(t as usize) {
+            if p != 1.0 {
+                *l = if *l < 0.0 { *l * p } else { *l / p };
+            }
+            *l -= presence;
+        }
+    }
+}
+
+/// [`probabilities`] as the tokens with any probability and their probabilities, the most probable first. With a
+/// top-k the vocabulary is not sorted: its `k` highest are selected in place (and any equal to the `k`th), the rest
+/// of the steps run over those.
+pub fn sparse_probabilities(
+    logits: &[f32],
+    opts: &SampleOptions,
+    previous: &[u32],
+) -> std::result::Result<Vec<(u32, f32)>, String> {
+    if logits.is_empty() {
+        return Err("no logits".to_string());
+    }
+    if logits.iter().any(|l| l.is_nan() || *l == f32::INFINITY) {
+        return Err("the logits hold NaN or +inf".to_string());
+    }
+    let mut row = logits.to_vec();
+    penalize(&mut row, opts, previous);
+    if opts.temperature == 0.0 {
+        return Ok(vec![(argmax(&row), 1.0)]);
+    }
+    let mut cand: Vec<u32> = (0..row.len() as u32).collect();
+    if let Some(k) = opts.top_k.filter(|&k| k > 0 && k < row.len()) {
+        cand.select_nth_unstable_by(k - 1, |&a, &b| row[b as usize].total_cmp(&row[a as usize]));
+        let kth = row[cand[k - 1] as usize];
+        // Any beyond the k-th that equal it stay, as the dense form keeps them.
+        let ties: Vec<u32> = cand[k..].iter().copied().filter(|&i| row[i as usize] == kth).collect();
+        cand.truncate(k);
+        cand.extend(ties);
+    }
+    cand.retain(|&i| row[i as usize].is_finite());
+    if cand.is_empty() {
+        return Err("no logit is finite".to_string());
+    }
+    // Most probable first; among equals the higher index first, so top-p drops the lower index first, as the dense
+    // form's ascending stable order does.
+    cand.sort_by(|&a, &b| row[b as usize].total_cmp(&row[a as usize]).then(b.cmp(&a)));
+    let t = opts.temperature as f32;
+    let max = row[cand[0] as usize] / t;
+    let exps: Vec<f32> = cand.iter().map(|&i| (row[i as usize] / t - max).exp()).collect();
+    let total: f32 = exps.iter().sum();
+    let mut probs: Vec<(u32, f32)> = cand.iter().zip(exps).map(|(&i, e)| (i, e / total)).collect();
+    if let Some(p) = opts.top_p.filter(|&p| p < 1.0) {
+        // As the dense form: from the least probable, a token goes while the probability up to and including it is at
+        // most 1 - p; the most probable always stays.
+        let mut cum = 0.0f64;
+        let mut keep = probs.len();
+        for (rank, &(_, q)) in probs.iter().enumerate().rev() {
+            cum += f64::from(q);
+            if cum <= 1.0 - p && rank > 0 {
+                keep = rank;
+            } else {
+                break;
+            }
+        }
+        probs.truncate(keep);
+        let total: f32 = probs.iter().map(|&(_, q)| q).sum();
+        for (_, q) in probs.iter_mut() {
+            *q /= total;
+        }
+    }
+    if let Some(m) = opts.min_p.filter(|&m| m > 0.0) {
+        let floor = m as f32 * probs[0].1;
+        probs.retain(|&(_, q)| q >= floor);
+        let total: f32 = probs.iter().map(|&(_, q)| q).sum();
+        for (_, q) in probs.iter_mut() {
+            *q /= total;
+        }
+    }
+    Ok(probs)
+}
+
+/// A token drawn from a sparse distribution with a uniform number in `[0, 1)`.
+pub fn draw_sparse(probs: &[(u32, f32)], u: f64) -> u32 {
+    let mut cum = 0.0f64;
+    for &(t, q) in probs {
+        cum += f64::from(q);
+        if u < cum {
+            return t;
+        }
+    }
+    probs.last().map_or(0, |&(t, _)| t)
+}
+
+/// Speculative sampling's check of a drafted token `draft`, drawn from `q`, against the target distribution `p` (both
+/// from [`sparse_probabilities`]): kept with probability `min(1, p(d) / q(d))` (`None`), else a token drawn from what
+/// `p` has over `q` (`max(0, p - q)`, normalized), which then follows in its place. `u` and `v` are uniform numbers in
+/// `[0, 1)`. The tokens that come out are distributed as `p` alone would draw them (Leviathan et al., 2023).
+pub fn speculate(p: &[(u32, f32)], q: &[(u32, f32)], draft: u32, u: f64, v: f64) -> Option<u32> {
+    let at = |d: &[(u32, f32)], t: u32| d.iter().find(|&&(i, _)| i == t).map_or(0.0, |&(_, x)| x);
+    let (pd, qd) = (at(p, draft), at(q, draft));
+    if qd > 0.0 && u < f64::from((pd / qd).min(1.0)) {
+        return None;
+    }
+    let residual: Vec<(u32, f32)> = p
+        .iter()
+        .map(|&(t, x)| (t, (x - at(q, t)).max(0.0)))
+        .filter(|&(_, x)| x > 0.0)
+        .collect();
+    let total: f32 = residual.iter().map(|&(_, x)| x).sum();
+    if total <= 0.0 {
+        // p is q where q drew from (rounding): p itself.
+        return Some(draw_sparse(p, v));
+    }
+    let residual: Vec<(u32, f32)> = residual.into_iter().map(|(t, x)| (t, x / total)).collect();
+    Some(draw_sparse(&residual, v))
 }
 
 /// One token for each row of `logits` with a new sampler seeded by `seed` (see [`Sampler::sample`]).
@@ -212,6 +352,17 @@ fn check(opts: &SampleOptions) -> Result<()> {
         if p.is_nan() || p <= 0.0 || p > 1.0 {
             return Err(Error::invalid(OP, format!("top_p {p} must be in (0, 1]")));
         }
+    }
+    if let Some(m) = opts.min_p {
+        if m.is_nan() || !(0.0..=1.0).contains(&m) {
+            return Err(Error::invalid(OP, format!("min_p {m} must be in [0, 1]")));
+        }
+    }
+    if !opts.presence_penalty.is_finite() {
+        return Err(Error::invalid(
+            OP,
+            format!("presence_penalty {} must be finite", opts.presence_penalty),
+        ));
     }
     if opts.repetition_penalty.is_nan() || opts.repetition_penalty <= 0.0 {
         return Err(Error::invalid(

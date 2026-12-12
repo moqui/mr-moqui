@@ -242,7 +242,7 @@ D35, D40); the catalog sets it for both.
   `truncate(n)` the next append copies the kept positions into new buffers (no longer than the old ones, never
   doubled), so a view taken before is never written; `truncate(n, {in_place: true})` appends into the same buffers
   with no copy, for a script that holds no view past `n` (a chat's cache between turns).
-- `ec.ml.sample(logits, {temperature, top_k, top_p, repetition_penalty, history, seed})`: a token id for `(vocab,)`,
+- `ec.ml.sample(logits, {temperature, top_k, top_p, min_p, repetition_penalty, presence_penalty, history, seed})`: a token id for `(vocab,)`,
   an array for `(batch, vocab)`; temperature 0 is greedy. Without `seed` it draws from `manual_seed`'s generator;
   `new ec.ml.Sampler(seed).sample(logits, opts)` keeps a generator of its own for a decoding loop.
 - `new ec.ml.Grammar(tokenizer, spec)` holds the output to a JSON schema (`{schema}`) or to a tool call (`{tools:

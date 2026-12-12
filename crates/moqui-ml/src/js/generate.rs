@@ -14,7 +14,7 @@
 
 //! Generating (plans/archive/Machine-Learning.md §2.1.2, §2.11): `KVCache` (keys and values grown in place along a
 //! dim),
-//! `sample(logits, {temperature, top_k, top_p, repetition_penalty, history, seed})` and a seeded `Sampler` for a
+//! `sample(logits, {temperature, top_k, top_p, min_p, repetition_penalty, presence_penalty, history, seed})` and a seeded `Sampler` for a
 //! decoding loop, `chat_template(template, messages, {tools, add_generation_prompt, ...extra})`, and `Grammar`, output
 //! held to a JSON schema or a tool call by a mask on the logits (crate::grammar).
 
@@ -78,6 +78,8 @@ fn sample_options(s: &mut Scope<'_>, o: Option<&ObjectRef>) -> Res<SampleOptions
         top_k: top_k.filter(|&k| k > 0),
         top_p: get_num(s, o, "top_p")?,
         repetition_penalty: get_num(s, o, "repetition_penalty")?.unwrap_or(defaults.repetition_penalty),
+        presence_penalty: get_num(s, o, "presence_penalty")?.unwrap_or(defaults.presence_penalty),
+        min_p: get_num(s, o, "min_p")?.filter(|&m| m > 0.0),
     })
 }
 

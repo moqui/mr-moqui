@@ -22,18 +22,22 @@
 //! then the block's own final mixer (`nextn.hc_head_*`) and the main output head: the logits guess the token at
 //! `q + 1`. Its residual stands in for the main model's to draft one more.
 //!
-//! A step of greedy decoding ([`Qwen4::generate_mtp`]):
+//! A step of decoding ([`Qwen4::generate`]):
 //! 1. the block reads the pairs the main model has confirmed since the last step, ending with the last sampled
 //!    token, and drafts from the last; further drafts chain its own residual;
 //! 2. the main model checks the sampled token and the drafts in one call ([`Qwen4::forward_checked`]);
-//! 3. the drafts that match its choice are kept, with its choice after them, and both models' states step back to the
-//!    kept tokens ([`Qwen4::rollback`]; the block's cache drops its drafts' rows).
+//! 3. greedily, the drafts that match its choice are kept, with its choice after them; sampling, each draft is kept
+//!    with the chance speculative sampling gives it (the main model's probability over the block's, at most 1), the
+//!    first one not kept is replaced by a draw from what the main model has over the block, and when all are kept one
+//!    more is drawn from the main model. Both models' states step back to the kept tokens ([`Qwen4::rollback`]; the
+//!    block's cache drops its drafts' rows).
 
 use super::hyper::{combine, HyperConnection};
 use super::model::{Layer, Mixer, Qwen4};
 use super::AttentionState;
 use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::Linear;
+use crate::ops::sample::{draw_sparse, sparse_probabilities, speculate, SampleOptions, Sampler};
 use crate::tensor::{nn, DType, Tensor};
 
 const OP: &str = "qwen4.mtp";
@@ -59,7 +63,16 @@ pub struct MtpState {
     pub attn: AttentionState,
 }
 
-/// What [`Qwen4::generate_mtp`] did.
+/// How [`Qwen4::generate`] picks each token.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GenerateOptions {
+    pub sample: SampleOptions,
+    /// Tokens the MTP block drafts a step (0 for none, as without the block).
+    pub mtp_drafts: usize,
+    pub seed: u64,
+}
+
+/// What [`Qwen4::generate`] did.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DraftStats {
     /// Main model checks.
@@ -129,7 +142,7 @@ impl Qwen4 {
     }
 
     /// Greedy decoding of `n` tokens after `prompt`, drafting `drafts` tokens a step with the MTP block, for contexts
-    /// of at most `max_len`. Gives the tokens and what the drafting did.
+    /// of at most `max_len` ([`Self::generate`] at temperature 0).
     pub fn generate_mtp(
         &self,
         prompt: &[u32],
@@ -137,8 +150,58 @@ impl Qwen4 {
         drafts: usize,
         max_len: usize,
     ) -> Result<(Vec<u32>, DraftStats)> {
-        if prompt.is_empty() || drafts == 0 {
-            return Err(Error::op(OP, &[], "a prompt and at least one draft a step"));
+        let opts = GenerateOptions {
+            sample: SampleOptions {
+                temperature: 0.0,
+                ..SampleOptions::default()
+            },
+            mtp_drafts: drafts,
+            seed: 0,
+        };
+        self.generate(prompt, n, &opts, max_len)
+    }
+
+    /// `n` tokens after `prompt`, for contexts of at most `max_len`: sampled with `opts.sample` (greedy at temperature
+    /// 0), the penalties over the tokens generated so far (vLLM's presence penalty), from a generator seeded by
+    /// `opts.seed`. With `opts.mtp_drafts` and the MTP block loaded, the block drafts that many a step and the main
+    /// model checks them in one call: greedily, a draft is kept while it is the main model's choice; sampling, by
+    /// speculative sampling ([`crate::ops::sample::speculate`]), so the tokens follow the main model's distribution.
+    pub fn generate(
+        &self,
+        prompt: &[u32],
+        n: usize,
+        opts: &GenerateOptions,
+        max_len: usize,
+    ) -> Result<(Vec<u32>, DraftStats)> {
+        if prompt.is_empty() {
+            return Err(Error::op(OP, &[], "an empty prompt"));
+        }
+        let greedy = opts.sample.temperature == 0.0;
+        let mut rng = Sampler::new(opts.seed);
+        let mut out: Vec<u32> = Vec::with_capacity(n);
+        // A distribution over the next token after the tokens generated and `extra` (drafts not yet kept).
+        let dist = |logits: &[f32], out: &[u32], extra: &[u32]| -> Result<Vec<(u32, f32)>> {
+            let mut previous = out.to_vec();
+            previous.extend_from_slice(extra);
+            sparse_probabilities(logits, &opts.sample, &previous).map_err(|m| Error::op(OP, &[], m))
+        };
+        let mut stats = DraftStats::default();
+        let drafts = if self.mtp.is_some() { opts.mtp_drafts } else { 0 };
+        if drafts == 0 {
+            let mut state = self.state(max_len)?;
+            let mut logits = self.forward(prompt, &mut state)?;
+            while out.len() < n {
+                let next = if greedy {
+                    argmax(&logits)
+                } else {
+                    draw_sparse(&dist(&logits, &out, &[])?, rng.next_f64())
+                };
+                out.push(next);
+                if out.len() < n {
+                    logits = self.forward(&[next], &mut state)?;
+                }
+            }
+            return Ok((out, stats));
         }
         let mut state = self.state(max_len)?;
         let mut mtp = self.mtp_state(max_len)?;
@@ -160,23 +223,39 @@ impl Qwen4 {
             prev = h.narrow(0, t - 1, 1).op(OP, &[("h", &h)])?;
             logits = l;
         }
-        let first = argmax(&logits);
-        let mut out = vec![first];
-        let mut stats = DraftStats::default();
+        let first = if greedy {
+            argmax(&logits)
+        } else {
+            draw_sparse(&dist(&logits, &out, &[])?, rng.next_f64())
+        };
+        out.push(first);
         // The pairs the block has yet to read: the main model's residuals and the tokens after them.
         let (mut pend_h, mut pend_t) = (prev, vec![first]);
         while out.len() < n {
-            // 1. Drafts: the confirmed pairs, then a chain of the block's own residual.
+            // 1. Drafts: the confirmed pairs, then a chain of the block's own residual; sampling, each drawn from the
+            //    block's distribution, kept for the check.
             let (res, l) = self.mtp_forward(&pend_h, &pend_t, &mut mtp)?;
             // The chained drafts' rows go: the cache's length and the indexer's state back to the confirmed pairs'.
             let confirmed = mtp.attn.len;
             let confirmed_index = mtp.attn.index.clone();
-            let mut drafted = vec![argmax_rows(&l)?[0]];
+            let mut drafted: Vec<u32> = Vec::with_capacity(drafts);
+            let mut qs: Vec<Vec<(u32, f32)>> = Vec::with_capacity(drafts);
             let mut last = res.narrow(0, pend_t.len() - 1, 1).op(OP, &[("res", &res)])?;
-            while drafted.len() < drafts {
-                let (res, l) = self.mtp_forward(&last, &drafted[drafted.len() - 1..], &mut mtp)?;
-                drafted.push(argmax_rows(&l)?[0]);
+            let mut l = l;
+            loop {
+                if greedy {
+                    drafted.push(argmax_rows(&l)?[0]);
+                } else {
+                    let q = dist(&row(&l, 0)?, &out, &drafted)?;
+                    drafted.push(draw_sparse(&q, rng.next_f64()));
+                    qs.push(q);
+                }
+                if drafted.len() == drafts {
+                    break;
+                }
+                let (res, next) = self.mtp_forward(&last, &drafted[drafted.len() - 1..], &mut mtp)?;
                 last = res;
+                l = next;
             }
             mtp.attn.len = confirmed;
             mtp.attn.index = confirmed_index;
@@ -184,18 +263,40 @@ impl Qwen4 {
             let mut batch = vec![*out.last().expect("a token")];
             batch.extend_from_slice(&drafted);
             let (h, l) = self.forward_checked(&batch, &mut state)?;
-            let chosen = argmax_rows(&l)?;
-            // 3. The drafts the main model agrees with, and its choice after them.
-            let kept = drafted.iter().zip(&chosen).take_while(|(a, b)| a == b).count();
+            // 3. The drafts kept, and the main model's token after them.
+            let (kept, after) = if greedy {
+                let chosen = argmax_rows(&l)?;
+                let kept = drafted.iter().zip(&chosen).take_while(|(a, b)| a == b).count();
+                (kept, chosen[kept])
+            } else {
+                let mut kept = 0;
+                let mut after = None;
+                for i in 0..drafts {
+                    let p = dist(&row(&l, i)?, &out, &drafted[..i])?;
+                    let (u, v) = (rng.next_f64(), rng.next_f64());
+                    match speculate(&p, &qs[i], drafted[i], u, v) {
+                        None => kept += 1,
+                        Some(t) => {
+                            after = Some(t);
+                            break;
+                        }
+                    }
+                }
+                let after = match after {
+                    Some(t) => t,
+                    None => draw_sparse(&dist(&row(&l, drafts)?, &out, &drafted)?, rng.next_f64()),
+                };
+                (kept, after)
+            };
             self.rollback(&mut state, kept + 1)?;
             out.extend_from_slice(&drafted[..kept]);
-            out.push(chosen[kept]);
+            out.push(after);
             stats.steps += 1;
             stats.drafted += drafted.len();
             stats.accepted += kept;
             pend_h = h.narrow(0, 0, kept + 1).op(OP, &[("h", &h)])?;
             pend_t = drafted[..kept].to_vec();
-            pend_t.push(chosen[kept]);
+            pend_t.push(after);
         }
         out.truncate(n);
         Ok((out, stats))
@@ -217,6 +318,11 @@ fn argmax(logits: &[f32]) -> u32 {
         }
     }
     best as u32
+}
+
+/// Row `i` of `logits` `(rows, vocab)` on the host.
+fn row(logits: &Tensor, i: usize) -> Result<Vec<f32>> {
+    (|| logits.get(i)?.to_dtype(DType::F32)?.to_vec1::<f32>())().op(OP, &[("logits", logits)])
 }
 
 /// Each row's largest logit's index, on the logits' device.

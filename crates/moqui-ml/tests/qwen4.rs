@@ -902,6 +902,42 @@ fn mtp_on_cuda() {
             }
         }
     }
+    // Sampling (the model card's thinking settings, MOQUI_QWEN4_TEMP for another temperature): plain, then drafting;
+    // a seed gives the same tokens again.
+    let sample = moqui_ml::ops::SampleOptions {
+        temperature: std::env::var("MOQUI_QWEN4_TEMP")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.0),
+        top_k: Some(20),
+        top_p: Some(0.95),
+        ..Default::default()
+    };
+    for r in &REFERENCE {
+        for drafts in 0..=3 {
+            let opts = moqui_ml::ops::qwen4::GenerateOptions {
+                sample,
+                mtp_drafts: drafts,
+                seed: 42,
+            };
+            let started = std::time::Instant::now();
+            let (got, stats) = model.generate(r.prompt, n, &opts, 4096).unwrap();
+            let took = started.elapsed().as_secs_f32();
+            println!(
+                "{} sampled at {}, {drafts} drafts: {:.1} tok/s with the prompt, {}/{} drafts accepted ({:.0}%)",
+                r.name,
+                sample.temperature,
+                n as f32 / took,
+                stats.accepted,
+                stats.drafted,
+                100.0 * stats.accepted as f32 / stats.drafted.max(1) as f32
+            );
+            if drafts == 2 {
+                let (again, _) = model.generate(r.prompt, n, &opts, 4096).unwrap();
+                assert_eq!(again, got, "a seed's tokens again");
+            }
+        }
+    }
 }
 
 /// Past QSA's 2048 positions: 3000 tokens of text (`testdata/qwen4/long_3000.json`; `MOQUI_QWEN4_LONG=12000` for
