@@ -1261,34 +1261,36 @@ fn timings_of_the_real_ggufs() {
             (output - 1.0).max(1.0) / decode_ms * 1000.0,
             resident_mib()
         );
-        if std::env::var_os("CANDLE_VULKAN_PROFILE").is_some() {
-            // the prompt's own profile: another 500 tokens and one token out
+        // As llama-bench measures (pp512, tg128), best of three: a prompt of about 500 tokens alone (one token out,
+        // each round's text new to the cache), and 128 tokens decoded after a short prompt. With
+        // CANDLE_VULKAN_PROFILE=1, the GPU time by kernel of the last round of each.
+        let (mut pp, mut tg) = (0f64, 0f64);
+        for round in 0..3 {
             let (_, first) = generate(
                 &session,
-                json!([user(&"A lazy dog sleeps under the quick brown fox. ".repeat(50))]),
+                json!([user(&format!(
+                    "Round {round}. {}",
+                    "A lazy dog sleeps under the quick brown fox. ".repeat(50)
+                ))]),
                 json!({"temperature": 0, "max_tokens": 1, "enable_thinking": false}),
             );
-            let t = &first["timings"];
-            println!(
-                "  prompt alone: {} tokens in {:.0} ms",
-                first["usage"]["input"],
-                t["prefill_ms"].as_f64().unwrap_or(0.0)
-            );
-            common::print_vulkan_profile("prompt alone", device);
-            // the decode's own profile: a short prompt and 128 tokens
+            let ms = first["timings"]["prefill_ms"].as_f64().unwrap().max(1.0);
+            pp = pp.max(first["usage"]["input"].as_f64().unwrap() / ms * 1000.0);
+        }
+        common::print_vulkan_profile("prompt alone", device);
+        for _ in 0..3 {
             let (_, decode) = generate(
                 &session,
                 json!([user("Count from one to a hundred, in words.")]),
                 json!({"temperature": 0, "max_tokens": 128, "enable_thinking": false}),
             );
-            let t = &decode["timings"];
-            println!(
-                "  decode alone: {} tokens in {:.0} ms",
-                decode["usage"]["output"],
-                t["decode_ms"].as_f64().unwrap_or(0.0)
-            );
-            common::print_vulkan_profile("decode alone", device);
+            let ms = decode["timings"]["decode_ms"].as_f64().unwrap().max(1.0);
+            tg = tg.max((decode["usage"]["output"].as_f64().unwrap() - 1.0).max(1.0) / ms * 1000.0);
         }
+        common::print_vulkan_profile("decode alone", device);
+        println!(
+            "  {entry} | {device:?} | prompt alone {pp:.0} tok/s | 128 decoded after a short prompt {tg:.1} tok/s"
+        );
         drop(session);
         engine.shutdown();
     }
