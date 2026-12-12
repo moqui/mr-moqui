@@ -8435,15 +8435,18 @@ dependencies = [
  "moqui-ml-meta",
  "moqui-ml-proto",
  "rcgen",
+ "reqwest",
  "rustix 1.1.6",
  "rustls",
  "seccompiler",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "socket2",
  "subtle",
  "tokio",
  "tokio-rustls",
+ "toml",
  "tracing",
 ]
 

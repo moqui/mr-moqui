@@ -15,7 +15,9 @@
 //! The built binary's serve mode (plans/Candle-Vulkan.md §6, RH2): `moqui-ml-helper serve` under its sandbox
 //! (Landlock and seccomp on Linux), over HTTPS with a key, answering a chat; refused a model's files that came after it
 //! was confined (Landlock holding it); serving off loopback only confined; and refusing to start off loopback without
-//! keys. The routes one by one are the library's tests (`src/api/tests.rs`).
+//! keys. A standalone helper (RH3) serving from its TOML settings, writing out the scripts it carries, listing its
+//! catalog and refusing to pull a model no catalog has. The routes one by one are the library's tests
+//! (`src/api/tests.rs`), the standalone settings, scripts and `pull` against a local server `src/standalone/tests.rs`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -183,13 +185,20 @@ fn start(
 ) -> (Running, u16, Vec<String>, std::sync::mpsc::Receiver<String>) {
     let keys = dir.join("keys");
     std::fs::write(&keys, format!("{KEY}\n")).unwrap();
+    let mut command = helper();
+    command
+        .args(["serve", "--listen", listen, "--config"])
+        .arg(settings(dir))
+        .arg("--keys")
+        .arg(&keys)
+        .args(extra);
+    run(command)
+}
+
+/// The helper `command` serving: as [`start`].
+fn run(mut command: Command) -> (Running, u16, Vec<String>, std::sync::mpsc::Receiver<String>) {
     let mut child = Running(
-        helper()
-            .args(["serve", "--listen", listen, "--config"])
-            .arg(settings(dir))
-            .arg("--keys")
-            .arg(&keys)
-            .args(extra)
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -376,4 +385,102 @@ fn the_binary_will_not_serve_off_loopback_without_keys() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("--keys is required"));
+}
+
+/// A standalone helper (plans/Candle-Vulkan.md §6, RH3) serves from its TOML settings alone, its listener and keys
+/// read from there: a catalog of its own beside the framework's, with a script directory of its own, under its
+/// sandbox.
+#[test]
+fn the_binary_serves_from_standalone_settings() {
+    let dir = Scratch::new("standalone");
+    let weights = safetensors();
+    std::fs::create_dir_all(dir.join("models/tiny")).unwrap();
+    std::fs::write(dir.join("models/tiny/model.safetensors"), &weights).unwrap();
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(dir.join("scripts/tiny.js"), EMBED).unwrap();
+    let sha256: String = {
+        use sha2::Digest;
+        sha2::Sha256::digest(&weights)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let catalog = json!({"format": 1, "models": [{
+        "id": "tiny", "mode": "embed", "script": "component://framework/ml/tiny.js",
+        "files": [{"path": "model.safetensors", "url": "https://models.example/tiny", "sha256": sha256,
+            "size": weights.len()}],
+        "licence": {"code": "MIT", "weights": "MIT"}, "attribution": "Test", "embedding": {"dims": 4},
+    }]});
+    std::fs::write(dir.join("catalog.json"), catalog.to_string()).unwrap();
+    std::fs::write(dir.join("keys"), format!("{KEY}\n")).unwrap();
+    let settings = dir.join("helper.toml");
+    std::fs::write(
+        &settings,
+        "listen = \"127.0.0.1:0\"\nkeys = \"keys\"\ncatalogs = [\"catalog.json\"]\nscripts = \"scripts\"\n\
+         device = \"cpu\"\n\n[[model]]\nid = \"tiny\"\n",
+    )
+    .unwrap();
+    let mut command = helper();
+    command.arg("serve").arg("--config").arg(&settings);
+    let (child, port, mut lines, log) = run(command);
+    let (status, answer) = post(
+        connect(port),
+        "/v1/embeddings",
+        &json!({"model": "tiny", "input": "abc"}),
+    );
+    drop(child);
+    lines.extend(log.try_iter());
+    assert_eq!(status, 200, "{answer}\n{lines:#?}");
+    assert_eq!(answer["data"][0]["embedding"], json!([1.0, 0.0, 0.0, 0.0]));
+    if landlock() {
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("held by Landlock to its directories")),
+            "{lines:#?}"
+        );
+    }
+}
+
+/// With nothing but a models location, it writes out the scripts it carries and serves nothing it has not downloaded;
+/// `list` shows the framework's catalog, and `pull` refuses a model no catalog has, before any network.
+#[test]
+fn the_binary_writes_out_its_scripts_lists_its_catalog_and_pulls_only_catalog_models() {
+    let dir = Scratch::new("carried");
+    let models = dir.join("models");
+    let output = helper()
+        .args(["serve", "--listen", "127.0.0.1:0", "--models"])
+        .arg(&models)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(said.contains("no model to offer"), "{said}");
+    let written: Vec<PathBuf> = std::fs::read_dir(models.join(".scripts"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(written.len(), 1, "{written:?}");
+    for file in ["catalog.json", "chat.js", "qwen3_embed.js", "lib/transformer.js"] {
+        assert!(written[0].join(file).is_file(), "{file}");
+    }
+
+    let output = helper().args(["list", "--models"]).arg(&models).output().unwrap();
+    let listed = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        listed
+            .lines()
+            .any(|line| line.starts_with("qwen3-embedding-0.6b") && line.ends_with("missing")),
+        "{listed}"
+    );
+
+    let output = helper()
+        .args(["pull", "nothing-such", "--models"])
+        .arg(&models)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("in no catalog"));
+    assert_eq!(helper().arg("pull").output().unwrap().status.code(), Some(2));
 }

@@ -12,10 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The serve mode's settings (plans/Candle-Vulkan.md §6, RH2): a JSON file of the `configure` the server would send
-//! (the engine's settings, the script and library directories, the kernel cache and the spill directory) and the
-//! models it offers, each the engine's model spec, named by its id. Read in this one place, so the standalone settings
-//! of RH3 come in here too.
+//! The serve mode's settings (plans/Candle-Vulkan.md §6, RH2, RH3), read in this one place, in either of two forms:
+//!
+//! - **Standalone** (RH3, [`crate::standalone`]): a TOML file (`--config helper.toml`) and flags (`--models`,
+//!   `--model`, ...) naming catalog models with their own settings, which this builds into the `configure` and model
+//!   specs the server would, with the framework's scripts and catalog from the binary.
+//! - **Raw** (RH2): a JSON file (`--config <file>.json`) of the `configure` the server would send (the engine's
+//!   settings, the script and library directories, the kernel cache and the spill directory) and the models it offers,
+//!   each the engine's model spec, named by its id:
 //!
 //! ```json
 //! {"configure": {"engine": {...}, "lib_roots": [], "script_roots": [], "kernel_cache": null, "spill": null},
@@ -30,7 +34,7 @@ use moqui_ml_proto::types as w;
 use serde_json::Value as Json;
 
 /// The modes a model offered may be of, and the routes each answers.
-const SERVED: [Mode; 5] = [Mode::Chat, Mode::Embed, Mode::Stt, Mode::Tts, Mode::Classify];
+pub(crate) const SERVED: [Mode; 5] = [Mode::Chat, Mode::Embed, Mode::Stt, Mode::Tts, Mode::Classify];
 
 /// What a serve-mode helper runs with.
 #[derive(Clone, Debug)]
@@ -52,6 +56,44 @@ impl Config {
         }
         paths
     }
+}
+
+/// The settings of the command line's `flags`, and the standalone settings when they are that form (what `serve`'s
+/// listener, keys and certificate default to).
+pub struct Loaded {
+    pub config: Config,
+    pub standalone: Option<crate::standalone::Settings>,
+}
+
+/// The settings of `flags`: the raw form when `--config` names a `.json` file (no other setting flag then), else the
+/// standalone settings of the TOML file it names, or of the flags alone.
+///
+/// # Errors
+///
+/// The settings do not read, or offer no model.
+pub fn load(flags: &crate::standalone::Flags) -> Result<Loaded, String> {
+    let raw = flags
+        .config
+        .as_deref()
+        .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")));
+    if let Some(path) = raw {
+        if flags.any_but_config() {
+            return Err(format!(
+                "{} is the raw settings (a configure and model specs): --models, --model and the other setting flags                  are the standalone settings' (a .toml file)",
+                path.display()
+            ));
+        }
+        return Ok(Loaded {
+            config: read(path)?,
+            standalone: None,
+        });
+    }
+    let settings = crate::standalone::settings::read(flags)?;
+    let standalone = crate::standalone::Standalone::open(settings)?;
+    Ok(Loaded {
+        config: standalone.config()?,
+        standalone: Some(standalone.settings),
+    })
 }
 
 /// The settings in the file at `path`.

@@ -16,9 +16,14 @@
 //! sandbox holds (the settings, the keys, the certificate and its key, the listener).
 //!
 //! ```text
-//! moqui-ml-helper serve --listen <address:port> --config <file> [--keys <file>] [--tls-cert <pem> --tls-key <pem>]
-//!     [--allow-unconfined]
+//! moqui-ml-helper serve --listen <address:port> [--config <file>] [--keys <file>] [--tls-cert <pem> --tls-key <pem>]
+//!     [--models <dir>] [--model <id>]... [--scripts <dir>] [--engine <name>] [--device <name>]
+//!     [--max-memory-mb <n>] [--max-concurrent <n|auto>] [--allow-unconfined]
 //! ```
+//!
+//! The settings are a standalone helper's ([`crate::standalone::settings`]: a TOML `--config` and the setting flags
+//! over it, whose `listen`, `keys`, `tls-cert` and `tls-key` the flags of those names override), or the raw JSON form
+//! (`--config <file>.json`, [`config`]).
 //!
 //! A listener on an address other than loopback needs keys (the helper refuses to start without them), and serves
 //! only under its sandbox (Landlock and seccomp both held) unless `--allow-unconfined` says otherwise; without TLS the
@@ -28,18 +33,22 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use super::{config, tls, Keys, Limits, Setup};
+use crate::standalone::{Flags, Settings};
 
 /// The exit code of arguments or settings the helper cannot serve with.
 pub const EXIT_USAGE: i32 = 2;
 
-const USAGE: &str = "usage: moqui-ml-helper serve --listen <address:port> --config <file> [--keys <file>] \
-                     [--tls-cert <pem file> --tls-key <pem file>] [--allow-unconfined]";
+const USAGE: &str = "usage: moqui-ml-helper serve --listen <address:port> [--config <settings.toml | raw.json>] \
+                     [--keys <file>] [--tls-cert <pem file> --tls-key <pem file>] [--models <dir>] \
+                     [--model <id>]... [--scripts <dir>] [--engine <auto|candle|burn>] [--device <name>] \
+                     [--max-memory-mb <n>] [--max-concurrent <n|auto>] [--allow-unconfined]";
 
 /// The serve mode's arguments.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Args {
     pub listen: Option<String>,
-    pub config: Option<PathBuf>,
+    /// `--config` and the standalone settings' flags.
+    pub flags: Flags,
     pub keys: Option<PathBuf>,
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
@@ -70,9 +79,11 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                 .or_else(|| args.next().cloned())
                 .ok_or_else(|| format!("{name} needs a value"))
         };
+        if parsed.flags.take(name, &mut value)? {
+            continue;
+        }
         match name {
             "--listen" => parsed.listen = Some(value()?),
-            "--config" => parsed.config = Some(PathBuf::from(value()?)),
             "--keys" => parsed.keys = Some(PathBuf::from(value()?)),
             "--tls-cert" => parsed.tls_cert = Some(PathBuf::from(value()?)),
             "--tls-key" => parsed.tls_key = Some(PathBuf::from(value()?)),
@@ -89,12 +100,22 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
 ///
 /// What is missing or does not read, or the listener not bound.
 pub fn setup(args: &Args) -> Result<Setup, String> {
-    let listen = args.listen.as_deref().ok_or("--listen is required")?;
+    let config::Loaded { config, standalone } = config::load(&args.flags)?;
+    // the standalone settings' listener, keys and certificate where the flags give none
+    let file = standalone.as_ref();
+    let listen = args
+        .listen
+        .clone()
+        .or_else(|| file.and_then(|settings| settings.listen.clone()))
+        .ok_or("--listen is required (or listen in the settings)")?;
     let address: SocketAddr = listen
         .parse()
         .map_err(|error| format!("--listen {listen} is not an address and port: {error}"))?;
-    let config = config::read(args.config.as_deref().ok_or("--config is required")?)?;
-    let keys = args.keys.as_deref().map(Keys::read).transpose()?;
+    let or_file = |flag: &Option<PathBuf>, of: fn(&Settings) -> &Option<PathBuf>| {
+        flag.clone().or_else(|| file.and_then(|settings| of(settings).clone()))
+    };
+    let keys = or_file(&args.keys, |settings| &settings.keys);
+    let keys = keys.as_deref().map(Keys::read).transpose()?;
     let loopback = address.ip().to_canonical().is_loopback();
     if keys.is_none() && !loopback {
         return Err(format!(
@@ -102,7 +123,9 @@ pub fn setup(args: &Args) -> Result<Setup, String> {
              who reaches the port"
         ));
     }
-    let tls = match (&args.tls_cert, &args.tls_key) {
+    let tls_cert = or_file(&args.tls_cert, |settings| &settings.tls_cert);
+    let tls_key = or_file(&args.tls_key, |settings| &settings.tls_key);
+    let tls = match (&tls_cert, &tls_key) {
         (Some(cert), Some(key)) => Some(tls::server_config(cert, key)?),
         (None, None) => None,
         _ => return Err("--tls-cert and --tls-key go together".to_string()),
