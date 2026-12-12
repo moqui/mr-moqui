@@ -46,6 +46,9 @@ members = [
     # an engine helper process (plans/archive/ML-Helper.md §2.1, H-3).
     "crates/moqui-ml-meta",
     "crates/moqui-ml-proto",
+    # OpenAI's API for the built-in engine's models, which the gateway and the helper's serve mode both speak
+    # (plans/Candle-Vulkan.md §6, RH1); no candle and no framework.
+    "crates/moqui-ml-api",
     # The engine in a helper process the server supervises (plans/archive/ML-Helper.md §2.1, H-4): the server links no
     # candle.
     "crates/moqui-ml-helper",
@@ -151,6 +154,9 @@ moqui-ml = { path = "crates/moqui-ml" }
 # server and an engine helper (plans/archive/ML-Helper.md §2.1, H-3).
 moqui-ml-meta = { path = "crates/moqui-ml-meta" }
 moqui-ml-proto = { path = "crates/moqui-ml-proto" }
+# OpenAI's API for the built-in engine: requests read, answers and streams written, tool calls read from a model's text
+# (plans/Candle-Vulkan.md §6); moqui-llm's gateway links it.
+moqui-ml-api = { path = "crates/moqui-ml-api" }
 # The engine's helper binary and its serve loop (plans/archive/ML-Helper.md §2.1, H-4); moqui-llm's tests run its loop
 # in their own process.
 moqui-ml-helper = { path = "crates/moqui-ml-helper" }
