@@ -23,6 +23,7 @@
 //! engine's tensors, `(T, ...)` with `T` the tokens of one sequence.
 
 pub mod attention;
+pub mod context;
 pub mod delta_net;
 pub mod engram;
 pub mod hyper;
@@ -36,6 +37,7 @@ pub mod qsa;
 pub mod row_cache;
 
 pub use attention::{Attention, AttentionState};
+pub use context::Context;
 pub use delta_net::{DeltaState, GatedDeltaNet};
 pub use engram::{EngramTable, ENGRAM_TENSOR};
 pub use hyper::{combine, HyperConnection, Mix};

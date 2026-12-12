@@ -495,7 +495,28 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        each context's rows to its own states and cache, the weights read once for all), which is what makes several
        users cost less than one each;
      - the plan's sizing per context, and the engine's admission over contexts (how many resident, how many parked).
-6. **Then the engine (§5).**
+6. **The engine (§5), first version done (2026-12-11).** Qwen4 is a catalog model (`qwen4-35b-a3b-ud-q4_k_xl`,
+   Unsloth's UD-Q4_K_XL at its pinned revision) run by `ml/qwen4.js` over `ec.ml.Qwen4`, as §5 decided: the script in
+   control of the prompt, the conversation and the streaming; the forward pass, sampling and drafting in Rust.
+   - *A context* (`ops::qwen4::Context`) is a sequence's states and its pending token: `prefill`, `step` (one token, or
+     the block's drafts the main model keeps and the token after them), `logits` and `accept` (a grammar's own
+     choice), `snapshot`. `Qwen4::generate` is now a loop over it. A snapshot shares the caches (only one of a context
+     and its snapshots goes on), so the script makes one context at load, sized for the whole context, and a
+     snapshot of it for each conversation: the caches are allocated once.
+   - *The script* has `chat.js`'s contract; their text side is `lib/chat_text.js` (the template, untrusted text, tool
+     calls held to a grammar, stops), moved out of `chat.js`. It keeps one conversation, the whole of it and a
+     snapshot where its messages end (Qwen's template drops earlier turns' reasoning, so a turn starts again from
+     there); the recurrent layers cannot be cut back to a common prefix. A grammar's tokens go a step at a time without
+     drafts.
+   - *Admission.* The catalog settings' `places_itself`: the engine charges the host the working memory alone and
+     leaves the GPUs to the model's own plan (which reads their free memory and refuses a load that does not fit).
+   - *On the way:* the tokenizer's `qwen4` pre-tokenizer (Qwen3.5's split, merges ignored for whole words, NFC as
+     Qwen's tokenizer.json has it, which llama.cpp skips); transformers' `{% generation %}` template tag.
+   - *Measured* (`chat_on_cuda`, through the session engine): greedy turns 110 to 160 tok/s, a sampled reasoning
+     reply 130 (79% of drafts kept), a paragraph of prose 94 (36% kept, the presence penalty no part of it); a tool
+     call held to its grammar 75. Through the server's built-in engine (`qwen4_answers_through_its_binding`), the
+     first open 54 s with the files' SHA-256 checks, a title in 0.35 s.
+   - *Next:* several contexts (above); a grammar's mask on the GPU with drafting; the sampled path's top-k on the GPU.
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
 

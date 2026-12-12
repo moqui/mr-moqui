@@ -70,7 +70,7 @@ fn this_cache(s: &mut Scope<'_>, what: &str) -> Res<Rc<Cache>> {
 }
 
 /// The sampling options of an options object.
-fn sample_options(s: &mut Scope<'_>, o: Option<&ObjectRef>) -> Res<SampleOptions> {
+pub(crate) fn sample_options(s: &mut Scope<'_>, o: Option<&ObjectRef>) -> Res<SampleOptions> {
     let defaults = SampleOptions::default();
     let top_k = get_num(s, o, "top_k")?.map(|k| k.max(0.0) as usize);
     Ok(SampleOptions {

@@ -41,7 +41,7 @@ resource or network access, and weight files only inside the model's directory. 
 | `stt` | `transcribe(model, pcm16k, {language, timestamps})`, or `open(model, opts)` giving `push(pcm)` and `finish()` |
 | `tts` | `voices(model)`, `speak(model, text, {voice, rate}, onFrame)` |
 | `vad` | `open(model)` giving `push(pcm)` |
-| `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` |
+| `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` (`ml/chat.js`, `ml/qwen4.js`; their text side is `lib/chat_text.js`) |
 
 A callback that returns `false` ends a `speak` or `generate` loop. A script may have `reset(model)`, which gives the
 next caller of the session its model (the framework's chat script keeps its conversations' caches there). The session's interrupt stops a script that does
@@ -267,7 +267,35 @@ D35, D40); the catalog sets it for both.
   `namespace`, Python's string and dict methods, `raise_exception`, `strftime_now`, and Python's `tojson`). Every
   extra option is a template variable (`enable_thinking`, `bos_token`). A template is downloaded data and renders
   natively, so a render is bounded: minijinja's fuel (2,000,000: one per instruction and per 64 bytes made), 50
-  levels of recursion and 4 MiB of output; past any of them it throws.
+  levels of recursion and 4 MiB of output; past any of them it throws. transformers' own `{% generation %}` tag
+  (it marks the assistant's text for training; Qwen4's template has it) renders its body as it is.
+
+## Whole models in Rust
+
+A model whose forward pass, sampling and drafting run whole in Rust, the script rendering, keeping and streaming
+(plans/Qwen4-Local.md §5; `ml/qwen4.js`).
+
+- `new ec.ml.Qwen4(body, engram, {device, second_device, context, kv_cache, mtp, prefill_chunk, cpu_expert_layers,
+  engram_cache_mb, reserve_mb, decode_threads})`: Qwen4 (`qwen4exp`) from its body's and its engram's GGUF, placed by
+  its own plan on `device` (the session's by default), `second_device` (`auto`, the default: another CUDA GPU, used
+  only when the first lacks room; `none`; `cuda:N`) and the RAM, its attention cache sized for `context` tokens
+  (8192) at `kv_cache` (`auto`, `f32`, `f16`, `fp8`), with the multi-token prediction block unless `mtp` is false. A
+  plan that does not fit refuses the load. `plan` (what went where), `context_length`, `mtp`, `meta(key)` (the body's
+  GGUF metadata), `tokenizer()` (the body's), and `context({seed})`: a `Qwen4Context` for the context length, its
+  caches allocated then.
+- A `Qwen4Context`: `prefill(ids)` runs tokens after the context's; `step({temperature, top_k, top_p, min_p,
+  presence_penalty, repetition_penalty, drafts})` decides the next tokens and gives them (one, or with `drafts` the
+  block's drafts the model keeps and the token after them, by speculative sampling when sampling, so they follow the
+  model's distribution); `logits()` the next token's logits `(vocab,)` and `accept(id)` a caller's own choice of it
+  (a grammar's). A step's last token is decided, not yet run: `pending`, after `tokens` (the tokens run); `length`
+  both, `max_len`, `stats` (`{steps, drafted, accepted}` of the block), `drop_pending()`, `reseed(seed)`.
+  `snapshot()` is a context as this one stands, sharing its caches: of a context and its snapshots only one goes on
+  (going on writes the caches past their shared length), so a script makes one context and a snapshot of it for each
+  sequence, and keeps a snapshot to go back to (a turn's prompt where the messages end). The recurrent layers'
+  state cannot be cut back to a shorter length, so a script goes back only to a snapshot.
+
+The model and its contexts declare no bytes to the collector: the engine admits such a model by its catalog
+settings' `places_itself` (its working memory on the host; the GPUs its plan's to check).
 
 ## Audio
 

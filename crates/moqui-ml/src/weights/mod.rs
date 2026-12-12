@@ -53,6 +53,7 @@ use crate::tensor::{DType, Device, Tensor};
 pub use cache::{cached_count, Verify};
 #[cfg(test)]
 pub(crate) use cache::{is_cached, reads};
+pub(crate) use gguf::value_to_json as gguf_value_to_json;
 
 /// One tensor of a checkpoint.
 #[derive(Debug, Clone)]

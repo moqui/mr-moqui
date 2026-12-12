@@ -2346,6 +2346,46 @@ interface MoquiMlGrammar {
     reset(): void;
 }
 
+/** Qwen4, whole in Rust (`ml/qwen4.js`): placed by its own plan over the GPUs and the RAM. */
+interface MoquiMlQwen4 {
+    /** What its plan put where. */
+    readonly plan: string;
+    /** The tokens its attention cache is sized for. */
+    readonly context_length: number;
+    /** Whether it has its multi-token prediction block. */
+    readonly mtp: boolean;
+    /** A value of the body's GGUF metadata. */
+    meta(key: string): unknown;
+    /** The body's tokenizer. */
+    tokenizer(): MoquiMlTokenizer;
+    /** A context for the context length, its caches allocated now. */
+    context(options?: { seed?: number }): MoquiMlQwen4Context;
+}
+
+/** A sequence of a Qwen4 model: the tokens run, and the one decided after them. */
+interface MoquiMlQwen4Context {
+    /** The tokens run. */
+    readonly tokens: number[];
+    /** The token decided and not yet run, or null. */
+    readonly pending: number | null;
+    readonly length: number;
+    readonly max_len: number;
+    /** The block's drafting so far. */
+    readonly stats: { steps: number; drafted: number; accepted: number };
+    /** Runs tokens after the context's. */
+    prefill(ids: ArrayLike<number>): void;
+    /** Decides the next tokens: one, or the kept drafts and the token after them. */
+    step(options?: MoquiMlSampleOptions & { drafts?: number }): number[];
+    /** The next token's logits `(vocab,)`, for a caller choosing it. */
+    logits(): MoquiTensor;
+    /** The caller's choice of the next token, after `logits()`. */
+    accept(id: number): void;
+    drop_pending(): void;
+    reseed(seed: number): void;
+    /** This context as it stands, sharing its caches: only one of them goes on. */
+    snapshot(): MoquiMlQwen4Context;
+}
+
 interface MoquiMlGrammarTool {
     name: string;
     parameters?: Record<string, unknown> | null;
@@ -2563,6 +2603,24 @@ interface MoquiMl {
         ): MoquiMlGrammar;
     };
     sample(logits: MoquiTensor, options?: MoquiMlSampleOptions): number | number[];
+    Qwen4: {
+        new (
+            body: string,
+            engram: string,
+            options?: {
+                device?: string;
+                second_device?: string;
+                context?: number;
+                kv_cache?: "auto" | "f32" | "f16" | "fp8";
+                mtp?: boolean;
+                prefill_chunk?: number;
+                cpu_expert_layers?: number;
+                engram_cache_mb?: number;
+                reserve_mb?: number;
+                decode_threads?: number;
+            },
+        ): MoquiMlQwen4;
+    };
     chat_template(template: string, messages: Record<string, unknown>[], options?: { tools?: unknown[]; add_generation_prompt?: boolean; [extra: string]: unknown }): string;
     // tokens
     tokenizer(source: string | MoquiMlStateDict): MoquiMlTokenizer;

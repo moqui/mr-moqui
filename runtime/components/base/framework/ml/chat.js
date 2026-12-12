@@ -65,18 +65,8 @@
 
 ;(() => {
 const T = ec.ml.require("lib/transformer.js")
-
-const END_TOKENS = ["<|im_end|>", "<|eot_id|>", "<|eom_id|>", "<|endoftext|>", "<|end|>", "<|end_of_text|>"]
-
-function given(v) {
-    return v !== undefined && v !== null
-}
-
-function pick(name, opts, conf, fallback) {
-    if (given(opts[name])) return opts[name]
-    if (given(conf[name])) return conf[name]
-    return fallback
-}
+const C = ec.ml.require("lib/chat_text.js")
+const {given, pick, common_prefix} = C
 
 // The weight file(s) of the model: its GGUF, else its safetensors (an index when sharded).
 function weight_files(weights) {
@@ -106,30 +96,7 @@ function read_text_or(name, fallback) {
     }
 }
 
-// The template family's tool call format, from the template's text.
-function tool_format(template) {
-    if (!template) return null
-    if (template.includes("<tool_call>")) return "hermes"
-    if (template.includes("<|python_tag|>") || (template.includes("ipython") && template.includes("parameters")))
-        return "llama3"
-    return null
-}
-
-function ids_of(value) {
-    if (Array.isArray(value)) return value.filter(v => typeof v === "number")
-    return typeof value === "number" ? [value] : []
-}
-
 const MIB = 1024 * 1024
-
-// A RegExp of every added token's text (the longest first), or null.
-function added_pattern(tok) {
-    const texts = tok.added_tokens.filter(t => t.length > 1 && t.trim() === t && t.trim().length > 0)
-    if (!texts.length) return null
-    texts.sort((a, b) => b.length - a.length)
-    const escaped = texts.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    return new RegExp(escaped.join("|"), "g")
-}
 
 function load(weights, conf) {
     const c = conf || {}
@@ -148,9 +115,9 @@ function load(weights, conf) {
     }
     if (!template) template = read_text_or("chat_template.jinja", null)
     if (!template) throw new Error("chat: the model has no chat template (give the chat_template setting)")
-    const eos = new Set(ids_of(config.eos_token_id))
-    for (const id of ids_of(read_json_or("generation_config.json", {}).eos_token_id)) eos.add(id)
-    for (const text of END_TOKENS) {
+    const eos = new Set(C.ids_of(config.eos_token_id))
+    for (const id of C.ids_of(read_json_or("generation_config.json", {}).eos_token_id)) eos.add(id)
+    for (const text of C.END_TOKENS) {
         const id = tok.token_to_id(text)
         if (id !== null) eos.add(id)
     }
@@ -159,27 +126,17 @@ function load(weights, conf) {
     const file_context = settings.max_len
     const context = Math.min(given(c.max_tokens) ? c.max_tokens : 8192, file_context)
     const bos_id = given(config.bos_token_id) ? config.bos_token_id : null
-    const format = c.tool_format || tool_format(template)
-    return {
+    return C.chat_model(tok, template, c, {
         tf: model,
-        tok,
-        template,
-        conf: c,
         eos,
         context,
-        format,
-        tool_call: tok.token_to_id("<tool_call>"),
-        python_tag: tok.token_to_id("<|python_tag|>"),
         bos_token: bos_id !== null ? tok.id_to_token(bos_id) : "",
         architecture: config.model_type || null,
-        added: added_pattern(tok),
-        think_open: tok.token_to_id("<think>"),
-        think_close: tok.token_to_id("</think>"),
         working_bytes: (weights && weights.working_bytes) || 0,
         // a position's bytes in every layer's buffers, once a cache has measured it
         position_bytes: 0,
         conversations: new Map()
-    }
+    })
 }
 
 function info(model) {
@@ -193,52 +150,6 @@ function info(model) {
         vocab: model.tok.vocab_size,
         caches: {conversations: model.conversations.size, bytes, budget: cache_budget(model)}
     }
-}
-
-// `text` with every added token's text made ordinary text (a zero-width non-joiner after its first character).
-function neutral_text(model, text) {
-    if (typeof text !== "string" || !model.added) return text
-    model.added.lastIndex = 0
-    return text.replace(model.added, t => t.slice(0, 1) + "\u200c" + t.slice(1))
-}
-
-// A value with every string in it, and every key, made ordinary text (a message's parts, tools, call arguments).
-function neutral(model, value, depth) {
-    if (typeof value === "string") return neutral_text(model, value)
-    if (value === null || typeof value !== "object" || (depth || 0) > 32) return value
-    if (Array.isArray(value)) return value.map(v => neutral(model, v, (depth || 0) + 1))
-    const out = {}
-    for (const k of Object.keys(value)) out[neutral_text(model, k)] = neutral(model, value[k], (depth || 0) + 1)
-    return out
-}
-
-// A message as the template gets it: untrusted text made ordinary; an assistant's own text as it is (unless `all`, when
-// a caller outside wrote it too), its calls not.
-function neutral_message(model, m, all) {
-    if (!m || typeof m !== "object") return m
-    if (m.role !== "assistant" || all) return neutral(model, m)
-    if (!Array.isArray(m.tool_calls)) return m
-    return Object.assign({}, m, {tool_calls: neutral(model, m.tool_calls)})
-}
-
-function prompt_of(model, messages, tools, thinking, all, base) {
-    const safe = messages.map(m => neutral_message(model, m, all))
-    const opts = {add_generation_prompt: true, enable_thinking: thinking, bos_token: model.bos_token}
-    if (tools && tools.length) opts.tools = neutral(model, tools)
-    const text = ec.ml.chat_template(model.template, safe, opts)
-    const ids = model.tok.encode(text, {add_special_tokens: false})
-    if (!base) return {text, ids}
-    // the messages alone (no generation prompt): the part of the prompt a later turn starts with
-    const messages_only = ec.ml.chat_template(model.template, safe, Object.assign({}, opts, {add_generation_prompt: false}))
-    const head = model.tok.encode(messages_only, {add_special_tokens: false})
-    return {text, ids, base: common_prefix(head, ids)}
-}
-
-function common_prefix(a, b) {
-    const n = Math.min(a.length, b.length)
-    let i = 0
-    while (i < n && a[i] === b[i]) i++
-    return i
 }
 
 // The conversation's kept cache for `key` cut to what `ids` shares with it, or a fresh one; `common` the tokens
@@ -352,7 +263,7 @@ function generate(model, messages, opts, onToken) {
     const tools = Array.isArray(o.tools) ? o.tools : []
     const thinking = pick("enable_thinking", o, c, false)
     const whole = o.cache_whole === true && typeof o.cache === "string" && o.cache !== ""
-    const prompt = prompt_of(model, messages || [], tools, thinking, o.neutral_assistant === true, whole)
+    const prompt = C.prompt_of(model, messages || [], tools, thinking, o.neutral_assistant === true, whole)
     const ids = prompt.ids
     const max_new = pick("max_tokens", o, c.generate || {}, 1024)
     const sampling = {
@@ -363,8 +274,6 @@ function generate(model, messages, opts, onToken) {
     }
     const seed = pick("seed", o, c, null)
     const sampler = new ec.ml.Sampler(given(seed) ? seed : Math.floor(Math.random() * 4294967296))
-    const stops = (Array.isArray(o.stop) ? o.stop : given(o.stop) ? [o.stop] : []).filter(s => s)
-    const hold = stops.reduce((n, s) => Math.max(n, s.length - 1), 0)
     const key = typeof o.cache === "string" && o.cache ? o.cache : null
     const result = (text, finish, cached, output, reasoning, t) => {
         const out = {text, finish, usage: {input: ids.length, cached, output, reasoning}, timings: t || {}}
@@ -382,76 +291,15 @@ function generate(model, messages, opts, onToken) {
     let logits = prefill(model, cache, ids.subarray(common), pick("prefill_chunk", o, c, 512))
     const prefill_ms = Date.now() - started
 
-    // the reply's own grammar (a response schema), or a tool call's once the model opens one
-    const use_grammar = pick("grammar", o, c, true) !== false
-    let grammar = o.schema ? new ec.ml.Grammar(model.tok, {schema: o.schema}) : null
-    const schema_reply = !!grammar
-    const tool_spec = key_name => ({tools, name_key: "name", args_key: key_name})
-
-    const generated = []
-    let text = ""
-    let emitted = 0
-    let finish = "length"
-    let first_token_ms = null
-    let stopped = false
-    // a reply that starts inside a think block (a template whose generation prompt opens one)
-    let thinking_now = model.think_open !== null && ids.lastIndexOf(model.think_open) > ids.lastIndexOf(model.think_close)
-    let reasoning = 0
-    const emit = at => {
-        // never between the halves of a surrogate pair (a stop string's hold may end there)
-        const upto = at < text.length && at > 0 && is_high_surrogate(text.charCodeAt(at - 1)) ? at - 1 : at
-        if (upto > emitted) {
-            const piece = text.slice(emitted, upto)
-            emitted = upto
-            if (onToken(piece) === false) stopped = true
-        }
-    }
-    for (let step = 0; step < room && !stopped; step++) {
+    const r = C.reply(model, o, tools, ids, started, onToken)
+    for (let step = 0; step < room; step++) {
         const id = ec.ml.scope(() => {
-            const l = grammar ? grammar.mask(logits) : logits
+            const l = r.grammar ? r.grammar.mask(logits) : logits
             return sampler.sample(l, sampling.repetition_penalty === 1 ? sampling : Object.assign({history: fed}, sampling))
         })
         logits.dispose()
         logits = null
-        if (first_token_ms === null) first_token_ms = Date.now() - started
-        if (id === model.think_open) thinking_now = true
-        if (thinking_now) reasoning++
-        if (id === model.think_close) thinking_now = false
-        if (model.eos.has(id)) {
-            finish = "stop"
-            break
-        }
-        if (grammar) {
-            // masked, so it is the grammar's; a sampler that drew past the mask leaves the rest unconstrained
-            if (!grammar.accept(id)) grammar = null
-        } else if (use_grammar && tools.length) {
-            if (model.format === "hermes" && id === model.tool_call) {
-                grammar = new ec.ml.Grammar(model.tok, tool_spec("arguments"))
-            } else if (model.format === "llama3" && (id === model.python_tag || generated.length === 0)) {
-                if (id === model.python_tag) grammar = new ec.ml.Grammar(model.tok, tool_spec("parameters"))
-                else if (model.tok.decode([id]).trimStart().startsWith("{")) {
-                    grammar = new ec.ml.Grammar(model.tok, tool_spec("parameters"))
-                    if (!grammar.accept(id)) grammar = null
-                }
-            }
-        }
-        generated.push(id)
-        text = model.tok.decode(generated)
-        const stop_at = stops.length ? first_stop(text, stops) : -1
-        if (stop_at >= 0) {
-            text = text.slice(0, stop_at)
-            emit(text.length)
-            finish = "stop"
-            break
-        }
-        // whole characters only (a token may end inside one), and not what could start a stop string
-        if (!text.endsWith("\ufffd")) emit(Math.max(emitted, text.length - hold))
-        if (schema_reply && grammar && grammar.done) {
-            finish = "stop"
-            break
-        }
-        if (grammar && grammar.done) grammar = null
-        if (step + 1 >= room) break
+        if (!r.take(id) || step + 1 >= room) break
         fed.push(id)
         logits = ec.ml.keep(
             ec.ml.scope(() => {
@@ -465,29 +313,14 @@ function generate(model, messages, opts, onToken) {
         )
     }
     if (logits) logits.dispose()
-    if (stopped) finish = "stop"
-    // the end: what is left, a broken character included
-    emit(text.length)
+    const done = r.end()
     keep_cache(model, key, cache, Int32Array.from(fed), whole ? {ns: key, base: prompt.base, prompt: ids.length} : null)
     const decode_ms = Date.now() - started - prefill_ms
-    return result(text, finish, common, generated.length, Math.min(reasoning, generated.length), {
+    return result(done.text, done.finish, common, done.output, done.reasoning, {
         prefill_ms,
         decode_ms,
-        first_token_ms
+        first_token_ms: done.first_token_ms
     })
-}
-
-function is_high_surrogate(code) {
-    return code >= 0xd800 && code <= 0xdbff
-}
-
-function first_stop(text, stops) {
-    let at = -1
-    for (const s of stops) {
-        const i = text.indexOf(s)
-        if (i >= 0 && (at < 0 || i < at)) at = i
-    }
-    return at
 }
 
 // The next caller gets the model with the conversations' caches it keeps.

@@ -95,6 +95,7 @@ pinned revision with only the files its script reads:
 | `qwen3-tts-1.7b-customvoice` | `tts` | `qwen3_tts.js` | the 0.6B's: Qwen3-TTS-12Hz-1.7B-CustomVoice, more natural, 4.5 GB on a GPU at bf16 with its codec at f32; the family `qwen3-tts`'s GPU variant (`devices` `["gpu"]`) on candle's CUDA alone (`keeps_up_on` `["cpu", "cuda"]`: on Burn's Vulkan RTF 2.1, on an M1 Pro's Metal 1.08 alone) |
 | `qwen3-1.7b-q8_0` | `chat` | `chat.js` | `max_tokens` (8192: the context, held to the file's 40960), `temperature` (0.7), `top_p` (0.8), `top_k` (20): Qwen's own GGUF (`Qwen/Qwen3-1.7B-GGUF`), 1.8 GB |
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
+| `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), and the other sampling settings by thinking or not: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`) |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
   `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
@@ -152,6 +153,23 @@ pinned revision with only the files its script reads:
   bf16), and up to half again for a moment while a buffer doubles; the catalog's `working_memory_mb` (1536) covers it
   with the prefill's attention (chunks of 512 queries) and the codec's stream. A larger `max_frames` or
   `max_text_tokens` needs a larger `working_memory_mb`.
+- **Qwen4** (plans/Qwen4-Local.md) runs whole in Rust (`ec.ml.Qwen4`, docs/dev/JS-ML.md, "Whole models in Rust"):
+  `ml/qwen4.js` renders, streams and keeps the conversation, with `ml/chat.js`'s contract and its text side
+  (`lib/chat_text.js`: the template, untrusted text, tool calls held to a grammar, stops). Its own plan places it
+  over the session's GPU, a second CUDA GPU when the first lacks room (`second_device`), and the RAM for the experts
+  that fit nowhere else; the attention cache is allocated at load for the whole context, so a context the GPUs cannot
+  hold refuses the load with the plan's numbers. Its multi-token prediction block drafts `mtp_drafts` tokens a step,
+  kept by speculative sampling, so a sampled reply follows the model's own distribution. Sampling defaults are the
+  model card's: thinking `temperature` 1.0, `top_p` 0.95, `presence_penalty` 0; without thinking 0.7, 0.8 and 1.5;
+  `top_k` 20, `min_p` 0, `repetition_penalty` 1 for both; a setting or a call's option replaces them. It keeps one
+  conversation (`cache`) between turns: the whole of it and a snapshot where its messages end, a next turn going on
+  from the longer that its prompt starts with (its recurrent layers cannot be cut back to a common prefix, as
+  `chat.js`'s caches are); another conversation starts from the beginning. Measured on an RTX 5070 Ti and a 5060 Ti
+  (2026-12-11, `cargo test -p moqui-ml --release --features cuda --test qwen4 chat_on_cuda -- --ignored`): loaded in
+  11 s from the page cache (54 s with the first SHA-256 check), 32768 tokens at f16 placed whole on the two GPUs;
+  greedy decoding 110 to 160 tokens a second, a reasoning reply sampled at 130 (79% of drafts kept), a paragraph of
+  prose at 94 (36%). `-p moqui-llm --release --features ml,moqui-ml/cuda --lib qwen4_answers_through_its_binding --
+  --ignored` answers a binding through the facade's `local` protocol.
 - **Chat models** (plans §2.11, D41: small ones in full) run `ml/chat.js` on `lib/transformer.js`, from the publisher's
   GGUF as it is: its tensors read by transformers' names and its settings from its metadata (`sd.config()`, JS-ML,
   Weights), quantized weights multiplied quantized on candle (dequantized at load on Burn, BE2), its tokenizer and
@@ -394,6 +412,9 @@ environment name, `moqui_conf__ml__download=auto`):
   is measured again from the files. The free memory is read at admission, after any wait for a session thread. Idle
   models are unloaded to make room when that makes it fit; a model that would not fit with them gone is refused with
   the numbers, and none is unloaded for it. System's fit mark (fits, tight, too large) is the same check.
+- **A model that places itself** (its catalog settings' `places_itself`: Qwen4, over the GPUs and the RAM by its own
+  plan) is charged its working memory on the host and nothing on a GPU: its load reads the GPUs' free memory and
+  refuses itself when its plan does not fit.
 - **On a GPU** (plans/archive/ML-Helper.md H-6) the weights and the working memory are the GPU's, and admission checks
   them against the GPU's free memory less what loads under way there will take, while the host's still covers the
   session's working memory (its script's heap, staging); idle sessions on that GPU are unloaded for room first. The

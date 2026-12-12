@@ -20,11 +20,49 @@
 //!
 //! A template is downloaded data and renders natively, out of reach of the script's interrupt, so a render is bounded:
 //! fuel (minijinja's measure of work and of the bytes made), recursion depth and output length.
+//!
+//! transformers' own tag `{% generation %}` ... `{% endgeneration %}` (it marks the assistant's text, for a training
+//! mask; Qwen4's template has it) renders its body as it is: it is read as `{% if true %}` ... `{% endif %}`, its
+//! whitespace control kept.
 
 use std::fmt::Write as _;
 
 use minijinja::value::{Kwargs, ValueKind};
 use minijinja::{Environment, Error, ErrorKind, Value};
+
+/// `template` with each `{% generation %}` and `{% endgeneration %}` tag (whitespace control and spacing as written)
+/// read as `{% if true %}` and `{% endif %}`.
+fn generation_tags(template: &str) -> std::borrow::Cow<'_, str> {
+    if !template.contains("generation") {
+        return std::borrow::Cow::Borrowed(template);
+    }
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(at) = rest.find("{%") {
+        out.push_str(&rest[..at]);
+        let tag = &rest[at..];
+        let Some(end) = tag.find("%}") else {
+            break;
+        };
+        let inner = &tag[2..end];
+        let (open_dash, body) = match inner.strip_prefix('-') {
+            Some(b) => ("-", b),
+            None => ("", inner),
+        };
+        let (body, close_dash) = match body.strip_suffix('-') {
+            Some(b) => (b, "-"),
+            None => (body, ""),
+        };
+        match body.trim() {
+            "generation" => out.push_str(&format!("{{%{open_dash} if true {close_dash}%}}")),
+            "endgeneration" => out.push_str(&format!("{{%{open_dash} endif {close_dash}%}}")),
+            _ => out.push_str(&tag[..end + 2]),
+        }
+        rest = &tag[end + 2..];
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
 
 /// Renders `template` with `vars` (`messages`, `tools`, `add_generation_prompt`, `bos_token` and the rest).
 pub fn chat_template(template: &str, vars: Vec<(String, Value)>) -> crate::Result<String> {
@@ -47,7 +85,7 @@ pub fn chat_template(template: &str, vars: Vec<(String, Value)>) -> crate::Resul
     env.set_recursion_limit(RECURSION_LIMIT);
     let ctx = Value::from_pairs(vars);
     let mut out = Capped(Vec::new());
-    env.template_from_str(template)
+    env.template_from_str(&generation_tags(template))
         .and_then(|t| t.render_captured_to(ctx, &mut out).map(|_| ()))
         .map_err(|e| {
             let mut message = e.to_string();

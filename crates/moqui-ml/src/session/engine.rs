@@ -1130,6 +1130,13 @@ fn working_of(need: &Need) -> u64 {
     }
 }
 
+/// Whether `spec`'s model places itself (its settings' `places_itself`, the catalog's: Qwen4, over the GPUs and the
+/// RAM by its own plan, which reads their free memory and refuses a load that does not fit). Admission then charges the
+/// host its working memory alone, the RAM it is given for its experts and caches there, and leaves the GPUs to it.
+fn places_itself(spec: &ModelSpec) -> bool {
+    spec.settings.get("places_itself").and_then(serde_json::Value::as_bool) == Some(true)
+}
+
 /// A confirmed script must still be the one confirmed.
 fn confirmed(spec: &ModelSpec) -> Result<(), ErrorKind> {
     let Some(expected) = &spec.script_sha256 else {
@@ -1202,6 +1209,16 @@ impl Inner {
     /// loads at there (kept per spec and device, as the files are read only for that), else
     /// [`Inner::effective_need`].
     fn placement(&self, spec: &ModelSpec, device: &Device) -> Placement {
+        if places_itself(spec) {
+            return Placement {
+                gpu: None,
+                need: Need {
+                    weights_bytes: 0,
+                    working_bytes: working_of(&spec.need),
+                    exact: true,
+                },
+            };
+        }
         if device.is_cpu() {
             return Placement {
                 gpu: None,

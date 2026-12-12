@@ -341,7 +341,7 @@ pub fn sample(logits: &Tensor, opts: &SampleOptions, history: &[&[u32]], seed: u
     Sampler::new(seed).sample(logits, opts, history)
 }
 
-fn check(opts: &SampleOptions) -> Result<()> {
+pub(crate) fn check(opts: &SampleOptions) -> Result<()> {
     if !opts.temperature.is_finite() || opts.temperature < 0.0 {
         return Err(Error::invalid(
             OP,

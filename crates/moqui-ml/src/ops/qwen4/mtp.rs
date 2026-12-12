@@ -37,8 +37,8 @@ use super::model::{Layer, Mixer, Qwen4};
 use super::AttentionState;
 use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::Linear;
-use crate::ops::sample::{draw_sparse, sparse_probabilities, speculate, SampleOptions, Sampler};
-use crate::tensor::{nn, DType, Tensor};
+use crate::ops::sample::SampleOptions;
+use crate::tensor::{nn, Tensor};
 
 const OP: &str = "qwen4.mtp";
 
@@ -176,130 +176,14 @@ impl Qwen4 {
         if prompt.is_empty() {
             return Err(Error::op(OP, &[], "an empty prompt"));
         }
-        let greedy = opts.sample.temperature == 0.0;
-        let mut rng = Sampler::new(opts.seed);
-        let mut out: Vec<u32> = Vec::with_capacity(n);
-        // A distribution over the next token after the tokens generated and `extra` (drafts not yet kept).
-        let dist = |logits: &[f32], out: &[u32], extra: &[u32]| -> Result<Vec<(u32, f32)>> {
-            let mut previous = out.to_vec();
-            previous.extend_from_slice(extra);
-            sparse_probabilities(logits, &opts.sample, &previous).map_err(|m| Error::op(OP, &[], m))
-        };
-        let mut stats = DraftStats::default();
-        let drafts = if self.mtp.is_some() { opts.mtp_drafts } else { 0 };
-        if drafts == 0 {
-            let mut state = self.state(max_len)?;
-            let mut logits = self.forward(prompt, &mut state)?;
-            while out.len() < n {
-                let next = if greedy {
-                    argmax(&logits)
-                } else {
-                    draw_sparse(&dist(&logits, &out, &[])?, rng.next_f64())
-                };
-                out.push(next);
-                if out.len() < n {
-                    logits = self.forward(&[next], &mut state)?;
-                }
-            }
-            return Ok((out, stats));
-        }
-        let mut state = self.state(max_len)?;
-        let mut mtp = self.mtp_state(max_len)?;
-        let (hc, d) = (self.hc, self.d);
-        let device = &self.mtp_block()?.layer.device;
-        // The prompt, a piece at a time, the block reading each piece's pairs after it.
-        let chunk = if self.prefill_chunk == 0 {
-            prompt.len()
-        } else {
-            self.prefill_chunk
-        };
-        let mut prev = Tensor::zeros((1, hc, d), DType::F32, device).op(OP, &[])?;
-        let mut logits = Vec::new();
-        for piece in prompt.chunks(chunk) {
-            let (h, l) = self.forward_hidden(piece, &mut state)?;
-            let t = piece.len();
-            let pairs = (|| Tensor::cat(&[&prev, &h.narrow(0, 0, t - 1)?], 0))().op(OP, &[("h", &h)])?;
-            self.mtp_forward(&pairs, piece, &mut mtp)?;
-            prev = h.narrow(0, t - 1, 1).op(OP, &[("h", &h)])?;
-            logits = l;
-        }
-        let first = if greedy {
-            argmax(&logits)
-        } else {
-            draw_sparse(&dist(&logits, &out, &[])?, rng.next_f64())
-        };
-        out.push(first);
-        // The pairs the block has yet to read: the main model's residuals and the tokens after them.
-        let (mut pend_h, mut pend_t) = (prev, vec![first]);
+        let mut context = self.context(max_len, opts.seed)?;
+        context.prefill(self, prompt)?;
+        let mut out: Vec<u32> = Vec::with_capacity(n + super::context::MAX_DRAFTS);
         while out.len() < n {
-            // 1. Drafts: the confirmed pairs, then a chain of the block's own residual; sampling, each drawn from the
-            //    block's distribution, kept for the check.
-            let (res, l) = self.mtp_forward(&pend_h, &pend_t, &mut mtp)?;
-            // The chained drafts' rows go: the cache's length and the indexer's state back to the confirmed pairs'.
-            let confirmed = mtp.attn.len;
-            let confirmed_index = mtp.attn.index.clone();
-            let mut drafted: Vec<u32> = Vec::with_capacity(drafts);
-            let mut qs: Vec<Vec<(u32, f32)>> = Vec::with_capacity(drafts);
-            let mut last = res.narrow(0, pend_t.len() - 1, 1).op(OP, &[("res", &res)])?;
-            let mut l = l;
-            loop {
-                if greedy {
-                    drafted.push(argmax_rows(&l)?[0]);
-                } else {
-                    let q = dist(&row(&l, 0)?, &out, &drafted)?;
-                    drafted.push(draw_sparse(&q, rng.next_f64()));
-                    qs.push(q);
-                }
-                if drafted.len() == drafts {
-                    break;
-                }
-                let (res, next) = self.mtp_forward(&last, &drafted[drafted.len() - 1..], &mut mtp)?;
-                last = res;
-                l = next;
-            }
-            mtp.attn.len = confirmed;
-            mtp.attn.index = confirmed_index;
-            // 2. The check: the last token and the drafts.
-            let mut batch = vec![*out.last().expect("a token")];
-            batch.extend_from_slice(&drafted);
-            let (h, l) = self.forward_checked(&batch, &mut state)?;
-            // 3. The drafts kept, and the main model's token after them.
-            let (kept, after) = if greedy {
-                let chosen = argmax_rows(&l)?;
-                let kept = drafted.iter().zip(&chosen).take_while(|(a, b)| a == b).count();
-                (kept, chosen[kept])
-            } else {
-                let mut kept = 0;
-                let mut after = None;
-                for i in 0..drafts {
-                    let p = dist(&row(&l, i)?, &out, &drafted[..i])?;
-                    let (u, v) = (rng.next_f64(), rng.next_f64());
-                    match speculate(&p, &qs[i], drafted[i], u, v) {
-                        None => kept += 1,
-                        Some(t) => {
-                            after = Some(t);
-                            break;
-                        }
-                    }
-                }
-                let after = match after {
-                    Some(t) => t,
-                    None => draw_sparse(&dist(&row(&l, drafts)?, &out, &drafted)?, rng.next_f64()),
-                };
-                (kept, after)
-            };
-            self.rollback(&mut state, kept + 1)?;
-            out.extend_from_slice(&drafted[..kept]);
-            out.push(after);
-            stats.steps += 1;
-            stats.drafted += drafted.len();
-            stats.accepted += kept;
-            pend_h = h.narrow(0, 0, kept + 1).op(OP, &[("h", &h)])?;
-            pend_t = drafted[..kept].to_vec();
-            pend_t.push(after);
+            out.extend(context.step(self, &opts.sample, opts.mtp_drafts)?);
         }
         out.truncate(n);
-        Ok((out, stats))
+        Ok((out, context.stats()))
     }
 }
 
@@ -307,28 +191,4 @@ fn injection(inject: &Option<Tensor>) -> Result<&Tensor> {
     inject
         .as_ref()
         .ok_or_else(|| Error::op(OP, &[], "the MTP layer's mix has no injection weights"))
-}
-
-/// The index of the largest of `logits`.
-fn argmax(logits: &[f32]) -> u32 {
-    let mut best = 0;
-    for (i, v) in logits.iter().enumerate() {
-        if *v > logits[best] {
-            best = i;
-        }
-    }
-    best as u32
-}
-
-/// Row `i` of `logits` `(rows, vocab)` on the host.
-fn row(logits: &Tensor, i: usize) -> Result<Vec<f32>> {
-    (|| logits.get(i)?.to_dtype(DType::F32)?.to_vec1::<f32>())().op(OP, &[("logits", logits)])
-}
-
-/// Each row's largest logit's index, on the logits' device.
-fn argmax_rows(logits: &Tensor) -> Result<Vec<u32>> {
-    let c = logits
-        .as_candle()
-        .ok_or_else(|| Error::op(OP, &[("logits", logits)], "needs candle's tensors"))?;
-    (|| c.argmax(candle_core::D::Minus1)?.to_vec1::<u32>())().map_err(|e| Error::op(OP, &[("logits", logits)], e))
 }

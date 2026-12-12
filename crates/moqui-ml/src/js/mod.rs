@@ -26,7 +26,7 @@
 //! - What candle lacks is native, in [`crate::ops`] (rule 2); nothing loops over elements in the script.
 //!
 //! The modules: `tensor` (the Tensor class and its methods), `create` (making tensors), `functional` (`ec.ml.F`), `nn`
-//! (`ec.ml.nn`), `decoder` (`nn.DecoderLayer`), `weights` (`load`, state dicts), `generate` (`KVCache`, `sample`, `chat_template`), `audio`,
+//! (`ec.ml.nn`), `decoder` (`nn.DecoderLayer`), `weights` (`load`, state dicts), `generate` (`KVCache`, `sample`, `chat_template`), `qwen4` (`Qwen4`, a whole model in Rust), `audio`,
 //! `tokens` (`tokenizer`), `files` (`read_text`, `read_json`), `memory` (`scope`, `dispose`, `memory`), `library`
 //! (`require`), `convert` (arguments and typed arrays).
 //! docs/dev/JS-ML.md is the reference.
@@ -49,6 +49,7 @@ mod generate;
 mod library;
 mod memory;
 mod nn;
+mod qwen4;
 mod template;
 mod tensor;
 mod tokens;
@@ -191,6 +192,8 @@ pub(crate) struct Protos {
     pub kv_cache: ObjectRef,
     pub sampler: ObjectRef,
     pub grammar: ObjectRef,
+    pub qwen4: ObjectRef,
+    pub qwen4_context: ObjectRef,
     /// `ec.ml.nn`'s classes by name, each inheriting `forward` from one base.
     pub modules: Vec<(&'static str, ObjectRef)>,
 }
@@ -443,6 +446,8 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
         kv_cache: new_proto(context)?,
         sampler: new_proto(context)?,
         grammar: new_proto(context)?,
+        qwen4: new_proto(context)?,
+        qwen4_context: new_proto(context)?,
         modules,
     };
     let global = context.global_object()?;
@@ -479,6 +484,7 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
     define(context, &ml_obj, "nn", Value::Object(nn_obj))?;
     weights::install(context, &ml, &ml_obj)?;
     generate::install(context, &ml, &ml_obj)?;
+    qwen4::install(context, &ml, &ml_obj)?;
     tokens::install(context, &ml, &ml_obj)?;
     files::install(context, &ml, &ml_obj)?;
     let audio_obj = context.new_object()?;

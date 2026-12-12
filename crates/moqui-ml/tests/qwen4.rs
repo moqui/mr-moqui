@@ -1118,3 +1118,202 @@ fn needle_on_cuda() {
     println!("  answered {:?}, the needle's {answer:?}", &out[..answer.len()]);
     assert_eq!(out[..answer.len()], answer[..], "the needle's code word not found");
 }
+
+/// The chat contract through the session engine (plans/Qwen4-Local.md §5): `ml/qwen4.js` over `ec.ml.Qwen4`, admitted
+/// as a model that places itself, on `cuda:0` with a second GPU where there is one. Greedy turns of one conversation
+/// (the second going on from the first's kept context), a tool call held to its grammar, a sampled reply with the
+/// block drafting, a thinking reply. `MOQUI_QWEN4_CONTEXT` (32768) and `MOQUI_QWEN4_KV` (`auto`) set the context.
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB), a CUDA GPU of 16 GB and about 20 GB of memory"]
+fn chat_on_cuda() {
+    use moqui_ml::device::DeviceKind;
+    use moqui_ml::session::{Chunk, Engine, EngineConfig, EngineHooks, Event, Mode, ModelSpec, Request, Response};
+    use moqui_ml::store::need::Need;
+    use serde_json::{json, Value};
+    use std::time::{Duration, Instant};
+
+    let ml_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/ml");
+    let files: Vec<String> = [1, 2]
+        .iter()
+        .map(|&n| {
+            shard("UD-Q4_K_XL", n)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let weights: u64 = files
+        .iter()
+        .map(|f| std::fs::metadata(dir().join(f)).unwrap().len())
+        .sum();
+    let context: u64 = std::env::var("MOQUI_QWEN4_CONTEXT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(32768);
+    let kv = std::env::var("MOQUI_QWEN4_KV").unwrap_or_else(|_| "auto".to_string());
+    let spec = ModelSpec {
+        id: "qwen4-35b-a3b".to_string(),
+        mode: Mode::Chat,
+        script: ml_dir.join("qwen4.js"),
+        script_sha256: None,
+        settings: json!({"places_itself": true, "max_tokens": context, "kv_cache": kv, "mtp_drafts": 2}),
+        dir: dir(),
+        files: files.clone(),
+        file_sha256: Vec::new(),
+        file_loads: Vec::new(),
+        need: Need {
+            weights_bytes: weights,
+            working_bytes: 8 << 30,
+            exact: true,
+        },
+        dtype: None,
+        device: None,
+        engine: None,
+        lib_roots: vec![ml_dir],
+    };
+    let engine = Engine::new(
+        EngineConfig {
+            max_concurrent: 1,
+            device: DeviceKind::parse("cuda:0").unwrap(),
+            call_timeout: Duration::from_secs(600),
+            ..EngineConfig::default()
+        },
+        EngineHooks::default(),
+    );
+    let started = Instant::now();
+    let session = engine.open(&spec, "test", json!({})).expect("open");
+    let Ok(Response::Info(info)) = session.call(Request::Info) else {
+        panic!("info")
+    };
+    println!("loaded in {:?}: {info}", started.elapsed());
+    assert_eq!(info["context"], context);
+    assert_eq!(info["tool_format"], "hermes");
+
+    let generate = |messages: Value, options: Value| -> (String, Value) {
+        let started = Instant::now();
+        let mut pieces = String::new();
+        for event in session.send(Request::Generate { messages, options }) {
+            match event {
+                Event::Chunk(Chunk::Token { token }) => pieces.push_str(token.as_str().expect("a text piece")),
+                Event::Chunk(other) => panic!("a chunk {other:?}"),
+                Event::Done(Ok(Response::Generated { result, .. })) => {
+                    assert_eq!(
+                        pieces,
+                        result["text"].as_str().unwrap(),
+                        "the streamed pieces are the text"
+                    );
+                    let output = result["usage"]["output"].as_f64().unwrap();
+                    let decode = result["timings"]["decode_ms"].as_f64().unwrap().max(1.0);
+                    println!(
+                        "{:?}: {} tok/s decoding; usage {}, timings {}, mtp {}\n  {:?}",
+                        started.elapsed(),
+                        (output * 1000.0 / decode).round(),
+                        result["usage"],
+                        result["timings"],
+                        result["mtp"],
+                        result["text"].as_str().unwrap()
+                    );
+                    return (pieces, result);
+                }
+                Event::Done(other) => panic!("generate: {other:?}"),
+            }
+        }
+        panic!("no response")
+    };
+    let user = |text: &str| json!({"role": "user", "content": text});
+
+    // Two greedy turns of one conversation, the second going on from the first's context.
+    let mut messages = vec![user("What is the capital of France? Answer in one word.")];
+    let greedy = json!({"temperature": 0, "max_tokens": 32, "cache": "capitals"});
+    let (text, first) = generate(Value::Array(messages.clone()), greedy.clone());
+    assert!(text.contains("Paris"), "{first}");
+    assert_eq!(first["finish"], "stop", "{first}");
+    messages.push(json!({"role": "assistant", "content": text}));
+    messages.push(user("And of Italy? One word."));
+    let (text, second) = generate(Value::Array(messages.clone()), greedy);
+    assert!(text.contains("Rome"), "{second}");
+    let cached = second["usage"]["cached"].as_u64().unwrap();
+    assert!(cached >= first["usage"]["input"].as_u64().unwrap(), "{second}");
+
+    // A tool call: the arguments held to the tool's parameters.
+    let tools = json!([{"type": "function", "function": {"name": "get_weather", "description": "The weather now",
+        "parameters": {"type": "object", "properties": {"city": {"type": "string"},
+            "unit": {"type": "string", "enum": ["celsius", "fahrenheit"]}}, "required": ["city", "unit"]}}}]);
+    let (text, call) = generate(
+        json!([user("What is the weather in Paris, in celsius? Use the tool.")]),
+        json!({"temperature": 0, "max_tokens": 200, "tools": tools, "cache": "tools"}),
+    );
+    let inner = text
+        .split("<tool_call>")
+        .nth(1)
+        .and_then(|rest| rest.split("</tool_call>").next())
+        .unwrap_or_else(|| panic!("no tool call: {call}"));
+    let parsed: Value = serde_json::from_str(inner.trim()).unwrap_or_else(|e| panic!("{e}: {inner:?}"));
+    assert_eq!(parsed["name"], "get_weather", "{parsed}");
+    assert_eq!(parsed["arguments"]["unit"], "celsius", "{parsed}");
+
+    // Sampled at the model card's settings, the block drafting.
+    let (_, sampled) = generate(
+        json!([user("Write a short paragraph about the sea.")]),
+        json!({"seed": 7, "max_tokens": 200}),
+    );
+    assert!(sampled["mtp"]["accepted"].as_u64().unwrap() > 0, "{sampled}");
+    // The presence penalty's part in the drafts' acceptance (the card's 1.5 without thinking).
+    let (_, unpenalized) = generate(
+        json!([user("Write a short paragraph about the sea.")]),
+        json!({"seed": 7, "max_tokens": 200, "presence_penalty": 0}),
+    );
+    assert!(unpenalized["mtp"]["accepted"].as_u64().unwrap() > 0, "{unpenalized}");
+
+    // Thinking.
+    let (_, thought) = generate(
+        json!([user("Is 221 a prime number?")]),
+        json!({"enable_thinking": true, "max_tokens": 600, "seed": 1}),
+    );
+    assert!(thought["usage"]["reasoning"].as_u64().unwrap() > 0, "{thought}");
+}
+
+/// The body's tokenizer (pre-tokenizer `qwen4`) encodes as llama.cpp does (`testdata/qwen4/tokens.json`): punctuation,
+/// numbers, accents, scripts with combining marks, CJK, code's whitespace, emoji, the chat tokens; a decomposed accent
+/// as Qwen's NFC normalization makes it, which llama.cpp skips.
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB)"]
+fn tokenizes_as_llama_cpp() {
+    let mut file = std::fs::File::open(shard("UD-Q4_K_XL", 1)).unwrap();
+    let content = Content::read(&mut file).unwrap();
+    let meta: std::collections::BTreeMap<_, _> = content.metadata.into_iter().collect();
+    let tokenizer = moqui_ml::tokenizer::Tokenizer::from_gguf(&meta).unwrap();
+    let data: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/qwen4/tokens.json")).unwrap(),
+    )
+    .unwrap();
+    for case in data["cases"].as_array().unwrap() {
+        let text = case["text"].as_str().unwrap();
+        let mut expected: Vec<u32> = case["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as u32)
+            .collect();
+        let mut decoded = text.to_string();
+        if text.contains("e\u{301}") {
+            // The Qwen tokenizers normalize to NFC first (Qwen3.5's tokenizer.json); llama.cpp does not, so its " e"
+            // and U+0301 are one " é" here.
+            let at = expected
+                .windows(2)
+                .position(|w| w == [378, 52033])
+                .expect("llama.cpp's ' e' and U+0301");
+            expected.splice(at..at + 2, [3825]);
+            decoded = text.replace("e\u{301}", "\u{e9}");
+        }
+        let ids = tokenizer.encode_with(text, false, false).unwrap();
+        assert_eq!(ids, expected, "{text:?}");
+        assert_eq!(
+            tokenizer.decode(&ids, false).unwrap(),
+            decoded,
+            "the decoding of {text:?}"
+        );
+    }
+}
