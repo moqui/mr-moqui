@@ -194,7 +194,9 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
         .causal
         .diagonal(sq, skv)
         .is_none_or(|diagonal| diagonal >= skv as isize - 1);
-    if opts.attn_mask.is_none() && all_keys && dtype == DType::F32 {
+    // candle's limits, checked first so that no copy is made for a case it would not take.
+    let fits = groups * sq <= 16 && d <= 256 && dv <= 256;
+    if opts.attn_mask.is_none() && all_keys && dtype == DType::F32 && fits {
         if let (Some(qc), Some(kc), Some(vc)) = (q4.as_candle(), k4.as_candle(), v4.as_candle()) {
             if qc.device().is_vulkan() {
                 let fused = qc
