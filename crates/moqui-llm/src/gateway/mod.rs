@@ -316,7 +316,7 @@ fn speech_tokens(chars: usize, fields: &Map<String, Json>) -> u64 {
 /// An OpenAI effort as a level.
 fn level_of(effort: Effort) -> ReasoningLevel {
     match effort {
-        Effort::None => ReasoningLevel::None,
+        Effort::Off => ReasoningLevel::None,
         Effort::Low => ReasoningLevel::Low,
         Effort::Medium => ReasoningLevel::Medium,
         Effort::High => ReasoningLevel::High,
@@ -1015,8 +1015,8 @@ fn call(
             )));
         }
         let mut ask = match kind {
-            Kind::Chat => local_chat::read_chat(&prepared.fields, prepared.prompt_chars),
-            _ => local_chat::read_responses(&prepared.fields, prepared.prompt_chars),
+            Kind::Chat => local_chat::read_chat(&prepared.fields),
+            _ => local_chat::read_responses(&prepared.fields),
         }
         .map_err(|error| Answer::Reply(error.into()))?;
         ask.max_tokens = moqui_ml_api::chat::output_limit(

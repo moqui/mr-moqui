@@ -580,12 +580,13 @@ fn tool_result(id: &str, content: String, messages: &[Json]) -> Json {
 }
 
 /// A Chat Completions request ([`crate::request::prepare`]'s checked fields) as an [`Ask`], its limit and thinking
-/// still to be set.
+/// still to be set. Its prompt's characters are counted here ([`crate::request::prompt_chars`]) for the bound.
 ///
 /// # Errors
 ///
 /// The 400 naming what the built-in engine does not take.
-pub fn read_chat(fields: &Map<String, Json>, prompt_chars: usize) -> Result<Ask, ApiError> {
+pub fn read_chat(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
+    let prompt_chars = crate::request::prompt_chars(Kind::Chat, fields);
     if fields.get("logprobs").and_then(Json::as_bool) == Some(true)
         || fields.get("top_logprobs").is_some_and(|value| !value.is_null())
     {
@@ -666,12 +667,14 @@ pub fn read_chat(fields: &Map<String, Json>, prompt_chars: usize) -> Result<Ask,
 }
 
 /// A Responses request ([`crate::request::prepare`]'s checked fields) as an [`Ask`]: `instructions` first, then `input`
-/// (a text, or messages, `function_call` and `function_call_output` items; `reasoning` items are left out).
+/// (a text, or messages, `function_call` and `function_call_output` items; `reasoning` items are left out). Its
+/// prompt's characters are counted here ([`crate::request::prompt_chars`]) for the bound.
 ///
 /// # Errors
 ///
 /// The 400 naming what the built-in engine does not take.
-pub fn read_responses(fields: &Map<String, Json>, prompt_chars: usize) -> Result<Ask, ApiError> {
+pub fn read_responses(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
+    let prompt_chars = crate::request::prompt_chars(Kind::Responses, fields);
     let mut messages: Vec<Json> = Vec::new();
     if let Some(instructions) = fields.get("instructions").and_then(Json::as_str) {
         messages.push(json!({"role": "system", "content": instructions}));

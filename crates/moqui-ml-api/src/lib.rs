@@ -30,6 +30,9 @@
 //! - **Tool calls in text** ([`tool_text::ToolText`]): a chat model's text read into text, reasoning and calls per
 //!   template family as it streams.
 //! - **Refusals** are [`ApiError`]s, OpenAI's error shape with its status.
+//! - **Bounds**: the crate holds a request's content to its bounds (the messages, the prompt's characters, the tools
+//!   and schemas, the inputs, the documents, a form's parts); the size of the body read is the caller's to limit before
+//!   it hands the body here.
 
 use serde_json::{json, Value as Json};
 

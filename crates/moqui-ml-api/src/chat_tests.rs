@@ -24,7 +24,7 @@ fn refusal(error: ApiError) -> (u16, Json) {
 
 fn chat_refused(body: Json) -> Json {
     let prepared = prepare(Kind::Chat, body.to_string().as_bytes()).unwrap();
-    refusal(read_chat(&prepared.fields, prepared.prompt_chars).unwrap_err()).1
+    refusal(read_chat(&prepared.fields).unwrap_err()).1
 }
 
 fn search_tool() -> Json {
@@ -48,7 +48,7 @@ fn a_chat_request_is_read_for_the_engine() {
         "temperature": 0.2, "top_p": 0.9, "seed": -1, "stop": "END", "parallel_tool_calls": false,
         "presence_penalty": 0.5, "user": "someone"});
     let prepared = prepare(Kind::Chat, body.to_string().as_bytes()).unwrap();
-    let ask = read_chat(&prepared.fields, prepared.prompt_chars).unwrap();
+    let ask = read_chat(&prepared.fields).unwrap();
     assert_eq!(
         ask.messages,
         vec![
@@ -113,7 +113,7 @@ fn a_responses_request_is_read_for_the_engine() {
     ], "tools": [{"type": "function", "name": "find_orders", "parameters": {"type": "object"}}],
         "tool_choice": "required", "text": {"format": {"type": "json_schema", "name": "r", "schema": {"type": "object"}}}});
     let prepared = prepare(Kind::Responses, body.to_string().as_bytes()).unwrap();
-    let ask = read_responses(&prepared.fields, prepared.prompt_chars).unwrap();
+    let ask = read_responses(&prepared.fields).unwrap();
     assert_eq!(ask.messages.len(), 5, "{:?}", ask.messages);
     assert_eq!(ask.messages[0], json!({"role": "system", "content": "be brief"}));
     assert_eq!(ask.messages[2]["tool_calls"].as_array().map(Vec::len), Some(2));
@@ -125,7 +125,7 @@ fn a_responses_request_is_read_for_the_engine() {
     assert_eq!(ask.cache_key.as_deref(), Some("conv-1"));
     let file = json!({"model": "x", "input": [{"type": "input_file", "file_id": "f"}]});
     let prepared = prepare(Kind::Responses, file.to_string().as_bytes()).unwrap();
-    let (status, error) = refusal(read_responses(&prepared.fields, prepared.prompt_chars).unwrap_err());
+    let (status, error) = refusal(read_responses(&prepared.fields).unwrap_err());
     assert_eq!((status, error["error"]["param"].as_str()), (400, Some("input")));
 }
 
@@ -215,9 +215,7 @@ fn the_cache_namespace_is_the_callers() {
             body.extend(extra);
         }
         let prepared = prepare(Kind::Chat, body.to_string().as_bytes()).unwrap();
-        read_chat(&prepared.fields, prepared.prompt_chars)
-            .unwrap()
-            .conversation()
+        read_chat(&prepared.fields).unwrap().conversation()
     };
     let first = json!([{"role": "system", "content": "be brief"}, {"role": "user", "content": "hello"}]);
     let other = json!([{"role": "system", "content": "be brief"}, {"role": "user", "content": "goodbye"}]);
@@ -290,7 +288,7 @@ fn a_schema_the_grammar_cannot_hold_is_refused() {
         .as_bytes(),
     )
     .unwrap();
-    assert!(read_chat(&prepared.fields, prepared.prompt_chars).is_ok());
+    assert!(read_chat(&prepared.fields).is_ok());
 }
 
 /// The refusal of a prompt over the model's context, in OpenAI's shape.
@@ -301,4 +299,17 @@ fn a_prompt_over_the_context_is_context_length_exceeded() {
         (status, body["error"]["code"].as_str(), body["error"]["param"].as_str()),
         (400, Some("context_length_exceeded"), Some("messages"))
     );
+}
+
+/// The prompt's bound is the readers' own: fields read with no `prepare` before them are counted and refused past
+/// [`MAX_PROMPT_CHARS`], whatever a caller has counted.
+#[test]
+fn the_prompt_bound_is_counted_by_the_readers() {
+    let long = "x".repeat(MAX_PROMPT_CHARS + 1);
+    let chat = json!({"messages": [{"role": "user", "content": long}]});
+    let refused = read_chat(chat.as_object().unwrap()).unwrap_err();
+    assert_eq!(refused.code.as_deref(), Some("context_length_exceeded"), "{refused}");
+    let responses = json!({"instructions": long, "input": "hi"});
+    let refused = read_responses(responses.as_object().unwrap()).unwrap_err();
+    assert_eq!(refused.code.as_deref(), Some("context_length_exceeded"), "{refused}");
 }

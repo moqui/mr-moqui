@@ -38,3 +38,25 @@ fn embeddings_are_read_and_written() {
     let packed = answer("m", vec![vec![1.0]], true, 1);
     assert_eq!(packed["data"][0]["embedding"], "AACAPw==");
 }
+
+/// The input's bounds, on the request's path and the engine's: the count of inputs, an input's characters (or tokens),
+/// and the characters in all.
+#[test]
+fn the_input_is_bounded_on_every_path() {
+    let many = json!(vec!["a"; MAX_INPUTS + 1]);
+    let long = json!(["x".repeat(MAX_INPUT_CHARS + 1)]);
+    let tokens = json!(vec![1; MAX_INPUT_CHARS + 1]);
+    let total = json!(vec![
+        "x".repeat(MAX_INPUT_CHARS);
+        MAX_PROMPT_CHARS / MAX_INPUT_CHARS + 1
+    ]);
+    for input in [&many, &long, &tokens, &total] {
+        assert_eq!(check_input(input).unwrap_err().param.as_deref(), Some("input"));
+        assert_eq!(read(&json!({"input": input})).unwrap_err().status, 400);
+        let body = json!({"model": "m", "input": input}).to_string();
+        let refused = crate::request::prepare(crate::request::Kind::Embeddings, body.as_bytes()).unwrap_err();
+        assert_eq!(refused.param.as_deref(), Some("input"), "{refused}");
+    }
+    assert!(check_input(&json!(vec!["a"; MAX_INPUTS])).is_ok());
+    assert!(check_input(&json!([[1, 2], [3]])).is_ok());
+}

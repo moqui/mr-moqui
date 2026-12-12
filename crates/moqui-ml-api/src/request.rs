@@ -127,7 +127,8 @@ impl Kind {
 /// The reasoning effort a request asks for (`reasoning_effort`, `reasoning.effort`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effort {
-    None,
+    /// No reasoning (`none`).
+    Off,
     Low,
     Medium,
     High,
@@ -139,18 +140,13 @@ impl Effort {
     /// asked.
     pub fn of(effort: Option<&Json>) -> Option<Effort> {
         Some(match effort?.as_str()? {
-            "none" => Effort::None,
+            "none" => Effort::Off,
             "minimal" | "low" => Effort::Low,
             "medium" => Effort::Medium,
             "high" => Effort::High,
             "xhigh" | "max" => Effort::Max,
             _ => return None,
         })
-    }
-
-    /// Whether a model that can think (Qwen3's `enable_thinking`) thinks at this effort: medium or more.
-    pub fn thinks(self) -> bool {
-        matches!(self, Effort::Medium | Effort::High | Effort::Max)
     }
 }
 
@@ -206,7 +202,7 @@ fn check_tools(kind: Kind, tools: &Json) -> Result<(), ApiError> {
                 Some("tools"),
                 "unsupported_tool",
                 &format!(
-                    "tools[{at}] is of type {kind_of:?}: the gateway passes only function tools to the model, and runs no tool itself"
+                    "tools[{at}] is of type {kind_of:?}: only function tools are taken, passed to the model; no tool runs here"
                 ),
             ));
         }
@@ -223,6 +219,36 @@ fn check_tools(kind: Kind, tools: &Json) -> Result<(), ApiError> {
         }
     }
     Ok(())
+}
+
+/// The characters of the prompt of a request of `kind`: the strings of its [`Kind::prompt_fields`], and a tool list's
+/// JSON. [`crate::chat`]'s readers count them themselves, so no caller can pass a smaller count past the bound.
+pub fn prompt_chars(kind: Kind, fields: &Map<String, Json>) -> usize {
+    kind.prompt_fields()
+        .iter()
+        .filter_map(|key| Some((*key, fields.get(*key)?)))
+        .map(|(key, value)| {
+            if key == "tools" {
+                value.to_string().len()
+            } else {
+                string_chars(value)
+            }
+        })
+        .sum()
+}
+
+/// A request body as the JSON object every API takes.
+///
+/// # Errors
+///
+/// The 400 `invalid_json` of a body that is not JSON, or not an object.
+pub fn parse_body(body: &[u8]) -> Result<Map<String, Json>, ApiError> {
+    let body: Json = serde_json::from_slice(body)
+        .map_err(|error| invalid(None, "invalid_json", &format!("the request body is not JSON: {error}")))?;
+    match body {
+        Json::Object(fields) => Ok(fields),
+        _ => Err(invalid(None, "invalid_json", "the request body must be a JSON object")),
+    }
 }
 
 /// The model a request names: a string that is not blank, trimmed.
@@ -245,22 +271,18 @@ pub(crate) fn model_of(fields: &mut Map<String, Json>) -> Result<String, ApiErro
 ///
 /// The 400 naming what is wrong.
 pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
-    let body: Json = serde_json::from_slice(body)
-        .map_err(|error| invalid(None, "invalid_json", &format!("the request body is not JSON: {error}")))?;
-    let Json::Object(mut fields) = body else {
-        return Err(invalid(None, "invalid_json", "the request body must be a JSON object"));
-    };
+    let mut fields = parse_body(body)?;
     if let Some(field) = fields.keys().find(|key| !kind.fields().contains(&key.as_str())) {
         let why = match field.as_str() {
             "previous_response_id" | "conversation" | "background" | "prompt" => {
-                " (the gateway sends store: false, so there is no stored response or conversation to refer to)"
+                " (only store: false is taken, so there is no stored response or conversation to refer to)"
             }
             _ => "",
         };
         return Err(invalid(
             Some(field),
             "unsupported_parameter",
-            &format!("{field} is not passed through by the gateway{why}"),
+            &format!("{field} is not taken{why}"),
         ));
     }
     let model = model_of(&mut fields)?;
@@ -284,7 +306,7 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
                 return Err(invalid(
                     Some("stream_options"),
                     "unsupported_parameter",
-                    &format!("stream_options.{key} is not passed through by the gateway"),
+                    &format!("stream_options.{key} is not taken"),
                 ));
             }
             include_usage = options.get("include_usage").and_then(Json::as_bool).unwrap_or(false);
@@ -301,7 +323,7 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
         return Err(invalid(
             Some("n"),
             "unsupported_value",
-            "the gateway makes one choice a call: n must be 1 (make more calls for more choices)",
+            "one choice only: n must be 1 (make more calls for more choices)",
         ));
     }
     for key in OUTPUT_LIMITS {
@@ -339,11 +361,7 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
                 ));
             }
             if fields.get("store").is_some_and(|store| store != &Json::Bool(false)) {
-                return Err(invalid(
-                    Some("store"),
-                    "invalid_value",
-                    "the gateway sends store: false only",
-                ));
+                return Err(invalid(Some("store"), "invalid_value", "only store: false is taken"));
             }
             if let Some(include) = fields.get("include") {
                 let allowed = include.as_array().is_some_and(|items| {
@@ -360,14 +378,10 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
                 }
             }
         }
-        Kind::Embeddings => {
-            if !fields
-                .get("input")
-                .is_some_and(|input| input.is_string() || input.is_array())
-            {
-                return Err(invalid(Some("input"), "invalid_value", "input must be text or a list"));
-            }
-        }
+        Kind::Embeddings => match fields.get("input") {
+            Some(input) if input.is_string() || input.is_array() => crate::embeddings::check_input(input)?,
+            _ => return Err(invalid(Some("input"), "invalid_value", "input must be text or a list")),
+        },
         Kind::Speech => check_speech(&fields)?,
         Kind::Transcriptions => {
             return Err(invalid(
@@ -385,18 +399,7 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
         Kind::Responses => Effort::of(fields.get("reasoning").and_then(|reasoning| reasoning.get("effort"))),
         Kind::Embeddings | Kind::Transcriptions | Kind::Speech => None,
     };
-    let prompt_chars = kind
-        .prompt_fields()
-        .iter()
-        .filter_map(|key| Some((*key, fields.get(*key)?)))
-        .map(|(key, value)| {
-            if key == "tools" {
-                value.to_string().len()
-            } else {
-                string_chars(value)
-            }
-        })
-        .sum();
+    let prompt_chars = prompt_chars(kind, &fields);
     Ok(Request {
         kind,
         model,
