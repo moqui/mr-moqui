@@ -1493,3 +1493,83 @@ fn a_stop_on_a_shared_model_reaches_its_own_call() {
     });
     assert_eq!(info_of(&b)["most"], 2);
 }
+
+/// A shared model whose settings set no `contexts` is shared among as many sessions as its loaded model says (Qwen4's
+/// plan's number, `contexts` on its model): one until it has loaded, then three here; a fourth waits for a place. A
+/// number written `2.0` reads as 2.
+#[test]
+fn a_shared_model_holds_the_sessions_its_loaded_model_says() {
+    let scratch = Scratch::new("places");
+    let engine = Engine::new(
+        EngineConfig {
+            max_concurrent: 1,
+            ..config()
+        },
+        Log::default().hooks(None),
+    );
+    let script = BATCHES.replace(
+        "load() { return {resets: 0, started: 0, most: 0} }",
+        "load() { return {resets: 0, started: 0, most: 0, contexts: 3} }",
+    );
+    assert_ne!(script, BATCHES, "the load was given its contexts");
+    let mut model = spec(&scratch, "places", Mode::Chat, &script, 1);
+    model.settings = serde_json::json!({"batches": true});
+    assert_eq!(super::engine::batches(&model), 1, "one until it has loaded");
+    let held: Vec<Session> = ["a", "b", "c"]
+        .iter()
+        .map(|caller| engine.open(&model, caller, serde_json::json!({})).expect("a place"))
+        .collect();
+    assert_eq!(engine.loaded().len(), 1, "one model for the three");
+    let refused = engine
+        .open_bounded(
+            &model,
+            "d",
+            serde_json::json!({}),
+            OpenBounds {
+                wait: Some(Duration::from_millis(100)),
+                give_up: None,
+                affinity: None,
+            },
+        )
+        .expect_err("no place");
+    assert!(
+        matches!(&refused.kind, ErrorKind::Busy(why) if why.contains("3 sessions")),
+        "{refused}"
+    );
+    drop(held);
+    let mut written = model.clone();
+    written.settings = serde_json::json!({"batches": true, "contexts": 2.0});
+    assert_eq!(super::engine::batches(&written), 2);
+}
+
+/// A model that places itself answers its own plan with its fit while it is not loaded (Qwen4's planner, chosen by
+/// its script `qwen4.js`): here a refusal, its body not being there, which marks it too large; once loaded, no plan,
+/// since the device's free memory no longer counts it.
+#[test]
+fn a_model_that_places_itself_answers_its_plan_while_not_loaded() {
+    let scratch = Scratch::new("places-itself");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let script = "({ load() { return {} }, info(m) { return {} }, generate(m) { return {text: '', finish: 'stop'} } })";
+    let mut model = spec(&scratch, "qwen4", Mode::Chat, script, 1);
+    model.settings = serde_json::json!({"places_itself": true, "max_tokens": 4096});
+    model.files = vec!["big-00001-of-00002.gguf".to_string()];
+    let report = engine.fit_spec(&model);
+    let plan = report.plan.expect("its plan");
+    assert_eq!((plan.device.as_str(), plan.context), ("cpu", 4096));
+    assert!(
+        plan.refused
+            .as_deref()
+            .is_some_and(|why| why.contains("big-00001-of-00002.gguf")),
+        "{plan:?}"
+    );
+    assert_eq!(report.fit, Fit::TooLarge);
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("it loads");
+    let report = engine.fit_spec(&model);
+    assert_eq!(report.plan, None, "no plan while loaded");
+    assert_ne!(report.fit, Fit::TooLarge);
+    drop(session);
+    // another script that places itself has no planner here
+    let mut other = spec(&scratch, "other", Mode::Chat, script, 1);
+    other.settings = serde_json::json!({"places_itself": true});
+    assert_eq!(engine.fit_spec(&other).plan, None);
+}

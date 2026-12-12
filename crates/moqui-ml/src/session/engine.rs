@@ -739,9 +739,6 @@ impl Engine {
         let place = inner.placement(spec, &device);
         let need = place.need;
         let weights_key = inner.weights_key(spec);
-        // a model sessions share, its contexts left to its plan: the number chosen now (the key stays the spec's own)
-        let chosen = with_chosen_contexts(inner, spec, &device, &key);
-        let spec = chosen.as_ref().unwrap_or(spec);
         let max = inner.config.max_concurrent.max(1);
         let mut st = inner.lock();
         if st.shutdown {
@@ -783,7 +780,10 @@ impl Engine {
                     .iter()
                     .any(|s| s.capacity > 0 && s.key == key && s.releasing && !s.control.dead());
                 match busy_one {
-                    Some(index) if st.slots[index].tx.is_some() && st.slots[index].holders < capacity => {
+                    // the loaded model's own capacity: its script's, where its plan chose it
+                    Some(index)
+                        if st.slots[index].tx.is_some() && st.slots[index].holders < st.slots[index].capacity =>
+                    {
                         st.take(caller);
                         let slot = &mut st.slots[index];
                         slot.holders += 1;
@@ -805,8 +805,13 @@ impl Engine {
                 }
                 let now = Instant::now();
                 if now >= until {
+                    let places = st
+                        .slots
+                        .iter()
+                        .find(|s| s.shared(&key))
+                        .map_or(capacity, |s| s.capacity);
                     return Err(fail(ErrorKind::Busy(format!(
-                        "waited {:.1} s for a place among {}'s {capacity} sessions",
+                        "waited {:.1} s for a place among {}'s {places} sessions",
                         limit.as_secs_f64(),
                         spec.id
                     ))));
@@ -873,10 +878,14 @@ impl Engine {
         let started = Inner::spawn(inner, spec, id, Arc::clone(&control), &need, device);
         let mut st = inner.lock();
         match started {
-            Ok(tx) => {
+            Ok((tx, places)) => {
                 if let Some(slot) = st.slots.iter_mut().find(|s| s.id == id) {
                     slot.tx = Some(tx.clone());
                     slot.loading = false;
+                    // a shared model holds the sessions its script says once loaded (1 until then, with none set)
+                    if slot.capacity > 0 {
+                        slot.capacity = places.max(1);
+                    }
                 }
                 // sessions waiting to share it
                 inner.changed.notify_all();
@@ -1228,16 +1237,19 @@ fn places_itself(spec: &ModelSpec) -> bool {
     spec.settings.get("places_itself").and_then(serde_json::Value::as_bool) == Some(true)
 }
 
-/// The sessions that share one loaded model of `spec` at once: its settings' `contexts` (1) where they say `batches`
-/// (Qwen4: the script steps every running call's tokens together, `start` and `step`), else 0, a session each.
+/// The sessions that share one loaded model of `spec` at once, before it loads: its settings' `contexts` (1, a whole
+/// number however written) where they say `batches` (Qwen4: the script steps every running call's tokens together,
+/// `start` and `step`), else 0, a session each. Once loaded, its slot holds what its model says
+/// (`worker::places_of`: with no `contexts` set, the number Qwen4's plan chose at its load).
 pub(super) fn batches(spec: &ModelSpec) -> usize {
     if spec.settings.get("batches").and_then(serde_json::Value::as_bool) != Some(true) {
         return 0;
     }
     spec.settings
         .get("contexts")
-        .and_then(serde_json::Value::as_u64)
-        .map_or(1, |n| (n as usize).max(1))
+        .and_then(serde_json::Value::as_f64)
+        .filter(|n| n.is_finite() && n.fract() == 0.0 && *n >= 1.0)
+        .map_or(1, |n| n as usize)
 }
 
 /// The plan of a model that places itself on `device` at its settings, where the engine has its planner: Qwen4's
@@ -1249,40 +1261,18 @@ pub(super) fn self_plan(spec: &ModelSpec, device: &Device) -> Option<moqui_ml_pr
     crate::ops::qwen4::preview::report_of(&spec.dir, &spec.files, &spec.settings, &device::device_name(device))
 }
 
-/// `spec` with the contexts its loaded model is to hold, where it shares the model among its sessions (`batches`)
-/// and places itself with no `contexts` set: those of its model loaded now (its slot's), else its plan's
-/// ([`self_plan`]: as many as the devices hold beside the weights), else 1. The script gets the number in its settings,
-/// so it holds as many contexts as the engine lets sessions share the model. `None` when its settings decide.
-fn with_chosen_contexts(inner: &Inner, spec: &ModelSpec, device: &Device, key: &str) -> Option<ModelSpec> {
-    let unset = spec.settings.get("contexts").is_none_or(serde_json::Value::is_null);
-    if batches(spec) == 0 || !places_itself(spec) || !unset {
-        return None;
-    }
-    let loaded = inner
-        .lock()
-        .slots
-        .iter()
-        .find(|s| s.key == key && s.capacity > 0)
-        .map(|s| s.capacity);
-    let contexts = loaded
-        .or_else(|| {
-            self_plan(spec, device)
-                .filter(|plan| plan.refused.is_none())
-                .map(|plan| plan.contexts)
-        })
-        .unwrap_or(1);
-    let mut chosen = spec.clone();
-    if let serde_json::Value::Object(settings) = &mut chosen.settings {
-        settings.insert("contexts".to_string(), serde_json::Value::from(contexts));
-    }
-    Some(chosen)
-}
-
 /// The host bytes `spec`'s settings give it for parked conversations (`parked_mb`).
 fn parked_bytes(spec: &ModelSpec) -> u64 {
+    setting_mb(spec, "parked_mb")
+}
+
+/// The host bytes a MiB setting of `spec`'s gives it (`parked_mb`, Qwen4's engram row cache `engram_cache_mb`), 0 when
+/// it has none.
+fn setting_mb(spec: &ModelSpec, key: &str) -> u64 {
     spec.settings
-        .get("parked_mb")
+        .get(key)
         .and_then(serde_json::Value::as_f64)
+        .filter(|mb| mb.is_finite())
         .map_or(0, |mb| (mb.max(0.0) as u64) * MIB)
 }
 
@@ -1363,7 +1353,7 @@ impl Inner {
                 gpu: None,
                 need: Need {
                     weights_bytes: 0,
-                    working_bytes: working_of(&spec.need) + parked_bytes(spec),
+                    working_bytes: working_of(&spec.need) + parked_bytes(spec) + setting_mb(spec, "engram_cache_mb"),
                     exact: true,
                 },
             };
@@ -1670,12 +1660,12 @@ impl Inner {
         control: Arc<Control>,
         need: &Need,
         device: Device,
-    ) -> Result<Sender<ToWorker>, SessionError> {
+    ) -> Result<(Sender<ToWorker>, usize), SessionError> {
         let fail = |kind| SessionError::new(&spec.id, spec.mode, kind);
         let memory = device.clone();
         let heap = script_heap_bytes(self.config.heap_floor_mb, need);
         let (tx, inbox) = mpsc::channel();
-        let (loaded_tx, loaded): (Sender<Result<(), SessionError>>, Receiver<_>) = mpsc::channel();
+        let (loaded_tx, loaded): (Sender<Result<usize, SessionError>>, Receiver<_>) = mpsc::channel();
         let hook = Arc::clone(&self.hooks.logger);
         let model = spec.id.clone();
         let weak = Arc::downgrade(self);
@@ -1718,7 +1708,7 @@ impl Inner {
             .map_err(|e| fail(ErrorKind::Load(format!("the session thread did not start: {e}"))))?;
         let limit = self.config.load_timeout.saturating_add(self.config.stop_grace);
         match loaded.recv_timeout(limit) {
-            Ok(Ok(())) => Ok(tx),
+            Ok(Ok(places)) => Ok((tx, places)),
             Ok(Err(err)) => Err(err),
             Err(RecvTimeoutError::Timeout) => {
                 control.kill();

@@ -460,6 +460,21 @@ pub struct Resolved {
     pub fallback: Option<String>,
 }
 
+/// Why a family's GPU variant `id` is passed over for not fitting `device` ([`BuiltIn::family_session`]): a variant
+/// that places itself, its own plan's refusal at its settings (with the plan's numbers: its need on the host is not its
+/// need on the GPU); any other, its need and the GPU's free memory.
+pub(crate) fn too_large(id: &str, device: DeviceKind, report: &ml::FitReport) -> String {
+    match report.plan.as_ref().and_then(|plan| plan.refused.as_ref()) {
+        Some(refused) => format!("{id} does not fit {} at its settings: {refused}", device.name()),
+        None => format!(
+            "{id} does not fit {}'s memory ({} needed, {} free)",
+            device.name(),
+            mib(report.need.total()),
+            report.free.map_or_else(|| "unknown".to_string(), mib)
+        ),
+    }
+}
+
 /// A family's variants in the order a session tries them, each with the device it opens on: with a GPU, the variants
 /// meant for a GPU, those for a GPU alone first, on it; then the variants meant for a CPU on the CPU (every variant when
 /// none is, so a family always has one there). A variant whose `keeps_up_on` leaves out a device's class (its engine
@@ -1424,13 +1439,7 @@ impl BuiltIn {
             if on_gpu && more {
                 let report = self.engine.fit_report(&spec);
                 if report.fit == ml::Fit::TooLarge {
-                    let why = format!(
-                        "{} does not fit {}'s memory ({} needed, {} free)",
-                        entry.id,
-                        device.name(),
-                        mib(report.need.total()),
-                        report.free.map_or_else(|| "unknown".to_string(), mib)
-                    );
+                    let why = too_large(&entry.id, *device, &report);
                     self.said_fallback(family, &entry.id, &why);
                     fallback.get_or_insert(why);
                     continue;
