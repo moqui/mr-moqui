@@ -88,8 +88,8 @@ pub const GROUPED_FROM: usize = 32;
 pub const MMQ_FROM: usize = 6;
 
 /// The fewest tokens whose experts, held on a Vulkan GPU, run grouped ([`vulkan_grouped_forward`]): a prompt's piece. The
-/// routing is read to the host to group them, a wait a batched decode step would pay in each layer; fewer tokens than
-/// this are not measured yet.
+/// routing is read to the host to group them, a wait a batched decode step would pay once in each layer; fewer tokens
+/// than this are not measured yet.
 #[cfg(feature = "vulkan")]
 pub const VULKAN_GROUPED_FROM: usize = GROUPED_FROM;
 
@@ -408,8 +408,8 @@ fn metal_grouped_forward([gate, up, down]: [&QMatMul; 3], x: &Tensor, routes: &R
 }
 
 /// [`stacked_forward`] for many tokens on a Vulkan GPU: each expert's rows read once for a tile of the pairs that chose
-/// it (our candle fork's `QTensor::moe_mmq_forward` there, the pairs grouped on the host). [`stacked_forward`] where a
-/// dtype has no kernel.
+/// it (our candle fork's `QTensor::moe_mmq_forward_grouped` there, the pairs grouped once on the host for the three
+/// products). [`stacked_forward`] where a dtype has no kernel.
 #[cfg(feature = "vulkan")]
 fn vulkan_grouped_forward([gate, up, down]: [&QMatMul; 3], x: &Tensor, routes: &Routes) -> Result<Tensor> {
     let fail = |e: candle_core::Error| Error::op(OP, &[("x", x)], e);
@@ -418,15 +418,19 @@ fn vulkan_grouped_forward([gate, up, down]: [&QMatMul; 3], x: &Tensor, routes: &
     };
     let xc = on_candle(OP, x)?;
     let run = || -> candle_core::Result<Option<candle_core::Tensor>> {
+        // The routing read to the host and grouped once, for the three products.
+        let Some(groups) = candle_core::quantized::QTensor::moe_tiles(&routes.ids, g.shape().dim(0)?)? else {
+            return Ok(None);
+        };
         let (Some(gx), Some(ux)) = (
-            g.moe_mmq_forward(&xc, &routes.ids)?,
-            u.moe_mmq_forward(&xc, &routes.ids)?,
+            g.moe_mmq_forward_grouped(&xc, &groups)?,
+            u.moe_mmq_forward_grouped(&xc, &groups)?,
         ) else {
             return Ok(None);
         };
         let h = candle_nn::fused::silu_mul(&gx, &ux)?;
         let (t, k, w) = h.dims3()?;
-        let Some(y) = d.moe_mmq_forward(&h.reshape((t * k, w))?, &routes.ids)? else {
+        let Some(y) = d.moe_mmq_forward_grouped(&h.reshape((t * k, w))?, &groups)? else {
             return Ok(None);
         };
         candle_nn::fused::weighted_sum(&y, &routes.weights).map(Some)
