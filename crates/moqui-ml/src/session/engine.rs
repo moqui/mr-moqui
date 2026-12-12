@@ -362,7 +362,8 @@ pub enum Fit {
 
 /// How a model would fit now, and where: the fit, the GPU it would load on (none for the CPU), its need there (at the
 /// dtype it loads at), and that memory's free and total bytes; and what the figures do not see, when something
-/// (`note`: a Burn GPU's free memory is an estimate, or not known).
+/// (`note`: a Burn GPU's free memory is an estimate, or not known); for a model that places itself, its own plan at its
+/// settings (`plan`, [`self_plan`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FitReport {
     pub fit: Fit,
@@ -371,6 +372,7 @@ pub struct FitReport {
     pub free: Option<u64>,
     pub total: Option<u64>,
     pub note: Option<String>,
+    pub plan: Option<moqui_ml_proto::types::PlanReport>,
 }
 
 /// A model with sessions, for System.
@@ -737,6 +739,9 @@ impl Engine {
         let place = inner.placement(spec, &device);
         let need = place.need;
         let weights_key = inner.weights_key(spec);
+        // a model sessions share, its contexts left to its plan: the number chosen now (the key stays the spec's own)
+        let chosen = with_chosen_contexts(inner, spec, &device, &key);
+        let spec = chosen.as_ref().unwrap_or(spec);
         let max = inner.config.max_concurrent.max(1);
         let mut st = inner.lock();
         if st.shutdown {
@@ -957,12 +962,24 @@ impl Engine {
                 free: memory.available_bytes,
                 total: memory.total_bytes,
                 note: None,
+                plan: None,
             }
         };
         let Ok(device) = inner.session_device(spec) else {
             return host(spec.need);
         };
         let place = inner.placement(spec, &device);
+        if places_itself(spec) {
+            // its own plan, while it is not loaded (loaded, the device's free memory no longer has it in)
+            let key = spec.key();
+            let loaded = inner.lock().slots.iter().any(|s| s.key == key);
+            let mut report = host(place.need);
+            report.plan = (!loaded).then(|| self_plan(spec, &device)).flatten();
+            if report.plan.as_ref().is_some_and(|plan| plan.refused.is_some()) {
+                report.fit = Fit::TooLarge;
+            }
+            return report;
+        }
         let Some(gpu) = place.gpu else {
             return host(place.need);
         };
@@ -999,6 +1016,7 @@ impl Engine {
             free,
             total: memory.total_bytes,
             note,
+            plan: None,
         }
     }
 
@@ -1220,6 +1238,44 @@ pub(super) fn batches(spec: &ModelSpec) -> usize {
         .get("contexts")
         .and_then(serde_json::Value::as_u64)
         .map_or(1, |n| (n as usize).max(1))
+}
+
+/// The plan of a model that places itself on `device` at its settings, where the engine has its planner: Qwen4's
+/// (`ml/qwen4.js`, [`crate::ops::qwen4::preview`]). `None` for another model, or one whose files are not its own.
+pub(super) fn self_plan(spec: &ModelSpec, device: &Device) -> Option<moqui_ml_proto::types::PlanReport> {
+    if !places_itself(spec) || spec.script.file_name().and_then(|name| name.to_str()) != Some("qwen4.js") {
+        return None;
+    }
+    crate::ops::qwen4::preview::report_of(&spec.dir, &spec.files, &spec.settings, &device::device_name(device))
+}
+
+/// `spec` with the contexts its loaded model is to hold, where it shares the model among its sessions (`batches`)
+/// and places itself with no `contexts` set: those of its model loaded now (its slot's), else its plan's
+/// ([`self_plan`]: as many as the devices hold beside the weights), else 1. The script gets the number in its settings,
+/// so it holds as many contexts as the engine lets sessions share the model. `None` when its settings decide.
+fn with_chosen_contexts(inner: &Inner, spec: &ModelSpec, device: &Device, key: &str) -> Option<ModelSpec> {
+    let unset = spec.settings.get("contexts").is_none_or(serde_json::Value::is_null);
+    if batches(spec) == 0 || !places_itself(spec) || !unset {
+        return None;
+    }
+    let loaded = inner
+        .lock()
+        .slots
+        .iter()
+        .find(|s| s.key == key && s.capacity > 0)
+        .map(|s| s.capacity);
+    let contexts = loaded
+        .or_else(|| {
+            self_plan(spec, device)
+                .filter(|plan| plan.refused.is_none())
+                .map(|plan| plan.contexts)
+        })
+        .unwrap_or(1);
+    let mut chosen = spec.clone();
+    if let serde_json::Value::Object(settings) = &mut chosen.settings {
+        settings.insert("contexts".to_string(), serde_json::Value::from(contexts));
+    }
+    Some(chosen)
 }
 
 /// The host bytes `spec`'s settings give it for parked conversations (`parked_mb`).

@@ -497,6 +497,7 @@ impl RemoteEngine {
                 free: memory.available_bytes,
                 total: memory.total_bytes,
                 note: None,
+                plan: None,
             };
         }
         let hello = self.hello();
@@ -516,6 +517,7 @@ impl RemoteEngine {
                 free: memory.available_bytes,
                 total: memory.total_bytes,
                 note: None,
+                plan: None,
             },
         }
     }
@@ -1130,6 +1132,7 @@ fn fit_on_gpu(
         free: gpu.free_bytes,
         total: gpu.total_bytes,
         note: (engine == TensorEngine::Burn).then(|| burn_gpu_note(gpu.free_bytes.is_some())),
+        plan: None,
     }
 }
 

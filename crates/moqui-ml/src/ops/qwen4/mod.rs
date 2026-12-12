@@ -33,6 +33,7 @@ pub mod mtp;
 pub mod ngram;
 pub mod placement;
 pub mod ple;
+pub mod preview;
 pub mod qsa;
 pub mod row_cache;
 

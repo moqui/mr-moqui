@@ -559,6 +559,51 @@ pub struct FitReport {
     pub total: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// For a model that places itself (Qwen4), its own plan at its settings (plans/Qwen4-Local.md §6): added within
+    /// version 1, absent from a helper before it and for every other model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<PlanReport>,
+}
+
+/// What a model that places itself would put where at its settings on this machine now, before it loads (the Built-in
+/// page's preview; `moqui_ml::ops::qwen4::Plan`): the device and its budget, what it puts there, the layers whose
+/// experts stay in RAM, the first layers on a second GPU, and the contexts it holds with their caches. When the plan
+/// refuses, `refused` says why with its numbers and the figures are zero.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanReport {
+    /// The device it would load on (`cuda:0`).
+    pub device: String,
+    /// What it may use there: its free memory less the reserve, or the configured budget.
+    pub budget: u64,
+    /// The weights it puts there whatever the experts' placement, the caches, the states, the working area and the
+    /// run's own.
+    pub fixed: u64,
+    /// The routed experts on the device, and on how many of the model's layers.
+    pub device_experts: u64,
+    pub layers: usize,
+    pub device_layers: usize,
+    /// The layers, from the first, whose experts stay in RAM, and their bytes.
+    pub cpu_layers: usize,
+    pub host_experts: u64,
+    /// Room kept on the device to copy a layer held in RAM up for a prompt.
+    pub prompt_copy: u64,
+    /// A second GPU that holds the first layers whole, with their count, what they take there and its budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_device: Option<String>,
+    pub second_layers: usize,
+    pub second_used: u64,
+    pub second_budget: u64,
+    /// The tokens a context holds, the contexts on the devices, whether the plan chose their number, their caches'
+    /// bytes and the cache's element type (`f16`).
+    pub context: usize,
+    pub contexts: usize,
+    pub contexts_chosen: bool,
+    pub cache: u64,
+    pub kv_cache: String,
+    /// The plan in a line, as the model's log says it at a load.
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 /// What a fit on one of Burn's GPUs does not see (its runtime says nothing of the device's free memory): with `known`,

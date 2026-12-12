@@ -114,6 +114,7 @@ impl Here {
             free: memory.available_bytes,
             total: memory.total_bytes,
             note: None,
+            plan: None,
         })
     }
 

@@ -603,15 +603,24 @@ impl Qwen4 {
     /// The plan `config` gives the body `body` on this machine now, without loading it (the Built-in page's preview):
     /// as [`Self::load_with`] plans, the devices opened and their free memory read.
     pub fn plan_for(body: &Path, config: &PlacementConfig) -> Result<Plan> {
-        Self::planned(body, config).map(|(_, _, plan)| plan)
+        Self::plan_with(ModelSizes::read(body)?, config)
+    }
+
+    /// [`Self::plan_for`] of a body whose sizes were read already.
+    pub fn plan_with(sizes: ModelSizes, config: &PlacementConfig) -> Result<Plan> {
+        Self::placed(sizes, config).map(|(_, _, plan)| plan)
     }
 
     /// The device, the second GPU where the plan puts layers there, and the plan of `config` for the body `body`.
     fn planned(body: &Path, config: &PlacementConfig) -> Result<(Device, Option<Device>, Plan)> {
+        Self::placed(ModelSizes::read(body)?, config)
+    }
+
+    /// [`Self::planned`] of a body's sizes.
+    fn placed(mut sizes: ModelSizes, config: &PlacementConfig) -> Result<(Device, Option<Device>, Plan)> {
         use moqui_ml_meta::device::DeviceKind;
         let kind = DeviceKind::parse(&config.device).map_err(|e| Error::Device(e.to_string()))?;
         let device = crate::device::device(crate::tensor::Engine::Candle, kind)?;
-        let mut sizes = ModelSizes::read(body)?;
         // A second GPU for the first layers, where the config names one.
         let second = match &config.second_device {
             Some(name) if !device.is_cpu() => {
@@ -629,6 +638,7 @@ impl Qwen4 {
             // the caches in RAM, one context unless the config says more
             let contexts = config.contexts.unwrap_or(1).max(1);
             Plan {
+                layers: sizes.experts.len(),
                 cpu_expert_layers: sizes.experts.len(),
                 budget: 0,
                 fixed: 0,

@@ -90,22 +90,6 @@ fn this_sequence(s: &mut Scope<'_>, what: &str) -> Res<Rc<Sequence>> {
         .ok_or_else(|| Fail::Type(format!("Qwen4Context.{what}: the receiver is not a Qwen4Context")))
 }
 
-/// A GPU besides `device` for the first layers: the first other CUDA GPU that opens, for `auto`.
-fn second_gpu(device: &str) -> Option<String> {
-    use moqui_ml_meta::device::DeviceKind;
-    if !device.starts_with("cuda") {
-        return None;
-    }
-    (0..8)
-        .map(|n| format!("cuda:{n}"))
-        .filter(|name| name != device)
-        .find(|name| {
-            DeviceKind::parse(name)
-                .ok()
-                .is_some_and(|kind| crate::device::device(crate::tensor::Engine::Candle, kind).is_ok())
-        })
-}
-
 /// The placement an options object asks for, on the session's device unless it names one.
 fn placement(s: &mut Scope<'_>, ml: &Ml, o: Option<&ObjectRef>) -> Res<PlacementConfig> {
     let mut config = PlacementConfig {
@@ -140,7 +124,7 @@ fn placement(s: &mut Scope<'_>, ml: &Ml, o: Option<&ObjectRef>) -> Res<Placement
         config.cpu_decode_threads = Some(n.max(0.0) as usize);
     }
     config.second_device = match get_string(s, o, "second_device")?.as_deref() {
-        None | Some("auto") => second_gpu(&config.device),
+        None | Some("auto") => crate::ops::qwen4::preview::second_gpu(&config.device),
         Some("none") | Some("") => None,
         Some(name) => Some(name.to_string()),
     };

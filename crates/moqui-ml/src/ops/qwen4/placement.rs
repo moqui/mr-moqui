@@ -293,6 +293,8 @@ impl ModelSizes {
 /// A placement and the numbers it came from, to print and to tune.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
+    /// The model's layers.
+    pub layers: usize,
     /// The layers, from the first, whose experts stay on the CPU.
     pub cpu_expert_layers: usize,
     /// The budget on the device.
@@ -470,6 +472,7 @@ impl Plan {
         let device_experts: u64 = sizes.experts[cpu_layers..].iter().sum();
         let host_experts: u64 = sizes.experts[..cpu_layers].iter().sum();
         Ok(Plan {
+            layers,
             cpu_expert_layers: cpu_layers,
             budget,
             fixed,
@@ -550,6 +553,7 @@ impl Plan {
             )));
         }
         Ok(Plan {
+            layers,
             cpu_expert_layers: 0,
             budget,
             fixed: outside + working + (first..layers).map(|l| layer(l) - sizes.experts[l]).sum::<u64>(),
