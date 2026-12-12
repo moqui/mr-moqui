@@ -11,14 +11,16 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
 - [Performance-Summary.md](Performance-Summary.md): digest of the performance plan, the recorded numbers and the Mantle USL audit.
 
 **Data model**
-- [Data-Model-Review.md](Data-Model-Review.md): the review of the whole data model before 0.1.0 (first pass, Dec 12,
-  2026; analysis and proposals, nothing changed): where the model is against Moqui Java's (1,526 entities, 982 new),
-  the rule for a change that is safe in a cluster on mixed versions, and proposals for keys (dates and match dimensions
-  out of keys, key names, extension entities), for what is similar and could be one (content, notes, record
-  references, policies, approvals, operation keys, queues, locks, tokens, the parallel legacy and new models), for
-  denormalized and derived fields, for names and types, and the framework support (a model lint, a compatibility
-  check, the migration map). Decisions Q1 to Q9 were made the same day (its section 8); the domain reads that
-  confirm each proposal against the code are in [data-model-review/](data-model-review/).
+- [Data-Model-Review.md](Data-Model-Review.md): the review of the whole data model before 0.1.0 (Dec 12, 2026;
+  analysis, eleven domain reads and decisions; nothing changed, no work started, and the user is letting it rest
+  before any begins, so a decision may still be revisited): where the model is against Moqui Java's (1,526 entities,
+  982 new), the rule for a change that is safe in a cluster on mixed versions, and what was decided for keys (natural
+  keys without the date for about 25 dated associations, a sequenced id for 15 and for dated settings rows), for
+  what becomes one (`RecordContent`, notes as communication events, one approval model, one operation receipt, the
+  framework's locks and counters), for the legacy entities nothing writes, for names and types, and the framework
+  support it needs (a model lint, a compatibility check, the audit log, the ETL). Each domain's detail, checked
+  against the services and screens, is in [data-model-review/](data-model-review/). Its section 11 lists the faults
+  in behavior the reads found on the way, the security ones first.
 
 **UI review plans**
 
@@ -115,6 +117,8 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   2026-12-10) is archived, with the engine in a CPU helper and optional candle CUDA and Burn Vulkan ones, each session
   on its device's engine, the 1.7B speech models as the GPU default, GPU memory in admission, a cheaper end of a live
   turn and the gateway's cache key; what is after it is in [Future-Plans](Future-Plans.md#machine-learning).
+- [Qwen4-Local.md](Qwen4-Local.md): Qwen4-35B-A3B on the built-in engine, on CUDA and the CPU (built; next steps in its §6), and
+  [Qwen4-Metal.md](Qwen4-Metal.md): the same on a 32 GB Mac's GPU (built 2026-12-12; what is open at its end).
 - The built-in ML engine is built: [Machine-Learning](archive/Machine-Learning.md) (M0b to M11, 2026-12-05 to
   2026-12-09) is archived, with `moqui-ml` and `ec.ml` on candle, the Qwen3 embedder, reranker, speech to text and
   text to speech, the speech worker, Assist in calls, transcripts, speech on the desktop and Android, and small chat

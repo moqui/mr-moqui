@@ -7,8 +7,11 @@ framework and the components, and in Moqui Java's services. A screen that reache
 by relationship, with no name in its source, would not be found by that search. A Java deployment may hold rows in
 any of these; under decision Q5 the ETL leaves them behind and the migration guide says so.
 
-Nothing here is commented out yet. Groups A and B are proposed to be; C, E and F are the user's to decide; D is
-proposed to stay.
+Nothing here is commented out yet. Decided on 2026-12-12 (R2, R13, R25 of the plan): groups A and B are commented
+out, except `PayrollAdjCalcParameter`, which stays with the legacy pay calculation; group C is decided entity by
+entity (below); group D stays; of group E, `WorkRequirementFulfillment` and `GlAccountTypePartyDefault` are retired
+and the two tracking entities stay; of group F, the legacy pay calculation stays whole until the new payroll has a
+real localization.
 
 ## A. The first pass's candidates, all confirmed (20)
 
@@ -55,6 +58,17 @@ Commenting one out means removing that mention too.
 | People | `WorkTypeGlOverride` | The merge map |
 | Marketing | `MarketInterest` | A category's delete check |
 | Framework | `UomDimTypeGroupMember` | 16 seed rows; no reader |
+
+**Decided for group C, 2026-12-12.**
+
+| | Entities |
+|---|---|
+| Commented out (16), with the mention removed | `BillingAccount`, `BillingAccountParty`, `GiftCardFulfillment`, `GlAccountParty`, `FinancialAccountParty`, `GlReconciliation`, `PaymentFraudEvidence`, `PartyCarrierAccount`, `PartyNeed`, `AgreementItemParty`, `PartySystemMessage`, `ProductParameterSet`, `ProductCategoryParty`, `ProductionEstimate` (with its data document and the view `ProductionEstimateSummary`), `TimesheetParty`, `MarketInterest` |
+| Fields marked deprecated with them | `billingAccountId` on `Payment`, `Invoice` and `OrderPart`; `OrderItem.productParameterSetId` |
+| Stay (7) | `OrderItemParty`, `OrderItemFormResponse`, `FacilityGroup`, `FacilityGroupParty`, `AssetIssuanceParty`, `WorkTypeGlOverride`, `UomDimTypeGroupMember` |
+
+`FacilityGroupMember`, in group A, stays with `FacilityGroup` and `FacilityGroupParty` (decided the same day), so a
+group can have members; under Q1 it takes the natural key `[facilityId, facilityGroupId]`. Group A is then 19.
 
 ## D. Read by code, written by nothing in the tree (19)
 
