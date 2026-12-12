@@ -18,8 +18,9 @@ with PyTorch's layouts and meaning; an `Error` names the operation, its operands
 - `src/device.rs`: the engines (candle, burn) and their devices as built, and `session_device`, the device a session
   opens on its device's engine (`ml@engine` `auto`, plans/archive/ML-Helper.md H7: the CPU on candle's in any build) or
   on one engine (`candle`, `burn`): on candle the CPU, Metal, CUDA and Vulkan (features `metal`, `cuda`, `vulkan`,
-  `accelerate`; never `mkl`; Vulkan by name, plans/Candle-Vulkan.md), on Burn Flex, CUDA, Vulkan and Metal (features
-  `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`); and `auto`. `gpu_memory`: a GPU's free and total memory for
+  `accelerate`; never `mkl`; plans/Candle-Vulkan.md), on Burn Flex, CUDA, Vulkan and Metal (features `burn`,
+  `burn-cuda`, `burn-vulkan`, `burn-metal`); and `auto`: on candle CUDA, Metal, a discrete Vulkan GPU, then an
+  integrated one that won its probe against the CPU (`src/device_probe.rs`, kept in the kernel cache), else the CPU. `gpu_memory`: a GPU's free and total memory for
   admission (candle's CUDA and Metal by their own reading, Burn's GPUs and candle's Vulkan estimated;
   plans/archive/ML-Helper.md H-6).
 - `src/weights`: safetensors (single, or sharded through `model.safetensors.index.json`) and GGUF into a `StateDict`

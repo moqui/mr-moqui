@@ -315,7 +315,7 @@ these models are bound by it at batch 1; 4 compute threads did as well as 6):
 Models are kept under `ml@models-location` (the runtime's `models/` by default; the desktop and the phone use their app
 data directory), one directory per id with each file at its repository-relative path. That is exactly what
 `hf download <repository> --local-dir <models-location>/<id>` makes, so files copied in by hand on an air-gapped
-server are found as they are (`hf`'s own `.cache` directory is ignored). On Burn's GPUs (the Vulkan helper's, or
+server are found as they are (`hf`'s own `.cache` directory is ignored). On Burn's GPUs (a Burn GPU build's, or
 any with `ml@engine` `burn`), CubeCL keeps the kernels it compiles (and on Metal its autotune results) in `.kernels`
 there, so a model's kernels are built once per machine; deleting it costs only the next start's compile. On such a
 GPU (its `ec.ml.devices()` entry `compiles`) the framework's embedder and reranker run a short batch at load, so a
@@ -497,8 +497,8 @@ environment name, `moqui_conf__ml__download=auto`):
 | `max-concurrent` | Session threads, busy or idle. `auto` is computed by the helper from its device: on a GPU two for each live leg it serves (two legs per 16 GB of the GPU) and two more, at least 4; 4 on a CPU. |
 | `max-memory-mb` | What loaded models may hold in all in the host's memory (a GPU's weights are the GPU's, not counted here); 0 is no limit beyond the free memory. |
 | `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Half an hour keeps a model warm across a working session's pauses without holding its memory overnight. |
-| `engine` | The tensor engine: `auto`, the default, each session on the engine its device needs (plans/archive/ML-Helper.md H7; [Sessions on their device's engine](#sessions-on-their-devices-engine)); or `candle` or `burn` ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md)) for every session, Burn in a helper built with the `burn` feature (Flex, Burn's CPU backend), and `burn-cuda`, `burn-vulkan` or `burn-metal` for its GPUs: build options of the helper, `burn-vulkan` (`moqui-ml-helper-vulkan`) the one recommended, for AMD and Intel GPUs ([A Burn build](../Build-Test.md#a-burn-build)). With `auto` it is also the engine of a GPU a helper built with both runs (candle's). A helper not built with the engine a session needs fails its open, saying so. One binary runs a script on either. On Burn a GGUF is dequantized at load (to bfloat16 or float16 on a GPU, float32 on the CPU): Burn has no multiply of GGUF's quantized blocks. |
-| `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default. With `engine` `auto`, `auto` is the best GPU of either engine (candle's first), else candle's CPU; with `candle` or `burn`, that engine's. On candle: CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else the CPU, as in the Linux packages CI builds (D19); set `cpu` to keep a Mac's models off the GPU. On Burn: CUDA in a `burn-cuda` build (its kernels compiled at run time, so not tied to the build machine's GPU; the build needs the CUDA toolkit's `nvcc` on the `PATH`), else Vulkan's discrete GPU in a `burn-vulkan` build (an integrated GPU only by name: `vulkan` is the first discrete GPU, else the integrated one), else Metal in a `burn-metal` build (macOS; CubeCL's MSL through wgpu, with float16 and bfloat16 but no float64; `metal:0` alone), else Flex, which `cpu` names with `engine` `burn`. `vulkan` is Burn's, or candle's in a helper built with candle's `vulkan` feature and not `burn-vulkan` ([Candle-Vulkan](../../plans/Candle-Vulkan.md); named only: `auto` does not take it yet; its GPUs numbered discrete first, then integrated; in a build with both, Burn's); `cuda:1` and `vulkan:1` name another GPU. This is how a GPU is picked: the helper's scrubbed environment passes no `CUDA_VISIBLE_DEVICES`, and the helper numbers CUDA's GPUs in the PCI bus's order (it sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself), so `cuda:1` is nvidia-smi's GPU 1, as the Built-in page and `moqui models hardware` list them. |
+| `engine` | The tensor engine: `auto`, the default, each session on the engine its device needs (plans/archive/ML-Helper.md H7; [Sessions on their device's engine](#sessions-on-their-devices-engine)); or `candle` or `burn` ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md)) for every session, Burn in a helper built with the `burn` feature (Flex, Burn's CPU backend), and `burn-cuda`, `burn-vulkan` or `burn-metal` for its GPUs: a developer's build options of the helper, in no package ([A Burn build](../Build-Test.md#a-burn-build)). With `auto` it is also the engine of a GPU a helper built with both runs (candle's). A helper not built with the engine a session needs fails its open, saying so. One binary runs a script on either. On Burn a GGUF is dequantized at load (to bfloat16 or float16 on a GPU, float32 on the CPU): Burn has no multiply of GGUF's quantized blocks. |
+| `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default. With `engine` `auto`, `auto` is the best GPU of either engine (candle's first), else candle's CPU; with `candle` or `burn`, that engine's. On candle ([Devices and `auto`](#devices-and-auto)): CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else a discrete Vulkan GPU in the default helper built with `glslc`, else an integrated Vulkan GPU that won its probe against the CPU, else the CPU; set `cpu` to keep the models off a GPU. On Burn: CUDA in a `burn-cuda` build (its kernels compiled at run time, so not tied to the build machine's GPU; the build needs the CUDA toolkit's `nvcc` on the `PATH`), else Vulkan's discrete GPU in a `burn-vulkan` build (an integrated GPU only by name: `vulkan` is the first discrete GPU, else the integrated one), else Metal in a `burn-metal` build (macOS; CubeCL's MSL through wgpu, with float16 and bfloat16 but no float64; `metal:0` alone), else Flex, which `cpu` names with `engine` `burn`. `vulkan` is candle's in the default helper ([Candle-Vulkan](../../plans/Candle-Vulkan.md); its GPUs numbered discrete first, then integrated), Burn's in a `burn-vulkan` build (in a build with both, Burn's); `cuda:1` and `vulkan:1` name another GPU. This is how a GPU is picked: the helper's scrubbed environment passes no `CUDA_VISIBLE_DEVICES`, and the helper numbers CUDA's GPUs in the PCI bus's order (it sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself), so `cuda:1` is nvidia-smi's GPU 1, as the Built-in page and `moqui models hardware` list them. |
 | `isolation` | `in-process` (within the helper's process); `worker` (a child process of the helper) is later. |
 | `helper` | The helper program the engine runs in ([The helper process](#the-helper-process)): `auto`, the default, or a program's name (beside the server's binary, else on the `PATH`) or its path. |
 | `helper-idle-exit-minutes` | How long the helper runs with no session open and no call before it is stopped, giving back all it holds (its CUDA context too); it starts again at the next use. 0 never stops it. |
@@ -563,11 +563,12 @@ environment name, `moqui_conf__ml__download=auto`):
 One helper runs each session on the engine its device needs (plans/archive/ML-Helper.md H7), so a GPU of Burn's does not
 take candle's CPU path away from the sessions it leaves on the CPU. With `ml@engine` `auto` (the default):
 
-- **A session on the CPU** runs on candle's CPU in any helper, the Vulkan one included: the framework's `quantize`
+- **A session on the CPU** runs on candle's CPU in any helper, a Burn GPU build included: the framework's `quantize`
   (q8_0) loads are candle's CPU's, and Burn's Flex has none (Qwen3-TTS 0.6B there: RTF 0.79 on candle's CPU at q8_0,
   slower than real time on Flex at f32).
-- **A session on a GPU** runs on the engine that GPU is in this helper: candle's CUDA and Metal, Burn's Vulkan, and
-  Burn's CUDA or Metal in a helper built with them and not candle's (where a helper has both, candle's).
+- **A session on a GPU** runs on the engine that GPU is in this helper: candle's CUDA, Metal and Vulkan, and Burn's
+  CUDA, Vulkan or Metal in a helper built with them and not candle's (where a helper has both, candle's; for Vulkan,
+  Burn's).
 - **Burn's CPU (Flex)** is still there by asking: a model's row device `burn-cpu` (also `flex`; `burn-cuda` and
   `burn-metal` name Burn's GPUs the same way), or `ml@engine` `burn`, which puts every session on Burn, Flex for the
   CPU, as `candle` puts every one on candle (a Vulkan device then refused), as before H7.
@@ -576,7 +577,31 @@ Two engines never meet in one session (its device carries its engine, and an ope
 the weight cache keys each load by its engine and device, so candle's CPU and Flex never share weights. The protocol's
 `configure` carries `per_device` and a session's spec the engine its row asks for (`engine`); a helper from before them
 (protocol version 1) runs every session on `ml@engine`'s engine, the server takes it so (its devices, a family's
-order), and `ml@helper` `auto` does not take such a Vulkan helper. `ec.ml.devices()` names each device's `engine`.
+order). `ec.ml.devices()` names each device's `engine`.
+
+### Devices and `auto`
+
+`ml@device` `auto` takes the best device the helper has, in this order (plans/Candle-Vulkan.md V6):
+
+1. **CUDA**: the CUDA helper's GPU, when `moqui-ml-helper-cuda` is installed and its GPU works (`ml@helper` `auto`
+   takes that helper first).
+2. **Metal** on macOS, which every macOS build has.
+3. **A discrete Vulkan GPU**, through candle's Vulkan in the default helper built where `glslc` is: `vulkan:0`, the
+   first discrete GPU in the driver's order (AMD's and Intel's cards, and NVIDIA's without the CUDA helper).
+4. **An integrated Vulkan GPU that won its probe** against the CPU (VK4). The first time `auto` meets an integrated GPU
+   with no better one (no CUDA, Metal or discrete Vulkan GPU), the engine runs a short benchmark on each as it starts
+   (a 256-row by 2,048-square f32 product and eight one-row steps, best of three; tens of milliseconds) and keeps the
+   GPU only when it takes under 90% of the CPU's time. The result is kept in the models location's
+   `.kernels/device-probe.json`, beside candle's Vulkan pipeline cache, keyed by the GPU, its driver, the CPU, the
+   compute threads and the engine's version, so it runs again only when one of those changes. A probe that fails, or
+   whose process ends during it, is kept as lost. The 9900X's two-unit RADV GPU took 11 ms against its CPU's 4.8 ms
+   and lost. Many integrated GPUs are slower than the CPU and short of memory, which is why one is measured first.
+5. **The CPU.**
+
+`ml@device` still names a device outright: `vulkan:1` (an integrated GPU that lost its probe included), `cuda:1` or
+`cpu`. The helper says each integrated GPU's result to the server in its status once its engine is ready (protocol
+version 4, [Ml-Helper](../interfaces/Ml-Helper.md#versions)), so the server places a model where the helper's `auto`
+does.
 
 ## The helper process
 
@@ -588,13 +613,12 @@ on another machine (a GPU server, a workstation) serves OpenAI's API instead (`m
 uses its models as an endpoint of the `chat-completions` protocol, with the catalog's reasoning levels and each
 conversation's cache kept there ([Ml-Helper, A server on a remote helper](../interfaces/Ml-Helper.md#a-server-on-a-remote-helper)).
 
-- **Which program** (`ml@helper`). `auto` takes a GPU helper when one is installed and its hello reports a working GPU
-  of its kind (started, its hello read, its input closed: the GPU opened and its probe run): `moqui-ml-helper-cuda`
-  (candle's CUDA), then `moqui-ml-helper-vulkan` (Burn's Vulkan) when its GPU is a discrete one, since its CPU sessions
-  run on candle's CPU as the CPU helper's do ([Sessions on their device's engine](#sessions-on-their-devices-engine));
-  else `moqui-ml-helper` (the CPU; Metal and Accelerate on macOS). With `ml@engine` `candle` or `burn` only a helper
-  whose GPU runs on that engine is taken (the Vulkan one not with candle, which would leave its GPU unused; with `burn`
-  an integrated GPU too). Each is looked for beside the server's own executable, then on the `PATH`. Any other value is
+- **Which program** (`ml@helper`). `auto` takes `moqui-ml-helper-cuda` (candle's CUDA) when it is installed and its
+  hello reports a working CUDA GPU (started, its hello read, its input closed: the GPU opened and its probe run), else
+  `moqui-ml-helper`, the default helper: the CPU, Metal and Accelerate on macOS, and candle's Vulkan where it was built
+  with `glslc` ([Devices and `auto`](#devices-and-auto)). With `ml@engine` `candle` or `burn` the CUDA helper is taken
+  only when its GPU runs on that engine. Burn's Vulkan build is not looked for (a developer's build option, named in
+  `ml@helper`). Each is looked for beside the server's own executable, then on the `PATH`. Any other value is
   a program's name, looked for in the same places, or its path, used as it is. The choice is made once for the
   engine's settings, at the first open, on a thread of its own: an open waits for it no longer than its own wait, and
   nothing else waits. A helper not found answers each local model's call `notBuiltIn` naming the program and how to
@@ -630,25 +654,22 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   [Ml-Helper, The boundary](../interfaces/Ml-Helper.md#the-boundary). A kernel without Landlock or seccomp is logged and
   the helper goes on. It never writes a core dump (every Unix). Its standard output is taken aside for the protocol and
   pointed at its log, so a library's print cannot break a frame.
-- **Installing and choosing a helper.** The CPU helper, `moqui-ml-helper`, comes beside `moqui` wherever the server has
-  the engine: `./moq build` builds it with the package's profile, and `./moq archive` (and `--binary`'s
-  `-ml-helper.gz`), the images and the desktop app carry it (Metal on a Mac). The GPU helpers are optional, built where
-  the GPU and its toolkit are (`./moq build --ml-helper cuda` or `vulkan`,
-  [Build-Test, The ML helpers](../Build-Test.md#the-ml-helpers)) and copied beside the server's binary; `ml@helper`
-  `auto` then takes one whose GPU works:
+- **Installing and choosing a helper.** The default helper, `moqui-ml-helper`, comes beside `moqui` wherever the
+  server has the engine: `./moq build` builds it with the package's profile, with candle's Vulkan where `glslc` is
+  found (else it warns, with how to install it, and builds it without), and `./moq archive` (and `--binary`'s
+  `-ml-helper.gz`), the images and the desktop app carry it (Metal on a Mac). Its Vulkan needs the Vulkan loader
+  (`libvulkan1`) and the GPU's Vulkan driver (`mesa-vulkan-drivers` for AMD and Intel; NVIDIA's comes with its
+  driver) at run time; without them it computes on the CPU. The CUDA helper is optional, built where the GPU and its
+  toolkit are (`./moq build --ml-helper cuda`, [Build-Test, The ML helpers](../Build-Test.md#the-ml-helpers)) and
+  copied beside the server's binary; `ml@helper` `auto` then takes it when its GPU works:
   - `moqui-ml-helper-cuda`, for an NVIDIA GPU, the fastest on NVIDIA.
     It needs the NVIDIA driver and, from NVIDIA's CUDA repository, the CUDA 13 runtime libraries it links:
     `cuda-cudart-13-1`, `libcublas-13-1` and `libcurand-13-1` on Ubuntu and Debian (`libcudart.so.13`,
     `libcublas.so.13`, `libcublasLt.so.13`, `libcurand.so.10`; about 660 MiB), of the toolkit it was built with or a
     later 13.x; the distribution's CUDA 12 packages do not serve it. A driver older than the toolkit refuses its kernels
     ([A CUDA build](../Build-Test.md#a-cuda-build)).
-  - `moqui-ml-helper-vulkan`, for an AMD or Intel GPU (a discrete one: an integrated GPU is used only by name,
-    `ml@device` `vulkan`). Its GPU runs speech to text and the chat and text models; text to speech stays on candle's
-    CPU there ([Families](#families)). It needs the Vulkan loader (`libvulkan1`) and the GPU's Vulkan driver
-    (`mesa-vulkan-drivers` for AMD and Intel; NVIDIA's comes with its driver); it links nothing else. On NVIDIA prefer
-    the CUDA helper, several times faster.
-  A GPU helper whose GPU does not open (no driver, no runtime libraries, a driver older than its kernels) is passed
-  over for the CPU helper, logged; with `ml@device` naming the GPU, a model that cannot open it fails instead of
+  A CUDA helper whose GPU does not open (no driver, no runtime libraries, a driver older than its kernels) is passed
+  over for the default helper, logged; with `ml@device` naming the GPU, a model that cannot open it fails instead of
   running on the CPU.
 - **The Built-in page and `moqui models hardware`** show this machine's detection with what the helper said of itself:
   what it was built with and the GPUs it opened. `moqui models hardware` starts the helper `ml@helper` chooses to read
@@ -743,14 +764,15 @@ helper started for it when none runs, within the call's bound) and admission:
 **Too slow on a device class** (plans/archive/ML-Helper.md H3, H7). A variant whose catalog `keeps_up_on` leaves out a
 device's class is not tried on that device: the class of the GPU or the CPU with the engine it runs on there, as
 [Sessions on their device's engine](#sessions-on-their-devices-engine) gives it (with `ml@engine` `auto` the CPU is
-candle's, `cpu`; the Vulkan helper's GPU is `vulkan`). This is catalog data, not a rule in code: a variant says where
+candle's, `cpu`; a Vulkan GPU, candle's or Burn's, is `vulkan`). This is catalog data, not a rule in code: a variant says where
 it keeps up live, and a class measured too slow later is a catalog change. Qwen3-TTS's variants keep up on
 `["cpu", "cuda"]`: neither keeps up on Burn's Vulkan (measured on an RTX 5070 Ti: the 1.7B at RTF 2.1, the 0.6B at
 1.85), nor on a Mac's Metal beside the speech to text on the same GPU (an M1 Pro at bf16: the 1.7B at 1.08 alone, the
-0.6B at 0.90 alone and 1.26 to 1.66 in a leg with Qwen3-ASR-1.7B, 2026-12-10). So on the Vulkan helper and on a Mac
+0.6B at 0.90 alone and 1.26 to 1.66 in a leg with Qwen3-ASR-1.7B, 2026-12-10; candle's Vulkan is not measured yet,
+plans/Candle-Vulkan.md V5). So on a Vulkan GPU and on a Mac
 `qwen3-tts` resolves to the 0.6B on candle's CPU at q8_0 (RTF 0.79 on the Ryzen, 0.54 on the M1 Pro with Accelerate)
 while `qwen3-asr` keeps the 1.7B on the GPU (RTF about 0.1 on Vulkan, 0.137 on the M1 Pro's Metal). When the rule would leave a family nothing to
-try (`ml@engine` `burn`, whose CPU is Flex, on the Vulkan helper or a Burn CUDA one), its variants for a GPU alone are
+try (`ml@engine` `burn`, whose CPU is Flex, on a Burn Vulkan or CUDA build), its variants for a GPU alone are
 passed over and the rest tried in their order (the 0.6B on the GPU, then on the CPU), and the log says once that none
 keeps up live there (`ml@engine` `auto` runs the CPU's on candle's at q8_0, which does); a binding of a variant's own id
 runs it on any engine.
@@ -827,7 +849,7 @@ cancels them at their next step. A turn's stream holds one of the engine's place
 turn, as one long call; a node runs at most `calls/agent@local-legs` legs (1 by default; `auto`: on the helper's GPU
 two per 16 GB of it, and no more than its memory holds at the speech families' GPU variants and Assist's chat model
 when it is a built-in model on that GPU, their weights once and each leg's working memory within 90% of it; 1 on a CPU
-helper, where a speech family keeps to the CPU (`qwen3-tts` on the Vulkan helper), or before a helper says what it has
+helper, where a speech family keeps to the CPU (`qwen3-tts` on a Vulkan GPU), or before a helper says what it has
 within 10 s; worked out once for a GPU and chat model, so a later leg's start
 does not wait). Each sentence and turn is
 an `LlmCall` counted against the leg's principal (the agent user, else the call's host), whose quota is checked at the
@@ -957,7 +979,7 @@ AgentAdmin's) is the page for what running it takes, before its files are here a
 - **What it needs of the machine**: a model meant for a GPU alone (`devices` `["gpu"]`) wants the helper's GPU build for
   the classes it keeps up on (`keeps_up_on`, CUDA when it names none). When the helper running has no such GPU, or
   none has started, the page names it: not installed, with how to build it (`./moq build --ml-helper cuda`, with a CUDA
-  toolkit no newer than the driver's; `--ml-helper vulkan`); installed, where it is, and when a helper runs without
+  toolkit no newer than the driver's; for Vulkan the default helper built where `glslc` is); installed, where it is, and when a helper runs without
   that GPU, that `ml@helper` names another program or its GPU did not open.
 - **Its use by agents** (a chat model): the `LlmModel` on the local endpoint that names it, or Make a model for agents,
   which makes one so Assist and the other features can be bound to it: its id the model's (else `local-<id>`), its
