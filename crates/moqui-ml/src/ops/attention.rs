@@ -190,9 +190,14 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
     let compute = || -> tensor::Result<Tensor> {
         // Query heads of one key/value head side by side: (b, hkv, groups * sq, d), so one batched matmul serves the
         // group without repeating keys and values.
+        // In f32 the scale is taken on the queries, which are fewer than the scores when there are more keys than
+        // the head's width (a prefill); in half precision on the f32 scores, so that it is not rounded twice.
+        let fold = dtype == DType::F32 && skv > d;
+        let q4 = if fold { (&q4 * scale)? } else { q4.clone() };
         let qg = q4.contiguous()?.reshape((b, hkv, groups * sq, d))?;
-        let scores = matmul_strided(&qg, &k4.transpose(2, 3)?)?;
-        let mut scores = (scores.to_dtype(work)? * scale)?.reshape((b, hq, sq, skv))?;
+        let scores = matmul_strided(&qg, &k4.transpose(2, 3)?)?.to_dtype(work)?;
+        let scores = if fold { scores } else { (scores * scale)? };
+        let mut scores = scores.reshape((b, hq, sq, skv))?;
         // a causal mask every query sees all the keys under (a decode step's) changes nothing, and is not made
         let causal = opts
             .causal
@@ -204,7 +209,8 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
         if let Some(mask) = opts.attn_mask {
             scores = scores.broadcast_add(&additive_mask(mask, work)?)?;
         }
-        if causal.is_some() || opts.attn_mask.is_some() {
+        // A causal mask alone whose diagonal is not below the first key masks no row whole: no floor.
+        if causal.is_some_and(|diagonal| diagonal < 0) || opts.attn_mask.is_some() {
             // Floored at the lowest finite value, so a fully masked row is even, not NaN.
             let floor = if work == DType::F64 {
                 f64::MIN
