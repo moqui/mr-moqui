@@ -419,7 +419,14 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
         cache on CUDA; the prompt kernel reads it in place. `PlacementConfig::kv_cache` (`KvCache`: `auto`, `f32`,
         `f16`; `auto` is f16 on a GPU, f32 on the CPU), and the plan sizes the cache by it. Same speed; the
         log-probabilities within 0.03 of f32's.
-     2. *An fp8 (e4m3) cache*, with what its range needs (the keys are normalized; the values' range is to measure).
+     2. *An fp8 (e4m3) cache, done (2026-12-11).* Over a 512-token prompt the cached keys reach 16.5 and the values 87
+        (the 99.9th percentile 5.7 and 4.7, the medians 0.3 to 1.1): within e4m3's 448 with no scale. The fork's
+        `kv_write` saturates to it, the per-token kernel reads it, and the prompt kernel takes its first positions
+        copied to f16. `kv_cache` `fp8`. Agreement passes (log-probabilities within about 0.13 of llama.cpp's). Decode
+        104.7 tok/s against 106.4 at f16. MTP drafts 95% and 84% accepted at one and two (152 and 167 tok/s). A
+        drafted run parts from the plain one at margins up to 0.63, where f16's were 0.21: a key or value the batched
+        and single kernels differ in can round a whole step apart. On the way: the fork's CUDA casts to and from e4m3
+        named the wrong kernels.
      3. *QSA:* the indexer (its projections and norms, an f16 or fp8 cache of a raw and a pooled key a position), the
         top-2048 choice, and sparse attention for prompts and decode.
      4. *Several contexts:* see below.

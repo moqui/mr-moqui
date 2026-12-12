@@ -39,38 +39,42 @@ pub const WORK_PER_TOKEN: u64 = 384 << 10;
 pub const RUNTIME: u64 = GIB / 4;
 
 /// The attention cache's element type (the `kv_cache` setting): `auto` is f16 on a GPU and f32 on the CPU, whose
-/// attention reads f32 alone.
+/// attention reads f32 alone; `fp8` (e4m3, a GPU's) holds a value in a byte, with a sixteenth of its size as its step
+/// (Qwen4's keys and values stay well within its range, 448).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum KvCache {
     #[default]
     Auto,
     F32,
     F16,
+    Fp8,
 }
 
 impl KvCache {
-    /// `auto`, `f32` or `f16`.
+    /// `auto`, `f32`, `f16` or `fp8`.
     pub fn parse(name: &str) -> Result<Self> {
         match name {
             "auto" => Ok(KvCache::Auto),
             "f32" => Ok(KvCache::F32),
             "f16" => Ok(KvCache::F16),
+            "fp8" => Ok(KvCache::Fp8),
             other => Err(Error::Invalid {
                 op: "qwen4.placement".to_string(),
-                message: format!("kv_cache {other:?}: auto, f32 or f16"),
+                message: format!("kv_cache {other:?}: auto, f32, f16 or fp8"),
             }),
         }
     }
 
-    /// The element type on a device, CUDA's (`gpu`) or the CPU's; f16 on the CPU is an error.
+    /// The element type on a device, CUDA's (`gpu`) or the CPU's; f16 or fp8 on the CPU is an error.
     pub fn dtype(self, gpu: bool) -> Result<crate::tensor::DType> {
         use crate::tensor::DType;
         match (self, gpu) {
             (KvCache::Auto, true) | (KvCache::F16, true) => Ok(DType::F16),
+            (KvCache::Fp8, true) => Ok(DType::F8E4M3),
             (KvCache::Auto, false) | (KvCache::F32, _) => Ok(DType::F32),
-            (KvCache::F16, false) => Err(Error::Invalid {
+            (KvCache::F16, false) | (KvCache::Fp8, false) => Err(Error::Invalid {
                 op: "qwen4.placement".to_string(),
-                message: "kv_cache f16: the CPU's attention reads an f32 cache".to_string(),
+                message: format!("kv_cache {self:?}: the CPU's attention reads an f32 cache"),
             }),
         }
     }
@@ -80,6 +84,7 @@ impl KvCache {
         match self {
             KvCache::F32 => 4,
             KvCache::Auto | KvCache::F16 => 2,
+            KvCache::Fp8 => 1,
         }
     }
 }

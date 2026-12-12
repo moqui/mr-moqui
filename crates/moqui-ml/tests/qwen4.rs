@@ -265,7 +265,7 @@ fn trace_against_llama_cpp() {
 /// The model on a CUDA GPU, the routed experts of the first `MOQUI_QWEN4_CPU_EXPERT_LAYERS` layers (default 18) on the
 /// CPU: agrees with llama.cpp as on the CPU, and times a prompt and 64 greedy tokens. GPU `MOQUI_QWEN4_CUDA` (default
 /// 0, in PCI bus order when `CUDA_DEVICE_ORDER=PCI_BUS_ID`).
-/// `MOQUI_QWEN4_KV`: the attention cache's type on the GPU, `f16` (the default) or `f32`.
+/// `MOQUI_QWEN4_KV`: the attention cache's type on the GPU, `f16` (the default), `f32` or `fp8`.
 #[cfg(feature = "cuda")]
 fn kv_cache_from_env() -> moqui_ml::tensor::DType {
     let name = std::env::var("MOQUI_QWEN4_KV").unwrap_or_else(|_| "f16".to_string());
@@ -878,14 +878,20 @@ fn mtp_on_cuda() {
                 stats.accepted,
                 stats.drafted
             );
-            // Where the runs part, the plain run's two best were close (the check's batched kernels round otherwise).
+            // Where the runs part, the plain run's two best were close (the check's batched kernels round otherwise; an fp8
+            // cache rounds a key or value they differ in by a whole step, a sixteenth of it, so further).
+            let near = if model.kv_cache == moqui_ml::tensor::DType::F8E4M3 {
+                1.0
+            } else {
+                0.5
+            };
             if same < n {
                 println!(
                     "    parted at {same}: the plain run's {} by {:.3} over the next, the drafted run's {}",
                     plain[same], margins[same], got[same]
                 );
                 assert!(
-                    margins[same] < 0.5,
+                    margins[same] < near,
                     "parted at {same} where the plain run's choice led by {}",
                     margins[same]
                 );

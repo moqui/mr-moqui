@@ -181,6 +181,8 @@ fn the_cache_type_sizes_the_cache_and_f16_is_for_a_gpu() {
     assert_eq!(KvCache::Auto.dtype(true).unwrap(), DType::F16);
     assert_eq!(KvCache::Auto.dtype(false).unwrap(), DType::F32);
     assert!(KvCache::F16.dtype(false).is_err());
+    assert_eq!(KvCache::parse("fp8").unwrap().dtype(true).unwrap(), DType::F8E4M3);
+    assert!(KvCache::Fp8.dtype(false).is_err());
     // The last layer's cache, 1 GB at f32 for the context: at f16 half a GB, so the device holds the last two layers.
     let sizes = ModelSizes {
         layer_kv_per_token: vec![0, 0, 0, 1 << 10],
