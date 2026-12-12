@@ -28,7 +28,7 @@
 use serde_json::{json, Value as Json};
 
 use crate::chat::Ask;
-use crate::{new_id, now_seconds};
+use crate::{new_id, now_seconds, ApiError};
 
 /// The tokens of a call.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -380,6 +380,12 @@ impl ChatChunks {
         out
     }
 
+    /// The last frame of a stream that failed after it started, as OpenAI's: `error`'s body as its data, and no
+    /// `[DONE]`, so the caller's client raises it rather than taking the reply as whole.
+    pub fn fail(&self, error: &ApiError) -> Vec<String> {
+        vec![format!("data: {}\n\n", error.json())]
+    }
+
     /// The last frames: the finish, the usage when the caller asked for it, and `[DONE]`.
     pub fn end(&mut self, finish: &Finish, usage: &Usage) -> Vec<String> {
         let mut out = Vec::new();
@@ -639,14 +645,11 @@ impl ResponseEvents {
 
     /// The last events of a stream that failed after it started, as OpenAI's: `error` (the error's `code`, `message`
     /// and `param`), then `response.failed` with the items done and the error.
-    pub fn fail(&mut self, error: &Json) -> Vec<String> {
+    pub fn fail(&mut self, error: &ApiError) -> Vec<String> {
         let mut out = Vec::new();
         self.begin(&mut out);
-        let (code, message) = (&error["code"], &error["message"]);
-        out.push(self.event(
-            "error",
-            json!({"code": code, "message": message, "param": error["param"]}),
-        ));
+        let (code, message) = (&error.code, &error.message);
+        out.push(self.event("error", json!({"code": code, "message": message, "param": error.param})));
         let mut response = self.response("failed", None, None);
         response["error"] = json!({"code": code, "message": message});
         out.push(self.event("response.failed", json!({"response": response})));

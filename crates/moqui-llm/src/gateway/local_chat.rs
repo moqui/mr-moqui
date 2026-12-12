@@ -41,6 +41,7 @@ use crate::registry::Target;
 use crate::usage::Usage;
 use moqui_ml_api::answer::{self as api, chat_whole, ChatChunks, Collected, Out, ResponseEvents, Shaper};
 pub use moqui_ml_api::chat::{body, read_chat, read_responses, Ask};
+use moqui_ml_api::ApiError;
 
 /// Whether a model on the built-in engine is a chat model, as its engine says (`fake:chat` for the fake engine); a
 /// model the engine cannot tell (or cannot run here) is taken, and its call answers why.
@@ -103,6 +104,21 @@ pub fn error_reply(error: &ProviderError, alias: &str, model_id: &str) -> Reply 
         }
         _ => super::upstream_error(error, model_id),
     }
+}
+
+/// A reply's OpenAI error (its status and `{"error": {...}}` body) as the API's, for the frames of a stream that failed
+/// after it started.
+fn api_error_of(reply: &Reply) -> ApiError {
+    let body: Json = serde_json::from_str(&reply.body).unwrap_or_default();
+    let error = &body["error"];
+    let text = |key: &str| error.get(key).and_then(Json::as_str);
+    ApiError::new(
+        reply.status,
+        text("type").unwrap_or_default(),
+        text("code"),
+        text("param"),
+        text("message").unwrap_or_default(),
+    )
 }
 
 /// An event of the local protocol's decoder as the API's: `None` for a finish (the gateway's own, [`Finish`]) and for
@@ -344,12 +360,8 @@ impl super::Upstream<'_> {
         // an error frame (Chat Completions' `data: {"error"}`, Responses' `error` and `response.failed` events)
         let mut refuse = |outcome: &mut Outcome, error: ProviderError, reply: Reply, respond: &mut dyn Respond| {
             if writer.started {
-                let frames = if chat {
-                    vec![format!("data: {}\n\n", reply.body)]
-                } else {
-                    let body: Json = serde_json::from_str(&reply.body).unwrap_or_default();
-                    events.fail(&body["error"])
-                };
+                let error = api_error_of(&reply);
+                let frames = if chat { chunks.fail(&error) } else { events.fail(&error) };
                 let _ = writer.send(respond, &frames);
                 outcome.response = Some(std::mem::take(&mut writer.logged));
             } else {

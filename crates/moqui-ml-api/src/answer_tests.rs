@@ -191,10 +191,16 @@ fn responses_events_and_the_whole_response() {
     assert_eq!(last["response"]["output"].as_array().map(Vec::len), Some(2));
 
     let mut failing = ResponseEvents::new("m");
-    let error = crate::ApiError::invalid(Some("messages"), "context_length_exceeded", "too long").json();
-    let failed = frames(&failing.fail(&error["error"]).concat());
+    let error = crate::ApiError::invalid(Some("messages"), "context_length_exceeded", "too long");
+    let failed = frames(&failing.fail(&error).concat());
     assert_eq!(failed.last().unwrap().0.as_deref(), Some("response.failed"));
     assert_eq!(failed[failed.len() - 2].1["code"], "context_length_exceeded");
+
+    // Chat Completions' failure: the error's body as one frame, no [DONE]
+    assert_eq!(
+        ChatChunks::new("m", false).fail(&error),
+        vec![format!("data: {}\n\n", error.json())]
+    );
 
     let whole = ResponseEvents::new("m").whole(&pieces, &Finish::Stop, &Usage::default());
     assert_eq!(whole["status"], "completed");
