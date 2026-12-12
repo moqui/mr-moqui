@@ -8410,6 +8410,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "moqui-ml-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "moqui-ml-helper"
 version = "0.1.0"
 dependencies = [

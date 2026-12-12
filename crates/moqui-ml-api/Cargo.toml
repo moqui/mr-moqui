@@ -1,0 +1,24 @@
+# OpenAI's API for the built-in engine's models (plans/Candle-Vulkan.md §6, RH1): the reading of Chat Completions,
+# Responses, embeddings, transcription, speech and rerank requests into engine-neutral structs and the local protocol's
+# chat body, and the writing of the engine's events back as the API's answers (whole JSON and server-sent events), with
+# the reading of tool calls out of a model's text (ToolText). The server's gateway (moqui-llm src/gateway) and the
+# helper's serve mode link it, so the API is implemented once. No candle, Burn or gemm, and no framework or server
+# crate: scripts/check-packages.sh holds its tree to that.
+
+[package]
+name = "moqui-ml-api"
+description = "OpenAI's API for the built-in engine: requests read, answers and streams written, tool calls read from text."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+# Ask::conversation's hash of a request's prompt_cache_key and user.
+sha2 = { workspace = true }
+# Embeddings as base64 of their little-endian floats (encoding_format base64).
+base64 = { workspace = true }
+
+[lints]
+workspace = true
