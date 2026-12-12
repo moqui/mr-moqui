@@ -94,6 +94,11 @@ the 4 bit file do the work. Most tasks take 25 to 60 s.
   screen; 3 of 3 when run again).
 - "Page on before answering" was cut off by the shell's time limit and passed when run again alone; it is counted so.
 
+In the browser (the dev server with `moqui_conf__llm_facade__default_model=qwen4-iq4`, the drawer's tier at Balanced):
+"show me the open tasks assigned to John Doe, and tell me which is due first" opened the Tasks screen on the assigned
+list and answered from its data in 6 steps, 135 s with the files' first hash check and the load; a follow-up took 7 s.
+The drawer's Fast tier is the conf's `claude-haiku`, not this model.
+
 ## What is open
 
 - **Assist at `low` and higher efforts**, and 3 runs a task for a baseline file.

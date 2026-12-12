@@ -13,7 +13,7 @@ estimate) and `src/hardware` (detection), without candle and re-exported by `cra
 `store` and `hardware`; `crates/moqui-ml/src/session` (sessions, the engine, the compute pool); the helper is
 `crates/moqui-ml-helper` and its protocol `crates/moqui-ml-proto` ([Ml-Helper](../interfaces/Ml-Helper.md)); the
 facade's side is `crates/moqui-llm/src/local` (`engine.rs`, `models.rs`, `readiness.rs`, the helper's supervision in
-`remote/`, and the Built-in page's `admin.rs`, `admin_engine.rs` and `rows.rs`) and `moqui models` is
+`remote/`, and the Built-in page's `admin.rs`, `admin_engine.rs`, `admin_setup.rs` and `rows.rs`) and `moqui models` is
 `crates/moqui-host/src/models_cmd.rs`. Tests: `cargo test -p moqui-ml-meta`; `cargo test -p moqui-ml`; `cargo test -p
 moqui-ml-helper` (the helper's loop on tiny weights); `cargo test -p moqui-llm --features ml --lib local::` (the engine
 through the facade's contract on tiny scripts, the helper's loop in the test's own process); `cargo test -p moqui-llm
@@ -75,7 +75,9 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `working_memory_mb` | The working memory a session needs beyond its weights at the default context (256 when absent). |
 | `family` | The family it is a variant of (`qwen3-asr`): a binding may name the family, which resolves when a session opens ([Families](#families)). Lower case as an id, never a model's id; a family's variants share a mode. |
 | `devices` | `gpu`, `cpu` or both (absent): what the variant is meant for among its family's. A family prefers a `["gpu"]` variant on a GPU. |
-| `keeps_up_on` | Device classes (as `dtype_on` names them: `cpu`, `cuda`, `metal`, `burn-cpu`, `burn-cuda`, `vulkan`, `burn-metal`; absent is every one): where the variant keeps up live, for its family. A family passes over it on a device of another class (Qwen3-TTS on Burn's Vulkan; [Families](#families)), unless that leaves the family nothing at all; a binding of the model's own id runs it anywhere. |
+| `keeps_up_on` | Device classes (as `dtype_on` names them: `cpu`, `cuda`, `metal`, `burn-cpu`, `burn-cuda`, `vulkan`, `burn-metal`; absent is every one): where the variant keeps up live, for its family. A family passes over it on a device of another class (Qwen3-TTS on Burn's Vulkan; [Families](#families)), unless that leaves the family nothing at all; a binding of the model's own id runs it anywhere. For a model meant for a GPU alone (`devices` `["gpu"]`), the GPU build of the helper its Set up page names when that is not here ([Setting up a model](#setting-up-a-model)). |
+| `settings_offered` | The settings of its `settings` an administrator may set on its Set up page, in the order shown: each `name` (the key its script reads), `type` (`integer`, `number`, `choice` or `boolean`), `min` and `max` for a number (and `max_of` `cpus`, this machine's logical CPUs, for a thread count), `choices` for a choice, and optional `title`, `unset` (what the model does with no value, where `settings` gives none: `as many as the GPUs hold beside the weights`) and `description`. A value is checked against it before it is kept (`moqui_ml_meta::catalog::offered`); an entry whose own `settings` break it, or that offers a name twice, is skipped. A setting not offered is still the script's, set in the JSON of Settings. |
+| `agent` | For a chat model: how its Set up page makes an `LlmModel` for agents, as a conf `model` element says it: `tier` (`fast`, `balanced`, `thorough`), `max_output`, and `reasoning`, a JSON object per reasoning level (`none`, `low`, `medium`, `high`, `max`) merged into the request, the levels its chat template takes (Qwen4's `{"reasoning_effort": "off"}` to `"xhigh"`). |
 
 An entry that does not parse or check (an unknown field, a floating revision, a pickle, a path with `..`, a repeated id)
 is logged and skipped, and the others are kept. A file that is not JSON, or has no `models` array, is an error.
@@ -95,8 +97,8 @@ pinned revision with only the files its script reads:
 | `qwen3-tts-1.7b-customvoice` | `tts` | `qwen3_tts.js` | the 0.6B's: Qwen3-TTS-12Hz-1.7B-CustomVoice, more natural, 4.5 GB on a GPU at bf16 with its codec at f32; the family `qwen3-tts`'s GPU variant (`devices` `["gpu"]`) on candle's CUDA alone (`keeps_up_on` `["cpu", "cuda"]`: on Burn's Vulkan RTF 2.1, on an M1 Pro's Metal 1.08 alone) |
 | `qwen3-1.7b-q8_0` | `chat` | `chat.js` | `max_tokens` (8192: the context, held to the file's 40960), `temperature` (0.7), `top_p` (0.8), `top_k` (20): Qwen's own GGUF (`Qwen/Qwen3-1.7B-GGUF`), 1.8 GB |
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
-| `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), `contexts` (1: the callers served at once, each on a context of its own), `parked_mb` (8192), `batches` (the sessions share the model), and the other sampling settings by thinking or not: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`) |
-| `qwen4-35b-a3b-ud-iq4_nl` | `chat` | `qwen4.js` | the same, with `max_tokens` 65536, `kv_cache` fp8, `mtp_drafts` 0 and `parked_mb` 2048: Unsloth's UD-IQ4_NL (a body of 21.6 GB and the same engram), for a Mac with 32 GB of memory, on its GPU by Metal |
+| `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), `parked_mb` (8192), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
+| `qwen4-35b-a3b-ud-iq4_nl` | `chat` | `qwen4.js` | the same, with `max_tokens` 65536, `kv_cache` fp8, `mtp_drafts` 0 and `parked_mb` 2048, and `contexts` 1 (its GPU's memory is the system's RAM, so the plan chooses no more): Unsloth's UD-IQ4_NL (a body of 21.6 GB and the same engram), for a Mac with 32 GB of memory, on its GPU by Metal (`keeps_up_on` `["metal"]`) |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
   `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
@@ -165,8 +167,22 @@ pinned revision with only the files its script reads:
   `top_k` 20, `min_p` 0, `repetition_penalty` 1 for both; a setting or a call's option replaces them. It keeps each
   conversation (`cache`) between turns: the whole of it and a snapshot where its messages end, a next turn going on
   from the longer that its prompt starts with (its recurrent layers cannot be cut back to a common prefix, as
-  `chat.js`'s caches are). `contexts` conversations (1) stay on the GPUs, each with caches for the whole context; a
-  call for another parks the one used longest ago in RAM (its states and its caches as far as it goes) and resumes
+  `chat.js`'s caches are). `contexts` conversations stay on the GPUs, each with caches for the whole context: with
+  none set, its plan chooses them at its load, from 1 to 8, leaving room for others (the user, 2026-12-12): it places
+  the model for one context first, then takes the most contexts that move no layer (no experts off the GPU, no layer
+  to the second GPU) and leave `reserve_others_mb` (8192) free on each GPU it uses for the other models; the first
+  context, and contexts set by hand, are not held to the reserve (`Plan::new`, `Plan::split` and `Plan::shared` in
+  `ops/qwen4/placement.rs`; a context's memory is its caches and, past the first, the four recurrent states a batched
+  step keeps). The default reserve holds the framework's GPU variants beside it: Qwen3-ASR 1.7B (4.4 GiB at bf16 and
+  1 GiB of working memory), Qwen3-TTS 1.7B (4.2 GiB, 1.5 GiB) and the embedder (1.1 GiB, 1 GiB), 13.2 GiB in all, laid
+  on two GPUs as TTS on one and ASR with the embedder on the other: the larger, 7.5 GiB, rounded up. The reserve is
+  kept beside the GPU's free memory as the plan reads it, so a model already loaded on that GPU is counted twice (in
+  what is not free, and in the reserve). On the reference box (two GPUs of 16 GB) at 131072 tokens the plan keeps
+  one context: a second would always move a layer to the second GPU; more contexts there are set by hand on the Set up
+  page (`contexts`), which holds them to no rule. The plan says why it took no more, and what it leaves free on each
+  GPU. The loaded model says its number (`contexts` on its model), and the engine shares it among that many sessions:
+  one until it has loaded, a caller arriving meanwhile waiting for it. A call for
+  another parks the one used longest ago in RAM (its states and its caches as far as it goes) and resumes
   its own, to the token, when it was parked: a conversation of 12,000 tokens and its snapshot park in 0.08 s and
   resume in 0.03 at fp8 (0.11 and 0.05 at f16), most of a short one's 0.06 and 0.02 its recurrent state (66 MB a
   context). `parked_mb` (8192) bounds the RAM parked conversations take, the one used longest ago dropped past it. Measured on an RTX 5070 Ti and a 5060 Ti
@@ -472,7 +488,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `max-memory-mb` | What loaded models may hold in all in the host's memory (a GPU's weights are the GPU's, not counted here); 0 is no limit beyond the free memory. |
 | `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Half an hour keeps a model warm across a working session's pauses without holding its memory overnight. |
 | `engine` | The tensor engine: `auto`, the default, each session on the engine its device needs (plans/archive/ML-Helper.md H7; [Sessions on their device's engine](#sessions-on-their-devices-engine)); or `candle` or `burn` ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md)) for every session, Burn in a helper built with the `burn` feature (Flex, Burn's CPU backend), and `burn-cuda`, `burn-vulkan` or `burn-metal` for its GPUs: build options of the helper, `burn-vulkan` (`moqui-ml-helper-vulkan`) the one recommended, for AMD and Intel GPUs ([A Burn build](../Build-Test.md#a-burn-build)). With `auto` it is also the engine of a GPU a helper built with both runs (candle's). A helper not built with the engine a session needs fails its open, saying so. One binary runs a script on either. On Burn a GGUF is dequantized at load (to bfloat16 or float16 on a GPU, float32 on the CPU): Burn has no multiply of GGUF's quantized blocks. |
-| `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default. With `engine` `auto`, `auto` is the best GPU of either engine (candle's first), else candle's CPU; with `candle` or `burn`, that engine's. On candle: CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else the CPU, as in the Linux packages CI builds (D19); set `cpu` to keep a Mac's models off the GPU. On Burn: CUDA in a `burn-cuda` build (its kernels compiled at run time, so not tied to the build machine's GPU; the build needs the CUDA toolkit's `nvcc` on the `PATH`), else Vulkan's discrete GPU in a `burn-vulkan` build (an integrated GPU only by name: `vulkan` is the first discrete GPU, else the integrated one), else Metal in a `burn-metal` build (macOS; CubeCL's MSL through wgpu, with float16 and bfloat16 but no float64; `metal:0` alone), else Flex, which `cpu` names with `engine` `burn`. `vulkan` is Burn's alone; `cuda:1` and `vulkan:1` name another GPU. This is how a GPU is picked: the helper's scrubbed environment passes no `CUDA_VISIBLE_DEVICES`, and the helper numbers CUDA's GPUs in the PCI bus's order (it sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself), so `cuda:1` is nvidia-smi's GPU 1, as the Built-in page and `moqui models hardware` list them. |
+| `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default. With `engine` `auto`, `auto` is the best GPU of either engine (candle's first), else candle's CPU; with `candle` or `burn`, that engine's. On candle: CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else the CPU, as in the Linux packages CI builds (D19); set `cpu` to keep a Mac's models off the GPU. On Burn: CUDA in a `burn-cuda` build (its kernels compiled at run time, so not tied to the build machine's GPU; the build needs the CUDA toolkit's `nvcc` on the `PATH`), else Vulkan's discrete GPU in a `burn-vulkan` build (an integrated GPU only by name: `vulkan` is the first discrete GPU, else the integrated one), else Metal in a `burn-metal` build (macOS; CubeCL's MSL through wgpu, with float16 and bfloat16 but no float64; `metal:0` alone), else Flex, which `cpu` names with `engine` `burn`. `vulkan` is Burn's, or candle's in a helper built with candle's `vulkan` feature and not `burn-vulkan` ([Candle-Vulkan](../../plans/Candle-Vulkan.md); named only: `auto` does not take it yet; its GPUs numbered discrete first, then integrated; in a build with both, Burn's); `cuda:1` and `vulkan:1` name another GPU. This is how a GPU is picked: the helper's scrubbed environment passes no `CUDA_VISIBLE_DEVICES`, and the helper numbers CUDA's GPUs in the PCI bus's order (it sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself), so `cuda:1` is nvidia-smi's GPU 1, as the Built-in page and `moqui models hardware` list them. |
 | `isolation` | `in-process` (within the helper's process); `worker` (a child process of the helper) is later. |
 | `helper` | The helper program the engine runs in ([The helper process](#the-helper-process)): `auto`, the default, or a program's name (beside the server's binary, else on the `PATH`) or its path. |
 | `helper-idle-exit-minutes` | How long the helper runs with no session open and no call before it is stopped, giving back all it holds (its CUDA context too); it starts again at the next use. 0 never stops it. |
@@ -489,7 +505,9 @@ environment name, `moqui_conf__ml__download=auto`):
   is measured again from the files. The free memory is read at admission, after any wait for a session thread. Idle
   models are unloaded to make room when that makes it fit; a model that would not fit with them gone is refused with
   the numbers, and none is unloaded for it. System's fit mark (fits, tight, too large) is the same check.
-- **A model sessions share** (its catalog settings' `batches`: Qwen4) is loaded once for up to `contexts` sessions,
+- **A model sessions share** (its catalog settings' `batches`: Qwen4) is loaded once for up to `contexts` sessions
+  (with none set, as many as its loaded model says, its `contexts`: Qwen4's plan chooses them at its load; one until
+  it has loaded),
   which hold it at once on one thread: a caller joins its slot without a thread of its own (past `max_concurrent`),
   and past `contexts` waits for a place (the queue's timeout) rather than loading another copy. Its calls are stepped
   together by the script, and its `reset` runs when the last session leaves. Measured (2026-12-12,
@@ -497,7 +515,10 @@ environment name, `moqui_conf__ml__download=auto`):
   tokens a second in all; together 127 for 2 callers, 178 for 4, 200 for 6, 208 for 8.
 - **A model that places itself** (its catalog settings' `places_itself`: Qwen4, over the GPUs and the RAM by its own
   plan) is charged its working memory on the host, with its `parked_mb` for parked conversations, and nothing on a
-  GPU: its load reads the GPUs' free memory and refuses itself when its plan does not fit.
+  GPU: its load reads the GPUs' free memory and refuses itself when its plan does not fit. Its fit (`ask_place`)
+  carries its plan at its settings while it is not loaded (`plan`: the devices, the experts on each and in RAM, the
+  contexts and their caches, or the plan's refusal with its numbers, which marks it too large), from the planner the
+  engine has for its script (Qwen4's, `ops/qwen4/preview.rs`).
 - **On a GPU** (plans/archive/ML-Helper.md H-6) the weights and the working memory are the GPU's, and admission checks
   them against the GPU's free memory less what loads under way there will take, while the host's still covers the
   session's working memory (its script's heap, staging); idle sessions on that GPU are unloaded for room first. The
@@ -847,8 +868,8 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
 | Box | What it shows and does |
 | --- | --- |
 | Hardware | What the server found (below), and the models' store and roots. |
-| Installed | Each catalog model with files here and each model added from disk: mode, size, dtype or GGUF, device, loaded and the memory it holds, the features bound to it, the speed tried here per device, its script and whether it needs a confirmation, and a fit mark. Load, Unload, Try it, Bind, Settings, Confirm script and Remove. |
-| Catalog | Every catalog model with its licence, attribution and notice, shown again in Download's dialog; its state (not downloaded, partly, downloading with its progress, failed with why, downloaded), where its files are read from (the store, or its own files location, with why a location is refused), Download or Try again, Files location, and a fit mark. |
+| Installed | Each catalog model with files here and each model added from disk: mode, size, dtype or GGUF, device, loaded and the memory it holds, the features bound to it, the speed tried here per device, its script and whether it needs a confirmation, and a fit mark. Set up (a catalog model's), Load, Unload, Try it, Bind, Settings, Confirm script and Remove. |
+| Catalog | Every catalog model with its licence, attribution and notice, shown again in Download's dialog; its state (not downloaded, partly, downloading with its progress, failed with why, downloaded), where its files are read from (the store, or its own files location, with why a location is refused), Set up, Download or Try again, Files location, and a fit mark. |
 | Add from disk | A model added by hand (below). |
 
 - **Who.** Every service needs `AgentAdmin`, as the endpoint models do. Download, Remove, Add from disk, Confirm and
@@ -876,8 +897,10 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
 - **Settings per model** are an `LlmLocalModel` row, for a catalog model a row with no location: `contextLength` (the
   script's `max_tokens`), `device` and `dtype` (the memory need measured again at them), `idleUnloadMinutes` (unloads
   the model sooner than `ml@idle-unload-minutes`; a reaper looks every 30 s) and `settingsJson`, merged over the catalog
-  entry's settings, the `conf` of the script's `load`. They are on the row rather than the `LlmModel`'s `api-config`,
-  which is each session's options: several `LlmModel`s may name one built-in model, and the settings are the model's.
+  entry's settings, the `conf` of the script's `load`, each setting the entry offers held to its type and range. They
+  are on the row rather than the `LlmModel`'s `api-config`, which is each session's options: several `LlmModel`s may
+  name one built-in model, and the settings are the model's. They are read when the model loads, so a change applies
+  at its next load (Unload it to have its next use load it with them).
 - **Try it** calls the model once and times it, a first call with its load: an embedder gets text (a text a line) and
   answers its dimensions and the first values of a vector; a classifier text and labels; speech to text a recording
   (WAV or Ogg Opus); text to speech a sentence, which plays on the page (the last one per user, under the runtime's
@@ -887,6 +910,43 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
   (`LlmLocalModelSpeed`) and shown in Installed. A model named `fake` or `fake:<mode>` is tried on the fake engine.
 - **Bind** writes the `LlmFeatureBinding` the Models page edits, to the `LlmModel` on the local endpoint that names the
   model, made with the model's id (else `local-<id>`) when there is none.
+
+### Setting up a model
+
+A catalog model's Set up (`tools/screen/System/Llm/Models/BuiltInModel.xml`, from Installed or Catalog; the services
+`get#LocalModelSetup`, `store#LocalModelSetting` and `create#LocalModelAgentModel`, `local/admin_setup.rs`, each
+AgentAdmin's) is the page for what running it takes, before its files are here as well as after (plans/Qwen4-Local.md
+§6, "Setting up a local model"):
+
+- **Its settings**: those its catalog entry offers (`settings_offered`), each with its value set here, the catalog's,
+  or what an unset one does, what it takes and what it does. Change sets one alone on the row's `settingsJson`, read
+  as its type and refused outside its range or choices (`contexts 99 is not 1 to 16`); empty clears it. A choice or a
+  boolean is a drop-down. The page says they apply at the model's next load. Qwen4 offers its contexts, cache type,
+  second GPU and what is kept for other models (neither for the Metal variant, whose contexts are 1), drafted tokens,
+  parked memory, experts in RAM, prompt piece, reserve, engram cache (charged against the RAM at admission, as parked memory is), decode threads (at
+  most this machine's logical CPUs as a form sets it; a value kept from a larger machine is held to them at the load), thinking and sampling; the Qwen3 chat models their sampling and kept conversations.
+- **Where it would load** (a model that places itself): the plan's answer at its settings, before a load: what goes on
+  the GPU (of what it may use, and what is left free: the weights besides the experts with the caches and the working
+  area, and the experts of how many layers), the first layers on a second GPU (with what is left free there), the
+  experts left in RAM, and the contexts of how many tokens (as set; or chosen, with what it keeps on each GPU for the
+  other models when it chose more than one, else why it took no second) with their caches (the
+  attention cache at its type, QSA's block keys at f32); the plan's one-line summary below. The load chooses its
+  contexts again against the free memory then, so the number loaded may differ from the preview's. At settings
+  that do not fit, the plan's refusal with its numbers. It is the model helper's answer (`ask_place`), worked out
+  while the model is not loaded and the helper runs; otherwise the page says why there is none yet (its files not
+  here, the helper not started, the model loaded). After a load that was refused (an admission refusal, or a load or
+  script error such as Qwen4's plan's) the page shows that refusal, with its numbers and how long ago, until the model
+  next opens (`BuiltIn::refusal`).
+- **What it needs of the machine**: a model meant for a GPU alone (`devices` `["gpu"]`) wants the helper's GPU build for
+  the classes it keeps up on (`keeps_up_on`, CUDA when it names none). When the helper running has no such GPU, or
+  none has started, the page names it: not installed, with how to build it (`./moq build --ml-helper cuda`, with a CUDA
+  toolkit no newer than the driver's; `--ml-helper vulkan`); installed, where it is, and when a helper runs without
+  that GPU, that `ml@helper` names another program or its GPU did not open.
+- **Its use by agents** (a chat model): the `LlmModel` on the local endpoint that names it, or Make a model for agents,
+  which makes one so Assist and the other features can be bound to it: its id the model's (else `local-<id>`), its
+  tier, `maxOutput` and `reasoningJson` from its catalog entry's `agent` (else `fast`, a quarter of its context at most
+  4096, no levels), its `contextWindow` its context length (`contextLength`, else its settings' `max_tokens`). It is
+  refused when a model on the local endpoint names it already (on the dev instance the conf's `qwen4` names Qwen4).
 
 ### A model added from disk
 
@@ -977,8 +1037,9 @@ System's Built-in page shows what the server found: the CPU's model, physical an
 `sysctl` and `vm_stat` commands on macOS, `/proc/meminfo` held to a cgroup v2 limit on Linux); each GPU with its memory
 and whether the engine's helper uses it (the GPUs its hello names: the Metal device in a metal build, Apple's GPU on
 Apple silicon otherwise, NVIDIA cards by `nvidia-smi`, the DRM cards of `/sys/class/drm` on Linux); what the helper was
-built with (`cpu`, `metal`, `cuda`, `accelerate`, and Burn's `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`; `cpu`
+built with (`cpu`, `metal`, `cuda`, `vulkan`, `accelerate`, and Burn's `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`; `cpu`
 alone before a helper said hello, [The helper process](#the-helper-process)); and the hints: an NVIDIA card on a build
-without CUDA would be used by a CUDA build (or by the burn engine in a `burn-cuda` or `burn-vulkan` build), an Apple
-GPU by a metal build, and an AMD or Intel GPU only by Burn's Vulkan in a `burn-vulkan` build, a discrete one by `auto`
-and an integrated one by `ml@device vulkan` (candle has no backend for them).
+without CUDA would be used by a CUDA build (or by candle's Vulkan in a `vulkan` build, or by the burn engine in a
+`burn-cuda` or `burn-vulkan` build), an Apple GPU by a metal build, and an AMD or Intel GPU by candle's Vulkan in a
+`vulkan` build (`ml@device vulkan`) or by Burn's Vulkan in a `burn-vulkan` build, a discrete one by `auto` and an
+integrated one by `ml@device vulkan`.

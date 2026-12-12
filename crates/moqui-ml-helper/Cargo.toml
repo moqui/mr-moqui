@@ -21,9 +21,11 @@ path = "src/main.rs"
 [features]
 default = []
 # The GPU builds, forwarded to moqui-ml: candle's CUDA (the moqui-ml-helper-cuda package; needs nvcc to build), Burn's
-# Vulkan (moqui-ml-helper-vulkan, for AMD and Intel GPUs) and the rest of Burn's backends as build options. On macOS
-# Metal and Accelerate are always on (below), as the server had them.
+# Vulkan (moqui-ml-helper-vulkan, for AMD and Intel GPUs) and the rest of Burn's backends as build options; candle's
+# Vulkan (needs glslc to build; plans/Candle-Vulkan.md, in no package until V6). On macOS Metal and Accelerate are
+# always on (below), as the server had them.
 cuda = ["moqui-ml/cuda"]
+vulkan = ["moqui-ml/vulkan"]
 burn = ["moqui-ml/burn"]
 burn-cuda = ["burn", "moqui-ml/burn-cuda"]
 burn-vulkan = ["burn", "moqui-ml/burn-vulkan"]

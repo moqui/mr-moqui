@@ -2642,6 +2642,7 @@ interface MoquiMl {
                 cpu_expert_layers?: number;
                 engram_cache_mb?: number;
                 reserve_mb?: number;
+                reserve_others_mb?: number;
                 decode_threads?: number;
             },
         ): MoquiMlQwen4;

@@ -43,6 +43,7 @@ fn metal_gpu() -> Option<Gpu> {
         free_bytes: Some(total.saturating_sub(allocated)),
         used: true,
         source: "metal".to_string(),
+        pci: None,
     })
 }
 
