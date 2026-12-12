@@ -1024,7 +1024,7 @@ fn call(
             target.model.max_output.map(u64::from),
             local_chat::known_context(&target),
         );
-        ask.thinking = local_chat::thinking(prepared.level, bound_level, &target);
+        local_chat::reason(&mut ask, prepared.level, bound_level, &target);
         moqui_ml_api::request::set_output_limit(kind, &mut prepared.fields, ask.max_tokens);
         Some(ask)
     } else {

@@ -136,17 +136,31 @@ pub enum Effort {
 }
 
 impl Effort {
-    /// An OpenAI effort: `none`, `minimal` (low), `low`, `medium`, `high`, `xhigh` (max) or `max`; another is none
-    /// asked.
-    pub fn of(effort: Option<&Json>) -> Option<Effort> {
-        Some(match effort?.as_str()? {
-            "none" => Effort::Off,
-            "minimal" | "low" => Effort::Low,
-            "medium" => Effort::Medium,
-            "high" => Effort::High,
-            "xhigh" | "max" => Effort::Max,
-            _ => return None,
-        })
+    /// An OpenAI effort given as `param`: `none`, `minimal` (low), `low`, `medium`, `high`, `xhigh` (max) or `max`;
+    /// absent or null is none asked.
+    ///
+    /// # Errors
+    ///
+    /// 400 `invalid_value` for any other value, as OpenAI answers one.
+    pub fn of(effort: Option<&Json>, param: &str) -> Result<Option<Effort>, ApiError> {
+        let effort = match effort {
+            None | Some(Json::Null) => return Ok(None),
+            Some(effort) => effort,
+        };
+        Ok(Some(match effort.as_str() {
+            Some("none") => Effort::Off,
+            Some("minimal" | "low") => Effort::Low,
+            Some("medium") => Effort::Medium,
+            Some("high") => Effort::High,
+            Some("xhigh" | "max") => Effort::Max,
+            _ => {
+                return Err(invalid(
+                    Some(param),
+                    "invalid_value",
+                    &format!("{param} is none, minimal, low, medium, high, xhigh or max, not {effort}"),
+                ))
+            }
+        }))
     }
 
     /// Whether a chat model thinks at this effort (Qwen3's `enable_thinking`): medium or more.
@@ -419,8 +433,11 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
         check_tools(kind, tools)?;
     }
     let effort = match kind {
-        Kind::Chat => Effort::of(fields.get("reasoning_effort")),
-        Kind::Responses => Effort::of(fields.get("reasoning").and_then(|reasoning| reasoning.get("effort"))),
+        Kind::Chat => Effort::of(fields.get("reasoning_effort"), "reasoning_effort")?,
+        Kind::Responses => Effort::of(
+            fields.get("reasoning").and_then(|reasoning| reasoning.get("effort")),
+            "reasoning.effort",
+        )?,
         Kind::Embeddings | Kind::Transcriptions | Kind::Speech => None,
     };
     let prompt_chars = prompt_chars(kind, &fields);

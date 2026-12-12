@@ -205,12 +205,14 @@ fn the_body_holds_a_required_call_and_the_options() {
 }
 
 /// The request's effort on a model with levels of its own (Qwen4's `reasoning_effort`): the level's options go to the
-/// script, under the request's sampling and never over the body's own, and it thinks as they say; with no levels, or
-/// none for the effort, it thinks at medium or more; no effort asked is neither.
+/// script, under the body's own fields (the sampling, `max_tokens`, `enable_thinking`, the cache's) and without `tools`
+/// or `schema`, and it thinks as they say; with no levels, or none for the effort, it thinks at medium or more; no
+/// effort asked is neither.
 #[test]
 fn the_effort_gives_the_models_options_for_its_level() {
     let levels = json!({"none": {"reasoning_effort": "off"}, "medium": {"reasoning_effort": "low"},
-        "high": {"reasoning_effort": "high", "temperature": 0.5, "max_tokens": 9}});
+        "high": {"reasoning_effort": "high", "temperature": 0.5, "max_tokens": 9, "cache": "theirs",
+            "tools": [{"type": "function"}], "schema": {"type": "string"}}});
     let levels = levels.as_object();
     let mut ask = Ask {
         messages: vec![json!({"role": "user", "content": "hi"})],
@@ -232,6 +234,9 @@ fn the_effort_gives_the_models_options_for_its_level() {
         (&json!("high"), &json!(true), &json!(0.2), &json!(100)),
         "{high}"
     );
+    // the body's own fields over the level's: the cache's namespace; a level gives no tools or schema
+    assert_eq!(high["cache"], "ANN\nc");
+    assert!(high.get("tools").is_none() && high.get("schema").is_none(), "{high}");
     // medium is the model's low effort, which still thinks; none is off
     ask.reason(Some(Effort::Medium), levels);
     assert_eq!(

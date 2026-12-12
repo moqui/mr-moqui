@@ -97,7 +97,7 @@ pub struct Ask {
     /// Qwen3's thinking ([`Ask::reason`]).
     pub thinking: bool,
     /// The options the request's reasoning level gives the chat script (its model's own patch for the level, such as
-    /// Qwen4's `{"reasoning_effort": "high"}`; [`Ask::reason`]), under the request's sampling.
+    /// Qwen4's `{"reasoning_effort": "high"}`; [`Ask::reason`]), under the body's own fields.
     pub options: Map<String, Json>,
     /// The output limit sent ([`output_limit`]).
     pub max_tokens: u64,
@@ -120,11 +120,13 @@ impl Ask {
         crate::hex(&digest[..16])
     }
 
-    /// The reasoning `effort` the request asks for on a model whose levels are `levels` (a catalog entry's
-    /// `agent.reasoning`: a JSON object of options for each of `none`, `low`, `medium`, `high` and `max`), as the
-    /// server's local endpoint applies a model's `<reasoning>` patch: the level's options go to the chat script
-    /// ([`Ask::options`]), and it thinks as they say (`enable_thinking`, else a `reasoning_effort` other than `off` or
-    /// `none`), else at medium effort or more. No effort asked is no thinking and no options.
+    /// The reasoning `effort` the request asks for on a model whose levels are `levels` (a JSON object of options for
+    /// each of `none`, `low`, `medium`, `high` and `max`: a catalog entry's `agent.reasoning`, or a model's
+    /// `<reasoning>` patches), as the server's local endpoint applies a model's `<reasoning>` patch. The level's options
+    /// go to the chat script ([`Ask::options`]), under the body's own fields ([`body`]: the sampling, `max_tokens`,
+    /// `enable_thinking`, the cache's), and without `tools` and `schema`, which only the request gives. It thinks as
+    /// they say (`enable_thinking`, else a `reasoning_effort` other than `off` or `none`), else at medium effort or
+    /// more. No effort asked is no thinking and no options.
     pub fn reason(&mut self, effort: Option<Effort>, levels: Option<&Map<String, Json>>) {
         self.options.clear();
         let Some(effort) = effort else {
@@ -133,13 +135,19 @@ impl Ask {
         };
         if let Some(Json::Object(patch)) = levels.and_then(|levels| levels.get(effort.level())) {
             self.options.clone_from(patch);
+            self.options.remove("tools");
+            self.options.remove("schema");
         }
-        let said = self.options.get("enable_thinking").and_then(Json::as_bool).or_else(|| {
-            self.options
-                .get("reasoning_effort")
-                .and_then(Json::as_str)
-                .map(|effort| effort != "off" && effort != "none")
-        });
+        let effort_said = self
+            .options
+            .get("reasoning_effort")
+            .and_then(Json::as_str)
+            .map(|said| said != "off" && said != "none");
+        let said = self
+            .options
+            .get("enable_thinking")
+            .and_then(Json::as_bool)
+            .or(effort_said);
         self.thinking = said.unwrap_or_else(|| effort.thinks());
     }
 

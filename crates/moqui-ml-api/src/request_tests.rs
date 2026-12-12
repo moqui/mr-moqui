@@ -50,6 +50,20 @@ fn only_the_allowlisted_fields_pass_and_tools_are_functions() {
         (status, body["error"]["code"].as_str(), body["error"]["param"].as_str()),
         (400, Some("unsupported_parameter"), Some("base_url"))
     );
+    // an effort OpenAI has no name for is refused, as OpenAI refuses one
+    let (status, body) = refused(
+        Kind::Chat,
+        json!({"model": "fast", "messages": [{"role": "user"}], "reasoning_effort": "off"}),
+    );
+    assert_eq!(
+        (status, body["error"]["code"].as_str(), body["error"]["param"].as_str()),
+        (400, Some("invalid_value"), Some("reasoning_effort"))
+    );
+    let (_, body) = refused(
+        Kind::Responses,
+        json!({"model": "fast", "input": "hi", "reasoning": {"effort": 3}}),
+    );
+    assert_eq!(body["error"]["param"], "reasoning.effort");
     let (_, body) = refused(
         Kind::Chat,
         json!({"model": "fast", "messages": [{"role": "user"}], "web_search_options": {}}),
