@@ -134,7 +134,7 @@ through the protocol's own open, so the endpoint's slot, the engine's permits an
 | `response_format` (`json_schema`, `json_object`) | `text.format` | `schema`: the whole reply is held to it (so with no required call no tool is offered) |
 | `max_tokens`, `max_completion_tokens` | `max_output_tokens` | `max_tokens`: the request's, else the model's `max-output`, else 1024; at most the model's context (the engine's once a call has asked it, else the model's `context-window`, else 32,768) |
 | `temperature`, `top_p`, `seed`, `stop` (at most 4) | `temperature`, `top_p` | the same |
-| `reasoning_effort` | `reasoning.effort` | `enable_thinking` (Qwen3): medium or more thinks; else the model's `api-config` `enable_thinking`, else the alias feature's level |
+| `reasoning_effort` | `reasoning.effort` | the level's options of the model's `<reasoning>` (Qwen4's `reasoning_effort`, under the body's own fields), which say whether it thinks, else `enable_thinking` (Qwen3) at medium or more; with no effort the model's `api-config` `enable_thinking`, else the alias feature's level. An effort OpenAI has no name for is 400 `invalid_value` |
 | `parallel_tool_calls` false | the same | only the reply's first call is kept |
 
 `presence_penalty`, `frequency_penalty`, `logit_bias` and Responses' `truncation` are taken and not applied;

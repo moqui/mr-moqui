@@ -401,8 +401,7 @@ models, and the server's Built-in page and `moqui models` do not see them.
     <endpoint id="gpu-box" protocol="chat-completions" url="https://gpu-box.lan:8090" allow-private-network="true"
             api-key=""/>
     <model id="qwen4-remote" endpoint="gpu-box" name="qwen4-35b-a3b-ud-q4_k_xl" tier="balanced"
-            context-window="131072" max-output="16000">
-        <api-config>{"prompt_cache_key":true}</api-config>
+            context-window="131072" max-output="16000" prompt-cache-key="true">
         <reasoning level="none">{"reasoning_effort":"none"}</reasoning>
         <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
         <reasoning level="medium">{"reasoning_effort":"medium"}</reasoning>
@@ -421,23 +420,29 @@ models, and the server's Built-in page and `moqui models` do not see them.
 
 - **The key** is the endpoint's, set as any endpoint's: by the environment (`moqui_conf__llm_facade__endpoint__GPU_BOX__api_key`
   in `runtime/.env`), `api-key-env`, or an `LlmEndpoint` row's encrypted key; it is one of the helper's `--keys` lines.
-  A helper on loopback may run without keys. Off this machine: HTTPS (the helper's `--tls-cert` and `--tls-key`, or a
-  proxy in front of it), and `allow-private-network` for a private address (loopback needs none). With `local="true"`
+  Give each server its own key: the helper keeps conversations apart by the key's line and the conversation's id, so
+  two servers on one key whose ids meet share those conversations' caches. A helper on loopback may run without keys.
+  Off this machine: HTTPS (the helper's `--tls-cert` and `--tls-key`, or a proxy in front of it; a key over plain
+  `http://` off loopback is a problem the conf logs at boot), and `allow-private-network` for a private address
+  (loopback needs none). With `local="true"`
   its models are also where a call goes when its own model's endpoint cannot be reached ([Assist](../ai/Assist.md)).
 - **Chat** (Assist, titles, summaries, classification, the other chat features): streamed Chat Completions with the
   usage asked for (`stream_options.include_usage`), so each call's tokens, cached tokens included, are counted as a
   hosted model's. Tools are offered as functions; the helper reads the calls out of the model's text as the built-in
   engine does, and they come back as `tool_calls`. Reasoning comes back as `reasoning_content`.
-- **Reasoning levels.** The conf's `<reasoning>` patches send OpenAI's `reasoning_effort` (`none`, `low`, `medium`,
-  `high`, `xhigh`); the helper takes the effort as its level (`xhigh` and `max` are `max`) and gives the model's script
+- **Reasoning levels.** A remote model's `<reasoning>` patches send OpenAI's `reasoning_effort` by OpenAI's names
+  (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`), not the model's own (Qwen4's `off` is refused, 400
+  `invalid_value`); the helper takes the effort as its level (`xhigh` and `max` are `max`) and gives the model's script
   its catalog entry's options for that level (`agent.reasoning`, which the Built-in page puts on a local model's
   `<reasoning>` too): Qwen4's `reasoning_effort` `off`, `low`, `low`, `high` and `xhigh`. So a level sends the model
   what a local model of the same catalog entry is sent. A model with no levels in its catalog thinks at medium or more.
-- **The prompt cache.** `{"prompt_cache_key":true}` in the model's `api-config` sends each conversation's id as
-  `prompt_cache_key` (a hash of it when it has other characters than the field takes), and the helper keeps each
-  conversation's cache, and the engine session that holds it, by it. Without it every conversation of the server is
-  one namespace on one session. The protocol sends it only when asked, since some model servers refuse a field they
-  do not know.
+- **The prompt cache.** The model's `prompt-cache-key="true"` (an `LlmModel`'s `promptCacheKey` Y) sends each
+  conversation's id as `prompt_cache_key`, and the helper keeps each conversation's cache, and the engine session
+  that holds it, by it. Without it every conversation of the server is one namespace on one session. The id goes in
+  the clear; it is hashed (`sha256:` and 32 hex digits) only when it has characters the field does not take, or is
+  already shaped as such a hash, so that it fits the field, not to hide it. Chat Completions sends it only when asked,
+  since some model servers refuse a field they do not know (Responses sends it unless `prompt-cache-key="false"`); it
+  is the provider's, not a body field, so the gateway passes a client's own `prompt_cache_key` through untouched.
 - **The fields.** The helper refuses a field it does not take (400 `unsupported_parameter`): an `api-config` holds only
   OpenAI's (the sampling: `temperature`, `top_p`, `seed`, `stop`). A model's own settings (`top_k`, `contexts`,
   `kv_cache`) are the helper's ([Standalone](#standalone), a `[[model]]`'s `settings`).
@@ -457,19 +462,19 @@ models, and the server's Built-in page and `moqui models` do not see them.
 has the endpoint `local-remote` (`http://127.0.0.1:8090`) and its model `qwen4-remote`: Qwen4 35B-A3B
 (`qwen4-35b-a3b-ud-q4_k_xl`) with `qwen4`'s window and output. On the machine with the GPUs, the CUDA helper
 ([Build-Test, The ML helpers](../Build-Test.md#the-ml-helpers)) serves it from the runtime's models, its files where
-they are (here a directory on another disk that `runtime/models/qwen4-35b-a3b-ud-q4_k_xl` links to):
+they are:
 
 ```sh
 PATH=/usr/local/cuda-13.1/bin:$PATH ./moq build --ml-helper cuda     # moqui-ml-helper-cuda beside moqui
 cat > runtime/qwen4-helper.toml <<'TOML'
-models-location = "/home/jonesde/work/moquiwork/mr-moqui-base/runtime/models"
+models-location = "models"                                # runtime/models: paths are the file's directory's
 device = "cuda"
 listen = "127.0.0.1:8090"
 
 [[model]]
 id = "qwen4-35b-a3b-ud-q4_k_xl"
 context-length = 131072                                   # the dev conf's context-window
-files-location = "/mnt/bigdisk/models/unsloth/qwen4-35b-a3b-ud-q4_k_xl"
+# files-location = "/path/to/qwen4-35b-a3b-ud-q4_k_xl"    # when its files are not in models/<id>
 TOML
 target/release/moqui-ml-helper-cuda list --config runtime/qwen4-helper.toml   # the model's files are here
 target/release/moqui-ml-helper-cuda serve --config runtime/qwen4-helper.toml
@@ -481,8 +486,9 @@ and then, in another shell, the eval as for the local `qwen4` profile:
 moqui test tools --agents --llm-profile qwen4-remote --reasoning high --runs 3
 ```
 
-Its profile is `qwen4-remote-high`: its pass@1 against the local run's (`test/agent/baseline-qwen4-high.json`), and
-`--compare` with the two runs' directories under `runtime/log/agent-eval/` sets them side by side. The helper's log
+Its profile is `qwen4-remote-high`, so the run looks for `test/agent/baseline-qwen4-remote-high.json`, which is not
+there: compare its pass@1 with the local run's (`test/agent/baseline-qwen4-high.json`) by hand, or `--compare` the two
+runs' directories under `runtime/log/agent-eval/` to set them side by side. The helper's log
 says the model's plan when it loads; a setting the Built-in page gave the local model (`contexts`, `kv_cache`) goes in
 the `[[model]]`'s `settings`. A dev server whose own engine holds the GPUs (`qwen4` loaded) leaves the helper no room:
 stop it first.
