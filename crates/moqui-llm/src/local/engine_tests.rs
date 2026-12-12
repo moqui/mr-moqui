@@ -1070,6 +1070,7 @@ fn claimed_gpu(total: u64) -> moqui_ml_proto::message::DeviceInfo {
         free_bytes: Some(total),
         bf16: Some(true),
         integrated: None,
+        beats_cpu: None,
     }
 }
 

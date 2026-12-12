@@ -18,11 +18,10 @@
 //! runs the engine in `moqui-ml-helper`, over moqui-ml-proto's frames, supervised as the media helper is
 //! (moqui-helper's [`Supervisor`]). The server links no candle or Burn.
 //!
-//! - **Which helper** (`ml@helper`, [`choose`]): `auto` takes a GPU helper (`moqui-ml-helper-cuda`, then
-//!   `moqui-ml-helper-vulkan` for a discrete GPU; with `ml@engine` `candle` or `burn` only one of that engine) when one
-//!   is installed (beside the server's binary, else on the `PATH`) and its hello reports a working GPU of its kind,
-//!   else `moqui-ml-helper`; a name is
-//!   looked for in the same places, a path used as it is. The choice is made once for the engine (a conf change makes
+//! - **Which helper** (`ml@helper`, [`choose`]): `auto` takes the CUDA helper (`moqui-ml-helper-cuda`; with
+//!   `ml@engine` `candle` or `burn` only one of that engine) when it is installed (beside the server's binary, else on
+//!   the `PATH`) and its hello reports a working CUDA GPU, else `moqui-ml-helper`, the default helper (Metal on macOS,
+//!   candle's Vulkan where it was built with `glslc`); a name is looked for in the same places, a path used as it is. The choice is made once for the engine (a conf change makes
 //!   another engine), on a thread of its own, so its probes (a GPU driver starting) hold up nothing but the opens that
 //!   wait for it, each no longer than its own wait.
 //! - **Started at need.** The helper starts at the first open (not at boot), and its hello is agreed (a helper of
@@ -65,7 +64,7 @@ use moqui_ml_proto::types::{
 };
 use serde_json::Value as Json;
 
-pub use choose::{built_helper, choose, installed, probe, Chosen, CPU_HELPER, CUDA_HELPER, VULKAN_HELPER};
+pub use choose::{built_helper, choose, installed, probe, Chosen, CPU_HELPER, CUDA_HELPER};
 use link::{NotReady, Reply, Unready, Wire};
 
 /// How long a helper has to say hello (a GPU's driver starting, its probe's kernels compiled).
@@ -164,6 +163,8 @@ struct Inner {
     stopping: AtomicBool,
     /// The program was not found: why, and when, until an open looks for it again ([`MISSING_RECHECK`]).
     missing: Mutex<Option<(String, Instant)>>,
+    /// How long a helper has for its hello, and again for its ready status ([`HELLO_WAIT`]; a test's shorter).
+    hello_wait: Duration,
     /// The catalog models' own files locations the next helper is configured with.
     files_locations: Mutex<Vec<PathBuf>>,
     /// When the helper was last started again for each files location it had not been given ([`TAKE_BACK_EVERY`]).
@@ -228,15 +229,32 @@ impl Inner {
 impl RemoteEngine {
     /// The engine of `config`, in the helper `conf` names, started at the first open.
     pub fn new(config: EngineConfig, conf: HelperConf) -> RemoteEngine {
-        RemoteEngine::start(config, conf, None, Arc::new(choose))
+        RemoteEngine::start(config, conf, None, Arc::new(choose), HELLO_WAIT)
     }
 
     /// The engine in the helper `spawn` starts (a test's, or a program found by the caller).
     pub fn with_spawn(config: EngineConfig, conf: HelperConf, spawn: Arc<dyn Spawn>) -> RemoteEngine {
-        RemoteEngine::start(config, conf, Some(spawn), Arc::new(choose))
+        RemoteEngine::start(config, conf, Some(spawn), Arc::new(choose), HELLO_WAIT)
     }
 
-    fn start(config: EngineConfig, conf: HelperConf, spawn: Option<Arc<dyn Spawn>>, chooser: Chooser) -> RemoteEngine {
+    /// [`RemoteEngine::with_spawn`] waiting `hello_wait` for the helper's hello and its ready status (a test's).
+    #[cfg(test)]
+    fn with_spawn_waiting(
+        config: EngineConfig,
+        conf: HelperConf,
+        spawn: Arc<dyn Spawn>,
+        hello_wait: Duration,
+    ) -> RemoteEngine {
+        RemoteEngine::start(config, conf, Some(spawn), Arc::new(choose), hello_wait)
+    }
+
+    fn start(
+        config: EngineConfig,
+        conf: HelperConf,
+        spawn: Option<Arc<dyn Spawn>>,
+        chooser: Chooser,
+        hello_wait: Duration,
+    ) -> RemoteEngine {
         let idle_exit = conf.idle_exit;
         let files_locations = Mutex::new(conf.files_locations.clone());
         let inner = Arc::new(Inner {
@@ -254,6 +272,7 @@ impl RemoteEngine {
             idle_since: Mutex::new(Instant::now()),
             stopping: AtomicBool::new(false),
             missing: Mutex::new(None),
+            hello_wait,
         });
         if let Some(idle) = idle_exit {
             idle_in_background(&inner, idle);
@@ -839,7 +858,7 @@ impl RemoteEngine {
             ),
         };
         let program = spawn.program();
-        let wire = Wire::new(&program, configure, HELLO_WAIT);
+        let wire = Wire::new(&program, configure, inner.hello_wait);
         let supervisor = Supervisor::start(
             Arc::clone(wire.link()),
             Arc::clone(&wire) as Arc<dyn moqui_helper::process::Layer>,
@@ -1066,9 +1085,10 @@ pub fn held_on(config: &EngineConfig, asked: Option<TensorEngine>, kind: DeviceK
 }
 
 /// The GPU of `hello` a session on `kind` loads on (its model asking `asked`): the one named, or for `auto` the first
-/// GPU there whose session engine runs it ([`engine_on`]) and that is not integrated (the helper's `auto` takes an
-/// integrated GPU only by name, as it can be slower than the CPU) nor candle's Vulkan (taken only by name until `auto`
-/// weighs it, plans/Candle-Vulkan.md V6); none for the CPU or a GPU the hello does not name.
+/// GPU there whose session engine runs it ([`engine_on`]) as the helper's `auto` takes it (its hello lists CUDA's GPUs,
+/// then Vulkan's, discrete first, then Metal's): an integrated one only when it won its probe against the CPU
+/// (`DeviceInfo::beats_cpu`, plans/Candle-Vulkan.md VK4), as it can be slower than the CPU; none for the CPU or a GPU
+/// the hello does not name.
 fn gpu_of<'h>(
     hello: &'h Hello,
     config: &EngineConfig,
@@ -1085,12 +1105,11 @@ fn gpu_of<'h>(
     let runs = |info: &&DeviceInfo| on(info).is_some();
     match kind {
         DeviceKind::Cpu => None,
-        DeviceKind::Auto => hello.devices.iter().find(|info| {
-            info.integrated != Some(true)
-                && on(info).is_some_and(|(known, engine)| {
-                    !(engine == TensorEngine::Candle && matches!(known, DeviceKind::Vulkan(_)))
-                })
-        }),
+        DeviceKind::Auto => hello
+            .devices
+            .iter()
+            .filter(runs)
+            .find(|info| info.integrated != Some(true) || info.beats_cpu == Some(true)),
         kind => hello
             .devices
             .iter()
@@ -1235,13 +1254,33 @@ pub fn hardware_of(hello: Option<&Hello>) -> Hardware {
     });
     let mut found = hardware::detect_with(&built, || metal);
     for gpu in &mut found.gpus {
+        // an NVIDIA card through CUDA, or through candle's Vulkan (the hello names it as nvidia-smi does)
+        let through_vulkan = hello.is_some_and(|hello| {
+            hello
+                .devices
+                .iter()
+                .any(|device| matches!(device.kind.known(), Some(DeviceKind::Vulkan(_))) && device.name == gpu.name)
+        });
         gpu.used = match gpu.vendor {
-            GpuVendor::Nvidia => kinds.iter().any(|kind| matches!(kind, DeviceKind::Cuda(_))),
+            GpuVendor::Nvidia => through_vulkan || kinds.iter().any(|kind| matches!(kind, DeviceKind::Cuda(_))),
             GpuVendor::Apple => kinds.iter().any(|kind| matches!(kind, DeviceKind::Metal(_))),
             _ => kinds.iter().any(|kind| matches!(kind, DeviceKind::Vulkan(_))),
         };
     }
     found
+}
+
+/// `hello`'s GPUs that are not discrete with their probe against the CPU as the record in `kernel_cache` keeps it for
+/// the helper's revision (plans/Candle-Vulkan.md VK4): for a reader that did not configure the helper and so got no
+/// ready status (`moqui models`), so it takes the GPU `auto` takes. A GPU the record has no such probe of is left as
+/// not weighed.
+pub fn take_recorded_probes(hello: &mut Hello, kernel_cache: &std::path::Path) {
+    let revision = hello.revision.clone().unwrap_or_else(|| "unknown".to_string());
+    for device in &mut hello.devices {
+        if device.integrated == Some(true) && device.beats_cpu.is_none() {
+            device.beats_cpu = moqui_ml_meta::device_probe::recorded_win(kernel_cache, &device.name, &revision);
+        }
+    }
 }
 
 /// A session in the helper, as a caller holds it: its calls, and its close when it is let go.

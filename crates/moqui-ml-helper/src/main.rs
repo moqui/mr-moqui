@@ -14,7 +14,8 @@
 
 //! `moqui-ml-helper`: the built-in machine learning engine as a process the server starts and talks to over its
 //! standard input and output (plans/archive/ML-Helper.md §2.1; docs/interfaces/Ml-Helper.md). With no arguments it is
-//! that: everything it runs with comes in the server's configure. `--version` says its build; `serve ...` serves
+//! that: everything it runs with comes in the server's configure. `--version` says its build and what it was built
+//! with; `serve ...` serves
 //! OpenAI's API over HTTP instead (plans/Candle-Vulkan.md §6, RH2; `moqui_ml_helper::api`), and `pull ...` and
 //! `list ...` download and list catalog models for it (RH3; `moqui_ml_helper::standalone`).
 
@@ -24,10 +25,12 @@ fn main() {
     // before anything starts a thread or a GPU runtime
     moqui_ml_helper::hello::set_own_env();
     if std::env::args().nth(1).as_deref() == Some("--version") {
+        // what it was built with too, which ./moq archive reads (candle's Vulkan in a release helper)
         println!(
-            "moqui-ml-helper {} (revision {})",
+            "moqui-ml-helper {} (revision {}, built with {})",
             moqui_ml_helper::VERSION,
-            moqui_ml_helper::REVISION
+            moqui_ml_helper::REVISION,
+            moqui_ml::device::built_with().names().join(", ")
         );
         return;
     }

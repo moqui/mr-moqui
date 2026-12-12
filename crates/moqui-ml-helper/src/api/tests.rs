@@ -182,6 +182,7 @@ fn serve(
             free_bytes: None,
             bf16: None,
             integrated: None,
+            beats_cpu: None,
         }]),
     };
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();

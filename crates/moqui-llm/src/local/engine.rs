@@ -480,7 +480,7 @@ pub(crate) fn too_large(id: &str, device: DeviceKind, report: &ml::FitReport) ->
 /// meant for a GPU, those for a GPU alone first, on it; then the variants meant for a CPU on the CPU (every variant when
 /// none is, so a family always has one there). A variant whose `keeps_up_on` leaves out a device's class (its engine
 /// there, `engine_of`, and its kind) is passed over on it (plans/archive/ML-Helper.md H3, H7: Qwen3-TTS does not keep
-/// up on Burn's Vulkan). When that leaves the family nothing (`ml@engine` `burn` on the Vulkan helper, whose CPU is
+/// up on Burn's Vulkan). When that leaves the family nothing (`ml@engine` `burn` on a Burn Vulkan helper, whose CPU is
 /// Flex), the variants for a GPU alone are passed over and the rest kept in their order (the smaller on the GPU, then
 /// on the CPU, as before `keeps_up_on`), said once in the log.
 pub fn family_order<'a>(

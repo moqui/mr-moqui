@@ -142,10 +142,10 @@ fn reach_built(configure: &Configure, exe: Option<&Path>, built: &BuiltWith) -> 
     data.extend(exe.map(Path::to_path_buf));
     let system: Vec<PathBuf> = LIBRARIES.iter().chain(SYSTEM).map(PathBuf::from).collect();
     let mut write = Vec::new();
-    // the kernel cache is Burn's GPU kernels' and candle's Vulkan pipelines': made and written only when sessions may
-    // run on Burn's GPU, with ml@engine burn, or with auto (each session on its device's engine,
-    // plans/archive/ML-Helper.md H7) in a helper built with one of Burn's GPU backends (the Vulkan helper's GPU
-    // sessions); or on candle's Vulkan, in a helper built with it and not ml@engine burn
+    // the kernel cache is Burn's GPU kernels', candle's Vulkan pipelines' and its integrated GPU's probe's: made and
+    // written only when sessions may run on Burn's GPU, with ml@engine burn, or with auto (each session on its device's
+    // engine, plans/archive/ML-Helper.md H7) in a helper built with one of Burn's GPU backends (a Burn Vulkan build's
+    // GPU sessions); or on candle's Vulkan, in a helper built with it and not ml@engine burn
     let burn = configure.engine.engine == moqui_ml_proto::types::TensorEngine::Burn
         || (configure.engine.per_device && (built.burn_cuda || built.burn_vulkan || built.burn_metal));
     let candle_vulkan = built.candle_vulkan()

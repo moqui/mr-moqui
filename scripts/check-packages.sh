@@ -7,14 +7,29 @@
 # joins) and with only XMPP (xmpp, without the call media) and with only the LAN path (lan) and with only media processing (media), the vault crate natively and as its wasm module (whose
 # tree must hold no getrandom), and the framework with none (what the browser build links); the entity crate alone (without the test-support the workspace's tests turn on); the report crate without
 # xlsx (as the browser links it); the dev kit without its file watcher (as Lite links it); the Tools crate alone (on
-# moqui-core with only the features it asks for); the channels crate without mesh radios; the mesh crate with only its helper protocol; the helpers' crate on each feature and the media protocol alone and with its fake; the Overture crate alone (its tests, which no host feature set builds); the audio crate alone; the machine learning crate alone (its CPU build, its Burn engine on Flex, Vulkan and (on macOS) Metal, and its CUDA builds, candle's and Burn's, where the CUDA toolkit is); its metadata, helper protocol and OpenAI API crates alone, with no candle, Burn or gemm in their trees (nor a framework or server crate in the API's); the engine's helper binary on its CPU, Vulkan and (where the CUDA toolkit is) CUDA builds, and the server's packages and the host with ml, with no candle, Burn or gemm in their trees (the engine runs in the helper); the drivers with no
+# moqui-core with only the features it asks for); the channels crate without mesh radios; the mesh crate with only its helper protocol; the helpers' crate on each feature and the media protocol alone and with its fake; the Overture crate alone (its tests, which no host feature set builds); the audio crate alone; the machine learning crate alone (its CPU build, candle's Vulkan where glslc is, and candle's CUDA where the CUDA toolkit is; its Burn engine on Flex, Vulkan, (on macOS) Metal and CUDA only with --burn); its metadata, helper protocol and OpenAI API crates alone, with no candle, Burn or gemm in their trees (nor a framework or server crate in the API's); the engine's helper binary on its CPU, default (candle's Vulkan, where glslc is) and (where the CUDA toolkit is) CUDA builds, and Burn's Vulkan only with --burn, and the server's packages and the host with ml, with no candle, Burn or gemm in their trees (the engine runs in the helper); the drivers with no
 # database client, with their tests; the mail crate without imap (the send half alone, as Lite links it); the
 # terminal client on its own feature sets (the model alone is what moqui-core's tests link); the lib crate with only its
 # container driver and its fake engine (docker-fake), with its tests and opt-in test; then the scripted TUI
 # screens on embedded Postgres, which `cargo test` leaves out.
-#   scripts/check-packages.sh [extra clippy args...]
+#   scripts/check-packages.sh [--burn] [extra clippy args...]
+# Burn's engine (plans/ML-Burn-Engine.md) is a build option in no package, so its clippy runs are opt-in: --burn, or
+# MOQUI_CHECK_BURN=1 (plans/Candle-Vulkan.md V6). Its tree checks below run always, being resolved only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+check_burn=${MOQUI_CHECK_BURN:-0}
+clippy_args=()
+for arg in "$@"; do
+    case $arg in
+        --burn) check_burn=1 ;;
+        *) clippy_args+=("$arg") ;;
+    esac
+done
+set -- ${clippy_args[@]+"${clippy_args[@]}"}
+case $check_burn in
+    0 | 1) ;;
+    *) echo "MOQUI_CHECK_BURN is 0 or 1, not '$check_burn'" >&2; exit 2 ;;
+esac
 run() {
     echo "== cargo clippy $*" >&2
     cargo clippy "$@" -- -D warnings
@@ -88,15 +103,19 @@ run -p moqui-audio --all-targets "$@"
 # The machine learning engine's native core alone, CPU only as the packages build it (plans/archive/Machine-Learning.md
 # §2.1.1).
 run -p moqui-ml --all-targets "$@"
-# its Burn engine (plans/ML-Burn-Engine.md BE5: build options in no package): Flex alone, with CubeCL's Vulkan, and on
-# macOS with its Metal
-run -p moqui-ml --features burn --all-targets "$@"
-# Vulkan on macOS needs the Vulkan SDK (MoltenVK) to build: there it is linted where VULKAN_SDK is set
-if [ "$(uname -s)" != Darwin ] || [ -n "${VULKAN_SDK:-}" ]; then
-    run -p moqui-ml --features burn-vulkan --all-targets "$@"
-fi
-if [ "$(uname -s)" = Darwin ]; then
-    run -p moqui-ml --features burn-metal --all-targets "$@"
+# its Burn engine (plans/ML-Burn-Engine.md BE5: build options in no package), with --burn: Flex alone, with CubeCL's
+# Vulkan, and on macOS with its Metal
+if [ "$check_burn" = 1 ]; then
+    run -p moqui-ml --features burn --all-targets "$@"
+    # Vulkan on macOS needs the Vulkan SDK (MoltenVK) to build: there it is linted where VULKAN_SDK is set
+    if [ "$(uname -s)" != Darwin ] || [ -n "${VULKAN_SDK:-}" ]; then
+        run -p moqui-ml --features burn-vulkan --all-targets "$@"
+    fi
+    if [ "$(uname -s)" = Darwin ]; then
+        run -p moqui-ml --features burn-metal --all-targets "$@"
+    fi
+else
+    echo "== skipped: Burn's builds of moqui-ml and moqui-ml-helper (--burn or MOQUI_CHECK_BURN=1 runs them)" >&2
 fi
 # its CUDA build (an operator's own, plans/archive/Machine-Learning.md D19) where the CUDA toolkit is: candle's kernels
 # and cudarc's build need nvcc on the PATH
@@ -111,32 +130,38 @@ fi
 if [ -n "$nvcc_dir" ]; then
     PATH="$nvcc_dir:$PATH" run -p moqui-ml --features cuda --all-targets "$@"
     # Burn's CUDA (compiled at run time with NVRTC; its LLVM is downloaded prebuilt at build time)
-    PATH="$nvcc_dir:$PATH" run -p moqui-ml --features burn-cuda --all-targets "$@"
+    if [ "$check_burn" = 1 ]; then
+        PATH="$nvcc_dir:$PATH" run -p moqui-ml --features burn-cuda --all-targets "$@"
+    fi
 fi
-# candle's Vulkan (plans/Candle-Vulkan.md, an option until V6 packages it) where glslc is (GLSLC, else on the PATH): its
-# shaders are compiled when candle builds; skipped, saying so, without it
+# candle's Vulkan (plans/Candle-Vulkan.md: the default helper's where glslc is, ./moq build) where glslc is (GLSLC when
+# set, else on the PATH, as ./moq build looks): its shaders are compiled when candle builds; skipped, saying so, without
+# it
+# (GLSLC a path or a name on the PATH; one too old for the shaders, without GL_EXT_bfloat16, is none)
 glslc_found=""
-if [ -n "${GLSLC:-}" ] && [ -x "$GLSLC" ]; then
-    glslc_found=$GLSLC
-elif command -v glslc >/dev/null 2>&1; then
-    glslc_found=$(command -v glslc)
+glslc_candidate=${GLSLC:-glslc}
+if "$glslc_candidate" --version >/dev/null 2>&1 &&
+    printf '#version 450\n#extension GL_EXT_bfloat16 : require\nlayout(local_size_x = 1) in;\nvoid main() {}\n' |
+    "$glslc_candidate" -fshader-stage=compute - -o - >/dev/null 2>&1; then
+    glslc_found=$glslc_candidate
 fi
 if [ -n "$glslc_found" ]; then
-    run -p moqui-ml --features vulkan --all-targets "$@"
+    GLSLC=$glslc_found run -p moqui-ml --features vulkan --all-targets "$@"
 else
-    echo "== skipped: moqui-ml and moqui-ml-helper with candle's vulkan (no glslc; GLSLC names one)" >&2
+    echo "== skipped: moqui-ml and moqui-ml-helper with candle's vulkan (no glslc new enough for its shaders; GLSLC names one)" >&2
 fi
 # The engine's helper binary (plans/archive/ML-Helper.md §2.1, H-4) on each of its builds: the CPU (Metal and Accelerate
-# on macOS), Burn's Vulkan (moqui-ml-helper-vulkan) and candle's CUDA (moqui-ml-helper-cuda) where nvcc is.
+# on macOS), the default helper's candle Vulkan where glslc is, candle's CUDA (moqui-ml-helper-cuda) where nvcc is, and
+# with --burn Burn's Vulkan, a developer's build option.
 run -p moqui-ml-helper --all-targets "$@"
-if [ "$(uname -s)" != Darwin ] || [ -n "${VULKAN_SDK:-}" ]; then
+if [ "$check_burn" = 1 ] && { [ "$(uname -s)" != Darwin ] || [ -n "${VULKAN_SDK:-}" ]; }; then
     run -p moqui-ml-helper --features burn-vulkan --all-targets "$@"
 fi
 if [ -n "$nvcc_dir" ]; then
     PATH="$nvcc_dir:$PATH" run -p moqui-ml-helper --features cuda --all-targets "$@"
 fi
 if [ -n "$glslc_found" ]; then
-    run -p moqui-ml-helper --features vulkan --all-targets "$@"
+    GLSLC=$glslc_found run -p moqui-ml-helper --features vulkan --all-targets "$@"
 fi
 # The server links no engine: the packages with the ml feature and the host with it alone hold no candle, Burn or gemm
 # on any target (moqui-llm's ml is the helper protocol and the supervisor; the engine is moqui-ml-helper's).

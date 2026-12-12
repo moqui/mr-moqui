@@ -75,9 +75,12 @@ fn a_vulkan_gpu_is_paired_with_the_report_by_pci_address_then_name() {
         ordinal: 0,
         name: name.to_string(),
         vendor_id,
+        device_id: 0,
+        discrete: true,
         integrated: false,
         memory: 99,
         pci_address: pci.map(str::to_string),
+        driver: String::new(),
     };
     // by PCI address, whatever the order
     let r = vulkan_report(
