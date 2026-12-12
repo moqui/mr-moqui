@@ -89,7 +89,7 @@ use moqui_ml_proto::types::{
 
 use moqui_core::context::ExecutionContextFactory;
 
-use super::models::{files_location_for, HttpFetch, MlSettings, Sources};
+use super::models::{files_location_for, mount_point, HttpFetch, MlSettings, Sources};
 use super::remote::{Event, HelperConf, OpenBounds, RemoteEngine as Engine, RemoteSession as Session};
 use super::rows::LocalModelRow;
 use super::{
@@ -428,8 +428,9 @@ pub struct BuiltIn {
     /// Each catalog model's `filesLocation` (and whether it was a mount point) as its row said it when last taken
     /// ([`BuiltIn::apply_files_location`]).
     files_taken: Mutex<HashMap<String, Option<FilesWanted>>>,
-    /// The files locations (model and text) found to be mount points in this run, for rows that record none.
-    files_mounts: Mutex<HashSet<(String, String)>>,
+    /// The files locations (model and resolved directory) found to be mount points in this run, for rows that record
+    /// none.
+    files_mounts: Mutex<HashSet<(String, PathBuf)>>,
 }
 
 /// A catalog model's `filesLocation` and `filesMounted` as its row has them.
@@ -617,31 +618,44 @@ impl BuiltIn {
             return false;
         };
         let wanted = row.and_then(|row| row.files_location.clone().map(|text| (text, row.files_mounted)));
-        // a row with nothing recorded (a data load) is a mount point from when one was found there in this run
-        let seen_mount = wanted
-            .as_ref()
-            .is_some_and(|(text, _)| lock(&self.files_mounts).contains(&(id.to_string(), text.clone())));
         let (changed, restart) = {
             // held until the helper has the set, so two changes reach it in the order they were taken; its stop waits
             // until the lock is let go
             let mut taken = lock(&self.files_taken);
             let refused = self.store.files_refused(id);
-            let unmounted = self
-                .store
-                .own_location(id)
-                .is_some_and(|own| own.mount && !moqui_ml_meta::store::is_mount_point(&own.dir));
-            if refused.is_none() && !unmounted && taken.get(id).is_some_and(|last| *last == wanted) {
+            // taken again when its disk went away, or (a row that records nothing) when it became a mount point
+            let unset = matches!(wanted, Some((_, None)));
+            let disk_changed = self.store.own_location(id).is_some_and(|own| {
+                let mount = mount_point(&own.dir);
+                (own.mount && !mount) || (unset && !own.mount && mount)
+            });
+            if refused.is_none() && !disk_changed && taken.get(id).is_some_and(|last| *last == wanted) {
                 return false;
             }
             let checked = wanted.as_ref().map(|(text, mounted)| {
-                let mounted = mounted.or(seen_mount.then_some(true));
-                files_location_for(id, text, mounted, &self.runtime, &self.store, &self.catalog)
-            });
-            if let (Some((text, _)), Some(Ok(own))) = (&wanted, &checked) {
-                if own.mount {
-                    lock(&self.files_mounts).insert((id.to_string(), text.clone()));
+                let checked = files_location_for(id, text, *mounted, &self.runtime, &self.store, &self.catalog);
+                match checked {
+                    // a row that records nothing (a data load): a mount point found there is kept, by the directory
+                    // it resolves to, for the run
+                    Ok(own) if mounted.is_none() => {
+                        let key = (id.to_string(), own.dir.clone());
+                        let mut mounts = lock(&self.files_mounts);
+                        if own.mount {
+                            mounts.insert(key);
+                            Ok(own)
+                        } else if mounts.contains(&key) {
+                            Err(format!(
+                                "the files location {} was a mount point earlier in this run, and nothing is mounted \
+                                 on it now",
+                                own.dir.display()
+                            ))
+                        } else {
+                            Ok(own)
+                        }
+                    }
+                    other => other,
                 }
-            }
+            });
             match &checked {
                 Some(Err(why)) => {
                     taken.remove(id);

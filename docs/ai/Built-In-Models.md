@@ -337,20 +337,24 @@ an absolute path to an existing directory, kept resolved (symbolic links followe
 - in the models location (which the helper reads and the store writes already), or else not `/`, not in or above a
   system, temporary or shared tree (`/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/run`, `/usr`, `/bin`, `/sbin`, `/root`,
   `/tmp`, and macOS's `/private/etc`, `/private/var`, `/private/tmp`, `/System`, `/Library`), not in `/var` other than
-  an ostree system's homes and mounts (`/var/home`, `/var/mnt`, `/var/srv`, `/var/opt`, `/var/media`; so not its
-  `/var/roothome` or `/var/usrlocal`), not a system library directory (`/lib`, `/lib32`, `/lib64`, `/libx32`), not the
-  homes' directory (`/home`, `/Users`, `/var/home`) or a user's home itself, not in a hidden directory anywhere under
-  the homes (`~/.ssh`, `~/.cache`, `/home/.ecryptfs`) or a macOS user's `~/Library`, and the same of the server user's
-  home when it is elsewhere; a directory such as `~/models` may;
+  an ostree system's homes and mounts (`/var/home`, `/var/mnt`, `/var/srv`, `/var/opt`, `/var/media`, each only where
+  `/home`, `/mnt` and the rest lead there; so never `/var/roothome` or `/var/usrlocal`, nor `/var/opt` elsewhere), not a
+  system library directory (`/lib`, `/lib32`, `/lib64`, `/libx32`), not the homes' directory (`/home`, `/Users`,
+  `/var/home`) or a user's home itself, not in a hidden directory anywhere under the homes (`~/.ssh`, `~/.cache`,
+  `/home/.ecryptfs`) or a macOS user's `~/Library`, and the same of the server user's home when it is elsewhere; a
+  directory such as `~/models` may;
 - not the runtime directory, above it or in it other than in the models location (its `conf/`, `db/` and `.env` stay
   out of the helper's reach);
 - not the models location itself or above it, not in another model's directory there or its `.kernels`, and not
   another model's files location, in one or holding one.
 
-Whether the directory is a mount point (another disk's) when it is set is kept on the row (`filesMounted`; for a row
-set some other way, such as a data load, the engine finds out when it first takes it): while nothing is mounted on it,
-its empty directory on the disk beneath is refused, by the engine at each use and by a download before each file, so a
-download never fills that disk. A bind mount from the same filesystem is not seen as a mount point.
+Whether the directory is a mount point (another disk's) when it is set is kept on the row (`filesMounted`): while
+nothing is mounted on it, its empty directory on the disk beneath is refused, by the engine at each use and by a
+download before each directory and file it makes, so a download never fills that disk. A data load that sets a
+`filesLocation` on a mount point should set `filesMounted="Y"` with it: with none, the engine looks at each use and
+keeps a mount point it finds there (by the directory it resolves to) for the rest of the run, but a server started
+while the disk is not mounted takes the empty directory as it is until the disk is mounted. A bind mount from the same
+filesystem is not seen as a mount point.
 
 A location refused, whether as it is set or when the engine takes it (a row written some other way, a disk not mounted
 yet when the server starts), leaves the model with no files: a call answers `notDownloaded` saying why, Download is

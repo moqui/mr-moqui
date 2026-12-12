@@ -348,32 +348,31 @@ impl RemoteEngine {
             Ok(()) => wire,
             Err(Ok(why)) => return Err(fail(ErrorKind::Config(why))),
             Err(Err(location)) => {
-                // at most once a [`TAKE_BACK_EVERY`] for a location, so a location that flaps does not end every
-                // other model's sessions again and again
-                {
-                    let mut taken_back = lock(&self.inner.taken_back);
-                    if taken_back
-                        .get(&location)
-                        .is_some_and(|at| at.elapsed() < TAKE_BACK_EVERY)
-                    {
-                        return Err(fail(ErrorKind::Config(format!(
-                            "model {} is in the files location {}, which the ML helper was not given as it started; \
-                             it was started again for it less than {} s ago, so it is not again yet",
-                            spec.id,
-                            location.display(),
-                            TAKE_BACK_EVERY.as_secs()
-                        ))));
-                    }
-                    taken_back.insert(location, Instant::now());
-                }
-                let run = {
+                // the helper this open saw is started again, at most once a [`TAKE_BACK_EVERY`] for a location, so a
+                // location that flaps does not end every other model's sessions again and again; one another open
+                // started again meanwhile is not damped: it is waited for and checked again
+                let taken = {
                     let mut run = lock(&self.inner.run);
-                    match run.as_ref() {
-                        Some(running) if Arc::ptr_eq(&running.wire, &wire) => run.take(),
-                        _ => None,
+                    if run.as_ref().is_some_and(|running| Arc::ptr_eq(&running.wire, &wire)) {
+                        let recent = lock(&self.inner.taken_back)
+                            .get(&location)
+                            .is_some_and(|at| at.elapsed() < TAKE_BACK_EVERY);
+                        if recent {
+                            return Err(fail(ErrorKind::Config(format!(
+                                "model {} is in the files location {}, which the ML helper was not given as it \
+                                 started; it was started again for it less than {} s ago, so it is not again yet",
+                                spec.id,
+                                location.display(),
+                                TAKE_BACK_EVERY.as_secs()
+                            ))));
+                        }
+                        run.take()
+                    } else {
+                        None
                     }
                 };
-                if let Some(run) = run {
+                let restarted = taken.is_some();
+                if let Some(run) = taken {
                     tracing::info!(
                         "the ML helper starts again to read the files location of {}, which it was not given as it \
                          started: its sessions end, as at any restart",
@@ -387,6 +386,11 @@ impl RemoteEngine {
                         Unready::ForNow => ErrorKind::Closed(not_ready.why),
                     })
                 })?;
+                if restarted {
+                    let mut taken_back = lock(&self.inner.taken_back);
+                    taken_back.retain(|_, at| at.elapsed() < TAKE_BACK_EVERY);
+                    taken_back.insert(location, Instant::now());
+                }
                 if let Err(why) = self.reads_files_of(&wire, spec) {
                     return Err(fail(ErrorKind::Config(why.unwrap_or_else(|_| {
                         format!(

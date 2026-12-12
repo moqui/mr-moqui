@@ -364,7 +364,9 @@ fn a_files_location_is_an_existing_directory_outside_the_system_and_the_runtime(
 #[test]
 fn a_files_location_is_never_a_system_temporary_or_hidden_home_directory() {
     let home = Path::new("/opt/moqui");
-    let denied = |path: &str| denied(Path::new(path), Some(home));
+    // an ostree system's: /home, /mnt and /srv lead into /var (not /opt here)
+    let ostree = |name: &str| matches!(name, "home" | "mnt" | "srv");
+    let denied = |path: &str| denied_with(Path::new(path), Some(home), &ostree);
     for (path, why) in [
         ("/", "whole file system"),
         ("/etc/models", "/etc"),
@@ -403,6 +405,20 @@ fn a_files_location_is_never_a_system_temporary_or_hidden_home_directory() {
         let said = denied(path).unwrap_or_default();
         assert!(said.contains(why), "{path}: {said:?}");
     }
+    // elsewhere /var's homes and mounts are none of the system's: /var/opt and the rest stay refused
+    for path in [
+        "/var/opt/gitlab",
+        "/var/home/u/models",
+        "/var/mnt/bigdisk",
+        "/var/srv/models",
+    ] {
+        let said = denied_with(Path::new(path), Some(home), &|_| false).unwrap_or_default();
+        assert!(said.contains("/var"), "{path}: {said:?}");
+    }
+    assert!(
+        denied("/var/opt/gitlab").is_some_and(|why| why.contains("/var")),
+        "/opt does not lead there"
+    );
     for path in [
         "/mnt/bigdisk/models/qwen4",
         "/srv/models",

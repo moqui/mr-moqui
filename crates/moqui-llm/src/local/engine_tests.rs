@@ -401,6 +401,48 @@ fn a_catalog_models_own_files_location_is_read_and_given_to_the_helper() {
     engine.shutdown();
 }
 
+/// A row that records nothing of its mount (a data load): a mount point found at its location, at the first take or
+/// later, is kept for the run, and once nothing is mounted there the location is refused, not read beneath; mounted
+/// again, it is read again.
+#[test]
+fn an_unrecorded_mount_is_found_and_then_refused_while_unmounted() {
+    use crate::local::models::set_test_mount;
+    let scratch = Scratch::new("own-mount");
+    let disk = Scratch::new("own-mount-disk");
+    crate::local::models::allow_test_root(&disk.0);
+    disk.write("tiny-embed/config.json", CONFIG);
+    let own = disk.0.canonicalize().unwrap().join("tiny-embed");
+    let row = LocalModelRow {
+        id: "tiny-embed".to_string(),
+        files_location: Some(own.display().to_string()),
+        files_mounted: None,
+        ..LocalModelRow::default()
+    };
+    let rows_row = row.clone();
+    let engine = scratch
+        .engine("never", Arc::new(MemoryFetch::default()))
+        .with_rows(Arc::new(move |name| (name == "tiny-embed").then(|| rows_row.clone())));
+    let embedder = model("embed-model", "tiny-embed");
+    // not a mount at the first take: taken as it is
+    engine.apply_files_locations();
+    assert!(engine.status(&embedder).downloaded);
+    assert!(!engine.store().own_location("tiny-embed").unwrap().mount);
+    // the disk mounted later: found at the next use and kept
+    set_test_mount(&own, true);
+    assert!(engine.status(&embedder).downloaded);
+    assert!(engine.store().own_location("tiny-embed").unwrap().mount, "found");
+    // unmounted: refused at the next use, never read beneath
+    set_test_mount(&own, false);
+    assert!(!engine.status(&embedder).downloaded);
+    let why = engine.store().files_refused("tiny-embed").expect("refused");
+    assert!(why.contains("nothing is mounted"), "{why}");
+    // mounted again: read again
+    set_test_mount(&own, true);
+    assert!(engine.status(&embedder).downloaded);
+    set_test_mount(&own, false);
+    engine.shutdown();
+}
+
 #[test]
 fn a_chat_model_streams_its_reply_keeps_a_conversation_and_reports_its_context() {
     let scratch = Scratch::new("chat");

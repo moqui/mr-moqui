@@ -785,6 +785,8 @@ impl Store {
                     existing = existing.parent().unwrap_or(&dir);
                 }
                 self.held(existing, &dir)?;
+                // never a directory made on the disk beneath an unmounted one
+                self.still_mounted(&entry.id, &dir)?;
                 fs::create_dir_all(parent).map_err(io_error(parent))?;
                 self.held(parent, &dir)?;
             }

@@ -305,7 +305,8 @@ const SYSTEM_TREES: &[&str] = &[
 ];
 
 /// What of `/var` may hold a files location: an ostree system's homes and mounts (where its `/home`, `/mnt`, `/srv`,
-/// `/opt` and `/media` lead). Nothing else there may (`/var` itself, its system trees, and an ostree system's
+/// `/opt` and `/media` lead), and each only where `/<name>` does lead there (elsewhere `/var/opt` holds GitLab's
+/// secrets or SQL Server's data). Nothing else there may (`/var` itself, its system trees, and an ostree system's
 /// `/var/roothome` and `/var/usrlocal`, which are its `/root` and `/usr/local`).
 const VAR_ALLOWED: &[&str] = &["home", "mnt", "srv", "opt", "media"];
 
@@ -320,6 +321,16 @@ const HOMES: &[&str] = &["/home", "/Users", "/var/home"];
 /// itself, a hidden directory anywhere under the homes (`~/.ssh`, `/home/.ecryptfs`) or a macOS user's `~/Library`,
 /// and the same of `home` (the server's user's) when it is elsewhere, or one above it. `None` when it may.
 fn denied(real: &Path, home: Option<&Path>) -> Option<String> {
+    denied_with(real, home, &|name| {
+        Path::new("/")
+            .join(name)
+            .canonicalize()
+            .is_ok_and(|led| led == Path::new("/var").join(name))
+    })
+}
+
+/// [`denied`], with `leads_to_var` saying whether `/<name>` leads to `/var/<name>` (an ostree system).
+fn denied_with(real: &Path, home: Option<&Path>, leads_to_var: &dyn Fn(&str) -> bool) -> Option<String> {
     if real.parent().is_none() {
         return Some("is the whole file system".to_string());
     }
@@ -335,9 +346,13 @@ fn denied(real: &Path, home: Option<&Path>) -> Option<String> {
             .components()
             .next()
             .map(|part| part.as_os_str().to_string_lossy().to_string());
-        if !first.as_deref().is_some_and(|first| VAR_ALLOWED.contains(&first)) {
+        if !first
+            .as_deref()
+            .is_some_and(|first| VAR_ALLOWED.contains(&first) && leads_to_var(first))
+        {
             return Some(
-                "is in or holds the system's /var (of it only an ostree system's home, mnt, srv, opt and media may)"
+                "is in or holds the system's /var (of it only an ostree system's home, mnt, srv, opt and media, where \
+                 /home, /mnt, /srv, /opt and /media lead, may)"
                     .to_string(),
             );
         }
@@ -476,6 +491,29 @@ pub fn check_files_location(text: &str, runtime: &Path, models_location: &Path) 
     Ok(real)
 }
 
+/// Whether `dir` is a mount point ([`is_mount_point`]; in a test, also one it says is).
+pub fn mount_point(dir: &Path) -> bool {
+    #[cfg(test)]
+    if moqui_lib::sync::lock(&TEST_MOUNTS).iter().any(|mount| mount == dir) {
+        return true;
+    }
+    is_mount_point(dir)
+}
+
+/// Directories a test says are mount points.
+#[cfg(test)]
+static TEST_MOUNTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Says (or with `false` no longer says) `dir` is a mount point, for a test.
+#[cfg(test)]
+pub(crate) fn set_test_mount(dir: &Path, mounted: bool) {
+    let mut mounts = moqui_lib::sync::lock(&TEST_MOUNTS);
+    mounts.retain(|mount| mount != dir);
+    if mounted {
+        mounts.push(dir.to_path_buf());
+    }
+}
+
 /// [`check_files_location`] for catalog model `id` of `catalog` in `store`, with what the store needs of it
 /// ([`Store::check_files_use`]: clear of the store's other models and of the other models' own locations), and its
 /// disk: `mounted` `None` as it is set (whether it is a mount point now is recorded), `Some(was)` as a row is taken
@@ -495,7 +533,7 @@ pub fn files_location_for(
 ) -> Result<OwnLocation, String> {
     let real = check_files_location(text, runtime, store.location())?;
     store.check_files_use(id, &real, |other| catalog.get(other).is_some())?;
-    let mount = is_mount_point(&real);
+    let mount = mount_point(&real);
     if mounted == Some(true) && !mount {
         return Err(format!(
             "the files location {} was another disk's mount point when it was set, and nothing is mounted on it now",
