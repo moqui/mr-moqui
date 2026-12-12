@@ -422,7 +422,8 @@ fn a_copy_or_place_that_is_a_link_or_not_the_users_alone_is_never_used() {
 fn a_group_is_the_users_own_only_with_no_other_member_or_account() {
     let passwd = "root:x:0:0::/root:/bin/sh\nann:x:1000:1000::/home/ann:/bin/sh\nbob:x:1001:1001::/home/bob:/bin/sh\n\
                   svc:x:999:100::/:/usr/sbin/nologin\n";
-    let groups = "root:x:0:\nann:x:1000:\nbob:x:1001:ann\nusers:x:100:\nshared:x:2000:ann,bob\nmine:x:2001:ann\n";
+    let groups = "root:x:0:\ntty:x:5:\nann:x:1000:\nbob:x:1001:ann\nusers:x:100:\nshared:x:2000:ann,bob\n\
+                  mine:x:2001:ann\ntwice:x:2002:ann\ntwice-too:x:2002:bob\n";
     let own = |gid: u32, me: u32| scripts::private_group_in(gid, me, passwd, groups);
     assert!(own(1000, 1000), "ann's private group");
     assert!(own(2001, 1000), "a group of ann's alone");
@@ -433,6 +434,18 @@ fn a_group_is_the_users_own_only_with_no_other_member_or_account() {
     assert!(!own(0, 1000) && !own(0, 0), "root's group, and root");
     assert!(!own(3000, 1000), "a group the file does not list");
     assert!(!own(1000, 4000), "a user the file does not list");
+    assert!(!own(5, 1000), "a group with no member is not the user's either");
+    assert!(!own(2002, 1000), "a gid listed twice, another member on its other line");
+    let nis = |extra_passwd: &str, extra_groups: &str| {
+        scripts::private_group_in(
+            1000,
+            1000,
+            &format!("{passwd}{extra_passwd}"),
+            &format!("{groups}{extra_groups}"),
+        )
+    };
+    assert!(!nis("+::::::\n", ""), "NIS compat accounts");
+    assert!(!nis("", "+:::\n"), "NIS compat groups");
 }
 
 /// The requests a file server saw: each path and its `Range`.

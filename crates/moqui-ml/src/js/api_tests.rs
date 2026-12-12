@@ -470,7 +470,7 @@ fn require_loads_libraries_once_from_the_lib_roots() {
 }
 
 /// A pinned root named through a link: once the link points elsewhere, nothing of the root runs, even a library whose
-/// bytes there are the pinned ones (fails closed).
+/// bytes there are the pinned ones, nor one a later root has (fails closed, at once).
 #[cfg(unix)]
 #[test]
 fn require_refuses_a_pinned_root_that_resolves_elsewhere_now() {
@@ -478,10 +478,11 @@ fn require_refuses_a_pinned_root_that_resolves_elsewhere_now() {
     let dir = std::env::temp_dir().join(format!("moqui-ml-require-moved-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let good = "({ name: 'good' })";
-    for copy in ["first", "second"] {
+    for copy in ["first", "second", "later"] {
         std::fs::create_dir_all(dir.join(copy).join("lib")).unwrap();
         std::fs::write(dir.join(copy).join("lib/good.js"), good).unwrap();
     }
+    std::fs::create_dir_all(dir.join("empty")).unwrap();
     let link = dir.join("copy");
     std::os::unix::fs::symlink(dir.join("first"), &link).unwrap();
     let hex: String = sha2::Sha256::digest(good).iter().map(|b| format!("{b:02x}")).collect();
@@ -513,8 +514,13 @@ fn require_refuses_a_pinned_root_that_resolves_elsewhere_now() {
     drop(context);
     let mut context = runtime.context();
     let mut env = super::MlEnv::new(crate::tensor::Device::Cpu);
-    env.lib_roots = vec![link.clone()];
+    env.lib_roots = vec![link.clone(), dir.join("later")];
     super::install(&mut context, env).unwrap();
+    let refused = run(&mut context, "ec.ml.require('lib/good.js').name");
+    assert!(refused.contains("resolves to"), "{refused}");
+    // pointed at a directory without the library, it still refuses rather than taking the later root's
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(dir.join("empty"), &link).unwrap();
     let refused = run(&mut context, "ec.ml.require('lib/good.js').name");
     assert!(refused.contains("resolves to"), "{refused}");
     drop(context);

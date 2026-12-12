@@ -351,9 +351,10 @@ moqui-ml-helper serve --listen 127.0.0.1:8090 [--config helper.toml] [--models <
     rule: owned by the user or root, written by no one else unless sticky), and the copy only when it is exactly the
     binary's files and nothing else, every entry a real directory or file of the user's alone (on Unix made 0700,
     files 0600). Group write is allowed only for a group that is the user's alone, as Debian's OpenSSH takes a user
-    private group: the user is not root and the group not root's, `/etc/group` lists no member but the user, and no
-    other account in `/etc/passwd` has it as its primary group. Members only a name service knows (LDAP, SSSD) are not
-    seen: where groups come from one, keep the directories above the copy free of group write. A copy that is not
+    private group: the user is not root and the group not root's, the user is in it (its primary group, or a named
+    member), every `/etc/group` line of the gid names no member but the user, and no other account in `/etc/passwd`
+    has it as its primary group. Members only a name service knows (LDAP, SSSD) are not seen, and files with NIS compat
+    lines (`+`, `-`) allow none: where groups come from one, keep the directories above the copy free of group write. A copy that is not
     right is written again: under a new name, renamed into place, and only when a copy is there and still not right,
     that one moved aside first (a link itself, never what it points to, is removed). Two starts can each find the
     other's copy not right at the same moment and both replace it; the last rename stands, a whole copy either way.
@@ -368,8 +369,8 @@ moqui-ml-helper serve --listen 127.0.0.1:8090 [--config helper.toml] [--models <
     removed it; on Windows lock files are never removed). Another build's copy is removed only when it has not been
     used for 30 days and its lock can be taken alone; the copies in a later place (an older `.scripts`) as soon as
     their locks can. Work directories the user left, over an hour old, are removed. The locks hold among the helpers
-    of one machine on a local file system: on a network or user-space one (NFS, SMB, FUSE, AFS, 9P, Ceph, Lustre;
-    found with `statfs` on Linux) nothing is cleaned up, and on other systems a copy one machine shares with another
+    of one machine on a local file system: on a network or user-space one (NFS, SMB, FUSE, AFS and kAFS, 9P, Ceph,
+    Lustre, GPFS; found with `statfs` on Linux) nothing is cleaned up, and on other systems a copy one machine shares with another
     should be given as `--scripts` instead.
 
   The sandbox reads the script directory as the configure's script and library roots. A catalog entry's script must

@@ -118,10 +118,11 @@ fn find(ml: &Ml, name: &str) -> Res<Found> {
     }
     for root in &ml.env.lib_roots {
         let candidate = root.join(rel);
-        if !candidate.is_file() {
+        let pins = pinned(root);
+        // a pinned root is resolved first: one that moved refuses at once, never falling through to a later root
+        if pins.is_none() && !candidate.is_file() {
             continue;
         }
-        let pins = pinned(root);
         let named = root;
         let root = root.canonicalize().map_err(|e| crate::Error::Io {
             path: root.clone(),
@@ -136,6 +137,9 @@ fn find(ml: &Ml, name: &str) -> Res<Found> {
                     real.display()
                 )));
             }
+        }
+        if !candidate.is_file() {
+            continue;
         }
         let real = candidate.canonicalize().map_err(|e| crate::Error::Io {
             path: candidate.clone(),

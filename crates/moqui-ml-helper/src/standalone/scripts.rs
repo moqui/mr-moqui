@@ -348,10 +348,11 @@ fn others_write(meta: &fs::Metadata) -> bool {
 }
 
 /// Whether group `gid` is the helper's user's alone, as Debian's OpenSSH (its user-group-modes rule) takes a user
-/// private group: the helper's user is not root and the group is not root's, `/etc/group` lists it with no member but
-/// the user, and no account in `/etc/passwd` but the user's has it as its primary group. Members that only a name
-/// service knows (LDAP, SSSD, NIS through NSS) are not seen, so where groups come from one, keep directories above the
-/// copy free of group write. Either file not read is no.
+/// private group: the helper's user is not root and the group is not root's; the user is in it (its primary group in
+/// `/etc/passwd`, or named a member in `/etc/group`); every `/etc/group` line of the gid names no member but the user;
+/// and no other account in `/etc/passwd` has it as its primary group. Members that only a name service knows (LDAP,
+/// SSSD, NIS through NSS) are not seen, so where groups come from one, keep directories above the copy free of group
+/// write; either file not read, or holding NIS compat lines (`+`, `-`), is no.
 #[cfg(unix)]
 fn private_group(gid: u32) -> bool {
     let (Ok(passwd), Ok(groups)) = (fs::read_to_string("/etc/passwd"), fs::read_to_string("/etc/group")) else {
@@ -366,7 +367,13 @@ pub(crate) fn private_group_in(gid: u32, me: u32, passwd: &str, groups: &str) ->
     if me == 0 || gid == 0 {
         return false;
     }
+    // NIS compat entries (`+`, `-`) bring members and accounts these files do not show
+    let compat = |text: &str| text.lines().any(|line| line.starts_with('+') || line.starts_with('-'));
+    if compat(passwd) || compat(groups) {
+        return false;
+    }
     let mut user = None;
+    let mut primary_here = false;
     for line in passwd.lines() {
         let fields: Vec<&str> = line.split(':').collect();
         let (Some(name), Some(uid), Some(primary)) = (fields.first(), fields.get(2), fields.get(3)) else {
@@ -376,6 +383,7 @@ pub(crate) fn private_group_in(gid: u32, me: u32, passwd: &str, groups: &str) ->
         let primary: Option<u32> = primary.parse().ok();
         if uid == Some(me) {
             user = Some((*name).to_string());
+            primary_here = primary == Some(gid);
         } else if primary == Some(gid) {
             return false;
         }
@@ -383,18 +391,27 @@ pub(crate) fn private_group_in(gid: u32, me: u32, passwd: &str, groups: &str) ->
     let Some(user) = user else {
         return false;
     };
-    let entry = groups
+    // every line of the gid (a gid may be listed twice): none names a member but the user
+    let entries: Vec<Vec<&str>> = groups
         .lines()
         .map(|line| line.split(':').collect::<Vec<&str>>())
-        .find(|fields| fields.get(2).and_then(|id| id.parse::<u32>().ok()) == Some(gid));
-    let Some(entry) = entry else {
+        .filter(|fields| fields.get(2).and_then(|id| id.parse::<u32>().ok()) == Some(gid))
+        .collect();
+    if entries.is_empty() {
         return false;
-    };
-    let members = entry.get(3).copied().unwrap_or("");
-    members
-        .split(',')
-        .map(str::trim)
-        .all(|member| member.is_empty() || member == user)
+    }
+    let mut named = false;
+    for entry in &entries {
+        for member in entry.get(3).copied().unwrap_or("").split(',').map(str::trim) {
+            if member == user {
+                named = true;
+            } else if !member.is_empty() {
+                return false;
+            }
+        }
+    }
+    // and the user is in it: its primary group, or named
+    primary_here || named
 }
 
 /// A directory made for the user alone (0700 on Unix).
@@ -595,13 +612,14 @@ fn unheld(place: &Path, name: &str) -> Option<fs::File> {
     still_there(&file, &place.join(format!("{name}.lock"))).then_some(file)
 }
 
-/// Whether `place` is on a network or user-space file system (NFS, SMB and CIFS, FUSE, AFS, 9P, Ceph), where another
-/// machine's helper may use a copy without this machine's locks seeing it: nothing there is cleaned up. Linux's
-/// `statfs`; elsewhere no (documented: keep a copy shared across machines out of cleanup's way with `--scripts`).
+/// Whether `place` is on a network or user-space file system (NFS, SMB and CIFS, FUSE, AFS and kAFS, 9P, Ceph, Lustre,
+/// GPFS), where another machine's helper may use a copy without this machine's locks seeing it: nothing there is
+/// cleaned up. Linux's `statfs`; elsewhere no (documented: keep a copy shared across machines out of cleanup's way with
+/// `--scripts`).
 fn network_fs(place: &Path) -> bool {
     #[cfg(target_os = "linux")]
     {
-        const NETWORK: [i64; 9] = [
+        const NETWORK: [u32; 11] = [
             0x6969,      // NFS
             0x517B,      // SMB
             0xFF53_4D42, // CIFS
@@ -611,11 +629,14 @@ fn network_fs(place: &Path) -> bool {
             0x0102_1997, // 9P
             0x00C3_6400, // Ceph
             0x0BD0_0BD0, // Lustre
+            0x6B41_4653, // kAFS
+            0x4750_4653, // GPFS
         ];
         match rustix::fs::statfs(place) {
-            // the field's width is the target's (a long, or a 32-bit word)
-            #[allow(clippy::useless_conversion)]
-            Ok(stat) => NETWORK.contains(&i64::from(stat.f_type)),
+            // the magic is 32 bits in a field of the target's width (a long, or a 32-bit word, signed on some): its low
+            // 32 bits compared, so CIFS's and SMB2's do not sign-extend
+            #[allow(clippy::unnecessary_cast)]
+            Ok(stat) => NETWORK.contains(&(stat.f_type as u32)),
             Err(_) => true,
         }
     }
@@ -645,11 +666,17 @@ fn age(meta: &fs::Metadata) -> Duration {
 }
 
 /// Removes copy `name` of `place` (and its lock file) when this user owns it and no helper holds it.
-fn remove_copy(place: &Path, name: &str) {
+/// With `unused_for`, only when the copy is still that old once its lock is taken (a helper may have used it meanwhile).
+fn remove_copy(place: &Path, name: &str, unused_for: Option<Duration>) {
     let Some(_held) = unheld(place, name) else {
         return;
     };
     let path = place.join(name);
+    if let Some(unused_for) = unused_for {
+        if !fs::symlink_metadata(&path).is_ok_and(|meta| age(&meta) >= unused_for) {
+            return;
+        }
+    }
     match fs::remove_dir_all(&path) {
         Ok(()) => {
             // removed while held, so a helper that opened it meanwhile sees it gone and locks the new one
@@ -700,7 +727,7 @@ fn remove_stale(place: &Path, current: &str) {
                 tracing::warn!("{} was not removed: {error}", path.display());
             }
         } else if is_copy(&name) && name != current && age(&meta) >= STALE_COPY {
-            remove_copy(place, &name);
+            remove_copy(place, &name, Some(STALE_COPY));
         }
     }
 }
@@ -714,7 +741,7 @@ fn remove_unheld(place: &Path) {
     }
     for (name, _) in owned_entries(place) {
         if is_copy(&name) {
-            remove_copy(place, &name);
+            remove_copy(place, &name, None);
         }
     }
 }
