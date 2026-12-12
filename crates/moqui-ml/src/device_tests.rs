@@ -35,7 +35,8 @@ fn cpu_is_always_there_and_auto_finds_a_device() {
     assert_eq!(built_with().names()[0], "cpu");
     assert!(device(Engine::Candle, DeviceKind::Cpu).unwrap().is_cpu());
     let auto = device(Engine::Candle, DeviceKind::Auto).unwrap();
-    if !built_with().metal && !built_with().cuda {
+    // a GPU only where the build has one: candle's Vulkan takes a discrete GPU, or one that beat the CPU, when there is
+    if !built_with().metal && !built_with().cuda && !built_with().candle_vulkan() {
         assert!(auto.is_cpu());
     }
     assert_eq!(device_name(&Device::Cpu), "cpu");

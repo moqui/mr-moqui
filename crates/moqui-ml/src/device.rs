@@ -121,12 +121,21 @@ pub struct VulkanGpu {
     pub driver: String,
 }
 
-/// The driver of a GPU as a probe's record keys it: the driver's name and the Vulkan version the device reports, which
-/// moves with the driver's own releases; the driver's version itself where candle's device description carries one.
+/// The driver of a GPU as a probe's record keys it: the driver's name, its own version (its version number, and its
+/// description such as Mesa's release where it gives one) and the Vulkan version the device reports, so a driver update
+/// measures again.
 #[cfg(feature = "vulkan")]
 fn driver_of(device: &candle_core::vulkan::VulkanDeviceInfo) -> String {
     let (major, minor, patch) = device.api_version;
-    format!("{}, Vulkan {major}.{minor}.{patch}", device.driver)
+    let info = if device.driver_info.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", device.driver_info)
+    };
+    format!(
+        "{} {:#x}{info}, Vulkan {major}.{minor}.{patch}",
+        device.driver, device.driver_version
+    )
 }
 
 /// The GPUs candle's Vulkan numbers, software devices (lavapipe) left out; none without the vulkan feature or a Vulkan
