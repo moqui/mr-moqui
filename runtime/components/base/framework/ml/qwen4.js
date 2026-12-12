@@ -34,6 +34,12 @@
 //   renders the reply otherwise (Qwen's drops the reasoning of earlier turns). A call of the same key goes on from the
 //   longer of the two that its prompt starts with. The recurrent layers' state cannot be cut back, so only a whole kept
 //   context or the snapshot is taken, never a part.
+// - **Calls stepped together.** The catalog's `batches` setting has the engine share the loaded model among up to
+//   `contexts` sessions, their calls run by `start(model, messages, opts, onToken)` (the prompt run in, a job given
+//   back) and `step(model, jobs)` (a step of every running call: those held to a grammar a token each, the others
+//   together through `ec.ml.Qwen4`'s `step`, the model run once over all of their tokens; each finished call's result,
+//   `null` for the others). `generate` is the two for one call. A call runs on a context of its own: one running is not
+//   parked for another.
 // - **Several conversations.** `contexts` conversations stay on the device (each context's caches are allocated at
 //   load); a call for another takes the place of the one used longest ago, which is parked in RAM (its states, and its
 //   caches as far as it goes) and resumed into a free place when its key comes again. `parked_mb` (8192) bounds the
@@ -87,7 +93,7 @@ function load(weights, conf) {
     }
     const slots = []
     // every conversation is a snapshot of a slot's context, or resumed into its caches: the caches allocated once
-    for (let i = 0; i < contexts; i++) slots.push({root: q.context(), key: null})
+    for (let i = 0; i < contexts; i++) slots.push({root: q.context(), key: null, running: false})
     return C.chat_model(tok, template, c, {
         q,
         slots,
@@ -114,6 +120,7 @@ function info(model) {
         caches: {
             conversations: model.conversations.size,
             resident: model.slots.filter(slot => slot.key !== null).length,
+            running: model.slots.filter(slot => slot.running).length,
             parked: Array.from(model.conversations.values()).filter(conv => conv.parked).length,
             bytes: model.parked_bytes,
             budget: model.parked_budget
@@ -160,15 +167,18 @@ function park(model, conv, t) {
     }
 }
 
-// A place on the device: a free one, else the one whose conversation was used longest ago, that conversation parked.
+// A place on the device: a free one, else the one whose conversation was used longest ago, that conversation parked
+// (never one running a call).
 function free_slot(model, t) {
-    const free = model.slots.findIndex(slot => slot.key === null)
+    const free = model.slots.findIndex(slot => slot.key === null && !slot.running)
     if (free >= 0) return free
     let oldest = null
     for (const slot of model.slots) {
+        if (slot.running || slot.key === null) continue
         const conv = model.conversations.get(slot.key)
         if (!oldest || conv.used < oldest.used) oldest = conv
     }
+    if (!oldest) throw new Error(`qwen4: every one of the ${model.slots.length} contexts is running a call`)
     const at = oldest.slot
     park(model, oldest, t)
     return at
@@ -216,7 +226,9 @@ function prefill(ctx, ids) {
     for (let at = 0; at < ids.length; at += PREFILL_PIECE) ctx.prefill(ids.slice(at, at + PREFILL_PIECE))
 }
 
-function generate(model, messages, opts, onToken) {
+// A call started (the batching contract's `start`): its prompt rendered and run in, on a context of its own; `step`
+// decodes it with the others running.
+function start(model, messages, opts, onToken) {
     const o = opts || {}
     const c = model.conf
     const started = Date.now()
@@ -252,67 +264,127 @@ function generate(model, messages, opts, onToken) {
         if (o.echo) out.prompt = {text: prompt.text, ids}
         return out
     }
-    if (ids.length >= model.context) return result("", "context_overflow", 0, 0, 0)
+    if (ids.length >= model.context) return {done: result("", "context_overflow", 0, 0, 0)}
     const room = Math.min(max_new, model.context - ids.length)
 
     const taken = take_context(model, key, ids, moves)
-    const ctx = taken.ctx
-    const common = taken.common
-    let base = taken.base
-    ctx.reseed(seed)
-    const before = ctx.stats
-    // the messages' end, for the next turn, where this prompt passes it
-    if (key && prompt.base > common && prompt.base < ids.length) {
-        prefill(ctx, ids.slice(common, prompt.base))
-        base = ctx.snapshot()
-        prefill(ctx, ids.slice(prompt.base))
-    } else prefill(ctx, ids.slice(common))
-    const prefill_ms = Date.now() - started
+    const slot = model.slots[taken.slot]
+    slot.running = true
+    const job = {
+        ctx: taken.ctx,
+        common: taken.common,
+        base: taken.base,
+        slot: taken.slot,
+        key,
+        seed,
+        sampling,
+        drafts,
+        room,
+        produced: 0,
+        sampler: null,
+        started,
+        result,
+        done: null
+    }
+    try {
+        const ctx = job.ctx
+        ctx.reseed(seed)
+        job.before = ctx.stats
+        // the messages' end, for the next turn, where this prompt passes it
+        if (key && prompt.base > job.common && prompt.base < ids.length) {
+            prefill(ctx, ids.slice(job.common, prompt.base))
+            job.base = ctx.snapshot()
+            prefill(ctx, ids.slice(prompt.base))
+        } else prefill(ctx, ids.slice(job.common))
+        job.prefill_ms = Date.now() - started
+        job.r = C.reply(model, o, tools, ids, started, onToken)
+    } catch (e) {
+        slot.running = false
+        throw e
+    }
+    return job
+}
 
-    const r = C.reply(model, o, tools, ids, started, onToken)
-    let sampler = null
-    let produced = 0
-    decode: while (produced < room) {
-        let out
-        if (r.grammar) {
-            // a token at a time, chosen under the grammar's mask
-            if (!sampler) sampler = new ec.ml.Sampler(seed)
-            const id = ec.ml.scope(() => {
-                const logits = ctx.logits()
-                return sampler.sample(r.grammar.mask(logits), Object.assign({history: r.generated}, sampling))
-            })
-            ctx.accept(id)
-            out = [id]
-        } else {
-            out = ctx.step(Object.assign({drafts: Math.max(0, Math.min(drafts, room - produced - 1))}, sampling))
-        }
-        for (const id of out) {
-            produced++
-            if (!r.take(id) || produced >= room) break decode
-        }
+// A step of each running call (the batching contract's `step`, over `start`'s jobs): those held to a grammar a token
+// each, chosen under its mask; the others together, the model run once over all of their tokens (`ec.ml.Qwen4`'s
+// `step`). Each finished call's result, `null` for one that goes on.
+function step(model, jobs) {
+    try {
+        return stepped(model, jobs)
+    } catch (e) {
+        // the engine fails every running call with it: their places go free, their conversations with them
+        for (const j of jobs) if (!j.done) model.slots[j.slot].running = false
+        throw e
     }
-    const done = r.end()
-    if (key) {
-        model.conversations.set(key, {key, live: ctx, base, slot: taken.slot, parked: null, used: Date.now()})
-        model.slots[taken.slot].key = key
+}
+
+function stepped(model, jobs) {
+    const outs = new Map()
+    const free = jobs.filter(j => !j.done && !j.r.grammar)
+    if (free.length) {
+        const got = model.q.step(
+            free.map(j => j.ctx),
+            free.map(j => Object.assign({drafts: Math.max(0, Math.min(j.drafts, j.room - j.produced - 1))}, j.sampling))
+        )
+        free.forEach((j, i) => outs.set(j, got[i]))
     }
-    const after = ctx.stats
-    const decode_ms = Date.now() - started - prefill_ms
-    return result(
+    for (const j of jobs) {
+        if (j.done || !j.r.grammar) continue
+        if (!j.sampler) j.sampler = new ec.ml.Sampler(j.seed)
+        const id = ec.ml.scope(() => {
+            const logits = j.ctx.logits()
+            return j.sampler.sample(j.r.grammar.mask(logits), Object.assign({history: j.r.generated}, j.sampling))
+        })
+        j.ctx.accept(id)
+        outs.set(j, [id])
+    }
+    return jobs.map(j => {
+        if (j.done) return j.done
+        for (const id of outs.get(j)) {
+            j.produced++
+            if (!j.r.take(id) || j.produced >= j.room) return finish(model, j)
+        }
+        if (j.produced >= j.room) return finish(model, j)
+        return null
+    })
+}
+
+// A finished call's result; its conversation kept, its context's place free for another call.
+function finish(model, j) {
+    const done = j.r.end()
+    const slot = model.slots[j.slot]
+    slot.running = false
+    if (j.key) {
+        model.conversations.set(j.key, {key: j.key, live: j.ctx, base: j.base, slot: j.slot, parked: null, used: Date.now()})
+        slot.key = j.key
+    }
+    const after = j.ctx.stats
+    const decode_ms = Date.now() - j.started - j.prefill_ms
+    j.done = j.result(
         done.text,
         done.finish,
-        common,
+        j.common,
         done.output,
         done.reasoning,
-        {prefill_ms, decode_ms, first_token_ms: done.first_token_ms},
-        drafts > 0
+        {prefill_ms: j.prefill_ms, decode_ms, first_token_ms: done.first_token_ms},
+        j.drafts > 0
             ? {
-                  steps: after.steps - before.steps,
-                  drafted: after.drafted - before.drafted,
-                  accepted: after.accepted - before.accepted
+                  steps: after.steps - j.before.steps,
+                  drafted: after.drafted - j.before.drafted,
+                  accepted: after.accepted - j.before.accepted
               }
             : null
     )
+    return j.done
+}
+
+// One call alone: started, then stepped to its end.
+function generate(model, messages, opts, onToken) {
+    const job = start(model, messages, opts, onToken)
+    for (;;) {
+        const [result] = step(model, [job])
+        if (result) return result
+    }
 }
 
 // The next caller gets the model with the conversations it keeps.
@@ -320,5 +392,5 @@ function reset(model) {
     return model
 }
 
-return {load, info, generate, reset}
+return {load, info, generate, start, step, reset}
 })()

@@ -1664,6 +1664,121 @@ return {{load, info, generate, reset}}
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// Several callers on one loaded model (the catalog's `batches`, plans/Qwen4-Local.md S4): `MOQUI_QWEN4_BATCH` (4)
+/// sessions of `ml/qwen4.js` share it, their replies stepped together, against the same replies one after another on
+/// one session; each reply on topic, the tokens a second over all of them shown.
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB) and a CUDA GPU of 16 GB"]
+fn serves_sessions_together_on_cuda() {
+    use moqui_ml::device::DeviceKind;
+    use moqui_ml::session::{Engine, EngineConfig, EngineHooks, Mode, ModelSpec, Request, Response};
+    use moqui_ml::store::need::Need;
+    use serde_json::{json, Value};
+    use std::time::{Duration, Instant};
+
+    let b: usize = std::env::var("MOQUI_QWEN4_BATCH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4);
+    let ml_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/ml");
+    let files: Vec<String> = [1, 2]
+        .iter()
+        .map(|&n| {
+            shard("UD-Q4_K_XL", n)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let spec = ModelSpec {
+        id: "qwen4-35b-a3b".to_string(),
+        mode: Mode::Chat,
+        script: ml_dir.join("qwen4.js"),
+        script_sha256: None,
+        settings: json!({"places_itself": true, "max_tokens": 8192, "batches": true, "contexts": b, "mtp_drafts": 2}),
+        dir: dir(),
+        files,
+        file_sha256: Vec::new(),
+        file_loads: Vec::new(),
+        need: Need {
+            weights_bytes: 0,
+            working_bytes: 8 << 30,
+            exact: true,
+        },
+        dtype: None,
+        device: None,
+        engine: None,
+        lib_roots: vec![ml_dir],
+    };
+    let engine = Engine::new(
+        EngineConfig {
+            max_concurrent: 1,
+            device: DeviceKind::parse("cuda:0").unwrap(),
+            call_timeout: Duration::from_secs(600),
+            ..EngineConfig::default()
+        },
+        EngineHooks::default(),
+    );
+    let topics = [
+        ("the sea", "sea"),
+        ("mountains", "mountain"),
+        ("a library", "librar"),
+        ("bread", "bread"),
+        ("the moon", "moon"),
+        ("a garden", "garden"),
+        ("trains", "train"),
+        ("rain", "rain"),
+    ];
+    let ask = |i: usize| Request::Generate {
+        messages: json!([{"role": "user", "content": format!("Write a paragraph about {}.", topics[i % 8].0)}]),
+        options: json!({"temperature": 0, "max_tokens": 160, "cache": format!("topic-{i}")}),
+    };
+    let reply = |r: Result<Response, _>| -> Value {
+        match r {
+            Ok(Response::Generated { result, .. }) => result,
+            other => panic!("generate: {other:?}"),
+        }
+    };
+    let sessions: Vec<_> = (0..b)
+        .map(|i| engine.open(&spec, &format!("caller-{i}"), json!({})).expect("opens"))
+        .collect();
+    assert_eq!(engine.loaded().len(), 1, "one model for all the sessions");
+    // warm
+    reply(sessions[0].call(ask(0)));
+    let started = Instant::now();
+    let mut alone = 0;
+    for i in 0..b {
+        alone += reply(sessions[0].call(ask(i)))["usage"]["output"].as_u64().unwrap();
+    }
+    let alone_s = started.elapsed().as_secs_f32();
+    let started = Instant::now();
+    let results: Vec<Value> = std::thread::scope(|s| {
+        let handles: Vec<_> = sessions
+            .iter()
+            .enumerate()
+            .map(|(i, session)| s.spawn(move || reply(session.call(ask(i)))))
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("a caller")).collect()
+    });
+    let together_s = started.elapsed().as_secs_f32();
+    let together: u64 = results.iter().map(|r| r["usage"]["output"].as_u64().unwrap()).sum();
+    for (i, r) in results.iter().enumerate() {
+        let text = r["text"].as_str().unwrap().to_lowercase();
+        assert!(text.contains(topics[i % 8].1), "{i}: {text}");
+    }
+    let Ok(Response::Info(info)) = sessions[0].call(Request::Info) else {
+        panic!("info")
+    };
+    println!(
+        "{b} replies one after another {:.1} tok/s in all, together {:.1}; caches {}",
+        alone as f32 / alone_s,
+        together as f32 / together_s,
+        info["caches"]
+    );
+}
+
 /// The body's tokenizer (pre-tokenizer `qwen4`) encodes as llama.cpp does (`testdata/qwen4/tokens.json`): punctuation,
 /// numbers, accents, scripts with combining marks, CJK, code's whitespace, emoji, the chat tokens; a decomposed accent
 /// as Qwen's NFC normalization makes it, which llama.cpp skips.

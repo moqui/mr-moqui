@@ -789,7 +789,8 @@
         "mtp_drafts": 2,
         "top_k": 20,
         "contexts": 1,
-        "parked_mb": 8192
+        "parked_mb": 8192,
+        "batches": true
       },
       "repository": "unsloth/Qwen4-35B-A3B-GGUF",
       "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",

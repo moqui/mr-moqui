@@ -68,6 +68,9 @@ pub(super) struct Control {
     dead: AtomicBool,
     /// The engine closed the session (shutdown, a load that ran out of time).
     closed: AtomicBool,
+    /// Calls stopped one by one, on a model sessions share (their stops reach no other session's calls); a call's
+    /// number goes when it is answered.
+    stopped: std::sync::Mutex<std::collections::HashSet<u64>>,
 }
 
 impl Control {
@@ -83,7 +86,23 @@ impl Control {
             grace,
             dead: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            stopped: std::sync::Mutex::new(std::collections::HashSet::new()),
         }
+    }
+
+    fn stopped_set(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<u64>> {
+        self.stopped.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Stops call `seq` alone (a session sharing its model): its callback answers `false` from now on, and it is not
+    /// started if it has not been. No call is interrupted: the script ends it at its next step.
+    pub(super) fn stop_one(&self, seq: u64) {
+        self.stopped_set().insert(seq);
+    }
+
+    /// Call `seq` was answered: a stop of it is no longer kept.
+    fn forget(&self, seq: u64) {
+        self.stopped_set().remove(&seq);
     }
 
     fn now_ms(&self) -> u64 {
@@ -140,7 +159,7 @@ impl Control {
     }
 
     fn stopped_seq(&self, seq: u64) -> bool {
-        seq != 0 && seq <= self.stop_upto.load(Ordering::SeqCst)
+        seq != 0 && (seq <= self.stop_upto.load(Ordering::SeqCst) || self.stopped_set().contains(&seq))
     }
 
     /// Whether the running call was asked to stop.
@@ -209,6 +228,9 @@ pub(super) struct Start {
     /// `weights.working_bytes`.
     pub working_bytes: u64,
     pub load_timeout: Duration,
+    /// For a model sessions share, the calls its script steps together at once (`start` and `step`); 0 for one
+    /// session's calls one at a time.
+    pub batch: usize,
     pub logger: ScriptLogger,
     /// Called after a release with whether the session can serve again.
     pub released: Released,
@@ -268,6 +290,12 @@ pub(super) fn run(
         }
     };
     drop(loaded);
+    if start.batch > 0 {
+        let mut cx = session.context.clone();
+        if function(&mut cx, &session.script, "start").is_ok() && function(&mut cx, &session.script, "step").is_ok() {
+            return batched::run(session, &start, &control, &inbox);
+        }
+    }
     while let Ok(message) = inbox.recv() {
         match message {
             ToWorker::Release => {
@@ -330,6 +358,9 @@ pub(super) fn run(
         }
     }
 }
+
+#[path = "batched.rs"]
+mod batched;
 
 fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
     if let Some(text) = panic.downcast_ref::<&str>() {

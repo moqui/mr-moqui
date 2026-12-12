@@ -1357,3 +1357,139 @@ fn a_cpu_session_runs_on_candle_whatever_the_engine_unless_its_model_asks_for_fl
     let opened = fixed.open(&model, "c", serde_json::json!({}));
     assert_eq!(opened.is_ok(), cfg!(feature = "burn"));
 }
+
+/// A model whose script steps its calls together (`start`, `step`): a step of 20 ms gives each job a token, and a job
+/// ends after its `steps` steps or once its callback answers `false`; `info` counts its resets, its starts and the most
+/// jobs a step had.
+const BATCHES: &str = r"
+({
+  load() { return {resets: 0, started: 0, most: 0} },
+  info(m) { return {resets: m.resets, started: m.started, most: m.most} },
+  reset(m) { m.resets++; return m },
+  generate(m) { return {text: 'alone', finish: 'stop'} },
+  start(m, messages, opts, onToken) {
+    m.started++;
+    return {left: opts.steps || 3, onToken, text: '', stopped: false};
+  },
+  step(m, jobs) {
+    m.most = Math.max(m.most, jobs.length);
+    const t = Date.now();
+    while (Date.now() - t < 20) {}
+    return jobs.map((j) => {
+      if (j.onToken('x') === false) j.stopped = true; else j.text += 'x';
+      j.left--;
+      return j.stopped || j.left <= 0 ? {text: j.text, finish: j.stopped ? 'stop' : 'length'} : null;
+    });
+  },
+})
+";
+
+fn batching(scratch: &Scratch) -> ModelSpec {
+    let mut model = spec(scratch, "batches", Mode::Chat, BATCHES, 1);
+    model.settings = serde_json::json!({"batches": true, "contexts": 2});
+    model
+}
+
+fn steps(n: u64) -> Request {
+    Request::Generate {
+        messages: serde_json::json!([]),
+        options: serde_json::json!({"steps": n}),
+    }
+}
+
+fn info_of(session: &Session) -> serde_json::Value {
+    match session.call(Request::Info) {
+        Ok(Response::Info(info)) => info,
+        other => panic!("info: {other:?}"),
+    }
+}
+
+/// Sessions of a model that batches share its thread and its steps: two hold it at once (one load, past a
+/// `max_concurrent` of 1), their calls run in the same steps; a third waits for a place and is refused past its wait;
+/// one leaving resets nothing while another holds it, and the last one leaving resets it.
+#[test]
+fn sessions_of_a_batching_model_share_its_thread_and_steps() {
+    let scratch = Scratch::new("batches");
+    let engine = Engine::new(
+        EngineConfig {
+            max_concurrent: 1,
+            idle_unload_minutes: 5,
+            ..config()
+        },
+        Log::default().hooks(None),
+    );
+    let model = batching(&scratch);
+    let a = engine.open(&model, "a", serde_json::json!({})).expect("a opens");
+    let b = engine.open(&model, "b", serde_json::json!({})).expect("b joins");
+    let loaded = engine.loaded();
+    assert_eq!((loaded.len(), loaded[0].busy), (1, 1), "one thread");
+    let (ra, rb) = std::thread::scope(|s| {
+        let ha = s.spawn(|| a.send(steps(10)).wait());
+        let hb = s.spawn(|| b.send(steps(10)).wait());
+        (ha.join().expect("a"), hb.join().expect("b"))
+    });
+    for r in [&ra, &rb] {
+        match r {
+            Ok(Response::Generated { result, tokens, .. }) => {
+                assert_eq!(result["text"], "x".repeat(10));
+                assert_eq!(*tokens, 10);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(info_of(&a)["most"], 2, "the two calls stepped together");
+    let started = Instant::now();
+    let refused = engine
+        .open_bounded(
+            &model,
+            "c",
+            serde_json::json!({}),
+            OpenBounds {
+                wait: Some(Duration::from_millis(200)),
+                give_up: None,
+                affinity: None,
+            },
+        )
+        .expect_err("no place");
+    assert!(matches!(refused.kind, ErrorKind::Busy(_)), "{refused}");
+    assert!(started.elapsed() >= Duration::from_millis(200));
+    drop(b);
+    let c = engine.open(&model, "c", serde_json::json!({})).expect("c joins");
+    assert_eq!(info_of(&c)["resets"], 0, "no reset while a holds it");
+    drop(a);
+    drop(c);
+    let d = engine.open(&model, "d", serde_json::json!({})).expect("d opens");
+    assert_eq!(info_of(&d)["resets"], 1, "the last one leaving reset it");
+    assert_eq!(engine.loaded().len(), 1, "still one");
+}
+
+/// A stop reaches the stopped session's call alone: the other's goes on to its end in the same steps.
+#[test]
+fn a_stop_on_a_shared_model_reaches_its_own_call() {
+    let scratch = Scratch::new("batch-stop");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let model = batching(&scratch);
+    let a = engine.open(&model, "a", serde_json::json!({})).expect("a opens");
+    let b = engine.open(&model, "b", serde_json::json!({})).expect("b joins");
+    std::thread::scope(|s| {
+        let other = s.spawn(|| b.send(steps(12)).wait());
+        let mut pending = a.send(steps(200));
+        assert!(matches!(pending.next(), Some(Event::Chunk(_))));
+        a.stop();
+        match pending.wait() {
+            Ok(Response::Generated { result, stopped, .. }) => {
+                assert!(stopped);
+                assert_eq!(result["finish"], "stop", "{result}");
+            }
+            other => panic!("a: {other:?}"),
+        }
+        match other.join().expect("b") {
+            Ok(Response::Generated { result, stopped, .. }) => {
+                assert!(!stopped);
+                assert_eq!(result["text"], "x".repeat(12), "{result}");
+            }
+            other => panic!("b: {other:?}"),
+        }
+    });
+    assert_eq!(info_of(&b)["most"], 2);
+}

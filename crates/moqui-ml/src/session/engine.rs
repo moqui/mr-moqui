@@ -20,6 +20,10 @@
 //!   given the model a fresh state (`reset(model)`, or `load` again); then it stays loaded, idle, for the next caller
 //!   of the same model and script, and is unloaded after `idle_unload_minutes` (0: at once), or sooner when its
 //!   thread or memory is wanted for another model.
+//! - **Shared models.** A model whose settings say `batches` (Qwen4, whose script steps its calls together) is held by
+//!   up to its `contexts` sessions at once on one thread: a caller joins its slot without a thread of its own, and past
+//!   them waits for a place (the queue's timeout) rather than loading another copy. A session's stops reach its own
+//!   calls alone, and the model is given a fresh state when the last session leaves (`session/batched.rs`).
 //! - **Queues.** When every thread is busy, or the caller holds its share of them (`caller_session_share`), a caller
 //!   waits in its mode's queue, of at most `queue_depth`, holding at most `caller_queue_share` places in it; past
 //!   either, or after `queue_timeout`, it is refused as busy. When a thread frees, the modes take turns, and within a
@@ -407,11 +411,21 @@ struct Slot {
     /// The affinities of the opens it served (OpenBounds::affinity), the most recent last, at most
     /// [`AFFINITIES_KEPT`].
     affinities: VecDeque<String>,
+    /// The sessions that may hold it at once, for a model whose script steps their calls together ([`batches`]); 0
+    /// for one.
+    capacity: usize,
+    /// The sessions holding it.
+    holders: usize,
 }
 
 impl Slot {
     fn reusable(&self, key: &str) -> bool {
         !self.busy && self.key == key && self.tx.is_some() && !self.control.dead() && !self.control.closed()
+    }
+
+    /// A slot of `key` that sessions share, alive and not giving its model a fresh state.
+    fn shared(&self, key: &str) -> bool {
+        self.capacity > 0 && self.key == key && !self.releasing && !self.control.dead() && !self.control.closed()
     }
 
     fn serves(&self, affinity: &str) -> bool {
@@ -749,6 +763,56 @@ impl Engine {
                     .0;
             }
         }
+        let capacity = batches(spec);
+        if capacity > 0 {
+            // A model sessions share: join its busy slot (no thread of its own), waiting while it loads, is full or
+            // gives its model a fresh state; an idle one is taken as a slot is, and only with none is one loaded.
+            let limit = bounds
+                .wait
+                .map_or(inner.config.queue_timeout, |wait| wait.min(inner.config.queue_timeout));
+            let until = Instant::now() + limit;
+            loop {
+                let busy_one = st.slots.iter().position(|s| s.shared(&key) && s.busy);
+                let releasing = st
+                    .slots
+                    .iter()
+                    .any(|s| s.capacity > 0 && s.key == key && s.releasing && !s.control.dead());
+                match busy_one {
+                    Some(index) if st.slots[index].tx.is_some() && st.slots[index].holders < capacity => {
+                        st.take(caller);
+                        let slot = &mut st.slots[index];
+                        slot.holders += 1;
+                        slot.caller = Some(caller.to_string());
+                        let (id, tx, control) = (slot.id, slot.tx.clone().expect("loaded"), Arc::clone(&slot.control));
+                        return Ok(self.session(id, tx, control, spec, caller, options));
+                    }
+                    None if !releasing => break,
+                    _ => {}
+                }
+                if st.shutdown {
+                    return Err(fail(ErrorKind::Closed("the engine has shut down".to_string())));
+                }
+                if bounds.give_up.is_some_and(|give_up| give_up()) {
+                    return Err(fail(ErrorKind::Busy(format!(
+                        "the caller stopped waiting for a place on {}",
+                        spec.id
+                    ))));
+                }
+                let now = Instant::now();
+                if now >= until {
+                    return Err(fail(ErrorKind::Busy(format!(
+                        "waited {:.1} s for a place among {}'s {capacity} sessions",
+                        limit.as_secs_f64(),
+                        spec.id
+                    ))));
+                }
+                st = inner
+                    .changed
+                    .wait_timeout(st, (until - now).min(GIVE_UP_POLL))
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+            }
+        }
         if st.queued() > 0 || st.busy() + st.reserved >= max || st.holding(caller) >= inner.session_share() {
             st = inner.wait_turn(st, spec, caller, &bounds).map_err(fail)?;
         }
@@ -762,6 +826,7 @@ impl Engine {
             st.serve(index, bounds.affinity);
             let slot = &mut st.slots[index];
             slot.busy = true;
+            slot.holders = 1;
             slot.caller = Some(caller.to_string());
             let (id, tx, control) = (slot.id, slot.tx.clone().expect("reusable"), Arc::clone(&slot.control));
             return Ok(self.session(id, tx, control, spec, caller, options));
@@ -794,6 +859,8 @@ impl Engine {
             control: Arc::clone(&control),
             tx: None,
             affinities: VecDeque::new(),
+            capacity,
+            holders: 1,
         });
         let index = st.slots.len() - 1;
         st.serve(index, bounds.affinity);
@@ -806,6 +873,8 @@ impl Engine {
                     slot.tx = Some(tx.clone());
                     slot.loading = false;
                 }
+                // sessions waiting to share it
+                inner.changed.notify_all();
                 drop(st);
                 Ok(self.session(id, tx, control, spec, caller, options))
             }
@@ -813,6 +882,7 @@ impl Engine {
                 st.slots.retain(|s| s.id != id);
                 st.give_back(caller);
                 inner.dispatch(&mut st);
+                inner.changed.notify_all();
                 Err(err)
             }
         }
@@ -838,6 +908,8 @@ impl Engine {
             options,
             timeout: self.inner.config.call_timeout,
             last_seq: AtomicU64::new(0),
+            shared: batches(spec) > 0,
+            sent: Mutex::new(Vec::new()),
         }
     }
 
@@ -1136,6 +1208,18 @@ fn working_of(need: &Need) -> u64 {
 /// conversations in (its `parked_mb`), and leaves the GPUs to it.
 fn places_itself(spec: &ModelSpec) -> bool {
     spec.settings.get("places_itself").and_then(serde_json::Value::as_bool) == Some(true)
+}
+
+/// The sessions that share one loaded model of `spec` at once: its settings' `contexts` (1) where they say `batches`
+/// (Qwen4: the script steps every running call's tokens together, `start` and `step`), else 0, a session each.
+pub(super) fn batches(spec: &ModelSpec) -> usize {
+    if spec.settings.get("batches").and_then(serde_json::Value::as_bool) != Some(true) {
+        return 0;
+    }
+    spec.settings
+        .get("contexts")
+        .and_then(serde_json::Value::as_u64)
+        .map_or(1, |n| (n as usize).max(1))
 }
 
 /// The host bytes `spec`'s settings give it for parked conversations (`parked_mb`).
@@ -1553,6 +1637,7 @@ impl Inner {
             heap_bytes: usize::try_from(heap).unwrap_or(usize::MAX),
             working_bytes: working_of(need),
             load_timeout: self.config.load_timeout,
+            batch: batches(spec),
             logger: Arc::new(move |level, text| hook(&model, level, text)),
             released: Box::new(move |fresh| {
                 if let Some(inner) = weak.upgrade() {
@@ -1599,6 +1684,13 @@ impl Inner {
         st.give_back(caller);
         if let Some(index) = st.slots.iter().position(|s| s.id == slot) {
             let s = &mut st.slots[index];
+            if s.holders > 1 {
+                // another session still holds the shared model: it goes on, and a waiting session may join
+                s.holders -= 1;
+                self.changed.notify_all();
+                return;
+            }
+            s.holders = 0;
             s.caller = None;
             let alive = !s.control.dead() && s.tx.as_ref().is_some_and(|tx| tx.send(ToWorker::Release).is_ok());
             if alive {
@@ -1657,6 +1749,10 @@ pub struct Session {
     timeout: Duration,
     /// The sequence number of the last call sent.
     last_seq: AtomicU64,
+    /// It shares its model with other sessions ([`batches`]): a stop reaches only its own calls (`sent`), not every
+    /// call up to its last.
+    shared: bool,
+    sent: Mutex<Vec<u64>>,
 }
 
 impl fmt::Debug for Session {
@@ -1698,6 +1794,9 @@ impl Session {
         let (reply, rx) = reply::channel(reply::CHUNKS_QUEUED);
         let seq = self.control.next_seq();
         self.last_seq.store(seq, Ordering::SeqCst);
+        if self.shared {
+            self.sent.lock().unwrap_or_else(PoisonError::into_inner).push(seq);
+        }
         if self.inner.shut.load(Ordering::SeqCst) || self.control.closed() {
             reply.done(Event::Done(Err(self.closed("the engine has shut down"))));
         } else {
@@ -1728,6 +1827,12 @@ impl Session {
     /// Stops the calls sent so far: their callbacks answer `false` from now on, one not started is not run, and a
     /// running one is interrupted if it does not return within the engine's stop grace. Later calls are not touched.
     pub fn stop(&self) {
+        if self.shared {
+            for &seq in self.sent.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+                self.control.stop_one(seq);
+            }
+            return;
+        }
         self.control.stop_upto(self.last_seq.load(Ordering::SeqCst));
     }
 
@@ -1735,13 +1840,18 @@ impl Session {
     /// callback's `false` ends the call itself with its answer (a chat's reply, its usage and its kept cache); one
     /// that does not runs on to the call's deadline.
     pub fn ask_stop(&self) {
+        if self.shared {
+            return self.stop();
+        }
         self.control.ask_upto(self.last_seq.load(Ordering::SeqCst));
     }
 
     /// [`Pending::stop`] of the call numbered `seq` ([`Pending::seq`]), from a thread that does not hold its
     /// [`Pending`] (a helper's reader, answering a cancel); with `ask`, [`Session::ask_stop`]'s kind of stop.
     pub fn stop_call(&self, seq: u64, ask: bool) {
-        if ask {
+        if self.shared {
+            self.control.stop_one(seq);
+        } else if ask {
             self.control.ask_upto(seq);
         } else {
             self.control.stop_upto(seq);
@@ -1767,7 +1877,11 @@ pub struct Pending<'s> {
 impl Pending<'_> {
     /// Stops this call (and none sent after it).
     pub fn stop(&self) {
-        self.session.control.stop_upto(self.seq);
+        if self.session.shared {
+            self.session.control.stop_one(self.seq);
+        } else {
+            self.session.control.stop_upto(self.seq);
+        }
     }
 
     /// The call's number in its session, for [`Session::stop_call`].
@@ -1806,6 +1920,11 @@ impl Iterator for Pending<'_> {
             .unwrap_or_else(|_| Event::Done(Err(self.session.closed("its thread ended during the call"))));
         if matches!(event, Event::Done(_)) {
             self.done = true;
+            if self.session.shared {
+                // answered: a later stop of the session's calls leaves it alone
+                let mut sent = self.session.sent.lock().unwrap_or_else(PoisonError::into_inner);
+                sent.retain(|&s| s != self.seq);
+            }
         }
         Some(event)
     }

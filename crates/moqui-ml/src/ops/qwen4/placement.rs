@@ -321,6 +321,16 @@ fn cached_tokens(config: &PlacementConfig) -> u64 {
     config.context as u64 * config.contexts.max(1) as u64
 }
 
+/// The recurrent states a context past the first holds in a batched step: its own, and those its check of drafts
+/// records (the pending token's and two drafts', `ml/qwen4.js`'s default; a step of 8 contexts ran out of memory
+/// without them).
+const STEP_STATES: u64 = 4;
+
+/// What the contexts past the first add of a layer's recurrent state `state`.
+fn more_states(config: &PlacementConfig, state: u64) -> u64 {
+    state * STEP_STATES * (config.contexts.max(1) as u64 - 1)
+}
+
 /// The MTP block on the device, with its cache for the context, where the config loads it.
 fn mtp_bytes(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
     if config.mtp {
@@ -348,6 +358,7 @@ impl Plan {
             + (cache_bytes(config, sizes.kv_per_token) + sizes.layer_index_per_token.iter().sum::<u64>())
                 * cached_tokens(config)
             + sizes.state
+            + more_states(config, sizes.state)
             + WORK_PER_TOKEN * config.prefill_chunk as u64
             + RUNTIME
             + mtp_bytes(config, sizes);
@@ -425,6 +436,7 @@ impl Plan {
                 + sizes.experts[l]
                 + (cache_bytes(config, sizes.layer_kv_per_token[l]) + sizes.layer_index_per_token[l]) * context
                 + sizes.layer_state[l]
+                + more_states(config, sizes.layer_state[l])
         };
         let working = WORK_PER_TOKEN * config.prefill_chunk as u64 + RUNTIME;
         let outside = sizes.dense - sizes.layer_dense.iter().sum::<u64>() + mtp_bytes(config, sizes);

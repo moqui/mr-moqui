@@ -44,7 +44,16 @@ resource or network access, and weight files only inside the model's directory. 
 | `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` (`ml/chat.js`, `ml/qwen4.js`; their text side is `lib/chat_text.js`) |
 
 A callback that returns `false` ends a `speak` or `generate` loop. A script may have `reset(model)`, which gives the
-next caller of the session its model (the framework's chat script keeps its conversations' caches there). The session's interrupt stops a script that does
+next caller of the session its model (the framework's chat script keeps its conversations' caches there).
+
+A chat model whose catalog settings say `batches` (Qwen4) is shared: up to `contexts` sessions hold one loaded model
+at once (their callers join it rather than load another; past them a caller waits for a place), and its script steps
+their calls together. It has `start(model, messages, opts, onToken)`, which runs a call's prompt in and gives back a
+job of its own, and `step(model, jobs)`, a step of every running call that streams each one's tokens through its own
+`onToken` and answers, aligned with the jobs, a finished call's result or `null` for one that goes on; calls start
+between steps. A call's stop or deadline reaches it alone (its `onToken` answers `false`, the script ends it at the
+next step; past its deadline its answer is an interruption), and its tokens go to its caller without waiting on a
+slow one. The model's `reset` runs when the last session leaves. The session's interrupt stops a script that does
 not return. Wrap each step of a loop in `ec.ml.scope` ([Memory](#memory)).
 
 ```js

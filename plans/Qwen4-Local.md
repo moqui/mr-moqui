@@ -549,8 +549,17 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        200 tok/s greedy and 175 sampled, 4 contexts 236 and 230, 6 contexts 274 and 245, 8 contexts 313 and 275
        (against about 150 and 140 one at a time). Found on the way, in the fork: the per-pair kernel stepped between
        Q8_0 experts by the k-quants' block, so Q8_0 experts past the first read another's rows (not Qwen4's types).
-     - Still to come: the engine giving one loaded model several callers' calls at once (each session now loads its
-       own model, which the GPUs cannot hold twice), so `ml/qwen4.js` can step their conversations together.
+     - *Several callers on one model, done (2026-12-12).* A catalog model whose settings say `batches` is shared by the
+       engine: up to `contexts` sessions hold one loaded slot (a caller joins it without a thread of its own; past
+       them it waits for a place instead of loading a second copy, which the GPUs could not hold), and the model's
+       `reset` runs when the last leaves. A session's stops reach its own calls alone. Its thread runs the calls
+       through the script's `start` (the prompt in, a job back) and `step` (every running call a step, the finished
+       ones' results), starting calls between steps; a call's deadline ends it alone, and its tokens go out without
+       waiting on a slow caller (`session/batched.rs`). `ml/qwen4.js` steps its calls' contexts together through
+       `ec.ml.Qwen4`'s `step` (those held to a grammar a token each), each call on a context of its own.
+       `serves_sessions_together_on_cuda`: 160 greedy tokens a reply, one after another about 105 tok/s in all,
+       together 127 for 2 callers, 178 for 4, 200 for 6, 208 for 8. The plan now counts each context past the first's
+       recurrent state and the states its check records (8 contexts ran out of memory in a step without them).
 6. **The engine (§5), first version done (2026-12-11).** Qwen4 is a catalog model (`qwen4-35b-a3b-ud-q4_k_xl`,
    Unsloth's UD-Q4_K_XL at its pinned revision) run by `ml/qwen4.js` over `ec.ml.Qwen4`, as §5 decided: the script in
    control of the prompt, the conversation and the streaming; the forward pass, sampling and drafting in Rust.
@@ -572,8 +581,7 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      reply 130 (79% of drafts kept), a paragraph of prose 94 (36% kept, the presence penalty no part of it); a tool
      call held to its grammar 75. Through the server's built-in engine (`qwen4_answers_through_its_binding`), the
      first open 54 s with the files' SHA-256 checks, a title in 0.35 s.
-   - *Next:* several callers' calls on one loaded model, stepped together (above); a grammar's mask on the GPU with
-     drafting.
+   - *Next:* a grammar's mask on the GPU with drafting.
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
 
@@ -631,11 +639,35 @@ The M1 Pro is not there yet:
 - On 32 GB of unified memory the Q4_K_XL body (24.7 GB) is tight beside the OS. Unsloth's UD-Q3_K_XL (19.4 GB, K-quants)
   is the likelier file.
 
-## 6. Later: the engine
+## 6. Next steps (2026-12-12)
 
-- Devices per layer range in a load.
-- Admission across devices, including the CPU's repacked or stacked experts.
-- How the model script calls these fused blocks.
-- The engram read from the file a row at a time (as now), or held in RAM.
-- MTP drafting in the engine's decode loop (settings, sampling with a temperature), and QSA beyond 2048 tokens.
-- Then measure against Assist's endpoint model, as [Future-Plans](Future-Plans.md#machine-learning) asks.
+Where Qwen4 stands: a catalog model run whole in Rust over two 16 GB GPUs, 128k of context (256k at fp8), MTP drafting
+with speculative sampling, QSA, conversations parked in RAM, and several callers on one loaded model stepped together
+(§4 S4, items 5 and 6). From here the work moves up the stack for a while: the Assist agent's evaluation on Qwen4 (the
+tools component's `--agents` tasks, as the Claude models have baselines), to check the runtime and the model for the
+agent's work. What stays open for Qwen4 itself, by what it would buy:
+
+- **For several users.**
+  - *A long prompt holds up the others' replies.* A call's prompt runs in whole in `start` before the next step, so a
+    caller's 100k-token conversation (about 40 s of prompt) stops every other caller's reply for that long. Run a
+    prompt in pieces between steps (a call in its prompt takes a piece a step), or run the prompts' pieces in the
+    same batched call as the others' decode rows.
+  - *A shared prefix.* Every Assist conversation starts with the same system prompt and tool list. A snapshot where
+    that prefix ends (parked, `Context::park`) resumed for each new conversation would save its prompt time on every
+    first turn (the recurrent layers cannot be cut back, but a snapshot taken there can be gone on from).
+  - *How many contexts.* `contexts` is set by hand; the plan could choose it from the free memory and the context
+    length, and the engine's place count follows it. A call waits for a place while every context runs one.
+- **For tool calls.** A reply held to a grammar (a tool call, a schema) goes a token a step with no drafts (75 tok/s
+  against 110-160 free). The grammar's mask on the GPU, and the drafts checked against it, would bring tool calls to
+  the free speed.
+- **For speed.**
+  - *Drafting on prose.* Two drafts are kept 36% of the time on a paragraph of prose (79% on reasoning); a draft
+    count that follows the acceptance (one draft where few are kept) would gain there.
+  - *Parking's copies* go through pageable memory (about 4.5 GB/s down, 7 up); pinned buffers would about double them.
+  - *QSA:* the block keys at f16 or fp8 (they are f32), and a long prompt's scores fused (cuBLAS now).
+  - *The 12k prompt:* 3,328 tok/s on 2026-12-11, 2,910 on 2026-12-12 with the same kernels (an A/B of the changed
+    `qsa_select` showed no difference); not explained yet, likely the machine's state. Measure again on a quiet box.
+  - *The experts of a few rows* stay on the per-pair kernel below 6 rows (a single context's drafted check); a
+    product by expert was tried and was slower (§4 S4).
+- **Elsewhere.** One 16 GB GPU with the experts that do not fit on the CPU, the CPU alone, and the M1 Pro (Metal) are
+  placed by the plan but not measured since S3; the engram's row cache on a slower disk.

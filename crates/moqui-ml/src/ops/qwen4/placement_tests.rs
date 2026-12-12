@@ -159,6 +159,14 @@ fn each_context_on_the_device_has_its_caches() {
     assert_eq!(b.second_layers, a.second_layers + 1);
     let fixed = |c: &PlacementConfig| Plan::new(c, &sizes, None).unwrap().fixed;
     assert_eq!(fixed(&two) - fixed(&one), GIB);
+    // and its recurrent state, with those a batched step's check records
+    let with_state = ModelSizes {
+        state: 100,
+        layer_state: vec![100, 0, 0, 0],
+        ..sizes.clone()
+    };
+    let fixed = |c: &PlacementConfig| Plan::new(c, &with_state, None).unwrap().fixed;
+    assert_eq!(fixed(&two) - fixed(&one), GIB + 100 * STEP_STATES);
 }
 
 #[test]
