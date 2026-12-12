@@ -147,10 +147,11 @@ for crate in moqui-ml-meta moqui-ml-proto moqui-ml-api; do
         exit 1
     fi
 done
-# OpenAI's API is linked by the helper too: no other moqui crate and no server or HTTP client in its tree.
+# OpenAI's API is linked by the helper too: no other moqui crate and no server or HTTP client (or their families) in
+# its tree.
 echo "== cargo tree -p moqui-ml-api: no other moqui crate, server or HTTP client" >&2
 api_tree=$(cargo tree -p moqui-ml-api --target all -e normal --prefix none --format '{p}')
-if grep -E '^(moqui-|tokio |axum |hyper |reqwest )' <<<"$api_tree" | grep -v '^moqui-ml-api '; then
+if grep -E '^((tokio|axum|hyper|reqwest|ureq)(-[a-z-]+)?|moqui-[a-z-]+) ' <<<"$api_tree" | grep -v '^moqui-ml-api '; then
     echo "moqui-ml-api links the crates above; the helper links it without the framework or a server" >&2
     exit 1
 fi
