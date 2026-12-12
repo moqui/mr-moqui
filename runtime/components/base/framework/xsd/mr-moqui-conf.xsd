@@ -1803,6 +1803,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="side-calls" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>
                     false: no calls besides a step's own (no intent hint, the deterministic compaction summary, no schema
                     repair call)</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="prompt-cache-key" type="boolean-expandable"><xs:annotation><xs:documentation>
+                    true: a call sends its conversation's id as prompt_cache_key, which a server keys its prompt cache
+                    by (a moqui-ml-helper serve, OpenAI); false: never. Unset is the protocol's own: responses sends
+                    it, chat-completions does not.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="chars-per-token" type="xs:string"/>
                 <xs:attribute name="disabled" type="boolean-expandable" default="false"/>
             </xs:complexType></xs:element>

@@ -147,7 +147,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field-row><field-ref name="toolMode"/><field-ref name="parallelToolCalls"/></field-row>
                                 <field-row><field-ref name="promptVariant"/><field-ref name="reasoningReplay"/></field-row>
                                 <field-row><field-ref name="temperature"/><field-ref name="intentPrefilter"/></field-row>
-                                <field-ref name="sideCalls"/>
+                                <field-row><field-ref name="sideCalls"/><field-ref name="promptCacheKey"/></field-row>
                             </field-group>
                         </field-col>
                         <field-col xs="12" md="6">

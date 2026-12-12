@@ -221,8 +221,7 @@ fn conf(port: u16) -> LlmConf {
         r#"<moqui-conf><llm-facade>
         <endpoint id="local-remote" protocol="chat-completions" url="http://127.0.0.1:{port}" api-key="{KEY}"/>
         <model id="qwen4-remote" endpoint="local-remote" name="chat" tier="balanced" context-window="8192"
-                max-output="2000">
-            <api-config>{{"prompt_cache_key":true}}</api-config>
+                max-output="2000" prompt-cache-key="true">
             <reasoning level="none">{{"reasoning_effort":"none"}}</reasoning>
             <reasoning level="low">{{"reasoning_effort":"low"}}</reasoning>
             <reasoning level="medium">{{"reasoning_effort":"medium"}}</reasoning>

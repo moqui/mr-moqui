@@ -45,7 +45,6 @@ pub mod sse;
 mod tests;
 
 #[cfg(test)]
-#[path = "remote_helper_tests.rs"]
 mod remote_helper_tests;
 
 use std::borrow::Cow;

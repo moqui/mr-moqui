@@ -261,6 +261,27 @@ impl EndpointConf {
             .to_string()
     }
 
+    /// Why the endpoint's key would cross the network in the clear: it has one (`api-key`, or `api-key-env` naming one)
+    /// and its URL is plain `http://` to a host that is not loopback (`localhost`, `127.0.0.0/8`, `::1`). Said as a
+    /// problem of the conf at its reading; the endpoint is still used (a private network the operator trusts).
+    pub fn plain_http_key(&self) -> Option<String> {
+        let keyed = self.api_key.as_ref().is_some_and(|key| !key.0.is_empty())
+            || self.api_key_env.as_deref().is_some_and(|name| !name.is_empty());
+        let url = url::Url::parse(&self.url).ok()?;
+        let loopback = match url.host()? {
+            url::Host::Domain(name) => name.eq_ignore_ascii_case("localhost"),
+            url::Host::Ipv4(address) => address.is_loopback(),
+            url::Host::Ipv6(address) => address.is_loopback(),
+        };
+        (keyed && url.scheme() == "http" && !loopback).then(|| {
+            format!(
+                "llm-facade endpoint {} sends its key over plain http to {}: use https (the helper's --tls-cert, or a \
+                 proxy that terminates TLS)",
+                self.id, self.url
+            )
+        })
+    }
+
     /// The key: `api-key`, else the property or environment variable `api-key-env` names. None sends no auth header.
     pub fn resolved_key(&self) -> Option<String> {
         self.api_key
@@ -330,6 +351,10 @@ pub struct ModelBehavior {
     /// `side-calls="false"`: no call besides a step's own (no intent hint, the deterministic compaction summary, no
     /// schema repair call). The agent evaluation's replay model has it, since a recording holds only the steps' replies.
     pub no_side_calls: bool,
+    /// `prompt-cache-key`: whether a call sends its conversation's id as `prompt_cache_key`, which a server keys its
+    /// prompt cache by (a `moqui-ml-helper serve`, OpenAI); `None` is the protocol's own: Responses sends it, Chat
+    /// Completions does not (some servers of it refuse a field they do not know).
+    pub prompt_cache_key: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -737,7 +762,10 @@ impl LlmConf {
                         "llm-facade endpoint {} is listed twice; the first is used",
                         endpoint.id
                     )),
-                    Ok(endpoint) => endpoints.push(endpoint),
+                    Ok(endpoint) => {
+                        problems.extend(endpoint.plain_http_key());
+                        endpoints.push(endpoint);
+                    }
                     Err(problem) => problems.push(problem),
                 }
             }
@@ -1167,6 +1195,7 @@ fn model_from(element: &MNode, problems: &mut Vec<String>) -> Result<ModelConf, 
         )),
     }
     behavior.no_side_calls = !flag(element, "side-calls", true);
+    behavior.prompt_cache_key = attr(element, "prompt-cache-key").map(|text| text == "true");
     model.chars_per_token = number(element, "chars-per-token");
     model.disabled = flag(element, "disabled", false);
     Ok(model)

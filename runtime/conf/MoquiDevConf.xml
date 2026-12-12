@@ -182,13 +182,13 @@
             offering qwen4-35b-a3b-ud-q4_k_xl, an endpoint of the chat-completions protocol (docs/interfaces/Ml-Helper.md,
             "A server on a remote helper", with the helper's settings and the eval's command); the live agent evals'
             llm-profile qwen4-remote, skipped while nothing answers there. The helper gives the model its catalog
-            levels' reasoning_effort for each of OpenAI's efforts, so the levels here are those efforts, max xhigh;
-            prompt_cache_key sends each conversation's id, which keeps its cache on the helper. A helper started with
-            keys takes one: moqui_conf__llm_facade__endpoint__LOCAL_REMOTE__api_key in runtime/.env. -->
+            levels' reasoning_effort for each of OpenAI's efforts, so the levels here are those efforts (OpenAI's
+            names), max xhigh; prompt-cache-key sends each conversation's id, which keeps its cache on the helper. A
+            helper started with keys takes one: moqui_conf__llm_facade__endpoint__LOCAL_REMOTE__api_key in
+            runtime/.env. -->
         <endpoint id="local-remote" protocol="chat-completions" url="http://127.0.0.1:8090" api-key=""/>
         <model id="qwen4-remote" endpoint="local-remote" name="qwen4-35b-a3b-ud-q4_k_xl" tier="balanced"
-                context-window="131072" max-output="16000">
-            <api-config>{"prompt_cache_key":true}</api-config>
+                context-window="131072" max-output="16000" prompt-cache-key="true">
             <reasoning level="none">{"reasoning_effort":"none"}</reasoning>
             <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
             <reasoning level="medium">{"reasoning_effort":"medium"}</reasoning>

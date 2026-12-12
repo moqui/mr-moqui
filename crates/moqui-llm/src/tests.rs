@@ -116,6 +116,35 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
     assert_eq!(conf.problems.len(), 3, "{problems}");
 }
 
+/// A key sent over plain http off this machine is a problem of the conf (logged at boot), the endpoint still used;
+/// a model's `prompt-cache-key` is read as its flag.
+#[test]
+fn a_key_over_plain_http_off_loopback_is_a_problem() {
+    let conf = LlmConf::from_conf_text(
+        r#"<moqui-conf><llm-facade>
+        <endpoint id="lan" url="http://10.0.0.5:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="lan-env" url="http://gpu-box.lan:8090" api-key-env="GPU_BOX_KEY"/>
+        <endpoint id="loop" url="http://127.0.0.1:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="named-loop" url="http://localhost:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="tls" url="https://gpu-box.lan:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="open" url="http://10.0.0.6:8090"/>
+        <model id="remote" endpoint="lan" name="qwen4" prompt-cache-key="true"/>
+        <model id="plain" endpoint="tls" name="qwen4"/>
+    </llm-facade></moqui-conf>"#,
+    )
+    .unwrap();
+    let problems = conf.problems.join("\n");
+    assert_eq!(conf.problems.len(), 2, "{problems}");
+    assert!(
+        problems.contains("endpoint lan sends its key over plain http"),
+        "{problems}"
+    );
+    assert!(problems.contains("endpoint lan-env sends its key"), "{problems}");
+    assert!(conf.endpoint("lan").is_some());
+    assert_eq!(conf.model("remote").unwrap().behavior.prompt_cache_key, Some(true));
+    assert_eq!(conf.model("plain").unwrap().behavior.prompt_cache_key, None);
+}
+
 #[test]
 fn the_shipped_conf_reads_without_problems() {
     let path = testing::framework_dir().join("conf/MoquiDefaultConf.xml");

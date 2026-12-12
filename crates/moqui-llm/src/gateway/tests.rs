@@ -51,6 +51,28 @@ fn a_request_is_read_by_the_api_with_its_alias_and_level() {
     );
 }
 
+/// A model that sends its conversations' `prompt_cache_key` (`prompt-cache-key="true"`, a remote helper) is passed a
+/// client's own key as the client sent it, and none when the client sent none: the flag is the provider's, never a
+/// field of the body.
+#[test]
+fn the_upstream_body_passes_the_clients_own_cache_key() {
+    let mut target = target();
+    target.model.behavior.prompt_cache_key = Some(true);
+    let body = |extra: Json| {
+        let mut request = json!({"model": "fast", "messages": [{"role": "user", "content": "hi"}]});
+        if let (Json::Object(request), Json::Object(extra)) = (&mut request, extra) {
+            request.extend(extra);
+        }
+        let prepared = prepare(Kind::Chat, request.to_string().as_bytes()).unwrap();
+        upstream_body(&prepared, &target, prepared.level)
+    };
+    assert_eq!(
+        body(json!({"prompt_cache_key": "client-7"}))["prompt_cache_key"],
+        "client-7"
+    );
+    assert!(body(json!({})).get("prompt_cache_key").is_none());
+}
+
 #[test]
 fn the_upstream_body_takes_the_provider_name_the_shared_patches_and_clamped_limits() {
     let mut target = target();

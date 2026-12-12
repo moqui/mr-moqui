@@ -343,16 +343,18 @@ fn chat_completions_encodes_the_history_the_replay_and_the_patches() {
     assert!(later.replays(&target)[3].is_none());
 }
 
-/// The conversation's id goes as `prompt_cache_key` only when the model's api-config asks for it (the helper's serve
-/// mode keys its prompt cache by it), as a hash when it has characters the field does not take.
+/// The conversation's id goes as `prompt_cache_key` by the model's `prompt-cache-key` (the helper's serve mode keys its
+/// prompt cache by it): Chat Completions only when it is true, Responses unless it is false. It goes in the clear, and as
+/// a hash when it has characters the field does not take or is already shaped as one. An api-config patch never makes
+/// it.
 #[test]
-fn chat_completions_sends_the_cache_key_when_the_api_config_asks() {
+fn the_cache_key_is_sent_by_the_models_prompt_cache_key() {
     let mut target = target("chat", ProtocolId::ChatCompletions, "http://127.0.0.1:8090");
     let mut request = simple_request();
     request.cache_key = Some("100250".to_string());
     let body = |target: &Target, request: &ModelRequest| ChatCompletions.encode(request, target).unwrap().body;
     assert!(body(&target, &request).get("prompt_cache_key").is_none());
-    target.model.api_config = Some(json!({"prompt_cache_key": true}));
+    target.model.behavior.prompt_cache_key = Some(true);
     assert_eq!(body(&target, &request)["prompt_cache_key"], "100250");
     request.cache_key = Some("a conversation, with spaces".to_string());
     let hashed = body(&target, &request)["prompt_cache_key"]
@@ -361,9 +363,23 @@ fn chat_completions_sends_the_cache_key_when_the_api_config_asks() {
         .to_string();
     assert!(hashed.starts_with("sha256:") && hashed.len() == 39, "{hashed}");
     assert_eq!(body(&target, &request)["prompt_cache_key"], hashed.as_str());
-    // no conversation: none sent, not the api-config's true
+    // an id shaped as a hash is hashed again, so it never stands for another id
+    request.cache_key = Some(hashed.clone());
+    let again = body(&target, &request)["prompt_cache_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(again.starts_with("sha256:") && again != hashed, "{again}");
     request.cache_key = None;
     assert!(body(&target, &request).get("prompt_cache_key").is_none());
+
+    // Responses sends it unless the model says false
+    let mut responses = self::target("resp", ProtocolId::Responses, "https://api.openai.com");
+    request.cache_key = Some("100250".to_string());
+    let body = |target: &Target| Responses.encode(&request, target).unwrap().body;
+    assert_eq!(body(&responses)["prompt_cache_key"], "100250");
+    responses.model.behavior.prompt_cache_key = Some(false);
+    assert!(body(&responses).get("prompt_cache_key").is_none());
 }
 
 #[test]
