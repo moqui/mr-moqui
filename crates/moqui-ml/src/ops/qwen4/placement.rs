@@ -333,8 +333,44 @@ pub struct Plan {
     pub contexts_chosen: bool,
     /// The attention caches of every context on the devices (with QSA's block keys and the MTP block's cache).
     pub cache: u64,
-    /// What its chosen contexts left for the other models on each GPU it uses (0 when the config set its contexts).
+    /// What its chosen contexts, more than one, left for the other models on each GPU it uses (0 when it chose one, or
+    /// the config set its contexts).
     pub reserve_others: u64,
+    /// Why it chose no more contexts than it did ([`ContextsLimit`]; `None` when the config set them, or at the most).
+    pub contexts_limit: Option<ContextsLimit>,
+}
+
+/// Why a plan choosing its contexts took no more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextsLimit {
+    /// One more would move experts off the device.
+    ExpertsOff,
+    /// One more would move a layer to the second GPU.
+    LayerToSecond,
+    /// One more would leave less than [`PlacementConfig::reserve_others`] free on a GPU it uses.
+    Reserve(u64),
+    /// One more does not fit at all.
+    NoRoom,
+}
+
+impl ContextsLimit {
+    /// As the plan says it: `a second would move a layer to the second GPU`.
+    pub fn text(self, next: usize) -> String {
+        let more = match next {
+            2 => "a second".to_string(),
+            3 => "a third".to_string(),
+            n => format!("a {n}th"),
+        };
+        match self {
+            ContextsLimit::ExpertsOff => format!("{more} would move experts off the GPU"),
+            ContextsLimit::LayerToSecond => format!("{more} would move a layer to the second GPU"),
+            ContextsLimit::Reserve(kept) => format!(
+                "{more} would leave less than the {:.1} GiB kept for other models on a GPU",
+                kept as f64 / GIB as f64
+            ),
+            ContextsLimit::NoRoom => format!("{more} does not fit"),
+        }
+    }
 }
 
 /// A cache's bytes at f32 (`ModelSizes`' `kv_per_token`) at the config's cache type.
@@ -427,25 +463,29 @@ impl Plan {
             ..config.clone()
         };
         let one = place(&at(1))?;
+        // one context is not held to the reserve, so it says none kept
         let mut best = Plan {
             contexts_chosen: true,
-            reserve_others: config.reserve_others,
             ..one.clone()
         };
         for n in 2..=MAX_AUTO_CONTEXTS {
-            match place(&at(n)) {
-                Ok(plan)
-                    if plan.cpu_expert_layers <= one.cpu_expert_layers
-                        && plan.second_layers <= one.second_layers
-                        && plan.leaves(config.reserve_others) =>
-                {
+            let limit = match place(&at(n)) {
+                Err(_) => Some(ContextsLimit::NoRoom),
+                Ok(plan) if plan.cpu_expert_layers > one.cpu_expert_layers => Some(ContextsLimit::ExpertsOff),
+                Ok(plan) if plan.second_layers > one.second_layers => Some(ContextsLimit::LayerToSecond),
+                Ok(plan) if !plan.leaves(config.reserve_others) => Some(ContextsLimit::Reserve(config.reserve_others)),
+                Ok(plan) => {
                     best = Plan {
                         contexts_chosen: true,
                         reserve_others: config.reserve_others,
                         ..plan
                     };
+                    None
                 }
-                _ => break,
+            };
+            if limit.is_some() {
+                best.contexts_limit = limit;
+                break;
             }
         }
         Ok(best)
@@ -458,6 +498,17 @@ impl Plan {
         let device = self.fixed + self.device_experts + self.prompt_copy;
         let second = self.second_layers == 0 || self.second_used.saturating_add(room) <= self.second_budget;
         device.saturating_add(room) <= self.budget && second
+    }
+
+    /// What it leaves free of the device's budget.
+    pub fn device_free(&self) -> u64 {
+        self.budget
+            .saturating_sub(self.fixed + self.device_experts + self.prompt_copy)
+    }
+
+    /// What it leaves free of the second GPU's budget, where it puts layers there.
+    pub fn second_free(&self) -> Option<u64> {
+        (self.second_layers > 0).then(|| self.second_budget.saturating_sub(self.second_used))
     }
 
     /// [`Plan::new`] at the config's contexts.
@@ -524,6 +575,7 @@ impl Plan {
             contexts_chosen: false,
             cache: caches(config, sizes),
             reserve_others: 0,
+            contexts_limit: None,
         })
     }
 
@@ -588,6 +640,7 @@ impl Plan {
             contexts_chosen: false,
             cache: caches(config, sizes),
             reserve_others: 0,
+            contexts_limit: None,
         })
     }
 
@@ -670,6 +723,7 @@ impl Plan {
             contexts_chosen: false,
             cache: caches(config, sizes),
             reserve_others: 0,
+            contexts_limit: None,
         })
     }
 
@@ -679,42 +733,46 @@ impl Plan {
             "{} context{}{}",
             self.contexts,
             if self.contexts == 1 { "" } else { "s" },
-            if self.contexts_chosen {
-                format!(
-                    " (chosen from the free memory, {:.1} GB a GPU left for other models)",
+            match (self.contexts_chosen, self.contexts_limit) {
+                (false, _) => String::new(),
+                (true, _) if self.reserve_others > 0 => format!(
+                    " (chosen from the free memory, {:.1} GiB a GPU kept for other models)",
                     self.reserve_others as f64 / GIB as f64
-                )
-            } else {
-                String::new()
+                ),
+                (true, Some(limit)) => format!(" (chosen: {})", limit.text(self.contexts + 1)),
+                (true, None) => " (chosen from the free memory)".to_string(),
             }
         )
     }
 
-    /// The plan as one line of GB.
+    /// The plan as one line of GiB.
     pub fn describe(&self) -> String {
-        let gb = |b: u64| b as f64 / GIB as f64;
-        if self.second_layers > 0 {
+        let gib = |b: u64| b as f64 / GIB as f64;
+        if let Some(second_free) = self.second_free() {
             return format!(
-                "budget {:.1} GB: fixed {:.1} GB and experts {:.1} GB on the device, the first {} layers whole on the second GPU ({:.1} GB there); {}, their caches {:.1} GB",
-                gb(self.budget),
-                gb(self.fixed),
-                gb(self.device_experts),
+                "budget {:.1} GiB: fixed {:.1} GiB and experts {:.1} GiB on the device ({:.1} GiB free), the first {} layers whole on the second GPU ({:.1} GiB there, {:.1} GiB free); {}, their caches {:.1} GiB",
+                gib(self.budget),
+                gib(self.fixed),
+                gib(self.device_experts),
+                gib(self.device_free()),
                 self.second_layers,
-                gb(self.second_used),
+                gib(self.second_used),
+                gib(second_free),
                 self.contexts_text(),
-                gb(self.cache)
+                gib(self.cache)
             );
         }
         format!(
-            "budget {:.1} GB: fixed {:.1} GB, experts {:.1} GB on the device ({} layers on the CPU, {:.1} GB in RAM), {:.1} GB to copy a CPU layer up for a prompt; {}, their caches {:.1} GB",
-            gb(self.budget),
-            gb(self.fixed),
-            gb(self.device_experts),
+            "budget {:.1} GiB: fixed {:.1} GiB, experts {:.1} GiB on the device ({} layers on the CPU, {:.1} GiB in RAM), {:.1} GiB to copy a CPU layer up for a prompt, {:.1} GiB free; {}, their caches {:.1} GiB",
+            gib(self.budget),
+            gib(self.fixed),
+            gib(self.device_experts),
             self.cpu_expert_layers,
-            gb(self.host_experts),
-            gb(self.prompt_copy),
+            gib(self.host_experts),
+            gib(self.prompt_copy),
+            gib(self.device_free()),
             self.contexts_text(),
-            gb(self.cache)
+            gib(self.cache)
         )
     }
 }

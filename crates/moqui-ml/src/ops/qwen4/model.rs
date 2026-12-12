@@ -587,7 +587,11 @@ impl Qwen4 {
             device,
             cpu_expert_layers: plan.cpu_expert_layers,
             engram_cache: config.engram_cache as usize,
-            decode_threads: config.cpu_decode_threads.unwrap_or_else(default_decode_threads),
+            // held to this machine's CPUs (a setting from a larger one); 0 is all of them
+            decode_threads: config
+                .cpu_decode_threads
+                .map(|n| n.min(std::thread::available_parallelism().map_or(n, |cpus| cpus.get())))
+                .unwrap_or_else(default_decode_threads),
             split: second
                 .filter(|_| plan.second_layers > 0)
                 .map(|d| (d, plan.second_layers)),
@@ -654,6 +658,7 @@ impl Qwen4 {
                     * config.context as u64
                     * contexts as u64,
                 reserve_others: 0,
+                contexts_limit: None,
             }
         } else {
             let free = crate::device::gpu_memory(&device).and_then(|m| m.available_bytes);

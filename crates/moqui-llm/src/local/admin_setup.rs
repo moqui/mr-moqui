@@ -125,11 +125,12 @@ pub fn plan_lines(plan: &PlanReport) -> Vec<String> {
             String::new()
         };
         lines.push(format!(
-            "On {}: {} of the {} it may use: the weights besides the experts, the caches and the working area {}, \
-             the experts of {} of its {} layers {}{copy}",
+            "On {}: {} of the {} it may use, {} left free: the weights besides the experts, the caches and the \
+             working area {}, the experts of {} of its {} layers {}{copy}",
             plan.device,
             size_text(used),
             size_text(plan.budget),
+            size_text(plan.device_free),
             size_text(plan.fixed),
             plan.device_layers,
             plan.layers,
@@ -138,10 +139,11 @@ pub fn plan_lines(plan: &PlanReport) -> Vec<String> {
     }
     if let Some(second) = &plan.second_device {
         lines.push(format!(
-            "On {second}: the first {} layers whole, {} of the {} it may use",
+            "On {second}: the first {} layers whole, {} of the {} it may use, {} left free",
             plan.second_layers,
             size_text(plan.second_used),
-            size_text(plan.second_budget)
+            size_text(plan.second_budget),
+            size_text(plan.second_free)
         ));
     }
     if plan.cpu_layers > 0 && plan.device != "cpu" {
@@ -156,13 +158,14 @@ pub fn plan_lines(plan: &PlanReport) -> Vec<String> {
         plan.contexts,
         if plan.contexts == 1 { "" } else { "s" },
         plan.context,
-        match (plan.contexts_chosen, plan.reserve_others) {
-            (true, 0) => "chosen from the memory the weights leave".to_string(),
-            (true, kept) => format!(
+        match (plan.contexts_chosen, plan.reserve_others, &plan.contexts_limit) {
+            (false, _, _) => "as set".to_string(),
+            (true, 0, Some(limit)) => format!("chosen: {limit}"),
+            (true, 0, None) => "chosen from the memory the weights leave".to_string(),
+            (true, kept, _) => format!(
                 "chosen from the memory the weights leave, keeping {} on each GPU it uses for the other models",
                 size_text(kept)
             ),
-            (false, _) => "as set".to_string(),
         },
         size_text(plan.cache),
         plan.kv_cache

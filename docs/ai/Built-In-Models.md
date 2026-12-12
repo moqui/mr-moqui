@@ -175,8 +175,13 @@ pinned revision with only the files its script reads:
   `ops/qwen4/placement.rs`; a context's memory is its caches and, past the first, the four recurrent states a batched
   step keeps). The default reserve holds the framework's GPU variants beside it: Qwen3-ASR 1.7B (4.4 GiB at bf16 and
   1 GiB of working memory), Qwen3-TTS 1.7B (4.2 GiB, 1.5 GiB) and the embedder (1.1 GiB, 1 GiB), 13.2 GiB in all, laid
-  on two GPUs as TTS on one and ASR with the embedder on the other: the larger, 7.5 GiB, rounded up. The loaded model
-  says its number (`contexts` on its model), and the engine shares it among that many sessions. A call for
+  on two GPUs as TTS on one and ASR with the embedder on the other: the larger, 7.5 GiB, rounded up. The reserve is
+  kept beside the GPU's free memory as the plan reads it, so a model already loaded on that GPU is counted twice (in
+  what is not free, and in the reserve). On the reference box (two GPUs of 16 GB) at 131072 tokens the plan keeps
+  one context: a second would always move a layer to the second GPU; more contexts there are set by hand on the Set up
+  page (`contexts`), which holds them to no rule. The plan says why it took no more, and what it leaves free on each
+  GPU. The loaded model says its number (`contexts` on its model), and the engine shares it among that many sessions:
+  one until it has loaded, a caller arriving meanwhile waiting for it. A call for
   another parks the one used longest ago in RAM (its states and its caches as far as it goes) and resumes
   its own, to the token, when it was parked: a conversation of 12,000 tokens and its snapshot park in 0.08 s and
   resume in 0.03 at fp8 (0.11 and 0.05 at f16), most of a short one's 0.06 and 0.02 its recurrent state (66 MB a
@@ -913,13 +918,14 @@ AgentAdmin's) is the page for what running it takes, before its files are here a
   or what an unset one does, what it takes and what it does. Change sets one alone on the row's `settingsJson`, read
   as its type and refused outside its range or choices (`contexts 99 is not 1 to 16`); empty clears it. A choice or a
   boolean is a drop-down. The page says they apply at the model's next load. Qwen4 offers its contexts, cache type,
-  second GPU (not the Metal variant), drafted tokens, parked memory, experts in RAM, prompt piece, reserve, what is
-  kept for other models, engram cache (charged against the RAM at admission, as parked memory is), decode threads (at
-  most this machine's logical CPUs), thinking and sampling; the Qwen3 chat models their sampling and kept conversations.
+  second GPU and what is kept for other models (neither for the Metal variant, whose contexts are 1), drafted tokens,
+  parked memory, experts in RAM, prompt piece, reserve, engram cache (charged against the RAM at admission, as parked memory is), decode threads (at
+  most this machine's logical CPUs as a form sets it; a value kept from a larger machine is held to them at the load), thinking and sampling; the Qwen3 chat models their sampling and kept conversations.
 - **Where it would load** (a model that places itself): the plan's answer at its settings, before a load: what goes on
-  the GPU (of what it may use: the weights besides the experts with the caches and the working area, and the experts of
-  how many layers), the first layers on a second GPU, the experts left in RAM, and the contexts of how many tokens (and
-  whether the plan chose their number, with what it keeps on each GPU for the other models) with their caches (the
+  the GPU (of what it may use, and what is left free: the weights besides the experts with the caches and the working
+  area, and the experts of how many layers), the first layers on a second GPU (with what is left free there), the
+  experts left in RAM, and the contexts of how many tokens (as set; or chosen, with what it keeps on each GPU for the
+  other models when it chose more than one, else why it took no second) with their caches (the
   attention cache at its type, QSA's block keys at f32); the plan's one-line summary below. The load chooses its
   contexts again against the free memory then, so the number loaded may differ from the preview's. At settings
   that do not fit, the plan's refusal with its numbers. It is the model helper's answer (`ask_place`), worked out

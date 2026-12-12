@@ -109,5 +109,16 @@ fn a_plan_reports_where_each_part_goes() {
     assert_eq!(report.kv_cache, "f16");
     assert_eq!(report.cache, plan.cache);
     assert_eq!(report.second_device, None);
-    assert!(report.text.contains("chosen from the free memory"), "{}", report.text);
+    assert_eq!(
+        report.contexts_limit.as_deref(),
+        Some("a second would move experts off the GPU")
+    );
+    assert_eq!(report.device_free, plan.device_free());
+    assert!(
+        report
+            .text
+            .contains("(chosen: a second would move experts off the GPU)"),
+        "{}",
+        report.text
+    );
 }

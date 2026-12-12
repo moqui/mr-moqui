@@ -97,12 +97,14 @@ fn the_plan_says_what_goes_on_each_device_and_the_contexts() {
         contexts_chosen: true,
         cache: 5 * GIB,
         kv_cache: "f16".to_string(),
+        device_free: GIB,
+        second_free: 3 * GIB,
         ..PlanReport::default()
     };
     let lines = plan_lines(&plan);
     assert_eq!(lines.len(), 3, "{lines:?}");
     assert!(
-        lines[0].starts_with("On cuda:0: 14.0 GiB of the 15.0 GiB it may use"),
+        lines[0].starts_with("On cuda:0: 14.0 GiB of the 15.0 GiB it may use, 1.0 GiB left free"),
         "{lines:?}"
     );
     assert!(
@@ -111,7 +113,7 @@ fn the_plan_says_what_goes_on_each_device_and_the_contexts() {
     );
     assert_eq!(
         lines[1],
-        "On cuda:1: the first 19 layers whole, 12.0 GiB of the 15.0 GiB it may use"
+        "On cuda:1: the first 19 layers whole, 12.0 GiB of the 15.0 GiB it may use, 3.0 GiB left free"
     );
     assert_eq!(
         lines[2],
@@ -125,6 +127,16 @@ fn the_plan_says_what_goes_on_each_device_and_the_contexts() {
     assert!(
         kept[2].contains("keeping 8.0 GiB on each GPU it uses for the other models"),
         "{kept:?}"
+    );
+    // one context chosen: why not a second, and no reserve said kept
+    let limited = plan_lines(&PlanReport {
+        contexts: 1,
+        contexts_limit: Some("a second would move a layer to the second GPU".to_string()),
+        ..plan.clone()
+    });
+    assert!(
+        limited[2].starts_with("1 context of 131072 tokens (chosen: a second would move a layer to the second GPU)"),
+        "{limited:?}"
     );
     let one = PlanReport {
         second_device: None,

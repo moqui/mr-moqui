@@ -115,8 +115,14 @@ impl OfferedSetting {
         self.title.as_deref().unwrap_or(&self.name)
     }
 
-    /// What it takes, for the page: `1 to 16`, `auto, f32, f16 or fp8`, `true or false`.
+    /// What it takes, for the page's form: `1 to 16`, `auto, f32, f16 or fp8`, `true or false`, held to this
+    /// machine's bound where `max_of` names one.
     pub fn allowed_text(&self) -> String {
+        self.allowed_text_to(self.max_here())
+    }
+
+    /// What it takes with `max` its most.
+    fn allowed_text_to(&self, max: Option<f64>) -> String {
         match self.kind {
             SettingKind::Boolean => "true or false".to_string(),
             SettingKind::Choice => match self.choices.split_last() {
@@ -130,7 +136,7 @@ impl OfferedSetting {
                 } else {
                     "a number"
                 };
-                match (self.min, self.max_here()) {
+                match (self.min, max) {
                     (Some(min), Some(max)) => format!("{} to {}", number_text(min), number_text(max)),
                     (Some(min), None) => format!("{whole} from {}", number_text(min)),
                     (None, Some(max)) => format!("{whole} up to {}", number_text(max)),
@@ -141,8 +147,15 @@ impl OfferedSetting {
     }
 
     /// `value` as this setting takes it, or why not: a number of its type within its bounds (a whole number for an
-    /// integer), one of its choices, a boolean.
+    /// integer), one of its choices, a boolean. Its `max_of` (this machine's) is not applied: a catalog's entry or a row
+    /// written on another machine stays good here, and a script holds the value to the machine at its load; a form's
+    /// value is held to it ([`Self::read`]).
     pub fn check_value(&self, value: &Value) -> Result<(), String> {
+        self.check_to(value, self.max)
+    }
+
+    /// [`Self::check_value`] with `max` its most.
+    fn check_to(&self, value: &Value, max: Option<f64>) -> Result<(), String> {
         let name = &self.name;
         let refused = |what: &str| Err(format!("{name} {value} is not {what}"));
         match self.kind {
@@ -152,17 +165,16 @@ impl OfferedSetting {
             },
             SettingKind::Choice => match value.as_str() {
                 Some(choice) if self.choices.iter().any(|c| c == choice) => Ok(()),
-                _ => refused(&format!("one of {}", self.allowed_text())),
+                _ => refused(&format!("one of {}", self.allowed_text_to(max))),
             },
             SettingKind::Integer | SettingKind::Number => {
                 let Some(number) = value.as_f64().filter(|n| n.is_finite()) else {
                     return refused("a number");
                 };
                 let integer = self.kind == SettingKind::Integer;
-                let within =
-                    self.min.is_none_or(|min| number >= min) && self.max_here().is_none_or(|max| number <= max);
+                let within = self.min.is_none_or(|min| number >= min) && max.is_none_or(|max| number <= max);
                 if (integer && number.fract() != 0.0) || !within {
-                    return refused(&self.allowed_text());
+                    return refused(&self.allowed_text_to(max));
                 }
                 Ok(())
             }
@@ -170,7 +182,7 @@ impl OfferedSetting {
     }
 
     /// A value as a form gives it, read as this setting's type: `None` for an empty one (the setting cleared), else
-    /// the JSON value checked ([`Self::check_value`]).
+    /// the JSON value checked ([`Self::check_value`]), within this machine's bound too (`max_of`).
     pub fn read(&self, text: &str) -> Result<Option<Value>, String> {
         let text = text.trim();
         if text.is_empty() {
@@ -200,7 +212,7 @@ impl OfferedSetting {
                 .and_then(serde_json::Number::from_f64)
                 .map_or_else(|| Value::String(text.to_string()), Value::Number),
         };
-        self.check_value(&value).map(|()| Some(value))
+        self.check_to(&value, self.max_here()).map(|()| Some(value))
     }
 }
 

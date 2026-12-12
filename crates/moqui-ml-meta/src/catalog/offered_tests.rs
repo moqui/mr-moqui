@@ -107,4 +107,8 @@ fn a_thread_count_is_held_to_this_machines_cpus() {
         threads.read(&(cpus + 1).to_string()).unwrap_err(),
         format!("decode_threads {} is not 0 to {cpus}", cpus + 1)
     );
+    // a value already kept (a catalog's, a row written on a larger machine) is held to `max` alone: the script holds
+    // it to this machine at its load
+    assert_eq!(threads.check_value(&json!(1024)), Ok(()));
+    assert!(threads.check_value(&json!(1025)).is_err());
 }

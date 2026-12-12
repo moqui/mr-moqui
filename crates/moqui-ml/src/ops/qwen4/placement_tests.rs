@@ -271,7 +271,7 @@ fn contexts_not_set_are_chosen_from_what_the_weights_leave_free() {
     assert!(plan.fixed + plan.device_experts <= plan.budget);
     assert!(
         plan.describe()
-            .contains("3 contexts (chosen from the free memory, 0.0 GB a GPU left for other models)"),
+            .contains("3 contexts (chosen: a 4th would move experts off the GPU)"),
         "{}",
         plan.describe()
     );
@@ -338,6 +338,7 @@ fn on_two_gpus_the_chosen_contexts_move_no_layer_to_the_second() {
     .unwrap();
     let plan = Plan::split(&two, &with_cache(), None, Some(8 * GIB)).unwrap();
     assert_eq!((plan.contexts, plan.contexts_chosen), (2, true));
+    assert_eq!(plan.contexts_limit, Some(ContextsLimit::LayerToSecond));
     assert_eq!((one.second_layers, plan.second_layers), (2, 2));
     assert!(plan.second_used <= plan.second_budget);
     assert_eq!(plan.second_budget, 8 * GIB - two.reserve);
@@ -366,11 +367,23 @@ fn chosen_contexts_leave_each_gpu_its_reserve_for_the_other_models() {
     assert_eq!(contexts(&at(0)), 3);
     assert_eq!(contexts(&at(GIB)), 2);
     let kept = Plan::new(&at(RESERVE_OTHERS), &with_cache(), None).unwrap();
-    assert_eq!((kept.contexts, kept.reserve_others), (1, RESERVE_OTHERS));
+    // one context is not held to the reserve, so none is said kept: why no second is
+    assert_eq!((kept.contexts, kept.reserve_others), (1, 0));
+    assert_eq!(kept.contexts_limit, Some(ContextsLimit::Reserve(RESERVE_OTHERS)));
     assert!(
-        kept.describe().contains("8.0 GB a GPU left for other models"),
+        kept.describe()
+            .contains("1 context (chosen: a second would leave less than the 8.0 GiB kept for other models on a GPU)"),
         "{}",
         kept.describe()
+    );
+    // with two, what was kept is said, and what is free on the GPU
+    let two_kept = Plan::new(&at(GIB), &with_cache(), None).unwrap();
+    assert_eq!((two_kept.contexts, two_kept.reserve_others), (2, GIB));
+    assert_eq!(two_kept.device_free(), GIB * 11 / 4);
+    let text = two_kept.describe();
+    assert!(
+        text.contains("2.8 GiB free") && text.contains("1.0 GiB a GPU kept for other models"),
+        "{text}"
     );
     // On two GPUs the second keeps its reserve too. With one context the device (7 GB) holds the last three layers
     // and the second GPU (2.75 GB) the first; a second context fits both with the same layers (a quarter GB left on
@@ -383,7 +396,10 @@ fn chosen_contexts_leave_each_gpu_its_reserve_for_the_other_models() {
     let second = |c: &PlacementConfig| Plan::split(c, &with_cache(), None, Some(GIB * 13 / 4)).unwrap();
     let roomy = second(&two(0));
     assert_eq!((roomy.contexts, roomy.second_layers), (2, 1));
-    assert_eq!(second(&two(GIB / 4)).contexts, 1, "the second GPU's reserve");
+    let held = second(&two(GIB / 4));
+    assert_eq!(held.contexts, 1, "the second GPU's reserve");
+    assert_eq!(held.contexts_limit, Some(ContextsLimit::Reserve(GIB / 4)));
+    assert_eq!(held.second_free(), Some(GIB));
     // Contexts the operator sets are not held to it.
     let set = PlacementConfig {
         contexts: Some(2),

@@ -46,7 +46,7 @@ pub use model::{Placement, Qwen4, Qwen4State};
 pub use moe::{Expert, Experts, Moe};
 pub use mtp::{DraftStats, GenerateOptions, Mtp, MtpState};
 pub use ngram::{NgramHash, NgramHistory};
-pub use placement::{KvCache, ModelSizes, PlacementConfig, Plan};
+pub use placement::{ContextsLimit, KvCache, ModelSizes, PlacementConfig, Plan};
 pub use ple::{Ple, PleState};
 pub use qsa::{Indexer, IndexerState};
 pub use row_cache::{CacheStats, RowCache};

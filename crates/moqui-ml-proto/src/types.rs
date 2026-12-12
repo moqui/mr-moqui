@@ -599,9 +599,17 @@ pub struct PlanReport {
     pub contexts: usize,
     pub contexts_chosen: bool,
     pub cache: u64,
-    /// What chosen contexts leave free on each GPU the plan uses for the other models (0 when the contexts were set).
+    /// What chosen contexts, more than one, leave free on each GPU the plan uses for the other models (0 when it chose
+    /// one, or the contexts were set), and why it chose no more (`a second would move a layer to the second GPU`).
     #[serde(default)]
     pub reserve_others: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contexts_limit: Option<String>,
+    /// What the plan leaves free of the device's budget, and of the second GPU's where it puts layers there.
+    #[serde(default)]
+    pub device_free: u64,
+    #[serde(default)]
+    pub second_free: u64,
     pub kv_cache: String,
     /// The plan in a line, as the model's log says it at a load.
     pub text: String,
