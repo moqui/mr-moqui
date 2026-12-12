@@ -38,6 +38,52 @@ pub const WORK_PER_TOKEN: u64 = 384 << 10;
 /// libraries' workspaces, loaded at first use (0.20-0.23 GiB measured on the reference box after a prompt).
 pub const RUNTIME: u64 = GIB / 4;
 
+/// The attention cache's element type (the `kv_cache` setting): `auto` is f16 on a GPU and f32 on the CPU, whose
+/// attention reads f32 alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KvCache {
+    #[default]
+    Auto,
+    F32,
+    F16,
+}
+
+impl KvCache {
+    /// `auto`, `f32` or `f16`.
+    pub fn parse(name: &str) -> Result<Self> {
+        match name {
+            "auto" => Ok(KvCache::Auto),
+            "f32" => Ok(KvCache::F32),
+            "f16" => Ok(KvCache::F16),
+            other => Err(Error::Invalid {
+                op: "qwen4.placement".to_string(),
+                message: format!("kv_cache {other:?}: auto, f32 or f16"),
+            }),
+        }
+    }
+
+    /// The element type on a device, CUDA's (`gpu`) or the CPU's; f16 on the CPU is an error.
+    pub fn dtype(self, gpu: bool) -> Result<crate::tensor::DType> {
+        use crate::tensor::DType;
+        match (self, gpu) {
+            (KvCache::Auto, true) | (KvCache::F16, true) => Ok(DType::F16),
+            (KvCache::Auto, false) | (KvCache::F32, _) => Ok(DType::F32),
+            (KvCache::F16, false) => Err(Error::Invalid {
+                op: "qwen4.placement".to_string(),
+                message: "kv_cache f16: the CPU's attention reads an f32 cache".to_string(),
+            }),
+        }
+    }
+
+    /// Bytes a value on a GPU.
+    pub fn bytes(self) -> u64 {
+        match self {
+            KvCache::F32 => 4,
+            KvCache::Auto | KvCache::F16 => 2,
+        }
+    }
+}
+
 /// How a load is placed. Every field has a default meant for one GPU of 16 GB.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacementConfig {
@@ -65,6 +111,8 @@ pub struct PlacementConfig {
     /// Whether to load the multi-token prediction block, to draft tokens: on the device, with its cache for the
     /// context ([`ModelSizes::mtp`]).
     pub mtp: bool,
+    /// The attention cache's element type ([`KvCache`]).
+    pub kv_cache: KvCache,
 }
 
 impl Default for PlacementConfig {
@@ -80,6 +128,7 @@ impl Default for PlacementConfig {
             cpu_decode_threads: None,
             second_device: None,
             mtp: false,
+            kv_cache: KvCache::Auto,
         }
     }
 }
@@ -92,7 +141,8 @@ pub struct ModelSizes {
     pub dense: u64,
     /// Each layer's three expert tensors, as stored.
     pub experts: Vec<u64>,
-    /// The attention cache per token (f32 keys and values of the full attention layers).
+    /// The attention cache per token, at f32 (keys and values of the full attention layers; [`cache_bytes`] gives it
+    /// at the cache's type).
     pub kv_per_token: u64,
     /// The recurrent and convolution states of one sequence.
     pub state: u64,
@@ -239,10 +289,15 @@ pub struct Plan {
     pub second_used: u64,
 }
 
+/// A cache's bytes at f32 (`ModelSizes`' `kv_per_token`) at the config's cache type.
+pub fn cache_bytes(config: &PlacementConfig, at_f32: u64) -> u64 {
+    at_f32 / 4 * config.kv_cache.bytes()
+}
+
 /// The MTP block on the device, with its cache for the context, where the config loads it.
 fn mtp_bytes(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
     if config.mtp {
-        sizes.mtp + sizes.mtp_kv_per_token * config.context as u64
+        sizes.mtp + cache_bytes(config, sizes.mtp_kv_per_token) * config.context as u64
     } else {
         0
     }
@@ -263,7 +318,7 @@ impl Plan {
             }
         };
         let fixed = sizes.dense
-            + sizes.kv_per_token * config.context as u64
+            + cache_bytes(config, sizes.kv_per_token) * config.context as u64
             + sizes.state
             + WORK_PER_TOKEN * config.prefill_chunk as u64
             + RUNTIME
@@ -338,7 +393,10 @@ impl Plan {
         let second_budget = second_free.unwrap_or(0).saturating_sub(config.reserve);
         let context = config.context as u64;
         let layer = |l: usize| {
-            sizes.layer_dense[l] + sizes.experts[l] + sizes.layer_kv_per_token[l] * context + sizes.layer_state[l]
+            sizes.layer_dense[l]
+                + sizes.experts[l]
+                + cache_bytes(config, sizes.layer_kv_per_token[l]) * context
+                + sizes.layer_state[l]
         };
         let working = WORK_PER_TOKEN * config.prefill_chunk as u64 + RUNTIME;
         let outside = sizes.dense - sizes.layer_dense.iter().sum::<u64>() + mtp_bytes(config, sizes);

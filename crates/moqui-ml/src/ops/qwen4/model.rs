@@ -222,6 +222,8 @@ pub struct Qwen4 {
     pub output: Linear,
     /// The multi-token prediction block, where the placement loads it.
     pub mtp: Option<Mtp>,
+    /// The attention caches' element type.
+    pub kv_cache: DType,
     pub hc: usize,
     pub d: usize,
     /// Where the dense weights, the state and the residual are.
@@ -254,6 +256,8 @@ pub struct Placement {
     /// Whether to load the multi-token prediction block (on `device`, its experts too unless every layer's are on the
     /// CPU), to draft tokens ([`super::mtp`]).
     pub mtp: bool,
+    /// The attention caches' element type (f32 on the CPU; f16 on a GPU halves them).
+    pub kv_cache: DType,
 }
 
 /// A quarter of the logical CPUs, at least one: about where a decode step's expert products use up the memory's
@@ -272,6 +276,7 @@ impl Placement {
             decode_threads: default_decode_threads(),
             split: None,
             mtp: false,
+            kv_cache: DType::F32,
         }
     }
 }
@@ -474,6 +479,7 @@ impl Qwen4 {
             head_hc: g.hyper("output", hc, d, low_rank, eps)?,
             output: g.linear("output.weight")?,
             mtp,
+            kv_cache: placement.kv_cache,
             layers,
             hc,
             d,
@@ -503,7 +509,7 @@ impl Qwen4 {
             });
             mixers.push(match &layer.mixer {
                 Mixer::Linear(net) => MixerState::Linear(net.state(&layer.device)?),
-                Mixer::Full(attn) => MixerState::Full(attn.state(max_len, &layer.device)?),
+                Mixer::Full(attn) => MixerState::Full(attn.state(max_len, &layer.device, self.kv_cache)?),
             });
         }
         Ok(Qwen4State {
@@ -577,6 +583,7 @@ impl Qwen4 {
                 None => Plan::new(config, &sizes, free)?,
             }
         };
+        let kv_cache = config.kv_cache.dtype(!device.is_cpu())?;
         let placement = Placement {
             device,
             cpu_expert_layers: plan.cpu_expert_layers,
@@ -586,6 +593,7 @@ impl Qwen4 {
                 .filter(|_| plan.second_layers > 0)
                 .map(|d| (d, plan.second_layers)),
             mtp: config.mtp,
+            kv_cache,
         };
         let mut model = Self::load_on(body, engram, &placement)?;
         model.prefill_chunk = config.prefill_chunk;

@@ -82,7 +82,7 @@ impl Qwen4 {
             return Err(Error::op(OP, &[], "the MTP layer is not full attention"));
         };
         Ok(MtpState {
-            attn: attn.state(max_len, &mtp.layer.device)?,
+            attn: attn.state(max_len, &mtp.layer.device, self.kv_cache)?,
         })
     }
 

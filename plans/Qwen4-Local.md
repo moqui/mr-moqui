@@ -401,7 +401,52 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        threads had no order between them. Decode steps on the CPU experts' thread pool read each other's tensors half
        written once a step's outputs stayed on the GPU. The fork gives a device a stream of its own, with cudarc's
        event tracking off (on, it cost 8% of decode).
-5. **Then the engine (§5).**
+5. **S4: long context, settings and several contexts (the user, 2026-12-11).** For Assist: at least 128k tokens of
+   context on the two cards with MTP, preferably 256k.
+   - *Memory.* About 5.7 GB of the two cards is left past the weights (22.75 GB with MTP) and the working areas. A
+     token of context is about 45 KB at f32 in the 11 attention layers' caches (MTP's too), 22.5 KB at f16, 11.3 KB at
+     fp8. QSA's indexer cache adds about 5.6 KB at f16 (two rows of 128 a layer). So f32 holds about 100k, f16 about
+     200k, fp8 with an f16 indexer cache 256k with about 1.3 GB to spare. llama.cpp's even layer split loads 128k with
+     MTP and fails at 256k, even with a q8_0 cache.
+   - *QSA* (the model's sparse attention: per query its indexer picks 2048 of the cached positions, scored in blocks
+     of 4) is needed past 2048 tokens: for what the model was trained to do, and for speed. Dense, a 128k prompt's
+     attention would take about a minute and each decode step would read the whole cache. With it, dense attention is
+     needed only for a context's first 2048 positions.
+   - *Decode's attention* runs a block per head over every position: 68 us for one token over 2048 positions, bound
+     by latency (16 blocks). QSA's decode kernel splits the positions over blocks (as flash decoding does).
+   - Steps:
+     1. *The f16 cache, done (2026-12-11).* Our candle fork's `kv_write` and `attention_gated` read and write an f16
+        cache on CUDA; the prompt kernel reads it in place. `PlacementConfig::kv_cache` (`KvCache`: `auto`, `f32`,
+        `f16`; `auto` is f16 on a GPU, f32 on the CPU), and the plan sizes the cache by it. Same speed; the
+        log-probabilities within 0.03 of f32's.
+     2. *An fp8 (e4m3) cache*, with what its range needs (the keys are normalized; the values' range is to measure).
+     3. *QSA:* the indexer (its projections and norms, an f16 or fp8 cache of a raw and a pooled key a position), the
+        top-2048 choice, and sparse attention for prompts and decode.
+     4. *Several contexts:* see below.
+   - *The settings*, a model's (the catalog entry's `settings` with its `LlmLocalModel.settingsJson` merged over them,
+     which the System app edits), named as `chat.js`' are:
+
+     | setting | default | |
+     |---|---|---|
+     | `max_tokens` | 131072 | the context (the row's `contextLength`) |
+     | `kv_cache` | `auto` | f16 on a GPU; `fp8` after step 2 |
+     | `mtp_drafts` | 2 | 0 for none; vLLM's recipe drafts 3 |
+     | `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty` | 1.0, 0.95, 20, 0, 0 | the model card's thinking mode; without thinking 0.7, 0.8, 20, 0, 1.5 |
+     | `repetition_penalty` | 1.0 | |
+
+     The model card (Qwen/Qwen4-35B-A3B, "Best Practices") gives no values of its own for coding or tool use: top-k 20
+     in both modes. The GGUF carries the thinking ones (`general.sampling.*`). Our sampler (`ops::sample`) has
+     temperature, top-k, top-p and the repetition penalty; min-p and the presence penalty are to add.
+   - *Several contexts.* A context is its states: the 30 delta-rule layers' state and convolution rows (about 64 MB),
+     the PLE rows and n-gram history (small), and the attention caches (and QSA's) to its length. Needed:
+     - a context pool: the running context's states on the GPU, the others parked in RAM (60 GB here), copied up
+       before a step and down after (64 MB plus the cache's used length: about 0.1 s for a context of 100k at fp8
+       over the 5060 Ti's x4 gen3 link, less over the 5070 Ti's x8 gen5), least recently used parked first;
+     - on more memory, several contexts resident, and then a step over several contexts at once (batched decoding:
+       each context's rows to its own states and cache, the weights read once for all), which is what makes several
+       users cost less than one each;
+     - the plan's sizing per context, and the engine's admission over contexts (how many resident, how many parked).
+6. **Then the engine (§5).**
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
 

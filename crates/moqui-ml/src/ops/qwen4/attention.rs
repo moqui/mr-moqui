@@ -78,9 +78,9 @@ impl Attention {
         Tensor::from_vec(inv, rope_dims / 2, device).op(OP, &[])
     }
 
-    /// An empty cache of `capacity` positions on `device`.
-    pub fn state(&self, capacity: usize, device: &Device) -> Result<AttentionState> {
-        let cache = Tensor::zeros((2, self.kv_heads, capacity, self.head_dim), DType::F32, device).op(OP, &[])?;
+    /// An empty cache of `capacity` positions on `device`, of `dtype` (f32; on CUDA f16 too).
+    pub fn state(&self, capacity: usize, device: &Device, dtype: DType) -> Result<AttentionState> {
+        let cache = Tensor::zeros((2, self.kv_heads, capacity, self.head_dim), dtype, device).op(OP, &[])?;
         Ok(AttentionState { cache, len: 0 })
     }
 

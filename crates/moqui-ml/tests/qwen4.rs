@@ -265,6 +265,16 @@ fn trace_against_llama_cpp() {
 /// The model on a CUDA GPU, the routed experts of the first `MOQUI_QWEN4_CPU_EXPERT_LAYERS` layers (default 18) on the
 /// CPU: agrees with llama.cpp as on the CPU, and times a prompt and 64 greedy tokens. GPU `MOQUI_QWEN4_CUDA` (default
 /// 0, in PCI bus order when `CUDA_DEVICE_ORDER=PCI_BUS_ID`).
+/// `MOQUI_QWEN4_KV`: the attention cache's type on the GPU, `f16` (the default) or `f32`.
+#[cfg(feature = "cuda")]
+fn kv_cache_from_env() -> moqui_ml::tensor::DType {
+    let name = std::env::var("MOQUI_QWEN4_KV").unwrap_or_else(|_| "f16".to_string());
+    moqui_ml::ops::qwen4::KvCache::parse(&name)
+        .unwrap()
+        .dtype(true)
+        .unwrap()
+}
+
 /// `MOQUI_QWEN4_SPLIT=<ordinal>:<layers>`: a second GPU holding the first layers whole.
 #[cfg(feature = "cuda")]
 fn split_from_env() -> Option<(Device, usize)> {
@@ -292,6 +302,7 @@ fn agrees_on_cuda() {
         ),
         split: split_from_env(),
         mtp: std::env::var_os("MOQUI_QWEN4_MTP").is_some(),
+        kv_cache: kv_cache_from_env(),
     };
     let started = std::time::Instant::now();
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
@@ -353,6 +364,7 @@ fn decode_on_cuda() {
         ),
         split: split_from_env(),
         mtp: std::env::var_os("MOQUI_QWEN4_MTP").is_some(),
+        kv_cache: kv_cache_from_env(),
     };
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
     if std::env::var_os("MOQUI_QWEN4_COLD_ENGRAM").is_some() {
@@ -761,6 +773,7 @@ fn rollback_on_cuda() {
         decode_threads: moqui_ml::ops::qwen4::model::default_decode_threads(),
         split: split_from_env(),
         mtp: false,
+        kv_cache: kv_cache_from_env(),
     };
     let model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
     let prompt = REFERENCE[1].prompt;
@@ -818,6 +831,7 @@ fn mtp_on_cuda() {
         decode_threads: moqui_ml::ops::qwen4::model::default_decode_threads(),
         split: split_from_env(),
         mtp: true,
+        kv_cache: kv_cache_from_env(),
     };
     let mut model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
     model.prefill_chunk = 512;

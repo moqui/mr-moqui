@@ -157,6 +157,7 @@ fn the_mtp_block_and_its_cache_are_on_the_device_when_loaded() {
     };
     let with = PlacementConfig {
         mtp: true,
+        kv_cache: KvCache::F32,
         context: 1 << 18,
         ..config(GIB * 11 / 2)
     };
@@ -169,4 +170,29 @@ fn the_mtp_block_and_its_cache_are_on_the_device_when_loaded() {
     let plan = Plan::new(&with, &sizes, None).unwrap();
     assert_eq!(plan.cpu_expert_layers, 3);
     assert_eq!(plan.fixed, 2 * GIB + RUNTIME + GIB * 3 / 4);
+}
+
+#[test]
+fn the_cache_type_sizes_the_cache_and_f16_is_for_a_gpu() {
+    assert_eq!(KvCache::parse("auto").unwrap(), KvCache::Auto);
+    assert_eq!(KvCache::parse("f16").unwrap(), KvCache::F16);
+    assert!(KvCache::parse("bf16").is_err());
+    use crate::tensor::DType;
+    assert_eq!(KvCache::Auto.dtype(true).unwrap(), DType::F16);
+    assert_eq!(KvCache::Auto.dtype(false).unwrap(), DType::F32);
+    assert!(KvCache::F16.dtype(false).is_err());
+    // The last layer's cache, 1 GB at f32 for the context: at f16 half a GB, so the device holds the last two layers.
+    let sizes = ModelSizes {
+        layer_kv_per_token: vec![0, 0, 0, 1 << 10],
+        ..sizes()
+    };
+    let at = |kv_cache| PlacementConfig {
+        kv_cache,
+        context: 1 << 20,
+        second_device: Some("cuda:1".to_string()),
+        ..config(GIB * 4 + RUNTIME)
+    };
+    let f32 = Plan::split(&at(KvCache::F32), &sizes, None, Some(8 * GIB)).unwrap();
+    let f16 = Plan::split(&at(KvCache::F16), &sizes, None, Some(8 * GIB)).unwrap();
+    assert_eq!((f32.second_layers, f16.second_layers), (3, 2));
 }
