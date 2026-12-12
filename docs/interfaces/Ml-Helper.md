@@ -20,7 +20,8 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   keep the engine in their own process (`moqui_client::speech`).
 - **The helper reads models and scripts, and writes only its caches** (`src/sandbox.rs`). Once configured, before
   its first session, it holds every one of its threads with Landlock (Linux) to:
-  - **reading**, never executing: the models (`ml@models-location`, `ml@model-roots`), the components' script
+  - **reading**, never executing: the models (`ml@models-location`, `ml@model-roots`, and each catalog model's own
+    files location, `LlmLocalModel.filesLocation`, resolved and checked by the server), the components' script
     libraries and model scripts, its own executable file (not the directory it is in), the system's libraries (`/usr`,
     `/lib`, `/lib64`, `/lib32`), a few files of `/etc` (the dynamic linker's `ld.so.*`, `localtime`, and the GPU
     drivers' `nvidia`, `vulkan`, `glvnd`, `OpenCL`, `drirc`), its own `/proc/self`, `/proc`'s `cpuinfo`, `meminfo`,
@@ -38,8 +39,11 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   it cannot reach a pathname Unix socket (a local Postgres's) or send UDP; on a kernel with Landlock's ABI 9 Landlock
   refuses a pathname Unix socket too. It writes no core dump. What stays in its reach: the system's libraries and the
   device and system tables above, which every local user can read; what its configure names; and the GPU drivers'
-  state and sockets it opened at its hello, before it was held. On a kernel without Landlock or seccomp, or on macOS,
-  it reads what its user may: each limit not there is said in its log. A download is the server's.
+  state and sockets it opened at its hello, before it was held. The directories are its configure's and Landlock cannot
+  be widened, so a change of the files locations stops the running helper, and the next is configured with them
+  ([Built-In-Models, Where a model's files are](../ai/Built-In-Models.md#where-a-models-files-are)). On a kernel
+  without Landlock or seccomp, or on macOS, it reads what its user may: each limit not there is said in its log. A
+  download is the server's.
 - **Found** by `ml@helper`: `auto` takes a GPU build when one is installed and its hello reports a working GPU of its
   kind: the CUDA build (`moqui-ml-helper-cuda`, candle's), then the Vulkan build (`moqui-ml-helper-vulkan`, Burn's) for
   a GPU its hello says is not integrated, else `moqui-ml-helper`. With `ml@engine` `auto` (the default) the helper

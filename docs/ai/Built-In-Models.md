@@ -317,6 +317,29 @@ models/
 - Every path is held to `ml@models-location` and `ml@model-roots`, with symbolic links resolved: a model directory
   linked elsewhere is refused.
 
+### Where a model's files are
+
+A catalog model's files are in the store's directory of its id unless its `LlmLocalModel` row has a `filesLocation`: a
+directory of its own, such as one on another disk for a model too large for the runtime's (Qwen4's 36 GB). Its files
+are then read from there in place of the store's directory, checked there by size and SHA-256 as in the store, and a
+download writes there (a download never makes the directory: a disk not mounted is refused, not filled in its place);
+Remove deletes the catalog's files there and leaves the directory and anything else in it. The helper may read that
+directory for that model (below), so no `ml@model-roots` entry and no link in the store is needed.
+
+It widens what the sandboxed helper reads, so it is set on the Built-in page by a holder of `ML_MODEL_ADMIN` and
+checked (`check_files_location`, `crates/moqui-llm/src/local/models.rs`): an absolute path to an existing directory,
+kept resolved (symbolic links followed), that is not `/`, not in or above a system tree (`/etc`, `/proc`, `/sys`,
+`/dev`, `/boot`, `/run`, `/usr`, `/bin`, `/sbin`, `/lib*`, `/var/lib`), and not the runtime directory, above it or in
+it other than in the models location (its `conf/`, `db/` and `.env` stay out of the helper's reach). The engine checks
+it again when it takes it, so a row written some other way is held to the same: a refused one is logged and the
+store's directory read.
+
+The engine takes every catalog model's location as it starts, and one changed since at the model's next use (at once
+when set from the Built-in page). The helper's sandbox is fixed when it is configured, so a change of the locations it
+reads stops the running helper, said in the log ("the ML helper is stopped and starts again at the next use"); its
+sessions end as at any restart, and the next call starts one configured with the new set. `moqui models` reads no
+database, so it sees only the store.
+
 `ml@download` decides when a fetch happens: `ask` (an admin presses Download in System), `auto` (at first use) or
 `never` (air-gapped: copy the files in). A download only ever brings the weight files the catalog lists.
 
@@ -515,7 +538,8 @@ protocol, frames of a JSON header and raw samples over its standard input and ou
   and it is started again with backoff (half a second, doubling to 30 s, back to half a second after a run of a
   minute). The next call opens its session in the new helper; a model loads there again at its first use.
 - **Confined** (Linux): once configured, before its first session, the helper holds every one of its threads with
-  Landlock to reading the models (`ml@models-location`, `ml@model-roots`), the components' script libraries and model
+  Landlock to reading the models (`ml@models-location`, `ml@model-roots`, each catalog model's own files location),
+  the components' script libraries and model
   scripts, its own executable file, the system's libraries (`/usr`, `/lib*`) and the few files of `/etc`, `/proc` and
   `/sys` a CPU or GPU stack reads; to writing only its kernel cache (the models location's `.kernels`) and its spill
   directory; and to the GPUs' device files. It cannot read the runtime beside the server's binary (`.env`, `conf/`,
@@ -776,12 +800,12 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
 | --- | --- |
 | Hardware | What the server found (below), and the models' store and roots. |
 | Installed | Each catalog model with files here and each model added from disk: mode, size, dtype or GGUF, device, loaded and the memory it holds, the features bound to it, the speed tried here per device, its script and whether it needs a confirmation, and a fit mark. Load, Unload, Try it, Bind, Settings, Confirm script and Remove. |
-| Catalog | Every catalog model with its licence, attribution and notice, shown again in Download's dialog; its state (not downloaded, partly, downloading with its progress, failed with why, downloaded), Download or Try again, and a fit mark. |
+| Catalog | Every catalog model with its licence, attribution and notice, shown again in Download's dialog; its state (not downloaded, partly, downloading with its progress, failed with why, downloaded), where its files are read from (the store, or its own files location, with why a location is refused), Download or Try again, Files location, and a fit mark. |
 | Add from disk | A model added by hand (below). |
 
-- **Who.** Every service needs `AgentAdmin`, as the endpoint models do. Download, Remove, Add from disk and Confirm also
-  need `ML_MODEL_ADMIN`: they change what is on the server's disk, or let a script brought with a model run, which
-  chooses code the server runs. It is sealed (only a holder grants it) and seeded on `ADMIN_ADV`, as `CONF_EDIT` is.
+- **Who.** Every service needs `AgentAdmin`, as the endpoint models do. Download, Remove, Add from disk, Confirm and
+  Files location also need `ML_MODEL_ADMIN`: they change what is on the server's disk, let a script brought with a
+  model run, which chooses code the server runs, or widen what the model helper reads. It is sealed (only a holder grants it) and seeded on `ADMIN_ADV`, as `CONF_EDIT` is.
   Without it the page shows Add from disk and Download disabled, saying why.
 - **The fit mark** is the engine's admission check (§2.1.4, `Engine::fit_spec`) against this machine now: fits, tight
   (more than 80% of what is free, or only once other models are unloaded) or too large (more than the machine, the
@@ -789,10 +813,13 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
   it loads at, and what is free (`on cuda:0: needs 4.3 GiB, 14.9 GiB of 15.9 GiB free`, or `in memory: …`). The
   running helper answers it; with none running it is the same check with nothing loaded, on the GPU the helper's last
   hello named, else the host's memory. A family's variant shows its family and where its sessions last opened.
+- **Files location** (`store#LocalModelFilesLocation`) sets where a catalog model's files are read from, checked as
+  [Where a model's files are](#where-a-models-files-are) says; empty clears it, the store again. It is refused while
+  the model downloads.
 - **Download** starts the engine's background fetch (the path `ml@download` `auto` uses), whatever `ml@download` but
   `never`; a failed one is forgotten and tried at once. Refresh the page to see its progress.
-- **Remove** unloads the model and deletes a catalog model's files (its settings stay); it is refused while the model
-  downloads. For a model added from disk it deletes its rows (`LlmLocalModel`, its `LlmModel` rows on the local endpoint
+- **Remove** unloads the model and deletes a catalog model's files (its settings stay; in its own files location only
+  the catalog's files, not the directory); it is refused while the model downloads. For a model added from disk it deletes its rows (`LlmLocalModel`, its `LlmModel` rows on the local endpoint
   and their `LlmModelCapability` rows), and its files only when its directory is one of `ml@models-location`'s own and
   no catalog model's. It is refused while a feature binding (as the model or the fallback) or a gateway alias names one
   of those `LlmModel` rows, and while another model added from disk is in the directory it would delete (a catalog
