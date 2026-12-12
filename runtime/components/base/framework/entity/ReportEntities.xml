@@ -45,8 +45,10 @@
         <field name="fieldsChangedDate" type="date-time"/>
         <!-- the fields and conditions of its document this dataset added (fieldSeqId, conditionSeqId, comma separated): the
             only ones its steward changes or removes (crates/moqui-report/src/business.rs, SEC-TLS-92) -->
-        <field name="fieldSeqIds" type="text-medium"/>
-        <field name="conditionSeqIds" type="text-medium"/>
+        <!-- text-long: these lists decide what a steward may change and once stopped at 255 characters
+            (plans/Data-Model-Review.md, fault S4) -->
+        <field name="fieldSeqIds" type="text-long"/>
+        <field name="conditionSeqIds" type="text-long"/>
         <field name="versionNumber" type="number-integer"/>
     </entity>
     <!-- A definition folder (body.folder) kept in a directory of a git repository, one JSON file per definition: a save

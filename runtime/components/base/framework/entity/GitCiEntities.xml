@@ -335,7 +335,8 @@ along with this software (see the LICENSE.md file). If not, see
             target fetches as the branch's head through the deployment's fetch token</description></field>
         <field name="tagName" type="text-medium"><description>The tag deployed (refs/tags/...), when a tag was asked
             for: its commit is on refName</description></field>
-        <field name="fetchTokenHash" type="text-short"><description>The SHA-256 of the deploy step's fetch token
+        <field name="fetchTokenHash" type="text-medium"><description>The SHA-256 of the deploy step's fetch token, 64 hex
+            characters
             (mqcd_...), with which the target fetches the repository from this server, given its branch at the
             deployment's commit; set while the step posts and cleared when it ends</description></field>
         <field name="fetchTokenExpireDate" type="date-time"/>
