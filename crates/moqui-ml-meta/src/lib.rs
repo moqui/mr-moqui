@@ -27,8 +27,11 @@
 //!   use (§2.4).
 //! - [`device`]: the device names `ml@device` and a row give ([`device::DeviceKind`]) and what a binary was built
 //!   with ([`device::BuiltWith`]).
+//! - [`device_probe`]: the record of an integrated GPU's probe against the CPU (plans/Candle-Vulkan.md VK4), which the
+//!   engine writes and the server reads.
 
 pub mod catalog;
 pub mod device;
+pub mod device_probe;
 pub mod hardware;
 pub mod store;

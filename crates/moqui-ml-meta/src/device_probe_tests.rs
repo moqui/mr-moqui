@@ -38,10 +38,12 @@ fn key(gpu: &str) -> ProbeKey {
     ProbeKey {
         gpu: gpu.to_string(),
         vendor_id: 0x1002,
-        driver: "radv".to_string(),
+        device_id: 0x13c0,
+        driver: "radv, Vulkan 1.4.328".to_string(),
         cpu: "AMD Ryzen 9 9900X 12-Core Processor".to_string(),
         threads: 12,
-        engine: "0.1.0".to_string(),
+        revision: "8b5ebc1d4".to_string(),
+        probe: PROBE_VERSION,
     }
 }
 
@@ -76,7 +78,7 @@ fn a_probe_is_measured_once_and_then_remembered() {
     assert_eq!(measured.get(), 1);
 }
 
-/// Another driver (or CPU, thread count, engine) is measured again, and its probe takes the old one's place.
+/// Another driver (or CPU, thread count, build revision) is measured again, and its probe takes the old one's place.
 #[test]
 fn a_changed_key_is_measured_again_and_replaces_the_old_probe() {
     let dir = Scratch::new("changed");
@@ -119,4 +121,37 @@ fn a_failed_or_unfinished_probe_loses_and_a_bad_record_is_replaced() {
     assert!(verdict(&dir.0, &key("gpu"), || Ok((MS(10), MS(100)))).gpu_wins);
     let record: Record = serde_json::from_slice(&std::fs::read(dir.0.join(PROBE_RECORD)).unwrap()).unwrap();
     assert_eq!(record.probes.len(), 1);
+}
+
+/// A probe lost without times (failed, or its process killed) is measured again by a build of another revision, and
+/// the server's reading takes only a probe of the helper's revision and this probe version.
+#[test]
+fn a_lost_probe_is_retried_by_a_new_build_and_read_by_revision() {
+    let dir = Scratch::new("revision");
+    let gpu = "Intel(R) Graphics";
+    let lost = verdict(&dir.0, &key(gpu), || Err("killed".to_string()));
+    assert!(!lost.gpu_wins && lost.gpu_ms.is_none());
+    assert_eq!(recorded_win(&dir.0, gpu, "8b5ebc1d4"), Some(false));
+    let mut rebuilt = key(gpu);
+    rebuilt.revision = "6cba92a10".to_string();
+    let measured = std::cell::Cell::new(false);
+    let again = verdict(&dir.0, &rebuilt, || {
+        measured.set(true);
+        Ok((MS(10), MS(100)))
+    });
+    assert!(measured.get() && again.gpu_wins, "{again:?}");
+    assert_eq!(recorded_win(&dir.0, gpu, "6cba92a10"), Some(true));
+    assert_eq!(
+        recorded_win(&dir.0, gpu, "8b5ebc1d4"),
+        None,
+        "the older build's probe was replaced"
+    );
+    assert_eq!(recorded_win(&dir.0, "another GPU", "6cba92a10"), None);
+    // written whole: no partial file is left beside it
+    let left: Vec<_> = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(left, [std::ffi::OsString::from(PROBE_RECORD)]);
 }

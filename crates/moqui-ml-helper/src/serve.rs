@@ -162,6 +162,8 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
     }
     let (out, writer) = Out::start(output, spill.clone());
     let hooks = options.hooks.unwrap_or_else(|| own_hooks(&out));
+    // a probe of a GPU against the CPU is kept for this build's revision (plans/Candle-Vulkan.md VK4)
+    moqui_ml::device::set_build_revision(&options.revision);
     let engine = Engine::new(configure.engine.clone().into(), hooks);
     tracing::info!(
         engine = %configure.engine.engine,

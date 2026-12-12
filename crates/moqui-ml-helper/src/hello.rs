@@ -70,12 +70,13 @@ fn gpu_engine(built: &device::BuiltWith) -> TensorEngine {
     }
 }
 
-/// `devices` with the integrated GPU's probe against the CPU (plans/Candle-Vulkan.md VK4), once the engine weighed it
-/// as it started ([`device::integrated_gpu_won`]): whether `ml@device` `auto` takes it, said in the status.
+/// `devices` with the probe against the CPU of a GPU that is not discrete (`integrated`, plans/Candle-Vulkan.md VK4),
+/// once the engine weighed it as it started ([`device::probed_gpu_won`]): whether `ml@device` `auto` takes it, said in
+/// the status.
 pub fn weighed(devices: &mut [DeviceInfo]) {
     for info in devices {
         if let (Some(DeviceKind::Vulkan(ordinal)), Some(true)) = (info.kind.known(), info.integrated) {
-            info.beats_cpu = device::integrated_gpu_won(ordinal);
+            info.beats_cpu = device::probed_gpu_won(ordinal);
         }
     }
 }
