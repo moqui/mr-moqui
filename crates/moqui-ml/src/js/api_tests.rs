@@ -741,7 +741,9 @@ fn an_unknown_device_is_a_catchable_error() {
     // Metal too in a burn-metal build)
     let mut names = vec!["opencl", "metal:99", "cuda:7", "vulkan:9", "cpu:x"];
     match crate::testdata::test_engine() {
-        crate::device::Engine::Candle => names.push("vulkan"),
+        // candle has a Vulkan of its own in a build with its vulkan feature
+        crate::device::Engine::Candle if !crate::device::built_with().candle_vulkan() => names.push("vulkan"),
+        crate::device::Engine::Candle => {}
         crate::device::Engine::Burn if !crate::device::built_with().burn_metal => names.push("metal"),
         crate::device::Engine::Burn => {}
     }
