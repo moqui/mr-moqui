@@ -511,6 +511,10 @@ environment name, `moqui_conf__ml__download=auto`):
   together by the script, and its `reset` runs when the last session leaves. Measured (2026-12-12,
   `serves_sessions_together_on_gpu`, 160 greedy tokens a reply with two drafts a step): one after another about 105
   tokens a second in all; together 127 for 2 callers, 178 for 4, 200 for 6, 208 for 8.
+  A call's prompt runs a piece a step in the same call as the others' tokens (the model's `prefill_chunk`, 512 tokens
+  less theirs), so a long prompt holds up no other reply: beside a prompt of 32,800 tokens a streaming reply's longest
+  wait was about 0.2 s (it waited the whole prompt, 18 s, when a call's prompt ran whole), and a call stopped in its
+  prompt ends at the next step (2026-12-12, `long_prompt_beside_a_reply_on_gpu`).
 - **A model that places itself** (its catalog settings' `places_itself`: Qwen4, over the GPUs and the RAM by its own
   plan) is charged its working memory on the host, with its `parked_mb` for parked conversations, and nothing on a
   GPU: its load reads the GPUs' free memory and refuses itself when its plan does not fit. Its fit (`ask_place`)

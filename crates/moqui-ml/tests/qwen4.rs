@@ -1961,6 +1961,177 @@ fn serves_sessions_together_on_gpu() {
     );
 }
 
+/// A long prompt beside a reply through the session engine (plans/Qwen4-Local.md §6, "A long prompt holds up the
+/// others' replies"): two sessions of `ml/qwen4.js` share the model. While one streams a reply, the other sends a
+/// message of about `MOQUI_QWEN4_LONG_PROMPT` tokens (32768: `testdata/qwen4/long_12000.json`'s text over and over) and
+/// a question: the reply's pieces keep coming while that prompt runs (the longest wait between them under a second).
+/// Then the long message again, stopped in its prompt: it ends there with no output, well before its prompt would.
+/// Shows the long prompt's time alone first.
+#[cfg(any(feature = "cuda", feature = "metal"))]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
+fn long_prompt_beside_a_reply_on_gpu() {
+    use moqui_ml::session::{Chunk, Engine, EngineConfig, EngineHooks, Event, Mode, ModelSpec, Request, Response};
+    use moqui_ml::store::need::Need;
+    use serde_json::{json, Value};
+    use std::time::{Duration, Instant};
+
+    let len = env("MOQUI_QWEN4_LONG_PROMPT", 32768);
+    let text = {
+        let mut file = std::fs::File::open(body()).unwrap();
+        let meta: std::collections::BTreeMap<_, _> = Content::read(&mut file).unwrap().metadata.into_iter().collect();
+        let tokenizer = moqui_ml::tokenizer::Tokenizer::from_gguf(&meta).unwrap();
+        let ids: Vec<u32> = prompt_of(&long_reference(12000))
+            .into_iter()
+            .cycle()
+            .take(len)
+            .collect();
+        tokenizer.decode(&ids, true).unwrap()
+    };
+    let ml_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/ml");
+    let (model_dir, files) = model_files();
+    let spec = ModelSpec {
+        id: "qwen4-35b-a3b".to_string(),
+        mode: Mode::Chat,
+        script: ml_dir.join("qwen4.js"),
+        script_sha256: None,
+        settings: json!({"places_itself": true, "max_tokens": len + 4096, "batches": true, "contexts": 2,
+            "mtp_drafts": 2, "kv_cache": std::env::var("MOQUI_QWEN4_KV").unwrap_or_else(|_| "auto".to_string())}),
+        dir: model_dir,
+        files,
+        file_sha256: Vec::new(),
+        file_loads: Vec::new(),
+        need: Need {
+            weights_bytes: 0,
+            working_bytes: 8 << 30,
+            exact: true,
+        },
+        dtype: None,
+        device: None,
+        engine: None,
+        lib_roots: vec![ml_dir],
+    };
+    let engine = Engine::new(
+        EngineConfig {
+            max_concurrent: 1,
+            device: gpu_kind(),
+            call_timeout: Duration::from_secs(600),
+            ..EngineConfig::default()
+        },
+        EngineHooks::default(),
+    );
+    let ask = |content: String, max_tokens: usize, cache: Option<&str>| Request::Generate {
+        messages: json!([{"role": "user", "content": content}]),
+        options: json!({"temperature": 0, "max_tokens": max_tokens, "cache": cache}),
+    };
+    let long_ask = || {
+        ask(
+            format!("{text}\n\nWhat is the text above about? One sentence."),
+            32,
+            Some("long"),
+        )
+    };
+    let result_of = |r: Result<Response, _>| -> (Value, bool) {
+        match r {
+            Ok(Response::Generated { result, stopped, .. }) => (result, stopped),
+            other => panic!("generate: {other:?}"),
+        }
+    };
+    let a = engine.open(&spec, "replying", json!({})).expect("opens");
+    let b = engine.open(&spec, "prompting", json!({})).expect("joins");
+    // warm
+    result_of(a.call(ask("Say hello.".to_string(), 8, None)));
+    let (alone, _) = result_of(b.call(ask(format!("{text}\n\nWhat is the text above about?"), 1, None)));
+    println!(
+        "a prompt of {} tokens alone: {} ms",
+        alone["usage"]["input"], alone["timings"]["prefill_ms"]
+    );
+    let counting = || {
+        ask(
+            "Count from 1 to 3000, one number a line, nothing else.".to_string(),
+            3000,
+            Some("count"),
+        )
+    };
+    let (times, prompt, asked, answered, stop_s, stopped) = std::thread::scope(|s| {
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let replying = s.spawn(move || {
+            let mut times = Vec::new();
+            let mut done = None;
+            for event in a.send(counting()) {
+                match event {
+                    Event::Chunk(Chunk::Token { .. }) => {
+                        if times.is_empty() {
+                            let _ = started_tx.send(());
+                        }
+                        times.push(Instant::now());
+                    }
+                    Event::Chunk(other) => panic!("a chunk {other:?}"),
+                    Event::Done(r) => done = Some(result_of(r).0),
+                }
+            }
+            (times, done.expect("an answer"))
+        });
+        started_rx.recv().expect("the reply started");
+        std::thread::sleep(Duration::from_millis(500));
+        let asked = Instant::now();
+        let (prompt, _) = result_of(b.call(long_ask()));
+        let answered = Instant::now();
+        // again without its kept conversation, stopped in its prompt
+        let started = Instant::now();
+        let pending = b.send(ask(format!("{text}\n\nAnd now in two sentences?"), 32, None));
+        std::thread::sleep(Duration::from_secs(1));
+        pending.stop();
+        let stopped = result_of(pending.wait());
+        let stop_s = started.elapsed().as_secs_f32();
+        let (times, _) = replying.join().expect("the reply");
+        (times, prompt, asked, answered, stop_s, stopped)
+    });
+    let during: Vec<Instant> = times.iter().copied().filter(|&t| t >= asked && t <= answered).collect();
+    let before = times
+        .iter()
+        .copied()
+        .rfind(|&t| t < asked)
+        .expect("pieces before the prompt");
+    let longest = std::iter::once(before)
+        .chain(during.iter().copied())
+        .collect::<Vec<_>>()
+        .windows(2)
+        .map(|w| (w[1] - w[0]).as_secs_f32())
+        .fold(0f32, f32::max);
+    let prompt_s = (answered - asked).as_secs_f32();
+    println!(
+        "a prompt of {} tokens beside a reply: answered in {prompt_s:.2}s (its prompt {} ms): {}",
+        prompt["usage"]["input"], prompt["timings"]["prefill_ms"], prompt["text"]
+    );
+    println!(
+        "the reply meanwhile: {} pieces ({:.1} a second), its longest wait {:.0} ms; {} pieces in all, the last {:.1}s after the answer",
+        during.len(),
+        during.len() as f32 / prompt_s,
+        longest * 1000.0,
+        times.len(),
+        times.last().map_or(0.0, |&t| t.saturating_duration_since(answered).as_secs_f32())
+    );
+    println!("stopped in its prompt after {stop_s:.2}s: {}", stopped.0);
+    assert!(
+        times.last().is_some_and(|&t| t > answered),
+        "the reply went on past the prompt"
+    );
+    assert!(longest < 1.0, "the reply waited {longest:.2}s for a piece");
+    assert!(prompt["usage"]["output"].as_u64().unwrap() > 0, "{prompt}");
+    assert!(stopped.1, "stopped");
+    assert_eq!(
+        (&stopped.0["finish"], &stopped.0["usage"]["output"]),
+        (&json!("stop"), &json!(0)),
+        "{}",
+        stopped.0
+    );
+    assert!(
+        stop_s < prompt_s / 2.0,
+        "stopped in {stop_s:.2}s, its prompt about {prompt_s:.2}s"
+    );
+}
+
 /// The body's tokenizer (pre-tokenizer `qwen4`) encodes as llama.cpp does (`testdata/qwen4/tokens.json`): punctuation,
 /// numbers, accents, scripts with combining marks, CJK, code's whitespace, emoji, the chat tokens; a decomposed accent
 /// as Qwen's NFC normalization makes it, which llama.cpp skips.

@@ -39,11 +39,13 @@
 //   longer of the two that its prompt starts with. The recurrent layers' state cannot be cut back, so only a whole kept
 //   context or the snapshot is taken, never a part.
 // - **Calls stepped together.** The catalog's `batches` setting has the engine share the loaded model among up to
-//   `contexts` sessions, their calls run by `start(model, messages, opts, onToken)` (the prompt run in, a job given
-//   back) and `step(model, jobs)` (a step of every running call: those held to a grammar, a response schema's, a token each, the others
-//   together through `ec.ml.Qwen4`'s `step`, the model run once over all of their tokens; each finished call's result,
-//   `null` for the others). `generate` is the two for one call. A call runs on a context of its own: one running is not
-//   parked for another.
+//   `contexts` sessions, their calls run by `start(model, messages, opts, onToken)` (the prompt rendered and queued on
+//   the call's context, a job given back) and `step(model, jobs)` (a step of every running call: those held to a
+//   grammar, a response schema's, a token each, the others together through `ec.ml.Qwen4`'s `step`, the model run once
+//   over all of their tokens; each finished call's result, `null` for the others). A call's prompt runs a piece a step
+//   in that same call (`prefill_chunk` less the others' rows), so a long prompt does not hold up the others' tokens; a
+//   call stopped in its prompt ends at the next step, its conversation kept as far as it ran. `generate` is the two for
+//   one call. A call runs on a context of its own: one running is not parked for another.
 // - **Several conversations.** `contexts` conversations stay on the device (each context's caches are allocated at
 //   load); a call for another takes the place of the one used longest ago, which is parked in RAM (its states, and its
 //   caches as far as it goes) and resumed into a free place when its key comes again. `parked_mb` (8192) bounds the
@@ -56,9 +58,6 @@
 ;(() => {
 const C = ec.ml.require("lib/chat_text.js")
 const {given, pick} = C
-
-// The prompt is run in pieces of this many tokens, so a session's interrupt lands between them.
-const PREFILL_PIECE = 8192
 
 function file_of(weights, setting, pattern, what) {
     const names = Object.keys(weights.files || {})
@@ -230,12 +229,8 @@ function take_context(model, key, ids, t) {
     return {ctx, common, base, slot}
 }
 
-function prefill(ctx, ids) {
-    for (let at = 0; at < ids.length; at += PREFILL_PIECE) ctx.prefill(ids.slice(at, at + PREFILL_PIECE))
-}
-
-// A call started (the batching contract's `start`): its prompt rendered and run in, on a context of its own; `step`
-// decodes it with the others running.
+// A call started (the batching contract's `start`): its prompt rendered and queued on a context of its own; `step`
+// runs it a piece at a time, then decodes, with the others running.
 function start(model, messages, opts, onToken) {
     const o = opts || {}
     const c = model.conf
@@ -295,6 +290,11 @@ function start(model, messages, opts, onToken) {
         sampler: null,
         started,
         result,
+        onToken,
+        // in its prompt: the tokens queued after `rest`, where the messages end (a snapshot taken there)
+        prompting: true,
+        rest: null,
+        prefill_ms: 0,
         done: null
     }
     try {
@@ -303,11 +303,9 @@ function start(model, messages, opts, onToken) {
         job.before = ctx.stats
         // the messages' end, for the next turn, where this prompt passes it
         if (key && prompt.base > job.common && prompt.base < ids.length) {
-            prefill(ctx, ids.slice(job.common, prompt.base))
-            job.base = ctx.snapshot()
-            prefill(ctx, ids.slice(prompt.base))
-        } else prefill(ctx, ids.slice(job.common))
-        job.prefill_ms = Date.now() - started
+            ctx.queue(ids.slice(job.common, prompt.base))
+            job.rest = ids.slice(prompt.base)
+        } else ctx.queue(ids.slice(job.common))
         job.r = C.reply(model, o, tools, ids, started, onToken)
     } catch (e) {
         slot.running = false
@@ -331,7 +329,21 @@ function step(model, jobs) {
 
 function stepped(model, jobs) {
     const outs = new Map()
-    const free = jobs.filter(j => !j.done && !j.r.grammar)
+    for (const j of jobs) {
+        if (j.done || !j.prompting) continue
+        // a call stopped in its prompt ends here (asked without a token, as nothing has come out)
+        if (j.onToken() === false) {
+            j.ctx.drop_queued()
+            finish(model, j, "stop")
+        } else if (j.ctx.queued === 0 && j.rest) {
+            // the messages' end reached: kept for the next turn, the rest of the prompt after it
+            j.base = j.ctx.snapshot()
+            j.ctx.queue(j.rest)
+            j.rest = null
+        }
+    }
+    // the calls in their prompts go with the free ones: the model's step runs a piece of theirs with the others' tokens
+    const free = jobs.filter(j => !j.done && (j.prompting || !j.r.grammar))
     if (free.length) {
         const got = model.q.step(
             free.map(j => j.ctx),
@@ -340,7 +352,7 @@ function stepped(model, jobs) {
         free.forEach((j, i) => outs.set(j, got[i]))
     }
     for (const j of jobs) {
-        if (j.done || !j.r.grammar) continue
+        if (j.done || j.prompting || !j.r.grammar) continue
         if (!j.sampler) j.sampler = new ec.ml.Sampler(j.seed)
         const id = ec.ml.scope(() => {
             const logits = j.ctx.logits()
@@ -351,6 +363,13 @@ function stepped(model, jobs) {
     }
     return jobs.map(j => {
         if (j.done) return j.done
+        if (j.prompting) {
+            if (j.ctx.queued === 0 && !j.rest) {
+                j.prompting = false
+                j.prefill_ms = Date.now() - j.started
+            }
+            return null
+        }
         for (const id of outs.get(j)) {
             j.produced++
             if (!j.r.take(id) || j.produced >= j.room) return finish(model, j)
@@ -360,9 +379,14 @@ function stepped(model, jobs) {
     })
 }
 
-// A finished call's result; its conversation kept, its context's place free for another call.
-function finish(model, j) {
+// A finished call's result (`stopped` in its prompt, its finish that); its conversation kept, its context's place
+// free for another call.
+function finish(model, j, stopped) {
     const done = j.r.end()
+    if (stopped) {
+        done.finish = stopped
+        j.prefill_ms = Date.now() - j.started
+    }
     const slot = model.slots[j.slot]
     slot.running = false
     if (j.key) {
