@@ -6,12 +6,14 @@ here may still be revisited. Where things are: decisions Q1 to Q9 in [section 8]
 changed and decisions R1 to R25 in [section 10](#10-what-the-domain-reads-found); the faults the reads found on the
 way, to be worked before the wider security review, in [section 11](#11-faults-found-on-the-way); the 52 smaller
 questions, approved as proposed, in [section 12](#12-the-smaller-questions); each read's detail in
-[data-model-review/](data-model-review/). Every count below was measured on the entity
-definitions of that day (framework, agent-code, dev-aide, mr-mantle, mr-boss) and on Moqui Java's (`../moqui`: the
-framework and every component under `runtime/component`). The proposals come from reading every entity's name, key,
-field list and description, not from reading every service that uses it: each one needs its domain read before it is
-carried out ([Next steps](#9-next-steps)). Where a proposal below names a decision, section 8 has what was decided,
-and it governs where the two differ.
+[data-model-review/](data-model-review/).
+
+How it was made: a first pass read every entity's name, key, field list and description (the counts in sections 1
+and 6 were measured that day on the definitions of the framework, agent-code, dev-aide, mr-mantle and mr-boss, and on
+Moqui Java's in `../moqui`) and made proposals; the user decided on them; eleven domain reads then checked each
+proposal against the services, scripts, screens and data, and the user decided what they raised. Sections 3 to 7
+were rewritten on 2026-12-12 to carry the decisions and what the reads found; section 10 keeps the record of how the
+first pass changed.
 
 The bulk of the 0.1.0 functionality is in place, there are no production systems, and the only cost of a change to the
 model is the Moqui Java migration (an ETL set, to be built once the model is settled;
@@ -76,440 +78,396 @@ rule the model is checked against from the first release on ([F2](#7-framework-s
 | | Moving a meaning from one field to another (older members keep writing the old one) |
 
 So what has to be right before the release is exactly: **keys, names, types, and which entity a fact lives in**.
-Everything else can wait. Sections 3 to 6 take them.
+Everything else can wait. Sections 3 to 6 take them, as decided; a parenthesis such as (Q1), (R8) or (12, #15) names
+the decision in section 8, section 10 or section 12.
 
 ## 3. Keys
 
-Key arity now: 935 entities with one key field, 400 with two, 142 with three, 46 with four, 3 with five. The single
-and two- and three-part keys are mostly sound. The problems are in what the parts are.
+Key arity when the review began: 935 entities with one key field, 400 with two, 142 with three, 46 with four, 3 with
+five. The single and the two- and three-part keys are mostly sound. The problems were in what the parts are. Each item
+below is what is decided, with the decision's number.
 
 ### K1. A date in the key (115 entities: 79 legacy, 36 new)
 
-The `[a, b, fromDate]` pattern is the most common reason a Moqui key has had to change. `fromDate` is not identity:
-correcting it is a delete and a create; its precision differs by database; screens carry it in URLs; almost nothing can
-refer to the row (of the 115, only `OrderDecision` and `EmploymentPayHistory` are the target of a `one` relationship);
-and the audit log keys the row by a timestamp. The model already moved away from it: 132 new entities have `fromDate`
-as an ordinary field under a sequenced id, and `ProductBomItem` replaced `ProductAssoc` for bills of material with
-`bomItemId`, `replacesBomItemId` and dates as fields. The 115 fall into four classes:
+`fromDate` is not identity: correcting it is a delete and a create, its precision differs by database, screens carry it
+in URLs, almost nothing can refer to the row, and the audit log keys the row by a timestamp. The rule (Q1, kept after
+the reads as R10, with R18 for the authorization joins):
 
-| Class | Count | Examples | Proposal |
-|---|---|---|---|
-| Dated association `[a, b, (type), fromDate]` | 58 legacy, 13 new | `PartyContactMech`, `WorkEffortParty`, `ProductCategoryMember`, `UserGroupMember`, `ProductStoreCategory`; new `ReturnParty`, `ContactBookParty`, `EmailAccountUser` | Decided (Q1): the natural key without the date (`[partyId, contactMechId, contactMechPurposeId]`), `fromDate` and `thruDate` ordinary fields, one row per key. A sequenced id named for the entity only where the domain read finds that two separate periods for one key are a real case. |
-| Dated settings row `[owner, fromDate]` | 2 legacy, 17 new | `EmploymentSalary`, `PayGradeSalary`; new `PurchasePolicy`, `MaintenancePolicy`, `ProductionPolicy`, `WarehousePolicy`, `ProductCatalogSetting` | A sequenced id, as most new policies already have (`salesPolicyId`). See [M4](#m4-policies-and-settings-47-entities). |
-| An event keyed by its time `[owner, someDate]` | 19 legacy, 2 new | the six `*Note`, `OrderDecision`, `AssetMeter`, `PartyBadgeScan`, `UserLoginHistory`, `SystemMessageError`, `EmploymentPayHistory` | A sequenced id. Two events in one millisecond (an import, a job) collide today. The notes go to [M2](#m2-notes-8-entities-and-a-second-model). |
-| A period that is the identity `[dims, day]` | 4 new | `InvoiceScheduleOccurrence`, `MapProviderDayCount`, `LlmUsageDaily`, `AgentHarnessUsageDaily` | Keep the two-part ones: the day is what the row is. The roll-ups with dimension lists are [K2](#k2-a-match-dimension-in-the-key). |
+- **A dated association of entity ids keeps its natural key without the date**, `fromDate` and `thruDate` ordinary
+  audited fields, one row per key.
+- **It is an exception, with a sequenced id named for the entity, when something reads the row as of a date other
+  than now, or relies on several periods for one key.** That test is the reads'; it is what an association added
+  later is held to.
+- **A dated settings row and an event keyed by its time get a sequenced id.**
+- **A period that is the row's identity stays in the key** (`InvoiceScheduleOccurrence [invoiceScheduleId,
+  occurrenceDate]`, `MapProviderDayCount`, and `LocationTrailPoint`, whose write is an upsert on the time).
 
-The full lists are in the [appendix](#date-in-the-key-by-class). The cost is in the legacy associations: the 115
-entities are named about 4,500 times in services, screens, scripts and Rust (3,700 for the legacy ones), led by
-`WorkEffortParty` 540, `UserGroupMember` 254, `RequestParty` 248, `ContactListParty` 217, `PartyContactMech` 198,
-`WorkEffortAssoc` 182, `UserGroupPermission` 182.
+What the reads classified:
 
-What the decision (natural keys by default, [Q1](#8-decisions)) asks of the code and of the migration:
+| | Entities |
+|---|---|
+| Natural key | `PartyContactMech`, `PartyClassificationAppl`, `PartyGeoPoint`, `ContactBookParty`, `FacilityContactMech`, `FacilityParty`, `FacilityFeature`, `FacilityGroupMember`, `SalesLeadSourceBinding`, `ReturnParty`, `ProductParty`, `ProductCategoryFeatGrpAppl`, `ProductFeatureGroupAppl`, `ProductStoreFacility`, `ProductStoreParty`, `ProductStoreGroupMember`, `ProductStoreGroupParty`, `ProductPriceListParty`, `WorkEffortProduct` (with `typeEnumId` added to the key), `WorkEffortAssetAssign`, `WorkEffortContactMech`, `WorkEffortGitRepository`, `RequestParty`, `RequirementParty`, `RequestTag`, `ContactListParty`, `GlAccountCategoryMember`; in the framework `UserGroupMember` and `UserGroupPermission` (R18: earlier periods in `AuthzHistory`), `EmailAccountUser`, `PhoneNumberUser`, `AgentPresenterDirector` |
+| Sequenced id: an exception | `WorkEffortParty` (a time entry reads the assignment at its own start), `WorkEffortAssoc` (sprints; its routing standards and recurrence instances leave it, R16), `ProductAssoc`, `ProductCategoryMember` (prices and tax read membership at an order's date), `ProductFeatureAppl`, `ProductCategoryRollup`, `ProductStoreProduct`, `ProductStoreCategory`, `ProductSubscriptionResource`, `AssetPartyAssignment`, `SalesOpportunityParty`, `EmplPositionParty`, `EmploymentBenefit`, `EmplPositionClassSkill`, `MarketingCampaignParty` |
+| Sequenced id: a settings row | `PurchasePolicy`, `WarehousePolicy`, `SupplierScorecardPolicy`, `SupplierScorecardCriterion`, `ProductCatalogSetting`, `ProductPricingSetting`, `ProductVariantSetting`, `ProductStoreSetting`, `ProductStoreEmail`, `ProductionPolicy`, `ProductionReason`, `MaintenancePolicy`, `MaintenanceScheduleTerm`, `MaintenanceTeamDefaults`, `WorkEffortStepPolicy`, `TaxAuthorityParty`, `EmploymentSalary`, `PayGradeSalary`, `ContactListPolicy`, `MarketSegmentFilter`, `ScreenPathAlias` |
+| Sequenced id: an event | `AssetMeter` (its key refuses two meters read at one time), `EmploymentPayHistory`, `EmploymentLeave`, `TrackingCodeVisit`, `UserLoginHistory`, `UserPasswordHistory`, `SystemMessageError`, `EntitySyncHistory`, `DeployedComponentHistory` |
+| Another form | `WorkEffortProcessPolicy` becomes an extension keyed by `workEffortId` (it never gets a second row); `ContactListEmail` moves onto `ContactListPolicy`; the terminal entities are keyed by `userId` (fault S1) |
+| Leaves the model | The six `*Note` entities (M2); `OrderDecision` and `OrderDecisionReason` (M5); and those commented out as unwritten (M10): `ProductWorkEffort`, `AssetStandardCost`, `PartyCarrierAccount`, `ProductCategoryParty`, `MarketInterest`, `TaxAuthorityAssoc`, `GlBudgetXref`, `GlAccountParty`, `BillingAccountParty`, `FinancialAccountParty`, `EmplPositionResponsibility`, `EmplClassResponsibility`, `SubscriptionDelivery` |
 
-- A key has one row, so a service that ends an association and later makes it again updates the row (a new
-  `fromDate`, `thruDate` cleared) where it creates a second row today. The earlier period is in the audit log, so
-  `fromDate` and `thruDate` are audited on these entities. The domain read lists the services that create a second row.
+The date-keyed entities not named here (the first pass's whole list is in the
+[appendix](#date-in-the-key-by-class)) are classified in their domain's file, section 2.
+
+What the natural key asks of the code and of the migration:
+
+- A key has one row, so a service that ends an association and later makes it again updates the row (a new `fromDate`,
+  `thruDate` cleared) where it creates a second row today. An address change makes a new `ContactMech`, so a second
+  row comes only from remove and add again. The writers to change are listed in each file: eight service files for
+  `PartyContactMech`, about ten for `ContactListParty`, the catalog's shared dated-row writer (`saveDated`), which then
+  works in two modes, and a handful in the order and people domains.
+- The earlier period is in the audit log, which must first be able to hold it (R21, [F6](#7-framework-support)): the
+  case volume report and the access review read history from there, and the sprint report already reads
+  `WorkEffortAssoc`'s audit rows by its natural-key layout.
 - A Java database may hold several rows for one key. The ETL keeps the one in effect (else the latest) and writes the
   earlier periods as audit rows.
-- An exception gets a sequenced id: an association where two separate periods must both be rows (a product in a
-  seasonal category twice, a party's repeated assignment that is billed by period). Where it has one, a legacy row's
-  id is generated by the ETL; nothing refers to these rows, so it can make ids freely, unless it must be re-runnable
-  during a cutover, in which case the id is derived from the old key (a hash) or kept in a map.
+- For an exception, a legacy row's id is generated by the ETL; nothing refers to these rows, so it can make ids
+  freely and keeps them in its key map.
+- `PurchasePolicy` and `WarehousePolicy` use the row's `fromDate` as the concurrency token (`expectedFromDate`) in
+  services and screens, which is most of the cost of their sequenced id.
+
+Twice during the port a natural key had to gain a date because a feature became effective dated
+(`ProductStoreProduct`, `EmplPositionClassSkill`). After the release that is a change section 2 refuses, so the test
+above is applied when an association is designed, not after.
 
 ### K2. A match dimension in the key
 
-A table that is searched for "the most specific row that matches" will be given another dimension later, and that is
-a key change when the dimensions are the key.
+A table searched for a matching row is given another dimension later, and that is a key change when the dimensions
+are the key.
 
-- `WarehousePolicy [organizationPartyId, policyType, facilityId, productId, fromDate]`: five parts, one a free string,
-  two that mean "any" when not set. A policy by product category would change the key.
-- The ledger configuration, all legacy: `PaymentTypeGlAccount [paymentTypeEnumId, organizationPartyId, isPayable,
-  isApplied]`, `InvoiceTypeTransType`, `ItemTypeGlAccount`, `PaymentInstrumentGlAccount`, `GlAccountTypePartyDefault`,
-  `ProductCategoryGlAccount`, `ProductGlAccount`. Account determination is where new dimensions arrive: the port
-  already added `facilityRequired` and `costCenterRequired` to `GlAccountOrganization` and `facilityId` and
-  `costCenterId` to `AcctgTransEntry`.
-- `ProductionReason [organizationPartyId, reasonCode, fromDate]`, `EdiControlSequence` (five parts),
-  `ForumPreference` and `ForumDeliveryPreference [siteId, partyId, scopeType, scopeId]`, `SmithyImportMap`,
-  `AgentHarnessUsageDaily [usageDate, hostInstanceId, driverEnumId, model, accountKey]`, `LlmUsageDaily`.
+- **The ledger configuration (R5).** The lookups find by field and take the first row of an unordered list; "the most
+  specific row" was never implemented. A sequenced id, the old key columns as indexed fields, for
+  `PaymentTypeGlAccount`, `PaymentInstrumentGlAccount`, `ItemTypeGlAccount`, `InvoiceTypeTransType`,
+  `TaxAuthorityGlAccount` and `VarianceReasonGlAccount`; the natural key for the other six
+  ([Accounting, 2.3](data-model-review/Accounting.md)); no dates now. `GlAccountTypePartyDefault` is retired (R25). The
+  cost is three writers and about 230 seed rows.
+- **Others.** A sequenced id for `WarehousePolicy` and `ProductionReason` (K1), `EdiControlSequence`, `LlmUsageDaily`
+  and `AgentToolPolicy` (12, #17). The forum's preference keys and the import maps are in
+  [Marketing-Public](data-model-review/Marketing-Public.md).
+- **A type in the key.** `PartyIdentification`, `AssetIdentification`, and `ProductIdentification` with
+  `ProductOtherIdentification` as one entity, each get a sequenced id (12, #1): one identifier per type was too narrow,
+  which is why the second product entity exists.
 
-Proposal: a sequenced id for every rule table and every roll-up with more than one dimension, the dimensions as
-indexed fields. The ledger configuration is the costly part (legacy, with an ETL mapping); it is also the part most
-likely to grow.
+### K3. One key name for unrelated entities
 
-The same fault in a milder form is **a type enumeration in the key** (78 entities, 61 legacy): `[productId,
-productIdTypeEnumId]` allows one identifier per type, and the legacy model already had to add
-`ProductOtherIdentification` with a sequenced id because that was too narrow. Proposal: `ProductIdentification` and
-`ProductOtherIdentification` become one entity with a sequenced id; `PartyIdentification` and `AssetIdentification`
-get one too. The rest of the 78 are read in the domain pass: a type in the key is right only where one row per type is
-a rule of the business.
-
-### K3. One key name for unrelated entities (about 40 names, about 100 entities)
-
-In Moqui a key field's name says which entity it refers to: relationships map keys by name, and forms, documents and
-REST paths follow. About 40 single-key names are now the key of two or more unrelated entities: `deliveryId` of eight
-(`MessageDelivery`, `ForumDelivery`, `VaultDelivery`, `AgentPushDelivery`, `AgentWebhookDelivery`,
-`ReportRecipientDelivery`, `AlertRecipientDelivery` and the legacy shipment `Delivery`), `importId` and `previewId` of
-four each, `requestId` (`Request`, and `ForumDataRequest`, `AgentSecretRequest`), `assetId` (`Asset`, and
-`SmithyReleaseAsset`), `subscriptionId` (`Subscription`, and `WebPushSubscription`), `fulfillmentId`, `shareId`,
-`runId`, `artifactId`, `datasetId`, `targetId`, `actionId`, `invitationId`, `tagId`, `themeId`, `linkId`,
-`occurrenceId`, `responseId`, `redirectId`, `outboxId`, `environmentId`, `clientId`, `grantId` and others
-([appendix](#shared-key-names)).
-
-Proposal: every entity's own key is named for the entity (`messageDeliveryId`, `forumDataRequestId`); a name is shared
-only by an extension entity ([K5](#k5-extension-entities-keep-and-use-more)). All but a handful are new entities, so
-there is no migration cost, and a rename is never possible later. The generic second parts (`itemSeqId` on four
-entities, `seq`, `rowSeqId`) get the same treatment.
+A key field's name says which entity it refers to. About 40 single-key names were the key of two or more unrelated
+entities ([appendix](#shared-key-names)). The rule: an entity's own key is named for the entity
+(`messageDeliveryId`, `forumDataRequestId`), and a name is shared only by an extension (K5). The renames are in each
+domain's file, section 2. The largest is in the framework's agent, LLM and maps entities, which use bare names
+(`runId` in 169 files, `clientId`, `endpointId`, `shareId`, `importId`; `approvalId` would collide with Mantle's
+`Approval`): 12, #15. Chat and calls already follow the rule. A legacy entity keeps its name where a new one collides
+with it.
 
 ### K4. Text that can change in the key
 
-154 key fields are `text-medium` (VARCHAR 255). Most are honest names (`jobName`, `topic`, an entity name). Some are
-values that move: file paths (`ResourceFavorite`, `ResourceTagMember` and `ResourceRecent [userId, driveId, path]`,
-`ResourceDriveRecordFolder`, `DevArtifactRef [filePath, refSeqId]`, `PublicThemeReleaseFile`), host names, a model
-name. Renaming the file is then a key change in several tables. Proposal: a new rule, no path, URL or display name in
-a key; a sequenced id with a unique index on the natural columns where the table is not written by older members.
-These are framework feature tables with no migration cost; lower priority than K1 to K3.
+The content read checked every text key: most are immutable by nature (a git object id, a job name) or belong to a
+rebuilt table, and all fit MySQL's 3,072 bytes (`AlertNotification` is at 3,060). What changes:
 
-### K5. Extension entities: keep and use more
+- The drive path tables are rewritten by one service on a rename and orphaned by a move or a delete: a sequenced id
+  for `ResourceFavorite` and `ResourceTagMember` (12, #11). `ResourceRecent` is disposable.
+- Git object ids are 63 characters and a key part; SHA-256 needs 64: a wider type now (12, #12).
+- The terminal entities are keyed by a username that can be edited: `userId` (12, #13; fault S1).
+- The legacy screen and form location keys stay. The port renamed the components those locations name, so the ETL
+  rewrites them.
 
-About 50 key names are shared on purpose: an entity keyed by another's key, holding what one kind of the parent needs.
-`workEffortId` has ten (`MaintenanceWorkOrder`, `TrainingSession`, `PersonGoal`, `ChecklistTemplate`, `ChecklistStep`,
-`EmploymentChecklist`, `ApplicationInterview`, `CollectionActivity`, `RegistrationEvent`, `WorkEffortRecurrence`);
-others are `CaseProfile` and `PeopleCase [requestId]`, `ExpenseClaim [invoiceId]`, `WorkCenter [facilityId]`,
-`SavedReply [emailTextBlockId]`, `ForumCategory [contactListId]`, `ForumTopic [rootCommEventId]`. This is the model's
-best pattern for the goal: a feature adds a table, and the general entity is untouched. Two proposals:
+### K5. Extension entities
 
-- Make it the stated rule for a feature's facts about a general entity, and name the type value that implies each
-  extension.
-- Apply it where the port did not: `WorkEffort` took 53 new columns, 49 of them for production and its methods
-  (`method*`, `production*`, and the demand, routing and work center links), while maintenance put its facts in
-  `MaintenanceWorkOrder`. Move them
-  to `ProductionRun [workEffortId]` and `WorkEffortMethod [workEffortId]`. The same question for `OrderHeader`'s
-  eleven `recur*` fields, `PhysicalInventory`'s `scope*` fields and `AppInstance` (48 fields).
+An entity keyed by another's key, holding what one kind of the parent needs, is the model's best pattern for the goal:
+a feature adds a table and the general entity is untouched. About 50 key names are shared this way already
+(`workEffortId` by ten entities). It is the rule for a feature's facts about a general entity. Decided extensions:
 
-### K6. What stays natural
-
-Kept as they are, and the form for new ones: an association of two or three entity ids with no date (`OrderPartParty`,
-`InvoiceParty`, `ShipmentParty`, `ProductGlAppl`, `CalendarWorkEffort`); a header and its lines by a secondary sequence
-(`[orderId, orderItemSeqId]`, `[chatRoomId, eventSeq]`, `[runId, stepSeq]`); an extension by its parent's key; a
-registry by its code-owned name.
-
-## 4. What is similar and could be one
-
-Each item says what there is, the proposal, and the migration cost: **none** when every entity is new, **ETL** when a
-legacy entity changes.
-
-### M1. Content (33 entities, 22 of one shape)
-
-Twenty-two `*Content` entities have the same fields: an id, the owner's id, `contentTypeEnumId`, `contentLocation`,
-`description`, `contentDate`, `userId`. Fourteen are new (`AssetContent`, `ReturnContent`, `PayslipContent`,
-`QualityInspectionContent`, `EmploymentContent` and the rest), eight legacy. Five of the 33 are something else under
-the name (`CampaignContent`, `MessageTemplateContent`, `ShipmentPackageContent`). Six have real facts of their own and
-stay:
-`ProductContent` and `ProductCategoryContent` (locale, store, sequence, review), `OrderContent` (item, party, viewed),
-`ShipmentContent` (package, route segment), `PartyContent`, `WorkEffortContent` (other entities refer to it).
-
-Proposal: one `RecordContent` (a sequenced id, `recordEntityName`, `recordId`, the shared fields, and `fromDate`,
-`thruDate`, `sequenceNum`), under the record registry that already exists for this purpose and has been through the
-security review: `RecordLinkType [recordEntityName]` says which entities may be linked and how a record's visibility is
-decided. The fourteen new ones merge at no cost; the eight plain legacy ones (`InvoiceContent`, `PaymentContent`,
-`PaymentMethodContent`, `AgreementContent`, `RequestContent`, `FacilityContent`, `CommunicationEventContent`,
-`AssetMaintenanceContent`) are an ETL mapping each. The cost on the other side: no foreign key to the owner, and a view
-entity joins on the id with a condition on the entity name. Cost: none for 14, ETL for 8. Decision
-[Q2](#8-decisions).
-
-### M2. Notes (8 entities, and a second model)
-
-Six legacy `*Note [owner, noteDate]` entities, two new ones with sequenced ids, and beside them the newer way: a note
-as a `CommunicationEvent` filed on any record by `CommunicationEventRecord [communicationEventId, recordEntityName,
-recordId]`, with followers notified (`RecordFollower.notifyNotes`). Both are in use (the legacy note entities are
-named 165 times in code). Proposal: one model, the communication event on a record; the legacy notes become events in
-the ETL. Cost: ETL for 6. Decision [Q3](#8-decisions).
-
-### M3. References to any record
-
-The pair (entity name, id) is how a new entity points at "some record", and it is spelled at least six ways:
-`recordEntityName`/`recordId` (14 entities), `sourceEntityName`/`sourceId` (8), `contextEntityName`/`contextId`,
-`recordEntity`/`recordId` (`UserRecentRecord`), `recordType`/`recordId` (`ExternalAccessCapability`),
-`sourceType`/`sourceId`, `targetKindEnumId`/`targetId`, `methodEntityName`/`methodId`, `rateEntityName`/`rateId`,
-`scopeType`/`scopeId`. Four joins have the same shape: `WorkEffortRecord`, `RequestRecord`,
-`CommunicationEventRecord`, `EmailMessageRecord`.
-
-Proposal: one spelling (`recordEntityName`, `recordId`, a prefix when an entity has two), the full entity name always,
-the id always the single key of a registered `RecordLinkType`, and `id` as its type. This is the convention M1, M2, M5,
-M9 and tags (below) stand on. It is also what the migration must know about: an ETL that renames an entity has to
-rewrite these columns, so the registry is its list. Cost: none.
-
-### M4. Policies and settings (47 entities)
-
-33 `*Policy` and 14 `*Setting` entities, all but three new, in three forms:
-
-- A wide typed row per organization or other owner, dated: about thirty, eleven of them keyed by the owner and
-  `fromDate` and the rest by a sequenced id. Some carry `changeReason` and `changedByUserId`, some
-  `createdByUserId`, some a `previous*Id` chain, some none.
-- A name and a value: `PartySetting` with `PartySettingType` (legacy, typed and validated), `ProductStoreSetting`,
-  `WorkEffortSetting`, and in the framework `AgentCodeSetting`, `AgentProjectSetting`, `DevAideSetting`,
-  `AgentCodePolicy`, `InstancePreference` with its registry `InstanceSetting`.
-- One undated row per organization with a column per switch: `PartyAcctgPreference` (45 fields, 23 new).
-
-Proposal, not a merge into name and value (the typed columns are worth keeping): one form for the first group, a
-sequenced id, `organizationPartyId` and any narrower scope as fields, `fromDate`, `thruDate`, `changeReason`,
-`createdByUserId`; the rule that a setting the product's code reads is a typed column on its domain's policy, and a
-setting an add-on or a customer defines is a `PartySetting`; and in the framework, the three instance-wide name and
-value tables (`AgentCodeSetting`, `DevAideSetting`, `AgentCodePolicy`) become `InstancePreference` rows described by
-`InstanceSetting`. Cost: none, except `ProductStoreSetting`'s key (K1).
-
-### M5. Approvals and decisions (about a dozen forms)
-
-`PeopleApproval` with `PeopleApprovalPolicy` and `PeopleApprovalDecision`; `PurchaseApprovalPolicy` and
-`PurchaseApprovalDecision`; `SalesApprovalPolicy` with the legacy `OrderDecision` (ten fields added);
-`ReturnAuthorizationDecision`, `OrderChangeDecision`, `WarrantyDecision`, `CreditHoldDecision`, `MarketingDecision`,
-`MethodReleaseDecision`, `WorkEffortApproval`, `BudgetReview`; and the same facts as columns on the document
-(`approvedByUserId`, `approvedDate`, `isSelfApproved`, `approvedRevision`) on `Invoice`, `PaymentRun`,
-`ProductStandardCost`, `WorkCenterRate`, `ProductionDowntime` and others. They share a subject and its revision, the
-policy in effect, the outcome, who decided as a user and as a party, when, why, an operation key and a superseded
-date. Separation of duties is kept beside them as text lists of user ids (`changedByUserIds`, `draftedByUserIds`,
-`preparedByUserIds`).
-
-Proposal: one Mantle approval model generalized from `PeopleApproval` (it already has the subject as an entity name
-and id with a revision, ordered steps by policy, and one decision per step): `ApprovalPolicy` (steps), `Approval` (a
-request on a record at a revision), `ApprovalDecision`. A domain's extra facts (a warranty's coverage, a credit
-decision's exposure) go in an extension keyed by the decision. One model gives one list of what waits for a user and
-one rule for who may not approve their own work. Cost: none, except `OrderDecision` and `BudgetReview`, which are
-ETL. The largest merge here in work and in value. Decision [Q4](#8-decisions).
-
-### M6. Operation keys, receipts and previews
-
-`operationKey` is a field of 59 entities in four types (`text-medium` 23, `text-short` 20, `id` 13, `id-long` 3), with
-a unique index that includes it on six. Beside it: `idempotencyKey` (6), `requestKey` (3), `clientRequestId`,
-`eventKey`, and four receipt entities, `OperationResult [operationKey]` in the framework, `PostingOperation` and
-`ProductCatalogOperation` in Mantle, `ForumOperationReceipt`, and `ClientRequestRef [userId, serviceName, clientRef]`.
-Four "review, then confirm what was reviewed" entities share another shape (`inputFingerprint`, `requestJson`,
-`resultJson`, an expiry, the user): `PaymentReview`, `JournalPreview`, `AssetRevaluationPreview`,
-`ProductCostCalculation`.
-
-Proposal: one field name and one type; a unique index wherever the key is what makes a retry safe (the 53 without one
-are to be read: each either relies on a receipt entity or can race); the framework's `OperationResult` as the one
-receipt (the Mantle ones become extensions keyed by it or go); one preview entity. Cost: none.
-
-### M7. Queues, deliveries and retries
-
-A row waiting to be sent, with tries and a lease, exists as `ServiceOutbox`, `PushOutbox`, `EdgeQueueItem`,
-`EdgeMailDelivery`, `ChatBridgeDelivery`, `AgentPushDelivery`, `AgentWebhookDelivery`, `ReportRecipientDelivery`,
-`AlertRecipientDelivery`, `EmailRemoteChange`, in Mantle `MessageDelivery` (with attempt, receipt and report),
-`ForumOutbox` and `ForumDelivery`, `CampaignRecipient`, `StoreItemFulfillment`, and the legacy `SystemMessage`. The
-fields have drifted: `attemptCount` (23 entities), `attempts`, `tries`, `placementTries`, `failedTries`;
-`nextAttemptDate`, `nextTryDate`, `nextRetryDate`, `nextCheckDate`; `leaseOwner` with `leaseExpiresDate`, `leaseUntil`,
-`leaseUntilDate`, `claimKey`; `lastError`, `lastErrorText`, `failureMessage`.
-
-Proposal in two parts. In Mantle, `MessageDelivery` is the one record of a message to a recipient on a channel, and
-the forum's deliveries and the dunning, quote and registration notices use it (`CampaignRecipient` already links to
-it). In the framework, one field set for a retried row (`attemptCount`, `nextAttemptDate`, `lastAttemptDate`,
-`lastError`, `leaseOwner`, `leaseExpireDate`), checked by the lint, and a read of which of the ten could be
-`ServiceOutbox` rows. Cost: none.
-
-### M8. Small repeated mechanisms in the framework
-
-| What | Entities | Proposal |
+| General entity | Extension | Fields |
 |---|---|---|
-| Named locks and leases | `ServiceJobRunLock`, `ScreenScheduledLock`, `AlertRuleLock`, `MonitorScopeLock`, `CallLimitLock`, `LlmQuotaLock`, `EdgeSenderLock`, `AcmeOrderLock`, `GitLease`, legacy `ServiceParameterSemaphore`; the expiry is `leaseExpireDate`, `leaseUntil`, or an integer `claimedUntil` | One `NamedLock [lockScope, lockKey]` with holder and expiry: one place to see and clear a stuck lock. `ResourceLock` (WebDAV), `GitLfsLock` and `ArtifactTarpitLock` are features and stay. |
-| Attempt counters and rate windows | `AccountAttempt [bucketId]`, `VoiceAuthFailure`, `VoicemailPinFailure`, `KioskAttempt`, `SmsSendCount`, `ChatBridgeMediaDay`, `MapProviderDayCount` (the day is a `date` in one and text in two) | One counter by bucket and window, as `AccountAttempt` already is. |
-| One-use codes and tokens | About 20: `UserAppCode`, `RegistrationChallenge`, `ClientPairingCode`, `EdgePairingCode`, `ChatAddressLinkCode`, `SqlRunToken`, `ForumOptOut`, `ForumReplyToken`, `MarketingTrackingToken`, `SubscriptionRequestToken`, `ContactListToken` and more; named `tokenHash` (19), `tokenDigest`, `codeHash`, `capabilityDigest` | One name for the stored hash and one for the expiry everywhere. One entity for the simple ones (a hash, a purpose, a subject, an expiry, a used date), the purpose part of the lookup so a token of one kind is never taken as another; the capabilities with state of their own stay. A security change: review it as one. |
-| Import staging | `AttendanceImport` and rows, `PayrollExchangeBatch` and rows, `AudienceImport` and items, `StatementImport` (rows as JSON), `CurrencyRateImport`, beside the framework's `EtlRun` and `EtlRunError` | A file import with an outcome per row is an `EtlRun` with rows; the domain keeps its header facts in an extension keyed by the run. The large importers (Overture, forum, Smithy) stay. |
-| Shares and members | `CalendarShare`, `ContactBookShare`, `ResourceShare`, `ResourceDriveMember`, `EmailAccountUser`, `TerminalSessionShare`, `AgentProjectMember` | One field set (`userId`, `userGroupId`, `permissionEnumId`, `fromDate`, `thruDate`) and a sequenced id; not a merge, since each is read on its own hot path. |
+| `WorkEffort` | `WorkEffortMethod`, `ProductionRun`, `ProductionOperation` | 14, 25 and 10 of the 49 production fields the port added; no view selects any of them |
+| `WorkEffort` | `WorkEffortProcessPolicy [workEffortId]` | The process policy, which never gets a second row |
+| `Request` | `OrderChangeRequest`, `WarrantyClaim` | 12 and 1 of the 14 fields the port added |
+| `OrderHeader` | `OrderRecurrence` | The twelve `recur*` fields |
+| `PhysicalInventory` | `InventoryCount` | The 22 count fields |
+| `EmploymentChange` | `EmploymentChangePay` | The four salary fields, which have their own read rule |
+| `EmailMessage` | `EmailMessageRemote` | The three IMAP fields; the other added fields stay |
+| `ScreenScheduled` | `ReportSchedule` | The seven fields the port added |
+| Cached and configuration rows | `AgentTriggerState`, `MeshRadioState`, `MapLayerSource`, `MapOverlayTiles` and six small ones | Running state (D4) |
 
-Cost: none for all of these.
+Two uses of `WorkEffortAssoc` become entities of their own (R16): `RoutingOperationStandard`, with the eleven routing
+fields, a real id that `MethodReleaseItem` names, and its predecessors as a join; and `WorkEffortRecurrenceInstance`.
 
-### M9. Reuse that is missing in Mantle
+### K6. What stays natural, and what the rule does not bind
 
-- **Status flow.** `CaseStatusMapping` and `CaseTransition` (a workflow, a status, a status it may move to, flags)
-  repeat `StatusFlow`, `StatusFlowItem` and `StatusFlowTransition`, with the workflow an enumeration. Proposal: a case
-  workflow is a `StatusFlow`, the labels and flags in extensions keyed as the flow's rows are.
-- **An organization's view of a shared value.** `MarketingVocabulary`, `ReturnReasonPolicy`, `ServiceRequestType`,
-  `ProductionReason`, `CaseStatusMapping` and `MaintenanceLookupApplicability` each say that an organization uses a
-  shared enumeration or status value, under its own label, in its own order, from a date. Proposal: one
-  `OrganizationEnumeration` for the label, order, dates and customer-facing text, the domain's extra flags in an
-  extension.
-- **Status against enumeration.** A lifecycle is `statusId` to a `StatusItem` on 182 entities, `statusEnumId` or
-  `stateEnumId` to an enumeration on 38, and a bare `state` on 23 (14 typed as an id, 9 as text). Proposal: a
-  lifecycle is always a `StatusItem` named `statusId` (it gets a flow, transitions and the audit of each change); an
-  enumeration classifies.
-- **Tags.** Six models: `RequestTag`, `ForumTag` with `ForumTopicTag`, `ResourceTag`, `AgentConversationTag`,
-  `EmailLabel`, `WorkEffortCategoryAppl`. Proposal for Mantle: one tag on any record under M3.
-- **Holds.** `OrderHoldReason` and `InvoiceHold` are one shape (placed by, released by, a reason, a comment).
-- **Consent and suppression.** Whether a message may go to someone is answered by `PartyConsent`, `ContactListParty`'s
-  status, `MessageSuppression`, `SubscriptionRequest`, the framework's `SmsOptOut`, `ForumOptOut` and
-  `ForumDeliveryPreference`. Proposal: `PartyConsent` (a party and a purpose) and `MessageSuppression` (a destination)
-  are the two records every sender checks; the others write them.
-- **Repeated billing.** Four ways: `OrderHeader`'s `recur*` fields, `InvoiceSchedule` with its occurrences,
-  `StoreRecurringContract` with its renewal occurrences, and the legacy `Subscription`. This needs a design decision
-  before the release more than a merge; it is for the accounting and commerce domain pass.
-- **Working hours.** `WorkingSchedule` with lines (people), `CommsSchedule` with rules (calls, in the framework) and
-  the calendars that service levels and work centers name.
+Kept, and the form for new ones: an association of two or three entity ids, dated or not, that passes K1's test; a
+header and its lines by a secondary sequence (`[orderId, orderItemSeqId]`, `[chatRoomId, eventSeq]`, which is
+allocated under the room's row lock and is sound in a cluster); an extension by its parent's key; a registry by its
+code-owned name.
 
-### M10. Parallel legacy and new models
+Two marks on an entity say the rule binds it differently (R19). **`rebuilt`**: the server can drop the table and fill
+it again from its source (the artifact index, imported Overture places, recent lists); it is exempt from migration and
+from the key rule, and an upgrade may replace it under a new name. **`runtime`**: cluster and session state (sessions,
+registrations, locks); it is exempt from migration only, and its keys follow the rule, since members on two versions
+share it during a rolling upgrade. The lists are in the three framework files.
 
-Where the port built a new model beside a legacy one, the migration cannot be designed until each legacy entity is
-one of: still the record, history the ETL fills and nothing writes, or converted by the ETL and removed.
+## 4. What becomes one
 
-| Area | Legacy (times named in code) | New |
+Each item is what is decided. "ETL" marks a change to a legacy entity.
+
+### M1. Content: `RecordContent` (Q2)
+
+One `mantle.record.RecordContent` takes the 22 plain `*Content` entities: a sequenced id, `recordEntityName`,
+`recordId`, the content type, location (`text-long`), description, date, user, and `fromDate`, `thruDate`,
+`sequenceNum`, `isImmutable`, `recordRevision` and `audienceEnumId` (12, #24). It is sketched in
+[Party, 3](data-model-review/Party.md). The 14 new ones merge with no migration; the 8 plain legacy ones
+(`InvoiceContent`, `PaymentContent`, `PaymentMethodContent`, `AgreementContent`, `RequestContent`, `FacilityContent`,
+`CommunicationEventContent`, `AssetMaintenanceContent`) through the ETL. `ProductContent`, `ProductCategoryContent`,
+`OrderContent`, `ShipmentContent` and `WorkEffortContent` stay; `PartyContent` keeps the party's typed slots and its
+uploaded files move (12, #25).
+
+It costs more than the first pass counted. Twenty content entities are already registered record types ruled in code
+beside their records, so the registry gains a rule "seen as the record the row names" and three columns. The merged
+entities' ids collide, so the ETL makes new ids and keeps a map. `RequestContent` and `EmploymentApplicationContent`
+decide their audience by type or a flag, which is why the audience field is on the row. `ExpenseClaimItem` has a
+foreign key to `InvoiceContent`. A row is ended, not deleted, so the trash's copy of the row goes.
+
+### M2. Notes are communication events (Q3)
+
+The six legacy `*Note` entities leave the model and the ETL converts their rows. A note on a party is linked by
+`CommunicationEventParty` with the role `_NA_`; a note on any other record by `CommunicationEventRecord`. The legacy
+`internalNote`, and the internal messages of a case, are `audienceEnumId` on `CommunicationEvent` (R6, R12):
+**internal, external, public**, external meaning the outside parties of the record as its roles say, an empty value
+reading as internal. It replaces five copies of a rule that infers audience from the event's type, and three audience
+enumerations. `PerformanceNote` and `ForumReviewNote` stay entities (12, #38). The party search document indexes note
+events in place of `PartyNote` (12, #42).
+
+### M3. References to any record: `mantle.record` (R3)
+
+One spelling for a pointer to "some record": `recordEntityName` (the full name) and `recordId` (the single key of a
+registered type), a prefix where an entity has two. `RecordLinkType`, `ConfidentialRecordType`, `RecordFollower`,
+`RecordContent` and a record tag live in the new package `mantle.record`; `CommunicationEventRecord`,
+`WorkEffortRecord`, `RequestRecord` and `EmailMessageRecord` stay in their own entity's package. The registry admits
+a type whose visibility is a site's (12, #49). The tag gets a definition entity with an owner organization (12, #40).
+A field that names a kind the code owns, not an entity (`ExternalAccessCapability.recordType`), is not respelled. The
+framework takes the same field names and gets no registry of its own before the release. The registry is also the
+migration's list of columns to rewrite when an entity is renamed.
+
+### M4. Policies and settings
+
+- **One form for a dated policy:** a sequenced id, `organizationPartyId` and any narrower scope as fields, `fromDate`,
+  `thruDate`, `changeReason`, `createdByUserId`. The settings rows of K1 take it.
+- **A setting the product's code reads is a typed column** on its domain's policy. `PartyAcctgPreference`'s new
+  switches go to a dated `AccountingPolicy` (13) and to other domains' policies (10) (12, #22). `PartySetting` and
+  `WorkEffortSetting` keep scalar values; the JSON and ids held in them become typed fields (12, #29).
+- **In the framework,** `InstancePreference.preferenceValue` is widened to `text-long` and `AgentCodeSetting`,
+  `DevAideSetting` and `AgentCodePolicy` become its rows, described by `InstanceSetting` (12, #23).
+- `PlanSchedule` gets a sequenced id (12, #6); `EventRegistrationPolicy` is renamed `EventRegistrationOffer` (12, #5).
+
+### M5. One approval model: `mantle.approval` (Q4, R4, R14)
+
+Designed in [People, 3.5](data-model-review/People.md): `ApprovalKind`; `ApprovalPolicy`, a rule row per step, rows of
+one `sequenceNum` parallel, with quorum, a separate approver per step and expiry; `Approval`, a request on a record
+at a revision (one text field), with the steps that apply copied onto it when it is requested, so a policy edited
+later does not change a pending request; `ApprovalDecision`; `ApprovalContributor`, in place of the user-id lists
+that refuse self-approval today; and `ApprovalCandidate`, written by the engine, so what waits for a user is a query.
+A domain's extra facts go in an extension keyed by the decision.
+
+Folded in: People's approvals, the purchase and sales approval policies and decisions, `OrderDecision` and
+`BudgetReview` (ETL, small: no Java service wrote `OrderDecision`), the approval columns on `Invoice` and
+`PaymentRun`, `OrderChangeDecision`, `MarketingDecision`, the approval values of `ReturnAuthorizationDecision`, and
+production's and budgets' approvals, which gain the contributor rule they lack (fault S3). Not folded in: the event
+values of `ReturnAuthorizationDecision`, `InvoiceHold` release, `AccountingLockException`, `CurrencyRateProposal`,
+`PartyQualification` verification, `WarrantyDecision` (an assessment by one person; an `Approval` only for goodwill
+and overrides), `ArticleFeedback`'s review, and the framework's `AgentApproval`.
+
+### M6. One operation receipt (R8)
+
+One framework `OperationReceipt` replaces `OperationResult` and `ClientRequestRef`: keyed by a scoped operation key,
+with the user, a request hash, the result's entity and id, result JSON and a purge date. Every keyed create goes
+through it, in the framework and in Mantle (through `EntityLib.operation` and `complete`, which 33 service files call
+already), which closes the retries that can write twice (faults T1 to T8). `PostingOperation` keeps only posting's
+own facts; `ProductCatalogOperation`, a batch with items, and the forum's receipt, scoped by actor, action and site,
+are extensions (12, #45). The `operationKey` field has one type. The first pass's one preview entity for the four
+"review, then confirm" entities was not taken up by the reads and is not decided.
+
+### M7. Deliveries and queues
+
+- **Mantle: `MessageDelivery` is the one record of a message to a recipient on a channel.** Quote and registration
+  notices use it already; `CampaignRecipient` hands off to it. Forum email and digests become its rows, forum bounces
+  write `MessageSuppression`, which every sender checks, and a member's stop is a `PartyConsent` row with a site scope
+  and a purpose (R11); `ForumOutbox`, the event feed, stays. `FormInvitation` and `UserInvitation` send through it
+  (12, #41). The writes to `ContactListCommStatus` stop (12, #47).
+- **Framework: one field set for a retried row, no merge (Q8):** `attemptCount`, `nextAttemptDate`,
+  `lastAttemptDate`, `lastError`, `leaseOwner`, `leaseExpireDate`. The renames are in the framework files (12, #34);
+  `EmailRemoteChange` already has the set.
+
+### M8. The framework's small mechanisms (Q8, R20)
+
+| What | Decided |
+|---|---|
+| Locks | `NamedLock`, modeled on `GitLease` (the one with fencing and the database's clock), takes the six leases (`EdgeSenderLock`, `AcmeOrderLock`, `GitLease`, `MonitorScopeLock`, `ServiceParameterSemaphore`, and one found kept in `AccountAttempt`) and the three rows locked for a transaction (`CallLimitLock`, `LlmQuotaLock`, `LocationShareOwner`). `ServiceJobRunLock`, `ScreenScheduledLock` and `AlertRuleLock` carry schedule state checked in the statement that takes the lease and stay, their lease fields aligned. `ResourceLock`, `GitLfsLock` and `ArtifactTarpitLock` are features and stay. |
+| Counters | `AccountAttempt`, already the general counter with about 20 callers, becomes `BucketCounter` and takes the three day counters. `VoiceAuthFailure` is a block list with a screen and stays. |
+| One-use codes and tokens | One name for the stored hash (`*Hash`) and one for the expiry (`expireDate`); the entities stay separate. |
+| Shares and members | One field set (`userId`, `userGroupId`, `permissionEnumId`, `fromDate`, `thruDate`); the entities stay separate. |
+| Import staging | Not merged: the reads found the People and accounting batches are not `EtlRun`s. |
+| Call consent | The recording and transcript consent pairs become one `CallNoticeConsent` with its history (12, #19). |
+
+### M9. Reuse in Mantle
+
+- **Status flow (R15).** A case workflow becomes a `StatusFlow`, its labels and flags in extensions; `Request` names
+  its type's flow through an opt-in attribute on the entity definition, and the engine then checks only that flow's
+  transitions ([F9](#7-framework-support)).
+- **Status against enumeration (Q9).** A lifecycle is `statusId` to a `StatusItem`; an enumeration classifies; a closed
+  set the code owns is a `*Code`. Each file classes its fields (12, #31); `ForumPostState.visibility` splits into a
+  status and the event's audience (12, #32).
+- **Consent.** `PartyConsent` (a party and a purpose) and `MessageSuppression` (a destination) are the two records a
+  sender checks. SMS opt-outs and list changes write them already; the forum will (R11);
+  `PartyContactMech.allowSolicitation` is derived from consent (12, #26). The framework keeps and enforces `SmsOptOut`
+  and Mantle listens through an entity rule, which is sound.
+- **Repeated billing** is two engines, not four: order recurrence (which the Shop's contract renews through) and
+  `InvoiceSchedule`. No merge.
+- **Dropped by the reads:** one entity for an organization's view of an enumeration (only two kinds of
+  `MarketingVocabulary` fit); one hold entity (`OrderHoldReason` and `InvoiceHold` share six fields); a merge of
+  maintenance schedules with invoice schedules. Working hours (`WorkingSchedule`, `CommsSchedule`, the calendars) were
+  not taken up.
+
+### M10. Legacy entities beside new ones, and legacy entities nothing writes
+
+Most of what the first pass listed as parallel models is not: the new code stands on the legacy entity.
+
+| Area | Finding | Decided |
 |---|---|---|
-| Payroll | `PayrollAdjustment` (40) and its details, `EmploymentPayHistory` (44), `EmploymentPayDetail` (22), `EmploymentSalary` (57), `PayGradeSalary` (17), `PayrollAllowance`, `PayrollStdDeduction` | `PayrollComponent`, `PayrollStructure`, `PayrollGroup`, `PayrollRun`, `Payslip`, `PayrollInput`, `PayrollObligation` (23 entities) |
-| Leave and benefits | `EmploymentLeave` (29), `EmploymentBenefit` (13) | `LeavePolicy`, `LeaveRequest`, `LeaveLedgerEntry` (8 entities) |
-| Prices | `ProductPrice` (383), `ProductPriceModify` (17) | `ProductPriceList`, `ProductPriceRule` |
-| Bills of material | `ProductAssoc` (102) | `ProductBom`, `ProductBomItem` (with `legacyAssocKey` and `legacyImportComplete`: a conversion already designed) |
-| Standard cost | `AssetStandardCost` (4) | `ProductStandardCost` and its components |
-| Paid access | `Subscription` (269), `SubscriptionDelivery` | `StoreRecurringOffer`, `StoreRecurringContract`, `StoreRenewalOccurrence` |
-| Order approval | `ProductStoreApprove` (11), `OrderDecision` (52) | `SalesApprovalPolicy` |
-| Tracking | `TrackingCodeVisit` (21) | `MarketingTrackingEvent`, `MarketingOutcomeLink` |
+| Prices | Price lists run as a registered `ProductPriceModify` service over `ProductPrice` | Both stay |
+| Paid access | The Shop's contract pays for `Subscription` terms and renews through order recurrence | Both stay |
+| Bills of material | `ProductBom` replaces `ProductAssoc` only for manufacturing BOMs of non-kit products | The ETL converts the rows that convert cleanly; a user's action for the rest (12, #44) |
+| Employment, leave, most of payroll | The new code writes the legacy entities | They stay; `EmploymentLeave` is history |
+| The legacy pay calculation | 14 entities, no screen, the product's only real tax tables | Kept whole until the new payroll has a real localization (R13) |
+| Order approval | `ProductStoreApprove` registers validation services | It stays; `OrderDecision` goes to M5 |
+| Tracking | The new code writes `TrackingCodeVisit` and `TrackingCodeOrder`; nothing reads them | They stay and keep being written (R25) |
+| Product dimensions | Carrier rating reads `ProductDimension` while the catalog writes `ProductUomDimension` (fault B4) | `ProductUomDimension` the record; the readers moved; the ETL converts; the legacy pair commented out (12, #43) |
 
-Eighteen legacy Mantle entities are named nowhere in any service, screen, script, data file or Rust source:
-`BillingAccountTerm`, `BitcoinWallet`, `PayPalAccount`, `FacilityGroupMember`, `OrderServiceJobRun`,
-`ReturnSystemMessage`, `ShipmentSystemMessage`, `AgreementItemEmployment`, `AgreementItemGeo`, `ProductClassContent`,
-`ProductClassDimension`, `ProductClassFeature`, `ProductClassFeatureGroup`, `ProductClassUomDimension`,
-`ProductParameterOption`, `ProductParameterProduct`, `ProductWorkEffort`, `AssetPaymentMethod` (and in the framework
-`UomGroupMember` and `EntitySyncRemove`). They are candidates to leave the model: removing an entity is free now and
-not possible later. The count is by name, so each is checked before it goes, and a Java deployment may hold rows in
-them, which the ETL then leaves behind. Decided ([Q5](#8-decisions)): each one the domain read confirms unused is
-commented out in its definition file, not deleted, so the legacy definition stays to be read.
+**Legacy entities nothing writes** are in [Unwritten-Legacy](data-model-review/Unwritten-Legacy.md), decided as R2
+and R25: 19 confirmed first candidates and 33 more named nowhere but in definitions are commented out in their files,
+not deleted; 16 of the 23 named only in a list or a check are commented out with that mention; the 19 that code reads
+and data fills stay; `WorkRequirementFulfillment` and `GlAccountTypePartyDefault` are retired. A Java database's rows
+in them are left behind by the ETL. Java's 15 `moqui.a2a` and `moqui.llm` entities are left behind too, except
+`LlmSkill` and `LlmLesson` (12, #52).
 
-### M11. Entities defined ahead of their code
+### M11. Entities defined ahead of their code (Q6)
 
-44 of agent-code's 56 entities are named in no service, screen, script or Rust source; its plan is a design, not built
-([agent-code](agent-code/README.md)). Their tables are made in every database, and they will change when the code is
-written, which after 0.1.0 means the kind of change section 2 refuses. Proposal: an entity enters the model with the
-code that writes it; these stay in the design until then. Decided ([Q6](#8-decisions)): out until built.
+An entity enters the model with the code that writes it. 49 of agent-code's 56 entities, 82 of the 105 fields its
+extensions add to framework entities (all 23 on `AgentRun`, all 19 on `AgentTrigger`), and nine fields of
+`AgentApproval` have no code: they move to the design ([agent-code](agent-code/README.md)), which lists them already,
+and return with the code. `ClientPairingCode`, a framework security entity defined by that optional component,
+returns in the framework's own file.
 
 ## 5. Denormalized, derived and redundant fields
 
-### D1. Scope columns: already the practice, not yet the rule
+### D1. The organization on the row (Q7, R1)
 
-The new model repeats the owning scope on each row instead of joining to it: `organizationPartyId` on 218 entities
-(36 legacy), `siteId` on 89, the people set (`partyRelationshipId`, `partyId`, `organizationPartyId`,
-`departmentPartyId`) on about 40 HR entities, `rootWorkEffortId` beside `workEffortId`. This is the denormalization a
-flexible model needs: a row filter, a report or a customer's own entity selects by one column with no join, and the
-value never changes after the row is made, so there is nothing to keep in step.
+A transactional entity carries the internal organization it belongs to, in `organizationPartyId`, set once and never
+changed, so a row filter, a report or a customer's own entity selects by one column with no join. The new model does
+this on 218 entities; the legacy document headers did not. Decided:
 
-The legacy documents do not follow it: `OrderHeader` and `Request` have no organization, `OrderPart` and `ReturnHeader`
-have `vendorPartyId`, `Invoice`, `Payment` and `Shipment` have a from and a to party, `WorkEffort`, `Asset`, `Product`
-and `Facility` have `ownerPartyId`, `AcctgTrans` and `Agreement` have `organizationPartyId`. The port already added
-`financeOrganizationPartyId` and `financeDirection` to `Invoice` for this reason.
+- The headers gain it: `OrderHeader` and `OrderPart`, `ReturnHeader`, `Shipment`, `Invoice`, `Payment`, `Request`,
+  `WorkEffort`, and the further rows named in the files (`StoreCartAccess`, `StoreCheckout`, `Budget`, `TaxStatement`,
+  `AssetReceipt`, `AssetIssuance`, `AssetDetail`, since an asset's owner changes when it is sold) (12, #27). The ETL
+  fills it from the `OrgInternal` roles; those role rows stop being written where the field replaces them.
+- **A transaction between two internal organizations is two linked documents** (R1), a sales document of one and a
+  purchase document of the other, each with one owner and posting once. Today one invoice posts for both sides and
+  neither Sales nor Purchasing accepts such an order part; intercompany posting changes, and the ETL splits a Java
+  document with two internal parties.
+- It is empty by rule on a person's own task or event and on a confidential case; `CommunicationEvent` is outside the
+  rule (12, #28).
+- `siteId` is the same kind of column for the public entities; it is never updated.
+- People checks scope in service code, with no entity filter; `departmentPartyId` on a transaction is the department
+  at the time, by design.
 
-Proposal: state the rule (a transactional entity carries the organization it belongs to, set when it is made and never
-changed), give it to the document headers that lack it as an added field the ETL fills from the roles, and have the
-lint check that a field of the set is never updated. Adding the field is safe at any time; deciding it now lets the
-filters and documents be written once. Decision [Q7](#8-decisions).
+### D2. Lists of ids in a text field
 
-### D2. Lists of ids in a text field (40 fields)
-
-`invoiceIds` on `CollectionActivity`, `CollectionPromise` and `DunningNotice`; `closingAcctgTransIds`; `facilityIds` on
-`PlanSchedule` (while `PlanningRunFacility` is a proper join); `eligiblePartyIds`, `queueIds`, `typeEnumIds`,
-`wikiSpaceIds`, `requestCategoryIds`, `allowedReasonEnumIds`, `electedComponentIds`, `bundleGroupIds`. They cannot be
-joined or constrained, "which notices name this invoice" is a text search, and 22 of them are `text-medium`: the list
-is cut at 255 characters, six ids of forty.
-
-Proposal: a join entity for each list of record ids, keyed `[owner, member]`, the stable natural form. A list of
-enumeration values that is only read as a whole may stay, as `text-long`. The user-id lists kept for separation of
-duties go with M5.
+A list of record ids becomes a join entity keyed `[owner, member]`; each file names its own (`invoiceIds` on
+`CollectionActivity`, `CollectionPromise` and `DunningNotice`; `facilityIds` on `PlanSchedule`). The user-id lists
+kept for separation of duties become `ApprovalContributor` rows (M5). A list of enumeration values read only as a
+whole may stay, as `text-long`. The 22 lists in `text-medium`, cut at 255 characters today, are in
+[Mechanical](data-model-review/Mechanical.md); one is a security list (fault S4).
 
 ### D3. JSON fields (226 in 153 entities)
 
-Sixty-nine are in the agent entities and 26 in chat, where a payload from outside is kept as it came: the right use,
-and a good way to stay flexible. Three things to fix before the release:
-
-- **Type.** 144 are `text-very-long`, 74 `text-long` and 8 `text-medium`. JSON in a bounded column fails when it
-  grows. Proposal: every JSON field is `text-very-long`.
-- **Name.** Structured text also hides without the suffix: `inputValues`, `parameterValues`, `profileValues`, `config`,
-  `options`, `memberList`. Proposal: the `Json` suffix always.
-- **Ids inside.** Where the JSON holds rules that name records (`EmailRule.conditionsJson` and `actionsJson`,
-  `CampaignSend.audienceJson`, `MarketSegmentFilter.filterJson`, `StoreCheckout.policyJson`, the import mappings), an
-  id in it is invisible to the migration, to a party merge and to search. `ServiceAssignmentCondition` shows the other
-  way, typed rows. Proposal: rules with record ids are rows; where JSON stays, it has a documented shape with a
-  version in it.
+A payload kept as it came is the right use. Decided: every JSON field is `text-very-long` (82 are in a bounded column
+today, listed in Mechanical) and carries the `Json` suffix; rules that name records are rows, as
+`ServiceAssignmentCondition` is and `EmailRule`'s conditions and actions become (12, #33); where JSON stays it has a
+documented shape with a version. Accounting's JSON is all snapshots and receipts and stays.
 
 ### D4. Derived values on the row a user edits
 
-Three kinds, with different answers:
+A total frozen on an issued document stays. A running total kept in the writer's transaction (`Asset` quantities,
+`Invoice` and `Payment` totals, confirmed as kept by entity rules) stays. A summary that is recomputed, and running
+state and "last used" stamps on configuration rows, move to a companion keyed by the owner (K5's last row): each
+write to them today changes a configuration row, drops a cache entry and bumps a revision. `EmailFolder`'s counts are
+the IMAP server's numbers and stay. `ProductCalculatedInfo`, the legacy model's example of the pattern, was itself
+never written and is commented out.
 
-- A total frozen on an issued document (`Payslip` amounts, `PayrollRunEmployment`, `InvoiceDueSchedule`,
-  `StatementImport` counts): not derived once issued. Keep.
-- A running total kept in the writer's transaction (`Asset.quantityOnHandTotal`, `Invoice.unpaidTotal`,
-  `Payment.unappliedTotal`, `GlAccountOrgTimePeriod`): needed for locking and speed. Keep.
-- A summary a job or a read recomputes, and "last used" stamps: `MarketingCampaign.qualifiedLeadCount` with
-  `summaryDate`, `EmailFolder.unreadCount` and `totalCount`, `ChatCalEvent`'s answer counts, `EmailRule.matchedCount`,
-  `StoreDownloadGrant.downloadCount`, and `lastUsedDate`, `lastSeenDate` and use counts on about 30 credential and
-  configuration rows (`UserLoginKey`, `UserAppPassword`, `DeviceCredential`, `WebPushSubscription`, `LlmApiClient`,
-  `GitCiSecret`, `AgentSkill`). Each write to them changes a row whose other fields are configuration: audit noise, a
-  bumped `revision`, a cache entry dropped (`AgentTrigger` is cached and holds `runCount`, `failureCount` and
-  `lastRunDate`), and a write on what should be a read.
+### D5. Values copied for the record
 
-Proposal for the third kind: the legacy model's own answer, `ProductCalculatedInfo [productId]`: a companion entity
-keyed by the owner for what is recomputed. Moving a meaning between entities is unsafe later, so the list is settled
-now.
+Copies taken when a document is made stay (the exchange rate set, the entered quantity set, `policyFromDate`). The
+rate was text copied from a float: a rate type of `NUMERIC(28,12)`, what the Rust decimal holds, for the exchange
+rates and for the legacy `UomConversion.conversionFactor` (12, #21).
 
-### D5. Values copied for the record: keep, but type them
+### D6. Stamps
 
-Copies taken when a document is made are right and stay: the exchange rate set (`exchangeRate`, `exchangeRateDate`,
-`exchangeRateSource`, `exchangeRateToUomId`) on `Invoice`, `Payment`, `AcctgTrans` and `Asset`; the entered quantity
-set on `AssetIssuance`, `AssetReceipt` and `ShipmentItemSource`; `policyFromDate`, `templateAsOfDate`,
-`agreementRevision`. One fault: `exchangeRate` and `CurrencyRateProposal.conversionFactor` are `text-short`, a decimal
-kept as text, presumably because `number-decimal` has six places and the legacy `UomConversion.conversionFactor` is a
-float. Proposal: a dictionary type for an exact rate (a decimal with twelve or more places) used by all of them; a
-type cannot change later.
-
-### D6. Stamps and their names
-
-Every entity has the framework's `lastUpdatedStamp`. There is no automatic created stamp, so 191 entities have
-`createdDate`, 30 `createdAt`, 87 `createdByUserId`, and 73 fields set themselves with a `default`. Who last changed a
-row is `changedByUserId` (30), `lastUpdatedByUserId`, `lastModifiedByUserId`, `lastEditedByUserId`, `updatedByUserId`,
-`lastChangedByUserId` or `changedBy`, with `changedDate`, `lastUpdatedDate`, `lastModifiedDate`, `updatedAt` beside the
-automatic stamp. 71 entities carry `changeReason` while the practice is that a change's reason belongs to its audit
-row ([Practices-App-Dev](../docs/dev/Practices-App-Dev.md)).
-
-Proposal: two names, `createdDate` and `createdByUserId`, which the entity engine fills on create when an entity has
-them; no hand-kept "last changed" fields (the stamp and the audit log have it); `changeReason` as a column only on a
-dated row, where it says why that version exists.
+`createdDate` and `createdByUserId` are the names (Q9). No hand-kept "last changed" fields: the engine's stamp and the
+audit log have it. `changeReason` is a column only on a dated row, where it says why that version exists. Filling the
+created stamps in the engine is still a proposal ([F4](#7-framework-support)); only five fields use a `default` for
+it today.
 
 ## 6. Names and types
 
-All of these are renames or retypes: free now, refused later. None has a migration cost beyond the handful of legacy
-fields noted.
+Decided as Q9 for new entities and for fields the port added to legacy ones; a legacy field keeps its name. The plain
+cases, 305 fields, are listed by domain in [Mechanical](data-model-review/Mechanical.md); the ones that need judgment
+are in each file's section 6.
 
-| What | Now | Proposal |
-|---|---|---|
-| A moment | `*Date` on 2,155 fields; `*At` on 93, all in forum, smithy, public and `moqui.security.public` | `*Date` for a date-time, `*Day` for a date (HR's `fromDay` is the good form; five `fromDate` fields are dates) |
-| Expiry | `expireDate` 39, `expiresAt` 15, `expiresDate` 10, `expiryDate` 2, `expireTime`, `expireStamp`; five are integer milliseconds | `expireDate`, a date-time |
-| On or off | `disabled` 61, `enabled` 16, `active`, `isEnabled`, `isActive` | `disabled` |
-| A flag | `isX`, `xFlag` (`defaultFlag`, `foldFlag`), `xIndicator` (`blindIndicator`), bare (`bookable`, `late`) | one form |
-| Free text | `comments` 58, `note` 14, `noteText` 9 | `comments` |
-| A class in a string | 144 fields with no `EnumId`: `reason` 49 (text, fine), `state` 23, `kind` 13, `source` 12, `action` 9, `outcome` 8, `mode`, `role`, `phase` | An enumeration when a user sees, labels or extends it; a short code, named `*Code`, when the code owns a closed set |
-| A revision | `revision` on 59 entities, `version` on 15, while the engine's `optimistic-lock` is set on 3; `sourceRevision` is an integer, short text, text or long text by entity | one concurrency field and one type; a document's business revision named for the document (`orderRevision`) |
-| A hash | `*Hash` 102, `*Digest` 22, `*Fingerprint` 18 | `*Hash` |
-| A second sequence | `*SeqId` as an id (193), `*Seq` and `*SeqNum` as an integer (about 90) | `*SeqId` for a padded id, `*Seq` for an integer; both stay, named apart |
-| An id with no relationship | 1,941 `id` fields have no relationship to the entity they name: `createdByUserId` 79, `userId` 66, `organizationPartyId` 65, `partyId` 35; 197 new entities have no relationship at all | every id field has a relationship, `one` or a stated `one-nofk`: integrity, load order for the ETL, joins in documents and names in forms. A foreign key added later is one of section 2's unsafe changes |
+| What | Rule |
+|---|---|
+| A moment | `*Date` for a date-time (93 fields named `*At` change), `*Day` for a date (`payDay`, 12, #30) |
+| Expiry | `expireDate`, a date-time; the integer millisecond ones change type |
+| On or off | `disabled`; a rename from `enabled` or `active` inverts the meaning, so its readers change with it |
+| A yes/no field | `isX` or a bare word; the `Flag` and `Indicator` suffixes go |
+| Free text | `comments` |
+| A lifecycle | `statusId` to a `StatusItem`, with a flow |
+| A class | An enumeration (`*EnumId`) when a user sees, labels or extends it; a `*Code` when the code owns a closed set; where a file gives two answers, a `*Code` |
+| A hash | `*Hash` |
+| Created | `createdDate`, `createdByUserId` |
+| A key | Named for its entity (K3) |
+| JSON | The `Json` suffix, `text-very-long` |
+| A rate | The rate type, `NUMERIC(28,12)` |
+| A retried row | The field set of M7 |
+| An id field | Has a relationship, `one` or a stated `one-nofk`; 1,941 have none today, and a foreign key added after the release is one of section 2's unsafe changes. A relationship into the content database is `one-nofk` |
+| A revision | One concurrency field; a document's business revision named for the document. Not settled beyond that: `revision` is on 59 entities and the engine's `optimistic-lock` on 3 |
 
 ## 7. Framework support
 
-- **F1. A model lint** (`moqui lint --entities`): the rules of sections 3, 5 and 6 as checks, so they hold after the
-  cleanup. A date or a path in a key; a key name shared by entities that are not extensions; a JSON field that is not
-  `text-very-long` or lacks the suffix; a list of ids in text; the name sets of section 6; an id field with no
-  relationship; an entity nothing names. The numbers in this plan came from a throwaway script over the definitions;
-  the lint is their durable form.
-- **F2. A compatibility check**: the model at HEAD against the model at the last release, refusing every row of
-  section 2's right column. The entity facade already compares a model with a database (`SchemaDiff`); this compares
-  two models. It belongs in `./moq release-audit` and in CI once 0.1.0 is tagged. It is what turns the goal from a
-  practice into a test.
-- **F3. A way to retire**: `deprecated` on an entity and a field. The table and column stay, the lint refuses a new
-  use, and the data tools hide it. After 0.1.0 this is the only way anything leaves the model.
-- **F4. Created stamps filled by the engine** ([D6](#d6-stamps-and-their-names)) and **an exact rate type**
-  ([D5](#d5-values-copied-for-the-record-keep-but-type-them)).
-- **F5. The migration map**: each change this review makes to a legacy entity is recorded as it is made, in
-  [Moqui-Java-Migration](../docs/dev/Moqui-Java-Migration.md), in one table (Java entity and key, MR entity and key,
-  how a row maps). It starts with what section 1 lists. The ETL set is then written from the table, not from a diff
-  taken later.
+What the decisions need from the framework, in the order the work depends on it.
+
+| | What | State |
+|---|---|---|
+| F6 | **The audit log** (R21): deletes logged, the rows of one change sharing a change id, an association's natural columns recorded by name; the legacy columns stay and new ones are added. It comes before any key change of K1, since the earlier periods, the ETL's audit rows and three reports rest on it. | Decided |
+| F7 | **`OperationReceipt`** (R8, M6), in place of `OperationResult` and `ClientRequestRef`. | Decided |
+| F8 | **`NamedLock` and `BucketCounter`** (R20, M8), designed in [Framework-Core](data-model-review/Framework-Core.md). | Decided |
+| F9 | **A flow source for the status check** (R15): an opt-in attribute on the entity definition naming a `statusFlowId` field or the `Enumeration` row of its type; without it the check is as now (49 status pairs are in more than one flow). | Decided |
+| F10 | **The ETL** (R23): `moqui.etl` gains a key map, ordered mapping sets, composite lookups and a paged SQL source (it stops at 200,000 rows today). The migration is in place: MR Moqui starts on a copy of the Java database, the table check adds what is new, and the ETL converts in the same database, reading a commented-out entity's table by SQL. | Decided |
+| F11 | **The `rebuilt` and `runtime` marks** (R19, K6), read by the lint and the compatibility check; `moqui.test` is outside the check. | Decided |
+| F3 | **A way to retire**: `deprecated` on an entity and a field. The table and column stay, the lint refuses a new use, the data tools hide it. It is used at once for `billingAccountId` and `productParameterSetId`, and after 0.1.0 it is the only way anything leaves the model. | Proposed; the decisions rely on it |
+| F4 | **A rate type** of `NUMERIC(28,12)` in the dictionary (12, #21). Created stamps filled by the engine when an entity has them. | The type decided; the fill proposed |
+| F1 | **A model lint** (`moqui lint --entities`): the rules of sections 3, 5 and 6 as checks, so they hold after the cleanup, and the report of what Mechanical lists today. | Proposed |
+| F2 | **A compatibility check**: the model at HEAD against the model at the last release, refusing every row of section 2's right column, in `./moq release-audit` and CI from the 0.1.0 tag. The existing `SchemaDiff` compares a model with a database and compares no primary keys, so this is new work, not a reuse. | Proposed |
+| F5 | **The migration map**: each change to a legacy entity recorded as it is made, in [Moqui-Java-Migration](../docs/dev/Moqui-Java-Migration.md), one table (Java entity and key, MR entity and key, how a row maps). Each domain file's section 7 has its rows. | Proposed |
 
 ## 8. Decisions
 
-Made by the user on 2026-12-12. Where a section above proposes otherwise, this is what holds.
+Made by the user on 2026-12-12, on the first pass's proposals. Sections 3 to 7 now say the same; where a later
+decision in section 10 changed one of these (Q1 was kept as R10; Q5 became R2, R13 and R25; Q8 became R20), the
+later one holds.
 
 | | Question | Decided |
 |---|---|---|
@@ -526,32 +484,33 @@ Made by the user on 2026-12-12. Where a section above proposes otherwise, this i
 
 ## 9. Next steps
 
-In order, each stage complete before the next where it depends on it:
+Nothing has started. The user is letting the plan rest and reviewing it; the faults of section 11 are worked first,
+apart from this plan. When the work begins, the order the decisions give it:
 
-1. **The decisions above.** Made.
-2. **The rule and the lint (F1, F3)**, with today's violations as its first report. From then no new entity makes the
-   list longer.
-3. **A read of each domain** against sections 3 to 6, entity by entity with its services: party and communication;
-   accounting and ledger; order, sales, shipment and facility; product and inventory; work, production and
-   maintenance; request and support; people; marketing, forum, public and Smithy; and the framework in three parts
-   (security and server; resource, screen and mail; chat, calls, agents and maps). Each produces the exact list of
-   changes for its domain and its rows of the migration map, in one file each under
-   [data-model-review/](data-model-review/). This pass read keys, field lists and descriptions; the domain read is
-   where a proposal is confirmed or dropped.
-4. **Changes to new entities** (no migration cost), a domain at a time: key names (K3), dates and dimensions out of
-   new keys (K1, K2), names and types (section 6), JSON and lists (D2, D3), extensions (K5), the merges of M4, M6, M7,
-   M8.
-5. **Changes to legacy entities**, each with its row in the migration map: the 79 legacy date keys (K1), the ledger
-   configuration keys (K2), identification (K2), content and notes (M1, M2), the parallel models (M10).
-6. **The compatibility check (F2)** switched on at the 0.1.0 tag.
+1. **The framework support the rest stands on** (section 7): the audit log (F6) before any key change; the
+   `deprecated` attribute, the two marks and the rate type (F3, F11, F4); `OperationReceipt` (F7); `NamedLock` and
+   `BucketCounter` (F8); the status check's flow source (F9); and the lint (F1), with today's violations as its first
+   report, so that from then no new entity makes the list longer.
+2. **What leaves the model**: the unwritten legacy entities commented out (M10), agent-code's unbuilt entities and
+   fields moved to its design (M11). Small, and it shortens every later step.
+3. **Changes to new entities**, a domain at a time, with no migration cost: key names (K3), the settings rows' ids
+   and the new exceptions (K1), names and types (section 6, from Mechanical), JSON and lists (D2, D3), the extensions
+   (K5), the companions (D4).
+4. **The shared models**: `mantle.record` with `RecordContent` and the tag (M1, M3); notes and the audience (M2);
+   `mantle.approval` (M5); `MessageDelivery` for the forum and the invitations (M7); the organization on documents and
+   two documents between internal organizations (D1).
+5. **Changes to legacy entities**, each with its row in the migration map (F5): the natural keys and the exceptions'
+   ids (K1), the ledger configuration and identification (K2), the content and note conversions, `OrderDecision`,
+   `ProductDimension`, the fields that become extensions of legacy entities.
+6. **The ETL** (F10): `moqui.etl` extended, then the migration set written from the map.
+7. **The compatibility check** (F2) switched on at the 0.1.0 tag.
 
-Stage 3 is the large one. Done by subagents it is eleven reads of roughly 300,000 to 500,000 tokens each, 3 to 5
-million in all; it is to be run two or three at a time with the results checked between batches, not at once.
+The eleven domain reads that stage 3 of the first plan called for are done: about 4.1 million tokens.
 
 ## 10. What the domain reads found
 
-Kept current as each read finishes. The detail and the evidence are in each domain's file; this is what changes the
-sections above, and the decisions the reads raised.
+The record of what each batch of reads changed in the first pass, and the decisions the reads raised. Sections 3 to
+7 above were rewritten to carry all of it; the detail and the evidence are in each domain's file.
 
 **Batch 1, 2026-12-12: [Party](data-model-review/Party.md), [Accounting](data-model-review/Accounting.md),
 [Order](data-model-review/Order.md).**
@@ -743,7 +702,8 @@ sections above, and the decisions the reads raised.
 Faults in what the code does today that the reads came across. They are not changes to the model and none is fixed
 by this plan; they are kept here in one list, the security ones first, to be worked before the wider security review.
 "Read" in the last column means the domain read reported it with the evidence shown and it was not checked again;
-"checked" means the cited code was read a second time for this plan. None was reproduced on a running server.
+"checked" means the cited code was read a second time for this plan and says what the row says. None was reproduced
+on a running server.
 
 **Security and access**
 
@@ -751,11 +711,11 @@ by this plan; they are kept here in one list, the security ones first, to be wor
 |---|---|---|---|---|
 | S1 | A host terminal session finds the OS account it runs as by the Moqui username alone (`TerminalOsAccount [username, fromDate]`), and a username can be edited. A user later given a username that had an OS account mapped runs host programs as that account; a renamed user loses the mapping and the shares. Proposed fix: key the terminal entities by `userId`. | `crates/moqui-host/src/term/host.rs:427-436`; `runtime/components/base/tools/screen/System/Security/UserAccount/UserAccountDetail.xml:209` | [Framework-Content](data-model-review/Framework-Content.md), 2 | The lookup checked; the rename path read only |
 | S2 | My Account shows the parties of a request every `RequestNote`, including the notes services write ("Sender not verified", "Held for review"), so a sender reads the note about themselves. | [Request](data-model-review/Request.md), 3 (audience) | Request | Read |
-| S3 | Self-approval is refused unevenly. Budget approval refuses only the budget's creator, not someone who edited the draft. In production, loss, downtime, overproduction, substitution, amendment, schedule override and staged release are approved on the permission `PRODUCTION_SUPERVISE` alone, by the person who reported them, in the same call. Of work's fourteen approval forms only the maintenance procedure refuses its author. | `service/mantle/other/Budgets.js:191-193`; `service/mantle/work/ProductionQuantities.js:594`; `work/ProductionChanges.js:315`, `:336` | Accounting 9; Work 3 | Read |
+| S3 | Self-approval is refused unevenly. Budget approval refuses only the budget's creator, not someone who edited the draft. In production, loss, downtime, overproduction, substitution, amendment, schedule override and staged release are approved on the permission `PRODUCTION_SUPERVISE` alone, by the person who reported them, in the same call. Of work's fourteen approval forms only the maintenance procedure refuses its author. | `service/mantle/other/Budgets.js:191-193`; `service/mantle/work/ProductionQuantities.js:594`; `work/ProductionChanges.js:315`, `:336` | Accounting 9; Work 3 | The budget check checked; production read only |
 | S4 | `BusinessDataset.fieldSeqIds` and `conditionSeqIds`, the list of a data document's fields and conditions that a dataset's steward may change, are `text-medium`: cut at 255 characters. | `runtime/components/base/framework/entity/ReportEntities.xml:46-49` | Framework-Content 6 | Read |
 | S5 | The forum and Marketing share no suppression: an address that hard-bounced or opted out on one is still mailed by the other. Decision R11 closes it. | [Marketing-Public](data-model-review/Marketing-Public.md), 3 | Marketing-Public | Read |
 | S6 | `GitDeployment.fetchTokenHash` is VARCHAR(63) for a 64-character hash. | [Framework-Content](data-model-review/Framework-Content.md) | Framework-Content | Read |
-| S7 | A request's reporter is taken from any `Reporter` row, ended or not. | `service/mantle/request/RequestServices.xml:1373` | Request 9 | Read |
+| S7 | A request's reporter is taken from any `Reporter` row, ended or not. | `service/mantle/request/RequestServices.xml:1373` | Request 9 | Checked |
 | S8 | The entity audit log does not log deletes, and nothing ties the field rows of one update together. | [Framework-Core](data-model-review/Framework-Core.md), the audit log | Framework-Core | Read |
 | S9 | `ChatUserBlock` and `XmppBlockedJid` do not read each other: a block made in one client does not hold in the other. | [Framework-Comms](data-model-review/Framework-Comms.md), 9 | Framework-Comms | Read |
 
@@ -763,9 +723,9 @@ by this plan; they are kept here in one list, the security ones first, to be wor
 
 | | Fault | Evidence | From | State |
 |---|---|---|---|---|
-| T1 | `ExpenseClaim` creation: two first calls with one key make two invoices and two claims. | `service/mantle/humanres/Expense.js:260-265` | People 3.6 | Read |
+| T1 | `ExpenseClaim` creation: two first calls with one key make two invoices and two claims. | `service/mantle/humanres/Expense.js:260-265` | People 3.6 | Checked |
 | T2 | `PeopleCase` creation: two creates with one key both pass the read. | `service/mantle/request/PeopleCases.js:420-425` | Request 3 | Read |
-| T3 | `PaymentReview`: "a key another review used" is a count with no lock or index; two reviews confirmed at once under one client key both pass. | `service/mantle/account/PaymentServices.xml:2953-2958` | Accounting 3.6 | Read |
+| T3 | `PaymentReview`: "a key another review used" is a count with no lock or index; two reviews confirmed at once under one client key both pass. | `service/mantle/account/PaymentServices.xml:2953-2958` | Accounting 3.6 | Checked |
 | T4 | The operation keys of `MaintenanceWorkOrder`, `WorkEffortProcessPolicy`, `WorkEffortCheck`, `WorkEffortExecutionAmendment` and `MaintenanceSchedule`; a covering lock was traced for the first two only. | [Work](data-model-review/Work.md), 3 (operation keys) | Work | Read |
 | T5 | `DeviceCredential.operationKey` and `RecoveryAction.idempotencyKey`. | [Framework-Core](data-model-review/Framework-Core.md), the operation record | Framework-Core | Read |
 | T6 | People's creates in general use a find by key and user with no unique index. | People 3.6 | People | Read |
@@ -779,7 +739,7 @@ by this plan; they are kept here in one list, the security ones first, to be wor
 |---|---|---|---|---|
 | B1 | The product account lookups find `ProductGlAccount` and `ProductCategoryGlAccount` by product or category and organization only and take the first row, ignoring `glAccountTypeEnumId`, which is in the key: two rows of different account types give an arbitrary account. Moqui Java does the same. | `service/mantle/ledger/InvoiceAutoPostServices.xml:678-691` | Accounting 9 | Checked |
 | B2 | `GlAccountTypePartyDefault` is written by the posting defaults screen and read by no posting: a per-party account a user sets has no effect. | `service/mantle/ledger/AccountingSetup.js:93` | Accounting 9 | Read |
-| B3 | The forum integration reads `ProductStoreProduct` with a find-one by store and product alone, which is not its key. | `service/mantle/forum/ForumIntegration.js:395-398` | Product 2 | Read |
+| B3 | The forum integration reads `ProductStoreProduct` with a find-one by store and product alone, which is not its key. | `service/mantle/forum/ForumIntegration.js:395-398` | Product 2 | Checked |
 | B4 | Carrier rating and checkout read shipping weight from `ProductDimension`, marked to be deprecated, while the catalog services write `ProductUomDimension`. | `service/mantle/shipment/ShipmentServices.xml:1944`, `:1949`; `shipment/CarrierServices.xml:1043` | Product 4 | Read |
 | B5 | `create#Request` with one party as customer and client writes one `RequestParty` key twice. | [Request](data-model-review/Request.md), 9 | Request | Read |
 | B6 | `AssetBookEvent.operationKey` is a 40-character column and the service accepts a key of 255. | `service/mantle/ledger/AssetBooks.js:243` | Product 3 | Read |
@@ -871,6 +831,10 @@ any of the work starts.**
 ## Appendix
 
 ### Date in the key, by class
+
+The first pass's listing of the 115, by the class it gave each. The key each one gets is in
+[K1](#k1-a-date-in-the-key-115-entities-79-legacy-36-new) and in its domain's file; several were reclassed by the
+reads.
 
 **Dated association, legacy (58).** `BillingAccountParty`, `FinancialAccountParty`, `FacilityContactMech`,
 `FacilityGroupMember`, `FacilityParty`, `EmploymentBenefit`, `EmplClassResponsibility`, `EmplPositionClassParty`,
