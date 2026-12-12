@@ -221,6 +221,7 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
              --keys behind one); web pages are held off by the Host and Origin checks"
         );
     }
+    moqui_ml::device::set_build_revision(crate::REVISION);
     let engine = Engine::new(config.configure.engine.clone().into(), EngineHooks::default());
     let mut reasoning = config.reasoning;
     let models: Vec<Offered> = config

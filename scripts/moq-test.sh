@@ -34,6 +34,14 @@ case "$FIX" in
         ;;
 esac
 trap 'rm -rf "$FIX"' EXIT
+# glslc is a stub here, new enough for candle's shaders, so the ML helper's builds have candle's Vulkan (and the archive
+# takes them); the checks of the build's own cargo runs (mlh) name none: the lookup takes GLSLC alone when it is set
+# (docs/Build-Test.md, The ML helpers). The old one fails the shader check.
+mkdir -p "$FIX/glslc/bin" "$FIX/glslc-old"
+printf '#!/bin/sh\necho "shaderc v2026.1 glslc"\n' >"$FIX/glslc/bin/glslc"
+printf '#!/bin/sh\n[ "$1" != -fshader-stage=compute ] || exit 1\necho "shaderc v2025.2"\n' >"$FIX/glslc-old/glslc"
+chmod +x "$FIX/glslc/bin/glslc" "$FIX/glslc-old/glslc"
+export GLSLC=$FIX/glslc/bin/glslc
 pass=0
 fail=0
 skipped=
@@ -146,8 +154,9 @@ echo "wrapper: ${RUSTC_WRAPPER-unset}" >>"$(dirname "$0")/../wrapper.log"
 p=debug
 t=
 pkg=
+features=
 while [ $# -gt 0 ]; do
-    case $1 in --release) p=release ;; --profile) p=$2; shift ;; --target-dir) t=$2; shift ;; -p) pkg=$2; shift ;; esac
+    case $1 in --release) p=release ;; --profile) p=$2; shift ;; --target-dir) t=$2; shift ;; -p) pkg=$2; shift ;; --features) features=$2; shift ;; esac
     shift
 done
 [ "$p" != dev ] || p=debug
@@ -156,7 +165,10 @@ if [ "$pkg" = moqui-ml-helper ]; then
     [ -z "${CARGO_STUB_ML_FAIL:-}" ] || exit 1
     d=${t:-$(dirname "$0")/../target}/$p
     mkdir -p "$d"
-    printf '#!/bin/sh\necho ml helper\n' >"$d/moqui-ml-helper"
+    # its --version names what it was built with, as the helper's does
+    built=cpu
+    [ -z "$features" ] || built="cpu, $features"
+    printf '#!/bin/sh\necho "moqui-ml-helper 0.1.0 (revision stub, built with %s)"\n' "$built" >"$d/moqui-ml-helper"
     chmod +x "$d/moqui-ml-helper"
     exit 0
 fi
@@ -368,7 +380,7 @@ check "help build tells of --no-gpl-helper" 0 'no-gpl-helper' -- "$M" help build
 # with only the cargo arguments that say how cargo runs; the GPU ones asked for, each in a target directory of its own
 # and linked beside moqui by its name; the CUDA one only with nvcc no newer than the driver.
 mlh() {
-    env MOQ_ML_HELPER= MOQ_DRY_RUN=1 "$@"
+    env MOQ_ML_HELPER= MOQ_DRY_RUN=1 GLSLC="$FIX/no-glslc" "$@"
 }
 check "build builds the ML helper beside moqui" 0 'cargo build --profile release -p moqui-ml-helper$' -- mlh "$M" build
 check "build --debug builds a debug ML helper" 0 'cargo build --profile dev -p moqui-ml-helper$' -- mlh "$M" build --debug
@@ -382,19 +394,48 @@ check "the ML helper gets how cargo runs" 0 'cargo build --profile release -p mo
     mlh "$M" build -- --features x --offline -j 2 -p y --locked
 lacks "the ML helper gets none of the server's features" 'moqui-ml-helper.*(--features|-p y)' -- \
     mlh "$M" build -- --features x --offline -j 2 -p y --locked
-check "build --ml-helper vulkan builds it in its own target" 0 \
-    "cargo build --profile release --target-dir $R/target/ml-helper-vulkan -p moqui-ml-helper --features burn-vulkan$" -- \
-    mlh "$M" build --ml-helper vulkan
-check "build --ml-helper vulkan links it beside moqui" 0 \
-    "ln -f $R/target/ml-helper-vulkan/release/moqui-ml-helper(\.exe)? $R/target/release/moqui-ml-helper-vulkan" -- \
-    mlh "$M" build --ml-helper vulkan
-check "build --ml-helper vulkan builds the CPU helper too" 0 'cargo build --profile release -p moqui-ml-helper$' -- \
-    mlh "$M" build --ml-helper vulkan
-lacks "build --no-ml-helper --ml-helper vulkan builds the Vulkan helper alone" 'cargo build --profile release -p moqui-ml-helper$' -- \
-    mlh "$M" build --no-ml-helper --ml-helper=vulkan
-check "build --ml-helper takes cuda or vulkan" 1 'takes cuda or vulkan' -- mlh "$M" build --ml-helper gpu
-check "build --ml-helper needs a kind" 1 'needs cuda or vulkan' -- mlh "$M" build --ml-helper
-check "build --lite --ml-helper is refused" 1 'Lite package has no built-in engine' -- mlh "$M" build --lite --ml-helper vulkan
+check "build --ml-helper vulkan is gone, naming the default helper's Vulkan" 1 \
+    'ml-helper vulkan is gone: the default helper has candle.s Vulkan where glslc is found' -- mlh "$M" build --ml-helper vulkan
+check "build --ml-helper takes cuda" 1 'takes cuda \(the default helper' -- mlh "$M" build --ml-helper gpu
+check "build --ml-helper needs a kind" 1 'needs cuda' -- mlh "$M" build --ml-helper
+check "build --lite --ml-helper is refused" 1 'Lite package has no built-in engine' -- mlh "$M" build --lite --ml-helper cuda
+# candle's Vulkan in the default helper where glslc is found (plans/Candle-Vulkan.md VK2): GLSLC when set, else the
+# PATH; without it a warning naming each system's package, and the helper without Vulkan
+if [ "$(uname -s)" != Darwin ]; then
+    check "build gives the ML helper Vulkan with GLSLC" 0 \
+        "env GLSLC=$FIX/glslc/bin/glslc cargo build --profile release -p moqui-ml-helper --features vulkan$" -- \
+        mlh env GLSLC="$FIX/glslc/bin/glslc" "$M" build
+    check "build finds glslc on the PATH" 0 \
+        "env GLSLC=$FIX/glslc/bin/glslc cargo build --profile release -p moqui-ml-helper --features vulkan$" -- \
+        mlh env -u GLSLC PATH="$FIX/glslc/bin:$PATH" "$M" build
+    check "a bare GLSLC is looked for on the PATH" 0 \
+        "env GLSLC=glslc cargo build --profile release -p moqui-ml-helper --features vulkan$" -- \
+        mlh env GLSLC=glslc PATH="$FIX/glslc/bin:$PATH" "$M" build
+    check "the ML helper with Vulkan still gets how cargo runs" 0 \
+        'cargo build --profile release -p moqui-ml-helper --features vulkan --offline -j 2$' -- \
+        mlh env GLSLC="$FIX/glslc/bin/glslc" "$M" build -- --offline -j 2
+    check "run builds the ML helper with Vulkan too" 0 'cargo build --profile release -p moqui-ml-helper --features vulkan$' -- \
+        mlh env GLSLC="$FIX/glslc/bin/glslc" "$M" run
+    check "without glslc the build warns how to install it" 0 'sudo apt install glslc' -- mlh "$M" build
+    check "the warning names each system" 0 'Ubuntu 26.04.*Debian 13.s is too old.*sudo dnf install glslc.*sudo pacman -S shaderc.*sudo zypper install shaderc.*winget install KhronosGroup.VulkanSDK.*set GLSLC' -- \
+        sh -c "env MOQ_ML_HELPER= MOQ_DRY_RUN=1 GLSLC='$FIX/no-glslc' '$M' build 2>&1 | paste -sd' ' -"
+    check "a GLSLC that does not run is named" 0 "GLSLC is set to $FIX/no-glslc, which does not run" -- mlh "$M" build
+    lacks "a GLSLC that does not run is not passed over for the PATH" 'features vulkan' -- \
+        mlh env PATH="$FIX/glslc/bin:$PATH" "$M" build
+    check "a glslc too old for the shaders is named with its version" 0 \
+        "$FIX/glslc-old/glslc \\(shaderc v2025.2\\) is too old for candle.s Vulkan shaders" -- \
+        mlh env GLSLC="$FIX/glslc-old/glslc" "$M" build
+    lacks "a glslc too old builds the helper without Vulkan" 'features vulkan' -- mlh env GLSLC="$FIX/glslc-old/glslc" "$M" build
+    # a helper of a plain cargo build (no Vulkan) beside moqui, which --nobuild runs: said, glslc being here
+    rm -f "$R/cargo.log"
+    env MOQ_ML_HELPER= GLSLC="$FIX/no-glslc" "$M" build >/dev/null 2>&1
+    check "--nobuild names a helper built without Vulkan though glslc is here" 0 \
+        'moqui-ml-helper was built without candle.s Vulkan though glslc is here' -- "$M" run --nobuild
+    env MOQ_ML_HELPER= "$M" build >/dev/null 2>&1
+    lacks "--nobuild says nothing of a helper with Vulkan" 'built without candle.s Vulkan' -- "$M" run --nobuild
+fi
+lacks "a lite build says nothing of glslc" 'glslc' -- mlh "$M" build --lite
+lacks "--no-ml-helper says nothing of glslc" 'glslc' -- mlh "$M" build --no-ml-helper
 # nvcc and nvidia-smi stubs: a toolkit's release line, and the driver's CUDA version
 cuda_stubs() {
     mkdir -p "$FIX/cuda-$1/bin"
@@ -425,8 +466,6 @@ check "build --ml-helper cuda builds it in its own target" 0 \
     mlh env PATH="$FIX/cuda-13.1/bin:$PATH" "$M" build --ml-helper cuda
 check "build --ml-helper cuda refuses a toolkit newer than the driver" 1 'toolkit \(13\.3.*newer than the driver.s CUDA \(13\.2\)' -- \
     mlh env PATH="$FIX/cuda-13.3/bin:$PATH" "$M" build --ml-helper cuda
-check "build --ml-helper cuda,vulkan builds both" 0 'moqui-ml-helper-cuda.*moqui-ml-helper-vulkan' -- \
-    sh -c "env MOQ_ML_HELPER= MOQ_DRY_RUN=1 PATH='$FIX/cuda-13.1/bin:$PATH' '$M' build --ml-helper cuda,vulkan 2>&1 | grep '^+ ln' | paste -sd' ' -"
 check "help build tells of --ml-helper" 0 'ml-helper cuda' -- "$M" help build
 check "complete build --ml-helper" 0 '^cuda$' -- "$M" __complete 3 build --ml-helper c
 rm -f "$R/cargo.log"
@@ -464,6 +503,11 @@ check "build names an older GPU helper and how to rebuild it" 0 \
     'target/release/moqui-ml-helper-cuda is older than target/release/moqui .*\(./moq build --ml-helper cuda\) or remove it' -- \
     env MOQ_ML_HELPER= "$M" build
 check "the older GPU helper is kept" 0 '' -- test -f "$R/target/release/moqui-ml-helper-cuda"
+printf '#!/bin/sh\n' >"$R/target/release/moqui-ml-helper-vulkan"
+check "build names Burn's old Vulkan helper as no longer used" 0 \
+    'target/release/moqui-ml-helper-vulkan \(Burn.s Vulkan helper\) is no longer used' -- env MOQ_ML_HELPER= "$M" build
+check "the old Vulkan helper is kept" 0 '' -- test -f "$R/target/release/moqui-ml-helper-vulkan"
+rm -f "$R/target/release/moqui-ml-helper-vulkan"
 lacks "a dry run names no helper" 'is older than' -- mlh "$M" build
 rm -f "$R/target/release/moqui-ml-helper-cuda"
 # run, test and the rest build the CPU helper with moqui (not with --nobuild or MOQ_ML_HELPER=0)
@@ -1809,6 +1853,16 @@ if have zip && have unzip && have tar && have gzip; then
     check "archive into a directory" 0 "Created $O/x/mr-moqui-[0-9]{8}\.zip" -- "$M" archive "$O/x/"
     check "archive --with-save" 0 ' saved/save/t1/moqui.dump' -- sh -c "'$M' archive --with-save '$O/saved.zip' && unzip -l '$O/saved.zip'"
     check "archive --conf" 0 'Created' -- "$M" archive -c conf/MoquiDevConf.xml "$O/dev.zip"
+    # the ML helper packaged has candle's Vulkan, else it is refused unless --cpu-ml-helper (plans/Candle-Vulkan.md VK3)
+    if [ "$(uname -s)" != Darwin ]; then
+        check "archive says the ML helper has Vulkan" 0 'The ML helper packaged has candle.s Vulkan' -- \
+            "$M" archive "$O/vk.zip"
+        check "archive refuses an ML helper without Vulkan" 1 'has no candle.s Vulkan .*--cpu-ml-helper' -- \
+            env GLSLC="$FIX/no-glslc" "$M" archive "$O/novk.zip"
+        check "archive --cpu-ml-helper packages it, said" 0 'no candle.s Vulkan .*--cpu-ml-helper' -- \
+            env GLSLC="$FIX/no-glslc" "$M" archive --cpu-ml-helper "$O/novk.zip"
+        env MOQ_ML_HELPER= "$M" build >/dev/null 2>&1
+    fi
     check "archive --with-tests keeps the tests" 0 ' tested/components/base/fw-z/test/acceptance/Walk.spec.js' -- \
         sh -c "'$M' archive --with-tests '$O/tested.zip' && unzip -l '$O/tested.zip'"
     check "archive --with-tests keeps the test set" 0 ' tested/components/test/tc/component.xml' -- unzip -l "$O/tested.zip"
@@ -1868,7 +1922,7 @@ if have zip && have unzip && have tar && have gzip; then
         'no ML helper beside target/debug/moqui \(target/debug/moqui-ml-helper\).*--debug' -- \
         "$M" archive --nobuild "$O/nb.zip"
     lacks "archive --nobuild builds no ML helper" 'moqui-ml-helper' -- cat "$R/cargo.log"
-    printf '#!/bin/sh\necho debug ml helper\n' >"$R/target/debug/moqui-ml-helper"
+    printf '#!/bin/sh\necho "debug ml helper (built with cpu, vulkan)"\n' >"$R/target/debug/moqui-ml-helper"
     chmod +x "$R/target/debug/moqui-ml-helper"
     check "archive --nobuild takes the debug binary's ML helper" 0 'debug ml helper' -- \
         sh -c "'$M' archive --nobuild '$O/nb.zip' && unzip -p '$O/nb.zip' nb/moqui-ml-helper"

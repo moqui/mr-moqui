@@ -83,8 +83,8 @@ EOF
             cat <<EOF
 
   $(basename "$ARCHIVE_ML_HELPER") is the built-in engine's program (local models), which moqui starts
-  beside it. The GPU builds, moqui-ml-helper-cuda and moqui-ml-helper-vulkan, are installed beside it
-  separately (docs/ai/Built-In-Models.md, The helper process).
+  beside it, with candle's Vulkan for a GPU when it was built where glslc is. The CUDA build,
+  moqui-ml-helper-cuda, is installed beside it separately (docs/ai/Built-In-Models.md, The helper process).
 EOF
         fi
         if [ -n "$secrets" ]; then
@@ -187,6 +187,7 @@ archive_binary() {
     bin=$(ML_HELPER_NEEDED=1 moqui_binary "${OPT_PACKAGE:-release}") || exit 1
     if [ -n "$helper_out" ]; then
         helper=$(ml_helper_beside "$bin") || exit 1
+        archive_ml_helper_vulkan "$helper"
     fi
     if [ -n "$gpl_out" ]; then
         gpl=$(gpl_helper_for_package "$(archive_binary_package "$bin")") || exit 1
@@ -238,10 +239,26 @@ archive_binary() {
     fi
 }
 
+# Whether the ML helper $1 packaged has candle's Vulkan, said; one without it is refused except on macOS (Metal is its
+# GPU) or with --cpu-ml-helper (ARCHIVE_CPU_ML_HELPER), so a release does not ship a CPU-only helper by accident
+# (plans/Candle-Vulkan.md VK3).
+archive_ml_helper_vulkan() {
+    local helper=$1
+    ml_helper_vulkan_system && ! dry_run || return 0
+    if ml_helper_has_vulkan "$helper"; then
+        info "The ML helper packaged has candle's Vulkan" >&2
+    elif [ -n "${ARCHIVE_CPU_ML_HELPER:-}" ]; then
+        warn "the ML helper packaged has no candle's Vulkan (built without glslc): it computes on the CPU (--cpu-ml-helper)"
+    else
+        die "the ML helper $(rel "$helper") has no candle's Vulkan (built without a glslc new enough for its shaders; ./moq build said why): build it where one is (docs/Build-Test.md, The ML helpers), or package it so with --cpu-ml-helper"
+    fi
+}
+
 task_archive() {
     local file='' conf=$PRODUCTION_CONF force='' with_save='' no_data='' named='' tgz='' with_tests='' with_dev=''
     local no_gpl_helper=''
     local binary='' conf_given='' took
+    ARCHIVE_CPU_ML_HELPER=
     OPT_PACKAGE=
     OPT_NOBUILD=
     OPT_EMBED=
@@ -276,6 +293,7 @@ task_archive() {
             --with-tests) with_tests=1 ;;
             --with-dev) with_dev=1 ;;
             --no-gpl-helper) no_gpl_helper=0 ;;
+            --cpu-ml-helper) ARCHIVE_CPU_ML_HELPER=1 ;;
             --no-data) no_data=1 ;;
             -f | --force) force=1 ;;
             -*) die "unknown option $1" ;;
@@ -348,6 +366,7 @@ task_archive() {
     # the built-in engine's program, for a package with ml (plans/archive/ML-Helper.md H-5): the one beside that moqui,
     # which moqui_binary built with it (under --nobuild, the debug binary's when that is the newer)
     ARCHIVE_ML_HELPER=$(ml_helper_beside "$bin") || exit 1
+    [ -z "$ARCHIVE_ML_HELPER" ] || archive_ml_helper_vulkan "$ARCHIVE_ML_HELPER"
     # the GPL helper beside moqui, for a package with the mesh or media, unless --no-gpl-helper (plans/archive/Media.md
     # D30): built now, as a package's (its media subcommand too), or under --nobuild the one there
     ARCHIVE_GPL_HELPER=
@@ -520,8 +539,9 @@ without .zip or .tgz. That directory is a runtime directory with the binary in i
                   or --enterprise)
   moqui-ml-helper the built-in engine's program (local models), built beside moqui by ./moq build,
                   in every package but Lite: the one in the binary's directory (with --nobuild, the
-                  debug one when the debug binary is taken), refused when it is not there; the GPU
-                  helpers (./moq build --ml-helper) are not put in
+                  debug one when the debug binary is taken), refused when it is not there; with
+                  candle's Vulkan when it was built where glslc is; the CUDA helper (./moq build
+                  --ml-helper cuda) is not put in
   moqui-gpl-helper the GPL helper (GPL-3.0, a separate program moqui starts for mesh radios and
                   media processing), in every package but Lite, unless --no-gpl-helper: built
                   first with its media subcommand (FFmpeg; a failure stops the archive), or with
@@ -585,6 +605,8 @@ $EMBED_OPTIONS_HELP
                        runtime/txlog, runtime/.env and runtime/cert
       --no-gpl-helper  Leave the GPL helper and its source offer out, and do not build it; also
                        MOQ_PACKAGE_GPL_HELPER=0
+      --cpu-ml-helper  Package an ML helper built without candle's Vulkan (no glslc new enough), which
+                       is refused otherwise except on macOS
   -f, --force          Replace the file when it is there
 EOF
 }

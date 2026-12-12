@@ -12,10 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Which helper `ml@helper` names: a name found beside the server's executable first, a path as it is, and the GPU
-//! helpers `auto` tries for each tensor engine.
+//! Which helper `ml@helper` names: a name found beside the server's executable first, a path as it is, and when
+//! `auto` takes the CUDA helper over the default one.
 
 use super::*;
+use moqui_ml_proto::types::TensorEngine;
 
 #[test]
 fn a_named_helper_is_looked_for_beside_the_servers_executable_first() {
@@ -26,52 +27,19 @@ fn a_named_helper_is_looked_for_beside_the_servers_executable_first() {
     std::fs::write(&beside, "").unwrap();
     assert_eq!(named(CUDA_HELPER, Some(&exe)), beside.to_string_lossy());
     // not beside it: the name, which the spawn looks up on the PATH
-    assert_eq!(named(VULKAN_HELPER, Some(&exe)), VULKAN_HELPER);
+    assert_eq!(named("moqui-ml-helper-vulkan", Some(&exe)), "moqui-ml-helper-vulkan");
     // a path as it is
     let path = dir.join("elsewhere").join(CPU_HELPER).display().to_string();
     assert_eq!(named(&path, Some(&exe)), path);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// plans/archive/ML-Helper.md H7: with `ml@engine` `auto` the Vulkan helper is tried too (its CPU sessions are
-/// candle's), for a discrete GPU; with `candle` it is not (its GPU would go unused).
+/// plans/archive/ML-Helper.md H7, plans/Candle-Vulkan.md V6: `auto` takes the CUDA helper by its hello, else the
+/// default helper (whose own auto weighs its Vulkan GPUs). With `ml@engine` `auto`, a CUDA helper that reports a CUDA
+/// GPU, of an older build (protocol version 1, every session on candle) too; with `candle` or `burn`, one of that
+/// engine. A hello with only a Vulkan GPU (a Burn Vulkan build named by hand) is not a CUDA helper's.
 #[test]
-fn auto_tries_the_vulkan_helper_for_auto_and_burn() {
-    let names = |engine, per_device| {
-        candidates(EngineChoice { engine, per_device })
-            .iter()
-            .map(|(name, _)| *name)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(names(TensorEngine::Candle, true), [CUDA_HELPER, VULKAN_HELPER]);
-    assert_eq!(names(TensorEngine::Candle, false), [CUDA_HELPER]);
-    assert_eq!(names(TensorEngine::Burn, false), [CUDA_HELPER, VULKAN_HELPER]);
-    let hello = |integrated| {
-        let mut hello = Hello::new("1", TensorEngine::Burn);
-        hello.devices.push(moqui_ml_proto::message::DeviceInfo {
-            kind: DeviceKind::Vulkan(0).into(),
-            name: "a GPU".to_string(),
-            total_bytes: None,
-            free_bytes: None,
-            bf16: None,
-            integrated,
-        });
-        hello
-    };
-    let vulkan = DeviceKind::Vulkan(0);
-    assert!(has_gpu(&hello(Some(false)), vulkan, true));
-    assert!(!has_gpu(&hello(Some(true)), vulkan, true));
-    assert!(!has_gpu(&hello(None), vulkan, true));
-    assert!(has_gpu(&hello(Some(true)), vulkan, false));
-    assert!(!has_gpu(&hello(Some(false)), DeviceKind::Cuda(0), true));
-}
-
-/// plans/archive/ML-Helper.md H7: which GPU helper `auto` takes by its hello. With `ml@engine` `auto`, a Vulkan helper
-/// of a discrete GPU that runs each session on its device's engine; not one from before (protocol version 1), which
-/// would run every session on candle; an older CUDA helper, candle's, still. With `candle` or `burn`, a helper of that
-/// engine.
-#[test]
-fn auto_takes_a_helper_by_its_hello() {
+fn auto_takes_the_cuda_helper_by_its_hello() {
     let hello = |engine: TensorEngine, kind: DeviceKind, protocol: (u32, u32)| {
         let mut hello = Hello::new("1", engine);
         hello.protocol = protocol;
@@ -82,6 +50,7 @@ fn auto_takes_a_helper_by_its_hello() {
             free_bytes: None,
             bf16: None,
             integrated: matches!(kind, DeviceKind::Vulkan(_)).then_some(false),
+            beats_cpu: None,
         });
         hello
     };
@@ -99,23 +68,21 @@ fn auto_takes_a_helper_by_its_hello() {
         per_device: false,
     };
     let current = moqui_ml_proto::PROTOCOL;
-    assert_eq!(
-        passed_over(&hello(TensorEngine::Burn, vulkan, current), vulkan, auto),
-        None
-    );
-    let older = passed_over(&hello(TensorEngine::Burn, vulkan, (1, 1)), vulkan, auto);
+    for choice in [auto, candle] {
+        assert_eq!(passed_over(&hello(TensorEngine::Candle, cuda, current), choice), None);
+    }
+    assert_eq!(passed_over(&hello(TensorEngine::Candle, cuda, (1, 1)), auto), None);
+    let candles = passed_over(&hello(TensorEngine::Candle, cuda, current), burn);
     assert!(
-        older.as_deref().is_some_and(|why| why.contains("older build")),
-        "{older:?}"
+        candles.as_deref().is_some_and(|why| why.contains("ml@engine is burn")),
+        "{candles:?}"
     );
-    assert_eq!(
-        passed_over(&hello(TensorEngine::Candle, cuda, (1, 1)), cuda, auto),
-        None
+    assert_eq!(passed_over(&hello(TensorEngine::Burn, cuda, current), burn), None);
+    let no_cuda = passed_over(&hello(TensorEngine::Candle, vulkan, current), auto);
+    assert_eq!(no_cuda.as_deref(), Some("found no working CUDA GPU"));
+    let older_burn = passed_over(&hello(TensorEngine::Burn, cuda, (1, 1)), auto);
+    assert!(
+        older_burn.as_deref().is_some_and(|why| why.contains("older build")),
+        "{older_burn:?}"
     );
-    assert_eq!(
-        passed_over(&hello(TensorEngine::Burn, vulkan, (1, 1)), vulkan, burn),
-        None
-    );
-    assert!(passed_over(&hello(TensorEngine::Burn, vulkan, current), vulkan, candle).is_some());
-    assert!(passed_over(&hello(TensorEngine::Candle, cuda, current), vulkan, auto).is_some());
 }
