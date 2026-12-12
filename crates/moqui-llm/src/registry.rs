@@ -354,7 +354,12 @@ impl Registry {
             }
             if let Some(text) = text_of(row, "apiConfigJson") {
                 match json_object(&text) {
-                    Ok(patch) => model.api_config = Some(patch),
+                    Ok(mut patch) => {
+                        if let Some(problem) = crate::conf::take_cache_key_flag(&mut patch) {
+                            self.problems.push(format!("LlmModel {id} apiConfigJson: {problem}"));
+                        }
+                        model.api_config = Some(patch);
+                    }
                     Err(problem) => self
                         .problems
                         .push(format!("LlmModel {id} apiConfigJson: {problem}; it is left out")),

@@ -429,6 +429,29 @@ pub fn upstream_body(prepared: &Prepared, target: &Target, level: Option<Reasoni
     Json::Object(body)
 }
 
+/// A chat's `prompt_cache_key` to a model that keys its prompt cache by it (`prompt-cache-key="true"`, a remote
+/// helper), put in the caller's own namespace, as the built-in engine's chat puts its cache under the caller's user and
+/// client: `sha256:` and 32 hex digits of a hash of the caller's user, its client and the client's key (or none), so a
+/// client's key never meets another caller's, nor the server's own conversation ids (which go as themselves, or as a
+/// hash of the id alone). A model without the flag is sent the client's key as it gave it.
+pub fn namespace_cache_key(body: &mut Json, target: &Target, caller: &Caller) {
+    if target.model.behavior.prompt_cache_key != Some(true) {
+        return;
+    }
+    let Json::Object(body) = body else {
+        return;
+    };
+    use sha2::{Digest, Sha256};
+    let identity = json!({
+        "gateway": caller.user_id,
+        "client": caller.client.as_ref().map(|client| client.client_id.as_str()),
+        "key": body.get("prompt_cache_key"),
+    });
+    let digest = Sha256::digest(identity.to_string().as_bytes());
+    let hex: String = digest[..16].iter().map(|byte| format!("{byte:02x}")).collect();
+    body.insert("prompt_cache_key".to_string(), Json::String(format!("sha256:{hex}")));
+}
+
 /// A model name the gateway answers to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Alias {
@@ -1363,7 +1386,13 @@ impl Upstream<'_> {
                 fields.insert("model".to_string(), Json::String(self.target.model.name.clone()));
                 Json::Object(fields)
             }
-            (None, _) => upstream_body(self.prepared, self.target, self.level),
+            (None, kind) => {
+                let mut body = upstream_body(self.prepared, self.target, self.level);
+                if matches!(kind, Kind::Chat | Kind::Responses) {
+                    namespace_cache_key(&mut body, self.target, self.caller);
+                }
+                body
+            }
         };
         let url = match self.prepared.kind {
             Kind::Embeddings => super::embed::embeddings_url(&self.target.endpoint),

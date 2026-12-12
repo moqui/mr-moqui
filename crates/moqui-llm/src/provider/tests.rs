@@ -345,8 +345,8 @@ fn chat_completions_encodes_the_history_the_replay_and_the_patches() {
 
 /// The conversation's id goes as `prompt_cache_key` by the model's `prompt-cache-key` (the helper's serve mode keys its
 /// prompt cache by it): Chat Completions only when it is true, Responses unless it is false. It goes in the clear, and as
-/// a hash when it has characters the field does not take or is already shaped as one. An api-config patch never makes
-/// it.
+/// a hash when it has characters the field does not take or is already shaped as one. The flag is not a body field: a
+/// boolean `prompt_cache_key` in an api-config is taken out when the conf is read (`conf::take_cache_key_flag`).
 #[test]
 fn the_cache_key_is_sent_by_the_models_prompt_cache_key() {
     let mut target = target("chat", ProtocolId::ChatCompletions, "http://127.0.0.1:8090");

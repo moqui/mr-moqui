@@ -215,7 +215,7 @@ fn serve() -> Served {
 }
 
 /// The conf of a server using the helper on `port`, as docs/interfaces/Ml-Helper.md gives it: one endpoint, a model
-/// of each mode on it, the chat model's levels as OpenAI's efforts and its conversations keyed.
+/// of each mode on it, the chat model's levels as OpenAI's efforts and its conversations keyed (`prompt-cache-key`).
 fn conf(port: u16) -> LlmConf {
     let xml = format!(
         r#"<moqui-conf><llm-facade>

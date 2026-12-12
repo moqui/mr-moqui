@@ -442,7 +442,11 @@ models, and the server's Built-in page and `moqui models` do not see them.
   the clear; it is hashed (`sha256:` and 32 hex digits) only when it has characters the field does not take, or is
   already shaped as such a hash, so that it fits the field, not to hide it. Chat Completions sends it only when asked,
   since some model servers refuse a field they do not know (Responses sends it unless `prompt-cache-key="false"`); it
-  is the provider's, not a body field, so the gateway passes a client's own `prompt_cache_key` through untouched.
+  is the provider's, not a body field (a boolean `prompt_cache_key` in an `api-config` is taken out, a problem of the
+  conf). The gateway puts a client's own `prompt_cache_key` to such a model in the caller's namespace (a hash of the
+  caller's user, client and key), so it never meets another caller's or one of the server's conversations
+  ([Gateway](../ai/Gateway.md#chat-on-the-built-in-engine)). A `prompt-cache-key` other than `true` or `false` is a
+  problem of the conf, and the protocol's own is used.
 - **The fields.** The helper refuses a field it does not take (400 `unsupported_parameter`): an `api-config` holds only
   OpenAI's (the sampling: `temperature`, `top_p`, `seed`, `stop`). A model's own settings (`top_k`, `contexts`,
   `kv_cache`) are the helper's ([Standalone](#standalone), a `[[model]]`'s `settings`).
