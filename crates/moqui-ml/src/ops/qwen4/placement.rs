@@ -16,7 +16,8 @@
 //! the context and prompt chunk to leave room for, overrides) and the model's sizes read from its GGUF's header
 //! ([`ModelSizes`]) give a [`Plan`]: the dense weights, the state and a working area on the device, then as many
 //! layers' routed experts as fit, from the last layer down; the rest stay on the CPU. With a second GPU the first
-//! layers go there whole instead ([`Plan::split`]).
+//! layers go there whole instead ([`Plan::split`]). With no `contexts` set, the plan chooses how many conversations it
+//! holds on the device from what the weights leave free ([`MAX_AUTO_CONTEXTS`] at most).
 //!
 //! The working area per prompt token and the fixed reserve are calibrated on the reference box (an RTX 5070 Ti of 16
 //! GB); an 8 GB GPU and an M1 Pro's Metal (about 24 of its 32 GB) are the other configurations it is meant for.
@@ -100,8 +101,9 @@ pub struct PlacementConfig {
     pub reserve: u64,
     /// Tokens the attention cache is sized for.
     pub context: usize,
-    /// The contexts on the device at once, each with its caches for [`Self::context`] (others are parked in RAM).
-    pub contexts: usize,
+    /// The contexts on the device at once, each with its caches for [`Self::context`] (others are parked in RAM);
+    /// `None` for as many as the memory the weights leave holds, from 1 to [`MAX_AUTO_CONTEXTS`] ([`Plan::new`]).
+    pub contexts: Option<usize>,
     /// The longest piece a prompt is run in; it bounds the working area.
     pub prefill_chunk: usize,
     /// The layers, from the first, whose experts stay on the CPU; `None` to fit as many on the device as the budget
@@ -129,7 +131,7 @@ impl Default for PlacementConfig {
             device_memory: None,
             reserve: GIB / 2,
             context: 8192,
-            contexts: 1,
+            contexts: Some(1),
             prefill_chunk: 512,
             cpu_expert_layers: None,
             engram_cache: 0,
@@ -309,6 +311,14 @@ pub struct Plan {
     pub second_layers: usize,
     /// What they take there: their weights, cache and state, a working area and the run's own.
     pub second_used: u64,
+    /// The second GPU's budget (0 without one).
+    pub second_budget: u64,
+    /// The contexts it holds on the devices, each with its caches for the context.
+    pub contexts: usize,
+    /// Whether the plan chose [`Self::contexts`] (the config set none).
+    pub contexts_chosen: bool,
+    /// The attention caches of every context on the devices (with QSA's block keys and the MTP block's cache).
+    pub cache: u64,
 }
 
 /// A cache's bytes at f32 (`ModelSizes`' `kv_per_token`) at the config's cache type.
@@ -316,9 +326,29 @@ pub fn cache_bytes(config: &PlacementConfig, at_f32: u64) -> u64 {
     at_f32 / 4 * config.kv_cache.bytes()
 }
 
+/// The most contexts a plan chooses by itself: each takes its caches for the whole context and its states, and a
+/// step of more callers than this gains little on the reference box (plans/Qwen4-Local.md §4 S4).
+pub const MAX_AUTO_CONTEXTS: usize = 8;
+
+/// The contexts a config holds on the device: its own number, else 1 (what [`Plan::new`] tries first).
+fn contexts_of(config: &PlacementConfig) -> usize {
+    config.contexts.unwrap_or(1).max(1)
+}
+
 /// The positions the caches hold: the context's, for each context on the device.
 fn cached_tokens(config: &PlacementConfig) -> u64 {
-    config.context as u64 * config.contexts.max(1) as u64
+    config.context as u64 * contexts_of(config) as u64
+}
+
+/// The attention caches of every context: the layers' (with QSA's block keys) and the MTP block's where it loads.
+fn caches(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
+    let tokens = cached_tokens(config);
+    let mtp = if config.mtp {
+        cache_bytes(config, sizes.mtp_kv_per_token) * tokens
+    } else {
+        0
+    };
+    (cache_bytes(config, sizes.kv_per_token) + sizes.layer_index_per_token.iter().sum::<u64>()) * tokens + mtp
 }
 
 /// The recurrent states a context past the first holds in a batched step: its own, and those its check of drafts
@@ -328,7 +358,7 @@ const STEP_STATES: u64 = 4;
 
 /// What the contexts past the first add of a layer's recurrent state `state`.
 fn more_states(config: &PlacementConfig, state: u64) -> u64 {
-    state * STEP_STATES * (config.contexts.max(1) as u64 - 1)
+    state * STEP_STATES * (contexts_of(config) as u64 - 1)
 }
 
 /// The MTP block on the device, with its cache for the context, where the config loads it.
@@ -342,8 +372,50 @@ fn mtp_bytes(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
 
 impl Plan {
     /// Places `sizes` within `config`'s budget, or the device's `free` memory less the reserve. An error when the
-    /// dense weights and the working area alone do not fit.
+    /// dense weights and the working area alone do not fit. With no `contexts` in the config, as many contexts as fit
+    /// beside the weights the plan of one context puts on the device ([`Plan::with_contexts`]).
     pub fn new(config: &PlacementConfig, sizes: &ModelSizes, free: Option<u64>) -> Result<Self> {
+        Self::with_contexts(config, |config| Self::new_at(config, sizes, free))
+    }
+
+    /// `place` at the config's contexts; with none set, at the most contexts (1 to [`MAX_AUTO_CONTEXTS`]) for which it
+    /// keeps on the devices every weight it keeps there for one context, within their budgets: the memory the weights
+    /// leave free goes to more conversations, never the weights to make room for them.
+    fn with_contexts(config: &PlacementConfig, place: impl Fn(&PlacementConfig) -> Result<Plan>) -> Result<Plan> {
+        if config.contexts.is_some() {
+            return place(config);
+        }
+        let at = |n: usize| PlacementConfig {
+            contexts: Some(n),
+            ..config.clone()
+        };
+        let one = place(&at(1))?;
+        let mut best = Plan {
+            contexts_chosen: true,
+            ..one.clone()
+        };
+        for n in 2..=MAX_AUTO_CONTEXTS {
+            match place(&at(n)) {
+                Ok(plan) if plan.cpu_expert_layers <= one.cpu_expert_layers && plan.within_budgets() => {
+                    best = Plan {
+                        contexts_chosen: true,
+                        ..plan
+                    };
+                }
+                _ => break,
+            }
+        }
+        Ok(best)
+    }
+
+    /// Whether what it puts on the device (and the second GPU) is within their budgets: a plan with its layers on the
+    /// CPU given by the config is not held to its budget by [`Plan::new`].
+    fn within_budgets(&self) -> bool {
+        self.fixed + self.device_experts + self.prompt_copy <= self.budget && self.second_used <= self.second_budget
+    }
+
+    /// [`Plan::new`] at the config's contexts.
+    fn new_at(config: &PlacementConfig, sizes: &ModelSizes, free: Option<u64>) -> Result<Self> {
         let layers = sizes.experts.len();
         let budget = match (config.device_memory, free) {
             (Some(b), _) => b,
@@ -355,16 +427,16 @@ impl Plan {
             }
         };
         let fixed = sizes.dense
-            + (cache_bytes(config, sizes.kv_per_token) + sizes.layer_index_per_token.iter().sum::<u64>())
-                * cached_tokens(config)
+            + caches(config, sizes)
             + sizes.state
             + more_states(config, sizes.state)
             + WORK_PER_TOKEN * config.prefill_chunk as u64
             + RUNTIME
-            + mtp_bytes(config, sizes);
+            + sizes.mtp * u64::from(config.mtp);
         if fixed > budget {
             return Err(Error::Device(format!(
-                "Qwen4's dense weights, cache and working area need {:.1} GB of the device, which has {:.1} GB for it",
+                "Qwen4's dense weights, cache and working area need {:.1} GB of the device's memory, which has {:.1} GB \
+                 for it",
                 fixed as f64 / GIB as f64,
                 budget as f64 / GIB as f64
             )));
@@ -406,6 +478,10 @@ impl Plan {
             prompt_copy: if cpu_layers > 0 { largest } else { 0 },
             second_layers: 0,
             second_used: 0,
+            second_budget: 0,
+            contexts: contexts_of(config),
+            contexts_chosen: false,
+            cache: caches(config, sizes),
         })
     }
 
@@ -413,7 +489,18 @@ impl Plan {
     /// head and the weights outside the layers; the first layers whole on the second GPU (`second_free` its free
     /// memory, less the reserve). The device takes as many as it can since it is meant to be the faster card; the
     /// residual then crosses between them once a forward pass. An error when the two do not hold the model together.
+    /// With no `contexts` in the config, as many as the two hold beside the whole model ([`Plan::new`]).
     pub fn split(
+        config: &PlacementConfig,
+        sizes: &ModelSizes,
+        free: Option<u64>,
+        second_free: Option<u64>,
+    ) -> Result<Self> {
+        Self::with_contexts(config, |config| Self::split_at(config, sizes, free, second_free))
+    }
+
+    /// [`Plan::split`] at the config's contexts.
+    fn split_at(
         config: &PlacementConfig,
         sizes: &ModelSizes,
         free: Option<u64>,
@@ -454,7 +541,7 @@ impl Plan {
         };
         if used > budget || second_used > second_budget {
             return Err(Error::Device(format!(
-                "Qwen4 needs {:.1} GB of the device and {:.1} GB of {}, which have {:.1} and {:.1} GB for it",
+                "Qwen4 needs {:.1} GB of the device's memory and {:.1} GB of {}, which have {:.1} and {:.1} GB for it",
                 used as f64 / GIB as f64,
                 second_used as f64 / GIB as f64,
                 config.second_device.as_deref().unwrap_or("the second GPU"),
@@ -471,7 +558,25 @@ impl Plan {
             prompt_copy: 0,
             second_layers: first,
             second_used,
+            second_budget,
+            contexts: contexts_of(config),
+            contexts_chosen: false,
+            cache: caches(config, sizes),
         })
+    }
+
+    /// The contexts as a phrase: `2 contexts (chosen from the free memory)`.
+    fn contexts_text(&self) -> String {
+        format!(
+            "{} context{}{}",
+            self.contexts,
+            if self.contexts == 1 { "" } else { "s" },
+            if self.contexts_chosen {
+                " (chosen from the free memory)"
+            } else {
+                ""
+            }
+        )
     }
 
     /// The plan as one line of GB.
@@ -479,22 +584,26 @@ impl Plan {
         let gb = |b: u64| b as f64 / GIB as f64;
         if self.second_layers > 0 {
             return format!(
-                "budget {:.1} GB: fixed {:.1} GB and experts {:.1} GB on the device, the first {} layers whole on the second GPU ({:.1} GB there)",
+                "budget {:.1} GB: fixed {:.1} GB and experts {:.1} GB on the device, the first {} layers whole on the second GPU ({:.1} GB there); {}, their caches {:.1} GB",
                 gb(self.budget),
                 gb(self.fixed),
                 gb(self.device_experts),
                 self.second_layers,
-                gb(self.second_used)
+                gb(self.second_used),
+                self.contexts_text(),
+                gb(self.cache)
             );
         }
         format!(
-            "budget {:.1} GB: fixed {:.1} GB, experts {:.1} GB on the device ({} layers on the CPU, {:.1} GB in RAM), {:.1} GB to copy a CPU layer up for a prompt",
+            "budget {:.1} GB: fixed {:.1} GB, experts {:.1} GB on the device ({} layers on the CPU, {:.1} GB in RAM), {:.1} GB to copy a CPU layer up for a prompt; {}, their caches {:.1} GB",
             gb(self.budget),
             gb(self.fixed),
             gb(self.device_experts),
             self.cpu_expert_layers,
             gb(self.host_experts),
-            gb(self.prompt_copy)
+            gb(self.prompt_copy),
+            self.contexts_text(),
+            gb(self.cache)
         )
     }
 }

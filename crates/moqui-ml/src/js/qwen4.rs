@@ -15,7 +15,8 @@
 //! Qwen4 (plans/Qwen4-Local.md §5): the whole model in Rust ([`crate::ops::qwen4`]), a model script in control.
 //! `ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
 //! cpu_expert_layers, engram_cache_mb, reserve_mb, decode_threads})` loads it, placed by its own plan over the device, a
-//! second GPU and the RAM (with room for the caches of `contexts` contexts, 1); `model.context({seed})` gives a
+//! second GPU and the RAM (with room for the caches of `contexts` contexts; with none given, as many as its plan finds
+//! room for beside the weights, `model.contexts`); `model.context({seed})` gives a
 //! `Qwen4Context` for the model's context length, its caches allocated then. A context's `snapshot()` shares them (only
 //! one of a context and its snapshots goes on), so a script makes one context and a snapshot of it for each sequence. A
 //! context runs a prompt in (`prefill(ids)`), decodes a step at a time (`step({temperature, top_k, top_p, min_p,
@@ -117,9 +118,8 @@ fn placement(s: &mut Scope<'_>, ml: &Ml, o: Option<&ObjectRef>) -> Res<Placement
     if let Some(n) = get_num(s, o, "context")? {
         config.context = n.max(1.0) as usize;
     }
-    if let Some(n) = get_num(s, o, "contexts")? {
-        config.contexts = n.max(1.0) as usize;
-    }
+    // none given: as many as the device holds beside the weights, chosen by the plan
+    config.contexts = get_num(s, o, "contexts")?.map(|n| n.max(1.0) as usize);
     if let Some(name) = get_string(s, o, "kv_cache")? {
         config.kv_cache = KvCache::parse(&name).map_err(|e| Fail::Range(format!("Qwen4: kv_cache: {e}")))?;
     }
@@ -185,6 +185,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             .into_iter()
             .collect();
         let (model, plan) = Qwen4::load_with(&body, &engram, &config)?;
+        let contexts = plan.contexts;
         let plan = plan.describe();
         (ml.env.logger)(super::LogLevel::Info, &format!("Qwen4 on {}: {plan}", config.device));
         Ok(Value::Object(s.new_host_object_sized(
@@ -192,7 +193,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
                 model: Rc::new(model),
                 plan,
                 context: config.context,
-                contexts: config.contexts,
+                contexts,
                 meta,
             },
             Some(&made_model),

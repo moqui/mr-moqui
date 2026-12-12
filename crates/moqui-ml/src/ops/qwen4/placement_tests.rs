@@ -149,7 +149,7 @@ fn each_context_on_the_device_has_its_caches() {
         ..config(GIB * 9 / 2 + RUNTIME)
     };
     let two = PlacementConfig {
-        contexts: 2,
+        contexts: Some(2),
         ..one.clone()
     };
     let (a, b) = (
@@ -233,4 +233,99 @@ fn the_cache_type_sizes_the_cache_and_f16_is_for_a_gpu() {
     let f32 = Plan::split(&at(KvCache::F32), &sizes, None, Some(8 * GIB)).unwrap();
     let f16 = Plan::split(&at(KvCache::F16), &sizes, None, Some(8 * GIB)).unwrap();
     assert_eq!((f32.second_layers, f16.second_layers), (3, 2));
+}
+
+/// [`sizes`] with a cache of 1 KB a token in the last layer (1 GB for a context of 1M tokens at f32) and a recurrent
+/// state of a quarter GB in the first.
+fn with_cache() -> ModelSizes {
+    ModelSizes {
+        kv_per_token: 1 << 10,
+        layer_kv_per_token: vec![0, 0, 0, 1 << 10],
+        state: GIB / 4,
+        layer_state: vec![GIB / 4, 0, 0, 0],
+        ..sizes()
+    }
+}
+
+/// A config with no contexts set (the plan chooses), the cache at f32 for a context of 1M tokens.
+fn auto(device_memory: u64) -> PlacementConfig {
+    PlacementConfig {
+        contexts: None,
+        context: 1 << 20,
+        kv_cache: KvCache::F32,
+        ..config(device_memory)
+    }
+}
+
+#[test]
+fn contexts_not_set_are_chosen_from_what_the_weights_leave_free() {
+    // 2 GB dense and 4 GB of experts; a context's cache is 1 GB, and one past the first also keeps four states of a
+    // quarter GB for a batched step: 12 GB holds the weights, the first context (1.25 GB with its state) and two more
+    // of 2 GB, not a third.
+    let plan = Plan::new(&auto(12 * GIB + RUNTIME), &with_cache(), None).unwrap();
+    assert_eq!((plan.contexts, plan.contexts_chosen), (3, true));
+    assert_eq!(plan.cpu_expert_layers, 0);
+    assert_eq!(plan.cache, 3 * GIB);
+    assert!(plan.fixed + plan.device_experts <= plan.budget);
+    assert!(
+        plan.describe().contains("3 contexts (chosen from the free memory)"),
+        "{}",
+        plan.describe()
+    );
+    // A number set is kept, and not said to be chosen.
+    let set = PlacementConfig {
+        contexts: Some(2),
+        ..auto(12 * GIB + RUNTIME)
+    };
+    let plan = Plan::new(&set, &with_cache(), None).unwrap();
+    assert_eq!((plan.contexts, plan.contexts_chosen), (2, false));
+}
+
+#[test]
+fn chosen_contexts_never_push_experts_off_the_device() {
+    // 6.25 GB: with one context (3.25 GB with the dense weights) there is room for the last two layers' experts and
+    // to copy one up, the first two on the CPU; a second context's 2 GB would push them off, so one it is.
+    let plan = Plan::new(&auto(GIB * 25 / 4 + RUNTIME), &with_cache(), None).unwrap();
+    let one = PlacementConfig {
+        contexts: Some(1),
+        ..auto(GIB * 25 / 4 + RUNTIME)
+    };
+    let alone = Plan::new(&one, &with_cache(), None).unwrap();
+    assert_eq!((plan.cpu_expert_layers, alone.cpu_expert_layers), (2, 2));
+    assert_eq!((plan.contexts, plan.contexts_chosen), (1, true));
+}
+
+#[test]
+fn chosen_contexts_are_at_most_eight_and_at_least_one() {
+    // No cache and no state: every context is free, and eight is the most chosen.
+    let plan = Plan::new(&auto(64 * GIB), &sizes(), None).unwrap();
+    assert_eq!(plan.contexts, MAX_AUTO_CONTEXTS);
+    // With every layer's experts held on the CPU by the config, the contexts still fit within the budget beside the
+    // room to copy a layer up: two of them in 6.5 GB (3.25 + 2 + 1), not three.
+    let fixed = PlacementConfig {
+        cpu_expert_layers: Some(4),
+        ..auto(GIB * 13 / 2 + RUNTIME)
+    };
+    let plan = Plan::new(&fixed, &with_cache(), None).unwrap();
+    assert!(plan.fixed + plan.prompt_copy <= plan.budget, "{plan:?}");
+    assert_eq!(plan.contexts, 2);
+    // Too small for one context: the plan's own refusal, with its numbers.
+    let err = Plan::new(&auto(2 * GIB), &with_cache(), None).unwrap_err().to_string();
+    assert!(err.contains("of the device's memory"), "{err}");
+}
+
+#[test]
+fn on_two_gpus_the_chosen_contexts_fit_both() {
+    // Each context's cache is the last layer's, on the device; its states the first layer's, on the second GPU. Three
+    // contexts move the third layer to the second GPU; a fourth's cache leaves the device only the last layer, and
+    // the second GPU no room for the other three: three.
+    let two = PlacementConfig {
+        second_device: Some("cuda:1".to_string()),
+        ..auto(GIB * 11 / 2 + RUNTIME)
+    };
+    let plan = Plan::split(&two, &with_cache(), None, Some(8 * GIB)).unwrap();
+    assert_eq!((plan.contexts, plan.contexts_chosen), (3, true));
+    assert_eq!(plan.second_layers, 3);
+    assert!(plan.second_used <= plan.second_budget);
+    assert_eq!(plan.second_budget, 8 * GIB - two.reserve);
 }
