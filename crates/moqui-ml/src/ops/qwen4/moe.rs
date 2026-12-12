@@ -87,6 +87,11 @@ pub const GROUPED_FROM: usize = 32;
 /// tok/s against 150); from 6 MMQ is (four contexts stepped together 215 to 237 tok/s greedy, 198 to 229 sampled).
 pub const MMQ_FROM: usize = 6;
 
+/// The fewest tokens whose experts run grouped on Metal ([`metal_grouped_forward`]): each expert's weights read once for
+/// the tokens that chose it, as tiles of a matrix product, rather than a product per (token, expert).
+#[cfg(feature = "metal")]
+pub const METAL_GROUPED_FROM: usize = 16;
+
 /// Whether experts held on the CPU run a prompt's tokens there: where our candle fork has its expert-major kernel for
 /// their dtypes, which reads each expert's rows once for its tokens and is faster than copying the experts up to the
 /// GPU (plans/Qwen4-Local.md S3).
@@ -122,7 +127,7 @@ struct Routes {
 impl Moe {
     /// The layer's output for `x` `(T, d)`.
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        #[cfg(feature = "cuda")]
+        #[cfg(any(feature = "cuda", feature = "metal"))]
         let rows = x.dim(0).op(OP, &[("x", x)])?;
         let routed = || -> Result<Tensor> {
             Ok(match &self.experts {
@@ -134,6 +139,16 @@ impl Moe {
                 {
                     let routes = self.route(x, &self.router)?;
                     grouped_forward([gate, up, down], *on_cpu, x, &routes)?
+                }
+                #[cfg(feature = "metal")]
+                Experts::Stacked {
+                    gate,
+                    up,
+                    down,
+                    on_cpu: false,
+                } if rows >= METAL_GROUPED_FROM && x.device().is_metal() => {
+                    let routes = self.route(x, &self.router)?;
+                    metal_grouped_forward([gate, up, down], x, &routes)?
                 }
                 Experts::Stacked {
                     gate,
@@ -344,6 +359,36 @@ fn stacked_forward([gate, up, down]: [&QMatMul; 3], x: &Tensor, routes: &Routes)
     let y = down.indexed_moe_forward(&h, &routes.ids).map_err(fail)?;
     let out = candle_nn::fused::weighted_sum(&y, &routes.weights).map_err(fail)?;
     Tensor::from_candle(out).op(OP, &[("x", x)])
+}
+
+/// [`stacked_forward`] for many tokens on Metal: the (token, choice) pairs grouped by expert once, and each product run
+/// over the groups (our candle fork's `QTensor::moe_grouped_forward`). [`stacked_forward`] where a dtype has no kernel.
+#[cfg(feature = "metal")]
+fn metal_grouped_forward([gate, up, down]: [&QMatMul; 3], x: &Tensor, routes: &Routes) -> Result<Tensor> {
+    let fail = |e: candle_core::Error| Error::op(OP, &[("x", x)], e);
+    let (QMatMul::QTensor(g), QMatMul::QTensor(u), QMatMul::QTensor(d)) = (gate, up, down) else {
+        return stacked_forward([gate, up, down], x, routes);
+    };
+    let xc = on_candle(OP, x)?;
+    let run = || -> candle_core::Result<Option<candle_core::Tensor>> {
+        let groups = candle_core::quantized::QTensor::moe_groups(&routes.ids, g.shape().dim(0)?)?;
+        let (Some(gx), Some(ux)) = (
+            g.moe_grouped_forward(&xc, &groups)?,
+            u.moe_grouped_forward(&xc, &groups)?,
+        ) else {
+            return Ok(None);
+        };
+        let h = candle_nn::fused::silu_mul(&gx, &ux)?;
+        let (t, k, w) = h.dims3()?;
+        let Some(y) = d.moe_grouped_forward(&h.reshape((t * k, w))?, &groups)? else {
+            return Ok(None);
+        };
+        candle_nn::fused::weighted_sum(&y, &routes.weights).map(Some)
+    };
+    match run().map_err(fail)? {
+        Some(out) => Tensor::from_candle(out).op(OP, &[("x", x)]),
+        None => stacked_forward([gate, up, down], x, routes),
+    }
 }
 
 /// The experts held stacked on the CPU, run by our candle fork's fused SwiGLU mixture: gate, up, SwiGLU, down and the

@@ -479,6 +479,87 @@ fn a_model_added_from_disk_is_held_to_the_roots_and_its_script_runs_only_while_c
     assert!(bed.dir.join("roots/tiny/model.safetensors").is_file());
 }
 
+/// A catalog model's files location: ML_MODEL_ADMIN's to set, checked (a directory there is, outside the system's
+/// trees), kept resolved and shown on the page as where its files are read from; cleared, the store again.
+#[cfg(feature = "ml")]
+#[test]
+fn a_catalog_models_files_location_is_set_checked_shown_and_cleared() {
+    let bed = bed("files-location");
+    let _entered = bed.ctx.enter();
+    users(&bed);
+    const ID: &str = "qwen3-embedding-0.6b";
+    crate::local::models::allow_test_root(&bed.dir);
+    let own = bed.dir.join("outside/qwen3-embedding");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(bed.dir.join("models/qwen3-reranker-0.6b")).unwrap();
+    let models = bed.dir.join("models").display().to_string();
+    let other = bed.dir.join("models/qwen3-reranker-0.6b").display().to_string();
+    let own_text = own.display().to_string();
+    login(VIEWER);
+    let (_, refused) = call(
+        store_local_model_files_location,
+        &bed.facade,
+        &[("localModelId", ID), ("filesLocation", &own_text)],
+    );
+    assert!(refused.contains("ML_MODEL_ADMIN"), "{refused}");
+    assert!(local_model(&bed.facade, ID).is_none());
+
+    login(ADMIN);
+    for (id, location, why) in [
+        (ID, "relative/dir", "not an absolute path"),
+        (ID, "/etc", "system's /etc"),
+        (ID, "/usr", "system's /usr"),
+        (ID, models.as_str(), "models location"),
+        (ID, other.as_str(), "another model's"),
+        (ID, "/", "whole file system"),
+        ("no-such-model", own_text.as_str(), "in no model catalog"),
+    ] {
+        let (_, refused) = call(
+            store_local_model_files_location,
+            &bed.facade,
+            &[("localModelId", id), ("filesLocation", location)],
+        );
+        assert!(refused.contains(why), "{location}: {refused}");
+    }
+    assert!(local_model(&bed.facade, ID).is_none(), "nothing kept from a refusal");
+    let (out, errors) = call(
+        store_local_model_files_location,
+        &bed.facade,
+        &[("localModelId", ID), ("filesLocation", &format!("{own_text}/"))],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    assert_eq!(out_text(&out, "filesLocation"), own_text, "resolved");
+    assert_eq!(
+        local_model(&bed.facade, ID).unwrap().files_location.as_deref(),
+        Some(own_text.as_str())
+    );
+    let files_text = |bed: &Bed| {
+        let (page, _) = call(get_built_in_models, &bed.facade, &[]);
+        let Some(Value::List(catalog)) = page.get("catalogList").cloned() else {
+            panic!("no catalogList");
+        };
+        catalog
+            .iter()
+            .find_map(|entry| match entry {
+                Value::Map(fields) if fields.get("localModelId").map(to_plain_string).as_deref() == Some(ID) => {
+                    fields.get("filesText").map(to_plain_string)
+                }
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(files_text(&bed), format!("{own_text} (its own location)"));
+    let (out, errors) = call(
+        store_local_model_files_location,
+        &bed.facade,
+        &[("localModelId", ID), ("filesLocation", "")],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    assert_eq!(out_text(&out, "filesLocation"), "");
+    assert_eq!(local_model(&bed.facade, ID).unwrap().files_location, None);
+    assert!(files_text(&bed).ends_with("(the store)"), "{}", files_text(&bed));
+}
+
 #[test]
 fn bind_writes_the_feature_binding_and_try_keeps_the_speed() {
     let bed = bed("bind");

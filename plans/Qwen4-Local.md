@@ -627,18 +627,17 @@ Plans for the two files, with the experts that stay on the CPU:
 | 8 GB GPU (7 GB) | 34 layers on the CPU, 16.6 GB in RAM | 32 layers, 13.4 GB |
 | 12 GB GPU (11 GB) | 27 layers, 12.8 GB | 23 layers, 9.3 GB |
 | 16 GB GPU (15 GB) | 19 layers, 8.7 GB | 14 layers, 5.7 GB |
-| M1 Pro, 24 GB | all on the device | all on the device |
+| M1 Pro, 24 GB | all on the device, but short of RAM for the system | all on the device |
 
 - The 16 GB rows match what was found by trial: 19 for this file, and llama.cpp's `-ncmoe 14` for the IQ4_NL one.
 - On the 5070 Ti the default config planned 20 layers (14.5 GB budget). It peaked at 15.05 of 16.3 GB and ran a
   512-token prompt at 463 tok/s and decode at 60 tok/s.
 - The IQ4_NL file's IQ4_XS experts have CPU kernels only so far.
 
-The M1 Pro is not there yet:
-- The fused ops (`gated_delta_net`, `hyper_connection`, `fused`) and `indexed_moe_forward` have no Metal kernels. On
-  Metal they need them, or the M1 runs everything on its CPU (which works today).
-- On 32 GB of unified memory the Q4_K_XL body (24.7 GB) is tight beside the OS. Unsloth's UD-Q3_K_XL (19.4 GB, K-quants)
-  is the likelier file.
+The M1 Pro, since 2026-12-12 on its GPU ([Qwen4-Metal](Qwen4-Metal.md)):
+- On 32 GB of unified memory the Q4_K_XL body (24.7 GB) leaves too little for the OS and the server. UD-IQ4_NL (21.6
+  GB) is the file there: [Qwen4-Metal](Qwen4-Metal.md), which has the sizes of each. UD-Q3_K_XL (19.4 GB) is not all
+  K-quants, as this said before: its gate and up experts are IQ3_S and IQ4_XS.
 
 ## 6. Next steps (2026-12-12)
 
@@ -686,7 +685,9 @@ agent's work. What stays open for Qwen4 itself, by what it would buy:
     product by expert was tried and was slower (§4 S4).
 - **Setting up a local model (the user, 2026-12-12).** Running Qwen4 under the server took setup outside the
   System app, which should be a local model's own settings on the Built-in page (`LlmLocalModel`), checked there:
-  - *Where its files are, per model.* A catalog model's files are found in the store (`ml@models-location/<id>`), and
+  - *Where its files are, per model.* **Done 2026-12-12** (merge 3ba981d71): `LlmLocalModel.filesLocation`, set on the
+    Built-in page, read by the store and added to the helper's confinement, with its checks (docs/ai/Built-In-Models.md).
+    The request was: A catalog model's files are found in the store (`ml@models-location/<id>`), and
     the helper may read only the store and `ml@model-roots` (Landlock, symbolic links resolved). Qwen4's 36 GB are on
     another disk, so the store's entry is a link and its target had to be added to the global `ml@model-roots` (in
     `runtime/.env`) before the helper could open the files. A catalog model's row should take a location of its own
@@ -700,5 +701,6 @@ agent's work. What stays open for Qwen4 itself, by what it would buy:
     driver) and its GPUs, named on the page when a model wants them and the helper is not there.
   - *Its use by agents*: the conf's `qwen4` profile is for the dev instance and the evaluations; a server binds Assist
     to it by a `LlmModel` row on the `local` endpoint, which the page could make from the local model.
-- **Elsewhere.** One 16 GB GPU with the experts that do not fit on the CPU, the CPU alone, and the M1 Pro (Metal) are
-  placed by the plan but not measured since S3; the engram's row cache on a slower disk.
+- **Elsewhere.** One 16 GB GPU with the experts that do not fit on the CPU, and the CPU alone are
+  placed by the plan but not measured since S3; the M1 Pro's Metal is built
+  ([Qwen4-Metal](Qwen4-Metal.md)); the engram's row cache on a slower disk.

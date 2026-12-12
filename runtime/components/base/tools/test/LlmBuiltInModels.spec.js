@@ -2,7 +2,8 @@
 // org.moqui.agent.LocalModelServices, crates/moqui-llm/src/local/admin.rs): the page renders once in qvt with the
 // hardware, the catalog's Qwen3 text models with their licences and a fit mark; reading it is AgentAdmin's, and Remove
 // and Add from disk also need ML_MODEL_ADMIN, whose holder reaches the services' own checks (a model that is not here,
-// a directory outside the models' roots). Run: ./moq test tools --spec LlmBuiltInModels
+// a directory outside the models' roots); a catalog model's files location is ML_MODEL_ADMIN's, checked, and cleared
+// by an empty one. Run: ./moq test tools --spec LlmBuiltInModels
 const SERVICES = "org.moqui.agent.LocalModelServices."
 // an AgentAdmin holder with ML_MODEL_ADMIN and one without; the framework ships neither
 const ADMIN_ID = "SPEC_ML_ADMIN", ADMIN_NAME = "spec.ml.admin"
@@ -95,5 +96,48 @@ feature("Remove and Add from disk need ML_MODEL_ADMIN besides AgentAdmin, which 
         admin.remove.errors.includes("in no model catalog and was not added from disk")
         admin.add.errors.includes("not inside ml@models-location or ml@model-roots")
         row == null
+    }
+})
+
+feature("A catalog model's files location is ML_MODEL_ADMIN's, refused outside what the helper may read, and cleared", {
+    when() {
+        const id = "qwen3-embedding-0.6b", dir = "runtime://models/spec-own-files"
+        const findRow = () => ec.entity.find("moqui.llm.LlmLocalModel").condition("localModelId", id).useCache(false)
+            .disableAuthz().one()
+        const before = findRow()
+        const runtime = String(ec.factory.getRuntimePath())
+        ec.resource.getLocationReference(dir + "/notes.txt").putText("the owner's")
+        const own = runtime + "/models/spec-own-files"
+        const store = (filesLocation) => call("store#LocalModelFilesLocation", {localModelId: id, filesLocation})
+        const viewer = asUser(VIEWER_NAME, () => store(own))
+        const filesText = (page) =>
+            (Array.from(page.catalogList || []).find(model => model.localModelId == id) || {}).filesText
+        const admin = asUser(ADMIN_NAME, () => {
+            const refused = {system: store("/etc"), runtime: store(runtime), relative: store("models/spec-own-files")}
+            const set = store(own)
+            const setRow = findRow()
+            const setText = filesText(call("get#BuiltInModels", {}))
+            const cleared = store("")
+            return {refused, set, setLocation: setRow ? setRow.filesLocation : null, setText, cleared,
+                clearedRow: findRow(), clearedText: filesText(call("get#BuiltInModels", {}))}
+        })
+        ec.artifactExecution.disableAuthz()
+        try {
+            if (!before) ec.entity.find("moqui.llm.LlmLocalModel").condition("localModelId", id).deleteAll()
+            ec.resource.getLocationReference(dir + "/notes.txt").delete()
+            ec.resource.getLocationReference(dir).delete()
+        } finally { ec.artifactExecution.enableAuthz() }
+        return {viewer, admin}
+    },
+    then({viewer, admin}) {
+        viewer.errors.includes("ML_MODEL_ADMIN")
+        admin.refused.system.errors.includes("system's /etc")
+        admin.refused.runtime.errors.includes("runtime directory")
+        admin.refused.relative.errors.includes("not an absolute path")
+        admin.set.errors == "" && String(admin.set.filesLocation).endsWith("/models/spec-own-files")
+        String(admin.setLocation).endsWith("/models/spec-own-files")
+        String(admin.setText).includes("spec-own-files (its own location)")
+        admin.cleared.errors == "" && admin.clearedRow != null && admin.clearedRow.filesLocation == null
+        String(admin.clearedText).endsWith("(the store)")
     }
 })

@@ -66,6 +66,33 @@ fn a_row_reads_as_the_engine_takes_it_and_a_speed_is_kept_per_model_and_device()
 
 /// A SHA-256 in hex is 64 characters: a field named for one must not be a type shorter than that (text-short is
 /// VARCHAR(63), id VARCHAR(40)), in any entity of the framework's components.
+/// A catalog model's `filesMounted`: Y and N as recorded, anything else (a data load that sets none) unknown, which
+/// the engine finds out at its first take.
+#[test]
+fn files_mounted_reads_yes_no_or_unknown() {
+    let facade = moqui_core::testing::open();
+    for (id, mounted, read) in [
+        ("m-yes", Some("Y"), Some(true)),
+        ("m-no", Some("N"), Some(false)),
+        ("m-unset", None, None),
+    ] {
+        let mut value = facade.make_value(LOCAL_MODEL).unwrap();
+        value.set("localModelId", Value::string(id));
+        value.set("filesLocation", Value::string("/mnt/models/m"));
+        if let Some(mounted) = mounted {
+            value.set("filesMounted", Value::string(mounted));
+        }
+        value.create(&facade).unwrap();
+        let row = read_row(&facade, id);
+        assert_eq!(row.files_location.as_deref(), Some("/mnt/models/m"), "{id}");
+        assert_eq!(row.files_mounted, read, "{id}");
+    }
+}
+
+fn read_row(facade: &EntityFacade, id: &str) -> LocalModelRow {
+    read(facade, id).unwrap().expect("the row")
+}
+
 #[test]
 fn every_sha256_field_of_the_base_components_holds_64_characters() {
     let components = moqui_core::testing::framework_dir().join("..");

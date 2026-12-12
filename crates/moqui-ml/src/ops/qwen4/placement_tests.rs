@@ -234,3 +234,33 @@ fn the_cache_type_sizes_the_cache_and_f16_is_for_a_gpu() {
     let f16 = Plan::split(&at(KvCache::F16), &sizes, None, Some(8 * GIB)).unwrap();
     assert_eq!((f32.second_layers, f16.second_layers), (3, 2));
 }
+
+#[test]
+fn a_gpu_that_shares_the_ram_holds_the_model_whole_or_refuses_it() {
+    let shared = PlacementConfig {
+        prefill_chunk: 0,
+        reserve: GIB,
+        ..PlacementConfig::default()
+    };
+    // 2 GB of dense weights, 4 of experts and the run's own.
+    let need = 6 * GIB + RUNTIME;
+    let plan = Plan::shared(&shared, &sizes(), Some(need + GIB), Some(need)).unwrap();
+    assert_eq!((plan.cpu_expert_layers, plan.host_experts, plan.prompt_copy), (0, 0, 0));
+    assert_eq!(plan.fixed + plan.device_experts, need);
+    // A little more than the system has available is had by compressing others' pages; more is refused.
+    Plan::shared(&shared, &sizes(), Some(need + GIB), Some(need - SHARED_SLACK)).unwrap();
+    let err = Plan::shared(&shared, &sizes(), Some(need + GIB), Some(need - SHARED_SLACK - 1))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("needs 6.2 GB") && err.contains("4.7 GB of RAM available"),
+        "{err}"
+    );
+    // The working set bounds it as any GPU's memory does, and a budget given wins.
+    Plan::shared(&shared, &sizes(), Some(need), Some(64 * GIB)).unwrap_err();
+    let given = PlacementConfig {
+        device_memory: Some(need),
+        ..shared
+    };
+    Plan::shared(&given, &sizes(), None, None).unwrap();
+}

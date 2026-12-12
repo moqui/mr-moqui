@@ -168,6 +168,16 @@
             <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
             <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
         </model>
+        <!-- The same model at about 4 bits for a Mac with 32 GB of memory, whole on its GPU (Metal, in the CPU helper):
+            the catalog's qwen4-35b-a3b-ud-iq4_nl, 65536 tokens of context (plans/Qwen4-Metal.md). -->
+        <model id="qwen4-iq4" endpoint="local" name="qwen4-35b-a3b-ud-iq4_nl" tier="balanced" context-window="65536"
+                max-output="8000">
+            <reasoning level="none">{"reasoning_effort":"off"}</reasoning>
+            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="medium">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
+        </model>
         <!-- Example settings for Qwen in LM Studio, with the content of calls kept for testing:
         <model id="default" endpoint="default" name="qwen3.8-27b-imatrix-nvfp4-mtp" tier="balanced" context-window="32768"
                 max-output="6144" prompt-variant="small" result-cap-chars="4000" list-limit="10" reasoning-replay="none"

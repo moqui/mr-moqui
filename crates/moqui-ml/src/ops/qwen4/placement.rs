@@ -18,8 +18,10 @@
 //! layers' routed experts as fit, from the last layer down; the rest stay on the CPU. With a second GPU the first
 //! layers go there whole instead ([`Plan::split`]).
 //!
+//! A GPU that shares the system's RAM (a Mac's Metal) holds the whole model or the load is refused ([`Plan::shared`]).
+//!
 //! The working area per prompt token and the fixed reserve are calibrated on the reference box (an RTX 5070 Ti of 16
-//! GB); an 8 GB GPU and an M1 Pro's Metal (about 24 of its 32 GB) are the other configurations it is meant for.
+//! GB), and hold on an M1 Pro of 32 GB (plans/Qwen4-Metal.md); an 8 GB GPU is the other configuration it is meant for.
 
 use std::path::Path;
 
@@ -37,6 +39,10 @@ pub const WORK_PER_TOKEN: u64 = 384 << 10;
 /// Device memory the run takes beyond the weights, the cache and the working area: the kernels' modules and the
 /// libraries' workspaces, loaded at first use (0.20-0.23 GiB measured on the reference box after a prompt).
 pub const RUNTIME: u64 = GIB / 4;
+
+/// How far past the RAM the system counts as available a load on a GPU that shares it may go: idle programs' pages are
+/// compressed for that much with next to no swapping (on an M1 Pro of 32 GB, about 2 GB over swapped 90 MB).
+pub const SHARED_SLACK: u64 = GIB * 3 / 2;
 
 /// The attention cache's element type (the `kv_cache` setting): `auto` is f16 on a GPU and f32 on the CPU, whose
 /// attention reads f32 alone; `fp8` (e4m3, a GPU's) holds a value in a byte, with a sixteenth of its size as its step
@@ -65,7 +71,7 @@ impl KvCache {
         }
     }
 
-    /// The element type on a device, CUDA's (`gpu`) or the CPU's; f16 or fp8 on the CPU is an error.
+    /// The element type on a device, a GPU's (`gpu`) or the CPU's; f16 or fp8 on the CPU is an error.
     pub fn dtype(self, gpu: bool) -> Result<crate::tensor::DType> {
         use crate::tensor::DType;
         match (self, gpu) {
@@ -340,6 +346,19 @@ fn mtp_bytes(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
     }
 }
 
+/// What the device holds whatever the experts' placement: the dense weights, the caches, the states, the working area,
+/// the run's own and the MTP block.
+fn fixed_bytes(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
+    sizes.dense
+        + (cache_bytes(config, sizes.kv_per_token) + sizes.layer_index_per_token.iter().sum::<u64>())
+            * cached_tokens(config)
+        + sizes.state
+        + more_states(config, sizes.state)
+        + WORK_PER_TOKEN * config.prefill_chunk as u64
+        + RUNTIME
+        + mtp_bytes(config, sizes)
+}
+
 impl Plan {
     /// Places `sizes` within `config`'s budget, or the device's `free` memory less the reserve. An error when the
     /// dense weights and the working area alone do not fit.
@@ -354,14 +373,7 @@ impl Plan {
                 ));
             }
         };
-        let fixed = sizes.dense
-            + (cache_bytes(config, sizes.kv_per_token) + sizes.layer_index_per_token.iter().sum::<u64>())
-                * cached_tokens(config)
-            + sizes.state
-            + more_states(config, sizes.state)
-            + WORK_PER_TOKEN * config.prefill_chunk as u64
-            + RUNTIME
-            + mtp_bytes(config, sizes);
+        let fixed = fixed_bytes(config, sizes);
         if fixed > budget {
             return Err(Error::Device(format!(
                 "Qwen4's dense weights, cache and working area need {:.1} GB of the device, which has {:.1} GB for it",
@@ -404,6 +416,53 @@ impl Plan {
             device_experts,
             host_experts,
             prompt_copy: if cpu_layers > 0 { largest } else { 0 },
+            second_layers: 0,
+            second_used: 0,
+        })
+    }
+
+    /// Places `sizes` on a GPU that shares the system's RAM: whole, or an error with the numbers, since experts left to
+    /// the CPU would take the same RAM. The budget is the config's, else the lesser of the device's `free` memory (its
+    /// working set's) less the reserve and what the system has `available` with [`SHARED_SLACK`].
+    pub fn shared(
+        config: &PlacementConfig,
+        sizes: &ModelSizes,
+        free: Option<u64>,
+        available: Option<u64>,
+    ) -> Result<Self> {
+        let budget = match (config.device_memory, free, available) {
+            (Some(b), _, _) => b,
+            (None, None, None) => {
+                return Err(Error::Device(
+                    "neither the device's nor the system's free memory is known: give the placement a device_memory"
+                        .to_string(),
+                ));
+            }
+            (None, free, available) => free
+                .map_or(u64::MAX, |f| f.saturating_sub(config.reserve))
+                .min(available.map_or(u64::MAX, |a| a.saturating_add(SHARED_SLACK))),
+        };
+        let fixed = fixed_bytes(config, sizes);
+        let device_experts: u64 = sizes.experts.iter().sum();
+        if fixed + device_experts > budget {
+            let gb = |b: u64| b as f64 / GIB as f64;
+            return Err(Error::Device(format!(
+                "Qwen4 needs {:.1} GB of memory here, and {:.1} GB is to be had ({} of the GPU's working set free, {} of \
+                 RAM available): close other programs, or lower its context (max_tokens), hold its cache at fp8 \
+                 (kv_cache) or draft no tokens (mtp_drafts 0)",
+                gb(fixed + device_experts),
+                gb(budget),
+                free.map_or("an unknown amount".to_string(), |f| format!("{:.1} GB", gb(f))),
+                available.map_or("an unknown amount".to_string(), |a| format!("{:.1} GB", gb(a))),
+            )));
+        }
+        Ok(Plan {
+            cpu_expert_layers: 0,
+            budget,
+            fixed,
+            device_experts,
+            host_experts: 0,
+            prompt_copy: 0,
             second_layers: 0,
             second_used: 0,
         })

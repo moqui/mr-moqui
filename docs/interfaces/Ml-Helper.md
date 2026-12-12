@@ -20,8 +20,10 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   keep the engine in their own process (`moqui_client::speech`).
 - **The helper reads models and scripts, and writes only its caches** (`src/sandbox.rs`). Once configured, before
   its first session, it holds every one of its threads with Landlock (Linux) to:
-  - **reading**, never executing: the models (`ml@models-location`, `ml@model-roots`), the components' script
-    libraries and model scripts, its own executable file (not the directory it is in), the system's libraries (`/usr`,
+  - **reading**, never executing: the models (`ml@models-location`, `ml@model-roots`, and each catalog model's own
+    files location, `LlmLocalModel.filesLocation`, resolved and checked by the server, each kept only while it still
+    resolves to itself), the components' script libraries and model scripts, its own executable file (not the
+    directory it is in), the system's libraries (`/usr`,
     `/lib`, `/lib64`, `/lib32`), a few files of `/etc` (the dynamic linker's `ld.so.*`, `localtime`, and the GPU
     drivers' `nvidia`, `vulkan`, `glvnd`, `OpenCL`, `drirc`), its own `/proc/self`, `/proc`'s `cpuinfo`, `meminfo`,
     `stat`, `devices`, `driver/` and two `sys/vm` values, and `/sys`'s `devices`, `bus`, `class`, `dev`, `module` and
@@ -39,8 +41,11 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   it cannot reach a pathname Unix socket (a local Postgres's) or send UDP; on a kernel with Landlock's ABI 9 Landlock
   refuses a pathname Unix socket too. It writes no core dump. What stays in its reach: the system's libraries and the
   device and system tables above, which every local user can read; what its configure names; and the GPU drivers'
-  state and sockets it opened at its hello, before it was held. On a kernel without Landlock or seccomp, or on macOS,
-  it reads what its user may: each limit not there is said in its log. A download is the server's.
+  state and sockets it opened at its hello, before it was held. The directories are its configure's and Landlock cannot
+  be widened, so a change of the files locations stops the running helper, and the next is configured with them
+  ([Built-In-Models, Where a model's files are](../ai/Built-In-Models.md#where-a-models-files-are)). On a kernel
+  without Landlock or seccomp, or on macOS, it reads what its user may: each limit not there is said in its log. A
+  download is the server's.
 - **Found** by `ml@helper`: `auto` takes a GPU build when one is installed and its hello reports a working GPU of its
   kind: the CUDA build (`moqui-ml-helper-cuda`, candle's), then the Vulkan build (`moqui-ml-helper-vulkan`, Burn's) for
   a GPU its hello says is not integrated, else `moqui-ml-helper`. With `ml@engine` `auto` (the default) the helper
@@ -72,7 +77,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   2. Otherwise the server answers `welcome` with the version agreed (the highest both speak), which the helper checks is
   one of its own, then `configure`. A helper whose version or revision is not the server's (one left from another
   build) is used all the same; the server logs a warning naming both builds and how to rebuild it, once a process.
-- **The versions are 1 and 2** (each side speaks both). A new device or engine name reads (kept as it came, passed
+- **The versions are 1, 2 and 3** (each side speaks each). A new device or engine name reads (kept as it came, passed
   over by a server that does not know it); a changed message or a changed meaning is a new version. Fields and messages
   added within version 1 (H-6: `ask_place`/`placed` and its `note`, a device's `bf16`, an admission refusal's `gpu`)
   are optional on both sides. **Version 2** (H-7, plans/archive/ML-Helper.md H7) is a helper that runs each session on
@@ -80,7 +85,10 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   device's `integrated`, all optional. At version 1 (a helper from before) the server takes `per_device` as off: every
   session on the configure's engine, a device's engine, GPU and a family's order as before H7, and `ml@helper` `auto`
   does not take a Vulkan helper of version 1 for `ml@engine` `auto` (it would run every session on candle). A helper
-  of version 2 with a server of version 1 gets a configure without `per_device`, which means off.
+  of version 2 with a server of version 1 gets a configure without `per_device`, which means off. **Version 3** is a
+  helper that reads the configure's `files_locations` (the catalog models' own files locations) as read roots. One of
+  version 2 or 1 ignores them, so the server refuses to open a model whose directory is in one on it, naming the stale
+  helper and `./moq build`; a helper of version 3 with a server before it gets a configure without them.
 
 ## Calls
 
