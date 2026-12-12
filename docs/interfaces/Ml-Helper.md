@@ -233,20 +233,29 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt
   `context_length_exceeded`; the engine's detail is in the log, not the answer. A stream that fails after it started
   ends with the API's error frame; PCM speech is left unended.
 - **Connections** (`src/api/server.rs`): at most 64 at once. A connection is *pending* until a request on it passes
-  the key (or, with no keys, the Host and Origin checks), and counted in its address's group: an IPv4 address (a NAT64
-  peer, `64:ff9b::/96`, by the IPv4 address it carries), an IPv6 /64, or a link-local IPv6 address itself. Only when a
-  new connection needs a slot is one evicted: a pending one of the group with the most pending, its oldest that has had
-  3 s to send its request (a TLS handshake, a slow link), or any of its own when that group holds more than its share of
-  the pool pending connections can hold (the slots not held by connections past their key, over the groups pending)
-  and has no connection past its key; a newcomer of a group that has one may take any pending slot of a group that has
-  none. When none may go the newcomer is answered 503 `too_many_connections` and closed (just closed, with TLS).
-  Connections past their key are never evicted. So clients with no key churning connections cannot keep out a keyed
-  client, whose connection is young in a small group or a keyed one and passes its key at once, nor its bursts, which
-  are not evicted while there is room (each accepted connection reads the head it sent before the next is taken). What
-  still can: an attacker with at least as many groups as the pool has slots, each connection renewed within the 3 s,
-  keeps out a newcomer of a group with no connection past its key. An IPv6 attacker with a /56 or a /48 has 256 or
-  65,536 groups. There is no cap per address on connections past the key: a server calling from one address uses as
-  many as its calls.
+  the key (or, with no keys, the Host and Origin checks), and counted in its address's group: an IPv4 address; a NAT64
+  peer by the IPv4 address it carries (`64:ff9b::/96`, and the local-use `64:ff9b:1::/48`); an IPv6 /64; or a
+  link-local IPv6 address itself. Only when a new connection needs a slot is one evicted: a pending one of the group
+  with the most pending, its oldest that has had 3 s to send its request (a TLS handshake, a slow link), or any of its
+  own when that group holds more pending than its cap. A group's cap is its share of the pool pending connections can
+  hold (the slots not held by connections past their key, over the groups pending), or as many as it holds past its
+  key when that is more (a keyed client's burst), and at most half the pool. A newcomer of a group with a connection
+  past its key may also take, at once, a pending slot of a group with none, while its own group is under its cap. When
+  none may go the newcomer is answered 503 `too_many_connections` and closed (just closed, with TLS). Connections past
+  their key are never evicted. So clients with no key churning connections cannot keep out a keyed client, whose
+  connection is young in a small group or a keyed one and passes its key at once, nor its bursts, which are not evicted
+  while there is room (each accepted connection reads the head it sent before the next is taken). What still can:
+  - an attacker with at least as many groups as the pool has slots, each connection renewed within the 3 s, keeps out
+    a newcomer of a group with no connection past its key; an IPv6 attacker with a /56 or a /48 has 256 or 65,536
+    groups;
+  - a client with no key in a keyed client's group (behind the same NAT, in the same /64) is a group that showed a
+    key: it may hold about what the keyed client holds past its key, at most half the pool, and take slots of other
+    groups' young pending connections while under that;
+  - on the local link, a host can make as many link-local addresses as it likes, each its own group: grouping does not
+    bound it.
+
+  There is no cap per address on connections past the key: a server calling from one address uses as many as its
+  calls.
 - **Limits** (`src/api/mod.rs` `Limits`): moqui-ml-api's bounds on every route; a JSON body at most 8 MiB and a
   transcription's audio 10 MiB (413 past either, by `Content-Length` before a byte is read); a pending connection's
   first request that passes its key within 10 s (its TLS handshake within that, and within 10 s itself); each request's
