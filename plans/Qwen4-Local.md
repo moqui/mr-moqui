@@ -521,8 +521,26 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      - `ml/qwen4.js` keeps conversations by key: `contexts` on the device, a call for another parking the one used
        longest ago and resuming its own; `parked_mb` (8192) bounds the RAM, the oldest parked dropped past it. The
        engine charges the host `parked_mb` beside the working memory. Its timings show `park_ms` and `resume_ms`.
-     - Still to come: a step over several contexts at once (batched decoding), where the GPUs hold several; pinned
-       host memory for the copies.
+     - Still to come: pinned host memory for the copies.
+   - *A step over several contexts, done in the model (2026-12-12).*
+     - `Qwen4::forward_many` runs several contexts' tokens through the layers together: the embeddings, the dense
+       projections, the MoE and the head over all of their rows, each context's rows through its own PLE convolution,
+       delta-rule state and caches. `mtp_forward_many` does the same for the block. `Context::step_many` drafts for
+       all the contexts a round at a time and checks all their drafts in one call; `Context::step` is it for one (the
+       same tokens to the bit as before). `ec.ml.Qwen4`'s `step(contexts, options)`.
+     - Greedy argmax comes from the fork's `top_k` (the four highest; the full argmax only where all four tie): a
+       quarter of `argmax`'s time over the vocabulary, a drafted step a few percent faster for one context too.
+     - `batches_on_cuda` (two drafts a step, the reference prompts and 3,000 tokens of text, 128 tokens each), the
+       tokens a second over all the contexts, one at a time against together: 2 contexts 170 and 175 greedy, 140 and
+       164 sampled; 4 contexts 156 and 216, 138 and 198; 6 contexts 152 and 211, 142 and 209. A step's model call cost
+       14.2 ms for one context (3 rows), then about 10 ms more for each context before the shared drafting: the dense
+       projections are read once for the rows (2.7 to 3.1 ms for two), but the routed experts cost by row (a product
+       for each token and expert; two contexts choose few experts in common) and past 8 rows the projections leave
+       the few-rows kernel. Each context's greedy tokens are its own run's up to the first near tie (the batched
+       kernels round otherwise).
+     - Still to come: the engine giving one loaded model several callers' calls at once (each session now loads its
+       own model, which the GPUs cannot hold twice), so `ml/qwen4.js` can step their conversations together; a few-rows
+       kernel for the experts that reads each expert once for its rows.
 6. **The engine (§5), first version done (2026-12-11).** Qwen4 is a catalog model (`qwen4-35b-a3b-ud-q4_k_xl`,
    Unsloth's UD-Q4_K_XL at its pinned revision) run by `ml/qwen4.js` over `ec.ml.Qwen4`, as §5 decided: the script in
    control of the prompt, the conversation and the streaming; the forward pass, sampling and drafting in Rust.
@@ -544,7 +562,8 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      reply 130 (79% of drafts kept), a paragraph of prose 94 (36% kept, the presence penalty no part of it); a tool
      call held to its grammar 75. Through the server's built-in engine (`qwen4_answers_through_its_binding`), the
      first open 54 s with the files' SHA-256 checks, a title in 0.35 s.
-   - *Next:* a step over several contexts at once (above); a grammar's mask on the GPU with drafting.
+   - *Next:* several callers' calls on one loaded model, stepped together (above); a grammar's mask on the GPU with
+     drafting.
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
 

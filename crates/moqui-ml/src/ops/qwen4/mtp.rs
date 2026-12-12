@@ -57,6 +57,14 @@ pub struct Mtp {
     pub eps: f64,
 }
 
+/// One context of a batched draft ([`Qwen4::mtp_forward_many`]): the main model's residuals `(T, hc, d)` of the tokens
+/// before `tokens`, and the context's block state.
+pub struct MtpSeq<'a> {
+    pub h: Tensor,
+    pub tokens: Vec<u32>,
+    pub state: &'a mut MtpState,
+}
+
 /// The block's state: its attention cache, at the main model's positions.
 #[derive(Debug, Clone)]
 pub struct MtpState {
@@ -102,17 +110,60 @@ impl Qwen4 {
     /// The block over pairs at the next positions of its cache: `h` `(T, hc, d)` the main model's residuals of the
     /// tokens before `tokens`. Gives its residual `(T, hc, d)` and the logits of the last pair `(1, vocab)`.
     pub fn mtp_forward(&self, h: &Tensor, tokens: &[u32], state: &mut MtpState) -> Result<(Tensor, Tensor)> {
+        let mut seqs = [MtpSeq {
+            h: h.clone(),
+            tokens: tokens.to_vec(),
+            state,
+        }];
+        Ok(self.mtp_forward_many(&mut seqs)?.remove(0))
+    }
+
+    /// [`Self::mtp_forward`] for several contexts at once (a batched draft): their pairs through the block together,
+    /// each through its own cache. Gives each its residual and its last pair's logits `(1, vocab)`.
+    pub fn mtp_forward_many(&self, seqs: &mut [MtpSeq<'_>]) -> Result<Vec<(Tensor, Tensor)>> {
         let mtp = self.mtp_block()?;
-        let (t, hc, d) = h.dims3().op(OP, &[("h", h)])?;
-        if t != tokens.len() || t == 0 {
-            return Err(Error::op(
-                OP,
-                &[("h", h)],
-                format!("{t} residuals for {} tokens", tokens.len()),
-            ));
+        let n = seqs.len();
+        let mut lens = Vec::with_capacity(n);
+        let mut hc_d = None;
+        for s in seqs.iter() {
+            let (t, hc, d) = s.h.dims3().op(OP, &[("h", &s.h)])?;
+            if t != s.tokens.len() || t == 0 {
+                return Err(Error::op(
+                    OP,
+                    &[("h", &s.h)],
+                    format!("{t} residuals for {} tokens", s.tokens.len()),
+                ));
+            }
+            lens.push(t);
+            hc_d = Some((hc, d));
         }
+        let (hc, d) = hc_d.ok_or_else(|| Error::op(OP, &[], "a draft of no contexts"))?;
+        let starts: Vec<usize> = lens
+            .iter()
+            .scan(0, |at, &len| {
+                let start = *at;
+                *at += len;
+                Some(start)
+            })
+            .collect();
+        let t: usize = lens.iter().sum();
+        let part = |x: &Tensor, i: usize| -> Result<Tensor> {
+            if n == 1 {
+                Ok(x.clone())
+            } else {
+                x.narrow(0, starts[i], lens[i]).op(OP, &[("x", x)])
+            }
+        };
+        let join = |parts: Vec<Tensor>| -> Result<Tensor> {
+            if parts.len() == 1 {
+                Ok(parts.into_iter().next().expect("one"))
+            } else {
+                Tensor::cat(&parts, 0).op(OP, &[])
+            }
+        };
+        let h = join(seqs.iter().map(|s| s.h.clone()).collect())?;
         let eps = mtp.eps as f32;
-        let ids: Vec<u64> = tokens.iter().map(|&t| t as u64).collect();
+        let ids: Vec<u64> = seqs.iter().flat_map(|s| s.tokens.iter().map(|&t| t as u64)).collect();
         let emb = self.embed.gather(&ids, &mtp.layer.device)?;
         let mut res = (|| -> crate::tensor::Result<Tensor> {
             let hn = nn::rms_norm(&h.reshape((t, hc * d))?, &mtp.hnorm, eps)?.reshape((t, hc, d))?;
@@ -122,7 +173,7 @@ impl Qwen4 {
                 .contiguous()?;
             Tensor::cat(&[&en, &hn], 2)?.reshape((t * hc, 2 * d))
         })()
-        .op(OP, &[("h", h), ("embed", &emb)])
+        .op(OP, &[("h", &h), ("embed", &emb)])
         .and_then(|eh| mtp.eh_proj.forward(&eh))
         .and_then(|r| r.reshape((t, hc, d)).op(OP, &[("eh_proj", &r)]))?;
         let layer = &mtp.layer;
@@ -130,15 +181,30 @@ impl Qwen4 {
         let Mixer::Full(attn) = &layer.mixer else {
             return Err(Error::op(OP, &[], "the MTP layer is not full attention"));
         };
-        let out = attn.forward(&mix.mixed, &mut state.attn)?;
-        res = combine(&res, &out, injection(&mix.inject)?)?;
+        let mut outs = Vec::with_capacity(n);
+        for (i, s) in seqs.iter_mut().enumerate() {
+            outs.push(attn.forward(&part(&mix.mixed, i)?, &mut s.state.attn)?);
+        }
+        res = combine(&res, &join(outs)?, injection(&mix.inject)?)?;
         let mix = layer.ffn_hc.mix(&res)?;
         let out = layer.moe.forward(&mix.mixed)?;
         res = combine(&res, &out, injection(&mix.inject)?)?;
-        let last = res.narrow(0, t - 1, 1).op(OP, &[("res", &res)])?;
-        let mixed = mtp.head_hc.mix(&last)?.mixed;
+        let mut last = Vec::with_capacity(n);
+        for i in 0..n {
+            last.push(res.narrow(0, starts[i] + lens[i] - 1, 1).op(OP, &[("res", &res)])?);
+        }
+        let mixed = mtp.head_hc.mix(&join(last)?)?.mixed;
         let logits = self.output.forward(&mixed)?;
-        Ok((res, logits))
+        let mut got = Vec::with_capacity(n);
+        for i in 0..n {
+            let l = if n == 1 {
+                logits.clone()
+            } else {
+                logits.narrow(0, i, 1).op(OP, &[("logits", &logits)])?
+            };
+            got.push((part(&res, i)?, l));
+        }
+        Ok(got)
     }
 
     /// Greedy decoding of `n` tokens after `prompt`, drafting `drafts` tokens a step with the MTP block, for contexts

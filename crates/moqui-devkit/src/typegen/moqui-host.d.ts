@@ -2362,6 +2362,11 @@ interface MoquiMlQwen4 {
     tokenizer(): MoquiMlTokenizer;
     /** A context for the context length, its caches allocated now. */
     context(options?: { seed?: number }): MoquiMlQwen4Context;
+    /** A step of each of several contexts (their own caches), the model run once over all: each one's tokens. */
+    step(
+        contexts: MoquiMlQwen4Context[],
+        options?: (MoquiMlSampleOptions & { drafts?: number }) | (MoquiMlSampleOptions & { drafts?: number })[],
+    ): number[][];
 }
 
 /** A sequence of a Qwen4 model: the tokens run, and the one decided after them. */

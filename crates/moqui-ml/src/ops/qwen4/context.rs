@@ -33,8 +33,8 @@
 //! **Parking.** [`Context::park`] copies a context to host memory, so its caches can hold another's;
 //! [`Parked::resume`] writes it back into a context's caches (see the `park` module).
 
-use super::model::{MixerState, Qwen4, Qwen4State};
-use super::mtp::{DraftStats, MtpState};
+use super::model::{MixerState, Qwen4, Qwen4State, Seq};
+use super::mtp::{DraftStats, MtpSeq, MtpState};
 use crate::error::{Error, OpContext, Result};
 use crate::ops::sample::{
     draw_sparse, penalized, sparse_probabilities, sparse_probabilities_of, speculate, SampleOptions, Sampler,
@@ -298,53 +298,194 @@ impl Context {
     /// out with the token after them (by speculative sampling when sampling, so they follow the main model's
     /// distribution); otherwise one token.
     pub fn step(&mut self, model: &Qwen4, opts: &SampleOptions, drafts: usize) -> Result<Vec<u32>> {
-        let greedy = opts.temperature == 0.0;
-        let room = self.max_len.saturating_sub(self.tokens.len() + 1);
-        let drafts = drafts.min(MAX_DRAFTS).min(room);
-        let Some(pending) = self.pending.filter(|_| self.mtp.is_some() && drafts > 0) else {
-            let logits = self.next_logits(model)?;
-            let token = if greedy {
-                argmax_rows(&logits)?[0]
-            } else {
-                let p = Dists::new(&logits, opts, &self.generated, &[])?.row(0, &[])?;
-                draw_sparse(&p, self.rng.next_f64())
-            };
-            self.decide(model, token)?;
-            return Ok(vec![token]);
-        };
-        let mtp = self.mtp.as_mut().expect("the block");
-        // 1. Drafts: the unread pairs, then a chain of the block's own residual, its rows dropped after.
-        let rows = Tensor::cat(&self.pend_h, 0).op(OP, &[])?;
-        let (res, l) = model.mtp_forward(&rows, &self.pend_t, mtp)?;
-        let (confirmed, confirmed_index) = (mtp.attn.len, mtp.attn.index.clone());
-        let mut drafted: Vec<u32> = Vec::with_capacity(drafts);
-        let mut qs: Vec<Vec<(u32, f32)>> = Vec::with_capacity(drafts);
-        let mut last = res.narrow(0, self.pend_t.len() - 1, 1).op(OP, &[("res", &res)])?;
-        let mut l = l;
-        loop {
-            if greedy {
-                drafted.push(argmax_rows(&l)?[0]);
-            } else {
-                let q = Dists::new(&l, opts, &self.generated, &drafted)?.row(0, &drafted)?;
-                drafted.push(draw_sparse(&q, self.rng.next_f64()));
-                qs.push(q);
+        let mut out = Self::step_many(model, &mut [(self, opts, drafts)])?;
+        Ok(out.remove(0))
+    }
+
+    /// A step of each of several contexts (each with its options and drafts, as [`Self::step`]), the main model run
+    /// once over all of their tokens (a batched step: the weights read once for all of them). The contexts must not
+    /// share caches (snapshots of one another). Each one's tokens, in order.
+    pub fn step_many(model: &Qwen4, steps: &mut [(&mut Context, &SampleOptions, usize)]) -> Result<Vec<Vec<u32>>> {
+        // What each runs the main model on; the drafting ones' drafts made a round at a time for all of them at once.
+        let mut calls: Vec<Option<Call>> = Vec::with_capacity(steps.len());
+        let mut drafting: Vec<Drafting> = Vec::new();
+        for (at, (c, _, drafts)) in steps.iter_mut().enumerate() {
+            let room = c.max_len.saturating_sub(c.tokens.len() + 1);
+            let want = (*drafts).min(MAX_DRAFTS).min(room);
+            match (c.pending, c.mtp.as_ref()) {
+                (Some(pending), Some(_)) if want > 0 => {
+                    drafting.push(Drafting {
+                        at,
+                        pending,
+                        want,
+                        drafted: Vec::with_capacity(want),
+                        qs: Vec::with_capacity(want),
+                        last: None,
+                        confirmed: None,
+                    });
+                    calls.push(None);
+                }
+                (Some(token), _) => calls.push(Some(Call::Pending(token))),
+                (None, _) if c.logits.is_some() => calls.push(Some(Call::Ready)),
+                (None, _) => return Err(Error::op(OP, &[], "no token yet: run a prompt first")),
             }
-            if drafted.len() == drafts {
+        }
+        for (i, (c, _, _)) in steps.iter().enumerate() {
+            let shared = steps[..i].iter().any(|(o, _, _)| o.caches == c.caches);
+            if shared && !matches!(calls[i], Some(Call::Ready)) {
+                return Err(Error::op(OP, &[], "two contexts of one step share their caches"));
+            }
+        }
+        if !drafting.is_empty() {
+            Self::draft(model, steps, &mut drafting)?;
+        }
+        for d in drafting {
+            calls[d.at] = Some(Call::Check {
+                pending: d.pending,
+                drafted: d.drafted,
+                qs: d.qs,
+            });
+        }
+        let calls: Vec<Call> = calls.into_iter().map(|c| c.expect("each step's call")).collect();
+        let tokens: Vec<Option<Vec<u32>>> = calls.iter().map(Call::tokens).collect();
+        let mut seqs = Vec::with_capacity(steps.len());
+        for ((c, _, _), (call, tokens)) in steps.iter_mut().zip(calls.iter().zip(&tokens)) {
+            if let Some(tokens) = tokens {
+                c.full(tokens.len())?;
+                let check = matches!(call, Call::Check { .. });
+                seqs.push(Seq {
+                    tokens,
+                    state: &mut c.state,
+                    record: check,
+                    all: check,
+                });
+            }
+        }
+        let mut ran = if seqs.is_empty() {
+            Vec::new()
+        } else {
+            model.forward_many(&mut seqs)?
+        }
+        .into_iter();
+        drop(seqs);
+        let mut out = Vec::with_capacity(steps.len());
+        for ((c, opts, _), call) in steps.iter_mut().zip(calls) {
+            let pass = if matches!(call, Call::Ready) { None } else { ran.next() };
+            out.push(c.finish(model, opts, call, pass)?);
+        }
+        Ok(out)
+    }
+
+    /// The drafting contexts' drafts: the block over each one's unread pairs, then over its last residual and draft
+    /// while it wants more, a round for all of them at once; its cache's rows for the drafts dropped after.
+    fn draft(
+        model: &Qwen4,
+        steps: &mut [(&mut Context, &SampleOptions, usize)],
+        drafting: &mut [Drafting],
+    ) -> Result<()> {
+        let mut first = true;
+        loop {
+            let active: Vec<usize> = (0..drafting.len())
+                .filter(|&j| drafting[j].drafted.len() < drafting[j].want)
+                .collect();
+            if active.is_empty() {
                 break;
             }
-            let (res, next) = model.mtp_forward(&last, &drafted[drafted.len() - 1..], mtp)?;
-            last = res;
-            l = next;
+            let mut inputs = Vec::with_capacity(active.len());
+            for &j in &active {
+                let d = &drafting[j];
+                let c = &steps[d.at].0;
+                inputs.push(if first {
+                    (Tensor::cat(&c.pend_h, 0).op(OP, &[])?, c.pend_t.clone())
+                } else {
+                    let last = d.last.clone().expect("a residual after the first round");
+                    (last, vec![*d.drafted.last().expect("a draft after the first round")])
+                });
+            }
+            let outs = {
+                let ats: Vec<usize> = active.iter().map(|&j| drafting[j].at).collect();
+                let mut inputs = inputs.into_iter();
+                let mut seqs: Vec<MtpSeq<'_>> = Vec::with_capacity(ats.len());
+                for (at, (c, _, _)) in steps.iter_mut().enumerate() {
+                    if ats.contains(&at) {
+                        let (h, tokens) = inputs.next().expect("an input a context");
+                        let state = c.mtp.as_mut().expect("the block");
+                        seqs.push(MtpSeq { h, tokens, state });
+                    }
+                }
+                model.mtp_forward_many(&mut seqs)?
+            };
+            // `active` is in the order of `steps`, as the block's inputs were
+            for (&j, (res, l)) in active.iter().zip(outs) {
+                let d = &mut drafting[j];
+                let (c, opts, _) = &mut steps[d.at];
+                if first {
+                    // the unread pairs are the context's own: the drafts' rows go after them
+                    let mtp = c.mtp.as_ref().expect("the block");
+                    d.confirmed = Some((mtp.attn.len, mtp.attn.index.clone()));
+                }
+                let rows = res.dim(0).op(OP, &[("res", &res)])?;
+                d.last = Some(res.narrow(0, rows - 1, 1).op(OP, &[("res", &res)])?);
+                if opts.temperature == 0.0 {
+                    d.drafted.push(argmax_rows(&l)?[0]);
+                } else {
+                    let q = Dists::new(&l, opts, &c.generated, &d.drafted)?.row(0, &d.drafted)?;
+                    d.drafted.push(draw_sparse(&q, c.rng.next_f64()));
+                    d.qs.push(q);
+                }
+            }
+            first = false;
         }
-        mtp.attn.len = confirmed;
-        mtp.attn.index = confirmed_index;
-        self.pend_h.clear();
-        self.pend_t.clear();
-        // 2. The check: the pending token and the drafts.
-        let mut batch = vec![pending];
-        batch.extend_from_slice(&drafted);
-        let (h, l) = model.forward_checked(&batch, &mut self.state)?;
-        // 3. The drafts kept, and the main model's token after them.
+        for d in drafting.iter() {
+            let c = &mut steps[d.at].0;
+            let mtp = c.mtp.as_mut().expect("the block");
+            let (len, index) = d.confirmed.clone().expect("the first round");
+            mtp.attn.len = len;
+            mtp.attn.index = index;
+            c.pend_h.clear();
+            c.pend_t.clear();
+        }
+        Ok(())
+    }
+
+    /// The step after the main model's call (`pass`, its residual and logits, for a call that ran it): the tokens
+    /// decided.
+    fn finish(
+        &mut self,
+        model: &Qwen4,
+        opts: &SampleOptions,
+        call: Call,
+        pass: Option<(Tensor, Tensor)>,
+    ) -> Result<Vec<u32>> {
+        let greedy = opts.temperature == 0.0;
+        let (pending, drafted, qs) = match call {
+            Call::Check { pending, drafted, qs } => (pending, drafted, qs),
+            Call::Ready | Call::Pending(_) => {
+                if let (Call::Pending(token), Some((h, logits))) = (&call, pass) {
+                    self.pending = None;
+                    self.tokens.push(*token);
+                    if self.mtp.is_some() {
+                        self.last_h = Some(h);
+                    }
+                    self.logits = Some(logits);
+                }
+                let logits = self
+                    .logits
+                    .clone()
+                    .ok_or_else(|| Error::op(OP, &[], "no token yet: run a prompt first"))?;
+                let token = if greedy {
+                    argmax_rows(&logits)?[0]
+                } else {
+                    let p = Dists::new(&logits, opts, &self.generated, &[])?.row(0, &[])?;
+                    draw_sparse(&p, self.rng.next_f64())
+                };
+                self.decide(model, token)?;
+                return Ok(vec![token]);
+            }
+        };
+        let (h, l) = pass.ok_or_else(|| Error::op(OP, &[], "a check without the model's call"))?;
+        let drafts = drafted.len();
+        // The drafts kept, and the main model's token after them.
         let (kept, after) = if greedy {
             let chosen = argmax_rows(&l)?;
             let kept = drafted.iter().zip(&chosen).take_while(|(a, b)| a == b).count();
@@ -388,6 +529,50 @@ impl Context {
         self.pending = Some(after);
         self.logits = None;
         Ok(out)
+    }
+}
+
+/// A drafting context's part of a batched draft ([`Context::draft`]).
+struct Drafting {
+    /// Its place among the step's contexts.
+    at: usize,
+    pending: u32,
+    want: usize,
+    drafted: Vec<u32>,
+    /// The drafts' distributions, when sampling.
+    qs: Vec<Pairs>,
+    /// The block's residual of its last draft.
+    last: Option<Tensor>,
+    /// The block's cache length and indexer after the unread pairs, before the drafts.
+    confirmed: Option<(usize, Option<super::qsa::IndexerState>)>,
+}
+
+/// What a step runs the main model on.
+enum Call {
+    /// Nothing: the next token's logits are at hand (after a prompt).
+    Ready,
+    /// The pending token, for the next one's logits.
+    Pending(u32),
+    /// The pending token and the block's drafts, to check them; the drafts' distributions when sampling.
+    Check {
+        pending: u32,
+        drafted: Vec<u32>,
+        qs: Vec<Pairs>,
+    },
+}
+
+impl Call {
+    /// The tokens the main model runs, if any.
+    fn tokens(&self) -> Option<Vec<u32>> {
+        match self {
+            Call::Ready => None,
+            Call::Pending(t) => Some(vec![*t]),
+            Call::Check { pending, drafted, .. } => {
+                let mut batch = vec![*pending];
+                batch.extend_from_slice(drafted);
+                Some(batch)
+            }
+        }
     }
 }
 
@@ -470,10 +655,30 @@ fn row(logits: &Tensor, i: usize) -> Result<Vec<f32>> {
     (|| logits.get(i)?.to_dtype(DType::F32)?.to_vec1::<f32>())().op(OP, &[("logits", logits)])
 }
 
-/// Each row's largest logit's index, on the logits' device.
+/// Each row's largest logit's index (of equal ones the first), on the logits' device: on a GPU from each row's 4
+/// highest (`candle_nn::fused::top_k`, a quarter of `argmax`'s time over a vocabulary), the full argmax where those
+/// all tie.
 fn argmax_rows(logits: &Tensor) -> Result<Vec<u32>> {
     let c = logits
         .as_candle()
         .ok_or_else(|| Error::op(OP, &[("logits", logits)], "needs candle's tensors"))?;
-    (|| c.argmax(candle_core::D::Minus1)?.to_vec1::<u32>())().map_err(|e| Error::op(OP, &[("logits", logits)], e))
+    let fail = |e| Error::op(OP, &[("logits", logits)], e);
+    let k = 4;
+    let vocab = c.dims2().map_err(fail)?.1;
+    if c.device().is_cuda() && vocab > k {
+        let top = (|| candle_nn::fused::top_k(&c.to_dtype(candle_core::DType::F32)?, k, &[])?.to_vec2::<u32>())()
+            .map_err(fail)?;
+        let mut out = Vec::with_capacity(top.len());
+        for row in &top {
+            let pairs: Vec<(u32, f32)> = (0..k).map(|j| (row[j], f32::from_bits(row[k + j]))).collect();
+            let max = pairs.iter().map(|&(_, v)| v).fold(f32::NEG_INFINITY, f32::max);
+            let tied: Vec<u32> = pairs.iter().filter(|&&(_, v)| v == max).map(|&(i, _)| i).collect();
+            if tied.len() == k || max.is_nan() {
+                return (|| c.argmax(candle_core::D::Minus1)?.to_vec1::<u32>())().map_err(fail);
+            }
+            out.push(*tied.iter().min().expect("the highest"));
+        }
+        return Ok(out);
+    }
+    (|| c.argmax(candle_core::D::Minus1)?.to_vec1::<u32>())().map_err(fail)
 }

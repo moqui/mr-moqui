@@ -22,6 +22,9 @@
 //! presence_penalty, repetition_penalty, drafts})`, the tokens the step decides), and gives the next token's logits to
 //! a caller choosing it itself (`logits()`, then `accept(id)`).
 //!
+//! `model.step(contexts, options)` steps several contexts at once (each one's options, or one for all), the model run
+//! once over all of their tokens: each one's tokens.
+//!
 //! A context's `park(sharing)` copies it to host memory, a `Qwen4Parked` (its caches' copy taken from `sharing`, one
 //! parked with it, where that holds it), and `parked.resume(slot)` writes it back into the caches of `slot`, a context,
 //! giving a context that shares them as a snapshot does.
@@ -37,7 +40,10 @@ use candle_core::quantized::gguf_file::{Content, Value as GgufValue};
 
 use quickjs_oxide::engine::api::core::{Context as JsContext, JsResult, ObjectRef, Scope, Value};
 
-use super::convert::{arg_string, arg_usize, get_bool, get_num, get_string, numbers_of, opts_at, value_array};
+use super::convert::{
+    arg_string, arg_usize, array_items, get_bool, get_num, get_string, is_array, numbers_of, options_of, opts_at,
+    value_array,
+};
 use super::generate::sample_options;
 use super::tensor::wrap;
 use super::{class, func, getter, weights, Fail, Ml, Res};
@@ -229,6 +235,60 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     })?;
     getter(context, ml, &model_proto, "context_length", |s, _| {
         Ok(Value::from(this_model(s, "context_length")?.context as f64))
+    })?;
+    func(context, ml, &model_proto, "step", 2, |s, _| {
+        let m = this_model(s, "step")?;
+        let list = match s.arg(0) {
+            Value::Object(o) if is_array(s, &Value::Object(o.clone()))? => array_items(s, &o)?,
+            _ => return Err(Fail::Type("Qwen4.step: the contexts are not an array".to_string())),
+        };
+        let mut seqs: Vec<Rc<Sequence>> = Vec::with_capacity(list.len());
+        for item in &list {
+            let seq = match item {
+                Value::Object(o) => s.host_data::<Sequence>(o)?,
+                _ => None,
+            }
+            .ok_or_else(|| Fail::Type("Qwen4.step: a context is not a Qwen4Context".to_string()))?;
+            if !Rc::ptr_eq(&seq.model, &m.model) {
+                return Err(Fail::Range("Qwen4.step: a context is another model's".to_string()));
+            }
+            if seqs.iter().any(|q| Rc::ptr_eq(q, &seq)) {
+                return Err(Fail::Range("Qwen4.step: a context given twice".to_string()));
+            }
+            seqs.push(seq);
+        }
+        // one options object for all, or an array of one a context
+        let given = s.arg(1);
+        let each = match &given {
+            Value::Object(o) if is_array(s, &given)? => Some(array_items(s, o)?),
+            _ => None,
+        };
+        let mut opts = Vec::with_capacity(seqs.len());
+        for i in 0..seqs.len() {
+            let value = match &each {
+                Some(items) => items.get(i).cloned().unwrap_or(Value::Undefined),
+                None => given.clone(),
+            };
+            let o = options_of(s, &value)?;
+            let sample = sample_options(s, o.as_ref())?;
+            crate::ops::sample::check(&sample)?;
+            let drafts = get_num(s, o.as_ref(), "drafts")?.map_or(0, |d| d.max(0.0) as usize);
+            opts.push((sample, drafts));
+        }
+        let mut contexts: Vec<std::cell::RefMut<'_, Context>> = seqs.iter().map(|q| q.context.borrow_mut()).collect();
+        let mut steps: Vec<(&mut Context, &crate::ops::SampleOptions, usize)> = contexts
+            .iter_mut()
+            .zip(&opts)
+            .map(|(c, (o, d))| (&mut **c, o, *d))
+            .collect();
+        let out = Context::step_many(&m.model, &mut steps)?;
+        drop(steps);
+        drop(contexts);
+        let mut values = Vec::with_capacity(out.len());
+        for ids in &out {
+            values.push(ids_value(s, ids)?);
+        }
+        value_array(s, values)
     })?;
     getter(context, ml, &model_proto, "contexts", |s, _| {
         Ok(Value::from(this_model(s, "contexts")?.contexts as f64))

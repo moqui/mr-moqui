@@ -1058,6 +1058,118 @@ fn parks_on_cuda() {
     );
 }
 
+/// Batched decoding (`Context::step_many`): several contexts, each with its own caches, stepped together, the model run
+/// once a step over all of their tokens. Each context's tokens against the same context stepped alone (the batched
+/// kernels round otherwise, so a run may part at a near tie), and the tokens a second over the batch against one
+/// context's. Greedy and sampled, two drafts a step; `MOQUI_QWEN4_BATCH` contexts (4) of the reference prompts and
+/// `testdata/qwen4/long_3000.json`. The placement as `mtp_on_cuda`'s.
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB) and a CUDA GPU of 16 GB"]
+fn batches_on_cuda() {
+    use moqui_ml::ops::qwen4::Context;
+    let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let reference: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(format!("{}/testdata/qwen4/long_3000.json", env!("CARGO_MANIFEST_DIR"))).unwrap(),
+    )
+    .unwrap();
+    let long: Vec<u32> = reference["prompt"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap() as u32)
+        .collect();
+    let device = Device::from_candle(&candle_core::Device::new_cuda(env("MOQUI_QWEN4_CUDA", 0)).unwrap());
+    let placement = Placement {
+        device: device.clone(),
+        cpu_expert_layers: env("MOQUI_QWEN4_CPU_EXPERT_LAYERS", 0),
+        engram_cache: 0,
+        decode_threads: moqui_ml::ops::qwen4::model::default_decode_threads(),
+        split: split_from_env(),
+        mtp: true,
+        kv_cache: kv_cache_from_env(),
+        qsa: std::env::var_os("MOQUI_QWEN4_DENSE").is_none(),
+    };
+    let mut model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
+    model.prefill_chunk = 512;
+    let b = env("MOQUI_QWEN4_BATCH", 4);
+    let n = env("MOQUI_QWEN4_TOKENS", 128);
+    let prompts: Vec<&[u32]> = (0..b)
+        .map(|i| match i % 3 {
+            0 => REFERENCE[0].prompt,
+            1 => REFERENCE[1].prompt,
+            _ => &long[..],
+        })
+        .collect();
+    let max_len = long.len() + n + 64;
+    let contexts: Vec<Context> = (0..b).map(|i| model.context(max_len, 7 + i as u64).unwrap()).collect();
+    for (name, temperature) in [("greedy", 0.0), ("sampled", 1.0)] {
+        let opts = moqui_ml::ops::SampleOptions {
+            temperature,
+            top_k: Some(20),
+            top_p: Some(0.95),
+            ..Default::default()
+        };
+        let fresh = |i: usize| {
+            let mut c = contexts[i].snapshot().unwrap();
+            c.prefill(&model, prompts[i]).unwrap();
+            c
+        };
+        // Each alone.
+        let mut alone = Vec::new();
+        let mut alone_s = 0f32;
+        for i in 0..b {
+            let mut c = fresh(i);
+            let started = std::time::Instant::now();
+            let mut out = Vec::new();
+            while out.len() < n {
+                out.extend(c.step(&model, &opts, 2).unwrap());
+            }
+            alone_s += started.elapsed().as_secs_f32();
+            out.truncate(n);
+            alone.push(out);
+        }
+        // Together.
+        let mut cs: Vec<Context> = (0..b).map(fresh).collect();
+        let mut outs: Vec<Vec<u32>> = vec![Vec::new(); b];
+        let started = std::time::Instant::now();
+        let mut steps = 0;
+        while outs.iter().any(|o| o.len() < n) {
+            let mut batch: Vec<(&mut Context, &moqui_ml::ops::SampleOptions, usize)> = cs
+                .iter_mut()
+                .zip(&outs)
+                .filter(|(_, o)| o.len() < n)
+                .map(|(c, _)| (c, &opts, 2))
+                .collect();
+            let got = Context::step_many(&model, &mut batch).unwrap();
+            drop(batch);
+            let mut g = got.into_iter();
+            for o in outs.iter_mut().filter(|o| o.len() < n) {
+                o.extend(g.next().unwrap());
+            }
+            steps += 1;
+        }
+        let together_s = started.elapsed().as_secs_f32();
+        let same: Vec<usize> = outs
+            .iter_mut()
+            .zip(&alone)
+            .map(|(o, a)| {
+                o.truncate(n);
+                o.iter().zip(a).take_while(|(x, y)| x == y).count()
+            })
+            .collect();
+        println!(
+            "{name}, {b} contexts: alone {:.1} tok/s in all, together {:.1} ({steps} steps); each the same as alone for {same:?} of {n}",
+            (b * n) as f32 / alone_s,
+            (b * n) as f32 / together_s
+        );
+        if temperature == 0.0 {
+            // up to the France prompt's near tie at its fifth token
+            assert!(same.iter().all(|&k| k >= 4), "{same:?}");
+        }
+    }
+}
+
 /// Past QSA's 2048 positions: 3000 tokens of text (`testdata/qwen4/long_3000.json`; `MOQUI_QWEN4_LONG=12000` for
 /// 12000), then llama.cpp's 32 greedy tokens after them fed in, our log probabilities against llama.cpp's (QSA too).
 /// `MOQUI_QWEN4_DENSE` runs every position's attention instead, to compare; the placement as `decode_on_cuda`'s
@@ -1409,6 +1521,147 @@ fn chat_on_cuda() {
         json!({"enable_thinking": true, "max_tokens": 600, "seed": 1}),
     );
     assert!(thought["usage"]["reasoning"].as_u64().unwrap() > 0, "{thought}");
+}
+
+/// `model.step(contexts, options)` from a model script: two contexts stepped together, greedy with drafts, their first
+/// tokens llama.cpp's; one options object for both, or one each; a context given twice refused.
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB) and a CUDA GPU of 16 GB"]
+fn steps_from_a_script_on_cuda() {
+    use moqui_ml::device::DeviceKind;
+    use moqui_ml::session::{Engine, EngineConfig, EngineHooks, Event, Mode, ModelSpec, Request, Response};
+    use moqui_ml::store::need::Need;
+    use serde_json::{json, Value};
+
+    let scratch = std::env::temp_dir().join(format!("qwen4-steps-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let script = scratch.join("steps.js");
+    let prompts = json!([REFERENCE[0].prompt, REFERENCE[1].prompt]);
+    std::fs::write(
+        &script,
+        format!(
+            r#";(() => {{
+function load(weights, conf) {{
+    const names = Object.keys(weights.files)
+    const file = re => weights.files[names.find(n => re.test(n))]
+    return {{q: new ec.ml.Qwen4(file(/-00001-of-00002\.gguf$/), file(/-00002-of-00002\.gguf$/), {{context: 4096, contexts: 2}})}}
+}}
+function info(model) {{
+    return {{context: 4096, contexts: model.q.contexts}}
+}}
+function generate(model, messages, opts, onToken) {{
+    const q = model.q
+    const prompts = {prompts}
+    const run = each => {{
+        const cs = prompts.map((p, i) => {{
+            const c = q.context({{seed: i}})
+            c.prefill(p)
+            return c
+        }})
+        const outs = cs.map(() => [])
+        while (outs.some(o => o.length < 16)) {{
+            const got = q.step(cs, each ? [{{temperature: 0, drafts: 2}}, {{temperature: 0, drafts: 1}}] : {{temperature: 0, drafts: 2}})
+            got.forEach((ids, i) => outs[i].push(...ids))
+        }}
+        return {{outs, stats: cs.map(c => c.stats)}}
+    }}
+    const one = run(false)
+    const each = run(true)
+    let twice = null
+    const c = q.context()
+    c.prefill(prompts[0])
+    try {{
+        q.step([c, c], {{temperature: 0}})
+    }} catch (e) {{
+        twice = String(e)
+    }}
+    const text = JSON.stringify({{one, each, twice}})
+    return {{text, finish: "stop", usage: {{input: 0, cached: 0, output: 0, reasoning: 0}}, timings: {{}}}}
+}}
+function reset(model) {{
+    return model
+}}
+return {{load, info, generate, reset}}
+}})()
+"#
+        ),
+    )
+    .unwrap();
+    let files: Vec<String> = [1, 2]
+        .iter()
+        .map(|&n| {
+            shard("UD-Q4_K_XL", n)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let spec = ModelSpec {
+        id: "qwen4-steps".to_string(),
+        mode: Mode::Chat,
+        script,
+        script_sha256: None,
+        settings: json!({"places_itself": true}),
+        dir: dir(),
+        files,
+        file_sha256: Vec::new(),
+        file_loads: Vec::new(),
+        need: Need {
+            weights_bytes: 0,
+            working_bytes: 8 << 30,
+            exact: true,
+        },
+        dtype: None,
+        device: None,
+        engine: None,
+        lib_roots: Vec::new(),
+    };
+    let engine = Engine::new(
+        EngineConfig {
+            max_concurrent: 1,
+            device: DeviceKind::parse("cuda:0").unwrap(),
+            call_timeout: std::time::Duration::from_secs(600),
+            ..EngineConfig::default()
+        },
+        EngineHooks::default(),
+    );
+    let session = engine.open(&spec, "test", json!({})).expect("open");
+    let Ok(Response::Info(info)) = session.call(Request::Info) else {
+        panic!("info")
+    };
+    assert_eq!(info["contexts"], 2, "{info}");
+    let mut text = None;
+    for event in session.send(Request::Generate {
+        messages: json!([]),
+        options: json!({}),
+    }) {
+        match event {
+            Event::Done(Ok(Response::Generated { result, .. })) => text = result["text"].as_str().map(String::from),
+            Event::Done(other) => panic!("generate: {other:?}"),
+            Event::Chunk(_) => {}
+        }
+    }
+    let got: Value = serde_json::from_str(&text.expect("a result")).unwrap();
+    println!("{got}");
+    for run in ["one", "each"] {
+        for (i, r) in REFERENCE.iter().enumerate() {
+            let ids: Vec<u32> = got[run]["outs"][i]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap() as u32)
+                .collect();
+            // up to France's near tie at its fifth token
+            assert_eq!(ids[..4], r.generated[..4], "{run}: {}", r.name);
+        }
+    }
+    assert!(
+        got["each"]["stats"][1]["drafted"].as_u64().unwrap() < got["each"]["stats"][0]["drafted"].as_u64().unwrap()
+    );
+    assert!(got["twice"].as_str().unwrap_or("").contains("twice"), "{got}");
+    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// The body's tokenizer (pre-tokenizer `qwen4`) encodes as llama.cpp does (`testdata/qwen4/tokens.json`): punctuation,
