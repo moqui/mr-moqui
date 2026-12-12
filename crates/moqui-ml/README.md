@@ -17,10 +17,11 @@ with PyTorch's layouts and meaning; an `Error` names the operation, its operands
 
 - `src/device.rs`: the engines (candle, burn) and their devices as built, and `session_device`, the device a session
   opens on its device's engine (`ml@engine` `auto`, plans/archive/ML-Helper.md H7: the CPU on candle's in any build) or
-  on one engine (`candle`, `burn`): on candle the CPU, Metal and
-  CUDA (features `metal`, `cuda`, `accelerate`; never `mkl`), on Burn Flex, CUDA, Vulkan and Metal (features
+  on one engine (`candle`, `burn`): on candle the CPU, Metal, CUDA and Vulkan (features `metal`, `cuda`, `vulkan`,
+  `accelerate`; never `mkl`; Vulkan by name, plans/Candle-Vulkan.md), on Burn Flex, CUDA, Vulkan and Metal (features
   `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`); and `auto`. `gpu_memory`: a GPU's free and total memory for
-  admission (candle's CUDA and Metal by their own reading, Burn's GPUs estimated; plans/archive/ML-Helper.md H-6).
+  admission (candle's CUDA and Metal by their own reading, Burn's GPUs and candle's Vulkan estimated;
+  plans/archive/ML-Helper.md H-6).
 - `src/weights`: safetensors (single, or sharded through `model.safetensors.index.json`) and GGUF into a `StateDict`
   (`get`, `prefix`, `has`, `keys`, `meta`, `matmul`). Floating point tensors load at f32 on the CPU unless a dtype is
   asked for; GGUF's quantized tensors stay quantized for `QMatMul`. A quantizing load (`quantize`, candle's CPU) reads
@@ -79,6 +80,8 @@ cargo test -p moqui-ml --features metal -- --ignored    # and the fused blocks o
 MOQUI_ML_TEST_ENGINE=burn cargo test -p moqui-ml --features burn --lib      # the lib tests on Burn's Flex
 MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=vulkan cargo test -p moqui-ml --features burn-vulkan --lib
 MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=metal cargo test -p moqui-ml --features burn-metal --lib   # on a Mac
+MOQUI_ML_TEST_DEVICE=vulkan:0 cargo test -p moqui-ml --release --features vulkan --test qwen3_text -- --ignored --nocapture
+                                                        # the real embedder and reranker on candle's Vulkan GPU 0
 cargo test -p moqui-ml --test qwen3_text                # the framework's Qwen3 text scripts (tests/qwen3_text.rs)
 cargo test -p moqui-ml --test qwen3_asr                 # the speech to text script (tests/qwen3_asr.rs)
 cargo test -p moqui-ml --test qwen3_tts                 # the framework's text to speech script (tests/qwen3_tts.rs)

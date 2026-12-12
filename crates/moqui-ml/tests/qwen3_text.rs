@@ -793,6 +793,7 @@ fn the_real_qwen3_embedding_matches_sentence_transformers() {
             worst = worst.min(cosine(got, want));
         }
         println!("  lowest cosine to sentence-transformers: {worst:.6}");
+        common::print_vulkan_fallbacks(&name, device);
         assert!(worst >= if strict { 0.999 } else { 0.99 }, "{name}: cosine {worst}");
         // The same ranking of the documents for each query, where the reference's scores are not a near tie.
         for (qi, (q, want)) in got_q.iter().zip(&want_q).enumerate() {
@@ -870,6 +871,7 @@ fn the_real_qwen3_reranker_matches_transformers() {
             labels.len(),
             classified.as_secs_f64() * 1000.0 / labels.len() as f64
         );
+        common::print_vulkan_fallbacks(&name, device);
         assert_eq!(label, json!(labels[best]), "{name}: the reference's best label");
         for (i, l) in labels.iter().enumerate() {
             assert!(
