@@ -1012,6 +1012,7 @@ help and their helpers, and `scripts/moq-test.sh` tests them all.
 ./moq test mr-mantle           # run a component's JavaScript specs; extra args go to moqui test (--spec, --db snapshot)
 ./moq test-client framework    # a component's test/client specs against the running server (docs/dev/JS-Test-Client.md)
 ./moq test-load mr-marble --script OrderToCash   # a load script against the running server (docs/tools/Load-Runner.md)
+./moq gate mr-boss --data dir   # the app gate on a copy of production-scale data (docs/tools/Gate.md)
 ./moq test-apps                # the application tests: the specs of runtime/components/addon, no cargo
 ./moq test-framework           # the framework tests: cargo, moq, the specs of components/base and components/dev
 ./moq test-all                 # the whole regression suite: test-framework, then test-apps
@@ -1119,7 +1120,8 @@ order:
    the soak tests their plans name for a release.
 5. Optionally, load: the load scripts of the components that have them (`./moq test-load <component> --script <Name>`)
    against a release build with production-like data ([Load-Runner](tools/Load-Runner.md)), compared with the last
-   release's results.
+   release's results. For one app, `./moq gate` runs the load with the other checks of the app standard on a copy
+   of its production data ([Gate](tools/Gate.md)).
 6. The release build and archive, as CI's `release` pipeline makes them: `./moq build --release`, `./moq archive`, and
    `moqui embedded checksum` for the parts built in ([Run-Deploy](Run-Deploy.md)).
 7. For an upgrade, the target runtime's conf: boot it once (a conf with a retired `default-property` or a `${}` in an

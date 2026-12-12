@@ -24,6 +24,38 @@ const PASSWORD = params.password ?? "moqui"
 const VIEW_USER = "sec.view.only"
 const VIEW_PASSWORD = "SecView1!!"
 
+feature("a mobile page records a measurement and saves JSON", {
+    expect() {
+        const page = browser.newPage({
+            viewport: { width: 800, height: 600 },
+            device: { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true, touch: true },
+            cpuThrottle: 4,
+            network: { latencyMs: 400, downloadKbps: 1600, uploadKbps: 400 },
+        })
+        assert.equal(page.addInitScript("window.__early = performance.now()"), null)
+        assert.equal(page.goto("/health").status, 200)
+        page.setEmulation({ cpuThrottle: 1, network: null })
+        const mobile = page.evaluate(() => {
+            // The health response has no mobile viewport tag.
+            const viewport = document.createElement("meta")
+            viewport.name = "viewport"
+            viewport.content = "width=device-width, initial-scale=1"
+            document.head.append(viewport)
+            return { width: innerWidth, scale: devicePixelRatio, touch: navigator.maxTouchPoints, early: window.__early }
+        })
+        assert.equal(mobile.width, 412)
+        assert.equal(mobile.scale, 2.625)
+        assert.ok(mobile.touch > 0)
+        assert.equal(typeof mobile.early, "number")
+        page.setEmulation({ device: { width: 412, height: 915, touch: false } })
+        page.setViewport(800, 600)
+        assert.equal(page.evaluate(() => navigator.maxTouchPoints), 0)
+        assert.equal(page.evaluate(() => innerWidth), 800)
+        const path = output.write("x.json", { a: 1 })
+        assert.ok(path.startsWith(output.dir) && path.endsWith("x.json"))
+    },
+})
+
 // test_a01_more.py: test_echopath_extra_path_is_html_escaped. Moqui Java's sample echopath screen is gone (SEC-RTE-89):
 // the path is not served, and nothing of it is echoed.
 feature("A01 the sample echopath screen is not served", {

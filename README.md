@@ -109,7 +109,8 @@ Use `./moq clean` to prune obsolete build artifacts or `./moq clean-dev` to rese
   ([Terminal](docs/ui/Terminal.md)); type declarations, `check`, `lint` and a language server
   ([JS-Types-Tooling](docs/dev/JS-Types-Tooling.md)); server and browser specs and load scripts in JavaScript
   ([JS-Testkit](docs/dev/JS-Testkit.md), [JS-Test-Client](docs/dev/JS-Test-Client.md),
-  [Load-Runner](docs/tools/Load-Runner.md)); Markdown docs of the artifacts ([Autodoc](docs/dev/Autodoc.md)); and the
+  [Load-Runner](docs/tools/Load-Runner.md)); an app gate on production-scale data, `./moq gate`
+  ([Gate](docs/tools/Gate.md)); Markdown docs of the artifacts ([Autodoc](docs/dev/Autodoc.md)); and the
   release audit and release test ([Before a release](docs/Build-Test.md#before-a-release)).
 - **Native components.** A component can add Rust beside its XML: services, tools, resource schemes and template
   renderers in a `Cargo.toml` and `src/` next to its `component.xml`, which `./moq build` links into the binary
