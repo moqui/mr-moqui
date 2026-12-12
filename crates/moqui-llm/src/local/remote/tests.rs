@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use moqui_helper::process::{HelperChild, HelperProcess, Spawn};
 use moqui_ml::session::EngineHooks;
 use moqui_ml_meta::hardware::Memory;
-use moqui_ml_proto::message::{write_message, Body, DeviceInfo, Envelope, Hello};
+use moqui_ml_proto::message::{write_message, Body, DeviceInfo, Envelope, Hello, Status};
 use moqui_ml_proto::types::{EmbedKind, TensorEngine};
 use serde_json::json;
 
@@ -315,6 +315,7 @@ impl Spawn for OtherVersion {
                 free_bytes: None,
                 bf16: None,
                 integrated: None,
+                beats_cpu: None,
             }];
             hello.memory = Memory::default();
             let _ = write_message(&mut out_write, &Envelope::new(Body::Hello(hello)), None);
@@ -472,6 +473,7 @@ fn a_helpers_devices_say_where_weights_are_held() {
                 free_bytes: None,
                 bf16: None,
                 integrated: None,
+                beats_cpu: None,
             });
         }
         hello
@@ -511,16 +513,19 @@ fn a_helpers_devices_say_where_weights_are_held() {
         held_on(&candle, None, DeviceKind::Vulkan(0), Some(&vulkan)),
         HeldOn::CandleCpu
     );
-    // a helper with candle's Vulkan runs it for ml@engine candle when named, never for auto (V6)
+    // a helper with candle's Vulkan (the default helper, plans/Candle-Vulkan.md V6) runs it for ml@engine candle or
+    // auto, named or for device auto
     let candle_vulkan = hello(TensorEngine::Candle, &["cpu", "vulkan"], DeviceKind::Vulkan(0));
     assert_eq!(
         held_on(&candle, None, DeviceKind::Vulkan(0), Some(&candle_vulkan)),
         HeldOn::Gpu
     );
-    assert_eq!(
-        held_on(&candle, None, DeviceKind::Auto, Some(&candle_vulkan)),
-        HeldOn::CandleCpu
-    );
+    for config in [&candle, &auto] {
+        assert_eq!(
+            held_on(config, None, DeviceKind::Auto, Some(&candle_vulkan)),
+            HeldOn::Gpu
+        );
+    }
     // ml@engine auto (plans/archive/ML-Helper.md H7): the Vulkan GPU on Burn, the CPU on candle's, which quantizes; a
     // row's burn-cpu on Flex
     assert_eq!(held_on(&auto, None, DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
@@ -572,6 +577,56 @@ fn a_helpers_devices_say_where_weights_are_held() {
     );
     assert_eq!(
         gpu_of(&integrated, &auto, None, DeviceKind::Vulkan(0)).map(|gpu| gpu.kind.name()),
+        Some("vulkan:0".to_string())
+    );
+    // candle's integrated GPU: auto takes it only when its ready status says it won its probe against the CPU (VK4)
+    let mut igpu = candle_vulkan.clone();
+    for device in &mut igpu.devices {
+        if device.kind.known() == Some(DeviceKind::Vulkan(0)) {
+            device.integrated = Some(true);
+        }
+    }
+    assert!(gpu_of(&igpu, &auto, None, DeviceKind::Auto).is_none(), "not weighed");
+    let status = |beats_cpu| Status {
+        devices: igpu
+            .devices
+            .iter()
+            .cloned()
+            .map(|mut device| {
+                if device.integrated == Some(true) {
+                    device.beats_cpu = Some(beats_cpu);
+                }
+                device
+            })
+            .collect(),
+        ..Status::default()
+    };
+    let mut lost = igpu.clone();
+    super::link::take_weighed(&mut lost, &status(false));
+    assert!(gpu_of(&lost, &auto, None, DeviceKind::Auto).is_none(), "lost: the CPU");
+    assert_eq!(held_on(&auto, None, DeviceKind::Auto, Some(&lost)), HeldOn::CandleCpu);
+    let mut won = igpu.clone();
+    super::link::take_weighed(&mut won, &status(true));
+    assert_eq!(
+        gpu_of(&won, &auto, None, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
+        Some("vulkan:0".to_string())
+    );
+    // auto's order: a CUDA GPU before a Vulkan one (the hello lists CUDA's first), a discrete Vulkan GPU before an
+    // integrated one that won
+    let mut both = hello(TensorEngine::Candle, &["cpu", "cuda", "vulkan"], DeviceKind::Cuda(0));
+    both.devices.extend(won.devices.iter().skip(1).cloned());
+    assert_eq!(
+        gpu_of(&both, &auto, None, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
+        Some("cuda:0".to_string())
+    );
+    // listed as the helper numbers them, discrete GPUs first: the integrated one that won is vulkan:1
+    let mut discrete = won.clone();
+    discrete.devices[1].kind = DeviceKind::Vulkan(1).into();
+    let mut card = candle_vulkan.devices[1].clone();
+    card.integrated = Some(false);
+    discrete.devices.insert(1, card);
+    assert_eq!(
+        gpu_of(&discrete, &auto, None, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
         Some("vulkan:0".to_string())
     );
     // a fit with nothing loaded: past the memory, most of what is free, or within it

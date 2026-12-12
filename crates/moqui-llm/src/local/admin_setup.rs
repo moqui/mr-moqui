@@ -210,11 +210,22 @@ pub fn helper_note(
                 "./moq build --ml-helper cuda, with a CUDA toolkit no newer than the driver's CUDA (nvidia-smi says \
                  the driver's; docs/Build-Test.md, A CUDA build)",
             ),
-            "vulkan" => (
-                "a GPU through Vulkan",
-                remote::VULKAN_HELPER,
-                "./moq build --ml-helper vulkan (docs/Build-Test.md, A Burn build)",
-            ),
+            "vulkan" => {
+                // candle's Vulkan is the default helper's, built where glslc is (plans/Candle-Vulkan.md V6)
+                said.push(format!(
+                    "{} runs on a GPU through Vulkan, which the default model helper ({}) has when it was built where \
+                     glslc is (./moq build says so when it is not; docs/Build-Test.md, The ML helpers) and the \
+                     machine has a Vulkan driver for its GPU{}.",
+                    entry.name,
+                    remote::CPU_HELPER,
+                    if gpus.is_some() {
+                        ": the helper running has none"
+                    } else {
+                        ""
+                    }
+                ));
+                continue;
+            }
             "metal" | "burn-metal" => {
                 said.push(format!(
                     "{} runs on a Mac's GPU (Metal), which the macOS build of the model helper has",

@@ -18,11 +18,10 @@
 //! runs the engine in `moqui-ml-helper`, over moqui-ml-proto's frames, supervised as the media helper is
 //! (moqui-helper's [`Supervisor`]). The server links no candle or Burn.
 //!
-//! - **Which helper** (`ml@helper`, [`choose`]): `auto` takes a GPU helper (`moqui-ml-helper-cuda`, then
-//!   `moqui-ml-helper-vulkan` for a discrete GPU; with `ml@engine` `candle` or `burn` only one of that engine) when one
-//!   is installed (beside the server's binary, else on the `PATH`) and its hello reports a working GPU of its kind,
-//!   else `moqui-ml-helper`; a name is
-//!   looked for in the same places, a path used as it is. The choice is made once for the engine (a conf change makes
+//! - **Which helper** (`ml@helper`, [`choose`]): `auto` takes the CUDA helper (`moqui-ml-helper-cuda`; with
+//!   `ml@engine` `candle` or `burn` only one of that engine) when it is installed (beside the server's binary, else on
+//!   the `PATH`) and its hello reports a working CUDA GPU, else `moqui-ml-helper`, the default helper (Metal on macOS,
+//!   candle's Vulkan where it was built with `glslc`); a name is looked for in the same places, a path used as it is. The choice is made once for the engine (a conf change makes
 //!   another engine), on a thread of its own, so its probes (a GPU driver starting) hold up nothing but the opens that
 //!   wait for it, each no longer than its own wait.
 //! - **Started at need.** The helper starts at the first open (not at boot), and its hello is agreed (a helper of
@@ -65,7 +64,7 @@ use moqui_ml_proto::types::{
 };
 use serde_json::Value as Json;
 
-pub use choose::{built_helper, choose, installed, probe, Chosen, CPU_HELPER, CUDA_HELPER, VULKAN_HELPER};
+pub use choose::{built_helper, choose, installed, probe, Chosen, CPU_HELPER, CUDA_HELPER};
 use link::{NotReady, Reply, Unready, Wire};
 
 /// How long a helper has to say hello (a GPU's driver starting, its probe's kernels compiled).
@@ -1066,9 +1065,10 @@ pub fn held_on(config: &EngineConfig, asked: Option<TensorEngine>, kind: DeviceK
 }
 
 /// The GPU of `hello` a session on `kind` loads on (its model asking `asked`): the one named, or for `auto` the first
-/// GPU there whose session engine runs it ([`engine_on`]) and that is not integrated (the helper's `auto` takes an
-/// integrated GPU only by name, as it can be slower than the CPU) nor candle's Vulkan (taken only by name until `auto`
-/// weighs it, plans/Candle-Vulkan.md V6); none for the CPU or a GPU the hello does not name.
+/// GPU there whose session engine runs it ([`engine_on`]) as the helper's `auto` takes it (its hello lists CUDA's GPUs,
+/// then Vulkan's, discrete first, then Metal's): an integrated one only when it won its probe against the CPU
+/// (`DeviceInfo::beats_cpu`, plans/Candle-Vulkan.md VK4), as it can be slower than the CPU; none for the CPU or a GPU
+/// the hello does not name.
 fn gpu_of<'h>(
     hello: &'h Hello,
     config: &EngineConfig,
@@ -1085,12 +1085,11 @@ fn gpu_of<'h>(
     let runs = |info: &&DeviceInfo| on(info).is_some();
     match kind {
         DeviceKind::Cpu => None,
-        DeviceKind::Auto => hello.devices.iter().find(|info| {
-            info.integrated != Some(true)
-                && on(info).is_some_and(|(known, engine)| {
-                    !(engine == TensorEngine::Candle && matches!(known, DeviceKind::Vulkan(_)))
-                })
-        }),
+        DeviceKind::Auto => hello
+            .devices
+            .iter()
+            .filter(runs)
+            .find(|info| info.integrated != Some(true) || info.beats_cpu == Some(true)),
         kind => hello
             .devices
             .iter()

@@ -60,13 +60,23 @@ pub fn hello(version: &str, devices: Option<Vec<DeviceInfo>>) -> Hello {
 }
 
 /// The engine this build's GPU runs on: Burn's in a build with a Burn GPU backend and not candle's CUDA, Metal or
-/// Vulkan (the Vulkan helper), else candle's.
+/// Vulkan (a `burn-vulkan` build), else candle's.
 fn gpu_engine(built: &device::BuiltWith) -> TensorEngine {
     let burn_gpu = built.burn_cuda || built.burn_vulkan || built.burn_metal;
     if burn_gpu && !built.cuda && !built.metal && !built.candle_vulkan() {
         TensorEngine::Burn
     } else {
         TensorEngine::Candle
+    }
+}
+
+/// `devices` with the integrated GPU's probe against the CPU (plans/Candle-Vulkan.md VK4), once the engine weighed it
+/// as it started ([`device::integrated_gpu_won`]): whether `ml@device` `auto` takes it, said in the status.
+pub fn weighed(devices: &mut [DeviceInfo]) {
+    for info in devices {
+        if let (Some(DeviceKind::Vulkan(ordinal)), Some(true)) = (info.kind.known(), info.integrated) {
+            info.beats_cpu = device::integrated_gpu_won(ordinal);
+        }
     }
 }
 
@@ -79,6 +89,7 @@ pub fn devices(found: &Hardware) -> Vec<DeviceInfo> {
         free_bytes: found.memory.available_bytes,
         bf16: None,
         integrated: None,
+        beats_cpu: None,
     }];
     let built = device::built_with();
     let engine = match gpu_engine(&built) {
@@ -186,6 +197,7 @@ fn opened(engine: Engine, kind: DeviceKind, gpu: Option<&Gpu>) -> Option<DeviceI
                 free_bytes: measured.and_then(|m| m.available_bytes).or(free),
                 bf16: Some(device.supports_bf16()),
                 integrated: Some(device::is_integrated_gpu(&device)),
+                beats_cpu: None,
             })
         }
         Err(error) => {
