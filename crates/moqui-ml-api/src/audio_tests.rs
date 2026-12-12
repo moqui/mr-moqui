@@ -111,10 +111,15 @@ fn a_transcription_form_is_read_with_its_limits() {
         (&[("model", "stt"), ("prompt", "a"), ("prompt", "b")][..], "prompt"),
         (&[("model", "stt"), ("file", "x")][..], "file"),
         (&[("language", "en")][..], "model"),
+        (&[("model", "stt"), ("base_url", "x")][..], "base_url"),
     ] {
         let (status, body) = error_of(read_transcription(&text_fields(fields), vec![1], "").unwrap_err());
         assert_eq!((status, body["error"]["param"].as_str()), (400, Some(param)), "{body}");
     }
+    let long = "p".repeat(MAX_TRANSCRIPTION_PROMPT_CHARS + 1);
+    let (_, body) =
+        error_of(read_transcription(&text_fields(&[("model", "stt"), ("prompt", &long)]), vec![1], "").unwrap_err());
+    assert_eq!(body["error"]["param"], "prompt", "{body}");
     assert!(check_form_type(Some("multipart/form-data; boundary=x")).is_ok());
     assert_eq!(check_form_type(Some("application/json")).unwrap_err().status, 400);
 }

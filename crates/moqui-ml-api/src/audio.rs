@@ -337,6 +337,25 @@ pub fn check_part_count(body: &[u8], boundary: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// The most characters of a transcription's `prompt` (OpenAI's is about 224 tokens): a form's longest text field.
+pub const MAX_TRANSCRIPTION_PROMPT_CHARS: usize = MAX_FORM_FIELD;
+
+/// A form's part names, each of the allowlist ([`Kind::fields`]).
+fn check_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<(), ApiError> {
+    let allowed = Kind::Transcriptions.fields();
+    for name in names {
+        if !allowed.contains(&name) {
+            let shown: String = name.chars().take(60).collect();
+            return Err(ApiError::invalid(
+                Some(&shown),
+                "unsupported_parameter",
+                &format!("{shown} is not taken"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A file part of a parsed form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FilePart<'a> {
@@ -354,21 +373,12 @@ pub fn check_parts(fields: &[(String, String)], files: &[FilePart<'_>], max_audi
     if fields.len() + files.len() > MAX_FORM_PARTS {
         return Err(too_many_parts());
     }
-    let allowed = Kind::Transcriptions.fields();
-    let names = fields
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .chain(files.iter().map(|file| file.field_name));
-    for name in names {
-        if !allowed.contains(&name) {
-            let shown: String = name.chars().take(60).collect();
-            return Err(ApiError::invalid(
-                Some(&shown),
-                "unsupported_parameter",
-                &format!("{shown} is not passed through by the gateway"),
-            ));
-        }
-    }
+    check_names(
+        fields
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .chain(files.iter().map(|file| file.field_name)),
+    )?;
     let mut audio = files.iter().enumerate().filter(|(_, file)| file.field_name == "file");
     let (Some((at, file)), None) = (audio.next(), audio.next()) else {
         return Err(ApiError::invalid(
@@ -472,16 +482,25 @@ fn transcription_fields(form: &[(String, String)]) -> Result<Map<String, Json>, 
     Ok(fields)
 }
 
-/// A transcription form's request ([`check_parts`] passed it): its text fields checked and kept as JSON, its model,
-/// and the audio's `bytes` with the type its signature shows and the type its part `declared`.
+/// A transcription form's request (its parts as [`check_parts`] passed them): its text fields of the allowlist checked
+/// and kept as JSON, a `prompt` of at most [`MAX_TRANSCRIPTION_PROMPT_CHARS`], its model, and the audio's `bytes` with
+/// the type its signature shows and the type its part `declared`.
 ///
 /// # Errors
 ///
 /// The 400 naming the field at fault.
 pub fn read_transcription(form: &[(String, String)], bytes: Vec<u8>, declared: &str) -> Result<Request, ApiError> {
+    check_names(form.iter().map(|(name, _)| name.as_str()))?;
     let mut fields = transcription_fields(form)?;
     let model = model_of(&mut fields)?;
     let prompt_chars = fields.get("prompt").map_or(0, string_chars);
+    if prompt_chars > MAX_TRANSCRIPTION_PROMPT_CHARS {
+        return Err(ApiError::invalid(
+            Some("prompt"),
+            "invalid_value",
+            &format!("prompt is at most {MAX_TRANSCRIPTION_PROMPT_CHARS} characters"),
+        ));
+    }
     let media_type = audio_signature(&bytes).map(str::to_string);
     let declared: String = declared.chars().take(100).collect();
     Ok(Request {
