@@ -15,63 +15,183 @@
 //! The serve mode's listener and connections (plans/Candle-Vulkan.md §6, RH2): HTTP/1.1 on hyper, over TLS when it has
 //! a certificate, on a Tokio runtime of one thread (the engine's calls run on threads of their own).
 //!
-//! - **Connections** are at most [`Limits::connections`] at once; past that one is answered 503 and closed (closed
-//!   with TLS, before its handshake).
-//! - **Time**: the TLS handshake within [`Limits::handshake_timeout`], each request's head within
-//!   [`Limits::header_timeout`] (hyper's), its body within [`Limits::body_timeout`] (the routes'). A watch on the
-//!   connection's bytes ([`Watch`]) closes it when it is idle with nothing in hand past [`Limits::idle_timeout`], or
-//!   when the client has taken none of an answer for [`Limits::write_stall`]: so a slow client holds a connection and a
-//!   call only so long, and a call whose client is gone is stopped (its answer's channel closes).
+//! - **Connections** ([`Slots`]) are at most [`Limits::connections`] at once. A connection is *pending* until a request
+//!   on it passes the key (or, with no keys, the loopback checks): at most [`Limits::pending`] are pending, and
+//!   [`Limits::pending_per_peer`] of one address. A new connection past either evicts the oldest pending one (of its
+//!   own address first), and one past the whole cap evicts the oldest pending one, or is answered 503 (closed, with
+//!   TLS) when none is pending. So clients with no key cannot hold the connections from a client with one: a keyed
+//!   client's connection passes its key within moments of opening, while an idler is the oldest pending one.
+//! - **Time**: a pending connection's first request head within [`Limits::first_head_timeout`] (the TLS handshake
+//!   included); each later head within [`Limits::header_timeout`] (hyper's, which also closes a keep-alive connection
+//!   that long idle); a body within [`Limits::body_timeout`] (the routes'). A client that has taken none of an answer
+//!   for [`Limits::write_stall`] is gone, and a streamed answer ends by its deadline ([`Body::Stream`]) however slowly
+//!   its client reads: either closes the connection, which stops its call.
 
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
+use std::net::IpAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use hyper::body::{Frame, SizeHint};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
-use tokio::sync::{mpsc, Semaphore};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::sync::{mpsc, Notify, Semaphore};
 
-use super::{Limits, State};
+use super::{lock, Limits, State};
 
 /// The most bytes hyper buffers of a request's head.
 const MAX_HEAD: usize = 64 * 1024;
 /// How often a connection's [`Watch`] is looked at.
-const WATCH_EVERY: Duration = Duration::from_millis(250);
+const WATCH_EVERY: Duration = Duration::from_millis(100);
+/// The 503s to connections past the cap being written at once; past them a connection is closed unanswered.
+const REFUSING: usize = 32;
 
-/// What a connection's watch sees of it: when bytes last moved, since when a write has waited, and the requests in
-/// hand (a handler running, or an answer streaming).
+/// A pending connection, in the order they came.
+struct Pending {
+    id: u64,
+    peer: IpAddr,
+    evict: Arc<Evict>,
+}
+
+/// Set (and notified) when a pending connection is evicted for a newer one.
+#[derive(Default)]
+struct Evict {
+    evicted: AtomicBool,
+    notify: Notify,
+}
+
+#[derive(Default)]
+struct SlotsInner {
+    open: usize,
+    pending: VecDeque<Pending>,
+}
+
+/// The connections open, and those pending (see the module notes).
+pub(super) struct Slots {
+    limits: Limits,
+    inner: Mutex<SlotsInner>,
+    next: AtomicU64,
+}
+
+impl Slots {
+    pub(super) fn new(limits: &Limits) -> Arc<Self> {
+        Arc::new(Slots {
+            limits: limits.clone(),
+            inner: Mutex::new(SlotsInner::default()),
+            next: AtomicU64::new(1),
+        })
+    }
+
+    /// Evicts the pending connection at `at`: its slot passes to the new one.
+    fn evict(inner: &mut SlotsInner, at: usize) {
+        if let Some(pending) = inner.pending.remove(at) {
+            inner.open -= 1;
+            pending.evict.evicted.store(true, Ordering::SeqCst);
+            pending.evict.notify.notify_one();
+            tracing::debug!(peer = %pending.peer, "a pending connection was evicted for a newer one");
+        }
+    }
+
+    /// A slot for a new connection from `peer`, pending; `None` when every slot is held by a connection past its key.
+    pub(super) fn take(self: &Arc<Self>, peer: IpAddr) -> Option<Slot> {
+        let mut inner = lock(&self.inner);
+        let of_peer = inner.pending.iter().filter(|pending| pending.peer == peer).count();
+        if of_peer >= self.limits.pending_per_peer {
+            if let Some(at) = inner.pending.iter().position(|pending| pending.peer == peer) {
+                Self::evict(&mut inner, at);
+            }
+        }
+        if inner.pending.len() >= self.limits.pending {
+            Self::evict(&mut inner, 0);
+        }
+        if inner.open >= self.limits.connections {
+            if inner.pending.is_empty() {
+                return None;
+            }
+            Self::evict(&mut inner, 0);
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let evict = Arc::new(Evict::default());
+        inner.open += 1;
+        inner.pending.push_back(Pending {
+            id,
+            peer,
+            evict: Arc::clone(&evict),
+        });
+        Some(Slot {
+            slots: Arc::clone(self),
+            id,
+            evict,
+            admitted: AtomicBool::new(false),
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn counts(&self) -> (usize, usize) {
+        let inner = lock(&self.inner);
+        (inner.open, inner.pending.len())
+    }
+}
+
+/// A connection's slot, given back when dropped.
+pub(super) struct Slot {
+    slots: Arc<Slots>,
+    id: u64,
+    evict: Arc<Evict>,
+    admitted: AtomicBool,
+}
+
+impl Slot {
+    /// A request on it passed its key: no longer pending.
+    pub(super) fn admit(&self) {
+        if !self.admitted.swap(true, Ordering::SeqCst) {
+            let mut inner = lock(&self.slots.inner);
+            inner.pending.retain(|pending| pending.id != self.id);
+        }
+    }
+
+    fn admitted(&self) -> bool {
+        self.admitted.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut inner = lock(&self.slots.inner);
+        // an evicted slot was passed on when it was evicted
+        if !self.evict.evicted.load(Ordering::SeqCst) {
+            inner.open -= 1;
+            inner.pending.retain(|pending| pending.id != self.id);
+        }
+    }
+}
+
+/// What a connection's watch sees of it: its slot, its age, and since when a write has waited.
 pub(super) struct Watch {
     start: Instant,
-    /// Milliseconds from `start` to the last read or write that moved bytes.
-    last: AtomicU64,
     /// Milliseconds from `start` to when the write waiting now began, plus one; 0 when none waits.
     stalled: AtomicU64,
-    busy: AtomicUsize,
+    pub(super) slot: Slot,
 }
 
 impl Watch {
-    fn new() -> Self {
+    fn new(slot: Slot) -> Self {
         Watch {
             start: Instant::now(),
-            last: AtomicU64::new(0),
             stalled: AtomicU64::new(0),
-            busy: AtomicUsize::new(0),
+            slot,
         }
     }
 
     fn now(&self) -> u64 {
         u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
-    }
-
-    fn touch(&self) {
-        self.last.store(self.now(), Ordering::Relaxed);
     }
 
     fn waiting(&self, waiting: bool) {
@@ -86,36 +206,18 @@ impl Watch {
     fn expired(&self, limits: &Limits) -> Option<&'static str> {
         let now = self.now();
         let millis = |duration: Duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+        if !self.slot.admitted() && now > millis(limits.first_head_timeout) {
+            return Some("no request passed its key in time");
+        }
         let stalled = self.stalled.load(Ordering::Relaxed);
         if stalled > 0 && now.saturating_sub(stalled - 1) > millis(limits.write_stall) {
             return Some("the client took none of its answer in time");
-        }
-        let idle = now.saturating_sub(self.last.load(Ordering::Relaxed));
-        if self.busy.load(Ordering::Relaxed) == 0 && idle > millis(limits.idle_timeout) {
-            return Some("the connection was idle");
         }
         None
     }
 }
 
-/// A request in hand, until it is dropped (with the handler, or with the answer it streams).
-pub(super) struct Busy(Arc<Watch>);
-
-impl Busy {
-    pub(super) fn new(watch: &Arc<Watch>) -> Self {
-        watch.busy.fetch_add(1, Ordering::Relaxed);
-        Busy(Arc::clone(watch))
-    }
-}
-
-impl Drop for Busy {
-    fn drop(&mut self) {
-        self.0.touch();
-        self.0.busy.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-/// A connection's stream, its bytes noted in its [`Watch`].
+/// A connection's stream, its waiting writes noted in its [`Watch`].
 struct Watched<S> {
     inner: S,
     watch: Arc<Watch>,
@@ -123,19 +225,14 @@ struct Watched<S> {
 
 impl<S: AsyncRead + Unpin> AsyncRead for Watched<S> {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
-        let before = buf.filled().len();
-        let polled = Pin::new(&mut self.inner).poll_read(cx, buf);
-        if matches!(polled, Poll::Ready(Ok(()))) && buf.filled().len() > before {
-            self.watch.touch();
-        }
-        polled
+        Pin::new(&mut self.inner).poll_read(cx, buf)
     }
 }
 
 impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
         let polled = Pin::new(&mut self.inner).poll_write(cx, buf);
-        self.noted(&polled);
+        self.watch.waiting(polled.is_pending());
         polled
     }
 
@@ -145,7 +242,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
         let polled = Pin::new(&mut self.inner).poll_write_vectored(cx, bufs);
-        self.noted(&polled);
+        self.watch.waiting(polled.is_pending());
         polled
     }
 
@@ -161,15 +258,6 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_shutdown(cx)
-    }
-}
-
-impl<S> Watched<S> {
-    fn noted(&self, polled: &Poll<io::Result<usize>>) {
-        self.watch.waiting(polled.is_pending());
-        if matches!(polled, Poll::Ready(Ok(written)) if *written > 0) {
-            self.watch.touch();
-        }
     }
 }
 
@@ -194,8 +282,9 @@ pub(super) enum Body {
     Full(Option<Bytes>),
     Stream {
         pieces: mpsc::Receiver<Out>,
-        /// The request stays in hand while its answer streams.
-        _busy: Busy,
+        /// When the answer must have been taken: past it the body fails and the connection is closed, however slowly
+        /// its client has been reading.
+        deadline: Pin<Box<tokio::time::Sleep>>,
     },
 }
 
@@ -206,18 +295,23 @@ impl hyper::body::Body for Body {
     fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
         match self.get_mut() {
             Body::Full(bytes) => Poll::Ready(bytes.take().map(|bytes| Ok(Frame::data(bytes)))),
-            Body::Stream { pieces, .. } => loop {
-                return match pieces.poll_recv(cx) {
-                    Poll::Ready(Some(Out::Data(bytes))) => Poll::Ready(Some(Ok(Frame::data(bytes)))),
-                    Poll::Ready(Some(Out::Abort)) => {
-                        Poll::Ready(Some(Err(io::Error::other("the answer failed part way"))))
-                    }
-                    // never sent after the start
-                    Poll::Ready(Some(Out::Whole { .. } | Out::Start(_))) => continue,
-                    Poll::Ready(None) => Poll::Ready(None),
-                    Poll::Pending => Poll::Pending,
-                };
-            },
+            Body::Stream { pieces, deadline } => {
+                if deadline.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(Some(Err(io::Error::other("the answer passed its deadline"))));
+                }
+                loop {
+                    return match pieces.poll_recv(cx) {
+                        Poll::Ready(Some(Out::Data(bytes))) => Poll::Ready(Some(Ok(Frame::data(bytes)))),
+                        Poll::Ready(Some(Out::Abort)) => {
+                            Poll::Ready(Some(Err(io::Error::other("the answer failed part way"))))
+                        }
+                        // never sent after the start
+                        Poll::Ready(Some(Out::Whole { .. } | Out::Start(_))) => continue,
+                        Poll::Ready(None) => Poll::Ready(None),
+                        Poll::Pending => Poll::Pending,
+                    };
+                }
+            }
         }
     }
 
@@ -252,13 +346,13 @@ pub(super) async fn serve(
         }
     };
     let acceptor = tls.map(tokio_rustls::TlsAcceptor::from);
-    let slots = Arc::new(Semaphore::new(state.limits.connections));
+    let refusing = Arc::new(Semaphore::new(REFUSING));
     tokio::pin!(shutdown);
     loop {
-        let stream = tokio::select! {
+        let (stream, peer) = tokio::select! {
             () = &mut shutdown => return 0,
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => stream,
+                Ok(accepted) => accepted,
                 Err(error) => {
                     // out of descriptors, or a connection reset before it was taken: the next one may come
                     tracing::warn!("a connection was not accepted: {error}");
@@ -267,13 +361,18 @@ pub(super) async fn serve(
                 }
             },
         };
-        let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
+        let Some(slot) = state.slots.take(peer.ip().to_canonical()) else {
             tracing::warn!(
                 "a connection past the {} open at once was refused",
                 state.limits.connections
             );
             if acceptor.is_none() {
-                tokio::spawn(refuse(stream));
+                if let Ok(permit) = Arc::clone(&refusing).try_acquire_owned() {
+                    tokio::spawn(async move {
+                        refuse(stream).await;
+                        drop(permit);
+                    });
+                }
             }
             continue;
         };
@@ -281,8 +380,7 @@ pub(super) async fn serve(
         let state = Arc::clone(&state);
         let acceptor = acceptor.clone();
         tokio::spawn(async move {
-            let _slot = slot;
-            let watch = Arc::new(Watch::new());
+            let watch = Arc::new(Watch::new(slot));
             let stream = Watched {
                 inner: stream,
                 watch: Arc::clone(&watch),
@@ -290,10 +388,16 @@ pub(super) async fn serve(
             match acceptor {
                 None => connection(stream, state, watch).await,
                 Some(acceptor) => {
-                    match tokio::time::timeout(state.limits.handshake_timeout, acceptor.accept(stream)).await {
-                        Ok(Ok(stream)) => connection(stream, state, watch).await,
-                        Ok(Err(error)) => tracing::debug!("a TLS handshake failed: {error}"),
-                        Err(_) => tracing::debug!("a TLS handshake did not finish in time"),
+                    let evicted = Arc::clone(&watch.slot.evict);
+                    tokio::select! {
+                        accepted = tokio::time::timeout(state.limits.handshake_timeout, acceptor.accept(stream)) => {
+                            match accepted {
+                                Ok(Ok(stream)) => connection(stream, state, watch).await,
+                                Ok(Err(error)) => tracing::debug!("a TLS handshake failed: {error}"),
+                                Err(_) => tracing::debug!("a TLS handshake did not finish in time"),
+                            }
+                        }
+                        () = evicted.notify.notified() => tracing::debug!("a connection in its handshake was evicted"),
                     }
                 }
             }
@@ -301,7 +405,8 @@ pub(super) async fn serve(
     }
 }
 
-/// The answer to a connection past the cap: 503, and closed.
+/// The answer to a connection past the cap: 503, then its write side shut and what it sent read for a moment, so the
+/// client reads the answer rather than a reset.
 async fn refuse(mut stream: tokio::net::TcpStream) {
     let body = moqui_ml_api::error_json(
         "server_error",
@@ -314,10 +419,23 @@ async fn refuse(mut stream: tokio::net::TcpStream) {
         "HTTP/1.1 503 Service Unavailable\r\ncontent-type: application/json\r\ncontent-length: {}\r\nretry-after: 1\r\nconnection: close\r\n\r\n{body}",
         body.len()
     );
-    let _ = tokio::time::timeout(Duration::from_secs(2), stream.write_all(answer.as_bytes())).await;
+    let answered = async {
+        stream.write_all(answer.as_bytes()).await?;
+        stream.shutdown().await?;
+        let mut sink = [0_u8; 4096];
+        let mut read = 0;
+        while read < 64 * 1024 {
+            match stream.read(&mut sink).await? {
+                0 => break,
+                n => read += n,
+            }
+        }
+        Ok::<(), io::Error>(())
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(2), answered).await;
 }
 
-/// One connection's requests, until it ends or its [`Watch`] closes it.
+/// One connection's requests, until it ends, its [`Watch`] closes it, or it is evicted.
 async fn connection<S>(stream: S, state: Arc<State>, watch: Arc<Watch>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -345,6 +463,7 @@ where
             }
         }
     };
+    let evicted = Arc::clone(&watch.slot.evict);
     tokio::select! {
         ended = served => {
             if let Err(error) = ended {
@@ -352,5 +471,10 @@ where
             }
         }
         why = watched => tracing::debug!("a connection was closed: {why}"),
+        () = evicted.notify.notified() => tracing::debug!("a pending connection was closed for a newer one"),
     }
 }
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;

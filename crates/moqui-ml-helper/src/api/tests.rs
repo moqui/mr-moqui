@@ -133,6 +133,7 @@ fn serve(
         tls,
         listener,
         confine: false,
+        strict: false,
         limits: bounds,
         devices: Some(vec![DeviceInfo {
             kind: DeviceKind::Cpu.into(),
@@ -240,7 +241,7 @@ fn exchange(mut stream: impl Read + Write, head: &str, body: &[u8]) -> Answer {
 fn head(method: &str, path: &str, key: Option<&str>, content_type: &str, length: usize) -> String {
     let auth = key.map_or(String::new(), |key| format!("Authorization: Bearer {key}\r\n"));
     format!(
-        "{method} {path} HTTP/1.1\r\nHost: helper\r\nConnection: close\r\n{auth}Content-Type: {content_type}\r\nContent-Length: {length}\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n{auth}Content-Type: {content_type}\r\nContent-Length: {length}\r\n\r\n"
     )
 }
 
@@ -484,7 +485,20 @@ fn a_key_is_required_when_keys_are_set() {
     );
     assert_eq!(none.status, 401);
     assert_eq!(none.header("www-authenticate"), Some("Bearer"));
+    assert_eq!(none.header("connection"), Some("close"));
     assert_eq!(none.json()["error"]["code"], "invalid_api_key");
+    // one answer before the key, whatever the path: no list of routes
+    let nowhere = served.send("GET", "/v1/nothing", None, "application/json", b"");
+    assert_eq!(
+        (nowhere.status, nowhere.json()["error"]["code"].clone()),
+        (401, json!("invalid_api_key"))
+    );
+    // with a key, a JSON route takes JSON alone (a cross-site form or text/plain is no call)
+    let form = served.send("POST", "/v1/chat/completions", Some(KEY), "text/plain", body.as_bytes());
+    assert_eq!(
+        (form.status, form.json()["error"]["code"].clone()),
+        (415, json!("unsupported_media_type"))
+    );
     let wrong = served.send(
         "GET",
         "/v1/models",
@@ -505,7 +519,29 @@ fn a_key_is_required_when_keys_are_set() {
 
 #[test]
 fn the_bounds_refuse_what_is_past_them() {
-    let served = serve("bounds", None, None, |_| {}, |limits| limits.json_body = 64 * 1024);
+    let served = serve(
+        "bounds",
+        None,
+        None,
+        |_| {},
+        |limits| {
+            limits.json_body = 64 * 1024;
+            limits.audio_bytes = 1000;
+        },
+    );
+    // audio over its limit in a form within the body's, and a form over the body's
+    let (content_type, form) = transcription_form(&moqui_audio::wav::write(&[0_i16; 2500], 16_000));
+    let audio = served.send("POST", "/v1/audio/transcriptions", None, &content_type, &form);
+    assert_eq!(
+        (audio.status, audio.json()["error"]["code"].clone()),
+        (413, json!("file_too_large"))
+    );
+    let (content_type, form) = transcription_form(&vec![0_u8; 100_000]);
+    let whole = served.send("POST", "/v1/audio/transcriptions", None, &content_type, &form);
+    assert_eq!(
+        (whole.status, whole.json()["error"]["code"].clone()),
+        (413, json!("request_too_large"))
+    );
     // a body over the limit, by its length and by its bytes
     let big = json!({"model": "chat", "messages": [{"role": "user", "content": "x".repeat(70_000)}]});
     let over = served.post("/v1/chat/completions", &big);
@@ -514,7 +550,7 @@ fn the_bounds_refuse_what_is_past_them() {
     let body = big.to_string();
     let chunked = exchange(
         served.connect(),
-        "POST /v1/chat/completions HTTP/1.1\r\nHost: helper\r\nConnection: close\r\nContent-Type: application/json\r\n\
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\n\
          Transfer-Encoding: chunked\r\n\r\n",
         format!("{:x}\r\n{body}\r\n0\r\n\r\n", body.len()).as_bytes(),
     );
@@ -539,14 +575,38 @@ fn the_bounds_refuse_what_is_past_them() {
 
 /// A connection that sends `body` to the chat route and goes away once `wait` passes, its answer unread.
 fn leave(served: &Served, body: &Json, wait: Duration) {
+    leave_on(served, "/v1/chat/completions", body, wait);
+}
+
+/// A connection that sends `body` to `path` and goes away once `wait` passes, its answer unread.
+fn leave_on(served: &Served, path: &str, body: &Json, wait: Duration) {
+    let stream = unread(served, path, None, body);
+    std::thread::sleep(wait);
+    drop(stream);
+}
+
+/// A connection that sends `body` to `path` (with `key`) and reads nothing of its answer.
+fn unread(served: &Served, path: &str, key: Option<&str>, body: &Json) -> TcpStream {
     let mut stream = served.connect();
     let body = body.to_string();
     stream
-        .write_all(head("POST", "/v1/chat/completions", None, "application/json", body.len()).as_bytes())
+        .write_all(head("POST", path, key, "application/json", body.len()).as_bytes())
         .unwrap();
     stream.write_all(body.as_bytes()).unwrap();
-    std::thread::sleep(wait);
-    drop(stream);
+    stream
+}
+
+/// A transcription form for model `stt` of `file`: its content type and its body.
+fn transcription_form(file: &[u8]) -> (String, Vec<u8>) {
+    let boundary = "helper-test-boundary";
+    let mut form = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nstt\r\n--{boundary}\r\n\
+         Content-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+    )
+    .into_bytes();
+    form.extend_from_slice(file);
+    form.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), form)
 }
 
 #[test]
@@ -562,6 +622,17 @@ fn a_client_that_goes_away_stops_its_call() {
         },
         |_| {},
     );
+    // a speech made whole, of frames until it is stopped: a call that is not a chat is stopped too
+    leave_on(
+        &served,
+        "/v1/audio/speech",
+        &json!({"model": "tts", "input": "0"}),
+        Duration::from_millis(500),
+    );
+    let started = Instant::now();
+    let spoken = served.post("/v1/audio/speech", &json!({"model": "tts", "input": "3"}));
+    assert_eq!(spoken.status, 200, "{}", spoken.text());
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
     let next = json!({"model": "chat", "messages": [{"role": "user", "content": "hi"}]});
     for stream in [false, true] {
         let slow = json!({"model": "chat", "stream": stream, "messages": [{"role": "user", "content": "slow"}]});
@@ -630,4 +701,203 @@ fn https_serves_with_a_certificate() {
     let mut raw = Vec::new();
     let _ = plain.read_to_end(&mut raw);
     assert!(!raw.starts_with(b"HTTP/1.1 200"));
+}
+
+#[test]
+fn without_keys_only_loopback_names_and_origins_are_answered() {
+    let served = serve("local", None, None, |_| {}, |_| {});
+    let ask = |host: &str, origin: Option<&str>| {
+        let origin = origin.map_or(String::new(), |origin| format!("Origin: {origin}\r\n"));
+        exchange(
+            served.connect(),
+            &format!("GET /v1/models HTTP/1.1\r\nHost: {host}\r\n{origin}Connection: close\r\n\r\n"),
+            b"",
+        )
+    };
+    for host in ["127.0.0.1", "localhost:8090", "LOCALHOST", "[::1]:80", "127.0.0.2:1"] {
+        assert_eq!(ask(host, None).status, 200, "{host}");
+    }
+    // a name rebound to 127.0.0.1 by a web page's DNS
+    let rebound = ask("attacker.example:8090", None);
+    assert_eq!(
+        (rebound.status, rebound.json()["error"]["code"].clone()),
+        (403, json!("host_not_allowed"))
+    );
+    assert_eq!(rebound.header("connection"), Some("close"));
+    assert_eq!(ask("10.0.0.5", None).status, 403);
+    // a page of another origin, a sandboxed one, and this machine's own
+    let page = ask("127.0.0.1", Some("https://attacker.example"));
+    assert_eq!(
+        (page.status, page.json()["error"]["code"].clone()),
+        (403, json!("origin_not_allowed"))
+    );
+    assert_eq!(ask("127.0.0.1", Some("null")).status, 403);
+    assert_eq!(ask("127.0.0.1", Some("http://localhost:3000")).status, 200);
+    // a cross-site simple request (a form, text/plain) reaches no JSON route
+    let body = json!({"model": "chat", "messages": [{"role": "user", "content": "hi"}]}).to_string();
+    let simple = served.send("POST", "/v1/chat/completions", None, "text/plain", body.as_bytes());
+    assert_eq!(simple.status, 415);
+    let form = served.send("POST", "/v1/rerank", None, "application/x-www-form-urlencoded", b"a=b");
+    assert_eq!(form.status, 415);
+}
+
+/// A connection that sends a request with `key` and reads its whole answer, kept open (keep-alive).
+fn kept(served: &Served, key: &str) -> TcpStream {
+    let mut stream = served.connect();
+    stream
+        .write_all(
+            format!("GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {key}\r\n\r\n").as_bytes(),
+        )
+        .unwrap();
+    let mut raw = Vec::new();
+    let mut buffer = [0_u8; 4096];
+    loop {
+        let read = stream.read(&mut buffer).unwrap();
+        assert!(read > 0, "the answer ended early: {}", String::from_utf8_lossy(&raw));
+        raw.extend_from_slice(&buffer[..read]);
+        let text = String::from_utf8_lossy(&raw);
+        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+            assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+            let length: usize = head
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|n| n.trim().parse().unwrap())
+                })
+                .unwrap();
+            if body.len() >= length {
+                return stream;
+            }
+        }
+    }
+}
+
+/// Whether the helper closed `stream` within `within` (a read that ends or fails).
+fn closed_within(stream: &mut TcpStream, within: Duration) -> bool {
+    stream.set_read_timeout(Some(within)).unwrap();
+    let mut buffer = [0_u8; 1024];
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) => return true,
+            Ok(_) => continue,
+            Err(error) => {
+                return !matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn idlers_with_no_key_cannot_hold_the_connections_from_a_client_with_one() {
+    let served = serve(
+        "slots",
+        Some(KEY),
+        None,
+        |_| {},
+        |limits| {
+            limits.connections = 4;
+            limits.pending = 2;
+            limits.pending_per_peer = 2;
+        },
+    );
+    // more idlers than the pending may be: each new one evicts the oldest
+    let mut idlers: Vec<TcpStream> = (0..6).map(|_| served.connect()).collect();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        closed_within(&mut idlers[0], Duration::from_secs(2)),
+        "the oldest idler was evicted"
+    );
+    // a keyed client is answered all the same, and its connections stay
+    let mut keyed: Vec<TcpStream> = (0..4).map(|_| kept(&served, KEY)).collect();
+    // every slot is held past its key: one more is answered 503, and closed
+    let refused = exchange(
+        served.connect(),
+        &head("GET", "/v1/models", Some(KEY), "application/json", 0),
+        b"",
+    );
+    assert_eq!(refused.status, 503);
+    assert_eq!(refused.json()["error"]["code"], "too_many_connections");
+    // one goes, and another comes in its place
+    drop(keyed.pop());
+    std::thread::sleep(Duration::from_millis(300));
+    keyed.push(kept(&served, KEY));
+}
+
+#[test]
+fn slow_and_idle_clients_are_closed_and_their_calls_stopped() {
+    let served = serve(
+        "slow",
+        Some(KEY),
+        None,
+        |engine| {
+            engine.max_concurrent = 1;
+            engine.queue_timeout = Duration::from_secs(8);
+        },
+        |limits| {
+            limits.first_head_timeout = Duration::from_secs(1);
+            limits.header_timeout = Duration::from_secs(1);
+            limits.write_stall = Duration::from_secs(1);
+        },
+    );
+    // a connection that sends nothing, one that sends half a head, and a keyed one idle after its answer
+    let mut silent = served.connect();
+    let mut half = served.connect();
+    half.write_all(b"GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+        .unwrap();
+    let mut idle = kept(&served, KEY);
+    for (name, stream) in [("silent", &mut silent), ("half a head", &mut half), ("idle", &mut idle)] {
+        assert!(closed_within(stream, Duration::from_secs(4)), "{name}");
+    }
+    // a client that takes none of a speech streamed until it is stopped: its connection closed, its call stopped
+    let stalled = unread(
+        &served,
+        "/v1/audio/speech",
+        Some(KEY),
+        &json!({"model": "tts", "input": "0", "response_format": "pcm"}),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let started = Instant::now();
+    let body = json!({"model": "tts", "input": "3"}).to_string();
+    let next = served.send(
+        "POST",
+        "/v1/audio/speech",
+        Some(KEY),
+        "application/json",
+        body.as_bytes(),
+    );
+    assert_eq!(next.status, 200, "{}", next.text());
+    assert!(started.elapsed() < Duration::from_secs(6), "{:?}", started.elapsed());
+    drop(stalled);
+}
+
+#[test]
+fn a_slow_reader_holds_no_session_past_the_calls_time() {
+    // the call's own time short, and the stall long: the call's deadline is what lets the session go
+    let served = serve(
+        "deadline",
+        None,
+        None,
+        |engine| {
+            engine.max_concurrent = 1;
+            engine.call_timeout = Duration::from_secs(1);
+            engine.queue_timeout = Duration::from_secs(14);
+        },
+        |limits| limits.write_stall = Duration::from_secs(60),
+    );
+    let reader = unread(
+        &served,
+        "/v1/audio/speech",
+        None,
+        &json!({"model": "tts", "input": "0", "response_format": "pcm"}),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    let started = Instant::now();
+    let next = served.post("/v1/audio/speech", &json!({"model": "tts", "input": "3"}));
+    assert_eq!(next.status, 200, "{}", next.text());
+    assert!(started.elapsed() < Duration::from_secs(12), "{:?}", started.elapsed());
+    drop(reader);
 }

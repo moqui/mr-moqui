@@ -25,6 +25,8 @@ fn the_arguments_are_read_with_or_without_an_equals_sign() {
     let parsed = parse(&args(&["--listen=127.0.0.1:0", "--config", "c.json", "--keys", "k"])).unwrap();
     assert_eq!(parsed.listen.as_deref(), Some("127.0.0.1:0"));
     assert_eq!(parsed.config.as_deref(), Some(std::path::Path::new("c.json")));
+    assert!(!parsed.allow_unconfined);
+    assert!(parse(&args(&["--allow-unconfined"])).unwrap().allow_unconfined);
     assert!(parse(&args(&["--listen"])).is_err());
     assert!(parse(&args(&["--port", "80"])).is_err());
 }
@@ -48,17 +50,26 @@ fn a_listener_off_loopback_needs_keys() {
     };
     let refused = setup(&open).err().unwrap();
     assert!(refused.contains("--keys is required"), "{refused}");
-    assert!(setup(&Args {
+    // off loopback it serves only confined, unless told otherwise
+    let keyed = Args {
         keys: Some(keys),
         ..open
-    })
-    .is_ok());
+    };
+    assert!(setup(&keyed).unwrap().strict);
+    assert!(
+        !setup(&Args {
+            allow_unconfined: true,
+            ..keyed
+        })
+        .unwrap()
+        .strict
+    );
     let loopback = Args {
         listen: Some("127.0.0.1:0".to_string()),
         config: Some(file),
         ..Args::default()
     };
-    assert!(setup(&loopback).is_ok());
+    assert!(!setup(&loopback).unwrap().strict, "on loopback it warns and serves");
     assert!(setup(&Args {
         tls_cert: Some(dir.join("cert.pem")),
         ..loopback
@@ -68,7 +79,7 @@ fn a_listener_off_loopback_needs_keys() {
 
 #[test]
 fn keys_are_held_hashed_and_found_by_number() {
-    let keys = Keys::parse("\n# comment\n0123456789abcdef\n  fedcba9876543210  \n").unwrap();
+    let keys = Keys::parse("\u{feff}0123456789abcdef\n# comment\n  fedcba9876543210  \n").unwrap();
     assert_eq!(keys.find("fedcba9876543210"), Some(2));
     assert_eq!(keys.find("0123456789abcdef"), Some(1));
     assert_eq!(keys.find("0123456789abcdeF"), None);

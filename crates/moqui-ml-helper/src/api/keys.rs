@@ -13,7 +13,8 @@
  */
 
 //! The serve mode's API keys (plans/Candle-Vulkan.md §6, RH2): a file of one key per line (blank lines and lines
-//! starting with `#` passed over), read before the sandbox holds and kept only as each key's SHA-256. A request's
+//! starting with `#` passed over, a byte order mark dropped), read before the sandbox holds and kept only as each
+//! key's SHA-256; a file its group or others may read is said in the log. A request's
 //! bearer key is hashed and compared with every key's hash in constant time, so neither the time nor an early end tells
 //! how much of a key was right.
 
@@ -49,6 +50,16 @@ impl Keys {
     pub fn read(path: &Path) -> Result<Keys, String> {
         let text =
             std::fs::read_to_string(path).map_err(|error| format!("{} did not read: {error}", path.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if std::fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o077 != 0) {
+                tracing::warn!(
+                    "{} may be read by its group or by others: chmod 600 it, so only the helper's user reads the keys",
+                    path.display()
+                );
+            }
+        }
         Keys::parse(&text).map_err(|error| format!("{}: {error}", path.display()))
     }
 
@@ -59,6 +70,8 @@ impl Keys {
     /// No key, or a key of fewer than [`MIN_KEY_CHARS`] characters or with a space or a control character in it (the
     /// line number named, never the key).
     pub fn parse(text: &str) -> Result<Keys, String> {
+        // an editor's byte order mark is not part of the first key
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut hashes = Vec::new();
         for (at, line) in text.lines().enumerate() {
             let key = line.trim();

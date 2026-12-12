@@ -16,9 +16,13 @@
 //! the model opened within the engine's bounds (its queue, its share for the caller, its admission; a chat's on the
 //! session that keeps its conversation's cache), the request sent, and the answer written as moqui-ml-api writes it.
 //!
+//! - **Read here**: the request (moqui-ml-api's reading of up to 8 MiB of JSON, a transcription's form and its audio's
+//!   copy) is read on the call's thread, not the runtime's, and its model found.
 //! - **Cancel**: the answer's channel closing (the client went away, or its connection was closed as stalled) gives up
 //!   an open's wait in the queue and stops the call: a chat is asked to stop (its script ends with its answer and its
-//!   kept cache), the others are stopped.
+//!   kept cache), the others are stopped. A piece waits for a client reading slowly only until the engine's
+//!   `call_timeout` and [`super::ANSWER_GRACE`] from the request: then the call is stopped too, so a slow reader holds
+//!   no session past the call's own time.
 //! - **Chat**: the request read into moqui-ml-api's `Ask` and its chat body; the script's `info` (its tool format and
 //!   context) asked once per model; its tokens read by `ScriptText` into the API's events, shaped and written whole
 //!   or as a stream that starts with its first piece. A refusal before the start is an error with its status; after,
@@ -29,9 +33,10 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use moqui_ml::catalog::Mode;
 use moqui_ml::session::{
     Chunk, EmbedKind, ErrorKind, Event, OpenBounds, Pcm, Request, Response, Session, SessionError,
 };
@@ -43,7 +48,7 @@ use moqui_ml_api::rerank::{self, Rerank};
 use moqui_ml_api::script::{self, CallIds, Generated, ScriptText};
 use moqui_ml_api::{embeddings, ApiError};
 use serde_json::{json, Value as Json};
-use tokio::sync::mpsc;
+use tokio::sync::mpsc::{self, error::TrySendError};
 
 use super::server::Out;
 use super::{ChatInfo, Offered, State};
@@ -58,6 +63,9 @@ const STT_RATE: u32 = 16_000;
 const MAX_AUDIO_SECONDS: usize = 600;
 /// A reranker's instruction, as Qwen3-Reranker's model card gives it, unless the model's settings name a `task`.
 const RERANK_TASK: &str = "Given a web search query, retrieve relevant passages that answer the query";
+
+/// How often a call whose client reads slowly tries again to hand it a piece.
+const SEND_POLL: Duration = Duration::from_millis(5);
 
 /// A call's request, read.
 pub(super) enum Call {
@@ -78,13 +86,17 @@ impl Call {
 pub(super) struct Reply {
     sender: mpsc::Sender<Out>,
     started: AtomicBool,
+    /// The longest a piece waits for a client reading slowly: past it the call is stopped, so a slow reader holds an
+    /// engine session no longer than the call's own time.
+    deadline: Instant,
 }
 
 impl Reply {
-    pub(super) fn new(sender: mpsc::Sender<Out>) -> Self {
+    pub(super) fn new(sender: mpsc::Sender<Out>, deadline: Instant) -> Self {
         Reply {
             sender,
             started: AtomicBool::new(false),
+            deadline,
         }
     }
 
@@ -97,8 +109,23 @@ impl Reply {
         self.started.load(Ordering::SeqCst)
     }
 
+    /// Hands `out` to the answer, waiting for room until the deadline; false when the client is gone or too slow.
     fn send(&self, out: Out) -> bool {
-        self.sender.blocking_send(out).is_ok()
+        let mut out = out;
+        loop {
+            match self.sender.try_send(out) {
+                Ok(()) => return true,
+                Err(TrySendError::Closed(_)) => return false,
+                Err(TrySendError::Full(back)) => {
+                    if Instant::now() >= self.deadline {
+                        tracing::debug!("a client took its answer too slowly: its call is stopped");
+                        return false;
+                    }
+                    out = back;
+                    std::thread::sleep(SEND_POLL);
+                }
+            }
+        }
     }
 
     /// The whole answer (nothing, once a stream started).
@@ -129,8 +156,91 @@ impl Reply {
     }
 }
 
+pub(super) fn not_found(model: &str) -> ApiError {
+    let shown: String = model.chars().take(200).collect();
+    ApiError::new(
+        404,
+        "invalid_request_error",
+        Some("model_not_found"),
+        Some("model"),
+        &format!("The model `{shown}` does not exist or you do not have access to it."),
+    )
+}
+
+/// A call's request read (`kind`, or rerank when `None`), off the runtime's thread: a JSON body by moqui-ml-api, a
+/// transcription's form by [`super::form`].
+fn read_call(state: &State, kind: Option<Kind>, content_type: Option<&str>, body: &[u8]) -> Result<Call, ApiError> {
+    Ok(match kind {
+        None => {
+            let fields = api_request::parse_body(body)?;
+            Call::Rerank(rerank::read(&Json::Object(fields))?)
+        }
+        Some(Kind::Transcriptions) => {
+            let content_type = audio::check_form_type(content_type)?;
+            let form = super::form::read(content_type, body)?;
+            let files: Vec<audio::FilePart<'_>> = form
+                .files
+                .iter()
+                .map(|file| audio::FilePart {
+                    field_name: &file.field_name,
+                    size: file.bytes.len() as u64,
+                })
+                .collect();
+            let file = &form.files[audio::check_parts(&form.fields, &files, state.limits.audio_bytes)?];
+            let bytes = body[file.bytes.clone()].to_vec();
+            Call::Api(audio::read_transcription(&form.fields, bytes, &file.content_type)?)
+        }
+        Some(kind) => Call::Api(api_request::prepare(kind, body)?),
+    })
+}
+
+/// The mode a call's model must be of.
+fn mode_of(kind: Option<Kind>) -> Mode {
+    match kind {
+        None => Mode::Classify,
+        Some(Kind::Chat | Kind::Responses) => Mode::Chat,
+        Some(Kind::Embeddings) => Mode::Embed,
+        Some(Kind::Transcriptions) => Mode::Stt,
+        Some(Kind::Speech) => Mode::Tts,
+    }
+}
+
+/// A call's whole life on its own thread: its request read, its model found (the engine's model ids: another is 404
+/// `model_not_found`, one of another mode 400 `unsupported_model`) and run, its answer to `reply`.
+pub(super) fn serve(
+    state: &State,
+    kind: Option<Kind>,
+    content_type: Option<&str>,
+    body: &[u8],
+    caller: &str,
+    reply: &Reply,
+) {
+    let call = match read_call(state, kind, content_type, body) {
+        Ok(call) => call,
+        Err(error) => return reply.refuse(&error),
+    };
+    let Some(at) = state.model(call.model()) else {
+        return reply.refuse(&not_found(call.model()));
+    };
+    let mode = mode_of(kind);
+    let model = &state.models[at];
+    if model.spec.mode != mode {
+        return reply.refuse(&ApiError::invalid(
+            Some("model"),
+            "unsupported_model",
+            &format!(
+                "model {} is a {} model, and this route takes a {} model",
+                model.spec.id,
+                model.spec.mode.name(),
+                mode.name()
+            ),
+        ));
+    }
+    run(state, at, call, caller, reply);
+}
+
 /// Runs `call` of model `at` for `caller`, its answer to `reply`; a panic is a 500 (or an aborted stream).
-pub(super) fn run(state: &State, at: usize, call: Call, caller: &str, reply: &Reply) {
+fn run(state: &State, at: usize, call: Call, caller: &str, reply: &Reply) {
     let model = &state.models[at];
     let ran = catch_unwind(AssertUnwindSafe(|| match call {
         Call::Rerank(rerank) => rerank_call(state, model, &rerank, caller, reply),

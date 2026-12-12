@@ -12,10 +12,17 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The serve mode's routes (plans/Candle-Vulkan.md §6, RH2): the path and method, the key (before the body is read),
-//! the body read within its limit and its time, the request read by moqui-ml-api, the model looked up (the engine's
-//! model ids; another is 404 `model_not_found`, one of another mode 400 `unsupported_model`), and the call handed to
-//! its thread ([`super::calls`]), whose first piece is the answer's start.
+//! The serve mode's routes (plans/Candle-Vulkan.md §6, RH2), on the runtime's thread: who may ask (before anything
+//! else), the path and method, the body's type, and the body read within its limit and its time. The request is read
+//! by moqui-ml-api and run on the call's own thread ([`super::calls`]), whose first piece is the answer's start.
+//!
+//! - **Who may ask**: with keys, a request's `Authorization: Bearer <key>` must be one (else one uniform 401, whatever
+//!   the path). With none (the command line allows that only on loopback), its `Host` must be `localhost` or a
+//!   loopback address and an `Origin`, when it has one, the same: so a web page the user opens cannot reach the
+//!   engine, neither by a blind cross-site request nor by a name rebound to 127.0.0.1. A refusal closes the
+//!   connection, and only a request that passed admits its connection ([`super::server::Slots`]).
+//! - **The body's type**: every route but the transcription's takes `application/json` alone, so no cross-site
+//!   "simple" request (a form, `text/plain`) reaches one without a preflight.
 //!
 //! | Route | Mode |
 //! | --- | --- |
@@ -26,22 +33,23 @@
 //! | `POST /v1/audio/speech` | tts |
 //! | `POST /v1/rerank` | classify |
 
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Instant;
 
 use bytes::Bytes;
 use hyper::body::{Body as _, Incoming};
 use hyper::header::{HeaderMap, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
-use moqui_ml::catalog::Mode;
-use moqui_ml_api::request::{self, Kind};
-use moqui_ml_api::{audio, rerank, ApiError};
+use moqui_ml_api::request::Kind;
+use moqui_ml_api::ApiError;
 use serde_json::Value as Json;
 use tokio::sync::mpsc;
 
-use super::calls::{self, Call, Reply};
-use super::server::{Body, Busy, Out, Watch};
-use super::{State, FORM_OVERHEAD};
+use super::calls::{self, Reply};
+use super::server::{Body, Out, Watch};
+use super::{State, ANSWER_GRACE, FORM_OVERHEAD};
 
 /// The pieces of an answer that wait for its connection: a few of a stream's frames.
 const OUT_QUEUE: usize = 64;
@@ -51,8 +59,8 @@ const OUT_QUEUE: usize = 64;
 enum Route {
     Models,
     Model(String),
-    Call(Kind),
-    Rerank,
+    /// A call: the API's kind, or rerank when `None`.
+    Call(Option<Kind>),
 }
 
 /// A JSON answer.
@@ -75,17 +83,104 @@ pub(super) fn refusal(error: &ApiError) -> Response<Body> {
     json(error.status, &error.json())
 }
 
+/// A refusal that closes the connection after it.
+fn closing(mut response: Response<Body>) -> Response<Body> {
+    response
+        .headers_mut()
+        .insert(hyper::header::CONNECTION, HeaderValue::from_static("close"));
+    response
+}
+
+/// Whether `host` (a `Host` header's, or an `Origin`'s authority: a name or an address, with or without a port) is
+/// this machine's loopback: `localhost`, or a loopback address.
+fn loopback_host(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        // [::1]:port
+        Some(rest) => rest.split_once(']').map_or("", |(address, _)| address),
+        None => match host.rsplit_once(':') {
+            Some((name, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => name,
+            _ => host,
+        },
+    };
+    let name = name.strip_suffix('.').unwrap_or(name);
+    name.eq_ignore_ascii_case("localhost")
+        || name
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.to_canonical().is_loopback())
+}
+
+/// With no keys: the request comes from this machine's own name for itself, and from no web page of another origin.
+fn local_only(headers: &HeaderMap) -> Result<(), ApiError> {
+    let forbidden = |code: &str, message: &str| ApiError::new(403, "invalid_request_error", Some(code), None, message);
+    let host = headers.get(hyper::header::HOST).and_then(|value| value.to_str().ok());
+    if !host.is_some_and(loopback_host) {
+        return Err(forbidden(
+            "host_not_allowed",
+            "a helper with no keys answers only a Host of localhost or a loopback address",
+        ));
+    }
+    if let Some(origin) = headers.get(hyper::header::ORIGIN) {
+        let authority = origin
+            .to_str()
+            .ok()
+            .and_then(|origin| origin.split_once("://"))
+            .map(|(_, rest)| rest.split('/').next().unwrap_or_default());
+        if !authority.is_some_and(loopback_host) {
+            return Err(forbidden(
+                "origin_not_allowed",
+                "a helper with no keys answers no web page of another origin",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The caller of a request: its key's number (`key-1`, in the keys file's order), or `local` when the helper serves
+/// without keys (and the request passed [`local_only`]). The engine shares its sessions fairly by it, and a chat's
+/// cache is kept in its namespace.
+fn caller(state: &State, headers: &HeaderMap) -> Result<String, Box<Response<Body>>> {
+    let Some(keys) = &state.keys else {
+        return match local_only(headers) {
+            Ok(()) => Ok("local".to_string()),
+            Err(error) => Err(Box::new(closing(refusal(&error)))),
+        };
+    };
+    let presented = headers
+        .get(hyper::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| {
+            let (scheme, key) = value.trim().split_once(' ')?;
+            scheme.eq_ignore_ascii_case("bearer").then(|| key.trim())
+        });
+    match presented.and_then(|key| keys.find(key)) {
+        Some(number) => Ok(format!("key-{number}")),
+        None => {
+            let mut response = refusal(&ApiError::new(
+                401,
+                "invalid_request_error",
+                Some("invalid_api_key"),
+                None,
+                "an API key is required: Authorization: Bearer <key>",
+            ));
+            response
+                .headers_mut()
+                .insert(hyper::header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+            Err(Box::new(closing(response)))
+        }
+    }
+}
+
 /// The route of `method` on `path`, or the refusal (boxed: an answer is large beside a route).
 fn route(method: &Method, path: &str) -> Result<Route, Box<Response<Body>>> {
     let path = path.trim_end_matches('/');
     let (route, allowed) = match path {
         "/v1/models" => (Route::Models, Method::GET),
-        "/v1/chat/completions" => (Route::Call(Kind::Chat), Method::POST),
-        "/v1/responses" => (Route::Call(Kind::Responses), Method::POST),
-        "/v1/embeddings" => (Route::Call(Kind::Embeddings), Method::POST),
-        "/v1/audio/transcriptions" => (Route::Call(Kind::Transcriptions), Method::POST),
-        "/v1/audio/speech" => (Route::Call(Kind::Speech), Method::POST),
-        "/v1/rerank" => (Route::Rerank, Method::POST),
+        "/v1/chat/completions" => (Route::Call(Some(Kind::Chat)), Method::POST),
+        "/v1/responses" => (Route::Call(Some(Kind::Responses)), Method::POST),
+        "/v1/embeddings" => (Route::Call(Some(Kind::Embeddings)), Method::POST),
+        "/v1/audio/transcriptions" => (Route::Call(Some(Kind::Transcriptions)), Method::POST),
+        "/v1/audio/speech" => (Route::Call(Some(Kind::Speech)), Method::POST),
+        "/v1/rerank" => (Route::Call(None), Method::POST),
         _ => match path.strip_prefix("/v1/models/").filter(|id| !id.is_empty()) {
             Some(id) => (Route::Model(id.to_string()), Method::GET),
             None => {
@@ -120,37 +215,6 @@ fn route(method: &Method, path: &str) -> Result<Route, Box<Response<Body>>> {
     Ok(route)
 }
 
-/// The caller of a request: its key's number (`key-1`, in the keys file's order), or `local` when the helper serves
-/// without keys. The engine shares its sessions fairly by it, and a chat's cache is kept in its namespace.
-fn caller(state: &State, headers: &HeaderMap) -> Result<String, Box<Response<Body>>> {
-    let Some(keys) = &state.keys else {
-        return Ok("local".to_string());
-    };
-    let presented = headers
-        .get(hyper::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| {
-            let (scheme, key) = value.trim().split_once(' ')?;
-            scheme.eq_ignore_ascii_case("bearer").then(|| key.trim())
-        });
-    match presented.and_then(|key| keys.find(key)) {
-        Some(number) => Ok(format!("key-{number}")),
-        None => {
-            let mut response = refusal(&ApiError::new(
-                401,
-                "invalid_request_error",
-                Some("invalid_api_key"),
-                None,
-                "an API key is required: Authorization: Bearer <key>",
-            ));
-            response
-                .headers_mut()
-                .insert(hyper::header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-            Err(Box::new(response))
-        }
-    }
-}
-
 /// The models offered, each with a chat model's context once its script said it.
 fn model_entry(state: &State, at: usize) -> Json {
     let model = &state.models[at];
@@ -158,26 +222,15 @@ fn model_entry(state: &State, at: usize) -> Json {
     moqui_ml_api::models::entry(&model.spec.id, "moqui", context)
 }
 
-fn not_found(model: &str) -> ApiError {
-    let shown: String = model.chars().take(200).collect();
-    ApiError::new(
-        404,
-        "invalid_request_error",
-        Some("model_not_found"),
-        Some("model"),
-        &format!("The model `{shown}` does not exist or you do not have access to it."),
-    )
-}
-
 /// Serves one request.
 pub(super) async fn handle(state: Arc<State>, request: Request<Incoming>, watch: Arc<Watch>) -> Response<Body> {
-    let busy = Busy::new(&watch);
-    let route = match route(request.method(), request.uri().path()) {
-        Ok(route) => route,
-        Err(response) => return *response,
-    };
     let caller = match caller(&state, request.headers()) {
         Ok(caller) => caller,
+        Err(response) => return *response,
+    };
+    watch.slot.admit();
+    let route = match route(request.method(), request.uri().path()) {
+        Ok(route) => route,
         Err(response) => return *response,
     };
     match route {
@@ -187,10 +240,9 @@ pub(super) async fn handle(state: Arc<State>, request: Request<Incoming>, watch:
         }
         Route::Model(id) => match state.model(&id) {
             Some(at) => json(200, &model_entry(&state, at)),
-            None => refusal(&not_found(&id)),
+            None => refusal(&calls::not_found(&id)),
         },
-        Route::Call(kind) => call(state, Some(kind), request, caller, busy).await,
-        Route::Rerank => call(state, None, request, caller, busy).await,
+        Route::Call(kind) => call(state, kind, request, caller).await,
     }
 }
 
@@ -242,95 +294,53 @@ async fn read_body(state: &State, request: Request<Incoming>, limit: usize) -> R
         })
 }
 
-/// A call's request read: the model it names and what the call needs.
-fn read_call(state: &State, kind: Option<Kind>, content_type: Option<&str>, body: &[u8]) -> Result<Call, ApiError> {
-    Ok(match kind {
-        None => {
-            let fields = request::parse_body(body)?;
-            Call::Rerank(rerank::read(&Json::Object(fields))?)
-        }
-        Some(Kind::Transcriptions) => {
-            let content_type = audio::check_form_type(content_type)?;
-            let form = super::form::read(content_type, body)?;
-            let files: Vec<audio::FilePart<'_>> = form
-                .files
-                .iter()
-                .map(|file| audio::FilePart {
-                    field_name: &file.field_name,
-                    size: file.bytes.len() as u64,
-                })
-                .collect();
-            let file = &form.files[audio::check_parts(&form.fields, &files, state.limits.audio_bytes)?];
-            let bytes = body[file.bytes.clone()].to_vec();
-            Call::Api(audio::read_transcription(&form.fields, bytes, &file.content_type)?)
-        }
-        Some(kind) => Call::Api(request::prepare(kind, body)?),
+/// Whether `content_type` is JSON's (`application/json`, with parameters or not).
+fn is_json(content_type: Option<&str>) -> bool {
+    content_type.is_some_and(|content_type| {
+        content_type
+            .split(';')
+            .next()
+            .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
     })
 }
 
-/// The mode a call's model must be of.
-fn mode_of(kind: Option<Kind>) -> Mode {
-    match kind {
-        None => Mode::Classify,
-        Some(Kind::Chat | Kind::Responses) => Mode::Chat,
-        Some(Kind::Embeddings) => Mode::Embed,
-        Some(Kind::Transcriptions) => Mode::Stt,
-        Some(Kind::Speech) => Mode::Tts,
-    }
-}
-
-/// A call (`kind`, or rerank when `None`): read, its model found, and run on a thread of its own; the answer is its
-/// first piece, whole or the start of a stream.
-async fn call(
-    state: Arc<State>,
-    kind: Option<Kind>,
-    request: Request<Incoming>,
-    caller: String,
-    busy: Busy,
-) -> Response<Body> {
-    let limit = match kind {
-        Some(Kind::Transcriptions) => usize::try_from(state.limits.audio_bytes)
-            .unwrap_or(usize::MAX)
-            .saturating_add(FORM_OVERHEAD),
-        _ => state.limits.json_body,
-    };
+/// A call (`kind`, or rerank when `None`): its body read here, then read, checked and run on a thread of its own; the
+/// answer is its first piece, whole or the start of a stream.
+async fn call(state: Arc<State>, kind: Option<Kind>, request: Request<Incoming>, caller: String) -> Response<Body> {
+    let started = Instant::now();
     let content_type = request
         .headers()
         .get(hyper::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_string);
+    let limit = match kind {
+        Some(Kind::Transcriptions) => usize::try_from(state.limits.audio_bytes)
+            .unwrap_or(usize::MAX)
+            .saturating_add(FORM_OVERHEAD),
+        _ if !is_json(content_type.as_deref()) => {
+            return refusal(&ApiError::new(
+                415,
+                "invalid_request_error",
+                Some("unsupported_media_type"),
+                None,
+                "the body is application/json",
+            ));
+        }
+        _ => state.limits.json_body,
+    };
     let body = match read_body(&state, request, limit).await {
         Ok(body) => body,
         Err(error) => return refusal(&error),
     };
-    let call = match read_call(&state, kind, content_type.as_deref(), &body) {
-        Ok(call) => call,
-        Err(error) => return refusal(&error),
-    };
-    drop(body);
-    let Some(at) = state.model(call.model()) else {
-        return refusal(&not_found(call.model()));
-    };
-    let mode = mode_of(kind);
-    if state.models[at].spec.mode != mode {
-        return refusal(&ApiError::invalid(
-            Some("model"),
-            "unsupported_model",
-            &format!(
-                "model {} is a {} model, and this route takes a {} model",
-                state.models[at].spec.id,
-                state.models[at].spec.mode.name(),
-                mode.name()
-            ),
-        ));
-    }
+    // the answer's pieces wait for the client until the engine's call time is out, then a little more
+    let call_timeout = state.engine.config().call_timeout;
     let (sender, mut pieces) = mpsc::channel(OUT_QUEUE);
-    let reply = Reply::new(sender);
+    let reply = Reply::new(sender, started + call_timeout + ANSWER_GRACE);
     let thread_state = Arc::clone(&state);
-    let started = std::thread::Builder::new()
-        .name(format!("ml-api-{}", mode.name()))
-        .spawn(move || calls::run(&thread_state, at, call, &caller, &reply));
-    if let Err(error) = started {
+    let started_thread = std::thread::Builder::new()
+        .name("ml-api-call".to_string())
+        .spawn(move || calls::serve(&thread_state, kind, content_type.as_deref(), &body, &caller, &reply));
+    if let Err(error) = started_thread {
         tracing::error!("a call's thread did not start: {error}");
         return refusal(&ApiError::new(
             503,
@@ -347,7 +357,13 @@ async fn call(
             body,
         }) => answer(status, content_type, body),
         Some(Out::Start(content_type)) => {
-            let mut response = Response::new(Body::Stream { pieces, _busy: busy });
+            // the client has the time to write slowly past the call's own, and no more
+            let deadline =
+                tokio::time::Instant::from_std(started + call_timeout + ANSWER_GRACE + state.limits.write_stall);
+            let mut response = Response::new(Body::Stream {
+                pieces,
+                deadline: Box::pin(tokio::time::sleep_until(deadline)),
+            });
             response
                 .headers_mut()
                 .insert(hyper::header::CONTENT_TYPE, HeaderValue::from_static(content_type));
@@ -365,3 +381,7 @@ async fn call(
         )),
     }
 }
+
+#[cfg(test)]
+#[path = "routes_tests.rs"]
+mod tests;

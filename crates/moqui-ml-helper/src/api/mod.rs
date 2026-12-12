@@ -58,22 +58,35 @@ pub struct Limits {
     /// The most bytes of a transcription's audio (the server's `max-audio-bytes` default); its form may be
     /// [`FORM_OVERHEAD`] more.
     pub audio_bytes: u64,
-    /// The connections open at once; one more is answered 503 (or, with TLS, closed).
+    /// The connections open at once; one more evicts the oldest pending connection, or when none is pending is
+    /// answered 503 (closed, with TLS).
     pub connections: usize,
-    /// The time a request's head may take to come.
+    /// The connections pending (no request on them past the key yet) at once; one more evicts the oldest.
+    pub pending: usize,
+    /// The connections of one address pending at once; one more evicts that address's oldest.
+    pub pending_per_peer: usize,
+    /// The time a new connection has to send a request that passes the key (its TLS handshake included).
+    pub first_head_timeout: Duration,
+    /// The time a request's head may take to come, and a keep-alive connection may wait for its next one (hyper's).
     pub header_timeout: Duration,
     /// The time a request's body may take to come.
     pub body_timeout: Duration,
     /// A TLS handshake's time.
     pub handshake_timeout: Duration,
-    /// A connection with no request in hand and no traffic is closed after this.
-    pub idle_timeout: Duration,
-    /// A client that takes none of an answer for this long is gone: its connection is closed, which stops its call.
+    /// A client that takes none of an answer for this long is gone: its connection is closed, which stops its call. A
+    /// streamed answer must also be taken within the engine's `call_timeout`, [`ANSWER_GRACE`] and this.
     pub write_stall: Duration,
 }
 
 /// The bytes of a transcription form past its audio: its text fields and the parts' headers.
 pub const FORM_OVERHEAD: usize = 64 * 1024;
+
+/// How long past the engine's `call_timeout` a call may wait to hand its answer's pieces to a client reading slowly
+/// before it is stopped.
+pub const ANSWER_GRACE: Duration = Duration::from_secs(5);
+
+/// The exit code of a helper that would serve off loopback unconfined.
+pub const EXIT_UNCONFINED: i32 = 2;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -81,10 +94,12 @@ impl Default for Limits {
             json_body: 8 * 1024 * 1024,
             audio_bytes: 10 * 1024 * 1024,
             connections: 64,
+            pending: 16,
+            pending_per_peer: 4,
+            first_head_timeout: Duration::from_secs(10),
             header_timeout: Duration::from_secs(30),
             body_timeout: Duration::from_secs(120),
             handshake_timeout: Duration::from_secs(10),
-            idle_timeout: Duration::from_secs(120),
             write_stall: Duration::from_secs(60),
         }
     }
@@ -98,9 +113,11 @@ pub struct Setup {
     /// HTTPS; `None` is plain HTTP (behind a reverse proxy that terminates TLS, or on loopback).
     pub tls: Option<Arc<rustls::ServerConfig>>,
     pub listener: TcpListener,
-    /// Holds itself with Landlock to the configure's directories, the models and its port, and makes no new socket
-    /// (seccomp): the binary does; a test, which serves in its own process, does not.
+    /// Holds itself with Landlock to the configure's directories and the models, and makes no new socket (seccomp):
+    /// the binary does; a test, which serves in its own process, does not.
     pub confine: bool,
+    /// Refuses to serve unless both hold (a listener off loopback, without `--allow-unconfined`).
+    pub strict: bool,
     pub limits: Limits,
     /// The devices its log says: detected (each GPU of this build opened and probed) when `None`.
     pub devices: Option<Vec<DeviceInfo>>,
@@ -125,6 +142,7 @@ struct State {
     models: Vec<Offered>,
     keys: Option<Keys>,
     limits: Limits,
+    slots: std::sync::Arc<server::Slots>,
 }
 
 impl State {
@@ -141,6 +159,7 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
         tls,
         listener,
         confine,
+        strict,
         limits,
         devices,
     } = setup;
@@ -151,16 +170,41 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
         tracing::info!(device = %device.name, free = ?device.free_bytes, total = ?device.total_bytes, "a device the engine computes on");
     }
     if confine {
-        let port = listener.local_addr().map_or(0, |addr| addr.port());
-        match crate::sandbox::confine_serving(&config.configure, &config.model_paths(), port) {
-            Ok((true, how)) => tracing::info!("held by Landlock to its directories, its models and port {port}: {how}"),
-            Ok((false, how)) => tracing::warn!("not held by Landlock: {how}"),
-            Err(error) => tracing::warn!("not held by Landlock: {error}"),
+        let landlock = match crate::sandbox::confine_serving(&config.configure, &config.model_paths()) {
+            Ok((true, how)) => {
+                tracing::info!(
+                    "held by Landlock to its directories and its models, binding and connecting no port: {how}"
+                );
+                Ok(())
+            }
+            Ok((false, how)) => Err(format!("not held by Landlock: {how}")),
+            Err(error) => Err(format!("not held by Landlock: {error}")),
+        };
+        let seccomp = match crate::sandbox::no_new_sockets() {
+            Ok(()) => {
+                tracing::info!("no new socket (seccomp): it accepts on its listener only");
+                Ok(())
+            }
+            Err(error) => Err(format!("new sockets are not refused (seccomp): {error}")),
+        };
+        for problem in [&landlock, &seccomp].into_iter().filter_map(|held| held.as_ref().err()) {
+            if strict {
+                tracing::error!(
+                    "{problem}: a helper off loopback serves only confined (--allow-unconfined serves anyway)"
+                );
+            } else {
+                tracing::warn!("{problem}");
+            }
         }
-        match crate::sandbox::no_new_sockets() {
-            Ok(()) => tracing::info!("no new socket (seccomp): it accepts on its listener only"),
-            Err(error) => tracing::warn!("new sockets are not refused (seccomp): {error}"),
+        if strict && (landlock.is_err() || seccomp.is_err()) {
+            return EXIT_UNCONFINED;
         }
+    }
+    if keys.is_none() {
+        tracing::warn!(
+            "serving without keys: any program on this machine can use the engine, a reverse proxy on it too (give \
+             --keys behind one); web pages are held off by the Host and Origin checks"
+        );
     }
     let engine = Engine::new(config.configure.engine.clone().into(), EngineHooks::default());
     let models: Vec<Offered> = config
@@ -181,6 +225,7 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
         engine,
         models,
         keys,
+        slots: server::Slots::new(&limits),
         limits,
     });
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {

@@ -17,10 +17,12 @@
 //!
 //! ```text
 //! moqui-ml-helper serve --listen <address:port> --config <file> [--keys <file>] [--tls-cert <pem> --tls-key <pem>]
+//!     [--allow-unconfined]
 //! ```
 //!
-//! A listener on an address other than loopback needs keys (the helper refuses to start without them), and without
-//! TLS the log says a reverse proxy should terminate it.
+//! A listener on an address other than loopback needs keys (the helper refuses to start without them), and serves
+//! only under its sandbox (Landlock and seccomp both held) unless `--allow-unconfined` says otherwise; without TLS the
+//! log says a reverse proxy should terminate it.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -31,7 +33,7 @@ use super::{config, tls, Keys, Limits, Setup};
 pub const EXIT_USAGE: i32 = 2;
 
 const USAGE: &str = "usage: moqui-ml-helper serve --listen <address:port> --config <file> [--keys <file>] \
-                     [--tls-cert <pem file> --tls-key <pem file>]";
+                     [--tls-cert <pem file> --tls-key <pem file>] [--allow-unconfined]";
 
 /// The serve mode's arguments.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -41,6 +43,8 @@ pub struct Args {
     pub keys: Option<PathBuf>,
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
+    /// Serves off loopback even where Landlock or seccomp cannot hold it (an old kernel, macOS, Windows).
+    pub allow_unconfined: bool,
 }
 
 /// The arguments after `serve`.
@@ -52,6 +56,10 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     let mut parsed = Args::default();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        if arg == "--allow-unconfined" {
+            parsed.allow_unconfined = true;
+            continue;
+        }
         let (name, inline) = match arg.split_once('=') {
             Some((name, value)) if name.starts_with("--") => (name, Some(value.to_string())),
             _ => (arg.as_str(), None),
@@ -113,6 +121,7 @@ pub fn setup(args: &Args) -> Result<Setup, String> {
         tls,
         listener,
         confine: true,
+        strict: !loopback && !args.allow_unconfined,
         limits: Limits::default(),
         devices: None,
     })
