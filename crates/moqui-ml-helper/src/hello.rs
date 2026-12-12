@@ -63,7 +63,7 @@ pub fn hello(version: &str, devices: Option<Vec<DeviceInfo>>) -> Hello {
 /// Vulkan (the Vulkan helper), else candle's.
 fn gpu_engine(built: &device::BuiltWith) -> TensorEngine {
     let burn_gpu = built.burn_cuda || built.burn_vulkan || built.burn_metal;
-    if burn_gpu && !built.cuda && !built.metal && !built.vulkan {
+    if burn_gpu && !built.cuda && !built.metal && !built.candle_vulkan() {
         TensorEngine::Burn
     } else {
         TensorEngine::Candle
@@ -98,13 +98,11 @@ pub fn devices(found: &Hardware) -> Vec<DeviceInfo> {
             }
         }
     }
-    if built.vulkan && !built.burn_vulkan {
-        // candle's Vulkan GPUs by its ordinals, but NVIDIA's where CUDA has them (one GPU, one entry); each named and
-        // sized from the hardware report's GPU of its vendor in the same place, else from what Vulkan says
-        let mut seen: Vec<u32> = Vec::new();
+    if built.candle_vulkan() {
+        // candle's Vulkan GPUs by its ordinals, but NVIDIA's where CUDA has them (one GPU, one entry); each sized from
+        // the hardware report's GPU at the same PCI address (else of the same name), else from what Vulkan says, and
+        // named by Vulkan where the report has only sysfs' label
         for gpu in device::vulkan_gpus().into_iter().take(MAX_GPUS) {
-            let place = seen.iter().filter(|vendor| **vendor == gpu.vendor_id).count();
-            seen.push(gpu.vendor_id);
             let vendor = match gpu.vendor_id {
                 0x10de => GpuVendor::Nvidia,
                 0x1002 => GpuVendor::Amd,
@@ -114,20 +112,8 @@ pub fn devices(found: &Hardware) -> Vec<DeviceInfo> {
             if vendor == GpuVendor::Nvidia && built.cuda {
                 continue;
             }
-            let reported = found.gpus.iter().filter(|found| found.vendor == vendor).nth(place);
-            let own = Gpu {
-                name: gpu.name.clone(),
-                vendor,
-                total_bytes: Some(gpu.memory).filter(|bytes| *bytes > 0),
-                free_bytes: None,
-                used: false,
-                source: "vulkan".to_string(),
-            };
-            if let Some(info) = opened(
-                Engine::Candle,
-                DeviceKind::Vulkan(gpu.ordinal),
-                Some(reported.unwrap_or(&own)),
-            ) {
+            let report = vulkan_report(&gpu, vendor, &found.gpus);
+            if let Some(info) = opened(Engine::Candle, DeviceKind::Vulkan(gpu.ordinal), Some(&report)) {
                 devices.push(info);
             }
         }
@@ -154,6 +140,33 @@ pub fn devices(found: &Hardware) -> Vec<DeviceInfo> {
         }
     }
     devices
+}
+
+/// What the hardware report says of candle's Vulkan GPU `gpu`: its GPU at the same PCI address, else of the same name
+/// (nvidia-smi's names are the driver's), else what Vulkan says (its largest device-local heap); sysfs' label (`AMD GPU
+/// (card1)`) replaced by Vulkan's name.
+fn vulkan_report(gpu: &device::VulkanGpu, vendor: GpuVendor, found: &[Gpu]) -> Gpu {
+    let reported = gpu
+        .pci_address
+        .as_ref()
+        .and_then(|pci| found.iter().find(|f| f.pci.as_ref() == Some(pci)))
+        .or_else(|| found.iter().find(|f| f.vendor == vendor && f.name == gpu.name));
+    match reported {
+        Some(reported) if reported.source == "sysfs" => Gpu {
+            name: gpu.name.clone(),
+            ..reported.clone()
+        },
+        Some(reported) => reported.clone(),
+        None => Gpu {
+            name: gpu.name.clone(),
+            vendor,
+            total_bytes: Some(gpu.memory).filter(|bytes| *bytes > 0),
+            free_bytes: None,
+            used: false,
+            source: "vulkan".to_string(),
+            pci: gpu.pci_address.clone(),
+        },
+    }
 }
 
 /// The device `kind` of `engine` when it opens (and runs its probe), named from the hardware report's `gpu` and sized

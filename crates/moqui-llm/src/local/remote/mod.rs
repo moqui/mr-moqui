@@ -1073,24 +1073,22 @@ fn gpu_of<'h>(
     asked: Option<TensorEngine>,
     kind: DeviceKind,
 ) -> Option<&'h DeviceInfo> {
-    let runs = |info: &&DeviceInfo| {
-        info.kind
-            .known()
-            .is_some_and(|known| runs_gpu(engine_on(config, asked, known, Some(hello)), known))
+    let built = BuiltWith::from_names(&hello.built_with);
+    // the GPU's kind and the engine its session runs on, where that engine runs it
+    let on = |info: &DeviceInfo| {
+        let known = info.kind.known()?;
+        let engine = engine_on(config, asked, known, Some(hello));
+        runs_gpu(engine, known, &built).then_some((known, engine))
     };
+    let runs = |info: &&DeviceInfo| on(info).is_some();
     match kind {
         DeviceKind::Cpu => None,
-        DeviceKind::Auto => hello
-            .devices
-            .iter()
-            .filter(|info| info.integrated != Some(true))
-            .filter(|info| {
-                !info.kind.known().is_some_and(|known| {
-                    matches!(known, DeviceKind::Vulkan(_))
-                        && engine_on(config, asked, known, Some(hello)) == TensorEngine::Candle
+        DeviceKind::Auto => hello.devices.iter().find(|info| {
+            info.integrated != Some(true)
+                && on(info).is_some_and(|(known, engine)| {
+                    !(engine == TensorEngine::Candle && matches!(known, DeviceKind::Vulkan(_)))
                 })
-            })
-            .find(runs),
+        }),
         kind => hello
             .devices
             .iter()
@@ -1229,6 +1227,7 @@ pub fn hardware_of(hello: Option<&Hello>) -> Hardware {
                 free_bytes: device.free_bytes,
                 used: true,
                 source: "metal".to_string(),
+                pci: None,
             })
     });
     let mut found = hardware::detect_with(&built, || metal);

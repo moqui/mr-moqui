@@ -143,7 +143,7 @@ fn reach_built(configure: &Configure, exe: Option<&Path>, built: &BuiltWith) -> 
     // sessions); or on candle's Vulkan, in a helper built with it and not ml@engine burn
     let burn = configure.engine.engine == moqui_ml_proto::types::TensorEngine::Burn
         || (configure.engine.per_device && (built.burn_cuda || built.burn_vulkan || built.burn_metal));
-    let candle_vulkan = built.vulkan
+    let candle_vulkan = built.candle_vulkan()
         && (configure.engine.engine == moqui_ml_proto::types::TensorEngine::Candle || configure.engine.per_device);
     let kernel_cache = configure.kernel_cache.as_ref().filter(|_| burn || candle_vulkan);
     for dir in [kernel_cache, configure.spill.as_ref()].into_iter().flatten() {

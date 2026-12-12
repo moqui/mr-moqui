@@ -506,6 +506,21 @@ fn a_helpers_devices_say_where_weights_are_held() {
     );
     assert_eq!(held_on(&burn, None, DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
     assert_eq!(held_on(&burn, None, DeviceKind::Cpu, Some(&vulkan)), HeldOn::Cpu);
+    // ...and named, its Vulkan GPU is not candle's to run (the helper refuses the open): the CPU's plan
+    assert_eq!(
+        held_on(&candle, None, DeviceKind::Vulkan(0), Some(&vulkan)),
+        HeldOn::CandleCpu
+    );
+    // a helper with candle's Vulkan runs it for ml@engine candle when named, never for auto (V6)
+    let candle_vulkan = hello(TensorEngine::Candle, &["cpu", "vulkan"], DeviceKind::Vulkan(0));
+    assert_eq!(
+        held_on(&candle, None, DeviceKind::Vulkan(0), Some(&candle_vulkan)),
+        HeldOn::Gpu
+    );
+    assert_eq!(
+        held_on(&candle, None, DeviceKind::Auto, Some(&candle_vulkan)),
+        HeldOn::CandleCpu
+    );
     // ml@engine auto (plans/archive/ML-Helper.md H7): the Vulkan GPU on Burn, the CPU on candle's, which quantizes; a
     // row's burn-cpu on Flex
     assert_eq!(held_on(&auto, None, DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);

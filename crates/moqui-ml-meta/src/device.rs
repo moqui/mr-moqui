@@ -151,6 +151,13 @@ impl BuiltWith {
         all.iter().filter(|(_, on)| *on).map(|(name, _)| *name).collect()
     }
 
+    /// Whether candle's Vulkan is the build's Vulkan: built, and Burn's not. In a build with both (no package has
+    /// them; plans/Candle-Vulkan.md V6 drops Burn's from the packages) Vulkan stays Burn's, as its hello lists Burn's
+    /// GPUs and numbering, and candle's is refused.
+    pub fn candle_vulkan(&self) -> bool {
+        self.vulkan && !self.burn_vulkan
+    }
+
     /// The flags of `names` as [`BuiltWith::names`] gives them (a helper's hello); a name not known is left out.
     pub fn from_names<S: AsRef<str>>(names: &[S]) -> BuiltWith {
         let has = |name: &str| names.iter().any(|n| n.as_ref() == name);

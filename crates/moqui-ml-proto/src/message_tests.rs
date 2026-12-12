@@ -834,7 +834,8 @@ fn a_session_runs_on_the_engine_its_device_needs() {
     );
     // a row's burn-cpu
     assert_eq!(session_engine(candle, true, Some(burn), DeviceKind::Cpu, &vulkan), burn);
-    // candle's Vulkan: Vulkan on candle's in a build with it alone, on ml@engine's with Burn's too
+    // candle's Vulkan: Vulkan on candle's in a build with it alone; on Burn's in a build with both, whose hello lists
+    // Burn's GPUs
     let candle_vulkan = BuiltWith::from_names(&["cpu", "vulkan"]);
     assert_eq!(
         session_engine(burn, true, None, DeviceKind::Vulkan(1), &candle_vulkan),
@@ -843,7 +844,7 @@ fn a_session_runs_on_the_engine_its_device_needs() {
     let both_vulkan = BuiltWith::from_names(&["cpu", "vulkan", "burn", "burn-vulkan"]);
     assert_eq!(
         session_engine(candle, true, None, DeviceKind::Vulkan(0), &both_vulkan),
-        candle
+        burn
     );
     assert_eq!(
         session_engine(burn, true, None, DeviceKind::Vulkan(0), &both_vulkan),

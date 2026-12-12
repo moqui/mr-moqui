@@ -107,6 +107,8 @@ pub struct VulkanGpu {
     pub integrated: bool,
     /// Its largest device-local memory heap, in bytes.
     pub memory: u64,
+    /// Its PCI address (`0000:01:00.0`), where the driver reports it.
+    pub pci_address: Option<String>,
 }
 
 /// The GPUs candle's Vulkan numbers, software devices (lavapipe) left out; none without the vulkan feature or a Vulkan
@@ -125,6 +127,7 @@ pub fn vulkan_gpus() -> Vec<VulkanGpu> {
                 name: d.name,
                 vendor_id: d.vendor_id,
                 memory: d.memory,
+                pci_address: d.pci_address,
             })
             .collect()
     }
@@ -565,9 +568,17 @@ fn metal(ordinal: usize) -> Result<Device> {
 }
 
 fn vulkan(ordinal: usize) -> Result<Device> {
-    if !built_with().vulkan {
+    let built = built_with();
+    if !built.vulkan {
         return Err(Error::Device(
             "this binary was not built with candle's vulkan (ml@engine burn takes Burn's, in a burn-vulkan build)"
+                .to_string(),
+        ));
+    }
+    if !built.candle_vulkan() {
+        // its hello lists Burn's Vulkan GPUs, numbered as Burn numbers them (BuiltWith::candle_vulkan)
+        return Err(Error::Device(
+            "in a build with burn-vulkan, vulkan is Burn's (ml@engine burn); candle's Vulkan is for a build without it"
                 .to_string(),
         ));
     }

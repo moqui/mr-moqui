@@ -369,8 +369,9 @@ impl std::fmt::Display for TensorEngine {
 
 /// Which tensor engine a session runs on (`ml@engine`, plans/archive/ML-Helper.md H7): with `per_device` (`auto`, the
 /// conf's default) each session on the engine its device needs: the CPU on candle's (where q8_0's quantizing loads are)
-/// in any build; CUDA, Metal and Vulkan on the engine this build runs them on (candle's, or Burn's in a build with
-/// Burn's alone; `engine` where it has both; Vulkan on Burn's where neither does, as before candle had it); else
+/// in any build; CUDA and Metal on the engine this build runs them on (candle's, or Burn's in a build with Burn's
+/// alone; `engine` where it has both); Vulkan on candle's where candle's is the build's Vulkan
+/// ([`BuiltWith::candle_vulkan`](moqui_ml_meta::device::BuiltWith::candle_vulkan)), else Burn's; else
 /// (`candle`, `burn`) every session on `engine`, Burn's CPU being Flex. A model's own engine (`asked`: its row's
 /// `burn-cpu`) comes first. `auto` is resolved to a device first; here it answers `engine`.
 pub fn session_engine(
@@ -393,7 +394,7 @@ pub fn session_engine(
     };
     match kind {
         DeviceKind::Cpu => TensorEngine::Candle,
-        DeviceKind::Vulkan(_) if built.vulkan => either(true, built.burn_vulkan),
+        DeviceKind::Vulkan(_) if built.candle_vulkan() => TensorEngine::Candle,
         DeviceKind::Vulkan(_) => TensorEngine::Burn,
         DeviceKind::Cuda(_) => either(built.cuda, built.burn_cuda),
         DeviceKind::Metal(_) => either(built.metal, built.burn_metal),
@@ -401,10 +402,14 @@ pub fn session_engine(
     }
 }
 
-/// Whether `engine` runs the GPU `kind` at all (both run CUDA, Metal and Vulkan, in a build with it); never for the CPU
-/// or `auto`.
-pub fn runs_gpu(_engine: TensorEngine, kind: DeviceKind) -> bool {
-    !matches!(kind, DeviceKind::Cpu | DeviceKind::Auto)
+/// Whether `engine` runs the GPU `kind` at all in a helper `built` so: candle runs Vulkan only where its `vulkan` is
+/// the build's Vulkan (a burn-vulkan helper's Vulkan GPUs are Burn's alone); never for the CPU or `auto`.
+pub fn runs_gpu(engine: TensorEngine, kind: DeviceKind, built: &moqui_ml_meta::device::BuiltWith) -> bool {
+    match (engine, kind) {
+        (_, DeviceKind::Cpu | DeviceKind::Auto) => false,
+        (TensorEngine::Candle, DeviceKind::Vulkan(_)) => built.candle_vulkan(),
+        _ => true,
+    }
 }
 
 /// A model's device as its `LlmLocalModel` row names it: a device name ([`DeviceKind::parse`]), or one of Burn's named

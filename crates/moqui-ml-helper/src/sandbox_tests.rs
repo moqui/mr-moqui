@@ -74,8 +74,12 @@ fn the_helper_reads_its_own_executable_never_the_directory_it_is_in() {
         [dir.join("models"), dir.join("lib"), dir.join("scripts"), exe],
         "the configure's directories and the executable, in order"
     );
-    // a candle helper writes only its spill directory
-    assert_eq!(reach.write, [dir.join("tmp/ml-helper")]);
+    // a candle helper writes only its spill directory, and its kernel cache with candle's Vulkan (its pipelines)
+    if moqui_ml::device::built_with().candle_vulkan() {
+        assert_eq!(reach.write, [dir.join("models/.kernels"), dir.join("tmp/ml-helper")]);
+    } else {
+        assert_eq!(reach.write, [dir.join("tmp/ml-helper")]);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
