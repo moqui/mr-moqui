@@ -538,9 +538,19 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        for each token and expert; two contexts choose few experts in common) and past 8 rows the projections leave
        the few-rows kernel. Each context's greedy tokens are its own run's up to the first near tie (the batched
        kernels round otherwise).
+     - *The experts of a batched step (2026-12-12).* In real steps a third of the (token, expert) choices repeat an
+       expert: a drafted check's 24 choices name about 16 experts, two contexts' 48 about 32. A product by expert
+       (the choices grouped once a layer, each expert's rows read once for its tokens, the outputs the same to the bit)
+       was slower in every form tried: the per-pair kernel is held by its arithmetic and latency, not by reading the
+       weights (about half the memory bandwidth), and a block taking several tokens' dots needs 56-64 registers to the
+       plain one's 40, or runs them one after another: 30 to 38 us a q4_K product, a drafted step 167 to 152 tok/s.
+       What pays is the int8 tensor-core GEMM (MMQ) the prompts use, for experts on the GPU from 6 rows (`MMQ_FROM`; a
+       single context's 3-row check stays on the per-pair kernel, which is faster there): stepped together, 2 contexts
+       200 tok/s greedy and 175 sampled, 4 contexts 236 and 230, 6 contexts 274 and 245, 8 contexts 313 and 275
+       (against about 150 and 140 one at a time). Found on the way, in the fork: the per-pair kernel stepped between
+       Q8_0 experts by the k-quants' block, so Q8_0 experts past the first read another's rows (not Qwen4's types).
      - Still to come: the engine giving one loaded model several callers' calls at once (each session now loads its
-       own model, which the GPUs cannot hold twice), so `ml/qwen4.js` can step their conversations together; a few-rows
-       kernel for the experts that reads each expert once for its rows.
+       own model, which the GPUs cannot hold twice), so `ml/qwen4.js` can step their conversations together.
 6. **The engine (§5), first version done (2026-12-11).** Qwen4 is a catalog model (`qwen4-35b-a3b-ud-q4_k_xl`,
    Unsloth's UD-Q4_K_XL at its pinned revision) run by `ml/qwen4.js` over `ec.ml.Qwen4`, as §5 decided: the script in
    control of the prompt, the conversation and the streaming; the forward pass, sampling and drafting in Rust.

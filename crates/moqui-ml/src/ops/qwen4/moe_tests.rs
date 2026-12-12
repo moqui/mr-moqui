@@ -97,9 +97,9 @@ fn routes_each_token_to_its_top_experts_and_the_shared_one() {
     close(&got, &want, 1e-5);
 }
 
-/// A prompt's tokens through stacked experts on a CUDA GPU (the grouped MMQ path, from GROUPED_FROM tokens) give what
-/// the same tokens a few at a time give (the per-pair path, on views of the prompt at an offset): each token's output
-/// is its own.
+/// A prompt's tokens through stacked experts on a CUDA GPU (the grouped MMQ path, from MMQ_FROM tokens) give what the
+/// same tokens a few at a time give (the per-pair path, on views of the prompt at an offset): each token's output is
+/// its own.
 #[cfg(feature = "cuda")]
 #[test]
 fn a_prompts_tokens_on_the_gpu_match_a_few_at_a_time() {
@@ -151,8 +151,10 @@ fn a_prompts_tokens_on_the_gpu_match_a_few_at_a_time() {
         .to_vec1::<f32>()
         .unwrap();
     let mut pieces = Vec::new();
-    for at in (0..t).step_by(8) {
-        let part = x.narrow(0, at, 8).unwrap();
+    let few = 4;
+    assert!(few < MMQ_FROM && t >= MMQ_FROM);
+    for at in (0..t).step_by(few) {
+        let part = x.narrow(0, at, few).unwrap();
         pieces.extend(
             moe.forward(&part)
                 .unwrap()

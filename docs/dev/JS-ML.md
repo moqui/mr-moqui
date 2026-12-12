@@ -286,8 +286,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   options)`: a step of each of several contexts (as their own `step`, `options` one object for all or an array of
   one each), the block drafting for all of them a round at a time and the model run once over all of their tokens,
   each one's tokens in order. The contexts must have caches of their own (not snapshots of one another). On two
-  16 GB GPUs four contexts stepped together give about 1.4 times the tokens a second of one at a time (the routed
-  experts, which differ by token, cost by row).
+  16 GB GPUs four contexts stepped together give about 1.6 times the tokens a second of one at a time, eight about 2
+  times.
 - A `Qwen4Context`: `prefill(ids)` runs tokens after the context's; `step({temperature, top_k, top_p, min_p,
   presence_penalty, repetition_penalty, drafts})` decides the next tokens and gives them (one, or with `drafts` the
   block's drafts the model keeps and the token after them, by speculative sampling when sampling, so they follow the

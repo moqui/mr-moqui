@@ -81,6 +81,12 @@ pub enum Experts {
 /// a product per (token, expert).
 pub const GROUPED_FROM: usize = 32;
 
+/// The fewest tokens whose experts, held on the GPU, run through the grouped GEMM (MMQ, int8 tensor cores) rather than
+/// a product per (token, expert): a batched step's (several contexts' drafts and checks). Measured on the 5070 Ti and
+/// the 5060 Ti (plans/Qwen4-Local.md S4): at a single context's 3 the product per pair is faster (a drafted step 167
+/// tok/s against 150); from 6 MMQ is (four contexts stepped together 215 to 237 tok/s greedy, 198 to 229 sampled).
+pub const MMQ_FROM: usize = 6;
+
 /// Whether experts held on the CPU run a prompt's tokens there: where our candle fork has its expert-major kernel for
 /// their dtypes, which reads each expert's rows once for its tokens and is faster than copying the experts up to the
 /// GPU (plans/Qwen4-Local.md S3).
@@ -122,7 +128,7 @@ impl Moe {
             Ok(match &self.experts {
                 #[cfg(feature = "cuda")]
                 Experts::Stacked { gate, up, down, on_cpu }
-                    if rows >= GROUPED_FROM
+                    if rows >= if *on_cpu { GROUPED_FROM } else { MMQ_FROM }
                         && x.device().is_cuda()
                         && !(*on_cpu && cpu_runs_prompts([gate, up, down])) =>
                 {
