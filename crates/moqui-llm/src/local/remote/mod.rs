@@ -163,6 +163,8 @@ struct Inner {
     stopping: AtomicBool,
     /// The program was not found: why, and when, until an open looks for it again ([`MISSING_RECHECK`]).
     missing: Mutex<Option<(String, Instant)>>,
+    /// How long a helper has for its hello, and again for its ready status ([`HELLO_WAIT`]; a test's shorter).
+    hello_wait: Duration,
     /// The catalog models' own files locations the next helper is configured with.
     files_locations: Mutex<Vec<PathBuf>>,
     /// When the helper was last started again for each files location it had not been given ([`TAKE_BACK_EVERY`]).
@@ -227,15 +229,32 @@ impl Inner {
 impl RemoteEngine {
     /// The engine of `config`, in the helper `conf` names, started at the first open.
     pub fn new(config: EngineConfig, conf: HelperConf) -> RemoteEngine {
-        RemoteEngine::start(config, conf, None, Arc::new(choose))
+        RemoteEngine::start(config, conf, None, Arc::new(choose), HELLO_WAIT)
     }
 
     /// The engine in the helper `spawn` starts (a test's, or a program found by the caller).
     pub fn with_spawn(config: EngineConfig, conf: HelperConf, spawn: Arc<dyn Spawn>) -> RemoteEngine {
-        RemoteEngine::start(config, conf, Some(spawn), Arc::new(choose))
+        RemoteEngine::start(config, conf, Some(spawn), Arc::new(choose), HELLO_WAIT)
     }
 
-    fn start(config: EngineConfig, conf: HelperConf, spawn: Option<Arc<dyn Spawn>>, chooser: Chooser) -> RemoteEngine {
+    /// [`RemoteEngine::with_spawn`] waiting `hello_wait` for the helper's hello and its ready status (a test's).
+    #[cfg(test)]
+    fn with_spawn_waiting(
+        config: EngineConfig,
+        conf: HelperConf,
+        spawn: Arc<dyn Spawn>,
+        hello_wait: Duration,
+    ) -> RemoteEngine {
+        RemoteEngine::start(config, conf, Some(spawn), Arc::new(choose), hello_wait)
+    }
+
+    fn start(
+        config: EngineConfig,
+        conf: HelperConf,
+        spawn: Option<Arc<dyn Spawn>>,
+        chooser: Chooser,
+        hello_wait: Duration,
+    ) -> RemoteEngine {
         let idle_exit = conf.idle_exit;
         let files_locations = Mutex::new(conf.files_locations.clone());
         let inner = Arc::new(Inner {
@@ -253,6 +272,7 @@ impl RemoteEngine {
             idle_since: Mutex::new(Instant::now()),
             stopping: AtomicBool::new(false),
             missing: Mutex::new(None),
+            hello_wait,
         });
         if let Some(idle) = idle_exit {
             idle_in_background(&inner, idle);
@@ -838,7 +858,7 @@ impl RemoteEngine {
             ),
         };
         let program = spawn.program();
-        let wire = Wire::new(&program, configure, HELLO_WAIT);
+        let wire = Wire::new(&program, configure, inner.hello_wait);
         let supervisor = Supervisor::start(
             Arc::clone(wire.link()),
             Arc::clone(&wire) as Arc<dyn moqui_helper::process::Layer>,
@@ -1248,6 +1268,19 @@ pub fn hardware_of(hello: Option<&Hello>) -> Hardware {
         };
     }
     found
+}
+
+/// `hello`'s GPUs that are not discrete with their probe against the CPU as the record in `kernel_cache` keeps it for
+/// the helper's revision (plans/Candle-Vulkan.md VK4): for a reader that did not configure the helper and so got no
+/// ready status (`moqui models`), so it takes the GPU `auto` takes. A GPU the record has no such probe of is left as
+/// not weighed.
+pub fn take_recorded_probes(hello: &mut Hello, kernel_cache: &std::path::Path) {
+    let revision = hello.revision.clone().unwrap_or_else(|| "unknown".to_string());
+    for device in &mut hello.devices {
+        if device.integrated == Some(true) && device.beats_cpu.is_none() {
+            device.beats_cpu = moqui_ml_meta::device_probe::recorded_win(kernel_cache, &device.name, &revision);
+        }
+    }
 }
 
 /// A session in the helper, as a caller holds it: its calls, and its close when it is let go.

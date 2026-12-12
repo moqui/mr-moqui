@@ -353,9 +353,20 @@ impl Wire {
             if let Some(status) = state.ready_status.take() {
                 return Some(status);
             }
-            if self.link.is_ended() || self.link.is_stopping() || Instant::now() >= until {
+            if self.link.is_stopping() {
+                return None;
+            }
+            if self.link.is_ended() {
                 tracing::warn!(
-                    "{}: the ML helper did not say it was ready after its configure in {} s",
+                    "{}: the ML helper ended after its configure, before it said it was ready{}",
+                    self.link.label(),
+                    tail(&self.link.log_tail())
+                );
+                return None;
+            }
+            if Instant::now() >= until {
+                tracing::warn!(
+                    "{}: the ML helper did not say it was ready after its configure in {} s; it is killed",
                     self.link.label(),
                     self.hello_wait.as_secs()
                 );

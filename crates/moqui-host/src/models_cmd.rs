@@ -146,6 +146,10 @@ mod built_in {
                 ),
             }
         }
+        // a GPU that is not discrete as its probe against the CPU decided, which a hello does not say
+        if let Some(hello) = chosen.hello.as_mut() {
+            remote::take_recorded_probes(hello, &settings.models_location.join(".kernels"));
+        }
         chosen
     }
 
@@ -225,8 +229,8 @@ mod built_in {
                 DeviceKind::Cpu => return None,
                 kind => kind,
             };
-            // auto passes over an integrated GPU unless it won its probe against the CPU (a hello does not say: the
-            // helper's status does, once configured), as the helper's own auto does
+            // auto passes over an integrated GPU unless it won its probe against the CPU (the record's, taken above),
+            // as the helper's own auto does
             hello.devices.iter().find(|d| {
                 d.kind.known().is_some_and(|k| {
                     k != DeviceKind::Cpu
