@@ -211,7 +211,11 @@ also opened and listed by its conversation:
 A host session runs as the server's OS user (`terminal@run-as="server"`, the default). On a shared Linux dev server,
 `run-as="person"` runs each user's as their own OS account (plans/archive/Terminal-Fancy2.md §4.6): an administrator with
 `TERMINAL_HOST` maps users to accounts on System › Terminal Sessions › Accounts, and a user with none is refused host
-sessions (`noOsAccount`). The program has that account's `HOME`, `USER`, `LOGNAME`, `SHELL` and a plain `PATH`, its login
+sessions (`noOsAccount`). The mapping is the user account's, by its id: a username changed later keeps it, and an
+account given a username another had does not get that one's OS account. Shares and recordings are kept by the account's
+id too. A database made before this (Dec 2026) has these tables keyed by the username, which the table check does
+not change: drop `terminal_os_account` and `terminal_session_share` and start the server, which makes them again, and
+name the OS accounts again. The program has that account's `HOME`, `USER`, `LOGNAME`, `SHELL` and a plain `PATH`, its login
 shell (for the shell profile, the account's own), and starts in the profile's directory or the account's home;
 nothing of the server's own environment. The server starts it through `sudo -n -- <moqui> term-exec --run-as
 <account>` (`terminal@run-as-sudo`); as root, `term-exec` allows only the accounts `/etc/moqui/run-as.conf` names
