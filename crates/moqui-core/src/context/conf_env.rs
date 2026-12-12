@@ -285,6 +285,8 @@ pub const PURPOSE: &str = "instance@purpose";
 pub const INSTANCE_ID: &str = "instance@id";
 /// The zone of a session with no user zone, and of the server's own times.
 pub const TIME_ZONE: &str = "instance@default-time-zone";
+/// The locale of a session with no user locale and no request `Accept-Language`.
+pub const LOCALE: &str = "instance@default-locale";
 
 /// The canonical environment name of `selector` (`moqui_conf__instance__purpose`); empty when it does not parse or
 /// has a key with no letter or digit.
