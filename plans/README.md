@@ -10,6 +10,16 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
 - [Future-Plans.md](Future-Plans.md): the plans for after v0.1.0 (Comms' next steps first), and a digest of the unbuilt proposals.
 - [Performance-Summary.md](Performance-Summary.md): digest of the performance plan, the recorded numbers and the Mantle USL audit.
 
+**Data model**
+- [Data-Model-Review.md](Data-Model-Review.md): the review of the whole data model before 0.1.0 (first pass, Dec 12,
+  2026; analysis and proposals, nothing changed): where the model is against Moqui Java's (1,526 entities, 982 new),
+  the rule for a change that is safe in a cluster on mixed versions, and proposals for keys (dates and match dimensions
+  out of keys, key names, extension entities), for what is similar and could be one (content, notes, record
+  references, policies, approvals, operation keys, queues, locks, tokens, the parallel legacy and new models), for
+  denormalized and derived fields, for names and types, and the framework support (a model lint, a compatibility
+  check, the migration map). Decisions Q1 to Q9 were made the same day (its section 8); the domain reads that
+  confirm each proposal against the code are in [data-model-review/](data-model-review/).
+
 **UI review plans**
 
 Full screen inventories, user workflows, verification maps and running records for the framework apps, without
