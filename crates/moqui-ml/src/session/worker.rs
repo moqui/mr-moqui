@@ -769,7 +769,8 @@ fn arguments(
 }
 
 /// `onFrame(pcm24k, timings)` or `onToken(token)`: each call sends a chunk on the request's channel and answers
-/// `false` (stop the loop) once the caller asked to stop or went away, or its call has returned.
+/// `false` (stop the loop) once the caller asked to stop or went away, or its call has returned. `onToken()` with no
+/// token sends nothing and answers the same (a script asking whether to go on, as one in a long prompt does).
 fn stream_callback(
     cx: &mut Context,
     request: &Request,
@@ -805,6 +806,9 @@ fn stream_callback(
                     Chunk::Frame { pcm, timings }
                 } else {
                     let token = scope.arg(0);
+                    if matches!(token, Value::Undefined) {
+                        return Ok(Value::Bool(true));
+                    }
                     let token = js_to_json(scope, &token).map_err(|e| type_error(scope, &format!("onToken: {e}")))?;
                     Chunk::Token { token }
                 };

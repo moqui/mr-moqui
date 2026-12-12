@@ -49,13 +49,14 @@ next caller of the session its model (the framework's chat script keeps its conv
 A chat model whose catalog settings say `batches` (Qwen4) is shared: up to `contexts` sessions (with none set, as many
 as its loaded model says as its own `contexts`, one until it has loaded: Qwen4's plan's number) hold one loaded model
 at once (their callers join it rather than load another; past them a caller waits for a place), and its script steps
-their calls together. It has `start(model, messages, opts, onToken)`, which runs a call's prompt in and gives back a
-job of its own, and `step(model, jobs)`, a step of every running call that streams each one's tokens through its own
-`onToken` and answers, aligned with the jobs, a finished call's result or `null` for one that goes on; calls start
-between steps. A call's stop or deadline reaches it alone (its `onToken` answers `false`, the script ends it at the
-next step; past its deadline its answer is an interruption), and its tokens go to its caller without waiting on a
-slow one. The model's `reset` runs when the last session leaves. The session's interrupt stops a script that does
-not return. Wrap each step of a loop in `ec.ml.scope` ([Memory](#memory)).
+their calls together. It has `start(model, messages, opts, onToken)`, which takes a call's prompt (Qwen4's queues it,
+to run a piece a step) and gives back a job of its own, and `step(model, jobs)`, a step of every running call that
+streams each one's tokens through its own `onToken` and answers, aligned with the jobs, a finished call's result or
+`null` for one that goes on; calls start between steps. A call's stop or deadline reaches it alone (its `onToken`
+answers `false`, the script ends it at the next step; past its deadline its answer is an interruption), and its tokens
+go to its caller without waiting on a slow one. `onToken()` with no token sends nothing and answers the same, so a
+call still in its prompt is ended there. The model's `reset` runs when the last session leaves. The session's
+interrupt stops a script that does not return. Wrap each step of a loop in `ec.ml.scope` ([Memory](#memory)).
 
 ```js
 ({
