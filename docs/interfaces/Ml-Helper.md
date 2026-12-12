@@ -198,11 +198,19 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt
   engine's model spec (`moqui_ml_proto::types::ModelSpec`): `{"configure": {...}, "models": [{...}, ...]}`. A model
   is named by its `id`; one of voice activity is not offered (said in the log), one offered twice is refused. RH3
   adds friendlier standalone settings, with the framework's scripts and catalog built in, in this one place.
-- **Keys** (`--keys`): one a line (blank lines and `#` lines passed over), each at least 16 characters, held only as
-  its SHA-256; a request's `Authorization: Bearer <key>` is compared with every key in constant time. A key is
+- **Keys** (`--keys`): one a line (blank lines, `#` lines and a byte order mark passed over), each at least 16
+  characters, held only as its SHA-256; a file its group or others may read is said in the log. A request's
+  `Authorization: Bearer <key>` is compared with every key in constant time, before anything else: a missing or wrong
+  key is one 401 `invalid_api_key` (with `WWW-Authenticate: Bearer`, whatever the path), and its connection is closed.
+  The key's number in the file is the caller the engine shares its sessions by, and a chat's cache namespace. A key is
   required unless the listener is on loopback: off loopback without `--keys` the helper does not start (exit 2).
-  A missing or wrong key is 401 `invalid_api_key` with `WWW-Authenticate: Bearer`, before the body is read. The key's
-  number in the file is the caller the engine shares its sessions by, and a chat's cache namespace.
+- **No keys** (loopback only, and said in the log): any program on the machine can use the engine, so a reverse proxy
+  on the same host that publishes the helper still needs `--keys`. Web pages are held off: a request's `Host` must be
+  `localhost` or a loopback address (any port), and an `Origin`, when it has one, the same (`null` is refused), else
+  403 `host_not_allowed` or `origin_not_allowed` and the connection closed; so neither a blind cross-site request nor
+  a name a page rebinds to 127.0.0.1 reaches it.
+- **Types**: every route but the transcription's takes `application/json` alone (415 `unsupported_media_type`), keys
+  or not, so a cross-site "simple" request (a form, `text/plain`) reaches none without a preflight.
 - **TLS** (`--tls-cert`, `--tls-key`, PEM, the chain's leaf first): rustls on aws-lc, TLS 1.2 and 1.3, HTTP/1.1.
   Without them off loopback the log says to put a reverse proxy that terminates TLS in front of it.
 - **Routes** (model names are the engine's model ids; one not offered is 404 `model_not_found`, one of another mode 400
@@ -224,17 +232,27 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt
   not fit or load 503 `model_not_available`, a call past `call_timeout` 504, a prompt over the context 400
   `context_length_exceeded`; the engine's detail is in the log, not the answer. A stream that fails after it started
   ends with the API's error frame; PCM speech is left unended.
+- **Connections** (`src/api/server.rs`): at most 64 at once. A connection is *pending* until a request on it passes
+  the key (or, with no keys, the Host and Origin checks): at most 16 are pending, 4 of one address, and a new one past
+  either evicts the oldest pending (its own address's first). One past the whole cap evicts the oldest pending, or is
+  answered 503 `too_many_connections` and closed (just closed, with TLS) when every connection is past its key. So
+  clients with no key cannot hold the connections from one with a key, whose connection passes its key at once. There
+  is no cap per address on connections past the key: a server calling from one address uses as many as its calls.
 - **Limits** (`src/api/mod.rs` `Limits`): moqui-ml-api's bounds on every route; a JSON body at most 8 MiB and a
-  transcription's audio 10 MiB (413 past either, by `Content-Length` before a byte is read); 64 connections at once
-  (one more is 503, or closed with TLS); a request's head within 30 s, its body within 120 s (408), a TLS handshake
-  within 10 s; a connection idle with nothing in hand for 120 s is closed, and one whose client has taken none of its
-  answer for 60 s, which stops its call.
+  transcription's audio 10 MiB (413 past either, by `Content-Length` before a byte is read); a pending connection's
+  first request that passes its key within 10 s (its TLS handshake within that, and within 10 s itself); each request's
+  head within 30 s, which also closes a keep-alive connection idle that long; its body within 120 s (408). A client
+  that has taken none of its answer for 60 s is closed. A call waits to hand a piece to a client reading slowly only
+  until the engine's `call_timeout` and 5 s more, then is stopped and lets its session go; a streamed answer not taken
+  by then and 60 s more is cut and its connection closed.
 - **The sandbox**: the settings, keys and certificate are read and the listener bound first; the devices are opened
   and probed as the stdin mode's hello does. Then Landlock holds it as above, with the offered models' scripts,
-  directories and libraries read too, and its listener's port the only TCP port it may bind (Landlock's ABI 4; it
-  bound it already), connecting nowhere. Accepting a connection makes no new socket, so the seccomp filter refuses
+  directories and libraries read too and no TCP port at all: it binds and connects nowhere (Landlock's ABI 4), and
+  accepting on the listener bound before needs no right. Accepting makes no new socket, so the seccomp filter refuses
   `socket` as in the stdin mode. On a kernel before ABI 4 Landlock has no TCP rules, and the seccomp filter alone keeps
-  it from opening a socket to connect or bind with. Its log says what is held and what is not.
+  it from opening a socket to connect or bind with. Its log says what is held and what is not. Off loopback it serves
+  only when both Landlock and seccomp hold it (Landlock at least partly; else it says why and exits 2), unless
+  `--allow-unconfined` (an old kernel, macOS, Windows); on loopback it warns and serves.
 
 ## Code and tests
 

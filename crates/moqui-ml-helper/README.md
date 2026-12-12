@@ -19,9 +19,9 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
 - `src/log.rs`: the engine's own log to standard error, which the server keeps.
 - `src/main.rs`: the binary; standard output taken aside for the protocol.
 - `src/api/`: the serve mode, `moqui-ml-helper serve --listen <addr:port> --config <file> [--keys <file>]
-  [--tls-cert <pem> --tls-key <pem>]`: OpenAI's API over HTTP from this engine (moqui-ml-api's reading and writing),
-  for a server on another machine ([Ml-Helper, Serve mode](../../docs/interfaces/Ml-Helper.md#serve-mode),
-  [Candle-Vulkan](../../plans/Candle-Vulkan.md) §6).
+  [--tls-cert <pem> --tls-key <pem>] [--allow-unconfined]`: OpenAI's API over HTTP from this engine (moqui-ml-api's
+  reading and writing), for a server on another machine ([Ml-Helper, Serve
+  mode](../../docs/interfaces/Ml-Helper.md#serve-mode), [Candle-Vulkan](../../plans/Candle-Vulkan.md) §6).
 
 ## Builds
 
