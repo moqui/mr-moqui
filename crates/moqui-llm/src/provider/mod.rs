@@ -44,6 +44,10 @@ pub mod sse;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+#[path = "remote_helper_tests.rs"]
+mod remote_helper_tests;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Condvar, Mutex};

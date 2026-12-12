@@ -59,6 +59,10 @@ moqui-core = { workspace = true, features = ["http", "test-support", "telemetry"
 # hooks; the helper's binary is the integration test's (tests/ml_helper.rs). Tests only: the library links neither.
 moqui-ml = { workspace = true }
 moqui-ml-helper = { workspace = true }
+# The server on a remote helper (src/provider/remote_helper_tests.rs): the serve mode's settings built in the test.
+moqui-ml-proto = { workspace = true }
+# The serve mode's runtime, stopped by the test.
+tokio = { workspace = true, features = ["sync"] }
 
 # The engine in the built helper binary, killed and started again (plans/archive/ML-Helper.md H-4): it runs the
 # workspace's target/<profile>/moqui-ml-helper (cargo build -p moqui-ml-helper; cargo test --workspace builds it) or

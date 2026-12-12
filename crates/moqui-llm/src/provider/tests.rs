@@ -343,6 +343,29 @@ fn chat_completions_encodes_the_history_the_replay_and_the_patches() {
     assert!(later.replays(&target)[3].is_none());
 }
 
+/// The conversation's id goes as `prompt_cache_key` only when the model's api-config asks for it (the helper's serve
+/// mode keys its prompt cache by it), as a hash when it has characters the field does not take.
+#[test]
+fn chat_completions_sends_the_cache_key_when_the_api_config_asks() {
+    let mut target = target("chat", ProtocolId::ChatCompletions, "http://127.0.0.1:8090");
+    let mut request = simple_request();
+    request.cache_key = Some("100250".to_string());
+    let body = |target: &Target, request: &ModelRequest| ChatCompletions.encode(request, target).unwrap().body;
+    assert!(body(&target, &request).get("prompt_cache_key").is_none());
+    target.model.api_config = Some(json!({"prompt_cache_key": true}));
+    assert_eq!(body(&target, &request)["prompt_cache_key"], "100250");
+    request.cache_key = Some("a conversation, with spaces".to_string());
+    let hashed = body(&target, &request)["prompt_cache_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(hashed.starts_with("sha256:") && hashed.len() == 39, "{hashed}");
+    assert_eq!(body(&target, &request)["prompt_cache_key"], hashed.as_str());
+    // no conversation: none sent, not the api-config's true
+    request.cache_key = None;
+    assert!(body(&target, &request).get("prompt_cache_key").is_none());
+}
+
 #[test]
 fn responses_encodes_stateless_with_reasoning_items_and_no_temperature_with_effort() {
     let mut target = target("resp", ProtocolId::Responses, "https://api.openai.com");
