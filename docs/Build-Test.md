@@ -172,9 +172,11 @@ builds it too:
     warns, naming the package to install on each system, and builds the helper without Vulkan; the rest of the build
     goes on. The packages: Debian and Ubuntu `sudo apt install glslc`, Fedora `sudo dnf install glslc`, Arch `sudo
     pacman -S shaderc`, openSUSE `sudo zypper install shaderc`, Windows the LunarG Vulkan SDK (`winget install
-    KhronosGroup.VulkanSDK`, which puts `glslc.exe` on the `PATH`); elsewhere set `GLSLC` to the compiler's path. The
-    build image (`podman/Containerfile.build`) installs it, so the images' helpers have Vulkan. macOS has no Vulkan
-    build: Metal is its GPU.
+    KhronosGroup.VulkanSDK`, which puts `glslc.exe` on the `PATH`); elsewhere set `GLSLC` to the compiler's path.
+    The shaders need a `glslc` with `GL_EXT_bfloat16` (shaderc 2026.1, glslang 16, or newer: Ubuntu 26.04's and Fedora
+    44's are; Debian 13's 2025.2 is not). With an older one the build with Vulkan fails, and `./moq build` warns, naming
+    its version, and builds the helper again without Vulkan. So the build image (`podman/Containerfile.build`, Debian
+    13) installs none, and the images' helpers have no Vulkan. macOS has no Vulkan build: Metal is its GPU.
   - Vulkan adds 1.3 MiB to the stripped helper (0.4 MiB gzipped), and the build of its shaders about a second.
   - The helper opens the Vulkan loader (`libvulkan.so.1`, `vulkan-1.dll`) only when it looks for a GPU, so it runs
     where there is none, on the CPU.

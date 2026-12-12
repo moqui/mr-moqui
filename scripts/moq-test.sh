@@ -149,14 +149,17 @@ echo "wrapper: ${RUSTC_WRAPPER-unset}" >>"$(dirname "$0")/../wrapper.log"
 p=debug
 t=
 pkg=
+features=
 while [ $# -gt 0 ]; do
-    case $1 in --release) p=release ;; --profile) p=$2; shift ;; --target-dir) t=$2; shift ;; -p) pkg=$2; shift ;; esac
+    case $1 in --release) p=release ;; --profile) p=$2; shift ;; --target-dir) t=$2; shift ;; -p) pkg=$2; shift ;; --features) features=$2; shift ;; esac
     shift
 done
 [ "$p" != dev ] || p=debug
 if [ "$pkg" = moqui-ml-helper ]; then
     # the ML helper: in the workspace's target (the CPU one) or a target directory of its own (a GPU one)
     [ -z "${CARGO_STUB_ML_FAIL:-}" ] || exit 1
+    # a glslc too old for candle's shaders: the build with Vulkan fails
+    [ -z "${CARGO_STUB_VULKAN_FAIL:-}" ] || [ -z "$features" ] || exit 1
     d=${t:-$(dirname "$0")/../target}/$p
     mkdir -p "$d"
     printf '#!/bin/sh\necho ml helper\n' >"$d/moqui-ml-helper"
@@ -413,6 +416,11 @@ if [ "$(uname -s)" != Darwin ]; then
     check "a GLSLC that does not run is named" 0 "GLSLC is set to $FIX/no-glslc, which does not run" -- mlh "$M" build
     lacks "a GLSLC that does not run is not passed over for the PATH" 'features vulkan' -- \
         mlh env PATH="$FIX/glslc/bin:$PATH" "$M" build
+    rm -f "$R/cargo.log"
+    check "a failed build with Vulkan builds the helper without it" 0 \
+        "build with candle.s Vulkan failed .*shaderc v2026.1 glslc here" -- \
+        env MOQ_ML_HELPER= CARGO_STUB_VULKAN_FAIL=1 GLSLC="$FIX/glslc/bin/glslc" "$M" build
+    check "...and cargo ran again without Vulkan" 0 'cargo: build --profile release -p moqui-ml-helper$' -- cat "$R/cargo.log"
 fi
 lacks "a lite build says nothing of glslc" 'glslc' -- mlh "$M" build --lite
 lacks "--no-ml-helper says nothing of glslc" 'glslc' -- mlh "$M" build --no-ml-helper

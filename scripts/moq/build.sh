@@ -1194,7 +1194,7 @@ ml_helper_glslc_warning() {
     [ -z "${GLSLC:-}" ] || set=" (GLSLC is set to $GLSLC, which does not run)"
     warn "no glslc here$set: the ML helper is built without candle's Vulkan, so it computes on the CPU; the rest of the build goes on.
   glslc compiles candle's Vulkan shaders when the helper builds (docs/Build-Test.md, The ML helpers).
-  To use a GPU through Vulkan, install it and build again:
+  To use a GPU through Vulkan, install one with GL_EXT_bfloat16 (shaderc 2026.1, glslang 16, or newer) and build again:
     Debian and Ubuntu: sudo apt install glslc
     Fedora:            sudo dnf install glslc
     Arch:              sudo pacman -S shaderc
@@ -1280,27 +1280,36 @@ ml_helper_cuda_check() {
 # Build the default helper for the package $1 with the profile of its moqui, in the workspace's target directory, so
 # it lands beside moqui at target/<package>/moqui-ml-helper: with candle's Vulkan (--features vulkan, GLSLC naming the
 # glslc found) where glslc is found and the system is not macOS, else without it after a warning, the build going on
-# (plans/Candle-Vulkan.md VK2, VK3); then $2... are the cargo arguments of ./moq build, of which only those
-# ml_helper_cargo_args keeps go to it. A failure stops the build.
+# (plans/Candle-Vulkan.md VK2, VK3), and so too when the build with Vulkan fails (a glslc too old); then $2... are the
+# cargo arguments of ./moq build, of which only those ml_helper_cargo_args keeps go to it. A failure without Vulkan
+# stops the build.
 build_ml_helper() {
     local package=$1 arg glslc=''
     shift
-    local -a args vulkan
+    local -a args
     args=()
-    vulkan=()
     while IFS= read -r arg; do args+=("$arg"); done < <(ml_helper_cargo_args "$@")
     if ml_helper_vulkan_system; then
-        if glslc=$(ml_helper_find_glslc); then
-            vulkan=(env "GLSLC=$(win_path "$glslc")")
-            args=(--features vulkan ${args[@]+"${args[@]}"})
+        glslc=$(ml_helper_find_glslc) || ml_helper_glslc_warning
+    fi
+    local profile
+    profile=$(package_profile "$package")
+    if [ -n "$glslc" ]; then
+        info "Building the ML helper (crates/moqui-ml-helper, with Vulkan: glslc $glslc) beside $(rel "$(binary_path "$package")")" >&2
+        if run_cmd env "GLSLC=$(win_path "$glslc")" cargo build --profile "$profile" -p moqui-ml-helper \
+            --features vulkan ${args[@]+"${args[@]}"} >&2; then
+            glslc=built
         else
-            ml_helper_glslc_warning
+            # a glslc too old for the shaders (one without GL_EXT_bfloat16, such as Debian 13's shaderc 2025.2) fails
+            # candle's build: the helper without Vulkan, so the rest of the build goes on
+            warn "the ML helper's build with candle's Vulkan failed (above); it is built without Vulkan, so it computes on the CPU. A glslc older than the shaders need fails so: $("$glslc" --version 2>/dev/null | head -n 1) here, and the shaders need one with GL_EXT_bfloat16 (shaderc 2026.1, glslang 16, or newer; docs/Build-Test.md, The ML helpers)"
         fi
     fi
-    info "Building the ML helper (crates/moqui-ml-helper$([ -z "$glslc" ] || printf ', with Vulkan: glslc %s' "$glslc")) beside $(rel "$(binary_path "$package")")" >&2
-    run_cmd ${vulkan[@]+"${vulkan[@]}"} cargo build --profile "$(package_profile "$package")" -p moqui-ml-helper \
-        ${args[@]+"${args[@]}"} >&2 ||
-        die "cargo build of the ML helper (crates/moqui-ml-helper) failed (--no-ml-helper skips it)"
+    if [ "$glslc" != built ]; then
+        info "Building the ML helper (crates/moqui-ml-helper) beside $(rel "$(binary_path "$package")")" >&2
+        run_cmd cargo build --profile "$profile" -p moqui-ml-helper ${args[@]+"${args[@]}"} >&2 ||
+            die "cargo build of the ML helper (crates/moqui-ml-helper) failed (--no-ml-helper skips it)"
+    fi
     local built
     built=$ROOT/target/$(package_dir "$package")/$(ml_helper_name cpu)
     dry_run || [ -f "$built" ] || die "$(rel "$built") is not there after the ML helper's build"
