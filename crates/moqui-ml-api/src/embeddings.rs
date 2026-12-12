@@ -109,6 +109,10 @@ pub fn read(body: &Json) -> Result<EmbedAsk, ApiError> {
         Some("base64") => true,
         Some(other) => return Err(refused(&format!("encoding_format {other} is not float or base64"))),
     };
+    // the bounds before any copy, so a request past them is refused without copying it
+    if let Some(input) = body.get("input") {
+        check_input(input)?;
+    }
     let texts: Vec<String> = match body.get("input") {
         Some(Json::String(text)) => vec![text.clone()],
         Some(Json::Array(items)) if !items.is_empty() => items
@@ -118,9 +122,6 @@ pub fn read(body: &Json) -> Result<EmbedAsk, ApiError> {
             .ok_or_else(|| refused("the built-in engine embeds text: input is a string or a list of strings"))?,
         _ => return Err(refused("input is a string or a list of strings")),
     };
-    if let Some(input) = body.get("input") {
-        check_input(input)?;
-    }
     Ok(EmbedAsk {
         texts,
         base64,

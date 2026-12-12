@@ -173,7 +173,13 @@ pub fn answer(model: &str, rerank: &Rerank, scores: &[f32], prompt_tokens: u64) 
     ranked.sort_by(|a, b| {
         a.1.is_nan()
             .cmp(&b.1.is_nan())
-            .then(b.1.total_cmp(&a.1))
+            .then_with(|| {
+                if a.1.is_nan() {
+                    std::cmp::Ordering::Equal
+                } else {
+                    b.1.total_cmp(&a.1)
+                }
+            })
             .then(a.0.cmp(&b.0))
     });
     ranked.truncate(rerank.top_n.unwrap_or(usize::MAX));

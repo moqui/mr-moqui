@@ -76,6 +76,15 @@ fn scores_are_written_finite_and_one_a_document() {
         json!([{"index": 2, "relevance_score": f32::MAX}, {"index": 1, "relevance_score": -0.5_f32},
             {"index": 3, "relevance_score": f32::MIN}, {"index": 0, "relevance_score": f32::MIN}])
     );
+    // NaNs of either sign keep the request's order among themselves
+    let nans = super::answer("r", &rerank, &[-f32::NAN, f32::NAN, 0.5, -f32::NAN], 4).unwrap();
+    let order: Vec<u64> = nans["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["index"].as_u64().unwrap())
+        .collect();
+    assert_eq!(order, [2, 0, 1, 3]);
     let short = super::answer("r", &rerank, &[0.1], 3).unwrap_err();
     assert_eq!((short.status, short.kind.as_str()), (500, "server_error"));
 }
