@@ -685,7 +685,9 @@ agent's work. What stays open for Qwen4 itself, by what it would buy:
     product by expert was tried and was slower (§4 S4).
 - **Setting up a local model (the user, 2026-12-12).** Running Qwen4 under the server took setup outside the
   System app, which should be a local model's own settings on the Built-in page (`LlmLocalModel`), checked there:
-  - *Where its files are, per model.* A catalog model's files are found in the store (`ml@models-location/<id>`), and
+  - *Where its files are, per model.* **Done 2026-12-12** (merge 3ba981d71): `LlmLocalModel.filesLocation`, set on the
+    Built-in page, read by the store and added to the helper's confinement, with its checks (docs/ai/Built-In-Models.md).
+    The request was: A catalog model's files are found in the store (`ml@models-location/<id>`), and
     the helper may read only the store and `ml@model-roots` (Landlock, symbolic links resolved). Qwen4's 36 GB are on
     another disk, so the store's entry is a link and its target had to be added to the global `ml@model-roots` (in
     `runtime/.env`) before the helper could open the files. A catalog model's row should take a location of its own

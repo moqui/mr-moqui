@@ -99,15 +99,30 @@ pub fn checks(registry: &Registry) -> Vec<Check> {
                     (
                         "warning",
                         Some("NOT_DOWNLOADED"),
-                        match arrives {
-                            Arrives::Copied(store) => format!(
-                                "Feature {feature} is bound to {name}, which is not downloaded; ml@download is never, so \
-                                 copy its files into {}",
-                                store.join(name).display()
+                        match (files_of(name), arrives) {
+                            (Files::Refused(why), _) => format!(
+                                "Feature {feature} is bound to {name}, which has no files to read until its files \
+                                 location is put right or cleared: {why}"
                             ),
-                            Arrives::Fetched => format!(
+                            (Files::Store(dir), Arrives::Copied) => format!(
+                                "Feature {feature} is bound to {name}, which is not downloaded; ml@download is \
+                                 never, so copy its files into {}",
+                                dir.display()
+                            ),
+                            (Files::Own(dir), Arrives::Copied) => format!(
+                                "Feature {feature} is bound to {name}, which is not downloaded; ml@download is \
+                                 never, so copy its files into its files location {}",
+                                dir.display()
+                            ),
+                            (Files::Store(_), Arrives::Fetched) => format!(
                                 "Feature {feature} is bound to {name}, which is not downloaded: `moqui models fetch {name}` \
                                  (or ml@download auto fetches it at first use)"
+                            ),
+                            // `moqui models fetch` reads no database: it would write the store, not the location
+                            (Files::Own(dir), Arrives::Fetched) => format!(
+                                "Feature {feature} is bound to {name}, which is not downloaded into its files location \
+                                 {}: Download on System's Built-in page (or ml@download auto fetches it at first use)",
+                                dir.display()
                             ),
                         },
                     )
@@ -147,8 +162,35 @@ pub fn checks(registry: &Registry) -> Vec<Check> {
 enum Arrives {
     /// Fetched by an administrator, or at first use with `ml@download` `auto`.
     Fetched,
-    /// Copied into the store by hand: `ml@download` `never`.
-    Copied(std::path::PathBuf),
+    /// Copied in by hand: `ml@download` `never`.
+    Copied,
+}
+
+/// Where a model's files are (a build without the engine has none).
+#[cfg_attr(not(feature = "ml"), allow(dead_code))]
+enum Files {
+    /// Its directory in the store.
+    Store(std::path::PathBuf),
+    /// Its own files location.
+    Own(std::path::PathBuf),
+    /// Nowhere: its files location is refused, and why.
+    Refused(String),
+}
+
+/// Where model `name`'s files are with the engine of this process.
+fn files_of(name: &str) -> Files {
+    #[cfg(feature = "ml")]
+    if let Ok(engine) = super::engine::active() {
+        let store = engine.store();
+        if let Some(why) = store.files_refused(name) {
+            return Files::Refused(why);
+        }
+        if let Some(dir) = store.files_location(name) {
+            return Files::Own(dir);
+        }
+        return Files::Store(store.location().join(name));
+    }
+    Files::Store(std::path::PathBuf::from(name))
 }
 
 /// How models arrive with the engine of this process, or why there is no engine (off, failed, not built in).
@@ -157,7 +199,7 @@ fn engine_state() -> Result<Arrives, String> {
     {
         super::engine::active().map(|engine| {
             if engine.download() == moqui_ml_proto::types::DownloadPolicy::Never {
-                Arrives::Copied(engine.store().location().to_path_buf())
+                Arrives::Copied
             } else {
                 Arrives::Fetched
             }

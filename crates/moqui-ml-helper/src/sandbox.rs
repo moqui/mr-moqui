@@ -18,7 +18,8 @@
 //!
 //! - **No core dump** ([`no_core_dumps`], every Unix): a crash does not write the weights or a caller's text to disk.
 //! - **Landlock** ([`confine`], Linux): once, after the configure and before the first session, every thread of the
-//!   process is held to what [`reach`] lists: reading (never executing) the models, the components' script libraries
+//!   process is held to what [`reach`] lists: reading (never executing) the models (the store, `ml@model-roots` and
+//!   each catalog model's own files location, which the server sends resolved), the components' script libraries
 //!   and model scripts, its own executable file, the system's libraries (`/usr`, `/lib*`), the dynamic linker's and the
 //!   GPU drivers' few files under `/etc`, its own `/proc/self` and the few system tables a CPU or GPU stack reads in
 //!   `/proc` and `/sys`; writing only its kernel cache and its spill directory; the GPU device files and `/dev/null`,
@@ -122,6 +123,15 @@ fn reach_built(configure: &Configure, exe: Option<&Path>, built: &BuiltWith) -> 
     let engine = &configure.engine;
     let mut data: Vec<PathBuf> = vec![engine.models_location.clone()];
     data.extend(engine.model_roots.iter().cloned());
+    // each as the server resolved it, and only while it still resolves to itself (a link swapped in since is not
+    // followed to wherever it points now)
+    data.extend(
+        configure
+            .files_locations
+            .iter()
+            .filter(|location| location.canonicalize().is_ok_and(|real| real == **location))
+            .cloned(),
+    );
     data.extend(configure.lib_roots.iter().cloned());
     data.extend(configure.script_roots.iter().cloned());
     data.extend(exe.map(Path::to_path_buf));

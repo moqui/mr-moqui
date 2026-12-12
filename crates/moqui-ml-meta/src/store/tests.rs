@@ -115,6 +115,14 @@ impl Fetch for FakeFetch {
     }
 }
 
+/// A files location that is no mount point.
+fn at(dir: &Path) -> OwnLocation {
+    OwnLocation {
+        dir: dir.to_path_buf(),
+        mount: false,
+    }
+}
+
 fn store(scratch: &Scratch) -> Store {
     Store::new(scratch.path().join("models"), vec![scratch.path().join("extra")])
 }
@@ -440,6 +448,190 @@ fn a_fetch_needs_the_disk_space_first() {
     assert!(free_space(scratch.path()).is_some_and(|free| free > 0));
 }
 
+/// A catalog model with a files location of its own is read, checked, fetched and removed there in place of its
+/// directory in the store, held to it as the store's are to the store, and never made; only the catalog's files are
+/// listed or removed there, and a file there that is not the catalog's is never replaced or removed. The store's clones
+/// see it.
+#[test]
+fn a_files_location_of_its_own_takes_the_place_of_the_store() {
+    let scratch = Scratch::new("own-files");
+    let store = store(&scratch);
+    let weights = safetensors(&[("w", "F32", &[2, 2])]);
+    let files: [(&str, &[u8]); 2] = [("model.safetensors", &weights), ("tok/vocab.txt", b"a\nb\n")];
+    let model = entry("big", &files);
+    let own = scratch.path().join("disk/big-model");
+    // a location not there is not made by a fetch (a disk not mounted)
+    assert!(store.set_files_location(&model, Some(Ok(at(&own)))));
+    assert!(
+        !store.set_files_location(&model, Some(Ok(at(&own)))),
+        "the same again changes nothing"
+    );
+    let refused = store
+        .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
+        .expect_err("not there");
+    assert!(refused.to_string().contains("not a directory"), "{refused}");
+    assert!(!own.exists());
+    std::fs::create_dir_all(&own).expect("own");
+    std::fs::write(own.join("notes.txt"), "the owner's").expect("notes");
+    let clone = store.clone();
+    assert_eq!(clone.model_dir("big").expect("dir"), own, "clones share the locations");
+    assert_eq!(clone.files_locations(), std::slice::from_ref(&own));
+    clone
+        .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
+        .expect("fetches into its own location");
+    assert!(own.join("tok/vocab.txt").is_file());
+    assert!(!scratch.path().join("models/big").exists(), "nothing in the store");
+    assert_eq!(store.status(&model), Status::Present);
+    store.verify(&model).expect("verifies there");
+    let listed = store.list();
+    assert_eq!((listed.len(), listed[0].id.as_str(), &listed[0].dir), (1, "big", &own));
+    let names: Vec<&str> = listed[0].files.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["model.safetensors", "tok/vocab.txt"],
+        "the catalog's files alone"
+    );
+    // a file there that is not the catalog's is the admin's: reported by verify, never removed or replaced
+    std::fs::write(own.join("tok/vocab.txt"), b"a\nc\n").expect("changed");
+    let Err(StoreError::Verify { kept, removed, .. }) = store.verify(&model) else {
+        panic!("not the catalog's");
+    };
+    assert_eq!((kept.len(), removed.len()), (1, 0));
+    assert!(own.join("tok/vocab.txt").is_file(), "left in place");
+    let refused = store
+        .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
+        .expect_err("not replaced");
+    assert!(refused.to_string().contains("not replaced"), "{refused}");
+    assert_eq!(std::fs::read(own.join("tok/vocab.txt")).unwrap(), b"a\nc\n");
+    // Remove takes the catalog's files alone: the changed one stays, as does the directory and what else is in it
+    assert!(store.remove("big").is_err(), "not a directory of the store");
+    let kept = store.remove_entry(&model).expect("removes");
+    assert_eq!(
+        kept.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+        ["tok/vocab.txt"]
+    );
+    assert!(!own.join("model.safetensors").exists() && !own.join(FETCH_LOCK).exists());
+    assert!(own.join("tok/vocab.txt").is_file() && own.join("notes.txt").is_file());
+    std::fs::remove_file(own.join("tok/vocab.txt")).expect("the admin moves it");
+    store
+        .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
+        .expect("again");
+    // a directory inside it linked elsewhere is not followed
+    #[cfg(unix)]
+    {
+        scratch.write("elsewhere/tok/vocab.txt", b"a\nb\n");
+        std::fs::remove_dir_all(own.join("tok")).expect("tok");
+        std::os::unix::fs::symlink(scratch.path().join("elsewhere/tok"), own.join("tok")).expect("link");
+        assert!(matches!(store.verify(&model), Err(StoreError::Outside { .. })));
+        assert_ne!(store.status(&model), Status::Present, "not present through the link");
+        let listed = store.list();
+        assert!(
+            listed[0].files.iter().all(|(name, _)| !name.starts_with("tok/")),
+            "{listed:?}"
+        );
+        assert!(store.fetch(&model, &FakeFetch::new(&files), &mut |_| true).is_err());
+        std::fs::remove_file(own.join("tok")).expect("unlink");
+        store
+            .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
+            .expect("again");
+    }
+    // a catalog file there that is a link is none of its files: not present, not verified, not replaced
+    #[cfg(unix)]
+    {
+        scratch.write("elsewhere/vocab.txt", b"a\nb\n");
+        std::fs::remove_file(own.join("tok/vocab.txt")).expect("rm");
+        std::os::unix::fs::symlink(scratch.path().join("elsewhere/vocab.txt"), own.join("tok/vocab.txt")).expect("ln");
+        assert_ne!(store.status(&model), Status::Present);
+        let Err(StoreError::Verify { kept, .. }) = store.verify(&model) else {
+            panic!("a link");
+        };
+        assert!(kept[0].1.contains("symbolic link"), "{kept:?}");
+        assert!(store.fetch(&model, &FakeFetch::new(&files), &mut |_| true).is_err());
+        std::fs::remove_file(own.join("tok/vocab.txt")).expect("unlink");
+        store
+            .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
+            .expect("again");
+    }
+    // set as a mount point, and nothing mounted on it now: nothing is downloaded into it
+    assert!(!is_mount_point(&own));
+    std::fs::remove_file(own.join("model.safetensors")).expect("rm");
+    store.set_files_location(
+        &model,
+        Some(Ok(OwnLocation {
+            dir: own.clone(),
+            mount: true,
+        })),
+    );
+    let unmounted = store
+        .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
+        .expect_err("not mounted");
+    assert!(unmounted.to_string().contains("nothing is mounted"), "{unmounted}");
+    assert!(!own.join("model.safetensors").exists());
+    #[cfg(target_os = "linux")]
+    assert!(is_mount_point(Path::new("/proc")));
+    // refused: no files at all, never the store's; what is left in the store is still seen and removed
+    scratch.write("models/big/model.safetensors", &weights);
+    assert!(store.set_files_location(&model, Some(Err("not mounted".to_string()))));
+    assert_eq!(store.files_refused("big").as_deref(), Some("not mounted"));
+    assert!(matches!(store.model_dir("big"), Err(StoreError::FilesLocation { .. })));
+    assert_eq!(store.status(&model), Status::Missing);
+    assert!(store.fetch(&model, &FakeFetch::new(&files), &mut |_| true).is_err());
+    assert!(store.files_locations().is_empty());
+    assert!(matches!(store.status_in_store(&model), Status::Partial { .. }));
+    assert_eq!(
+        store.list().iter().map(|model| model.id.as_str()).collect::<Vec<_>>(),
+        ["big"]
+    );
+    store.remove("big").expect("what is left in the store");
+    assert_eq!(store.status_in_store(&model), Status::Missing);
+    // cleared, it is the store's directory again
+    assert!(store.set_files_location(&model, None));
+    assert_eq!(clone.model_dir("big").expect("dir"), scratch.path().join("models/big"));
+}
+
+/// What the store needs of a model's own files location: not the store or above it, not in another model's directory
+/// there or its `.kernels`, not another model's location (in one or holding one); one already in the store or a model
+/// root is nothing more for the helper to read.
+#[test]
+fn a_files_location_keeps_clear_of_the_store_and_the_other_models() {
+    let scratch = Scratch::new("own-use");
+    for dir in [
+        "models/other/sub",
+        "models/.kernels",
+        "models/big-disk",
+        "extra/big",
+        "disk/a/b",
+    ] {
+        std::fs::create_dir_all(scratch.path().join(dir)).unwrap();
+    }
+    let store = store(&scratch);
+    let real = |path: &str| scratch.path().join(path).canonicalize().unwrap();
+    let is_model = |id: &str| id == "other";
+    let refused = |path: &str, why: &str| {
+        let error = store.check_files_use("big", &real(path), is_model).expect_err(path);
+        assert!(error.contains(why), "{path}: {error}");
+    };
+    refused("models", "models location");
+    refused(".", "models location");
+    refused("models/other/sub", "models location's other");
+    refused("models/.kernels", "models location's .kernels");
+    store
+        .check_files_use("big", &real("models/big-disk"), is_model)
+        .expect("a directory of its own there");
+    store
+        .check_files_use("big", &real("disk/a"), is_model)
+        .expect("elsewhere");
+    let other = entry("other", &[("model.safetensors", b"x")]);
+    store.set_files_location(&other, Some(Ok(at(&real("disk/a")))));
+    refused("disk/a", "model other");
+    refused("disk/a/b", "model other");
+    refused("disk", "model other");
+    // in the store or a model root, the helper reads it already
+    let big = entry("big", &[("model.safetensors", b"x")]);
+    store.set_files_location(&big, Some(Ok(at(&real("extra/big")))));
+    assert_eq!(store.files_locations(), [real("disk/a")]);
+}
+
 #[test]
 fn pickles_and_paths_outside_the_roots_are_refused() {
     let scratch = Scratch::new("outside");
@@ -660,6 +852,17 @@ fn a_part_that_is_a_link_is_replaced_and_one_model_fetches_once_at_a_time() {
         "the link was not written through"
     );
     store.verify(&model).expect("verifies");
+    store.remove("linked-part").expect("rm");
+    // a directory at the part's name is not the store's to remove: the fetch is refused, the directory kept
+    std::fs::create_dir_all(scratch.path().join("models/linked-part/merges.txt.part/inside")).expect("part dir");
+    let refused = store
+        .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
+        .expect_err("a directory");
+    assert!(refused.to_string().contains("is not a file"), "{refused}");
+    assert!(scratch
+        .path()
+        .join("models/linked-part/merges.txt.part/inside")
+        .is_dir());
     store.remove("linked-part").expect("rm");
     let reentrant = Reentrant {
         store: &store,

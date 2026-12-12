@@ -285,6 +285,7 @@ fn every_message_round_trips() {
             script_roots: vec![PathBuf::from("/srv/moqui/runtime/components/base/framework/ml/models")],
             kernel_cache: Some(PathBuf::from("/srv/moqui/runtime/models/.kernels")),
             spill: Some(PathBuf::from("/srv/moqui/runtime/tmp/ml-helper")),
+            files_locations: vec![PathBuf::from("/mnt/models/qwen4")],
         }),
         Body::Open {
             spec: spec(),
@@ -525,10 +526,16 @@ fn the_handshake_refuses_versions_that_do_not_meet() {
 /// (from before it) still speaks, at version 1, and is taken to run every session on the configure's engine.
 #[test]
 fn a_helper_before_version_2_runs_every_session_on_one_engine() {
-    assert_eq!(PROTOCOL, (1, 2));
+    assert_eq!(PROTOCOL, (1, 3));
     let current = Hello::new("0.0.1", TensorEngine::Burn);
-    assert_eq!(agree(&current), Ok(crate::PER_DEVICE));
-    assert!(runs_per_device(&current));
+    assert_eq!(agree(&current), Ok(crate::FILES_LOCATIONS));
+    assert!(runs_per_device(&current) && reads_files_locations(&current));
+    // a helper of version 2 runs per device, but does not read the files locations
+    let two = Hello {
+        protocol: (1, 2),
+        ..current.clone()
+    };
+    assert!(runs_per_device(&two) && !reads_files_locations(&two));
     let older = Hello {
         protocol: (1, 1),
         ..current.clone()
