@@ -78,7 +78,8 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CALL_SESSION_ROOM"><index-field name="chatRoomId"/><index-field name="statusId"/></index>
         <index name="CALL_SESSION_LINK"><index-field name="callLinkId"/><index-field name="statusId"/></index>
         <index name="CALL_SESSION_STATUS"><index-field name="statusId"/><index-field name="ringExpireDate"/></index>
-        <index name="CALL_SESSION_IDEM"><index-field name="startedByUserId"/><index-field name="idempotencyKey"/></index>
+        <!-- unique: two starts at once under one key cannot both make a call (plans/Data-Model-Review.md, fault T8) -->
+        <index name="CALL_SESSION_IDEM_UQ" unique="true"><index-field name="startedByUserId"/><index-field name="idempotencyKey"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Call Session Kind" enumTypeId="CallSessionKind"/>
             <moqui.basic.Enumeration description="Direct" enumId="CskDirect" enumCode="direct" enumTypeId="CallSessionKind" sequenceNum="1"/>
