@@ -50,8 +50,8 @@ pub struct LocalModelRow {
     /// in the store.
     pub files_location: Option<String>,
     /// Whether the files location was a mount point (another disk's) when it was set: it is refused while nothing is
-    /// mounted on it.
-    pub files_mounted: bool,
+    /// mounted on it. `None` for a row set some other way (a data load): the engine finds out at its first take.
+    pub files_mounted: Option<bool>,
     pub mode: Option<String>,
     /// `component://...`, or the path of a `.js` file in the model's own directory.
     pub script_location: Option<String>,
@@ -94,7 +94,11 @@ impl LocalModelRow {
             description: text_of(row, "description"),
             location: text_of(row, "location"),
             files_location: text_of(row, "filesLocation"),
-            files_mounted: text_of(row, "filesMounted").as_deref() == Some("Y"),
+            files_mounted: match text_of(row, "filesMounted").as_deref() {
+                Some("Y") => Some(true),
+                Some("N") => Some(false),
+                _ => None,
+            },
             mode: text_of(row, "mode"),
             script_location: text_of(row, "scriptLocation"),
             script_sha256: text_of(row, "scriptSha256").map(|hash| hash.to_ascii_lowercase()),

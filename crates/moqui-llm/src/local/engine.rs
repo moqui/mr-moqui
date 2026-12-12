@@ -427,8 +427,13 @@ pub struct BuiltIn {
     runtime: PathBuf,
     /// Each catalog model's `filesLocation` (and whether it was a mount point) as its row said it when last taken
     /// ([`BuiltIn::apply_files_location`]).
-    files_taken: Mutex<HashMap<String, Option<(String, bool)>>>,
+    files_taken: Mutex<HashMap<String, Option<FilesWanted>>>,
+    /// The files locations (model and text) found to be mount points in this run, for rows that record none.
+    files_mounts: Mutex<HashSet<(String, String)>>,
 }
+
+/// A catalog model's `filesLocation` and `filesMounted` as its row has them.
+type FilesWanted = (String, Option<bool>);
 
 /// What `auto` legs were worked out for: the GPU's name and memory, and the agent's chat model.
 type AutoKey = (String, Option<u64>, Option<String>);
@@ -588,6 +593,7 @@ impl BuiltIn {
             fell_back: Mutex::new(HashSet::new()),
             runtime: settings.runtime.clone(),
             files_taken: Mutex::new(HashMap::new()),
+            files_mounts: Mutex::new(HashSet::new()),
         }
     }
 
@@ -611,22 +617,31 @@ impl BuiltIn {
             return false;
         };
         let wanted = row.and_then(|row| row.files_location.clone().map(|text| (text, row.files_mounted)));
+        // a row with nothing recorded (a data load) is a mount point from when one was found there in this run
+        let seen_mount = wanted
+            .as_ref()
+            .is_some_and(|(text, _)| lock(&self.files_mounts).contains(&(id.to_string(), text.clone())));
         let (changed, restart) = {
             // held until the helper has the set, so two changes reach it in the order they were taken; its stop waits
             // until the lock is let go
             let mut taken = lock(&self.files_taken);
             let refused = self.store.files_refused(id);
-            let unmounted = matches!(wanted, Some((_, true)))
-                && self
-                    .store
-                    .files_location(id)
-                    .is_some_and(|dir| !moqui_ml_meta::store::is_mount_point(&dir));
+            let unmounted = self
+                .store
+                .own_location(id)
+                .is_some_and(|own| own.mount && !moqui_ml_meta::store::is_mount_point(&own.dir));
             if refused.is_none() && !unmounted && taken.get(id).is_some_and(|last| *last == wanted) {
                 return false;
             }
             let checked = wanted.as_ref().map(|(text, mounted)| {
-                files_location_for(id, text, Some(*mounted), &self.runtime, &self.store, &self.catalog)
+                let mounted = mounted.or(seen_mount.then_some(true));
+                files_location_for(id, text, mounted, &self.runtime, &self.store, &self.catalog)
             });
+            if let (Some((text, _)), Some(Ok(own))) = (&wanted, &checked) {
+                if own.mount {
+                    lock(&self.files_mounts).insert((id.to_string(), text.clone()));
+                }
+            }
             match &checked {
                 Some(Err(why)) => {
                     taken.remove(id);

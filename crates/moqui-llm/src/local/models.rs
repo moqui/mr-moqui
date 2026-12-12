@@ -284,9 +284,7 @@ impl MlSettings {
 }
 
 /// The system's own trees, and the shared and temporary ones, a catalog model's files location may be neither in nor
-/// above: Linux's and macOS's (whose `/etc`, `/var` and `/tmp` are under `/private`). Of `/var` only its system trees,
-/// so an ostree system's `/var/home`, `/var/mnt`, `/var/srv`, `/var/opt` and `/var/media` (where its `/home`, `/mnt`,
-/// `/srv`, `/opt` and `/media` lead) may hold one; `/var` itself holds them, so it may not be one.
+/// above: Linux's and macOS's (whose `/etc`, `/var` and `/tmp` are under `/private`). `/var` is [`VAR_ALLOWED`]'s.
 const SYSTEM_TREES: &[&str] = &[
     "/etc",
     "/proc",
@@ -297,15 +295,6 @@ const SYSTEM_TREES: &[&str] = &[
     "/usr",
     "/bin",
     "/sbin",
-    "/var/lib",
-    "/var/log",
-    "/var/cache",
-    "/var/spool",
-    "/var/tmp",
-    "/var/run",
-    "/var/db",
-    "/var/mail",
-    "/var/backups",
     "/root",
     "/tmp",
     "/private/etc",
@@ -315,6 +304,11 @@ const SYSTEM_TREES: &[&str] = &[
     "/Library",
 ];
 
+/// What of `/var` may hold a files location: an ostree system's homes and mounts (where its `/home`, `/mnt`, `/srv`,
+/// `/opt` and `/media` lead). Nothing else there may (`/var` itself, its system trees, and an ostree system's
+/// `/var/roothome` and `/var/usrlocal`, which are its `/root` and `/usr/local`).
+const VAR_ALLOWED: &[&str] = &["home", "mnt", "srv", "opt", "media"];
+
 /// The system's library directories at the top of the file system.
 const SYSTEM_LIBS: &[&str] = &["lib", "lib32", "lib64", "libx32"];
 
@@ -322,9 +316,9 @@ const SYSTEM_LIBS: &[&str] = &["lib", "lib32", "lib64", "libx32"];
 const HOMES: &[&str] = &["/home", "/Users", "/var/home"];
 
 /// Why `real`, a resolved directory, may not be a files location the helper reads and the store writes: `/`, a system
-/// tree or one above it, a library directory, the homes' directory or a user's home itself, a hidden directory of a
-/// user's home (`~/.ssh`, `~/.aws`) or a macOS user's `~/Library`, and the same of `home` (the server's user's) when
-/// it is elsewhere, or one above it. `None` when it may.
+/// tree or one above it, `/var` but for [`VAR_ALLOWED`], a library directory, the homes' directory or a user's home
+/// itself, a hidden directory anywhere under the homes (`~/.ssh`, `/home/.ecryptfs`) or a macOS user's `~/Library`,
+/// and the same of `home` (the server's user's) when it is elsewhere, or one above it. `None` when it may.
 fn denied(real: &Path, home: Option<&Path>) -> Option<String> {
     if real.parent().is_none() {
         return Some("is the whole file system".to_string());
@@ -335,6 +329,18 @@ fn denied(real: &Path, home: Option<&Path>) -> Option<String> {
         .find(|tree| real.starts_with(tree) || tree.starts_with(real))
     {
         return Some(format!("is in or holds the system's {}", tree.display()));
+    }
+    if let Ok(inside) = real.strip_prefix("/var") {
+        let first = inside
+            .components()
+            .next()
+            .map(|part| part.as_os_str().to_string_lossy().to_string());
+        if !first.as_deref().is_some_and(|first| VAR_ALLOWED.contains(&first)) {
+            return Some(
+                "is in or holds the system's /var (of it only an ostree system's home, mnt, srv, opt and media may)"
+                    .to_string(),
+            );
+        }
     }
     let top = real
         .components()
@@ -358,14 +364,15 @@ fn denied(real: &Path, home: Option<&Path>) -> Option<String> {
         let Ok(inside) = real.strip_prefix(homes) else {
             continue;
         };
+        // a hidden directory anywhere below the homes' directory (a user's `.ssh`, `/home/.ecryptfs`)
+        if hidden(inside) {
+            return Some("is in a hidden directory of the users' home directories".to_string());
+        }
         let mut parts = inside.components();
         let user = parts.next();
         let below: PathBuf = parts.collect();
         if below.as_os_str().is_empty() {
             return Some("is a user's home directory".to_string());
-        }
-        if hidden(&below) {
-            return Some("is in a hidden directory of a user's home directory".to_string());
         }
         if homes == Path::new("/Users") && below.starts_with("Library") {
             return Some(format!(

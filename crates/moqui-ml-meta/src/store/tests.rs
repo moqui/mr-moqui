@@ -523,9 +523,17 @@ fn a_files_location_of_its_own_takes_the_place_of_the_store() {
         std::fs::remove_dir_all(own.join("tok")).expect("tok");
         std::os::unix::fs::symlink(scratch.path().join("elsewhere/tok"), own.join("tok")).expect("link");
         assert!(matches!(store.verify(&model), Err(StoreError::Outside { .. })));
+        assert_ne!(store.status(&model), Status::Present, "not present through the link");
+        let listed = store.list();
+        assert!(
+            listed[0].files.iter().all(|(name, _)| !name.starts_with("tok/")),
+            "{listed:?}"
+        );
         assert!(store.fetch(&model, &FakeFetch::new(&files), &mut |_| true).is_err());
         std::fs::remove_file(own.join("tok")).expect("unlink");
-        store.fetch(&model, &FakeFetch::new(&files), &mut |_| true).expect("again");
+        store
+            .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
+            .expect("again");
     }
     // a catalog file there that is a link is none of its files: not present, not verified, not replaced
     #[cfg(unix)]

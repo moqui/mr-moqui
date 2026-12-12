@@ -201,7 +201,20 @@ fn a_changed_files_location_starts_the_helper_again_configured_with_it() {
     std::fs::create_dir_all(late.join("tiny")).unwrap();
     std::fs::write(late.join("tiny/config.json"), "{}").unwrap();
     assert_eq!(embed(&engine, &in_late), vec![vec![3.0, 1.0]]);
-    assert_eq!(configured(&engine), Some(vec![own.clone(), late]), "taken back");
+    assert_eq!(configured(&engine), Some(vec![own.clone(), late.clone()]), "taken back");
+    // left out again and back within the minute: not taken back again yet (a restart ends every session)
+    assert!(engine.set_files_locations(vec![own.clone()]).changed());
+    std::fs::rename(&late, scratch.0.join("away")).unwrap();
+    assert!(engine.set_files_locations(vec![own.clone(), late.clone()]).changed());
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    std::fs::rename(scratch.0.join("away"), &late).unwrap();
+    let Err(damped) = engine.open_bounded(&in_late, "user-1", json!({}), OpenBounds::default()) else {
+        panic!("damped");
+    };
+    assert!(
+        matches!(&damped.kind, ErrorKind::Config(why) if why.contains("less than")),
+        "{damped:?}"
+    );
     engine.shutdown();
     // a helper of an older build ignores the files locations: a model in one is refused naming the stale build
     let older = Hello {

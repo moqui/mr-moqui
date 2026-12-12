@@ -387,7 +387,7 @@ fn a_catalog_models_own_files_location_is_read_and_given_to_the_helper() {
     assert_eq!(engine.engine().files_locations(), std::slice::from_ref(&own));
     // set as another disk's mount point, and nothing mounted on it now: refused, never written beneath
     let mounted = LocalModelRow {
-        files_mounted: true,
+        files_mounted: Some(true),
         ..saved.clone()
     };
     assert!(engine.apply_files_location("tiny-embed", Some(&mounted)));

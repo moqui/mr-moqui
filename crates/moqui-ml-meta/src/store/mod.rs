@@ -514,8 +514,12 @@ impl Store {
                 continue;
             }
             let mut files = Vec::new();
+            let real_dir = dir.canonicalize().ok();
             for name in names {
                 let path = dir.join(&name);
+                if !held_in(&path, real_dir.as_deref()) {
+                    continue;
+                }
                 for (shown, at) in [
                     (name.clone(), path.clone()),
                     (format!("{name}{PART}"), part_path(&path)),
@@ -547,15 +551,21 @@ impl Store {
         }
     }
 
-    /// How `entry` stands in `dir`; in a model's own files location (`own`) a link is not one of its files.
+    /// How `entry` stands in `dir`; in a model's own files location (`own`) a link is not one of its files, nor is a
+    /// file whose directory leads out of it (as Verify and the helper find them).
     fn status_in(&self, dir: &Path, entry: &CatalogEntry, own: bool) -> Status {
         let mut have = 0;
         let mut complete = true;
+        let real_dir = own.then(|| dir.canonicalize().ok()).flatten();
         for file in &entry.files {
             if catalog::check_relative_path(&file.path).is_err() {
                 return Status::Missing;
             }
             let path = dir.join(&file.path);
+            if own && !held_in(&path, real_dir.as_deref()) {
+                complete = false;
+                continue;
+            }
             let meta = if own {
                 fs::symlink_metadata(&path).ok().filter(fs::Metadata::is_file)
             } else {
@@ -705,6 +715,30 @@ impl Store {
         Ok(kept)
     }
 
+    /// Refuses a model's own files location `dir` that was another disk's mount point when it was set and is no longer
+    /// one (nothing is mounted on it: its directory is the disk's beneath).
+    fn still_mounted(&self, id: &str, dir: &Path) -> Result<(), StoreError> {
+        match self.own(id) {
+            Some(Own::At { mount: true, .. }) if !is_mount_point(dir) => Err(StoreError::FilesLocation {
+                id: id.to_string(),
+                message: format!(
+                    "its files location {} was another disk's mount point when it was set, and nothing is mounted on \
+                     it now",
+                    dir.display()
+                ),
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    /// The own files location of catalog model `id` as it was set, when it has one.
+    pub fn own_location(&self, id: &str) -> Option<OwnLocation> {
+        match self.own(id)? {
+            Own::At { dir, mount, .. } => Some(OwnLocation { dir, mount }),
+            Own::Refused(_) => None,
+        }
+    }
+
     /// Fetches `entry`'s files that are not already there and right, each into `<file>.part`, resuming a part left
     /// by an earlier fetch, and renamed into place when its SHA-256 matches. `progress` is called after each write;
     /// returning false stops the fetch, keeping what arrived.
@@ -724,18 +758,7 @@ impl Store {
         }
         // a files location of its own is made by its owner, never here (a disk not mounted leaves an empty directory
         // where it would be)
-        if let Some(Own::At { mount: true, .. }) = self.own(&entry.id) {
-            if !is_mount_point(&dir) {
-                return Err(StoreError::FilesLocation {
-                    id: entry.id.clone(),
-                    message: format!(
-                        "its files location {} was another disk's mount point when it was set, and nothing is mounted \
-                         on it now",
-                        dir.display()
-                    ),
-                });
-            }
-        }
+        self.still_mounted(&entry.id, &dir)?;
         if self.files_location(&entry.id).is_some() {
             if !dir.is_dir() {
                 return Err(StoreError::Outside {
@@ -800,6 +823,8 @@ impl Store {
         }
         let mut done_before = 0;
         for (file, path) in todo {
+            // a disk taken away during a long download is not filled beneath, file by file
+            self.still_mounted(&entry.id, &dir)?;
             self.fetch_file(entry, file, &path, fetch, done_before, total, progress)?;
             done_before += file.size;
         }
@@ -979,6 +1004,17 @@ impl Sink for PartSink<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether the directory of `path` resolves inside `real_dir` (itself resolved; none is never): a link on the way out
+/// of it is not followed.
+fn held_in(path: &Path, real_dir: Option<&Path>) -> bool {
+    let Some(real_dir) = real_dir else {
+        return false;
+    };
+    path.parent()
+        .and_then(|parent| parent.canonicalize().ok())
+        .is_some_and(|parent| parent.starts_with(real_dir))
 }
 
 fn part_path(path: &Path) -> PathBuf {

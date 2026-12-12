@@ -74,7 +74,7 @@ impl Here {
                             let checked = files_location_for(
                                 &row.id,
                                 location,
-                                Some(row.files_mounted),
+                                row.files_mounted,
                                 &settings.runtime,
                                 &store,
                                 &catalog,
@@ -1297,7 +1297,7 @@ pub(super) fn files_location(parameters: &Parameters, facade: &EntityFacade) -> 
             let taken = LocalModelRow {
                 id: id.clone(),
                 files_location: resolved.clone(),
-                files_mounted: mounted,
+                files_mounted: Some(mounted),
                 ..LocalModelRow::default()
             };
             engine.apply_files_location(&id, Some(&taken));

@@ -85,6 +85,9 @@ const GIVE_UP_POLL: Duration = Duration::from_millis(25);
 /// What a call waits past its own deadline for the helper's answer (its interrupt, its stop's grace) before it is
 /// answered without it.
 const ANSWER_SLACK: Duration = Duration::from_secs(30);
+/// How seldom the helper is started again for a files location it was not given as it started (left out then, passing
+/// its check now): a restart ends every session it holds.
+const TAKE_BACK_EVERY: Duration = Duration::from_secs(60);
 /// How long a helper program that was not found is answered as missing before an open looks for it again.
 pub const MISSING_RECHECK: Duration = Duration::from_secs(60);
 
@@ -163,6 +166,8 @@ struct Inner {
     missing: Mutex<Option<(String, Instant)>>,
     /// The catalog models' own files locations the next helper is configured with.
     files_locations: Mutex<Vec<PathBuf>>,
+    /// When the helper was last started again for each files location it had not been given ([`TAKE_BACK_EVERY`]).
+    taken_back: Mutex<std::collections::HashMap<PathBuf, Instant>>,
 }
 
 /// Where the choice of the program is.
@@ -238,6 +243,7 @@ impl RemoteEngine {
             config,
             conf,
             files_locations,
+            taken_back: Mutex::new(std::collections::HashMap::new()),
             spawn,
             chooser,
             choice: Mutex::new(Choice::NotYet),
@@ -340,8 +346,26 @@ impl RemoteEngine {
         // again, by starting the helper again; else the open is refused saying why, not left to the sandbox's denial
         let wire = match self.reads_files_of(&wire, spec) {
             Ok(()) => wire,
-            Err(Some(why)) => return Err(fail(ErrorKind::Config(why))),
-            Err(None) => {
+            Err(Ok(why)) => return Err(fail(ErrorKind::Config(why))),
+            Err(Err(location)) => {
+                // at most once a [`TAKE_BACK_EVERY`] for a location, so a location that flaps does not end every
+                // other model's sessions again and again
+                {
+                    let mut taken_back = lock(&self.inner.taken_back);
+                    if taken_back
+                        .get(&location)
+                        .is_some_and(|at| at.elapsed() < TAKE_BACK_EVERY)
+                    {
+                        return Err(fail(ErrorKind::Config(format!(
+                            "model {} is in the files location {}, which the ML helper was not given as it started; \
+                             it was started again for it less than {} s ago, so it is not again yet",
+                            spec.id,
+                            location.display(),
+                            TAKE_BACK_EVERY.as_secs()
+                        ))));
+                    }
+                    taken_back.insert(location, Instant::now());
+                }
                 let run = {
                     let mut run = lock(&self.inner.run);
                     match run.as_ref() {
@@ -352,7 +376,7 @@ impl RemoteEngine {
                 if let Some(run) = run {
                     tracing::info!(
                         "the ML helper starts again to read the files location of {}, which it was not given as it \
-                         started",
+                         started: its sessions end, as at any restart",
                         spec.id
                     );
                     stop_run(run);
@@ -364,7 +388,7 @@ impl RemoteEngine {
                     })
                 })?;
                 if let Err(why) = self.reads_files_of(&wire, spec) {
-                    return Err(fail(ErrorKind::Config(why.unwrap_or_else(|| {
+                    return Err(fail(ErrorKind::Config(why.unwrap_or_else(|_| {
                         format!(
                             "the ML helper started again was not given the files location of {}",
                             spec.id
@@ -600,9 +624,9 @@ impl RemoteEngine {
     }
 
     /// Whether the helper of `wire` reads the files location `spec` is in, when it is in one: `Ok` when it does (or
-    /// the spec is in none); `Err(None)` when the location, left out as that helper started, passes its check now
-    /// (the helper is to start again with it); `Err(Some(why))` when it is still refused.
-    fn reads_files_of(&self, wire: &Wire, spec: &ModelSpec) -> Result<(), Option<String>> {
+    /// the spec is in none); `Err(Err(location))` when the location, left out as that helper started, passes its check
+    /// now (the helper is to start again with it); `Err(Ok(why))` when it is still refused.
+    fn reads_files_of(&self, wire: &Wire, spec: &ModelSpec) -> Result<(), Result<String, PathBuf>> {
         let wanted = lock(&self.inner.files_locations)
             .iter()
             .find(|location| spec.dir.starts_with(location))
@@ -619,15 +643,15 @@ impl RemoteEngine {
             &self.inner.config.models_location,
         );
         match again {
-            Ok(real) if real == location => Err(None),
-            Ok(real) => Err(Some(format!(
+            Ok(real) if real == location => Err(Err(location)),
+            Ok(real) => Err(Ok(format!(
                 "model {} is in the files location {}, which resolves to {} now, not what was checked: the ML helper \
                  was not given it",
                 spec.id,
                 location.display(),
                 real.display()
             ))),
-            Err(why) => Err(Some(format!(
+            Err(why) => Err(Ok(format!(
                 "model {} is in a files location the ML helper was not given: {why}",
                 spec.id
             ))),
@@ -842,7 +866,7 @@ impl Drop for FilesChange {
         if let Some(run) = self.run.take() {
             tracing::info!(
                 "the ML helper is stopped and starts again at the next use: a model's files location changed, and it \
-                 reads only the directories it was given when it started"
+                 reads only the directories it was given when it started; its sessions end, as at any restart"
             );
             stop_run(run);
         }
