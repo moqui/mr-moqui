@@ -216,6 +216,32 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
         }
     }
 
+    // A prompt on a Vulkan GPU: candle's flash attention, with no matrix of scores; a case it does not take (a mask, a
+    // diagonal that hides every key from a query, a key's values not contiguous) goes the general way.
+    let diagonal = opts
+        .causal
+        .diagonal(sq, skv)
+        .map_or(Some(skv), |d| usize::try_from(d).ok());
+    if let (Some(diagonal), None, DType::F32) = (diagonal, opts.attn_mask, dtype) {
+        if let (Some(qc), Some(kc), Some(vc)) = (q4.as_candle(), k4.as_candle(), v4.as_candle()) {
+            if qc.device().is_vulkan() {
+                let fused = qc
+                    .contiguous()
+                    .and_then(|qc| candle_nn::ops::sdpa_prefill(&qc, kc, vc, scale as f32, diagonal.min(skv)))
+                    .map_err(tensor::Error::from)
+                    .op(OP, &all)?;
+                if let Some(out) = fused {
+                    let out = Tensor::from_candle(out).op(OP, &all)?;
+                    return if rank == 3 {
+                        out.squeeze(0).op(OP, &all)
+                    } else {
+                        Ok(out)
+                    };
+                }
+            }
+        }
+    }
+
     let compute = || -> tensor::Result<Tensor> {
         // Query heads of one key/value head side by side: (b, hkv, groups * sq, d), so one batched matmul serves the
         // group without repeating keys and values.
