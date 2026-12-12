@@ -1,10 +1,12 @@
 # Data model review
 
-Status 2026-12-12: first pass, analysis and proposals; decisions Q1 to Q9 made the same day
-([section 8](#8-decisions)); all eleven domain reads done, their results in
-[data-model-review/](data-model-review/) and what they changed, with decisions R1 to R24, in
-[section 10](#10-what-the-domain-reads-found); the faults they found on the way in
-[section 11](#11-faults-found-on-the-way); nothing in the model changed. Every count below was measured on the entity
+Status 2026-12-12: the first pass, the eleven domain reads and the decisions are done; nothing in the model is
+changed and no work has started. The user is letting the plan rest and will review it further first, and any decision
+here may still be revisited. Where things are: decisions Q1 to Q9 in [section 8](#8-decisions); what the reads
+changed and decisions R1 to R25 in [section 10](#10-what-the-domain-reads-found); the faults the reads found on the
+way, to be worked before the wider security review, in [section 11](#11-faults-found-on-the-way); the 52 smaller
+questions, approved as proposed, in [section 12](#12-the-smaller-questions); each read's detail in
+[data-model-review/](data-model-review/). Every count below was measured on the entity
 definitions of that day (framework, agent-code, dev-aide, mr-mantle, mr-boss) and on Moqui Java's (`../moqui`: the
 framework and every component under `runtime/component`). The proposals come from reading every entity's name, key,
 field list and description, not from reading every service that uses it: each one needs its domain read before it is
@@ -718,7 +720,7 @@ sections above, and the decisions the reads raised.
 | R6 | An internal flag on `CommunicationEvent` for notes | Decided: an enumeration, `audienceEnumId` (internal, the customer, public), not a flag. The request read reports how cases mark an internal note today, so one field serves both. |
 | R7 | The state of accounting's legacy entities (`BillingAccount*`, `GlReconciliation*`, the gift card entities, `TaxAuthorityCategory`, `InvoiceTerm`) | with R2's list, once all reads are in |
 | R8 | `PostingOperation`: Mantle's operation record under a general name, or the framework's `OperationResult` | Decided: one framework `OperationReceipt` in place of `OperationResult` and `ClientRequestRef`, keyed by a scoped operation key, with the user, a request hash, the result's entity and id, result JSON and a purge date. Every keyed create goes through it, in the framework and in Mantle (through `EntityLib.operation` and `complete`); `PostingOperation` keeps only posting's own facts. |
-| R9 | Smaller ones, each with a proposal in its file: `PartyIdentification` to a sequenced id; a rate type; a dated `AccountingPolicy` for the accounting switches of `PartyAcctgPreference`; `GlAccountTypePartyDefault` wired in or commented out; `TestCarrierLabel` in the production model; `OrderRecurrence` and the other extensions; `allowSolicitation` derived from consent; party files in `RecordContent`; `CommunicationEvent` outside the organization rule; `operationKey` required on decisions | open, taken together at the end |
+| R9 | Smaller ones, each with a proposal in its file: `PartyIdentification` to a sequenced id; a rate type; a dated `AccountingPolicy` for the accounting switches of `PartyAcctgPreference`; `GlAccountTypePartyDefault` wired in or commented out; `TestCarrierLabel` in the production model; `OrderRecurrence` and the other extensions; `allowSolicitation` derived from consent; party files in `RecordContent`; `CommunicationEvent` outside the organization rule; `operationKey` required on decisions | listed with the others in [section 12](#12-the-smaller-questions) |
 | R10 | Whether Q1 stands (natural keys with 15 exceptions and two modes in the shared writers) or every dated row gets a sequenced id | Decided 2026-12-12: Q1 stands, the split as the reads found it. The table above is the list: about 25 natural keys, 15 sequenced ids. |
 | R11 | Forum mail | Decided: forum email and digests are `MessageDelivery` rows; bounces write `MessageSuppression`, which every sender checks; a member's stop is a `PartyConsent` row with a site scope and a purpose. `ForumOutbox`, the event feed, stays. |
 | R12 | The audience values | Decided: internal, external, public. External means the outside parties of the record (its customer, client or supplier, as its roles say). An empty value reads as internal. `RecordContent` carries the same field. |
@@ -726,7 +728,7 @@ sections above, and the decisions the reads raised.
 | R14 | The approval model's package (`mantle.approval`), its route resolved at each read or frozen at the request, and "what waits for me" from a candidate entity or from notifications | Decided 2026-12-12: `mantle.approval`; `ApprovalCandidate` written by the engine, so what waits for a user is a query; and the route frozen: the steps that apply are copied onto the `Approval` when it is requested, so a policy edited later does not change a pending request and a decided one shows the rules it was decided under. |
 | R15 | The engine's status check made aware of the flow, so a case workflow can be a `StatusFlow` | Decided: an opt-in attribute on the entity definition naming where its flow comes from (a `statusFlowId` field, or the `Enumeration` row of its type); with it only that flow's transitions count, without it the check is as now. `Request` names its type's flow and the case workflow becomes a `StatusFlow` with labels and flags in extensions. |
 | R16 | `WorkEffortAssoc` split: routing operation standards and recurrence instances as entities of their own | Decided: both split out. `RoutingOperationStandard` takes the eleven routing fields, with a real id that `MethodReleaseItem` names and its predecessors as a join; `WorkEffortRecurrenceInstance` takes the recurrence instances. `WorkEffortAssoc` keeps links between work efforts (dependencies, sprints, milestones) under its sequenced id. |
-| R17 | Smaller ones from batch 2, each with a proposal in its file: `WarrantyDecision` outside the approval model; a rule against approving your own production report; `Request.organizationPartyId` and `WorkEffort.organizationPartyId` empty for a confidential case or a person's own task; the organization on `AssetReceipt`, `AssetIssuance`, `AssetDetail`; legacy manufacturing BOM rows converted by the ETL or by a user; `ProductDimension` against `ProductUomDimension`; `PerformanceNote` and `ForumReviewNote` outside Q3; tags with an owner and a definition entity; `EventRegistrationPolicy` renamed an offer; `PlanSchedule`'s key; stopping the legacy tracking and `ContactListCommStatus` writes; a unique index for People's operation keys now or with R8; `payDate` to `payDay` | open, taken together at the end |
+| R17 | Smaller ones from batch 2, each with a proposal in its file: `WarrantyDecision` outside the approval model; a rule against approving your own production report; `Request.organizationPartyId` and `WorkEffort.organizationPartyId` empty for a confidential case or a person's own task; the organization on `AssetReceipt`, `AssetIssuance`, `AssetDetail`; legacy manufacturing BOM rows converted by the ETL or by a user; `ProductDimension` against `ProductUomDimension`; `PerformanceNote` and `ForumReviewNote` outside Q3; tags with an owner and a definition entity; `EventRegistrationPolicy` renamed an offer; `PlanSchedule`'s key; stopping the legacy tracking and `ContactListCommStatus` writes; a unique index for People's operation keys now or with R8; `payDate` to `payDay` | listed with the others in [section 12](#12-the-smaller-questions) |
 | R18 | `UserGroupMember` and `UserGroupPermission`: the natural key with earlier periods in `AuthzHistory` (the core read's proposal, for the 1,312 seed rows), or a sequenced id as the Q1 test says | Decided: the natural keys `[userGroupId, userId]` and `[userGroupId, userPermissionId]`, the dates as fields, earlier periods written to `AuthzHistory`, which the access review reads. Seed data is unchanged; the writers that make a second row update. |
 | R19 | A mark for an entity that is rebuilt, disposable or running state, and what it exempts from | Decided: two marks. `rebuilt`: the server can drop the table and fill it again from its source; exempt from migration and from the key rule (an upgrade may replace it under a new name). `runtime`: cluster and session state; exempt from migration only, its keys under the rule, since members on two versions share it. The lint and the compatibility check read both. |
 | R20 | Locks and counters as the core read designs them: six leases and three row locks in `NamedLock`, the three schedule locks kept, `AccountAttempt` renamed `BucketCounter` with the day counters | Decided: as the core read designs it. `NamedLock`, modeled on `GitLease`, takes the six leases and the three row locks; `ServiceJobRunLock`, `ScreenScheduledLock` and `AlertRuleLock` stay with lease fields aligned; `AccountAttempt` becomes `BucketCounter` and takes the day counters; `VoiceAuthFailure` stays. |
@@ -734,7 +736,7 @@ sections above, and the decisions the reads raised.
 | R22 | agent-code: 49 entities, 82 extension fields and nine `AgentApproval` fields out until built | Follows Q6: out until built. No further decision. |
 | R23 | The ETL: the additions it needs, and whether a Java database is migrated in place or from a second database | Decided: in place. MR Moqui starts on a copy of the Java database, the table check adds what is new, and the ETL set converts in the same database, reading legacy tables by SQL source. `moqui.etl` gains first a key map, ordered mapping sets, composite lookups and a paged SQL source. |
 | R25 | Group E of the unwritten list (written, never read) | Decided: `WorkRequirementFulfillment` and `GlAccountTypePartyDefault` are retired (the write and the screen's fields removed, the entity commented out). `TrackingCodeVisit` and `TrackingCodeOrder` stay and keep being written. |
-| R24 | Smaller ones from batch 3, each with a proposal in its file: the git object id's width; the terminal entities keyed by `userId` (fault S1); key renames in the agent, LLM and maps entities; the running-state companions; Java's `moqui.a2a` and `moqui.llm` entities left behind; a rate type of `NUMERIC(28,12)`; `InstancePreference` widened; CI status as `StatusItem`s or codes; `Definition` renamed `ReportDefinition`; one push mirror mechanism; `EmailRule` conditions as rows; one call consent pair; a record registry for the framework | open, taken together at the end |
+| R24 | Smaller ones from batch 3, each with a proposal in its file: the git object id's width; the terminal entities keyed by `userId` (fault S1); key renames in the agent, LLM and maps entities; the running-state companions; Java's `moqui.a2a` and `moqui.llm` entities left behind; a rate type of `NUMERIC(28,12)`; `InstancePreference` widened; CI status as `StatusItem`s or codes; `Definition` renamed `ReportDefinition`; one push mirror mechanism; `EmailRule` conditions as rows; one call consent pair; a record registry for the framework | listed with the others in [section 12](#12-the-smaller-questions) |
 
 ## 11. Faults found on the way
 
@@ -788,6 +790,83 @@ by this plan; they are kept here in one list, the security ones first, to be wor
 | B11 | Projects reads the `StatusUpdate` and `Message` event types the opposite way from cases when deciding what a client sees. | [Request](data-model-review/Request.md), 3 (audience) | Request | Read |
 | B12 | A framework crate writes `TerminalSession` fields that only the optional agent-code component defines. | `crates/moqui-host/src/term/audit.rs:106-124` | Framework-Comms 9 | Read |
 | B13 | `SmsSendCount.counterKey` is 40 characters and holds a prefix plus an id. | [Framework-Comms](data-model-review/Framework-Comms.md), 9 | Framework-Comms | Read |
+
+## 12. The smaller questions
+
+The questions the reads raised that are not in the decision tables above, each with its read's proposal. "Rec." is
+this plan's recommendation where it adds to or differs from the read's. The detail and evidence are in the domain
+file named.
+
+**Approved by the user on 2026-12-12 from a spot check: every row takes its proposal, and the "Rec." where there is
+one. Any of them may still be revisited: the user is letting the whole plan rest and will review it further before
+any of the work starts.**
+
+**Keys and entities**
+
+| | Domain | Question | Proposal |
+|---|---|---|---|
+| 1 | Party, Product | Identification: `PartyIdentification`, `AssetIdentification`, and `ProductIdentification` with `ProductOtherIdentification` as one entity | A sequenced id for each; legacy keys, so an ETL row each |
+| 2 | Order | `OrderRecurrence [orderId]` for `OrderHeader`'s twelve `recur*` fields; the two `template*` fields, `OrderPart`'s acknowledgement fields and a label entity for `ShipmentPackageRouteSeg` | The extension, yes; the three smaller ones as the file says |
+| 3 | Product | `InventoryCount` as an extension for the 22 count fields of `PhysicalInventory` | Yes |
+| 4 | Work | `WorkEffortProcessPolicy` as an extension keyed by `workEffortId` (it never gets a second row) | Yes |
+| 5 | Work | `EventRegistrationPolicy` is an offer with a lifecycle, not a policy | Renamed `EventRegistrationOffer` |
+| 6 | Request | `PlanSchedule [organizationPartyId]`, one schedule per organization | Rec.: a sequenced id with the organization as a field, so a second schedule for another set of facilities is possible later |
+| 7 | Request | `RequirementOrderItem` carries two meanings | As the file says |
+| 8 | People | `EmploymentChangePay` as an extension for the four salary fields of a change | Yes: they have their own read rule |
+| 9 | People | `EmploymentLeave` | Kept as history, with a sequenced id |
+| 10 | Marketing | `ContactListEmail`, a list's templates by type and date | Moved onto `ContactListPolicy` |
+| 11 | Content | `ResourceFavorite` and `ResourceTagMember` (a path in the key); `EmailMessageRemote` for `EmailMessage`'s three IMAP fields; `ReportSchedule [screenScheduledId]` for the seven fields added to `ScreenScheduled` | Sequenced ids; the two extensions |
+| 12 | Content | Git object ids are 63 characters and a key part; SHA-256 needs 64 | A wider type now, since a key's type cannot change (fault B8) |
+| 13 | Content | The terminal entities keyed by a username that can be edited | Keyed by `userId` (fault S1) |
+| 14 | Content | `Definition` and the report entities' names (`changedBy`, `lastEvaluated`, `firstPending`) | `ReportDefinition`, with the field renames in the file |
+| 15 | Comms | Key names in `moqui.agent`, `moqui.llm`, `moqui.maps` (`runId` in 169 files, `clientId`, `endpointId`, `shareId`, `importId`); `approvalId` collides with Mantle's `Approval` | Renamed for the entity, as K3 says; the largest single rename in the framework |
+| 16 | Comms | Running state on cached and configuration rows | Companions `AgentTriggerState`, `MeshRadioState`, `MapLayerSource`, `MapOverlayTiles` and six small ones |
+| 17 | Comms | `LlmUsageDaily`, `AgentToolPolicy` keys; `ChatRoom.directKey`; record cards in chat | Sequenced ids; the key a hash; a new `ChatEventRecord` |
+| 18 | Comms | `LocationTrailPoint [shareId, observedDate]` | Keeps its key: the write is an upsert on the time by design |
+| 19 | Comms | The two call consent pairs (recording, transcript), one shape | One `CallNoticeConsent` with its history |
+| 20 | Comms | `AgentCodeThread [conversationId]` as an extension, against agent-code's "extend, do not fork" | Decided with agent-code when it is built |
+
+**Fields, types and rules**
+
+| | Domain | Question | Proposal |
+|---|---|---|---|
+| 21 | Accounting, Core | The exchange rate and conversion factor type | A rate type of `NUMERIC(28,12)` (what the Rust decimal holds) on `Invoice`, `Payment`, `AcctgTrans`, `Asset`, `CurrencyRateProposal`; the legacy float `UomConversion.conversionFactor` with it, an ETL row |
+| 22 | Accounting | `PartyAcctgPreference`'s 23 new switches | A dated `AccountingPolicy` for the 13 that are accounting's; the 10 of other domains to their own policies |
+| 23 | Core | `InstancePreference.preferenceValue` is 255 characters | Widened to `text-long` now, so `AgentCodeSetting`, `DevAideSetting` and `AgentCodePolicy` can become its rows |
+| 24 | Party | `RecordContent`'s fields | `contentLocation` as `text-long`; `isImmutable`, `recordRevision`, `audienceEnumId`; the registry gains `parentEntityField`, `contentEnumTypeId`, `contentPath`; rows are ended, not deleted, so `ResourceTrash.attachmentRowJson` goes |
+| 25 | Party | A party's uploaded files | Into `RecordContent`; `PartyContent` keeps only the typed slots |
+| 26 | Party | `PartyContactMech.allowSolicitation`, a third answer to "may we send" | Derived from `PartyConsent` only; the ETL writes consent rows |
+| 27 | Order, Accounting, Product | Where `organizationPartyId` goes beyond the headers | `StoreCartAccess`, `StoreCheckout` and the child rows of orders and shipments named in the order file; `Budget`, `TaxStatement`; `AssetReceipt`, `AssetIssuance`, `AssetDetail` (an asset's owner changes when it is sold) |
+| 28 | Party, Work, Request | Where the organization is empty by rule | `CommunicationEvent` is outside the rule; `WorkEffort` for a person's own task or event; `Request` for a confidential case, and "set once" in place of "set when made". The `OrgInternal` role rows stop being written where the field replaces them |
+| 29 | Work | `WorkEffortSetting` and `PartySetting` values that hold JSON, party ids and record ids | Typed fields on the project's policy; a setting value stays a scalar (fault B7) |
+| 30 | People | `payDate` on the new payroll entities is a day | `payDay`; the legacy pair keeps `payDate` |
+| 31 | Marketing, Content, Comms | The string class fields: about 75 in the forum, public and Smithy entities, the CI `statusId`s, the LLM engine's closed sets | As each file's table classes them: a lifecycle to a `StatusItem`, a value a user sees to an enumeration, a closed set the code owns to a `*Code`. Rec.: where a file gives two answers, a `*Code` |
+| 32 | Marketing | `ForumPostState.visibility` | Split into a status and the event's `audienceEnumId` (R12) |
+| 33 | Content | `EmailRule.conditionsJson` and `actionsJson` hold ids | Rows, as `ServiceAssignmentCondition` |
+| 34 | Comms | Queue field names (`leaseExpiresDate`, `lastErrorText` in 56 files, `failText`, `nextTryDate`) | Renamed to the one set of Q8 |
+| 35 | Core | `moqui.test` entities | Outside what the compatibility check binds |
+
+**Reuse and behavior**
+
+| | Domain | Question | Proposal |
+|---|---|---|---|
+| 36 | Request | `WarrantyDecision` is an assessment by one person | Its own entity; an `Approval` only for goodwill and overrides |
+| 37 | Order | `ReturnAuthorizationDecision`: three of six values are events of the return | The approval values to the approval model; the events stay with the return |
+| 38 | People, Marketing | `PerformanceNote` (the author alone reads it) and `ForumReviewNote` | Stay entities, outside Q3 |
+| 39 | Work, Accounting | Self-approval in production and budgets (fault S3) | Closed by the approval model's contributor rule when those forms move to it |
+| 40 | Request | Tags: today a global enumeration nobody can add to | The record tag of `mantle.record` gets a definition entity with an owner organization |
+| 41 | Party | `FormInvitation` and `UserInvitation` send outside `MessageDelivery` | Through it |
+| 42 | Party | The party search document indexes `PartyNote` text | It indexes the party's note events once notes are events |
+| 43 | Product | `ProductDimension` beside `ProductUomDimension` (fault B4) | `ProductUomDimension` the record; the four readers and Marble's form moved; the ETL converts; the two legacy entities commented out |
+| 44 | Product | Legacy manufacturing BOM rows in `ProductAssoc` | Rec.: the ETL converts the rows that convert cleanly; the per-product action stays for the ones with issues |
+| 45 | Product, Marketing | `ProductCatalogOperation` (a batch with items) and the forum's receipt (scoped by actor and action, and by site) | Extensions of the `OperationReceipt` of R8, whose key takes a scope |
+| 46 | Marketing | The "As of" field of the segment previews, already approximate | Kept and labeled as an approximation |
+| 47 | Marketing | `ContactListCommStatus`, still written beside `CampaignRecipient` | The writes stop |
+| 48 | Marketing | A campaign's organization kept as a field and as a party role | The field alone |
+| 49 | Marketing, Comms | Record types whose visibility is a site's, not an organization's; and a registry for the framework, so `ChatRoom` and `AgentConversation` name a registered type | The registry admits a site rule. Rec.: no framework registry before the release; the framework's pair of fields takes the same names |
+| 50 | Order | `TestCarrierLabel`, a test double's table in every database | Kept: the demo's carrier depends on it |
+| 51 | Content | Two push mirror mechanisms, both new (fault B9) | One |
+| 52 | Comms | Java's 15 `moqui.a2a` and `moqui.llm` entities, which the migration guide does not name | Left behind, except `LlmSkill` and `LlmLesson`, converted |
 
 ## Appendix
 
