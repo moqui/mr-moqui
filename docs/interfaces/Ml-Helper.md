@@ -238,19 +238,19 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt
   link-local IPv6 address itself. Only when a new connection needs a slot is one evicted: a pending one of the group
   with the most pending, its oldest that has had 3 s to send its request (a TLS handshake, a slow link), or any of its
   own when that group holds more pending than its cap. A group's cap is its share of the pool pending connections can
-  hold (the slots not held by connections past their key, over the groups pending), or as many as it holds past its
-  key when that is more (a keyed client's burst), and at most half the pool. A newcomer of a group with a connection
+  hold (the slots not held by connections past their key, over the groups pending), at most half the pool; for a group
+  with a connection past its key, half the pool (rounded up), so a keyed client's burst stands. A newcomer of a group with a connection
   past its key may also take, at once, a pending slot of a group with none, while its own group is under its cap. When
   none may go the newcomer is answered 503 `too_many_connections` and closed (just closed, with TLS). Connections past
   their key are never evicted. So clients with no key churning connections cannot keep out a keyed client, whose
-  connection is young in a small group or a keyed one and passes its key at once, nor its bursts, which are not evicted
-  while there is room (each accepted connection reads the head it sent before the next is taken). What still can:
+  connection is young in a small group or a keyed one and passes its key at once, nor its bursts of up to half the pool,
+  which a flood of groups does not evict (each accepted connection reads the head it sent before the next is taken). What still can:
   - an attacker with at least as many groups as the pool has slots, each connection renewed within the 3 s, keeps out
     a newcomer of a group with no connection past its key; an IPv6 attacker with a /56 or a /48 has 256 or 65,536
     groups;
   - a client with no key in a keyed client's group (behind the same NAT, in the same /64) is a group that showed a
-    key: it may hold about what the keyed client holds past its key, at most half the pool, and take slots of other
-    groups' young pending connections while under that;
+    key: it may hold up to half the pool of pending connections, and take slots of other groups' young pending
+    connections while under that;
   - on the local link, a host can make as many link-local addresses as it likes, each its own group: grouping does not
     bound it.
 

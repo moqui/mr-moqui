@@ -151,3 +151,24 @@ fn a_client_with_no_key_behind_a_keyed_ones_address_cannot_lock_others_out() {
     assert!(!other.evicted(), "{} taken", more.len());
     assert!(!keyed.evicted());
 }
+
+#[test]
+fn a_keyed_clients_burst_stands_against_a_flood_of_groups() {
+    let slots = Slots::new(&Limits {
+        connections: 64,
+        pending_grace: Duration::from_secs(60),
+        ..Limits::default()
+    });
+    let keyed = slots.take(ip("10.0.0.9")).unwrap();
+    keyed.admit();
+    // eight attacker addresses fill the rest of the pool with idle connections
+    let idle: Vec<_> = (0..63)
+        .map(|n| slots.take(ip(&format!("10.0.1.{}", n % 8))).unwrap())
+        .collect();
+    assert_eq!(slots.counts(), (64, 63));
+    // the keyed client's burst of 32, none of it yet past its key: all kept, each taking an attacker's slot
+    let burst: Vec<_> = (0..32).map(|_| slots.take(ip("10.0.0.9")).unwrap()).collect();
+    assert!(burst.iter().all(|slot| !slot.evicted()));
+    assert_eq!(idle.iter().filter(|slot| slot.evicted()).count(), 32);
+    assert!(!keyed.evicted());
+}

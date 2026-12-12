@@ -19,12 +19,12 @@
 //!   on it passes the key (or, with no keys, the loopback checks), and counted in its address's group ([`group_of`]).
 //!   Evictions are made only when a new connection needs a slot: then one pending connection goes, of the group with
 //!   the most pending, its oldest that has had [`Limits::pending_grace`] to send its request, or any of its own when
-//!   its group holds more pending than its cap ([`Slots::victim`]: its share of the pool, or what it holds past its
-//!   key when more, at most half the pool), or, for a newcomer of a group that showed a key and is under its cap, one
+//!   its group holds more pending than its cap ([`Slots::victim`]: its share of the pool, at most half; half the pool
+//!   for a group that showed a key), or, for a newcomer of a group that showed a key and is under its cap, one
 //!   of a group that has not; when none may go the newcomer is answered 503 (closed, with TLS). Connections past their
 //!   key are never evicted. So clients with no key, churning connections from fewer groups than the pool holds,
 //!   cannot keep a keyed client out (nor can one behind its NAT or in its /64 take more than half the pool), and a
-//!   keyed client's own burst is not evicted while there is room. After each accept the connection reads the head it
+//!   keyed client's own burst of up to half the pool is not evicted, however many groups flood it. After each accept the connection reads the head it
 //!   may have sent before the next is taken.
 //! - **Time**: a pending connection's first request head within [`Limits::first_head_timeout`] (the TLS handshake
 //!   included); each later head within [`Limits::header_timeout`] (hyper's, which also closes a keep-alive connection
@@ -123,9 +123,9 @@ impl Slots {
     /// The pending connection to evict for a newcomer of `group`: of the group with the most pending connections, its
     /// oldest that may go. One may go once it has had [`Limits::pending_grace`] to send its request, or at once when
     /// its group holds more pending than its cap: its share of the pool pending connections can hold (the slots not
-    /// held past their key, over the groups pending, the newcomer's counted), or as many as it holds past its key when
-    /// that is more (a group that showed a key keeps its burst), and never more than half the pool (the group is an
-    /// address, not a key: a client with no key behind the same NAT or /64 gets no more). A newcomer of a group that
+    /// held past their key, over the groups pending, the newcomer's counted), at most half the pool; for a group that
+    /// showed a key, half the pool (so a keyed client's burst stands against a flood of groups; the group is an
+    /// address, not a key, so a client with no key behind the same NAT or /64 may hold that half too, and no more). A newcomer of a group that
     /// showed a key may also take, at once, a pending slot of another group that has not, while its own group has fewer
     /// pending than its cap.
     fn victim(&self, inner: &SlotsInner, group: IpAddr, now: Instant) -> Option<usize> {
@@ -137,8 +137,15 @@ impl Slots {
         let admitted = inner.open - inner.pending.len();
         let pool = self.limits.connections.saturating_sub(admitted);
         let share = (pool / groups.max(1)).max(1);
-        let half = (pool / 2).max(1);
-        let cap = |of: &IpAddr| share.max(inner.admitted.get(of).copied().unwrap_or(0)).min(half);
+        // half, rounded up: a keyed client holding one slot past its key keeps a burst of half the slots
+        let half = pool.div_ceil(2).max(1);
+        let cap = |of: &IpAddr| {
+            if inner.admitted.contains_key(of) {
+                half
+            } else {
+                share.min(half)
+            }
+        };
         let newcomer_pending = counts.get(&group).copied().unwrap_or(0);
         let newcomer_takes = inner.admitted.contains_key(&group) && newcomer_pending < cap(&group);
         let mut best: Option<(usize, usize)> = None;
