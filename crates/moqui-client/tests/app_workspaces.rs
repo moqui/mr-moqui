@@ -56,27 +56,32 @@ fn inline_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// A manifest's patches of crates.io crates, each by where it comes from: a git repository at a revision, or a
-/// directory, made absolute against the manifest's own.
+/// directory, made absolute against the manifest's own. A crate named twice fails, as cargo fails to read the manifest.
 fn patches(manifest: &Path) -> BTreeMap<String, String> {
     let dir = manifest.parent().unwrap();
-    table(&read(manifest), "patch.crates-io")
-        .into_iter()
-        .map(|line| {
-            let (name, spec) = line.split_once('=').unwrap_or_else(|| panic!("{line}"));
-            let source = if let Some(path) = inline_value(spec, "path") {
-                let full = dir.join(path);
-                let full = full
-                    .canonicalize()
-                    .unwrap_or_else(|err| panic!("{}: {err}", full.display()));
-                format!("path {}", full.display())
-            } else {
-                let git = inline_value(spec, "git").unwrap_or_else(|| panic!("no git or path: {line}"));
-                let rev = inline_value(spec, "rev").unwrap_or_else(|| panic!("a git patch with no rev: {line}"));
-                format!("git {git} {rev}")
-            };
-            (name.trim().to_string(), source)
-        })
-        .collect()
+    let mut found = BTreeMap::new();
+    let text = read(manifest);
+    let pairs = table(&text, "patch.crates-io").into_iter().map(|line| {
+        let (name, spec) = line.split_once('=').unwrap_or_else(|| panic!("{line}"));
+        let source = if let Some(path) = inline_value(spec, "path") {
+            let full = dir.join(path);
+            let full = full
+                .canonicalize()
+                .unwrap_or_else(|err| panic!("{}: {err}", full.display()));
+            format!("path {}", full.display())
+        } else {
+            let git = inline_value(spec, "git").unwrap_or_else(|| panic!("no git or path: {line}"));
+            let rev = inline_value(spec, "rev").unwrap_or_else(|| panic!("a git patch with no rev: {line}"));
+            format!("git {git} {rev}")
+        };
+        (name.trim().to_string(), source)
+    });
+    for (name, source) in pairs {
+        if let Some(before) = found.insert(name.clone(), source) {
+            panic!("{} patches {name} twice (first {before})", manifest.display());
+        }
+    }
+    found
 }
 
 /// The manifests under `crates/` of a workspace of their own that build the framework (a path dependency on
