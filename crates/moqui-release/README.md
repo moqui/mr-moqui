@@ -9,8 +9,9 @@ The release tools, run by `./moq` (scripts/moq/release.sh), in a binary of their
 - `version`: `./moq release-version` sets a version in every place the audit checks.
 - `tag`: `./moq release-tag` tags `v<version>` and the release branch in each repository of the release.
 - `notices`: the third-party notices of one binary of the workspace (`--package`, its `--features` and `--target`):
-  the crates `cargo tree -e normal` lists for that build, each one's licence and notice files (a git crate's
-  workspace's too, and ggml's notice for candle's ported kernels), each text once with the crates it covers. `./moq
+  the crates `cargo tree -e normal,no-proc-macro` lists for that build (after `cargo fetch --locked`), each one's
+  licence and notice files (a git crate's workspace's too, the deeper files of a few crates, and ggml's notice for
+  candle's ported code), each text once with the crates it covers. `./moq
   archive --ml-helper-downloads` puts the ML helpers' in their downloads as `THIRD-PARTY-NOTICES.txt`
   ([Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers)).
 

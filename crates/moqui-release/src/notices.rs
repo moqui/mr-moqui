@@ -50,8 +50,14 @@ pub struct Linked {
 ///
 /// # Errors
 ///
-/// cargo tree or cargo metadata fails (both run `--locked --offline`), or a crate linked is not in the metadata.
+/// cargo fetch, cargo tree or cargo metadata fails (tree and metadata run `--locked --offline` after the fetch), or a
+/// crate linked is not in the metadata.
 pub fn run(opts: &Options) -> Result<String, String> {
+    // every crate of the lock on disk first, so the offline reads find each one's files (a fresh CARGO_HOME, a CI job)
+    let fetch = cmd::run(&opts.root, "cargo", &["fetch", "--locked"])?;
+    if !fetch.ok {
+        return Err(format!("cargo fetch --locked: {}", fetch.error_text()));
+    }
     let linked = linked_names(opts)?;
     // every feature, so the optional crates a build's features link are among them
     let packages = licenses::cargo_packages_with(&opts.root, &opts.root.join("Cargo.toml"), &["--all-features"])?;
@@ -88,14 +94,14 @@ pub fn run(opts: &Options) -> Result<String, String> {
 }
 
 /// The cargo tree command for `opts`: the crates built into the package's binary (normal dependencies, so no build
-/// scripts' or tests'), for its features and target.
+/// scripts', tests' or proc macros', which run at build time and ship nothing), for its features and target.
 fn command_of(opts: &Options) -> Vec<String> {
     let mut args: Vec<String> = [
         "tree",
         "-p",
         &opts.package,
         "-e",
-        "normal",
+        "normal,no-proc-macro",
         "--prefix",
         "none",
         "--format",
@@ -189,15 +195,37 @@ pub fn workspace_above(dir: &Path) -> Option<PathBuf> {
     })
 }
 
-/// A package's licence and notice texts, labelled by their files: its own, the one its `license-file` names, and for
-/// a crate from git its workspace root's, which cargo packages for crates.io but a git checkout does not.
+/// Licence files deeper in a crate than [`licence_files`] looks, by crate: the notices of code a crate vendors or
+/// derives from another project (Unicode's tables, aws-lc's C and its Fiat code, a vendored crate).
+const EXTRA_FILES: &[(&str, &str)] = &[
+    ("regex-syntax", "src/unicode_tables/LICENSE-UNICODE"),
+    ("aws-lc-sys", "aws-lc/LICENSE"),
+    ("aws-lc-sys", "aws-lc/third_party/fiat/LICENSE"),
+    ("aws-lc-fips-sys", "aws-lc/LICENSE"),
+    ("minijinja", "src/vendor/self_cell/LICENSE"),
+    ("tracing-core", "src/spin/LICENSE"),
+];
+
+/// The files of [`EXTRA_FILES`] for the crate `name` in `dir`, those that are there.
+pub fn extra_files(name: &str, dir: &Path) -> Vec<PathBuf> {
+    EXTRA_FILES
+        .iter()
+        .filter(|(crate_name, _)| *crate_name == name)
+        .map(|(_, file)| dir.join(file))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// A package's licence and notice texts, labelled by their files: its own, the one its `license-file` names, the
+/// deeper ones [`EXTRA_FILES`] names, and for a crate from git its workspace root's, which cargo packages for crates.io
+/// but a git checkout does not.
 fn texts_of(package: &Package) -> Vec<(String, String)> {
     let Some(dir) = package.manifest.parent() else {
         return Vec::new();
     };
     let mut files = licence_files(dir);
-    if let Some(file) = &package.license_file {
-        let path = dir.join(file);
+    let named = package.license_file.iter().map(|file| dir.join(file));
+    for path in named.chain(extra_files(&package.name, dir)) {
         if path.is_file() && !files.contains(&path) {
             files.push(path);
         }
@@ -253,9 +281,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.";
 
-/// The crates whose code ports another project's without carrying its notice, and that notice: candle's CUDA and
-/// Metal kernels adapt ggml's and llama.cpp's (MIT, the ggml authors), where candle-vulkan-kernels has `LICENSE-ggml`.
+/// The crates whose code ports another project's without carrying its notice, and that notice: candle-core's quantized
+/// CPU code and candle's CUDA and Metal kernels adapt ggml's and llama.cpp's (MIT, the ggml authors), where
+/// candle-vulkan-kernels has `LICENSE-ggml`.
 const PORTED: &[(&str, &str, &str)] = &[
+    (
+        "candle-core",
+        "ggml's MIT licence (its quantized types and CPU kernels port ggml's)",
+        GGML_MIT,
+    ),
     (
         "candle-kernels",
         "ggml's MIT licence (its CUDA kernels adapt ggml's and llama.cpp's)",
@@ -300,6 +334,18 @@ THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMP
 WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.";
+
+/// The Apache License 2.0's standard text, for a crate under it that carries no file.
+const APACHE_2_0: &str = include_str!("Apache-2.0.txt");
+
+/// Whether the package's licence expression names `id` (`MIT/Apache-2.0` and `(MIT OR Zlib)` as well as `MIT`).
+pub fn names_licence(package: &Package, id: &str) -> bool {
+    package.license.as_deref().is_some_and(|expression| {
+        expression
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == '+'))
+            .any(|word| word == id)
+    })
+}
 
 const RULE: &str = "========================================================================";
 
@@ -385,15 +431,20 @@ pub fn render(title: &str, command: &str, ours: &[String], crates: &[Linked]) ->
                 package.license_text()
             ));
         }
-        if bare.iter().any(|l| {
-            l.package
-                .license
-                .as_deref()
-                .is_some_and(|e| e.split_whitespace().any(|w| w == "MIT"))
-        }) {
+        if bare.iter().any(|l| names_licence(&l.package, "MIT")) {
             out.push_str(&format!(
                 "\nThe MIT licence's terms, for those under MIT:\n\n{MIT_TERMS}\n"
             ));
+        }
+        if bare.iter().any(|l| names_licence(&l.package, "Apache-2.0")) {
+            let apache = normalize(APACHE_2_0);
+            match texts.iter().position(|(text, _)| *text == apache) {
+                Some(n) => out.push_str(&format!(
+                    "\nThe Apache License 2.0, for those under it, is [{}] above.\n",
+                    n + 1
+                )),
+                None => out.push_str(&format!("\nThe Apache License 2.0, for those under it:\n\n{apache}\n")),
+            }
         }
         out.push_str("\nAny other licence named is the standard text at https://spdx.org/licenses/.\n");
     }

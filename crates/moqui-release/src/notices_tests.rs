@@ -197,7 +197,7 @@ fn the_tree_command_names_the_features_and_target_and_stays_offline() {
     };
     assert_eq!(
         command_of(&opts).join(" "),
-        "tree -p moqui-ml-helper -e normal --prefix none --format {p} --features vulkan --target x86_64-pc-windows-msvc --locked --offline"
+        "tree -p moqui-ml-helper -e normal,no-proc-macro --prefix none --format {p} --features vulkan --target x86_64-pc-windows-msvc --locked --offline"
     );
     let plain = Options {
         package: "moqui-ml-helper".to_string(),
@@ -215,7 +215,66 @@ fn candles_cuda_and_metal_kernels_get_ggmls_notice_which_vulkans_carries() {
     assert_eq!(ported_notices("candle-metal-kernels", &[]).len(), 1);
     // once there, not again; and no other crate
     assert!(ported_notices("candle-kernels", &added).is_empty());
-    assert!(ported_notices("candle-core", &[]).is_empty());
+    assert!(ported_notices("candle-nn", &[]).is_empty());
+    // candle-core's quantized CPU code ports ggml's too, so a CPU-only helper carries the notice
+    assert_eq!(ported_notices("candle-core", &[]).len(), 1);
     // the text is candle-vulkan-kernels' LICENSE-ggml, so the notices print it once for all three
     assert_eq!(normalize(GGML_MIT), GGML_MIT);
+}
+
+#[test]
+fn a_crates_deeper_licence_files_are_taken_by_name() {
+    let dir = scratch("extra-files");
+    std::fs::create_dir_all(dir.join("src/unicode_tables")).unwrap();
+    std::fs::write(dir.join("src/unicode_tables/LICENSE-UNICODE"), "Unicode terms").unwrap();
+    std::fs::write(dir.join("LICENSE-MIT"), "MIT terms").unwrap();
+    assert_eq!(
+        extra_files("regex-syntax", &dir),
+        [dir.join("src/unicode_tables/LICENSE-UNICODE")]
+    );
+    assert!(extra_files("regex", &dir).is_empty());
+    let package = package(
+        "regex-syntax",
+        "MIT OR Apache-2.0",
+        Some("registry+x"),
+        &dir.join("Cargo.toml"),
+    );
+    let labels: Vec<String> = texts_of(&package).into_iter().map(|(label, _)| label).collect();
+    assert_eq!(labels, ["LICENSE-MIT", "src/unicode_tables/LICENSE-UNICODE"]);
+}
+
+#[test]
+fn a_bare_crates_licence_is_read_from_any_spelling_of_its_expression() {
+    let bare = |license: &str| package("bare", license, Some("registry+x"), Path::new("/nowhere/Cargo.toml"));
+    assert!(names_licence(&bare("MIT/Apache-2.0"), "MIT"));
+    assert!(names_licence(&bare("MIT/Apache-2.0"), "Apache-2.0"));
+    assert!(names_licence(&bare("(Zlib OR Apache-2.0)"), "Apache-2.0"));
+    assert!(!names_licence(&bare("MIT-0"), "MIT"));
+    assert!(!names_licence(&bare("Apache-2.0 WITH LLVM-exception"), "MIT"));
+    // the Apache text is written for a bare Apache crate, or pointed at when a crate's file already has it
+    let lone = Linked {
+        package: bare("Apache-2.0"),
+        texts: Vec::new(),
+    };
+    let text = render("T", "tree", &[], std::slice::from_ref(&lone));
+    assert!(text.contains("The Apache License 2.0, for those under it:"), "{text}");
+    assert!(
+        text.contains("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"),
+        "{text}"
+    );
+    let with_file = Linked {
+        package: package(
+            "other",
+            "Apache-2.0",
+            Some("registry+x"),
+            Path::new("/nowhere/Cargo.toml"),
+        ),
+        texts: vec![("LICENSE-APACHE".to_string(), normalize(APACHE_2_0))],
+    };
+    let text = render("T", "tree", &[], &[lone, with_file]);
+    assert!(
+        text.contains("The Apache License 2.0, for those under it, is [1] above."),
+        "{text}"
+    );
+    assert_eq!(text.matches("TERMS AND CONDITIONS FOR USE").count(), 1, "{text}");
 }
