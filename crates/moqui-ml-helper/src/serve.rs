@@ -594,12 +594,29 @@ impl Served {
                 continue;
             }
             let timeout = job.timeout.unwrap_or(self.engine.config().call_timeout);
+            // the cancel is looked at and the call sent under one lock, so a stop that came first is never raced by
+            // the call's start: a call stopped before it was sent is not run, as the engine answers one stopped before
+            // it starts (an ask still runs it, its callbacks answering false)
+            let mut calls = lock(&self.calls);
+            if calls.get(&call).and_then(|state| state.cancel) == Some(false) {
+                calls.remove(&call);
+                drop(calls);
+                let stopped = w::SessionError {
+                    model: held.session.model().to_string(),
+                    mode: held.session.mode(),
+                    kind: w::ErrorKind::Interrupted("it was stopped before it started".to_string()),
+                };
+                self.out
+                    .send(Envelope::on_session(Some(call), held.id, Body::Failed(stopped)));
+                continue;
+            }
             let pending = held.session.send_within(job.request.into(), timeout);
             let seq = pending.seq();
-            let cancel = lock(&self.calls).get_mut(&call).and_then(|state| {
+            let cancel = calls.get_mut(&call).and_then(|state| {
                 state.seq = Some(seq);
                 state.cancel
             });
+            drop(calls);
             if let Some(ask) = cancel {
                 held.session.stop_call(seq, ask);
             }
