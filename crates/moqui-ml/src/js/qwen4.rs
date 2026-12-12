@@ -24,7 +24,9 @@
 //! a caller choosing it itself (`logits()`, then `accept(id)`).
 //!
 //! `model.step(contexts, options)` steps several contexts at once (each one's options, or one for all), the model run
-//! once over all of their tokens: each one's tokens.
+//! once over all of their tokens: each one's tokens. A context's `queue(ids)` gives it a prompt that its steps run a
+//! piece at a time in that same call (deciding no token until it is done), so a long prompt does not hold up the
+//! others' tokens; `queued` is what is left of it, `drop_queued()` drops that.
 //!
 //! A context's `park(sharing)` copies it to host memory, a `Qwen4Parked` (its caches' copy taken from `sharing`, one
 //! parked with it, where that holds it), and `parked.resume(slot)` writes it back into the caches of `slot`, a context,
@@ -303,6 +305,19 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let ids = ids_at(s, 0, "Qwen4Context.prefill")?;
         q.context.borrow_mut().prefill(&q.model, &ids)?;
         Ok(Value::Undefined)
+    })?;
+    func(context, ml, &sequence_proto, "queue", 1, |s, _| {
+        let q = this_sequence(s, "queue")?;
+        let ids = ids_at(s, 0, "Qwen4Context.queue")?;
+        q.context.borrow_mut().queue(&ids)?;
+        Ok(Value::Undefined)
+    })?;
+    func(context, ml, &sequence_proto, "drop_queued", 0, |s, _| {
+        this_sequence(s, "drop_queued")?.context.borrow_mut().drop_queued();
+        Ok(Value::Undefined)
+    })?;
+    getter(context, ml, &sequence_proto, "queued", |s, _| {
+        Ok(Value::from(this_sequence(s, "queued")?.context.borrow().queued() as f64))
     })?;
     func(context, ml, &sequence_proto, "step", 1, |s, _| {
         let q = this_sequence(s, "step")?;

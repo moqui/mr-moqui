@@ -30,6 +30,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::transaction::TransactionAttribute;
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -138,7 +139,7 @@ fn due(rows: &[EntityValue], now: i64) -> Vec<&EntityValue> {
     picked
 }
 
-/// Claim the due rows for `owner`. Each claim is a compare-and-set on the status and lease, so two nodes never run
+/// Claim the due rows for `owner`. Each claim locks the row and checks its status and lease, so two nodes never run
 /// one row.
 fn claim(facade: &EntityFacade, owner: &str, now: i64) -> Result<Vec<Effect>, Error> {
     let rows = facade
@@ -159,23 +160,35 @@ fn claim(facade: &EntityFacade, owner: &str, now: i64) -> Result<Vec<Effect>, Er
     {
         let effect_id = text_of(row, "effectId").unwrap_or_default();
         let status = text_of(row, "statusId").unwrap_or_default();
+        let lease_end = millis_of(row, "leaseExpireDate");
         let attempt = int_of(row, "attemptCount").unwrap_or(0) + 1;
-        let mut find = facade
-            .find(EFFECT)?
-            .eq("effectId", Value::string(&effect_id))
-            .eq("statusId", Value::string(&status))
-            .disable_authz();
-        find = match millis_of(row, "leaseExpireDate") {
-            Some(end) => find.eq("leaseExpireDate", stamp(end)),
-            None => find.condition(Condition::is_null("leaseExpireDate")),
-        };
-        let changed = find.update_all([
-            ("statusId".to_string(), Value::string(RUNNING)),
-            ("leaseOwner".to_string(), Value::string(owner)),
-            ("leaseExpireDate".to_string(), stamp(now + LEASE_MILLIS)),
-            ("attemptCount".to_string(), Value::I64(attempt)),
-        ])?;
-        if changed == 0 {
+        // read FOR UPDATE and checked in a transaction of its own, committed before the effect runs: an entity
+        // update_all reads and then writes by key, so two nodes could both claim the row (plans/Data-Model-Review.md,
+        // fault T9; as the chat bridge's claim)
+        let changed = facade
+            .transactions_for(EFFECT)?
+            .run(TransactionAttribute::ForceNew, None, || {
+                let current = facade
+                    .find(EFFECT)?
+                    .eq("effectId", Value::string(&effect_id))
+                    .use_cache(false)
+                    .for_update(true)
+                    .disable_authz()
+                    .one()?;
+                let Some(mut current) = current else { return Ok(false) };
+                if text_of(&current, "statusId").unwrap_or_default() != status
+                    || millis_of(&current, "leaseExpireDate") != lease_end
+                {
+                    return Ok(false);
+                }
+                current.set("statusId", Value::string(RUNNING));
+                current.set("leaseOwner", Value::string(owner));
+                current.set("leaseExpireDate", stamp(now + LEASE_MILLIS));
+                current.set("attemptCount", Value::I64(attempt));
+                current.update(facade)?;
+                Ok(true)
+            })?;
+        if !changed {
             continue;
         }
         claimed.push(Effect {

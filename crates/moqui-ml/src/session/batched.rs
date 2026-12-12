@@ -21,8 +21,9 @@
 //!
 //! A call's stop or deadline reaches it alone: its `onToken` answers `false` and the script ends it at the next step
 //! (its reply answered as stopped, or past its deadline as interrupted); the script is interrupted only when a step
-//! outlasts every call's deadline, or the session is closed. Tokens go to their callers without waiting for room: a
-//! slow caller does not hold up the others' steps.
+//! outlasts every call's deadline, or the session is closed. `onToken()` with no token sends nothing and answers the
+//! same, so a call still in its prompt (run a piece a step) is ended there. Tokens go to their callers without waiting
+//! for room: a slow caller does not hold up the others' steps.
 
 use std::collections::VecDeque;
 
@@ -321,7 +322,8 @@ fn step(
 }
 
 /// A call's `onToken(token)`: each token a chunk to its caller, sent without waiting for room; `false` once the call
-/// was stopped, its caller went away, its deadline passed, or it was answered.
+/// was stopped, its caller went away, its deadline passed, or it was answered. With no token it sends nothing (a call
+/// asking whether it goes on).
 fn job_callback(
     cx: &mut Context,
     seq: u64,
@@ -348,6 +350,9 @@ fn job_callback(
                     return Ok(Value::Bool(false));
                 }
                 let token = scope.arg(0);
+                if matches!(token, Value::Undefined) {
+                    return Ok(Value::Bool(true));
+                }
                 let token = js_to_json(scope, &token).map_err(|e| type_error(scope, &format!("onToken: {e}")))?;
                 tokens.set(tokens.get() + 1);
                 let reply = channel.borrow().clone();

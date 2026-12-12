@@ -15,7 +15,7 @@
 //! Recording a session (plans/archive/Terminal-Fancy2.md §4.5, D2): the one exception to "what is shown is never recorded",
 //! so it is opt-in, always shown and bounded. `terminal@recording` is `offer` (the owner starts and stops it, or a
 //! profile's `record="true"` starts its sessions recorded), `always` (every host session from its start, which the owner
-//! cannot stop) or `off`. A recording is an asciicast file under `runtime/terminal/recordings/<username>/`, `0600` in a
+//! cannot stop) or `off`. A recording is an asciicast file under `runtime/terminal/recordings/<userId>/`, `0600` in a
 //! `0700` directory, owned by the server's OS user, and a `moqui.terminal.TerminalRecording` row. Only its owner plays
 //! it; an administrator lists and deletes recordings and never plays them. They expire after `recording-days`, and one
 //! stops at `recording-max-mb`. The server's pump writes a session in process, the holder a held one.
@@ -29,7 +29,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_lib::object::{to_plain_string, Value};
 
 use super::record::Keep;
-use super::services::{answer, factory, refuse, text, username, Out};
+use super::services::{answer, factory, refuse, text, user_id_of, username, usernames_of, Out};
 use super::session::{Kind, Recording, Session};
 
 const ENTITY: &str = "moqui.terminal.TerminalRecording";
@@ -58,9 +58,10 @@ pub(super) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::R
     Ok(())
 }
 
-/// The directory of `username`'s recordings.
-fn dir_of(factory: &ExecutionContextFactory, username: &str) -> PathBuf {
-    let safe: String = username
+/// The directory of the recordings of the account `user_id` (by its id, never its username, which may change and be
+/// given to another account: plans/Data-Model-Review.md, fault S1).
+fn dir_of(factory: &ExecutionContextFactory, user_id: &str) -> PathBuf {
+    let safe: String = user_id
         .chars()
         .map(|ch| {
             if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '@') {
@@ -118,7 +119,11 @@ pub(crate) fn start(
     if session.recording().is_some() {
         return Ok(());
     }
-    let path = next_file(&dir_of(factory, &session.username), &session.id);
+    let owner_id = factory
+        .entity()
+        .and_then(|facade| user_id_of(&facade, &session.username))
+        .ok_or_else(|| format!("{} has no account to keep a recording for", session.username))?;
+    let path = next_file(&dir_of(factory, &owner_id), &session.id);
     route(
         factory,
         session,
@@ -137,7 +142,7 @@ pub(crate) fn start(
         let mut row = facade.make_value(ENTITY)?;
         row.set("recordingId", Value::string(&id));
         row.set("terminalSessionId", Value::string(&session.id));
-        row.set("username", Value::string(&session.username));
+        row.set("userId", Value::string(&owner_id));
         row.set("title", Value::string(&session.info().title));
         row.set("location", Value::string(&location));
         row.set("fromDate", moqui_core::user::now_value());
@@ -275,43 +280,60 @@ pub(crate) fn reload(factory: Weak<ExecutionContextFactory>, session: Arc<Sessio
     });
 }
 
-/// A recording's row as a list shows it.
-fn listed(row: &moqui_core::entity::EntityValue) -> serde_json::Value {
+/// A recording's row as a list shows it, with its owner's username now (from `names`, by user id).
+fn listed(row: &moqui_core::entity::EntityValue, names: &BTreeMap<String, String>) -> serde_json::Value {
     let text = |key: &str| row.get(key).map(to_plain_string).unwrap_or_default();
     serde_json::json!({
-        "recordingId": text("recordingId"), "sessionId": text("terminalSessionId"), "username": text("username"),
+        "recordingId": text("recordingId"), "sessionId": text("terminalSessionId"),
+        "username": names.get(&text("userId")).cloned().unwrap_or_default(),
         "title": text("title"), "fromDate": text("fromDate"), "thruDate": text("thruDate"),
         "bytes": row.get("bytes").map(to_plain_string).and_then(|bytes| bytes.parse::<i64>().ok()),
         "forced": text("forced") == "Y",
     })
 }
 
-fn rows(facade: &EntityFacade, username: Option<&str>) -> Result<Vec<serde_json::Value>, moqui_core::context::Error> {
+fn rows(facade: &EntityFacade, user_id: Option<&str>) -> Result<Vec<serde_json::Value>, moqui_core::context::Error> {
     let mut find = facade
         .find(ENTITY)?
         .order_by("fromDate", true)
         .limit(500)
         .disable_authz();
-    if let Some(username) = username {
-        find = find.eq("username", Value::string(username));
+    if let Some(user_id) = user_id {
+        find = find.eq("userId", Value::string(user_id));
     }
-    Ok(find.list()?.values().iter().map(listed).collect())
+    let found = find.list()?;
+    let ids: Vec<String> = found
+        .values()
+        .iter()
+        .filter_map(|row| row.get("userId").map(to_plain_string))
+        .collect();
+    let names = usernames_of(facade, &ids);
+    Ok(found.values().iter().map(|row| listed(row, &names)).collect())
+}
+
+/// The signed-in user's account id, or a refusal.
+fn own_id() -> Result<String, Out> {
+    username()?;
+    match moqui_core::user::current_user_id() {
+        Ok(Some(user_id)) if !user_id.is_empty() => Ok(user_id),
+        _ => Err(refuse("notSignedIn", "Sign in to use the terminal")),
+    }
 }
 
 /// `find#TerminalRecordings`: the caller's own recordings, newest first.
 pub fn find_terminal_recordings(_parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
-    let username = match username() {
-        Ok(username) => username,
+    let user_id = match own_id() {
+        Ok(user_id) => user_id,
         Err(refused) => return refused,
     };
-    answer("recordings", &serde_json::Value::Array(rows(facade, Some(&username))?))
+    answer("recordings", &serde_json::Value::Array(rows(facade, Some(&user_id))?))
 }
 
 /// `get#TerminalRecording`: where one of the caller's own recordings is, for the Terminal to play or download; nobody
 /// else's, an administrator's included (D2).
 pub fn get_terminal_recording(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
-    let username = match username() {
-        Ok(username) => username,
+    let user_id = match own_id() {
+        Ok(user_id) => user_id,
         Err(refused) => return refused,
     };
     let row = facade
@@ -319,7 +341,7 @@ pub fn get_terminal_recording(parameters: &BTreeMap<String, Value>, facade: &Ent
         .eq("recordingId", Value::string(text(parameters, "recordingId")))
         .disable_authz()
         .one()?
-        .filter(|row| row.get("username").map(to_plain_string).as_deref() == Some(username.as_str()));
+        .filter(|row| row.get("userId").map(to_plain_string).as_deref() == Some(user_id.as_str()));
     let Some(row) = row else {
         return refuse("notFound", "No such recording");
     };
@@ -328,7 +350,11 @@ pub fn get_terminal_recording(parameters: &BTreeMap<String, Value>, facade: &Ent
         return refuse("notFound", "That recording's file is gone");
     }
     let mut out = BTreeMap::from([("location".to_string(), Value::string(format!("file:{location}")))]);
-    out.insert("recording".to_string(), moqui_lib::json::from_json(&listed(&row)));
+    let names = BTreeMap::from([(user_id.clone(), username().unwrap_or_default())]);
+    out.insert(
+        "recording".to_string(),
+        moqui_lib::json::from_json(&listed(&row, &names)),
+    );
     Ok(out)
 }
 
@@ -375,8 +401,8 @@ pub fn delete_terminal_recording(parameters: &BTreeMap<String, Value>, facade: &
     };
     remove(facade, &row)?;
     tracing::info!(
-        "terminal recording {id} of {} deleted by an administrator",
-        row.get("username").map(to_plain_string).unwrap_or_default()
+        "terminal recording {id} of the account {} deleted by an administrator",
+        row.get("userId").map(to_plain_string).unwrap_or_default()
     );
     Ok(BTreeMap::new())
 }

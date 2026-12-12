@@ -1359,7 +1359,8 @@ fn a_cpu_session_runs_on_candle_whatever_the_engine_unless_its_model_asks_for_fl
 }
 
 /// A model whose script steps its calls together (`start`, `step`): a step of 20 ms gives each job a token, and a job
-/// ends after its `steps` steps or once its callback answers `false`; `info` counts its resets, its starts and the most
+/// ends after its `steps` steps or once its callback answers `false`; one with a `prompt` first spends that many steps
+/// in it, asking its callback without a token whether it goes on. `info` counts its resets, its starts and the most
 /// jobs a step had.
 const BATCHES: &str = r"
 ({
@@ -1369,13 +1370,18 @@ const BATCHES: &str = r"
   generate(m) { return {text: 'alone', finish: 'stop'} },
   start(m, messages, opts, onToken) {
     m.started++;
-    return {left: opts.steps || 3, onToken, text: '', stopped: false};
+    return {left: opts.steps || 3, prompt: opts.prompt || 0, onToken, text: '', stopped: false};
   },
   step(m, jobs) {
     m.most = Math.max(m.most, jobs.length);
     const t = Date.now();
     while (Date.now() - t < 20) {}
     return jobs.map((j) => {
+      if (j.prompt > 0) {
+        j.prompt--;
+        if (j.onToken() === false) j.stopped = true;
+        return j.stopped ? {text: j.text, finish: 'stop'} : null;
+      }
       if (j.onToken('x') === false) j.stopped = true; else j.text += 'x';
       j.left--;
       return j.stopped || j.left <= 0 ? {text: j.text, finish: j.stopped ? 'stop' : 'length'} : null;
@@ -1492,6 +1498,52 @@ fn a_stop_on_a_shared_model_reaches_its_own_call() {
         }
     });
     assert_eq!(info_of(&b)["most"], 2);
+}
+
+/// A call in its prompt (its script asking `onToken()` without a token each step, which sends nothing) is ended there
+/// by its stop, long before its prompt would end, while the other call goes on.
+#[test]
+fn a_stop_reaches_a_call_in_its_prompt() {
+    let scratch = Scratch::new("batch-prompt-stop");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let model = batching(&scratch);
+    let a = engine.open(&model, "a", serde_json::json!({})).expect("a opens");
+    let b = engine.open(&model, "b", serde_json::json!({})).expect("b joins");
+    std::thread::scope(|s| {
+        let other = s.spawn(|| b.send(steps(12)).wait());
+        let started = Instant::now();
+        let pending = a.send(Request::Generate {
+            messages: serde_json::json!([]),
+            options: serde_json::json!({"prompt": 500, "steps": 3}),
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        a.stop();
+        match pending.wait() {
+            Ok(Response::Generated {
+                result,
+                stopped,
+                tokens,
+            }) => {
+                assert!(stopped);
+                assert_eq!(
+                    (tokens, &result["finish"], &result["text"]),
+                    (0, &serde_json::json!("stop"), &serde_json::json!(""))
+                );
+            }
+            other => panic!("a: {other:?}"),
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "ended in its prompt, not after its 500 steps"
+        );
+        match other.join().expect("b") {
+            Ok(Response::Generated { result, stopped, .. }) => {
+                assert!(!stopped);
+                assert_eq!(result["text"], "x".repeat(12), "{result}");
+            }
+            other => panic!("b: {other:?}"),
+        }
+    });
 }
 
 /// A shared model whose settings set no `contexts` is shared among as many sessions as its loaded model says (Qwen4's

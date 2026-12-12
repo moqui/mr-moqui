@@ -49,13 +49,14 @@ next caller of the session its model (the framework's chat script keeps its conv
 A chat model whose catalog settings say `batches` (Qwen4) is shared: up to `contexts` sessions (with none set, as many
 as its loaded model says as its own `contexts`, one until it has loaded: Qwen4's plan's number) hold one loaded model
 at once (their callers join it rather than load another; past them a caller waits for a place), and its script steps
-their calls together. It has `start(model, messages, opts, onToken)`, which runs a call's prompt in and gives back a
-job of its own, and `step(model, jobs)`, a step of every running call that streams each one's tokens through its own
-`onToken` and answers, aligned with the jobs, a finished call's result or `null` for one that goes on; calls start
-between steps. A call's stop or deadline reaches it alone (its `onToken` answers `false`, the script ends it at the
-next step; past its deadline its answer is an interruption), and its tokens go to its caller without waiting on a
-slow one. The model's `reset` runs when the last session leaves. The session's interrupt stops a script that does
-not return. Wrap each step of a loop in `ec.ml.scope` ([Memory](#memory)).
+their calls together. It has `start(model, messages, opts, onToken)`, which takes a call's prompt (Qwen4's queues it,
+to run a piece a step) and gives back a job of its own, and `step(model, jobs)`, a step of every running call that
+streams each one's tokens through its own `onToken` and answers, aligned with the jobs, a finished call's result or
+`null` for one that goes on; calls start between steps. A call's stop or deadline reaches it alone (its `onToken`
+answers `false`, the script ends it at the next step; past its deadline its answer is an interruption), and its tokens
+go to its caller without waiting on a slow one. `onToken()` with no token sends nothing and answers the same, so a
+call still in its prompt is ended there. The model's `reset` runs when the last session leaves. The session's
+interrupt stops a script that does not return. Wrap each step of a loop in `ec.ml.scope` ([Memory](#memory)).
 
 ```js
 ({
@@ -299,8 +300,13 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   one each), the block drafting for all of them a round at a time and the model run once over all of their tokens,
   each one's tokens in order. The contexts must have caches of their own (not snapshots of one another). On two
   16 GB GPUs four contexts stepped together give about 1.6 times the tokens a second of one at a time, eight about 2
-  times.
-- A `Qwen4Context`: `prefill(ids)` runs tokens after the context's; `step({temperature, top_k, top_p, min_p,
+  times. A context with a prompt queued runs a piece of it in the same call and gives no tokens: the step's prompt
+  rows are `prefill_chunk` (512) less the others' rows, the shortest prompt first, so the others keep getting tokens
+  while a long prompt runs (beside a 100k-token prompt, a decoding context's longest wait about a quarter of a
+  second), and a context alone runs its prompt in the chunks `prefill` would.
+- A `Qwen4Context`: `prefill(ids)` runs tokens after the context's (what is queued first); `queue(ids)` queues them
+  instead, a prompt its steps run a piece at a time (the model's `step`, or its own), `queued` what is left of it and
+  `drop_queued()` dropping that (a call stopped in its prompt); `step({temperature, top_k, top_p, min_p,
   presence_penalty, repetition_penalty, drafts})` decides the next tokens and gives them (one, or with `drafts` the
   block's drafts the model keeps and the token after them, by speculative sampling when sampling, so they follow the
   model's distribution); `logits()` the next token's logits `(vocab,)` and `accept(id)` a caller's own choice of it

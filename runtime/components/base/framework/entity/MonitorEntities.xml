@@ -253,6 +253,8 @@
         <field name="verificationStatus" type="text-short"><description>Verified, Failed or Inconclusive</description></field>
         <relationship type="one" related="moqui.monitor.RecoveryDecision"/>
         <index name="MON_ACTION_SCOPE"><index-field name="scopeKey"/><index-field name="statusId"/></index>
+        <!-- unique: one action a decision, though two members persist it at once (plans/Data-Model-Review.md, fault T5) -->
+        <index name="MON_ACTION_IDEM_UQ" unique="true"><index-field name="idempotencyKey"/></index>
     </entity>
     <entity entity-name="RecoveryVerification" package="moqui.monitor" use="transactional" cache="never">
         <field name="actionId" type="id" is-pk="true"/>

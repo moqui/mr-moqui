@@ -414,6 +414,16 @@ fn caches(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
 /// without them).
 const STEP_STATES: u64 = 4;
 
+/// The most rows a call of the model runs: a prompt's chunk and, beside it, each context's pending token and drafts (a
+/// prompt run a piece a step takes the chunk less those, but at least half of it: `Context::step_many`). None counted
+/// for a chunk of 0, a prompt run whole, which no working area bounds.
+fn working_rows(config: &PlacementConfig) -> u64 {
+    if config.prefill_chunk == 0 {
+        return 0;
+    }
+    (config.prefill_chunk + contexts_of(config) * (1 + super::context::MAX_DRAFTS)) as u64
+}
+
 /// What the contexts past the first add of a layer's recurrent state `state`.
 fn more_states(config: &PlacementConfig, state: u64) -> u64 {
     state * STEP_STATES * (contexts_of(config) as u64 - 1)
@@ -436,7 +446,7 @@ fn fixed_bytes(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
         + caches(config, sizes)
         + sizes.state
         + more_states(config, sizes.state)
-        + WORK_PER_TOKEN * config.prefill_chunk as u64
+        + WORK_PER_TOKEN * working_rows(config)
         + RUNTIME
         + sizes.mtp * u64::from(config.mtp)
 }
@@ -684,7 +694,7 @@ impl Plan {
                 + sizes.layer_state[l]
                 + more_states(config, sizes.layer_state[l])
         };
-        let working = WORK_PER_TOKEN * config.prefill_chunk as u64 + RUNTIME;
+        let working = WORK_PER_TOKEN * working_rows(config) + RUNTIME;
         let outside = sizes.dense - sizes.layer_dense.iter().sum::<u64>() + mtp_bytes(config, sizes);
         // From the last layer down, while they fit on the device.
         let mut used = outside + working;
