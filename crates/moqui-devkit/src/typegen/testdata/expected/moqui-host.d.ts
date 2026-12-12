@@ -2363,7 +2363,10 @@ interface MoquiMlQwen4 {
     tokenizer(): MoquiMlTokenizer;
     /** A context for the context length, its caches allocated now. */
     context(options?: { seed?: number }): MoquiMlQwen4Context;
-    /** A step of each of several contexts (their own caches), the model run once over all: each one's tokens. */
+    /**
+     * A step of each of several contexts (their own caches), the model run once over all: each one's tokens. A context
+     * with a prompt queued runs a piece of it and gives none.
+     */
     step(
         contexts: MoquiMlQwen4Context[],
         options?: (MoquiMlSampleOptions & { drafts?: number }) | (MoquiMlSampleOptions & { drafts?: number })[],
@@ -2380,8 +2383,14 @@ interface MoquiMlQwen4Context {
     readonly max_len: number;
     /** The block's drafting so far. */
     readonly stats: { steps: number; drafted: number; accepted: number };
-    /** Runs tokens after the context's. */
+    /** The queued prompt's tokens not run yet. */
+    readonly queued: number;
+    /** Runs tokens after the context's (what is queued first). */
     prefill(ids: ArrayLike<number>): void;
+    /** Queues tokens after the context's: a prompt its steps run a piece at a time. */
+    queue(ids: ArrayLike<number>): void;
+    /** Drops the queued tokens (a call stopped in its prompt). */
+    drop_queued(): void;
     /** Decides the next tokens: one, or the kept drafts and the token after them. */
     step(options?: MoquiMlSampleOptions & { drafts?: number }): number[];
     /** The next token's logits `(vocab,)`, for a caller choosing it. */

@@ -1262,6 +1262,267 @@ fn batches_on_gpu() {
     }
 }
 
+/// A long prompt beside a reply (plans/Qwen4-Local.md §6, "A long prompt holds up the others' replies"): one context
+/// decoding (greedy, two drafts a step) while another's prompt of `MOQUI_QWEN4_LONG_PROMPT` tokens (32768:
+/// `testdata/qwen4/long_12000.json`'s text over and over) is queued and run a piece a step in the same calls of the
+/// model (`Context::queue`, `Context::step_many`). The decoder's tokens keep coming (its longest wait between steps
+/// under a second, where a prompt run whole holds it for the prompt's many seconds); each context's tokens as when it
+/// runs alone, up to a near tie (the batched kernels round otherwise), and the long one's log probabilities after its
+/// prompt within [`TIE`] of a whole prefill's. Shows the prompt's time against a lone prefill's, and alone through the
+/// queue, which runs the chunks a prefill does: the same tokens to the bit. Then a row beside a piece against it alone
+/// (within [`TIE`]), three prompts queued at once (the shortest first, one waiting for room), and a prompt queued
+/// behind a pending token as a prefill of it, to the bit. The placement as `mtp_on_gpu`'s.
+#[cfg(any(feature = "cuda", feature = "metal"))]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
+fn long_prompt_beside_decoding_on_gpu() {
+    use moqui_ml::ops::qwen4::Context;
+    use std::time::Instant;
+    let text = prompt_of(&long_reference(12000));
+    let len = env("MOQUI_QWEN4_LONG_PROMPT", 32768);
+    let long: Vec<u32> = text.iter().copied().cycle().take(len).collect();
+    let short = references()[0].prompt;
+    let placement = placed(0, true);
+    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    model.prefill_chunk = 512;
+    let opts = moqui_ml::ops::SampleOptions {
+        temperature: 0.0,
+        ..Default::default()
+    };
+    // the decoder's tokens and the long one's checked against their runs alone
+    let (n, m) = (64, 32);
+    let root_a = model.context(short.len() + 8192, 1).unwrap();
+    let root_b = model.context(len + 256, 2).unwrap();
+    let step = |c: &mut Context, out: &mut Vec<u32>| out.extend(c.step(&model, &opts, 2).unwrap());
+    let top = |lp: &[f32]| (0..lp.len()).fold(0, |b, i| if lp[i] > lp[b] { i } else { b });
+
+    // Each alone: the decoder, then the long prompt prefilled whole, then queued and stepped alone.
+    let mut a = root_a.snapshot().unwrap();
+    a.prefill(&model, short).unwrap();
+    let mut want_a = Vec::new();
+    let started = Instant::now();
+    while want_a.len() < n {
+        step(&mut a, &mut want_a);
+    }
+    let alone_tps = want_a.len() as f32 / started.elapsed().as_secs_f32();
+    want_a.truncate(n);
+    // each run's context let go before the next (a check's recorded states are a few hundred MB)
+    drop(a);
+    let mut b = root_b.snapshot().unwrap();
+    let started = Instant::now();
+    b.prefill(&model, &long).unwrap();
+    let whole = log_softmax(&b.logits(&model).unwrap());
+    let whole_s = started.elapsed().as_secs_f32();
+    let mut want_b = Vec::new();
+    while want_b.len() < m {
+        step(&mut b, &mut want_b);
+    }
+    want_b.truncate(m);
+    drop(b);
+    let mut b = root_b.snapshot().unwrap();
+    let started = Instant::now();
+    b.queue(&long).unwrap();
+    let mut steps_alone = 0;
+    while b.queued() > 0 {
+        assert!(Context::step_many(&model, &mut [(&mut b, &opts, 2)]).unwrap()[0].is_empty());
+        steps_alone += 1;
+    }
+    let queued = log_softmax(&b.logits(&model).unwrap());
+    let queued_s = started.elapsed().as_secs_f32();
+    let mut got_b = Vec::new();
+    while got_b.len() < m {
+        step(&mut b, &mut got_b);
+    }
+    got_b.truncate(m);
+    assert_eq!(got_b, want_b, "queued alone, the same tokens as a whole prefill's");
+    assert_eq!(queued, whole, "queued alone, the same chunks as a whole prefill's");
+    drop(b);
+    let free = |what: &str| {
+        let second = placement.split.as_ref().map(|(d, _)| free_gib(d));
+        println!(
+            "  free {what}: {:.2} GiB, {second:.2?} on the second GPU",
+            free_gib(&placement.device)
+        );
+    };
+    free("before together");
+
+    // Together: the decoder going, then the long prompt queued beside it.
+    let mut a = root_a.snapshot().unwrap();
+    a.prefill(&model, short).unwrap();
+    let mut got_a = Vec::new();
+    while got_a.len() < 8 {
+        step(&mut a, &mut got_a);
+    }
+    // the decoder's tokens before the prompt, stepped alone
+    let ahead = got_a.len();
+    let mut b = root_b.snapshot().unwrap();
+    b.queue(&long).unwrap();
+    let (mut during, mut steps, mut longest) = (0, 0, 0f32);
+    let started = Instant::now();
+    let mut last = started;
+    while b.queued() > 0 {
+        let a_goes = a.max_len() > a.len() + 16;
+        let got = if a_goes {
+            Context::step_many(&model, &mut [(&mut a, &opts, 2), (&mut b, &opts, 2)]).unwrap()
+        } else {
+            Context::step_many(&model, &mut [(&mut b, &opts, 2)]).unwrap()
+        };
+        if a_goes {
+            assert!(!got[0].is_empty(), "the decoder gets tokens at every step");
+            during += got[0].len();
+            got_a.extend(&got[0]);
+            let now = Instant::now();
+            longest = longest.max((now - last).as_secs_f32());
+            last = now;
+        }
+        steps += 1;
+    }
+    let pieces = log_softmax(&b.logits(&model).unwrap());
+    let together_s = started.elapsed().as_secs_f32();
+    let mut got_b = Vec::new();
+    while got_b.len() < m {
+        let got = Context::step_many(&model, &mut [(&mut a, &opts, 2), (&mut b, &opts, 2)]).unwrap();
+        got_a.extend(&got[0]);
+        got_b.extend(&got[1]);
+    }
+    got_a.truncate(n);
+    got_b.truncate(m);
+    let same = |x: &[u32], y: &[u32]| x.iter().zip(y).take_while(|(p, q)| p == q).count();
+    let (same_a, same_b) = (same(&got_a, &want_a), same(&got_b, &want_b));
+    drop((a, b));
+    // the largest difference of two log softmaxes over the tokens the first gives more than e^-10
+    let apart = |x: &[f32], y: &[f32]| {
+        (0..y.len())
+            .filter(|&i| y[i] > -10.0)
+            .map(|i| (x[i] - y[i]).abs())
+            .fold(0f32, f32::max)
+    };
+    let worst = apart(&pieces, &whole);
+
+    // A row beside a prompt's piece, three prompts queued at once (the shortest first): one token after the short
+    // prompt, 600 tokens, the long prompt. The first step runs the token and 511 of the 600 in one call, the long one
+    // waiting; the token's log probabilities against it run alone.
+    let root_c = model.context(1024, 3).unwrap();
+    let mut x = root_a.snapshot().unwrap();
+    x.prefill(&model, short).unwrap();
+    let next = top(&log_softmax(&x.logits(&model).unwrap())) as u32;
+    x.queue(&[next]).unwrap();
+    assert!(
+        x.accept(&model, next).is_err(),
+        "no token accepted before the queued prompt runs"
+    );
+    let mut c = root_c.snapshot().unwrap();
+    c.queue(&long[..600]).unwrap();
+    let mut b = root_b.snapshot().unwrap();
+    b.queue(&long).unwrap();
+    let got = Context::step_many(
+        &model,
+        &mut [(&mut x, &opts, 2), (&mut c, &opts, 2), (&mut b, &opts, 2)],
+    )
+    .unwrap();
+    assert!(got.iter().all(|t| t.is_empty()), "no tokens in a prompt: {got:?}");
+    assert_eq!(
+        (x.queued(), c.queued(), b.queued()),
+        (0, 89, len),
+        "the shortest first, the long one waiting"
+    );
+    let beside = log_softmax(&x.logits(&model).unwrap());
+    let got = Context::step_many(&model, &mut [(&mut c, &opts, 2), (&mut b, &opts, 2)]).unwrap();
+    assert!(got.iter().all(|t| t.is_empty()));
+    assert_eq!(
+        (c.queued(), b.queued()),
+        (0, len - 423),
+        "the rest of the 600, the long one in the room left"
+    );
+    drop((x, b, c));
+    let mut x = root_a.snapshot().unwrap();
+    x.prefill(&model, short).unwrap();
+    x.prefill(&model, &[next]).unwrap();
+    let alone = log_softmax(&x.logits(&model).unwrap());
+    drop(x);
+    let row = apart(&beside, &alone);
+    // its best token alone, how far below its best beside the piece
+    let row_gap = beside[top(&beside)] - beside[top(&alone)];
+    let top5 = |lp: &[f32]| {
+        let mut order: Vec<usize> = (0..lp.len()).collect();
+        order.sort_by(|&p, &q| lp[q].total_cmp(&lp[p]));
+        order[..5].iter().map(|&i| (i, lp[i])).collect::<Vec<_>>()
+    };
+    println!(
+        "  a row beside a piece, top 5 {:?}; alone {:?}",
+        top5(&beside),
+        top5(&alone)
+    );
+
+    // A prompt queued behind a pending token (a kept conversation's next turn): the same chunks, so the same log
+    // probabilities and tokens as a prefill of it.
+    let behind = |queued: bool| {
+        let mut y = root_a.snapshot().unwrap();
+        y.prefill(&model, short).unwrap();
+        let mut out = Vec::new();
+        while out.len() < 8 {
+            step(&mut y, &mut out);
+        }
+        assert!(y.pending().is_some());
+        if queued {
+            y.queue(&long[..600]).unwrap();
+            while y.queued() > 0 {
+                assert!(Context::step_many(&model, &mut [(&mut y, &opts, 2)]).unwrap()[0].is_empty());
+            }
+        } else {
+            y.prefill(&model, &long[..600]).unwrap();
+        }
+        let lp = log_softmax(&y.logits(&model).unwrap());
+        let mut more = Vec::new();
+        while more.len() < 16 {
+            step(&mut y, &mut more);
+        }
+        more.truncate(16);
+        (lp, more)
+    };
+    assert_eq!(
+        behind(true),
+        behind(false),
+        "queued behind a pending token, as a prefill of it"
+    );
+    println!(
+        "a prompt of {len} tokens: whole {whole_s:.2}s ({:.0} tok/s); queued alone {queued_s:.2}s ({:.0} tok/s, {steps_alone} steps); beside a decoder {together_s:.2}s ({:.0} tok/s, {steps} steps)",
+        len as f32 / whole_s,
+        len as f32 / queued_s,
+        len as f32 / together_s
+    );
+    println!(
+        "the decoder: alone {alone_tps:.1} tok/s; during the prompt {:.1} tok/s ({during} tokens), its longest wait {:.0} ms",
+        during as f32 / together_s,
+        longest * 1000.0
+    );
+    println!(
+        "the same as alone: the decoder {same_a} of {n} ({ahead} before the prompt), the long one {same_b} of {m}; its log probabilities after the prompt within {worst:.4} of a whole prefill's; a row beside a piece within {row:.4} of it alone, its best {row_gap:.4} below the best"
+    );
+    assert!(longest < 1.0, "the decoder waited {longest:.2}s for a step");
+    assert_eq!(
+        top(&pieces),
+        top(&whole),
+        "the prompt's next token as a whole prefill's"
+    );
+    assert!(
+        worst < TIE,
+        "log probabilities after the pieces {worst} from a whole prefill's"
+    );
+    // the batched kernels round a row otherwise than one alone, which the model's gates can grow (see FAR)
+    assert!(
+        row_gap <= TIE,
+        "a row beside a piece: its best alone {row_gap} below the best"
+    );
+    assert!(row < FAR, "a row beside a piece {row} from it alone");
+    // the decoder's tokens beside the prompt's pieces, and the long one's after it, as alone up to a near tie
+    assert!(
+        same_a >= ahead + 8,
+        "the decoder as alone for {same_a}, {ahead} of them before the prompt"
+    );
+    assert!(same_b >= 8, "the long one as alone for {same_b}");
+}
+
 /// Past QSA's 2048 positions: 3000 tokens of text (`testdata/qwen4/long_3000.json`; `MOQUI_QWEN4_LONG=12000` for
 /// 12000), then llama.cpp's 32 greedy tokens after them fed in, our log probabilities against llama.cpp's (QSA too).
 /// `MOQUI_QWEN4_DENSE` runs every position's attention instead, to compare; the placement as `decode_on_gpu`'s
@@ -1803,6 +2064,177 @@ fn serves_sessions_together_on_gpu() {
         alone as f32 / alone_s,
         together as f32 / together_s,
         info["caches"]
+    );
+}
+
+/// A long prompt beside a reply through the session engine (plans/Qwen4-Local.md §6, "A long prompt holds up the
+/// others' replies"): two sessions of `ml/qwen4.js` share the model. While one streams a reply, the other sends a
+/// message of about `MOQUI_QWEN4_LONG_PROMPT` tokens (32768: `testdata/qwen4/long_12000.json`'s text over and over) and
+/// a question: the reply's pieces keep coming while that prompt runs (the longest wait between them under a second).
+/// Then the long message again, stopped in its prompt: it ends there with no output, well before its prompt would.
+/// Shows the long prompt's time alone first.
+#[cfg(any(feature = "cuda", feature = "metal"))]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
+fn long_prompt_beside_a_reply_on_gpu() {
+    use moqui_ml::session::{Chunk, Engine, EngineConfig, EngineHooks, Event, Mode, ModelSpec, Request, Response};
+    use moqui_ml::store::need::Need;
+    use serde_json::{json, Value};
+    use std::time::{Duration, Instant};
+
+    let len = env("MOQUI_QWEN4_LONG_PROMPT", 32768);
+    let text = {
+        let mut file = std::fs::File::open(body()).unwrap();
+        let meta: std::collections::BTreeMap<_, _> = Content::read(&mut file).unwrap().metadata.into_iter().collect();
+        let tokenizer = moqui_ml::tokenizer::Tokenizer::from_gguf(&meta).unwrap();
+        let ids: Vec<u32> = prompt_of(&long_reference(12000))
+            .into_iter()
+            .cycle()
+            .take(len)
+            .collect();
+        tokenizer.decode(&ids, true).unwrap()
+    };
+    let ml_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/ml");
+    let (model_dir, files) = model_files();
+    let spec = ModelSpec {
+        id: "qwen4-35b-a3b".to_string(),
+        mode: Mode::Chat,
+        script: ml_dir.join("qwen4.js"),
+        script_sha256: None,
+        settings: json!({"places_itself": true, "max_tokens": len + 4096, "batches": true, "contexts": 2,
+            "mtp_drafts": 2, "kv_cache": std::env::var("MOQUI_QWEN4_KV").unwrap_or_else(|_| "auto".to_string())}),
+        dir: model_dir,
+        files,
+        file_sha256: Vec::new(),
+        file_loads: Vec::new(),
+        need: Need {
+            weights_bytes: 0,
+            working_bytes: 8 << 30,
+            exact: true,
+        },
+        dtype: None,
+        device: None,
+        engine: None,
+        lib_roots: vec![ml_dir],
+    };
+    let engine = Engine::new(
+        EngineConfig {
+            max_concurrent: 1,
+            device: gpu_kind(),
+            call_timeout: Duration::from_secs(600),
+            ..EngineConfig::default()
+        },
+        EngineHooks::default(),
+    );
+    let ask = |content: String, max_tokens: usize, cache: Option<&str>| Request::Generate {
+        messages: json!([{"role": "user", "content": content}]),
+        options: json!({"temperature": 0, "max_tokens": max_tokens, "cache": cache}),
+    };
+    let long_ask = || {
+        ask(
+            format!("{text}\n\nWhat is the text above about? One sentence."),
+            32,
+            Some("long"),
+        )
+    };
+    let result_of = |r: Result<Response, _>| -> (Value, bool) {
+        match r {
+            Ok(Response::Generated { result, stopped, .. }) => (result, stopped),
+            other => panic!("generate: {other:?}"),
+        }
+    };
+    let a = engine.open(&spec, "replying", json!({})).expect("opens");
+    let b = engine.open(&spec, "prompting", json!({})).expect("joins");
+    // warm
+    result_of(a.call(ask("Say hello.".to_string(), 8, None)));
+    let (alone, _) = result_of(b.call(ask(format!("{text}\n\nWhat is the text above about?"), 1, None)));
+    println!(
+        "a prompt of {} tokens alone: {} ms",
+        alone["usage"]["input"], alone["timings"]["prefill_ms"]
+    );
+    let counting = || {
+        ask(
+            "Count from 1 to 3000, one number a line, nothing else.".to_string(),
+            3000,
+            Some("count"),
+        )
+    };
+    let (times, prompt, asked, answered, stop_s, stopped) = std::thread::scope(|s| {
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let replying = s.spawn(move || {
+            let mut times = Vec::new();
+            let mut done = None;
+            for event in a.send(counting()) {
+                match event {
+                    Event::Chunk(Chunk::Token { .. }) => {
+                        if times.is_empty() {
+                            let _ = started_tx.send(());
+                        }
+                        times.push(Instant::now());
+                    }
+                    Event::Chunk(other) => panic!("a chunk {other:?}"),
+                    Event::Done(r) => done = Some(result_of(r).0),
+                }
+            }
+            (times, done.expect("an answer"))
+        });
+        started_rx.recv().expect("the reply started");
+        std::thread::sleep(Duration::from_millis(500));
+        let asked = Instant::now();
+        let (prompt, _) = result_of(b.call(long_ask()));
+        let answered = Instant::now();
+        // again without its kept conversation, stopped in its prompt
+        let started = Instant::now();
+        let pending = b.send(ask(format!("{text}\n\nAnd now in two sentences?"), 32, None));
+        std::thread::sleep(Duration::from_secs(1));
+        pending.stop();
+        let stopped = result_of(pending.wait());
+        let stop_s = started.elapsed().as_secs_f32();
+        let (times, _) = replying.join().expect("the reply");
+        (times, prompt, asked, answered, stop_s, stopped)
+    });
+    let during: Vec<Instant> = times.iter().copied().filter(|&t| t >= asked && t <= answered).collect();
+    let before = times
+        .iter()
+        .copied()
+        .rfind(|&t| t < asked)
+        .expect("pieces before the prompt");
+    let longest = std::iter::once(before)
+        .chain(during.iter().copied())
+        .collect::<Vec<_>>()
+        .windows(2)
+        .map(|w| (w[1] - w[0]).as_secs_f32())
+        .fold(0f32, f32::max);
+    let prompt_s = (answered - asked).as_secs_f32();
+    println!(
+        "a prompt of {} tokens beside a reply: answered in {prompt_s:.2}s (its prompt {} ms): {}",
+        prompt["usage"]["input"], prompt["timings"]["prefill_ms"], prompt["text"]
+    );
+    println!(
+        "the reply meanwhile: {} pieces ({:.1} a second), its longest wait {:.0} ms; {} pieces in all, the last {:.1}s after the answer",
+        during.len(),
+        during.len() as f32 / prompt_s,
+        longest * 1000.0,
+        times.len(),
+        times.last().map_or(0.0, |&t| t.saturating_duration_since(answered).as_secs_f32())
+    );
+    println!("stopped in its prompt after {stop_s:.2}s: {}", stopped.0);
+    assert!(
+        times.last().is_some_and(|&t| t > answered),
+        "the reply went on past the prompt"
+    );
+    assert!(longest < 1.0, "the reply waited {longest:.2}s for a piece");
+    assert!(prompt["usage"]["output"].as_u64().unwrap() > 0, "{prompt}");
+    assert!(stopped.1, "stopped");
+    assert_eq!(
+        (&stopped.0["finish"], &stopped.0["usage"]["output"]),
+        (&json!("stop"), &json!(0)),
+        "{}",
+        stopped.0
+    );
+    assert!(
+        stop_s < prompt_s / 2.0,
+        "stopped in {stop_s:.2}s, its prompt about {prompt_s:.2}s"
     );
 }
 
