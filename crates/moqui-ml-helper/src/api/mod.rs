@@ -121,9 +121,11 @@ pub struct Setup {
     pub devices: Option<Vec<DeviceInfo>>,
 }
 
-/// A model offered: the engine's spec, and what its script's `info` said (a chat model's tool format and context).
+/// A model offered: the engine's spec, a chat model's options at each reasoning level, and what its script's `info`
+/// said (a chat model's tool format and context).
 struct Offered {
     spec: ModelSpec,
+    reasoning: Option<serde_json::Map<String, serde_json::Value>>,
     info: Mutex<Option<ChatInfo>>,
 }
 
@@ -220,10 +222,12 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
         );
     }
     let engine = Engine::new(config.configure.engine.clone().into(), EngineHooks::default());
+    let mut reasoning = config.reasoning;
     let models: Vec<Offered> = config
         .models
         .into_iter()
         .map(|spec| Offered {
+            reasoning: reasoning.remove(&spec.id),
             spec: spec.into(),
             info: Mutex::new(None),
         })

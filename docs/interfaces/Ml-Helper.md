@@ -201,15 +201,19 @@ GPU serves a server or a desktop on another ([Candle-Vulkan](../../plans/Candle-
 [gateway](../ai/Gateway.md) speaks too: the same reading of requests, with the same bounds, and the same answers.
 
 ```sh
-moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt \
+moqui-ml-helper pull qwen3-4b-q4_k_m --models /srv/models
+moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/models --model qwen3-4b-q4_k_m --keys keys.txt \
     --tls-cert cert.pem --tls-key key.pem
 ```
 
-- **The settings** (`--config`, `src/api/config.rs`) are, for now, the `configure` the server would send, as JSON
-  (the engine's settings, `lib_roots`, `script_roots`, `kernel_cache`, `spill`), and the models offered, each the
-  engine's model spec (`moqui_ml_proto::types::ModelSpec`): `{"configure": {...}, "models": [{...}, ...]}`. A model
-  is named by its `id`; one of voice activity is not offered (said in the log), one offered twice is refused. RH3
-  adds friendlier standalone settings, with the framework's scripts and catalog built in, in this one place.
+- **The settings** (`src/api/config.rs`) are a standalone helper's ([Standalone](#standalone)): a TOML file
+  (`--config helper.toml`) and flags, naming catalog models by id, built into the `configure` and model specs the
+  server would send. Or, with `--config <file>.json`, the raw form: the `configure` itself as JSON (the engine's
+  settings, `lib_roots`, `script_roots`, `kernel_cache`, `spill`) and the models offered, each the engine's model spec
+  (`moqui_ml_proto::types::ModelSpec`), with a chat model's options at each reasoning level by its id (optional; a
+  standalone helper takes its catalog entry's `agent.reasoning`): `{"configure": {...}, "models": [{...}, ...],
+  "reasoning": {"<id>": {"high": {...}}}}`, no other setting flag beside it. Either way a model is named by its `id`; one of voice activity is not offered (said in the log), one offered
+  twice is refused.
 - **Keys** (`--keys`): one a line (blank lines, `#` lines and a byte order mark passed over), each at least 16
   characters, held only as its SHA-256; a file its group or others may read is said in the log. A request's
   `Authorization: Bearer <key>` is compared with every key in constant time, before anything else: a missing or wrong
@@ -231,7 +235,7 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt
   | Route | Mode | |
   | --- | --- | --- |
   | `GET /v1/models`, `GET /v1/models/{id}` | any | a chat model's `context_length` once its script's `info` said it |
-  | `POST /v1/chat/completions`, `POST /v1/responses` | chat | whole or streamed, as the gateway's chat on the built-in engine; thinking at the request's effort (medium or more), none asked none; the output limit the request's, else 1,024, at most the script's context |
+  | `POST /v1/chat/completions`, `POST /v1/responses` | chat | whole or streamed, as the gateway's chat on the built-in engine; the request's effort gives the model its options for that level ([A server on a remote helper](#a-server-on-a-remote-helper)), else thinks at medium or more, none asked none; the output limit the request's, else 1,024, at most the script's context |
   | `POST /v1/embeddings` | embed | text input, `float` or `base64`, `dimensions` only the model's own |
   | `POST /v1/audio/transcriptions` | stt | a `multipart/form-data` form, WAV or Ogg Opus, at most 10 minutes |
   | `POST /v1/audio/speech` | tts | `wav` (the default) and `opus` whole, `pcm` streamed as it is spoken |
@@ -287,6 +291,212 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt
   only when both Landlock and seccomp hold it (Landlock at least partly; else it says why and exits 3), unless
   `--allow-unconfined` (an old kernel, macOS, Windows); on loopback it warns and serves.
 
+### Standalone
+
+A helper with no server to configure it ([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6, RH3;
+`crates/moqui-ml-helper/src/standalone`) has its own settings, carries the framework's model scripts and catalog, and
+downloads models itself:
+
+```sh
+moqui-ml-helper list [--verify] [--config helper.toml] [--models <dir>]
+moqui-ml-helper pull <model-id>... [--config helper.toml] [--models <dir>]
+moqui-ml-helper serve --listen 127.0.0.1:8090 [--config helper.toml] [--models <dir>] [--model <id>]... \
+    [--scripts <dir>] [--engine auto|candle|burn] [--device <name>] [--max-memory-mb <n>] [--max-concurrent <n|auto>]
+```
+
+- **Settings** (`settings.rs`): a TOML file and the flags over it. The names are the server's `ml` conf attributes and
+  `LlmLocalModel` fields, and each has the conf's default, so `serve --models <dir> --model <id> --listen <address>`
+  needs nothing else. Relative paths in the file are its directory's; a setting not known, or one that does not read,
+  stops the start naming it.
+
+  ```toml
+  models-location = "/srv/models"   # default: models, in the file's directory (the current one with no file)
+  model-roots = []                  # ml@model-roots
+  engine = "auto"                   # ml@engine: auto, candle or burn
+  device = "auto"                   # ml@device: cpu, cuda, cuda:1, metal, vulkan or auto
+  threads = 0                       # ml@threads
+  max-concurrent = 4                # ml@max-concurrent, or "auto"
+  max-memory-mb = 0                 # ml@max-memory-mb
+  idle-unload-minutes = 30          # ml@idle-unload-minutes
+  listen = "127.0.0.1:8090"         # serve's --listen, --keys, --tls-cert and --tls-key, which override these
+  keys = "keys.txt"
+  tls-cert = "cert.pem"
+  tls-key = "key.pem"
+  scripts = "/src/mr-moqui/runtime/components/base/framework/ml"   # development: in place of the carried scripts
+  catalogs = ["mine.json"]          # catalogs beside the framework's, as a component's ml/catalog.json
+
+  [[model]]                         # the models offered; none: every catalog model whose files are here
+  id = "qwen3-4b-q4_k_m"
+  context-length = 8192             # LlmLocalModel's contextLength, settingsJson, device, dtype, filesLocation
+  settings = { temperature = 0.6 }
+  device = "cuda:1"
+  dtype = "bf16"
+  files-location = "/mnt/big/qwen3-4b"
+  ```
+
+  Each model's spec is built as the server builds one from its `LlmLocalModel` row (`ModelSpec::from_catalog_own`):
+  the catalog entry's settings with the model's merged over them, its device and dtype, its need measured again from
+  its files where it names either. A `files-location` is checked as the server checks a `filesLocation`
+  ([Built-in models, Where a model's files are](../ai/Built-In-Models.md#where-a-models-files-are);
+  moqui-ml-meta's `store::location`), with no runtime directory to keep out. A model not in a catalog, not
+  downloaded, or whose files location is refused is said in the log and not offered; with none left the helper does
+  not start.
+- **Scripts** (`scripts.rs`): the binary carries `runtime/components/base/framework/ml` (the catalog, the model
+  scripts and `lib/`; `build.rs` lists them). A session reads its script and `ec.ml.require` its libraries as files
+  (the engine takes no script text), so with no `scripts` set they are written out to a private copy, `ml-<hash>/` in
+  the user's cache (`$XDG_CACHE_HOME` or `~/.cache`, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows, then
+  `moqui-ml-helper/`), else in the models location's `.scripts/` (a read-only or shared models location is no
+  obstacle while the cache can be used; with neither, the helper says to give `--scripts`). The scripts run in the
+  helper and answer its clients, so:
+  - **At start** a place is used only when it is the user's alone and every directory above it is safe (OpenSSH's
+    rule: owned by the user or root, written by no one else unless sticky), and the copy only when it is exactly the
+    binary's files and nothing else, every entry a real directory or file of the user's alone (on Unix made 0700,
+    files 0600). Group write is allowed only for a group that is the user's alone, as Debian's OpenSSH takes a user
+    private group: the user is not root and the group not root's, the user is in it (its primary group, or a named
+    member), every `/etc/group` line of the gid names no member but the user, and no other account in `/etc/passwd`
+    has it as its primary group. Members only a name service knows (LDAP, SSSD) are not seen, and files with NIS compat
+    lines (`+`, `-`) allow none: where groups come from one, keep the directories above the copy free of group write. A copy that is not
+    right is written again: under a new name, renamed into place, and only when a copy is there and still not right,
+    that one moved aside first (a link itself, never what it points to, is removed). Two starts can each find the
+    other's copy not right at the same moment and both replace it; the last rename stands, a whole copy either way.
+  - **At use** each model's script is pinned to its SHA-256, which the session checks on the bytes it runs, and every
+    library of the copy too: `ec.ml.require` runs a library from it only when its bytes are the binary's, refuses a
+    name the binary does not carry, and refuses the copy altogether once its path resolves anywhere but where it did
+    at the start (`moqui_ml::js::pin_libraries`; the server pins nothing). The copy is named by its resolved path
+    everywhere (the pins, the configure's script and library roots, each spec), so no link on its path is followed
+    later.
+  - A serving helper holds a shared lock on `ml-<hash>.lock` beside its copy for as long as it runs (`flock` on Unix,
+    `LockFileEx` on Windows), kept only when the file it locked is still the one at that path (a cleanup may have
+    removed it; on Windows lock files are never removed). Another build's copy is removed only when it has not been
+    used for 30 days and its lock can be taken alone; the copies in a later place (an older `.scripts`) as soon as
+    their locks can. Work directories the user left, over an hour old, are removed. The locks hold among the helpers
+    of one machine on a local file system: on a network or user-space one (NFS, SMB, FUSE, AFS and kAFS, 9P, Ceph,
+    Lustre, GPFS; found with `statfs` on Linux) nothing is cleaned up, and on other systems a copy one machine shares with another
+    should be given as `--scripts` instead.
+
+  The sandbox reads the script directory as the configure's script and library roots. A catalog entry's script must
+  be the framework's (`component://framework/ml/...`), the only scripts a standalone helper has; `scripts` points
+  them at a directory of one's own (development), which is neither checked nor pinned.
+- **Downloads** (`pull.rs`, `http.rs`): `pull` fetches through the store's fetch and moqui-ml-meta's `Download`, the
+  server's own downloads ([`moqui models`](../ai/Built-In-Models.md#moqui-models)): each file streamed into
+  `<file>.part`, resumed with a `Range` request, put in place only when its SHA-256 is the catalog's; redirects
+  followed https only, at most five; no byte for 60 s stops it (pull again to resume). It shows the licence,
+  attribution and notice first, and writes into a model's `files-location` when the settings give one. Its client is
+  reqwest's on rustls, checked against the OS trust store, with no header but the range. `pull` runs before and
+  without any sandbox, as a command of its own: `serve` never downloads, and once confined cannot open a socket.
+  `list` shows each catalog model, its size and whether its files are here (by size; `--verify` hashes them, changing
+  nothing).
+
+### A server on a remote helper
+
+A server uses a serving helper ([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6, RH4) as it uses any OpenAI-compatible
+model server: an `llm-facade` endpoint of the `chat-completions` protocol, its URL the helper's root (the protocol adds
+`/v1/chat/completions`, embeddings `/v1/embeddings`, speech `/v1/audio/transcriptions` and `/v1/audio/speech`), a
+`model` for each model it offers (`name` is the helper's model id), and features bound to them as to any model
+([Assist](../ai/Assist.md), [the gateway](../ai/Gateway.md)). Nothing about the helper is asked: it places its own
+models, and the server's Built-in page and `moqui models` do not see them.
+
+```xml
+<llm-facade>
+    <endpoint id="gpu-box" protocol="chat-completions" url="https://gpu-box.lan:8090" allow-private-network="true"
+            api-key=""/>
+    <model id="qwen4-remote" endpoint="gpu-box" name="qwen4-35b-a3b-ud-q4_k_xl" tier="balanced"
+            context-window="131072" max-output="16000" prompt-cache-key="true">
+        <reasoning level="none">{"reasoning_effort":"none"}</reasoning>
+        <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+        <reasoning level="medium">{"reasoning_effort":"medium"}</reasoning>
+        <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+        <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
+    </model>
+    <model id="embed-remote" endpoint="gpu-box" name="qwen3-embedding-0.6b" tier="fast"/>
+    <model id="asr-remote" endpoint="gpu-box" name="qwen3-asr-1.7b" tier="fast"/>
+    <model id="tts-remote" endpoint="gpu-box" name="qwen3-tts-1.7b-customvoice" tier="fast"/>
+    <bind feature="assist" model="qwen4-remote" reasoning="high"/>
+    <bind feature="embed" model="embed-remote"/>
+    <bind feature="transcribe" model="asr-remote"/>
+    <bind feature="speak" model="tts-remote"/>
+</llm-facade>
+```
+
+- **The key** is the endpoint's, set as any endpoint's: by the environment (`moqui_conf__llm_facade__endpoint__GPU_BOX__api_key`
+  in `runtime/.env`), `api-key-env`, or an `LlmEndpoint` row's encrypted key; it is one of the helper's `--keys` lines.
+  Give each server its own key: the helper keeps conversations apart by the key's line and the conversation's id, so
+  two servers on one key whose ids meet share those conversations' caches. A helper on loopback may run without keys.
+  Off this machine: HTTPS (the helper's `--tls-cert` and `--tls-key`, or a proxy in front of it; a key over plain
+  `http://` off loopback is a problem the conf logs at boot), and `allow-private-network` for a private address
+  (loopback needs none). With `local="true"`
+  its models are also where a call goes when its own model's endpoint cannot be reached ([Assist](../ai/Assist.md)).
+- **Chat** (Assist, titles, summaries, classification, the other chat features): streamed Chat Completions with the
+  usage asked for (`stream_options.include_usage`), so each call's tokens, cached tokens included, are counted as a
+  hosted model's. Tools are offered as functions; the helper reads the calls out of the model's text as the built-in
+  engine does, and they come back as `tool_calls`. Reasoning comes back as `reasoning_content`.
+- **Reasoning levels.** A remote model's `<reasoning>` patches send OpenAI's `reasoning_effort` by OpenAI's names
+  (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`), not the model's own (Qwen4's `off` is refused, 400
+  `invalid_value`); the helper takes the effort as its level (`xhigh` and `max` are `max`) and gives the model's script
+  its catalog entry's options for that level (`agent.reasoning`, which the Built-in page puts on a local model's
+  `<reasoning>` too): Qwen4's `reasoning_effort` `off`, `low`, `low`, `high` and `xhigh`. So a level sends the model
+  what a local model of the same catalog entry is sent. A model with no levels in its catalog thinks at medium or more.
+- **The prompt cache.** The model's `prompt-cache-key="true"` (an `LlmModel`'s `promptCacheKey` Y) sends each
+  conversation's id as `prompt_cache_key`, and the helper keeps each conversation's cache, and the engine session
+  that holds it, by it. Without it every conversation of the server is one namespace on one session. The id goes in
+  the clear; it is hashed (`sha256:` and 32 hex digits) only when it has characters the field does not take, or is
+  already shaped as such a hash, so that it fits the field, not to hide it. Chat Completions sends it only when asked,
+  since some model servers refuse a field they do not know (Responses sends it unless `prompt-cache-key="false"`); it
+  is the provider's, not a body field (a boolean `prompt_cache_key` in an `api-config` is taken out, a problem of the
+  conf). The gateway puts a client's own `prompt_cache_key` to such a model in the caller's namespace (a hash of the
+  caller's user, client and key), so it never meets another caller's or one of the server's conversations
+  ([Gateway](../ai/Gateway.md#chat-on-the-built-in-engine)). A `prompt-cache-key` other than `true` or `false` is a
+  problem of the conf, and the protocol's own is used.
+- **The fields.** The helper refuses a field it does not take (400 `unsupported_parameter`): an `api-config` holds only
+  OpenAI's (the sampling: `temperature`, `top_p`, `seed`, `stop`). A model's own settings (`top_k`, `contexts`,
+  `kv_cache`) are the helper's ([Standalone](#standalone), a `[[model]]`'s `settings`).
+- **The context window and the output.** As the conf declares them (`context-window`, `max-output`); the helper's
+  `/v1/models` says a chat model's `context_length` once loaded, which the server does not read. The output limit sent
+  is the call's, held by the helper to the model's context.
+- **Embeddings** (semantic search, the knowledge and skill retrieval): `POST /v1/embeddings` of 64 texts at most a
+  request, embedded as the built-in engine embeds documents; bind `embed`, or `search-facade` `embedder="llm:<model>"`.
+- **Speech.** Transcription (`transcribe`, `transcribe-live`: Calls' captions and voicemail, Assist's dictation) posts
+  the audio as a form, WAV or Ogg Opus, what the built-in engine reads too. Speech (`speak`) posts
+  `/v1/audio/speech` for `wav`, or with `{"response_format":"pcm"}` in the model's `api-config` streams 24 kHz PCM as
+  it is spoken; a voice is the model's (`voice` in the `api-config` for its default).
+- **Rerank.** The helper answers `POST /v1/rerank`, but the server has no rerank client: nothing on the server reranks
+  through an endpoint.
+
+**The agent eval on a remote helper.** Assist's agent eval runs on a remote helper as on the local one. The dev conf
+has the endpoint `local-remote` (`http://127.0.0.1:8090`) and its model `qwen4-remote`: Qwen4 35B-A3B
+(`qwen4-35b-a3b-ud-q4_k_xl`) with `qwen4`'s window and output. On the machine with the GPUs, the CUDA helper
+([Build-Test, The ML helpers](../Build-Test.md#the-ml-helpers)) serves it from the runtime's models, its files where
+they are:
+
+```sh
+PATH=/usr/local/cuda-13.1/bin:$PATH ./moq build --ml-helper cuda     # moqui-ml-helper-cuda beside moqui
+cat > runtime/qwen4-helper.toml <<'TOML'
+models-location = "models"                                # runtime/models: paths are the file's directory's
+device = "cuda"
+listen = "127.0.0.1:8090"
+
+[[model]]
+id = "qwen4-35b-a3b-ud-q4_k_xl"
+context-length = 131072                                   # the dev conf's context-window
+# files-location = "/path/to/qwen4-35b-a3b-ud-q4_k_xl"    # when its files are not in models/<id>
+TOML
+target/release/moqui-ml-helper-cuda list --config runtime/qwen4-helper.toml   # the model's files are here
+target/release/moqui-ml-helper-cuda serve --config runtime/qwen4-helper.toml
+```
+
+and then, in another shell, the eval as for the local `qwen4` profile:
+
+```sh
+moqui test tools --agents --llm-profile qwen4-remote --reasoning high --runs 3
+```
+
+Its profile is `qwen4-remote-high`, so the run looks for `test/agent/baseline-qwen4-remote-high.json`, which is not
+there: compare its pass@1 with the local run's (`test/agent/baseline-qwen4-high.json`) by hand, or `--compare` the two
+runs' directories under `runtime/log/agent-eval/` to set them side by side. The helper's log
+says the model's plan when it loads; a setting the Built-in page gave the local model (`contexts`, `kv_cache`) goes in
+the `[[model]]`'s `settings`. A dev server whose own engine holds the GPUs (`qwen4` loaded) leaves the helper no room:
+stop it first.
+
 ## Code and tests
 
 - `crates/moqui-ml-proto` (the frames and messages; `cargo test -p moqui-ml-proto`), `crates/moqui-ml/src/wire.rs`
@@ -296,9 +506,11 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt
   read; the helper's serve mode links it, [Candle-Vulkan](../../plans/Candle-Vulkan.md) §6; `cargo test -p
   moqui-ml-api`).
 - `crates/moqui-ml-helper` (the helper: `src/serve.rs` the loop, `src/hello.rs`, `src/sandbox.rs`, `src/log.rs`, and
-  `src/api` the serve mode; `cargo test -p moqui-ml-helper` drives its loop over pipes with the real engine on tiny
-  weights, serves every route of the serve mode on loopback in its own process (a stream, a tool call, the keys, the
-  bounds, a cancel on disconnect, HTTPS), and runs the built binary's serve mode under its sandbox).
+  `src/api` the serve mode, `src/standalone` its settings, carried scripts and `pull`; `cargo test -p moqui-ml-helper`
+  drives its loop over pipes with the real engine on tiny weights, serves every route of the serve mode on loopback in
+  its own process (a stream, a tool call, the keys, the bounds, a cancel on disconnect, HTTPS), pulls from an HTTPS
+  server on loopback (resumed, a mismatch refused), and runs the built binary's serve mode under its sandbox, from raw
+  and standalone settings).
 - `crates/moqui-llm/src/local/remote` (the server's side; `cargo test -p moqui-llm --features ml --lib local::` runs
   the facade's engine tests through the helper's loop in the test's own process), and `crates/moqui-llm/tests/
   ml_helper.rs` (the built binary: every mode, a cancel, a kill and the start again, a model outside its reach refused
@@ -307,3 +519,7 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt
   `MOQUI_ML_HELPER_DEVICE` (`cuda`, `vulkan` or `metal`) runs tiny weights on that GPU through a helper of that build,
   under its sandbox (none on macOS), and checks that its hello reports the GPU's free memory as admission reads it
   (candle's CUDA and Metal).
+- `crates/moqui-llm/src/provider/remote_helper_tests.rs` (the server on a remote helper: a serve-mode helper on
+  loopback in the test's own process, configured as the conf names one, through which the provider's chat with a tool
+  offered comes back as a tool call with the conf's level given as the catalog's, each conversation keeps its own
+  cache, and texts embed, audio is transcribed and text spoken; `cargo test -p moqui-llm --lib remote_helper`).

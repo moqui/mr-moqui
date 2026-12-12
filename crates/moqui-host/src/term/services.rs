@@ -89,6 +89,60 @@ pub(super) fn factory() -> Result<Arc<ExecutionContextFactory>, LibError> {
         .ok_or_else(|| LibError::new("a terminal service needs an execution context"))
 }
 
+/// The account id of `username` now, read with authorization off. The terminal's rows name a user by this id, never by
+/// the username, which an administrator may change and give to another account (plans/Data-Model-Review.md, fault S1).
+pub(crate) fn user_id_of(facade: &EntityFacade, username: &str) -> Option<String> {
+    if username.is_empty() {
+        return None;
+    }
+    facade
+        .find("moqui.security.UserAccount")
+        .ok()?
+        .eq("username", Value::string(username))
+        .disable_authz()
+        .one()
+        .ok()??
+        .get("userId")
+        .map(to_plain_string)
+        .filter(|id| !id.is_empty())
+}
+
+/// The usernames of `user_ids` now, by id, read with authorization off: for a list to show who a row names.
+#[cfg_attr(not(feature = "devtools"), allow(dead_code))]
+pub(super) fn usernames_of(facade: &EntityFacade, user_ids: &[String]) -> BTreeMap<String, String> {
+    let ids: Vec<Value> = user_ids
+        .iter()
+        .filter(|id| !id.is_empty())
+        .map(Value::string)
+        .collect();
+    if ids.is_empty() {
+        return BTreeMap::new();
+    }
+    let rows = facade.find("moqui.security.UserAccount").and_then(|find| {
+        find.condition(moqui_core::entity::Condition::is_in("userId", ids))
+            .disable_authz()
+            .list()
+    });
+    match rows {
+        Ok(rows) => rows
+            .values()
+            .iter()
+            .map(|row| {
+                let text = |key: &str| row.get(key).map(to_plain_string).unwrap_or_default();
+                (text("userId"), text("username"))
+            })
+            .collect(),
+        Err(err) => {
+            tracing::error!(
+                "terminal: the usernames of {} accounts were not read: {}",
+                user_ids.len(),
+                err.message()
+            );
+            BTreeMap::new()
+        }
+    }
+}
+
 /// The signed-in user, or a refusal.
 pub(super) fn username() -> Result<String, Out> {
     match moqui_core::user::current_username() {
@@ -562,7 +616,10 @@ fn end_terminal_session_of(parameters: &BTreeMap<String, Value>, _facade: &Entit
     });
     tracing::info!("terminal session {id} of {} ended by {me}", session.username);
     if session.username != me {
-        let owner = user_id_of(&factory, &session.username).unwrap_or_default();
+        let owner = factory
+            .entity()
+            .and_then(|facade| user_id_of(&facade, &session.username))
+            .unwrap_or_default();
         let mut audit = BTreeMap::from([
             (
                 "changedEntityName".to_string(),
@@ -595,22 +652,6 @@ fn end_terminal_session_of(parameters: &BTreeMap<String, Value>, _facade: &Entit
         }
     }
     Ok(BTreeMap::new())
-}
-
-/// The account id of `username`, read with authorization off.
-fn user_id_of(factory: &ExecutionContextFactory, username: &str) -> Option<String> {
-    ExecutionContext::with_current(|ec| {
-        let _authz = ec.disable_authz();
-        let row = factory
-            .entity()?
-            .find("moqui.security.UserAccount")
-            .ok()?
-            .eq("username", Value::string(username))
-            .one()
-            .ok()??;
-        row.get("userId").map(to_plain_string)
-    })
-    .flatten()
 }
 
 /// `update#TerminalSession`: the session's title, the user's own name for it (empty gives it back to the program).

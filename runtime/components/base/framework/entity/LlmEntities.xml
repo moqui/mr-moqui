@@ -90,6 +90,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="intentPrefilter" type="text-short"><description>none or hint</description></field>
         <field name="sideCalls" type="text-indicator"><description>N: no calls besides a step's own (no intent hint, the
             deterministic compaction summary, no schema repair); the agent evaluation's replay model</description></field>
+        <field name="promptCacheKey" type="text-indicator"><description>Y: a call sends its conversation's id as
+            prompt_cache_key (a moqui-ml-helper serve, OpenAI); N: never; empty: the protocol's own (Responses sends
+            it, Chat Completions does not)</description></field>
         <field name="charsPerToken" type="number-decimal"/>
         <field name="disabled" type="text-indicator"/>
         <field name="lastUpdatedByUserId" type="id"/>

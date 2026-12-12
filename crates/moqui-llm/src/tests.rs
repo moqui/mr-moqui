@@ -116,6 +116,58 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
     assert_eq!(conf.problems.len(), 3, "{problems}");
 }
 
+/// A key sent over plain http off this machine is a problem of the conf (logged at boot), naming the scheme, host and
+/// port only, the endpoint still used; a key named by an unset variable, a loopback host (a name under `.localhost`,
+/// IPv4-mapped loopback) and https are not. A model's `prompt-cache-key` is read as its flag (another value a problem),
+/// and a boolean `prompt_cache_key` in an api-config is taken out with a problem.
+#[test]
+fn a_key_over_plain_http_off_loopback_is_a_problem() {
+    moqui_lib::env::set_property("R4_TEST_GPU_BOX_KEY", "k-0123456789abcdef");
+    let conf = LlmConf::from_conf_text(
+        r#"<moqui-conf><llm-facade>
+        <endpoint id="lan" url="http://10.0.0.5:8090/v1?token=secret-in-url" api-key="k-0123456789abcdef"/>
+        <endpoint id="lan-env" url="http://gpu-box.lan" api-key-env="R4_TEST_GPU_BOX_KEY"/>
+        <endpoint id="lan-unset" url="http://gpu-box.lan:8090" api-key-env="R4_TEST_NOT_SET_ANYWHERE"/>
+        <endpoint id="loop" url="http://127.0.0.1:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="named-loop" url="http://localhost.:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="sub-loop" url="http://helper.localhost:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="mapped-loop" url="http://[::ffff:127.0.0.1]:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="tls" url="https://gpu-box.lan:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="open" url="http://10.0.0.6:8090"/>
+        <model id="remote" endpoint="lan" name="qwen4" prompt-cache-key="true">
+            <api-config>{"prompt_cache_key":true,"temperature":0.6}</api-config></model>
+        <model id="off" endpoint="tls" name="qwen4" prompt-cache-key="false"/>
+        <model id="odd" endpoint="tls" name="qwen4" prompt-cache-key="yes"/>
+        <model id="plain" endpoint="tls" name="qwen4"/>
+    </llm-facade></moqui-conf>"#,
+    )
+    .unwrap();
+    moqui_lib::env::clear_property("R4_TEST_GPU_BOX_KEY");
+    let problems = conf.problems.join("\n");
+    assert_eq!(conf.problems.len(), 4, "{problems}");
+    assert!(
+        problems.contains("endpoint lan sends its key over plain http to http://10.0.0.5:8090:"),
+        "{problems}"
+    );
+    assert!(!problems.contains("secret-in-url"), "{problems}");
+    assert!(
+        problems.contains("endpoint lan-env sends its key over plain http to http://gpu-box.lan:80:"),
+        "{problems}"
+    );
+    assert!(problems.contains("model odd prompt-cache-key yes"), "{problems}");
+    assert!(
+        problems.contains("model remote api-config: a boolean prompt_cache_key"),
+        "{problems}"
+    );
+    assert!(conf.endpoint("lan").is_some());
+    let remote = conf.model("remote").unwrap();
+    assert_eq!(remote.behavior.prompt_cache_key, Some(true));
+    assert_eq!(remote.api_config, Some(serde_json::json!({"temperature": 0.6})));
+    assert_eq!(conf.model("off").unwrap().behavior.prompt_cache_key, Some(false));
+    assert_eq!(conf.model("odd").unwrap().behavior.prompt_cache_key, None);
+    assert_eq!(conf.model("plain").unwrap().behavior.prompt_cache_key, None);
+}
+
 #[test]
 fn the_shipped_conf_reads_without_problems() {
     let path = testing::framework_dir().join("conf/MoquiDefaultConf.xml");
@@ -1150,6 +1202,10 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::local::admin::load_local_model",
         "moqui_llm::local::admin::unload_local_model",
         "moqui_llm::local::admin::store_local_model_settings",
+        "moqui_llm::local::admin::store_local_model_files_location",
+        "moqui_llm::local::admin::get_local_model_setup",
+        "moqui_llm::local::admin::store_local_model_setting",
+        "moqui_llm::local::admin::create_local_model_agent_model",
         "moqui_llm::local::admin::try_local_model",
         "moqui_llm::local::admin::bind_local_model",
         "moqui_llm::gateway::make_api_client_key",

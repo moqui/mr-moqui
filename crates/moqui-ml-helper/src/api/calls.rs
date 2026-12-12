@@ -30,7 +30,9 @@
 //!   context) asked once per model; its tokens read by `ScriptText` into the API's events, shaped and written whole
 //!   or as a stream that starts with its first piece. A refusal before the start is an error with its status; after,
 //!   the stream ends with the API's error frame.
-//! - **Thinking** is the request's effort (medium or more thinks); none asked is none.
+//! - **Thinking** is the request's effort: the model's options for its level (a catalog entry's `agent.reasoning`, as
+//!   Qwen4's `reasoning_effort`) go to its script and say whether it thinks, else medium or more thinks; none asked is
+//!   none.
 //! - **Speech** in PCM streams as the model speaks; WAV and Ogg Opus are made whole. **Rerank** scores each document
 //!   with a classify model's yes or no to the query (P(yes), the reranker's own score).
 
@@ -563,7 +565,7 @@ fn chat_call(state: &State, model: &Offered, request: &api_request::Request, cal
         Ok(ask) => ask,
         Err(error) => return reply.refuse(&error),
     };
-    ask.thinking = request.effort.is_some_and(|effort| effort.thinks());
+    ask.reason(request.effort, model.reasoning.as_ref());
     let conversation = ask.conversation();
     // the engine's session that keeps this conversation's cache, as the chat body's `cache` names it
     let affinity = format!("{caller}\n{conversation}");

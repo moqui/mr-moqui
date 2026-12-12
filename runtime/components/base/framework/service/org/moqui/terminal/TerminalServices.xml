@@ -247,8 +247,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Sharing (plans/archive/Terminal-Fancy2.md §4.4): the owner of a command line or a shell lets another user watch it
         (/termws?session=<id>&observe=1, get#TerminalScreen and the other reads), or type in it too when that user holds
         the kind's permission (SSH_SHELL for a command line, TERMINAL_HOST for a shell). Each share is a
-        moqui.terminal.TerminalSessionShare row; revoked, the user's windows on it are let go; the session's end closes
-        its shares. -->
+        moqui.terminal.TerminalSessionShare row of the user's account id; revoked, the user's windows on it are let go;
+        the session's end closes its shares. -->
     <!-- Recordings (plans/archive/Terminal-Fancy2.md §4.5): update#TerminalSession's record starts and stops one; these list,
         locate, delete and expire them. Only a recording's owner plays it; an administrator lists and deletes. -->
     <service verb="find" noun="TerminalRecordings" type="rust" location="moqui_host::term::recording::find_terminal_recordings"
@@ -286,13 +286,16 @@ along with this software (see the LICENSE.md file). If not, see
         sessions run as. Kept by an administrator (the System app) who holds TERMINAL_HOST. -->
     <service verb="find" noun="TerminalOsAccounts" type="rust" location="moqui_host::term::accounts::find_terminal_os_accounts"
             allow-remote="false" transaction="ignore">
-        <description>The users' OS accounts in force: username, osUsername, fromDate.</description>
+        <description>The users' OS accounts in force: userId, the username its account has now, osUsername,
+            fromDate.</description>
         <out-parameters><parameter name="accounts" type="List"/><parameter name="reasonCode"/></out-parameters>
     </service>
     <service verb="store" noun="TerminalOsAccount" type="rust" location="moqui_host::term::accounts::store_terminal_os_account"
             allow-remote="false" transaction="ignore">
-        <description>username's host sessions run as osUsername from now on (never root). Whether the server may is the
-            root-owned /etc/moqui/run-as.conf's to say.</description>
+        <description>The host sessions of the account username names now run as osUsername from now on (never root):
+            the row is the account's, by its id, so a later change of the username keeps it and an account given the old
+            username does not get it. Whether the server may is the root-owned /etc/moqui/run-as.conf's to
+            say.</description>
         <in-parameters><parameter name="username" required="true"/><parameter name="osUsername" required="true"/></in-parameters>
         <out-parameters><parameter name="reasonCode"/></out-parameters>
     </service>

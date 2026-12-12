@@ -84,7 +84,8 @@ use moqui_ml_meta::device::DeviceKind;
 use moqui_ml_meta::store::need::{device_class, need_of_files_with, HeldOn, Need};
 use moqui_ml_meta::store::{mib, Fetch, Progress, Status, Store, StoreError};
 use moqui_ml_proto::types::{
-    self as ml, Chunk, DownloadPolicy, ErrorKind, ModelSpec, Pcm, Request, Response, SessionError,
+    self as ml, quantizes, weight_files, Chunk, DownloadPolicy, ErrorKind, ModelSpec, Pcm, Request, Response,
+    SessionError,
 };
 
 use moqui_core::context::ExecutionContextFactory;
@@ -1082,30 +1083,16 @@ impl BuiltIn {
     /// need then estimated from their catalog sizes).
     fn catalog_spec(&self, entry: &CatalogEntry, row: Option<&LocalModelRow>) -> Result<ModelSpec, String> {
         let script = self.sources.script(&entry.script)?;
-        let mut spec = ModelSpec::from_catalog(entry, &self.store, script, self.held_on_for(None, None))
-            .map_err(|error| error.to_string())?;
-        spec.lib_roots.clone_from(&self.lib_roots);
-        if let Some(row) = row {
-            spec.settings = merged_settings(&spec.settings, row);
-            (spec.device, spec.engine) = row_device(row)?;
-            if row.dtype.is_some() {
-                spec.dtype.clone_from(&row.dtype);
-            }
-            if row.dtype.is_some() || row.device.is_some() {
-                // measured as the store measures the entry's own (Store::need): each file as it loads, with the
-                // settings' `quantize` where the device quantizes
-                let weights = weight_files(&self.store, entry, false);
-                spec.need = need_of_files_with(
-                    &weights,
-                    spec.dtype.as_deref(),
-                    self.held_on_for(spec.device, spec.engine),
-                    quantizes(&spec.settings),
-                    spec.need.working_bytes,
-                )
-                .map_err(|error| error.to_string())?;
-            }
-        }
-        Ok(spec)
+        let own = row.map(LocalModelRow::own_settings);
+        // the standalone helper builds its specs from its settings file the same way (moqui-ml-proto)
+        ModelSpec::from_catalog_own(
+            entry,
+            &self.store,
+            script,
+            self.lib_roots.clone(),
+            own.as_ref(),
+            &|device, asked| self.held_on_for(device, asked),
+        )
     }
 
     /// [`BuiltIn::hand_spec`], kept while the row and the file metadata of its location, directory and script are
@@ -2022,21 +2009,9 @@ impl TranscribeStream for Stream {
 }
 
 /// `base` (a catalog entry's settings) with a row's over it: its `settingsJson`, `contextLength` as `max_tokens` and
-/// `dtype`.
+/// `dtype` ([`ml::OwnSettings::merged`]).
 fn merged_settings(base: &Json, row: &LocalModelRow) -> Json {
-    let mut settings = base.as_object().cloned().unwrap_or_default();
-    if let Some(Json::Object(own)) = &row.settings {
-        for (key, value) in own {
-            settings.insert(key.clone(), value.clone());
-        }
-    }
-    if let Some(tokens) = row.context_length {
-        settings.insert("max_tokens".to_string(), Json::from(tokens));
-    }
-    if let Some(dtype) = &row.dtype {
-        settings.insert("dtype".to_string(), Json::from(dtype.clone()));
-    }
-    Json::Object(settings)
+    row.own_settings().merged(base)
 }
 
 /// What model `name` needs in memory with `store` and `catalog`: a catalog model's files as they are in the store
@@ -2081,22 +2056,6 @@ pub fn need_for(
         working_bytes(row, &found.weights),
     )
     .ok()
-}
-
-/// Whether a model's settings ask its script to quantize (`quantize: "q8_0"`), as the store's need reads them.
-fn quantizes(settings: &Json) -> bool {
-    settings.get("quantize").is_some_and(Json::is_string)
-}
-
-/// A catalog model's weight files in `store` (only those there when `present`), each with how its script loads it.
-fn weight_files(store: &Store, entry: &CatalogEntry, present: bool) -> Vec<(PathBuf, FileLoad)> {
-    entry
-        .weight_files()
-        .filter_map(|file| {
-            let path = store.file_path(&entry.id, &file.path).ok()?;
-            (!present || path.is_file()).then(|| (path, file.load.clone()))
-        })
-        .collect()
 }
 
 /// The weight files of a model added by hand, each loaded whole and quantized as its settings say (no catalog entry
@@ -2148,12 +2107,7 @@ pub(crate) fn device_of(row: &LocalModelRow) -> Result<Option<DeviceKind>, Strin
 /// A row's device and the engine it asks for (`burn-cpu`: Burn's Flex; plans/archive/ML-Helper.md H7), as
 /// `moqui_ml_proto::types::parse_device` reads them.
 pub(crate) fn row_device(row: &LocalModelRow) -> Result<(Option<DeviceKind>, Option<ml::TensorEngine>), String> {
-    let Some(text) = row.device.as_deref() else {
-        return Ok((None, None));
-    };
-    ml::parse_device(text)
-        .map(|(device, engine)| (Some(device), engine))
-        .map_err(|error| format!("its device {text:?}: {error}"))
+    row.own_settings().device()
 }
 
 /// The working memory of a model added by hand: its settings' `working_memory_mb`; else for a chat model's GGUF its

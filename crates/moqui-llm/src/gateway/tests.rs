@@ -51,6 +51,63 @@ fn a_request_is_read_by_the_api_with_its_alias_and_level() {
     );
 }
 
+/// A client's `prompt_cache_key`: the upstream body carries it as the client sent it (no patch makes one); to a model
+/// that keys its prompt cache by it (`prompt-cache-key="true"`, a remote helper) it goes in the caller's own namespace,
+/// so two callers' equal keys, and a key equal to one of the server's own conversation ids, never meet; to another
+/// model it goes as it came.
+#[test]
+fn a_clients_cache_key_is_put_in_the_callers_namespace() {
+    let mut target = target();
+    let caller = |user: &str, client: Option<&str>| Caller {
+        user_id: user.to_string(),
+        client: client.map(|id| Client {
+            client_id: id.to_string(),
+            aliases: Vec::new(),
+            daily_tokens: None,
+            daily_cost: None,
+            requests_per_minute: None,
+        }),
+    };
+    let sent = |target: &Target, extra: Json, caller: &Caller| {
+        let mut request = json!({"model": "fast", "messages": [{"role": "user", "content": "hi"}]});
+        if let (Json::Object(request), Json::Object(extra)) = (&mut request, extra) {
+            request.extend(extra);
+        }
+        let prepared = prepare(Kind::Chat, request.to_string().as_bytes()).unwrap();
+        let mut body = upstream_body(&prepared, target, prepared.level);
+        namespace_cache_key(&mut body, target, caller);
+        body.get("prompt_cache_key").cloned()
+    };
+    let ann = caller("ANN", Some("C1"));
+    let key = json!({"prompt_cache_key": "100250"});
+    // no flag: as the client gave it, and none for none
+    assert_eq!(sent(&target, key.clone(), &ann), Some(json!("100250")));
+    assert_eq!(sent(&target, json!({}), &ann), None);
+
+    target.model.behavior.prompt_cache_key = Some(true);
+    let ann_key = sent(&target, key.clone(), &ann).unwrap();
+    let ann_key = ann_key.as_str().unwrap();
+    assert!(ann_key.starts_with("sha256:") && ann_key.len() == 39, "{ann_key}");
+    // not the server's own conversation 100250, as the provider sends it
+    assert_ne!(ann_key, crate::provider::chat_completions::cache_key_of("100250"));
+    assert_eq!(
+        sent(&target, key.clone(), &ann),
+        Some(json!(ann_key)),
+        "the same caller and key: the same"
+    );
+    for other in [
+        caller("BOB", Some("C1")),
+        caller("ANN", Some("C2")),
+        caller("ANN", None),
+    ] {
+        assert_ne!(sent(&target, key.clone(), &other), Some(json!(ann_key)), "{other:?}");
+    }
+    // a caller with no key has a namespace of its own too
+    let none = sent(&target, json!({}), &ann).unwrap();
+    assert_ne!(none, json!(ann_key));
+    assert_ne!(sent(&target, json!({}), &caller("BOB", None)), Some(none));
+}
+
 #[test]
 fn the_upstream_body_takes_the_provider_name_the_shared_patches_and_clamped_limits() {
     let mut target = target();

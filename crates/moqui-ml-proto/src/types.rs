@@ -38,6 +38,7 @@ use serde_json::Value;
 pub use moqui_ml_meta::catalog::{CatalogEntry, FileLoad, Mode};
 pub use moqui_ml_meta::device::DeviceKind;
 pub use moqui_ml_meta::hardware::Memory;
+use moqui_ml_meta::store::need::need_of_files_with;
 pub use moqui_ml_meta::store::need::{HeldOn, Need};
 use moqui_ml_meta::store::{Store, StoreError};
 
@@ -533,6 +534,112 @@ impl ModelSpec {
             lib_roots: Vec::new(),
         })
     }
+
+    /// What a session of catalog model `entry` in `store` runs, by `script` (its `script` location resolved) with the
+    /// script libraries `lib_roots`, and `own`'s settings over the entry's when it has some: its settings merged over
+    /// the entry's, its device and dtype, and the need measured again from the files where it names either. Its
+    /// weights are held where `held_on` says for a device (`None`: the engine's own) and an engine asked. The server
+    /// builds a spec so from an `LlmLocalModel` row, the standalone helper from its settings file.
+    ///
+    /// # Errors
+    ///
+    /// The model's directory is outside the store, its device does not read, or its files' headers do not.
+    pub fn from_catalog_own(
+        entry: &CatalogEntry,
+        store: &Store,
+        script: PathBuf,
+        lib_roots: Vec<PathBuf>,
+        own: Option<&OwnSettings>,
+        held_on: &dyn Fn(Option<DeviceKind>, Option<TensorEngine>) -> HeldOn,
+    ) -> Result<ModelSpec, String> {
+        let mut spec =
+            ModelSpec::from_catalog(entry, store, script, held_on(None, None)).map_err(|error| error.to_string())?;
+        spec.lib_roots = lib_roots;
+        let Some(own) = own else {
+            return Ok(spec);
+        };
+        spec.settings = own.merged(&spec.settings);
+        (spec.device, spec.engine) = own.device()?;
+        if own.dtype.is_some() {
+            spec.dtype.clone_from(&own.dtype);
+        }
+        if own.dtype.is_some() || own.device.is_some() {
+            // measured as the store measures the entry's own (Store::need): each file as it loads, with the settings'
+            // `quantize` where the device quantizes
+            let weights = weight_files(store, entry, false);
+            spec.need = need_of_files_with(
+                &weights,
+                spec.dtype.as_deref(),
+                held_on(spec.device, spec.engine),
+                quantizes(&spec.settings),
+                spec.need.working_bytes,
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        Ok(spec)
+    }
+}
+
+/// A model's own settings over its catalog entry's: an `LlmLocalModel` row's on a server, a `[[model]]` of the
+/// standalone helper's settings file (plans/Candle-Vulkan.md §6, RH3).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnSettings {
+    /// A JSON object merged over the entry's settings.
+    pub settings: Option<Value>,
+    /// The script's `max_tokens`.
+    pub context_length: Option<u32>,
+    /// A device name as `ml@device` and a row give it ([`parse_device`]: `cuda:1`, `burn-cpu`).
+    pub device: Option<String>,
+    pub dtype: Option<String>,
+}
+
+impl OwnSettings {
+    /// `base` with these settings merged over it, then the context length as `max_tokens` and the dtype as `dtype`.
+    pub fn merged(&self, base: &Value) -> Value {
+        let mut settings = base.as_object().cloned().unwrap_or_default();
+        if let Some(Value::Object(own)) = &self.settings {
+            for (key, value) in own {
+                settings.insert(key.clone(), value.clone());
+            }
+        }
+        if let Some(tokens) = self.context_length {
+            settings.insert("max_tokens".to_string(), Value::from(tokens));
+        }
+        if let Some(dtype) = &self.dtype {
+            settings.insert("dtype".to_string(), Value::from(dtype.clone()));
+        }
+        Value::Object(settings)
+    }
+
+    /// The device it names and the engine that asks for, `None` for none.
+    ///
+    /// # Errors
+    ///
+    /// A device that does not read.
+    pub fn device(&self) -> Result<(Option<DeviceKind>, Option<TensorEngine>), String> {
+        let Some(text) = self.device.as_deref() else {
+            return Ok((None, None));
+        };
+        parse_device(text)
+            .map(|(device, engine)| (Some(device), engine))
+            .map_err(|error| format!("its device {text:?}: {error}"))
+    }
+}
+
+/// Whether a model's settings ask its script to quantize (`quantize: "q8_0"`), as the store's need reads them.
+pub fn quantizes(settings: &Value) -> bool {
+    settings.get("quantize").is_some_and(Value::is_string)
+}
+
+/// A catalog model's weight files in `store` (only those there when `present`), each with how its script loads it.
+pub fn weight_files(store: &Store, entry: &CatalogEntry, present: bool) -> Vec<(PathBuf, FileLoad)> {
+    entry
+        .weight_files()
+        .filter_map(|file| {
+            let path = store.file_path(&entry.id, &file.path).ok()?;
+            (!present || path.is_file()).then(|| (path, file.load.clone()))
+        })
+        .collect()
 }
 
 /// The bounds of an open (`moqui_ml::session::OpenBounds`). Its `give_up` is a `Cancel` of the open's call.

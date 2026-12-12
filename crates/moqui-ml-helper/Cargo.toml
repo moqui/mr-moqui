@@ -54,6 +54,13 @@ sha2 = { workspace = true }
 subtle = { workspace = true }
 # The engine's own log, written to standard error for the server's supervisor to keep and pass on.
 tracing = { workspace = true }
+# The standalone helper (src/standalone, plans/Candle-Vulkan.md §6 RH3): its settings file, TOML (new to the default
+# helper's build; the Burn builds had it under cubecl; never in the server's tree), and `pull`'s downloads over
+# reqwest's blocking client (the workspace's, on rustls with aws-lc), which only `pull` uses: `serve` makes no socket
+# once confined.
+toml = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
 
 [dev-dependencies]
 # A self-signed certificate for the serve mode's HTTPS test, and its client.
@@ -64,8 +71,8 @@ socket2 = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # No core dump; the protocol's output on its own descriptor, standard output pointed at standard error so a library's
-# print cannot break a frame.
-rustix = { workspace = true, features = ["process", "stdio"] }
+# print cannot break a frame; the standalone scripts' file system kind (statfs: no cleanup on a network one).
+rustix = { workspace = true, features = ["process", "stdio", "fs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The helper holds itself to the directories of its configure (src/sandbox.rs), as moqui-gpl-helper's media does.

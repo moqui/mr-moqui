@@ -83,6 +83,10 @@ fn the_request_is_hugging_faces_messages_tools_and_options() {
         options["cache"], "system\nconversation-9",
         "the user and the conversation"
     );
+    assert_eq!(
+        options["cache_prefix"], "system",
+        "the user alone: whose conversations may share what they start with"
+    );
     // thinking from a reasoning level of medium or more, unless the model's api-config says
     let mut thinking = request.clone();
     thinking.reasoning = Some(ReasoningLevel::Medium);

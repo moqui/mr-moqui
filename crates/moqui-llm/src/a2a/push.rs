@@ -1026,20 +1026,35 @@ fn deliver_one(
     let delivery_id = text_of(row, "deliveryId").unwrap_or_default();
     let attempts = int_of(row, "attemptCount").unwrap_or(0);
     let timeout = Duration::from_secs(conf.timeout.max(1));
+    // read FOR UPDATE and checked in one transaction: an entity update_all reads and then writes by key, so two members
+    // could both claim the row and both send it (plans/Data-Model-Review.md, fault T9; as the chat bridge's claim)
     let claimed = in_tx(facade, || {
-        facade
+        let row = facade
             .find(DELIVERY)?
             .eq("deliveryId", Value::string(&delivery_id))
-            .eq("attemptCount", Value::I64(attempts))
-            .condition(Condition::is_null("deliveredDate"))
+            .use_cache(false)
+            .for_update(true)
             .disable_authz()
-            .update_all([
-                ("attemptCount".to_string(), Value::I64(attempts + 1)),
-                (
-                    "nextAttemptDate".to_string(),
-                    stamp(now + i64::try_from(timeout.as_millis()).unwrap_or(15_000) + 30_000),
-                ),
-            ])
+            .one()?;
+        let Some(mut row) = row else { return Ok(0) };
+        let delivered = row.get("deliveredDate").is_some_and(|value| !value.is_null());
+        if delivered || int_of(&row, "attemptCount").unwrap_or(0) != attempts {
+            return Ok(0);
+        }
+        if row
+            .get("nextAttemptDate")
+            .and_then(millis_of)
+            .is_some_and(|at| at > now)
+        {
+            return Ok(0);
+        }
+        row.set("attemptCount", Value::I64(attempts + 1));
+        row.set(
+            "nextAttemptDate",
+            stamp(now + i64::try_from(timeout.as_millis()).unwrap_or(15_000) + 30_000),
+        );
+        row.update(facade)?;
+        Ok(1)
     })?;
     if claimed == 0 {
         return Ok(false);

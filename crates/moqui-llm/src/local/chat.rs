@@ -21,7 +21,9 @@
 //!   limit, else the model's), the request's reasoning level's options (the model's `<reasoning level=...>`, such as
 //!   Qwen4's `reasoning_effort`), `enable_thinking` (a reasoning level of medium or more, unless the level's options or
 //!   the model's `api-config` say, by `enable_thinking` or a `reasoning_effort` other than `off`), `schema` (a response schema, held by the script's grammar) and `cache` (the user and the
-//!   conversation, so a conversation's next turn reuses its key/value cache and goes to the session that has it).
+//!   conversation, so a conversation's next turn reuses its key/value cache and goes to the session that has it), and
+//!   `cache_prefix` with it (the user: whose conversations may share the system text and tools they start with, never
+//!   another user's).
 //! - **The stream** ([`open_stream`]): the engine's [`LocalEngine::chat`] runs on a thread of its own within the
 //!   process-wide permits ([`super::with_permit`]), its text read by [`ScriptText`] (moqui-ml-api's `script`, which
 //!   the helper's serve mode shares; plans/Candle-Vulkan.md §6) into the facade's own events, written
@@ -139,6 +141,8 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
     }
     if let Some(key) = &request.cache_key {
         options.insert("cache".to_string(), json!(format!("{user}\n{key}")));
+        // the user's conversations with the same system text and tools may share having run them (`ml/qwen4.js`)
+        options.insert("cache_prefix".to_string(), json!(user));
     }
     json!({
         "model": target.model.name,

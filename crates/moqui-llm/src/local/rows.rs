@@ -121,6 +121,18 @@ impl LocalModelRow {
         }
     }
 
+    /// Its settings over its catalog entry's, as the engine builds a spec with them
+    /// (`moqui_ml_proto::types::ModelSpec::from_catalog_own`, which the standalone helper's settings share).
+    #[cfg(feature = "ml")]
+    pub fn own_settings(&self) -> moqui_ml_proto::types::OwnSettings {
+        moqui_ml_proto::types::OwnSettings {
+            settings: self.settings.clone(),
+            context_length: self.context_length,
+            device: self.device.clone(),
+            dtype: self.dtype.clone(),
+        }
+    }
+
     /// What the engine's cached spec of the model depends on in this row.
     pub fn fingerprint(&self) -> String {
         format!(

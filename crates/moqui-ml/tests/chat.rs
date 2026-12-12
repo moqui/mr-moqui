@@ -751,6 +751,183 @@ fn a_tool_call_names_a_tool_and_its_arguments_parse() {
     }
 }
 
+/// `qwen4.js` over a model of plain objects in place of `ec.ml.Qwen4`: a context is its tokens, the next token a hash of
+/// all of them (so a reply from the wrong tokens is another reply), the reply's end after three. A parked one takes
+/// 1 MiB, whatever its length.
+const FAKE_QWEN4: &str = r#";(() => {
+const MIB = 1048576
+function context(tokens, pending, queue) {
+    const c = {
+        tokens, pending, q: queue || [], stats: {steps: 0, drafted: 0, accepted: 0}, made: 0,
+        reseed() {},
+        drop_pending() { c.pending = null },
+        // a prompt queued and run at the next step, which decides no token for it (ec.ml.Qwen4's contexts)
+        queue(ids) { c.q.push(...ids) },
+        get queued() { return c.q.length },
+        drop_queued() { c.q = [] },
+        snapshot: () => context(c.tokens.slice(), c.pending, c.q.slice()),
+        run() { if (c.pending !== null) c.tokens.push(c.pending); c.pending = null },
+        prefill(ids) { c.run(); c.tokens.push(...ids); c.made = 0 },
+        next(end) {
+            c.run()
+            let h = 7
+            for (const t of c.tokens) h = (h * 31 + t) % 1000003
+            c.pending = c.made++ < 3 ? 33 + (h % 26) : end
+            return [c.pending]
+        },
+        park() {
+            const kept = c.snapshot()
+            return {
+                tokens: kept.tokens, pending: kept.pending, bytes: MIB, cache_bytes: 0,
+                shares_caches: () => true, resume: () => kept.snapshot()
+            }
+        }
+    }
+    return c
+}
+ec.ml.Qwen4 = function (body) {
+    const sd = ec.ml.load(body)
+    const end = sd.meta("tokenizer.ggml.eos_token_id")
+    return {
+        mtp: false, plan: "fake", contexts: 1,
+        tokenizer: () => ec.ml.tokenizer(sd),
+        meta: name => sd.meta(name),
+        context: () => context([], null),
+        step: contexts => contexts.map(c => (c.q.length ? (c.prefill(c.q.splice(0)), []) : c.next(end)))
+    }
+}
+return ec.ml.require("qwen4.js")
+})()"#;
+
+/// A conversation starts from the opening (the system message and the tools) another of its `cache_prefix` ran, where it
+/// starts with exactly those tokens, and answers as it does alone; another's opening, another scope's and a
+/// `cache_whole` caller's are never used, and the ones kept are held to a count and to `parked_mb`.
+#[test]
+fn a_conversation_starts_from_the_opening_another_of_its_scope_ran() {
+    let dir = scratch("opening");
+    let gguf = chat_model(&dir, false);
+    let files = ["tiny-00001-of-00002.gguf", "tiny-00002-of-00002.gguf"];
+    for file in files {
+        std::fs::copy(&gguf, dir.join(file)).unwrap();
+    }
+    let script = dir.join("fake_qwen4.js");
+    std::fs::write(&script, FAKE_QWEN4).unwrap();
+    let engine = engine(common::tiny_device());
+    let open = |settings: Value| {
+        let mut spec = spec("tiny-qwen4", Mode::Chat, script.clone(), &dir, &files, settings);
+        spec.lib_roots = vec![ml_dir()];
+        engine.open(&spec, "test", json!({})).expect("open")
+    };
+    let system =
+        |about: &str| json!({"role": "system", "content": format!("{about} {}", "be brief and kind ".repeat(200))});
+    let tools = json!([{"type": "function", "function": {"name": "find", "parameters": {"type": "object"}}}]);
+    let ask = |session: &Session, messages: Value, more: Value| {
+        let mut options = json!({"tools": tools, "max_tokens": 8});
+        for (name, value) in more.as_object().unwrap() {
+            options[name] = value.clone();
+        }
+        let (_, result) = generate(session, messages, options);
+        (result["usage"]["cached"].as_u64().unwrap(), result)
+    };
+    let mine = |cache: &str| json!({"cache": cache, "cache_prefix": "ann"});
+
+    let session = open(json!({"max_tokens": 8192}));
+    let (none, first) = ask(&session, json!([system("a"), user("the weather")]), mine("1"));
+    assert_eq!(none, 0);
+    assert!(first["timings"]["prefix_ms"].is_number(), "{first}");
+    let second = json!([system("a"), user("the time of the day")]);
+    let (opening, two) = ask(&session, second.clone(), mine("2"));
+    let input = two["usage"]["input"].as_u64().unwrap();
+    assert!(
+        opening >= 1024 && opening < input && input - opening < 60,
+        "{opening} of {input}"
+    );
+    assert!(two["timings"]["resume_ms"].is_number(), "{two}");
+    assert!(two["timings"]["prefix_ms"].is_null(), "kept once: {two}");
+    let (alone, fresh) = ask(&session, second.clone(), json!({}));
+    assert_eq!(alone, 0);
+    assert_eq!(fresh["text"], two["text"], "the reply it gives alone");
+    // its next turn goes on from its own context, past the opening
+    let mut third = second.as_array().unwrap().clone();
+    third.push(json!({"role": "assistant", "content": two["text"]}));
+    third.push(user("and tomorrow"));
+    let (own, _) = ask(&session, Value::Array(third), mine("2"));
+    assert!(own > opening, "{own} after {opening}");
+
+    // not another user's, a caller's outside, one who names no scope, other tools or another system message
+    let mut whole = mine("3");
+    whole["cache_whole"] = json!(true);
+    let mut tool_less = mine("4");
+    tool_less["tools"] = json!([]);
+    for (messages, options) in [
+        (second.clone(), json!({"cache": "5", "cache_prefix": "bob"})),
+        (second.clone(), whole),
+        (second.clone(), json!({"cache": "6"})),
+        (second.clone(), tool_less),
+        (json!([system("b"), user("the time of the day")]), mine("7")),
+    ] {
+        let (cached, result) = ask(&session, messages, options.clone());
+        assert_eq!(cached, 0, "{options}: {result}");
+    }
+    // openings that part near their end (Assist's skill catalog goes by the question): the second parks the part it
+    // shares with the first, which the third starts from
+    let ending = |tail: &str| {
+        let mut message = system("d");
+        message["content"] = json!(format!("{} {tail}", message["content"].as_str().unwrap()));
+        message
+    };
+    let (_, one) = ask(&session, json!([ending("the weather skill"), user("it")]), mine("e1"));
+    let (none, _) = ask(&session, json!([ending("a time skill"), user("it")]), mine("e2"));
+    assert_eq!(none, 0, "the first to part from it runs it whole");
+    let third = json!([ending("no skill at all"), user("it")]);
+    let (part, three) = ask(&session, third.clone(), mine("e3"));
+    let input = one["usage"]["input"].as_u64().unwrap();
+    assert!(part > input - 60 && part < input, "{part} of {input}: {three}");
+    assert!(
+        three["timings"]["prefix_ms"].is_null(),
+        "its end saves too little more: {three}"
+    );
+    assert_eq!(three["text"], ask(&session, third, json!({})).1["text"]);
+    // a short opening is not worth its state
+    let (_, short) = ask(&session, json!([user("hello")]), mine("8"));
+    assert!(short["timings"]["prefix_ms"].is_null(), "{short}");
+    assert_eq!(
+        caches(&session)["prefixes"],
+        6,
+        "bob's, and ann's: four whole and the part two share"
+    );
+
+    drop(session);
+
+    // the count, and the RAM they share with the parked conversations: the one used longest ago goes
+    for settings in [json!({"prefixes": 2}), json!({"prefixes": 8, "parked_mb": 2})] {
+        let mut settings = settings;
+        settings["max_tokens"] = json!(8192);
+        let session = open(settings.clone());
+        for about in ["a", "b", "a", "c"] {
+            // no conversation of their own is kept (each takes the last one's key)
+            ask(&session, json!([system(about), user("the weather")]), mine("1"));
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        let kept = caches(&session);
+        assert_eq!(kept["prefixes"], 2, "{settings}: {kept}");
+        assert_eq!(kept["bytes"], 2 << 20, "{settings}: {kept}");
+        assert!(
+            ask(&session, json!([system("a"), user("it")]), mine("1")).0 > 0,
+            "{settings}"
+        );
+        assert_eq!(
+            ask(&session, json!([system("b"), user("it")]), mine("1")).0,
+            0,
+            "{settings}"
+        );
+    }
+    // none kept
+    let session = open(json!({"max_tokens": 8192, "parked_mb": 0}));
+    ask(&session, json!([system("a"), user("the weather")]), mine("1"));
+    assert_eq!(ask(&session, second, mine("2")).0, 0);
+}
+
 /// The conversations' kept caches as `info` reports them.
 fn caches(session: &Session) -> Value {
     let Ok(Response::Info(info)) = session.call(Request::Info) else {
