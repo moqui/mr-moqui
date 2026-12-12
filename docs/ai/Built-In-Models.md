@@ -96,6 +96,7 @@ pinned revision with only the files its script reads:
 | `qwen3-1.7b-q8_0` | `chat` | `chat.js` | `max_tokens` (8192: the context, held to the file's 40960), `temperature` (0.7), `top_p` (0.8), `top_k` (20): Qwen's own GGUF (`Qwen/Qwen3-1.7B-GGUF`), 1.8 GB |
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
 | `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), `contexts` (1: the callers served at once, each on a context of its own), `parked_mb` (8192), `batches` (the sessions share the model), and the other sampling settings by thinking or not: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`) |
+| `qwen4-35b-a3b-ud-iq4_nl` | `chat` | `qwen4.js` | the same, with `max_tokens` 65536, `kv_cache` fp8, `mtp_drafts` 0 and `parked_mb` 2048: Unsloth's UD-IQ4_NL (a body of 21.6 GB and the same engram), for a Mac with 32 GB of memory, on its GPU by Metal |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
   `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
@@ -169,11 +170,19 @@ pinned revision with only the files its script reads:
   its own, to the token, when it was parked: a conversation of 12,000 tokens and its snapshot park in 0.08 s and
   resume in 0.03 at fp8 (0.11 and 0.05 at f16), most of a short one's 0.06 and 0.02 its recurrent state (66 MB a
   context). `parked_mb` (8192) bounds the RAM parked conversations take, the one used longest ago dropped past it. Measured on an RTX 5070 Ti and a 5060 Ti
-  (2026-12-11, `cargo test -p moqui-ml --release --features cuda --test qwen4 chat_on_cuda -- --ignored`): loaded in
+  (2026-12-11, `cargo test -p moqui-ml --release --features cuda --test qwen4 chat_on_gpu -- --ignored`): loaded in
   11 s from the page cache (54 s with the first SHA-256 check), 32768 tokens at f16 placed whole on the two GPUs;
   greedy decoding 110 to 160 tokens a second, a reasoning reply sampled at 154 (79% of drafts kept), a paragraph of
   prose at 104 to 107 (36%; 2026-12-12, the sampler's top-k on the GPU). `-p moqui-llm --release --features ml,moqui-ml/cuda --lib qwen4_answers_through_its_binding --
   --ignored` answers a binding through the facade's `local` protocol.
+- **Qwen4 on a Mac** (plans/Qwen4-Metal.md): the whole model goes on the GPU, whose memory is the system's, so its plan
+  takes the lesser of Metal's working set and the RAM macOS counts as available (and 1.5 GB more, had by compressing
+  idle programs' pages), and refuses a load past it with the numbers and what to lower. UD-IQ4_NL at 65536 tokens of fp8
+  cache takes 20.5 GB (21.1 with the prediction block). Measured on an M1 Pro (14 GPU cores, 32 GB, 2026-12-12;
+  `cargo test -p moqui-ml --release --features metal,accelerate --test qwen4`), against llama.cpp on the same file:
+  prompts at 333 to 353 tokens a second at 512 tokens, 254 at 12,000 (284) and 205 at 60,000 (241); decoding at 28
+  (26); drafting 2 tokens a step at 31 (36 to 38). Drafting gains a tenth where most drafts are kept (reasoning, code)
+  and loses a third on prose, so the entry drafts none.
 - **Chat models** (plans §2.11, D41: small ones in full) run `ml/chat.js` on `lib/transformer.js`, from the publisher's
   GGUF as it is: its tensors read by transformers' names and its settings from its metadata (`sd.config()`, JS-ML,
   Weights), quantized weights multiplied quantized on candle (dequantized at load on Burn, BE2), its tokenizer and
@@ -426,7 +435,7 @@ environment name, `moqui_conf__ml__download=auto`):
   which hold it at once on one thread: a caller joins its slot without a thread of its own (past `max_concurrent`),
   and past `contexts` waits for a place (the queue's timeout) rather than loading another copy. Its calls are stepped
   together by the script, and its `reset` runs when the last session leaves. Measured (2026-12-12,
-  `serves_sessions_together_on_cuda`, 160 greedy tokens a reply with two drafts a step): one after another about 105
+  `serves_sessions_together_on_gpu`, 160 greedy tokens a reply with two drafts a step): one after another about 105
   tokens a second in all; together 127 for 2 callers, 178 for 4, 200 for 6, 208 for 8.
 - **A model that places itself** (its catalog settings' `places_itself`: Qwen4, over the GPUs and the RAM by its own
   plan) is charged its working memory on the host, with its `parked_mb` for parked conversations, and nothing on a

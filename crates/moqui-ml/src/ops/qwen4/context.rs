@@ -600,7 +600,7 @@ impl<'a> Dists<'a> {
             generated,
             candidates: None,
         };
-        let Some(c) = logits.as_candle().filter(|c| c.device().is_cuda()) else {
+        let Some(c) = logits.as_candle().filter(|c| !c.device().is_cpu()) else {
             return Ok(dists);
         };
         let Some(k) = opts.top_k.filter(|&k| k > 0 && opts.temperature > 0.0) else {
@@ -665,7 +665,7 @@ fn argmax_rows(logits: &Tensor) -> Result<Vec<u32>> {
     let fail = |e| Error::op(OP, &[("logits", logits)], e);
     let k = 4;
     let vocab = c.dims2().map_err(fail)?.1;
-    if c.device().is_cuda() && vocab > k {
+    if !c.device().is_cpu() && vocab > k {
         let top = (|| candle_nn::fused::top_k(&c.to_dtype(candle_core::DType::F32)?, k, &[])?.to_vec2::<u32>())()
             .map_err(fail)?;
         let mut out = Vec::with_capacity(top.len());

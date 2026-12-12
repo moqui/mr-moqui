@@ -59,7 +59,7 @@ with PyTorch's layouts and meaning; an `Error` names the operation, its operands
   Slaney), `mel_spectrogram` and `whisper_log_mel` (Qwen3-ASR's features).
 - `src/ops/qwen4`: Qwen4 (`qwen4exp`, Qwen4-35B-A3B) from a GGUF: the n-gram hash and its engram table read a row
   at a time, hyper-connections, the per-layer n-gram embedding, Gated DeltaNet, gated attention and the experts
-  (stacked, on a GPU or the CPU per layer: `Placement`), and the whole text model (`model.rs`). It needs candle at
+  (stacked, on a GPU or the CPU per layer: `Placement`; whole on a Mac's GPU), and the whole text model (`model.rs`). It needs candle at
   moqui's fork ([Build-Test, Forks](../../docs/Build-Test.md#forks)).
 - `src/ops` also has what candle lacks that `ec.ml` needs: `einsum`, `topk`, `sort` and `cumsum` along any dim,
   `tril`/`triu`, `pad`'s modes, `interpolate`, an LSTM, batch norm, weight norm, seeded `randn` and `multinomial`.

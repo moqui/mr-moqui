@@ -115,6 +115,8 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   2026-12-10) is archived, with the engine in a CPU helper and optional candle CUDA and Burn Vulkan ones, each session
   on its device's engine, the 1.7B speech models as the GPU default, GPU memory in admission, a cheaper end of a live
   turn and the gateway's cache key; what is after it is in [Future-Plans](Future-Plans.md#machine-learning).
+- [Qwen4-Local.md](Qwen4-Local.md): Qwen4-35B-A3B on the built-in engine, on CUDA and the CPU (built; next steps in its §6), and
+  [Qwen4-Metal.md](Qwen4-Metal.md): the same on a 32 GB Mac's GPU (built 2026-12-12; what is open at its end).
 - The built-in ML engine is built: [Machine-Learning](archive/Machine-Learning.md) (M0b to M11, 2026-12-05 to
   2026-12-09) is archived, with `moqui-ml` and `ec.ml` on candle, the Qwen3 embedder, reranker, speech to text and
   text to speech, the speech worker, Assist in calls, transcripts, speech on the desktop and Android, and small chat
