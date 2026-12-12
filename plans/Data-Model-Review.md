@@ -1,9 +1,10 @@
 # Data model review
 
 Status 2026-12-12: first pass, analysis and proposals; decisions Q1 to Q9 made the same day
-([section 8](#8-decisions)); the eight Mantle domain reads done and the three framework reads to come, their results
-in [data-model-review/](data-model-review/) and what they changed, with decisions R1 to R17, in
-[section 10](#10-what-the-domain-reads-found); nothing in the model changed. Every count below was measured on the entity
+([section 8](#8-decisions)); all eleven domain reads done, their results in
+[data-model-review/](data-model-review/) and what they changed, with decisions R1 to R24, in
+[section 10](#10-what-the-domain-reads-found); the faults they found on the way in
+[section 11](#11-faults-found-on-the-way); nothing in the model changed. Every count below was measured on the entity
 definitions of that day (framework, agent-code, dev-aide, mr-mantle, mr-boss) and on Moqui Java's (`../moqui`: the
 framework and every component under `runtime/component`). The proposals come from reading every entity's name, key,
 field list and description, not from reading every service that uses it: each one needs its domain read before it is
@@ -590,10 +591,7 @@ sections above, and the decisions the reads raised.
   thirty more legacy entities that nothing writes: order 8, party 5, accounting 17.
 - **D5.** The exchange rate text is copied from `UomConversion.conversionFactor`, a float, so it is not exact at its
   source. Proposed: a rate type of `NUMERIC(32,12)` for all of them.
-- **Faults in behavior found on the way** (not model changes; to be filed): the product account lookups ignore
-  `glAccountTypeEnumId`, which is in the key, and take the first row (the same in Moqui Java);
-  `GlAccountTypePartyDefault` is written by a screen and read by no posting; budget approval and the `PaymentReview`
-  race above; `PartySetting` holds JSON in 255 characters for the project settings.
+- **Faults in behavior found on the way** are in [section 11](#11-faults-found-on-the-way).
 
 **Batch 2, 2026-12-12: [Product](data-model-review/Product.md), [Work](data-model-review/Work.md),
 [Request](data-model-review/Request.md), [People](data-model-review/People.md),
@@ -652,12 +650,61 @@ sections above, and the decisions the reads raised.
   organization.
 - **Names.** [Marketing-Public, 6](data-model-review/Marketing-Public.md) classes about 75 string fields as a
   lifecycle, an enumeration or a code.
-- **Faults in behavior found on the way** (to be filed): My Account shows a request's parties every note, service
-  notes included; `ForumIntegration.js:395` reads `ProductStoreProduct` by store and product alone; carrier rating
-  reads the deprecated `ProductDimension` while the catalog writes `ProductUomDimension`; only one of work's fourteen
-  approval forms refuses its author; `ExpenseClaim` and `PeopleCase` creation and five work operation keys can race;
-  `create#Request` with one party as customer and client writes one key twice; `AssetBookEvent.operationKey` is 40
-  characters where the service accepts 255.
+- **Faults in behavior found on the way** are in [section 11](#11-faults-found-on-the-way).
+
+**Batch 3, 2026-12-12: [Framework-Core](data-model-review/Framework-Core.md),
+[Framework-Content](data-model-review/Framework-Content.md), [Framework-Comms](data-model-review/Framework-Comms.md).**
+
+- **Q8, locks: three mechanisms, not one.** Five are the same lease and merge into `NamedLock` (`EdgeSenderLock`,
+  `AcmeOrderLock`, `GitLease`, `MonitorScopeLock`, `ServiceParameterSemaphore`), with a sixth lease found kept in
+  `AccountAttempt`. `GitLease` is the one to generalize: it alone has fencing and uses the database's clock.
+  `CallLimitLock`, `LlmQuotaLock` and `LocationShareOwner` are rows locked for a transaction, with no holder or
+  expiry; they can use the same table. `ServiceJobRunLock`, `ScreenScheduledLock` and `AlertRuleLock` carry schedule
+  state checked in the statement that takes the lease, and are proposed to stay with their lease fields aligned.
+- **Q8, counters.** `AccountAttempt` is already the general counter (about 20 callers, 15 in Mantle). The three day
+  counters fit it under the name `BucketCounter`, though each is also the lock of its limit and none is cleaned up.
+  `VoiceAuthFailure` is a block list with a screen and stays.
+- **R8.** Proposed: one framework `OperationReceipt` in place of `OperationResult` and `ClientRequestRef`, used by
+  Mantle through `EntityLib.operation` and `complete`, `PostingOperation` reduced to an extension.
+- **Q1 in the framework.** `EmailAccountUser`, `TerminalSessionShare`, `PhoneNumberUser` and
+  `AgentPresenterDirector` take the natural key. `UserGroupMember` and `UserGroupPermission` are exceptions by the
+  test (Admin's access review reads them as of a past date; `Access.js`, SSO and Mantle make a second row on
+  purpose), yet 1,312 seed rows load them by primary key: R18. `ChatRoomMember` already has the natural form.
+  `LocationTrailPoint` keeps its key: its write is an upsert on the time by design.
+- **The audit log does not carry what Q1 leans on.** Deletes are not logged, nothing ties one update's field rows
+  together, and the key columns are positional, so a sequenced id makes an association's audit rows name neither
+  side. The sprint report already reads `WorkEffortAssoc`'s audit rows by the natural-key layout. R21.
+- **K4.** Most text keys are immutable by nature or belong to a rebuilt table, and all fit MySQL's 3,072 bytes
+  (`AlertNotification` at 3,060). The drive path tables are rewritten by one service on a rename and orphaned by a
+  move or a delete: sequenced ids for `ResourceFavorite` and `ResourceTagMember`. The legacy screen and form
+  location keys stay; the port renamed the components they name, so the ETL rewrites them.
+- **A class the plan lacked: tables a server rebuilds or that hold only running state.** Content lists 6 rebuilt, 14
+  disposable and 7 content-addressed entities; comms 14 state tables; core the cluster and session tables. A mark on
+  the entity would let the compatibility check treat them apart. Core's caution: during a rolling upgrade the locks
+  and `ClusterMember` are still shared by old and new members, so the mark exempts from migration, and from the key
+  rule only with a full stop. R19.
+- **Q6, agent-code.** 49 of the 56 entities have no code, not 44; 7 do. Of the 105 fields its extensions add to
+  framework entities 82 have no code (all 23 on `AgentRun`, all 19 on `AgentTrigger`), and nine fields of
+  `AgentApproval` likewise. The design already lists them.
+- **K3 in the framework.** `moqui.agent`, `moqui.llm` and `moqui.maps` use bare key names (`runId` in 169 files,
+  `clientId`, `endpointId`, `shareId`, `importId`); `approvalId` will collide with Mantle's `Approval`. Chat and calls
+  already follow the rule.
+- **D4.** Running state sits on cached, configuration and mesh-guarded rows: proposed `AgentTriggerState`,
+  `MeshRadioState`, `MapLayerSource`, `MapOverlayTiles` and six small ones. `EmailFolder`'s counts are the IMAP
+  server's numbers, not derived, and stay. `EmailMessage` gets no general extension; `EmailMessageRemote` for its
+  three IMAP fields, and `ReportSchedule [screenScheduledId]` for the seven fields added to `ScreenScheduled`.
+- **The ETL entities cannot express the migration as they stand.** Missing: a key map, an ordered set of mappings, a
+  composite lookup, and a paged SQL source (it stops at 200,000 rows); external connections are refused on
+  production. This precedes the migration set.
+- **The migration guide does not name Java's 15 `moqui.a2a` and `moqui.llm` entities.** Proposed: left behind,
+  except `LlmSkill` and `LlmLesson`.
+- **Corrections to section 7.** `NUMERIC(32,12)` exceeds what the Rust decimal holds: `NUMERIC(28,12)`. `SchemaDiff`
+  compares no primary keys, so F2 is more than a reuse. Five created stamps use a `default`, not 73.
+  `InstancePreference`'s value is 255 characters, so the three settings tables fit it only if it is widened now.
+  The engine's status check needs an opt-in attribute for where the flow comes from: 49 status pairs are in more than
+  one flow today (R15).
+- **Consent across the boundary is sound:** the framework keeps and enforces `SmsOptOut`, and Mantle listens through
+  an entity rule and answers a hook.
 
 **Decisions the reads raised**, each with the read's proposal in its file:
 
@@ -680,6 +727,66 @@ sections above, and the decisions the reads raised.
 | R15 | The engine's status check made aware of the flow, so a case workflow can be a `StatusFlow` | open |
 | R16 | `WorkEffortAssoc` split: routing operation standards and recurrence instances as entities of their own | open |
 | R17 | Smaller ones from batch 2, each with a proposal in its file: `WarrantyDecision` outside the approval model; a rule against approving your own production report; `Request.organizationPartyId` and `WorkEffort.organizationPartyId` empty for a confidential case or a person's own task; the organization on `AssetReceipt`, `AssetIssuance`, `AssetDetail`; legacy manufacturing BOM rows converted by the ETL or by a user; `ProductDimension` against `ProductUomDimension`; `PerformanceNote` and `ForumReviewNote` outside Q3; tags with an owner and a definition entity; `EventRegistrationPolicy` renamed an offer; `PlanSchedule`'s key; stopping the legacy tracking and `ContactListCommStatus` writes; a unique index for People's operation keys now or with R8; `payDate` to `payDay` | open, taken together at the end |
+| R18 | `UserGroupMember` and `UserGroupPermission`: the natural key with earlier periods in `AuthzHistory` (the core read's proposal, for the 1,312 seed rows), or a sequenced id as the Q1 test says | open |
+| R19 | A mark for an entity that is rebuilt, disposable or running state, and what it exempts from | open |
+| R20 | Locks and counters as the core read designs them: six leases and three row locks in `NamedLock`, the three schedule locks kept, `AccountAttempt` renamed `BucketCounter` with the day counters | open |
+| R21 | The audit log: deletes logged, an update's rows tied together, key columns named, since Q1's history and two reports rest on it | open |
+| R22 | agent-code: 49 entities, 82 extension fields and nine `AgentApproval` fields out until built | open (Q6 decided the rule) |
+| R23 | The ETL: the additions it needs, and whether a Java database is migrated in place or from a second database | open |
+| R24 | Smaller ones from batch 3, each with a proposal in its file: the git object id's width; the terminal entities keyed by `userId` (fault S1); key renames in the agent, LLM and maps entities; the running-state companions; Java's `moqui.a2a` and `moqui.llm` entities left behind; a rate type of `NUMERIC(28,12)`; `InstancePreference` widened; CI status as `StatusItem`s or codes; `Definition` renamed `ReportDefinition`; one push mirror mechanism; `EmailRule` conditions as rows; one call consent pair; a record registry for the framework | open, taken together at the end |
+
+## 11. Faults found on the way
+
+Faults in what the code does today that the reads came across. They are not changes to the model and none is fixed
+by this plan; they are kept here in one list, the security ones first, to be worked before the wider security review.
+"Read" in the last column means the domain read reported it with the evidence shown and it was not checked again;
+"checked" means the cited code was read a second time for this plan. None was reproduced on a running server.
+
+**Security and access**
+
+| | Fault | Evidence | From | State |
+|---|---|---|---|---|
+| S1 | A host terminal session finds the OS account it runs as by the Moqui username alone (`TerminalOsAccount [username, fromDate]`), and a username can be edited. A user later given a username that had an OS account mapped runs host programs as that account; a renamed user loses the mapping and the shares. Proposed fix: key the terminal entities by `userId`. | `crates/moqui-host/src/term/host.rs:427-436`; `runtime/components/base/tools/screen/System/Security/UserAccount/UserAccountDetail.xml:209` | [Framework-Content](data-model-review/Framework-Content.md), 2 | The lookup checked; the rename path read only |
+| S2 | My Account shows the parties of a request every `RequestNote`, including the notes services write ("Sender not verified", "Held for review"), so a sender reads the note about themselves. | [Request](data-model-review/Request.md), 3 (audience) | Request | Read |
+| S3 | Self-approval is refused unevenly. Budget approval refuses only the budget's creator, not someone who edited the draft. In production, loss, downtime, overproduction, substitution, amendment, schedule override and staged release are approved on the permission `PRODUCTION_SUPERVISE` alone, by the person who reported them, in the same call. Of work's fourteen approval forms only the maintenance procedure refuses its author. | `service/mantle/other/Budgets.js:191-193`; `service/mantle/work/ProductionQuantities.js:594`; `work/ProductionChanges.js:315`, `:336` | Accounting 9; Work 3 | Read |
+| S4 | `BusinessDataset.fieldSeqIds` and `conditionSeqIds`, the list of a data document's fields and conditions that a dataset's steward may change, are `text-medium`: cut at 255 characters. | `runtime/components/base/framework/entity/ReportEntities.xml:46-49` | Framework-Content 6 | Read |
+| S5 | The forum and Marketing share no suppression: an address that hard-bounced or opted out on one is still mailed by the other. Decision R11 closes it. | [Marketing-Public](data-model-review/Marketing-Public.md), 3 | Marketing-Public | Read |
+| S6 | `GitDeployment.fetchTokenHash` is VARCHAR(63) for a 64-character hash. | [Framework-Content](data-model-review/Framework-Content.md) | Framework-Content | Read |
+| S7 | A request's reporter is taken from any `Reporter` row, ended or not. | `service/mantle/request/RequestServices.xml:1373` | Request 9 | Read |
+| S8 | The entity audit log does not log deletes, and nothing ties the field rows of one update together. | [Framework-Core](data-model-review/Framework-Core.md), the audit log | Framework-Core | Read |
+| S9 | `ChatUserBlock` and `XmppBlockedJid` do not read each other: a block made in one client does not hold in the other. | [Framework-Comms](data-model-review/Framework-Comms.md), 9 | Framework-Comms | Read |
+
+**Retries that can write twice** (a key found by a read, then a create, with no unique index or lock)
+
+| | Fault | Evidence | From | State |
+|---|---|---|---|---|
+| T1 | `ExpenseClaim` creation: two first calls with one key make two invoices and two claims. | `service/mantle/humanres/Expense.js:260-265` | People 3.6 | Read |
+| T2 | `PeopleCase` creation: two creates with one key both pass the read. | `service/mantle/request/PeopleCases.js:420-425` | Request 3 | Read |
+| T3 | `PaymentReview`: "a key another review used" is a count with no lock or index; two reviews confirmed at once under one client key both pass. | `service/mantle/account/PaymentServices.xml:2953-2958` | Accounting 3.6 | Read |
+| T4 | The operation keys of `MaintenanceWorkOrder`, `WorkEffortProcessPolicy`, `WorkEffortCheck`, `WorkEffortExecutionAmendment` and `MaintenanceSchedule`; a covering lock was traced for the first two only. | [Work](data-model-review/Work.md), 3 (operation keys) | Work | Read |
+| T5 | `DeviceCredential.operationKey` and `RecoveryAction.idempotencyKey`. | [Framework-Core](data-model-review/Framework-Core.md), the operation record | Framework-Core | Read |
+| T6 | People's creates in general use a find by key and user with no unique index. | People 3.6 | People | Read |
+| T7 | `EmailRule.matchedCount` loses counts when two runs of the rules overlap. | [Framework-Content](data-model-review/Framework-Content.md), 6 | Framework-Content | Read |
+| T8 | `CallSession.idempotencyKey` is found then created with no lock or unique index: two starts can race. | [Framework-Comms](data-model-review/Framework-Comms.md), 9 | Framework-Comms | Read |
+| T9 | `AgentCodeEffect` and `AgentPushDelivery` claim rows by an update-all compare-and-set, the form a comment at `chat_bridge.rs:1547` says two members can both pass. | [Framework-Comms](data-model-review/Framework-Comms.md), 9 | Framework-Comms | Read; the read did not verify it either |
+
+**Wrong or dead behavior**
+
+| | Fault | Evidence | From | State |
+|---|---|---|---|---|
+| B1 | The product account lookups find `ProductGlAccount` and `ProductCategoryGlAccount` by product or category and organization only and take the first row, ignoring `glAccountTypeEnumId`, which is in the key: two rows of different account types give an arbitrary account. Moqui Java does the same. | `service/mantle/ledger/InvoiceAutoPostServices.xml:678-691` | Accounting 9 | Checked |
+| B2 | `GlAccountTypePartyDefault` is written by the posting defaults screen and read by no posting: a per-party account a user sets has no effect. | `service/mantle/ledger/AccountingSetup.js:93` | Accounting 9 | Read |
+| B3 | The forum integration reads `ProductStoreProduct` with a find-one by store and product alone, which is not its key. | `service/mantle/forum/ForumIntegration.js:395-398` | Product 2 | Read |
+| B4 | Carrier rating and checkout read shipping weight from `ProductDimension`, marked to be deprecated, while the catalog services write `ProductUomDimension`. | `service/mantle/shipment/ShipmentServices.xml:1944`, `:1949`; `shipment/CarrierServices.xml:1043` | Product 4 | Read |
+| B5 | `create#Request` with one party as customer and client writes one `RequestParty` key twice. | [Request](data-model-review/Request.md), 9 | Request | Read |
+| B6 | `AssetBookEvent.operationKey` is a 40-character column and the service accepts a key of 255. | `service/mantle/ledger/AssetBooks.js:243` | Product 3 | Read |
+| B7 | `PartySetting.settingValue` (255 characters) holds JSON objects for the project settings. | [Party](data-model-review/Party.md), 3 (policies) | Party | Read |
+| B8 | Git object ids are `text-short` (63 characters) and a key part; a SHA-256 id is 64. No SHA-256 repository is stored today, and a key's type cannot change after the release. | `runtime/components/base/framework/entity/ResourceEntities.xml:193` | Framework-Content 9 | The definition checked |
+| B9 | Two push mirror mechanisms exist, both new. | [Framework-Content](data-model-review/Framework-Content.md), 9 | Framework-Content | Read |
+| B10 | `UserLoginHistory`'s writer works around its date key: it skips a second row within a minute and on a taken key writes again a millisecond later. The sequenced id of K1 removes the need. | `crates/moqui-core/src/user/login.rs:644-667` | Framework-Core 2 | Read |
+| B11 | Projects reads the `StatusUpdate` and `Message` event types the opposite way from cases when deciding what a client sees. | [Request](data-model-review/Request.md), 3 (audience) | Request | Read |
+| B12 | A framework crate writes `TerminalSession` fields that only the optional agent-code component defines. | `crates/moqui-host/src/term/audit.rs:106-124` | Framework-Comms 9 | Read |
+| B13 | `SmsSendCount.counterKey` is 40 characters and holds a prefix plus an id. | [Framework-Comms](data-model-review/Framework-Comms.md), 9 | Framework-Comms | Read |
 
 ## Appendix
 

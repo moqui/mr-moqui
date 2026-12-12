@@ -18,9 +18,12 @@ Nothing in the model is changed by a read. A read writes its own file and nothin
 | Request and support | `mantle.request.*` | [Request.md](Request.md) |
 | People | `mantle.humanres.*` | [People.md](People.md) |
 | Marketing, forum, public, Smithy, EDI | `mantle.marketing.*`, `mantle.forum`, `mantle.public`, `mantle.smithy`, `mantle.edi`, `ironstone.*` | [Marketing-Public.md](Marketing-Public.md) |
-| Framework: security and server | `moqui.security.*`, `moqui.server.*`, `moqui.service.*`, `moqui.basic` (not email), `moqui.entity.*`, `moqui.edge`, `moqui.monitor` | Framework-Core.md |
-| Framework: resource, screen, mail, tools | `moqui.resource.*`, `moqui.screen.*`, `moqui.basic.email`, `moqui.report`, `moqui.database`, `moqui.etl`, `moqui.dev*`, `moqui.terminal`, `moqui.calc` | Framework-Content.md |
-| Framework: chat, calls, agents, maps | `moqui.chat`, `moqui.call`, `moqui.xmpp`, `moqui.agent*`, `moqui.llm`, `moqui.maps` | Framework-Comms.md |
+| Framework: security and server | `moqui.security.*`, `moqui.server.*`, `moqui.service.*`, `moqui.basic` (not email), `moqui.entity.*`, `moqui.edge`, `moqui.monitor` | [Framework-Core.md](Framework-Core.md) |
+| Framework: resource, screen, mail, tools | `moqui.resource.*`, `moqui.screen.*`, `moqui.basic.email`, `moqui.report`, `moqui.database`, `moqui.etl`, `moqui.dev*`, `moqui.terminal`, `moqui.calc` | [Framework-Content.md](Framework-Content.md) |
+| Framework: chat, calls, agents, maps | `moqui.chat`, `moqui.call`, `moqui.xmpp`, `moqui.agent*`, `moqui.llm`, `moqui.maps` | [Framework-Comms.md](Framework-Comms.md) |
+
+Gathered from the reads: [Unwritten-Legacy.md](Unwritten-Legacy.md), the legacy entities nothing writes (decision
+R2); [Mechanical.md](Mechanical.md), the renames and type changes that need no judgment.
 
 ## What a read does
 
