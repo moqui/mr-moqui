@@ -589,7 +589,7 @@ along with this software (see the LICENSE.md file). If not, see
                         if (curPath) curPath += "/"
                         curPath += parentPathList[i]
                         if (curPathEncoded) curPathEncoded += "/"
-                        curPathEncoded += StringUtilities.urlEncodeIfNeeded(parentPathList[i])
+                        curPathEncoded += encodeURIComponent(parentPathList[i])
                     }
                     breadcrumbNameList.push(parentPathName)
                     breadcrumbMapList.push({pageName:parentPathName, pagePath:curPath, encodedPagePath:curPathEncoded})
@@ -1150,10 +1150,8 @@ along with this software (see the LICENSE.md file). If not, see
             </if>
 
             <script>
-                // each path element form encoded, as Java's URLEncoder does
-                const formEncode = (text) => encodeURIComponent(text).replace(/[!'()~]/g,
-                        (ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase()).replace(/%20/g, '+')
-                encodedPagePath = (pagePath || '').split('/').map(formEncode).join('/')
+                // for a URL's path: a space is %20, as a + there is a plus sign
+                encodedPagePath = (pagePath || '').split('/').map(encodeURIComponent).join('/')
             </script>
         </actions>
     </service>
@@ -2730,9 +2728,8 @@ along with this software (see the LICENSE.md file). If not, see
                 pagePath = toPath
             ]]></script>
             <script>
-                const formEncode = (text) => encodeURIComponent(text).replace(/[!'()~]/g,
-                        (ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase()).replace(/%20/g, '+')
-                encodedPagePath = (pagePath || '').split('/').map(formEncode).join('/')
+                // for a URL's path: a space is %20, as a + there is a plus sign
+                encodedPagePath = (pagePath || '').split('/').map(encodeURIComponent).join('/')
             </script>
         </actions>
     </service>

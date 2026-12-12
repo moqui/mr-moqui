@@ -1366,6 +1366,41 @@ fn a_transition_that_does_not_compile_fails_when_it_runs_not_when_the_screen_loa
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A `type="none"` transition whose actions leave errors and write no answer sends them, as a refusal the caller can
+/// show; one that wrote its own answer keeps it.
+#[test]
+fn a_refused_transition_with_no_response_answers_its_errors() {
+    let context = ExecutionContextFactory::test_context();
+    let dir = std::env::temp_dir().join(format!("moqui-screen-none-refused-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("None.xml");
+    std::fs::write(
+        &path,
+        r#"<screen require-authentication="false">
+            <transition name="choices" read-only="true"><actions><return error="true" message="Payment edit authority is required"/></actions>
+                <default-response type="none"/></transition>
+            <transition name="empty" read-only="true"><actions><script>const n = 1</script></actions><default-response type="none"/></transition>
+            <transition name="sent" read-only="true"><actions><script>ec.web.sendJsonResponse([1]); ec.message.addError('late')</script></actions>
+                <default-response type="none"/></transition>
+        </screen>"#,
+    )
+    .unwrap();
+    let answer = |name: &str| {
+        let out = make_render(context.factory())
+            .root_screen(path.to_string_lossy())
+            .screen_path(name)
+            .render()
+            .unwrap();
+        (out.status, out.body_text())
+    };
+    let (status, body) = answer("/choices");
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("Payment edit authority is required"), "{body}");
+    assert_eq!(answer("/empty"), (200, String::new()));
+    assert_eq!(answer("/sent").0, 200);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Timing for a form-list page: `cargo test -p moqui-core --release render_bench -- --ignored --nocapture`.
 #[test]
 #[ignore = "timing, run by hand"]

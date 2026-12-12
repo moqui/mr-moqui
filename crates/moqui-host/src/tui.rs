@@ -1039,6 +1039,12 @@ fn check_status(output: &RenderOutput) -> Result<(), LinkError> {
     Ok(())
 }
 
+/// A redirect's path as the terminal opens it: the browser shell's address of a screen (`/qapps/...`, which a record
+/// link's resolver answers) is the screen itself under `/apps`, as it is for the terminal's links.
+fn redirect_path(location: &str) -> String {
+    moqui_tui::terminal_url(&local_path(location))
+}
+
 /// Where a level's request went on to: a transition's redirect, as a 3xx or as the JSON a `tui` request gets, with the
 /// messages the transition left (`runJob`'s, a save's), which only the JSON form carries.
 struct Redirect {
@@ -1049,7 +1055,7 @@ struct Redirect {
 
 fn redirect_of(output: &RenderOutput) -> Result<Option<Redirect>, LinkError> {
     if (300..400).contains(&output.status) {
-        let Some(location) = output.header("Location").map(local_path) else {
+        let Some(location) = output.header("Location").map(redirect_path) else {
             return Err(LinkError::Remote(format!("HTTP {} with no Location", output.status)));
         };
         let (bare, query) = split_query(&location);
@@ -1079,7 +1085,7 @@ fn redirect_of(output: &RenderOutput) -> Result<Option<Redirect>, LinkError> {
         );
         return Err(LinkError::Remote(errors.join("; ")));
     }
-    let location = local_path(&outcome.screen_url);
+    let location = redirect_path(&outcome.screen_url);
     let (bare, query) = split_query(&location);
     let mut parameters = outcome.parameters;
     parameters.extend(query.map(query_parameters).unwrap_or_default());

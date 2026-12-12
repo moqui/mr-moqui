@@ -803,6 +803,37 @@ fn menu_data_takes_the_image_of_a_default_subscreen_at_an_apps_root() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A path that ends in a transition that answers no screen (a download, a plain redirect) says so, for the shell to leave
+/// it to the browser, and is not run; a transition that goes to a screen, and a screen, do not.
+#[test]
+fn menu_data_says_when_a_path_leaves_the_screens() {
+    let (dir, root) = tree("leaves");
+    std::fs::write(
+        dir.join("Root/App/Open.xml"),
+        r#"<screen require-authentication="true" default-menu-title="Open">
+            <transition name="download" read-only="true"><actions><script>throw new Error('run')</script></actions>
+                <default-response type="none"/></transition>
+            <transition name="record" read-only="true"><actions><set field="to" value="/x"/></actions>
+                <default-response url="${to}" url-type="plain"/></transition>
+            <transition name="other" read-only="true"><actions><set field="to" value="x"/></actions>
+                <default-response url="../Needs"/></transition>
+            <widgets><label text="open"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let world = World::open("");
+    world.user("plain", None);
+    let leaves = |path: &str| {
+        let (status, menu) = get_menu(&world, &root, Some("plain"), path);
+        assert_eq!(status, 200, "{path} {menu}");
+        menu.as_array().unwrap().last().unwrap().get("leavesScreen").cloned()
+    };
+    assert_eq!(leaves("/menuData/App/Open/download"), Some(serde_json::json!(true)));
+    assert_eq!(leaves("/menuData/App/Open/record"), Some(serde_json::json!(true)));
+    assert_eq!(leaves("/menuData/App/Open/other"), None);
+    assert_eq!(leaves("/menuData/App/Open"), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `menu-include` as an expression, run per request: the item shows when it is true, is left out when it is false,
 /// and still shows when it is the item on the request's path. One that throws is left out and logged. The menu data
 /// and the html menu (`sri.getMenuItems`) follow it the same way; `false` stays a literal.

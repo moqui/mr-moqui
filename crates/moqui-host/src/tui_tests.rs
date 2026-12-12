@@ -161,6 +161,12 @@ fn a_redirect_location_keeps_what_follows_its_host() {
     );
     assert_eq!(local_path("https://erp.example.com"), "/");
     assert_eq!(local_path("/qapps/Order"), "/qapps/Order");
+    // followed, the browser shell's address is the screen under /apps (a record link's resolver answers one)
+    assert_eq!(
+        redirect_path("/qapps/marble/HumanRes?id=1"),
+        "/apps/marble/HumanRes?id=1"
+    );
+    assert_eq!(redirect_path("/apps/marble/Order"), "/apps/marble/Order");
 }
 
 #[test]

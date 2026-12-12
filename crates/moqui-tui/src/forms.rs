@@ -246,10 +246,11 @@ pub struct WizardInfo {
     pub active: usize,
 }
 
-/// The fields of a list row, and the form they post with: the row's own, or the multi form of the list.
+/// The fields of a list row, and the form they post with: the row's own, or the multi form of the list. With no form,
+/// the row's click-to-edit values in a list that posts nowhere: each posts itself to its own transition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowInfo {
-    pub form: String,
+    pub form: Option<String>,
     pub fields: Vec<String>,
 }
 
@@ -275,7 +276,7 @@ pub struct Index {
     pub boxes: BTreeMap<String, String>,
     /// The key of the screen that holds each box (its `memory`), by box id: how the user left it is remembered by it.
     pub box_memory: BTreeMap<String, String>,
-    /// The fields of each list row that has a form, by list id and row.
+    /// The fields of each list row that has some to edit, by list id and row.
     pub rows: BTreeMap<(String, usize), RowInfo>,
     /// The dialogs of each list row, by list id and row.
     pub row_dialogs: BTreeMap<(String, usize), Vec<String>>,
@@ -740,7 +741,8 @@ impl Index {
     }
 
     /// A list: its rows' links, and when it posts, the fields of each row with the form they go in (the row's own, or
-    /// the list's multi form), each row's fields focused in its row editor.
+    /// the list's multi form), each row's fields focused in its row editor. When it does not, a row's click-to-edit
+    /// values are its fields.
     fn add_list(&mut self, list: &FormList, at: &At) {
         self.lists.insert(list.id.clone(), list.clone());
         self.push(&list.id, FocusKind::List, at);
@@ -759,7 +761,7 @@ impl Index {
             };
             let row_scope = At {
                 scope: Scope::Row(list.id.clone(), row_at),
-                form: Some(form.clone()),
+                form: posts.then(|| form.clone()),
                 list: None,
                 ..at.clone()
             };
@@ -772,7 +774,7 @@ impl Index {
                                 self.add_link(link, true);
                             }
                         }
-                        Node::Field { id, .. } if posts => {
+                        Node::Field { id, w, .. } if posts || matches!(w, Widget::Editable { .. }) => {
                             self.add_field(inner, &row_scope);
                             fields.push(id.clone());
                         }
@@ -841,6 +843,11 @@ impl Index {
             if fields.is_empty() {
                 continue;
             }
+            if !posts {
+                self.rows
+                    .insert((list.id.clone(), row_at), RowInfo { form: None, fields });
+                continue;
+            }
             let row_hidden = row.hidden.iter().map(|item| (item.name.clone(), item.value.clone()));
             if list.multi {
                 multi_fields.extend(fields.iter().cloned());
@@ -854,7 +861,13 @@ impl Index {
                 }
                 self.forms.insert(form.clone(), row_form);
             }
-            self.rows.insert((list.id.clone(), row_at), RowInfo { form, fields });
+            self.rows.insert(
+                (list.id.clone(), row_at),
+                RowInfo {
+                    form: Some(form),
+                    fields,
+                },
+            );
         }
         if list.multi && posts {
             let buttons = At {

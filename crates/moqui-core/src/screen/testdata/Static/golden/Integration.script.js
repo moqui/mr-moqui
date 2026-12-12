@@ -26,6 +26,7 @@ return function render(_ctx, _cache) {
       href: (_ctx.$scope['mqDisable_b0d197f89f81b8a6']!==false)?undefined:(_ctx.$mq.url('/Integration/go',{'kind':_ctx.ec.l10n.localize('own')},_ctx.$mq.merge({'kind':'inline','x':'one two'},null))),
       disable: _ctx.$scope['mqDisable_b0d197f89f81b8a6']!==false,
       class: "m-link-text",
+      "data-browser-navigation": "",
       "aria-disabled": _ctx.$scope['mqDisable_b0d197f89f81b8a6']!==false,
       tabindex: (_ctx.$scope['mqDisable_b0d197f89f81b8a6']!==false)?-1:undefined,
       onClick: $event => ((_ctx.$scope['mqDisable_b0d197f89f81b8a6']!==false) && $event.preventDefault())

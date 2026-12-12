@@ -195,7 +195,7 @@ pub enum PromptThen {
 
 /// The shared shell publishes browser links; terminal screens live under the matching apps mount.
 /// Only the local Material root changes, leaving other mounts, relative links and outside addresses intact.
-pub(crate) fn terminal_url(url: &str) -> String {
+pub fn terminal_url(url: &str) -> String {
     match url.strip_prefix("/qapps") {
         Some(rest) if rest.is_empty() || rest.starts_with('/') || rest.starts_with('?') || rest.starts_with('#') => {
             format!("/apps{rest}")

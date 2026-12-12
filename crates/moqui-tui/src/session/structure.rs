@@ -1003,7 +1003,8 @@ impl Session {
     // ---- the row editor ----
 
     /// `e` or Enter on a row with fields: the row's fields in a dialog, saved with Enter or Ctrl+S as the row's form, or
-    /// as the list's multi form with every row.
+    /// as the list's multi form with every row. In a list that posts nowhere, the row's click-to-edit values, each saved
+    /// by its own editor.
     pub(super) fn edit_row(&mut self) {
         let Some(list) = self.target_list() else {
             return;
