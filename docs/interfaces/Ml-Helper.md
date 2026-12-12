@@ -197,15 +197,18 @@ GPU serves a server or a desktop on another ([Candle-Vulkan](../../plans/Candle-
 [gateway](../ai/Gateway.md) speaks too: the same reading of requests, with the same bounds, and the same answers.
 
 ```sh
-moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt \
+moqui-ml-helper pull qwen3-4b-q4_k_m --models /srv/models
+moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/models --model qwen3-4b-q4_k_m --keys keys.txt \
     --tls-cert cert.pem --tls-key key.pem
 ```
 
-- **The settings** (`--config`, `src/api/config.rs`) are, for now, the `configure` the server would send, as JSON
-  (the engine's settings, `lib_roots`, `script_roots`, `kernel_cache`, `spill`), and the models offered, each the
-  engine's model spec (`moqui_ml_proto::types::ModelSpec`): `{"configure": {...}, "models": [{...}, ...]}`. A model
-  is named by its `id`; one of voice activity is not offered (said in the log), one offered twice is refused. RH3
-  adds friendlier standalone settings, with the framework's scripts and catalog built in, in this one place.
+- **The settings** (`src/api/config.rs`) are a standalone helper's ([Standalone](#standalone)): a TOML file
+  (`--config helper.toml`) and flags, naming catalog models by id, built into the `configure` and model specs the
+  server would send. Or, with `--config <file>.json`, the raw form: the `configure` itself as JSON (the engine's
+  settings, `lib_roots`, `script_roots`, `kernel_cache`, `spill`) and the models offered, each the engine's model spec
+  (`moqui_ml_proto::types::ModelSpec`): `{"configure": {...}, "models": [{...}, ...]}`, no other setting flag beside
+  it. Either way a model is named by its `id`; one of voice activity is not offered (said in the log), one offered
+  twice is refused.
 - **Keys** (`--keys`): one a line (blank lines, `#` lines and a byte order mark passed over), each at least 16
   characters, held only as its SHA-256; a file its group or others may read is said in the log. A request's
   `Authorization: Bearer <key>` is compared with every key in constant time, before anything else: a missing or wrong
@@ -283,6 +286,73 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt
   only when both Landlock and seccomp hold it (Landlock at least partly; else it says why and exits 3), unless
   `--allow-unconfined` (an old kernel, macOS, Windows); on loopback it warns and serves.
 
+### Standalone
+
+A helper with no server to configure it ([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6, RH3;
+`crates/moqui-ml-helper/src/standalone`) has its own settings, carries the framework's model scripts and catalog, and
+downloads models itself:
+
+```sh
+moqui-ml-helper list [--verify] [--config helper.toml] [--models <dir>]
+moqui-ml-helper pull <model-id>... [--config helper.toml] [--models <dir>]
+moqui-ml-helper serve --listen 127.0.0.1:8090 [--config helper.toml] [--models <dir>] [--model <id>]... \
+    [--scripts <dir>] [--engine auto|candle|burn] [--device <name>] [--max-memory-mb <n>] [--max-concurrent <n|auto>]
+```
+
+- **Settings** (`settings.rs`): a TOML file and the flags over it. The names are the server's `ml` conf attributes and
+  `LlmLocalModel` fields, and each has the conf's default, so `serve --models <dir> --model <id> --listen <address>`
+  needs nothing else. Relative paths in the file are its directory's; a setting not known, or one that does not read,
+  stops the start naming it.
+
+  ```toml
+  models-location = "/srv/models"   # default: models, in the file's directory (the current one with no file)
+  model-roots = []                  # ml@model-roots
+  engine = "auto"                   # ml@engine: auto, candle or burn
+  device = "auto"                   # ml@device: cpu, cuda, cuda:1, metal, vulkan or auto
+  threads = 0                       # ml@threads
+  max-concurrent = 4                # ml@max-concurrent, or "auto"
+  max-memory-mb = 0                 # ml@max-memory-mb
+  idle-unload-minutes = 30          # ml@idle-unload-minutes
+  listen = "127.0.0.1:8090"         # serve's --listen, --keys, --tls-cert and --tls-key, which override these
+  keys = "keys.txt"
+  tls-cert = "cert.pem"
+  tls-key = "key.pem"
+  scripts = "/src/mr-moqui/runtime/components/base/framework/ml"   # development: in place of the carried scripts
+  catalogs = ["mine.json"]          # catalogs beside the framework's, as a component's ml/catalog.json
+
+  [[model]]                         # the models offered; none: every catalog model whose files are here
+  id = "qwen3-4b-q4_k_m"
+  context-length = 8192             # LlmLocalModel's contextLength, settingsJson, device, dtype, filesLocation
+  settings = { temperature = 0.6 }
+  device = "cuda:1"
+  dtype = "bf16"
+  files-location = "/mnt/big/qwen3-4b"
+  ```
+
+  Each model's spec is built as the server builds one from its `LlmLocalModel` row (`ModelSpec::from_catalog_own`):
+  the catalog entry's settings with the model's merged over them, its device and dtype, its need measured again from
+  its files where it names either. A `files-location` is checked as the server checks a `filesLocation`
+  ([Built-in models, Where a model's files are](../ai/Built-In-Models.md#where-a-models-files-are);
+  moqui-ml-meta's `store::location`), with no runtime directory to keep out. A model not in a catalog, not
+  downloaded, or whose files location is refused is said in the log and not offered; with none left the helper does
+  not start.
+- **Scripts** (`scripts.rs`): the binary carries `runtime/components/base/framework/ml` (the catalog, the model
+  scripts and `lib/`; `build.rs` lists them). A session reads its script and `ec.ml.require` its libraries as files,
+  so with no `scripts` set they are written out to `<models-location>/.scripts/ml-<hash>/`, made aside and renamed into
+  place and checked against the binary's copy at each start; the sandbox reads the models location already, and the
+  store and a files location pass over its hidden directories. A catalog entry's script must be the framework's
+  (`component://framework/ml/...`), the only scripts a standalone helper has; `scripts` points them at a directory of
+  one's own (development).
+- **Downloads** (`pull.rs`, `http.rs`): `pull` fetches through the store's fetch and moqui-ml-meta's `Download`, the
+  server's own downloads ([`moqui models`](../ai/Built-In-Models.md#moqui-models)): each file streamed into
+  `<file>.part`, resumed with a `Range` request, put in place only when its SHA-256 is the catalog's; redirects
+  followed https only, at most five; no byte for 60 s stops it (pull again to resume). It shows the licence,
+  attribution and notice first, and writes into a model's `files-location` when the settings give one. Its client is
+  reqwest's on rustls, checked against the OS trust store, with no header but the range. `pull` runs before and
+  without any sandbox, as a command of its own: `serve` never downloads, and once confined cannot open a socket.
+  `list` shows each catalog model, its size and whether its files are here (by size; `--verify` hashes them, changing
+  nothing).
+
 ## Code and tests
 
 - `crates/moqui-ml-proto` (the frames and messages; `cargo test -p moqui-ml-proto`), `crates/moqui-ml/src/wire.rs`
@@ -292,9 +362,11 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt
   read; the helper's serve mode links it, [Candle-Vulkan](../../plans/Candle-Vulkan.md) §6; `cargo test -p
   moqui-ml-api`).
 - `crates/moqui-ml-helper` (the helper: `src/serve.rs` the loop, `src/hello.rs`, `src/sandbox.rs`, `src/log.rs`, and
-  `src/api` the serve mode; `cargo test -p moqui-ml-helper` drives its loop over pipes with the real engine on tiny
-  weights, serves every route of the serve mode on loopback in its own process (a stream, a tool call, the keys, the
-  bounds, a cancel on disconnect, HTTPS), and runs the built binary's serve mode under its sandbox).
+  `src/api` the serve mode, `src/standalone` its settings, carried scripts and `pull`; `cargo test -p moqui-ml-helper`
+  drives its loop over pipes with the real engine on tiny weights, serves every route of the serve mode on loopback in
+  its own process (a stream, a tool call, the keys, the bounds, a cancel on disconnect, HTTPS), pulls from an HTTPS
+  server on loopback (resumed, a mismatch refused), and runs the built binary's serve mode under its sandbox, from raw
+  and standalone settings).
 - `crates/moqui-llm/src/local/remote` (the server's side; `cargo test -p moqui-llm --features ml --lib local::` runs
   the facade's engine tests through the helper's loop in the test's own process), and `crates/moqui-llm/tests/
   ml_helper.rs` (the built binary: every mode, a cancel, a kill and the start again, a model outside its reach refused
