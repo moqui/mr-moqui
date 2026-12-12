@@ -1312,15 +1312,15 @@ fn real_qwen3_1_7b_writes_a_title_and_a_summary() {
     real_title_and_summary("qwen3-1.7b-q8_0", "Qwen3-1.7B-Q8_0.gguf");
 }
 
-/// Ten turns of one conversation on Qwen3-1.7B: each turn reuses the kept prefix (the template renders the last reply
-/// without the generation prompt's empty think block, so a turn cuts the cache back to there), and the kept cache's
-/// buffers stay near what it holds, far from a whole context (8192 positions of 224 KiB).
 #[test]
 #[ignore = "needs runtime/models/qwen3-4b-q4_k_m (opt-in)"]
 fn real_qwen3_4b_writes_a_title_and_a_summary() {
     real_title_and_summary("qwen3-4b-q4_k_m", "Qwen3-4B-Q4_K_M.gguf");
 }
 
+/// Ten turns of one conversation on Qwen3-1.7B: each turn reuses the kept prefix (the template renders the last reply
+/// without the generation prompt's empty think block, so a turn cuts the cache back to there), and the kept cache's
+/// buffers stay near what it holds, far from a whole context (8192 positions of 224 KiB).
 #[test]
 #[ignore = "needs runtime/models/qwen3-1.7b-q8_0 (opt-in)"]
 fn real_qwen3_1_7b_ten_turns_keep_the_cache_bounded() {
