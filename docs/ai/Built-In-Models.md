@@ -626,7 +626,9 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   `moqui-ml-helper`, the default helper: the CPU, Metal and Accelerate on macOS, and candle's Vulkan where it was built
   with `glslc` ([Devices and `auto`](#devices-and-auto)). With `ml@engine` `candle` or `burn` the CUDA helper is taken
   only when its GPU runs on that engine. Burn's Vulkan build is not looked for (a developer's build option, named in
-  `ml@helper`). Each is looked for beside the server's own executable, then on the `PATH`. Any other value is
+  `ml@helper`). Each is looked for beside the server's own executable, then on the `PATH`: built there by `./moq
+  build`, or taken from the release's download of it (the `vulkan` or `cuda` one, [Run-Deploy, Run the ML helper on a
+  GPU machine](../Run-Deploy.md#run-the-ml-helper-on-a-gpu-machine)). Any other value is
   a program's name, looked for in the same places, or its path, used as it is. The choice is made once for the
   engine's settings, at the first open, on a thread of its own: an open waits for it no longer than its own wait, and
   nothing else waits. A helper not found answers each local model's call `notBuiltIn` naming the program and how to

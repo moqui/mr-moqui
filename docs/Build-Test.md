@@ -219,8 +219,36 @@ moqui and check that it starts on their base; the desktop bundle stages it as an
 sidecar (Metal on a Mac). Each carries candle's Vulkan where it was built with `glslc`; `./moq archive` says so, and
 refuses a helper without it (except on macOS) unless `--cpu-ml-helper` says to package it so. The CUDA helper goes in none
 of them: it is optional, built where the GPU and its toolkit are and installed beside the server's binary
-([Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process)). Lite has none: it has no built-in
-engine.
+([Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process)), or taken from its download (below).
+Lite has none: it has no built-in engine.
+
+**The helpers' downloads.** A release also ships each helper on its own ([Candle-Vulkan](../plans/Candle-Vulkan.md)
+§6, RH5): for a machine that runs it alone and serves a server on another ([Ml-Helper,
+Standalone](interfaces/Ml-Helper.md#standalone)), or to put beside a server built without `glslc`, so few need to
+build it. `./moq archive --ml-helper-downloads` (with a runtime archive or `--binary`) writes them in the archive's
+directory, one for each helper beside the binary:
+
+| Download | The helper | Built where |
+|---|---|---|
+| `moqui-ml-helper-<version>-linux-<arch>-vulkan.tar.gz`, `-windows-<arch>-vulkan.zip` | the default helper: the CPU and candle's Vulkan | `glslc` is found (a release's must have it) |
+| `moqui-ml-helper-<version>-macos-<arch>-metal.tar.gz` | the default helper: the CPU, Metal and Accelerate | macOS |
+| `moqui-ml-helper-<version>-<os>-<arch>-cuda.tar.gz` (`.zip`) | `moqui-ml-helper-cuda`, candle's CUDA | `./moq build --ml-helper cuda` built it, of the same commit as the default helper (an earlier build's is refused) |
+| `...-cpu.tar.gz` | a default helper without Vulkan, packaged with `--cpu-ml-helper` | not a release's |
+
+`<version>` is the helper's own (`--version`), `<arch>` `x86_64` or `aarch64`. Each expands to a directory of its
+name with the binary; `helper.toml`, the sample settings (`crates/moqui-ml-helper/helper.sample.toml`, every setting
+shown and commented: the models location, the models offered, the device, `listen`, keys and TLS; a test reads it as
+it is and with every setting set); `README.txt` (what it is, `list`, `pull` and `serve`, keys and TLS, the server's
+conf for it, what it needs at run time, and the docs); `LICENSE.md`; and `THIRD-PARTY-NOTICES.txt`. Beside each is
+`<file>.sha256`, its SHA-256 in `sha256sum`'s format: `sha256sum -c <file>.sha256` (macOS `shasum -a 256 -c`,
+Windows `(Get-FileHash <file> -Algorithm SHA256).Hash`). The notices are written by `moqui-release notices
+--package moqui-ml-helper --features <the build's>` ([crates/moqui-release](../crates/moqui-release/README.md)): the
+crates `cargo tree -e normal` lists for that build, each one's licence and notice files (a git crate's workspace's
+too: candle's MIT and Apache-2.0 at its root, and ggml's MIT notice that candle-vulkan-kernels carries for the shaders
+it ports, which the CUDA and Metal kernels get as well, since they adapt ggml's and llama.cpp's), each text once with
+the crates it covers, and the MIT terms for a crate with no file. A download already there is refused before
+anything is written, unless `-f`. CI's `release` pipeline writes them with the archive; its image needs a `glslc` new
+enough (Debian 13's is not), or `./moq archive` refuses its helper.
 
 **Sizes** (x86_64 Linux, release, Dec 9, 2026; stripped, and that gzipped with `-9`):
 
@@ -741,7 +769,8 @@ the dev set (the tray's Developer tools) and leaves the tests out.
 `./moq archive --binary [file]` writes the binary alone instead, gzipped (`moqui-YYYYMMDD.gz`), built with the same
 file set in it (`--embed production`, or `--embed all` with `--with-tests` or `--with-dev`; `--embed-opensearch` and
 `--embed-chromium` add the programs), and `moqui-YYYYMMDD.sha256` beside it, the binary's `moqui embedded checksum`
-and the `.gz`'s own line. It takes the place of the zip for a deployment that unpacks one file ([Deploy a single
+and the `.gz`'s own line. With either, `--ml-helper-downloads` also writes the ML helpers' downloads beside it ([The ML
+helpers](#the-ml-helpers)). It takes the place of the zip for a deployment that unpacks one file ([Deploy a single
 binary](Run-Deploy.md#deploy-a-single-binary)); the database, `.env` and certificates are the server's own, as with
 `--no-data`.
 
@@ -1142,8 +1171,11 @@ order:
 5. Optionally, load: the load scripts of the components that have them (`./moq test-load <component> --script <Name>`)
    against a release build with production-like data ([Load-Runner](tools/Load-Runner.md)), compared with the last
    release's results.
-6. The release build and archive, as CI's `release` pipeline makes them: `./moq build --release`, `./moq archive`, and
-   `moqui embedded checksum` for the parts built in ([Run-Deploy](Run-Deploy.md)).
+6. The release build and archive, as CI's `release` pipeline makes them: `./moq build --release`, `./moq archive
+   --ml-helper-downloads` (the helpers' downloads beside it, [The ML helpers](#the-ml-helpers)), and `moqui embedded
+   checksum` for the parts built in ([Run-Deploy](Run-Deploy.md)). A release's helper has candle's Vulkan, so on Linux
+   and Windows `./moq release-test` refuses to start without a `glslc` new enough, with how to install one (`--skip
+   build` runs the rest), as `./moq archive` refuses a helper built without it.
 7. For an upgrade, the target runtime's conf: boot it once (a conf with a retired `default-property` or a `${}` in an
    attribute refuses to start, naming each), and check its names with `moqui conf env`
    ([Run-Deploy, Settings and the environment](Run-Deploy.md#settings-and-the-environment)).
@@ -1165,7 +1197,9 @@ Addendum 2), with the commands for each step:
    there. It refuses unless the version checks pass and each of those repositories is clean, on its default branch
    and even with its upstream.
 4. **The builds**: a `v*` tag starts CI's `release` pipeline (`ci.xml`): the source archive, the release build and
-   archive, and the offline source check. The announcements follow.
+   archive with the ML helper's download, and the offline source check. The helpers of the other systems (Windows,
+   macOS, Linux on arm64) and the CUDA ones are built on those machines with `./moq build --release` (`--ml-helper
+   cuda`) and `./moq archive --ml-helper-downloads`, and published with their `.sha256`. The announcements follow.
 
 ## Rust tests and lints
 
