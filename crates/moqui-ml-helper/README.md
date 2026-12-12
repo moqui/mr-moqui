@@ -30,6 +30,7 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
 | CPU (Metal and Accelerate on macOS) | none | `moqui-ml-helper` | always, for a package with `ml` |
 | candle's CUDA | `cuda` ([A CUDA build](../../docs/Build-Test.md#a-cuda-build)) | `moqui-ml-helper-cuda` | `--ml-helper cuda` |
 | Burn's Vulkan | `burn-vulkan` ([A Burn build](../../docs/Build-Test.md#a-burn-build)) | `moqui-ml-helper-vulkan` | `--ml-helper vulkan` |
+| candle's Vulkan (needs `glslc`; [Candle-Vulkan](../../plans/Candle-Vulkan.md) V6 packages it) | `vulkan` | | |
 
 Every build makes one binary, `moqui-ml-helper`, which `./moq build` puts beside moqui under its name. Where each is
 built, what the packages carry, sizes and what each needs at run time:

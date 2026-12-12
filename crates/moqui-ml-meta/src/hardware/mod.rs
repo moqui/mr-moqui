@@ -23,9 +23,9 @@
 //!   in), Apple's GPU otherwise on Apple silicon, NVIDIA cards by `nvidia-smi` when it is on the `PATH`, and the DRM
 //!   cards of `/sys/class/drm` on Linux (AMD's VRAM from amdgpu).
 //! - What this binary was built with, and the hints: an NVIDIA card on a build without CUDA would be used by a CUDA
-//!   build (or is usable by the burn engine in a burn-cuda or burn-vulkan build); an AMD or Intel GPU is used only by
-//!   Burn's Vulkan in a burn-vulkan build, a discrete one by `auto` and an integrated one by `ml@device vulkan`, as
-//!   candle has no backend for them.
+//!   build (or is usable by candle's Vulkan in a vulkan build, or by the burn engine in a burn-cuda or burn-vulkan
+//!   build); an AMD or Intel GPU is used by candle's Vulkan in a vulkan build (`ml@device vulkan`) or by Burn's Vulkan
+//!   in a burn-vulkan build, a discrete one by `auto` and an integrated one by `ml@device vulkan`.
 //!
 //! Nothing here fails: a reading the platform does not give is `None` or left out.
 
@@ -53,8 +53,8 @@ pub struct Hardware {
     pub cpu: Cpu,
     pub memory: Memory,
     pub gpus: Vec<Gpu>,
-    /// What this binary was built with: `cpu`, `metal`, `cuda`, `accelerate`, `burn`, `burn-cuda`, `burn-vulkan`,
-    /// `burn-metal`.
+    /// What this binary was built with: `cpu`, `metal`, `cuda`, `vulkan`, `accelerate`, `burn`, `burn-cuda`,
+    /// `burn-vulkan`, `burn-metal`.
     pub built_with: Vec<String>,
     /// Lines for the page: a GPU a build of another kind would use, one the engine never uses.
     pub hints: Vec<String>,
@@ -98,6 +98,28 @@ pub struct Gpu {
     pub used: bool,
     /// Where it was found: `metal`, `system`, `nvidia-smi` or `sysfs`.
     pub source: String,
+    /// Its PCI address (`0000:01:00.0`, [`pci_address`]'s form), where it was found with one: nvidia-smi's and sysfs'.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pci: Option<String>,
+}
+
+/// A PCI address in one form, `domain:bus:device.function` in lower-case hexadecimal of 4, 2, 2 and 1 digits, from
+/// nvidia-smi's (`00000000:01:00.0`), sysfs' or Vulkan's; `None` for text that is not one.
+pub fn pci_address(text: &str) -> Option<String> {
+    let mut parts = text.trim().split(':');
+    let (domain, bus, slot) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let (device, function) = slot.split_once('.')?;
+    let hex = |t: &str| u32::from_str_radix(t, 16).ok();
+    Some(format!(
+        "{:04x}:{:02x}:{:02x}.{:x}",
+        hex(domain)?,
+        hex(bus)?,
+        hex(device)?,
+        hex(function)?
+    ))
 }
 
 /// Everything, for the page, for a binary built with `built`: `metal` gives the Metal device a metal build opened
@@ -227,16 +249,18 @@ fn apple_silicon_gpu() -> Option<Gpu> {
         free_bytes: None,
         used: false,
         source: "system".to_string(),
+        pci: None,
     })
 }
 
-/// `nvidia-smi --query-gpu=name,memory.total,memory.free --format=csv,noheader,nounits` when it is on the `PATH`.
+/// `nvidia-smi --query-gpu=name,memory.total,memory.free,pci.bus_id --format=csv,noheader,nounits` when it is on the
+/// `PATH`.
 fn nvidia_smi(cuda: bool) -> Vec<Gpu> {
     let Some(program) = on_path("nvidia-smi") else {
         return Vec::new();
     };
     let args = [
-        "--query-gpu=name,memory.total,memory.free",
+        "--query-gpu=name,memory.total,memory.free,pci.bus_id",
         "--format=csv,noheader,nounits",
     ];
     let Some(text) = run_for(&program, &args, Duration::from_secs(5)) else {
@@ -245,7 +269,7 @@ fn nvidia_smi(cuda: bool) -> Vec<Gpu> {
     parse_nvidia_smi(&text, cuda)
 }
 
-/// nvidia-smi's CSV rows (`name, total MiB, free MiB`).
+/// nvidia-smi's CSV rows (`name, total MiB, free MiB`, and the PCI bus id where asked for).
 pub(crate) fn parse_nvidia_smi(text: &str, cuda: bool) -> Vec<Gpu> {
     let mib = |field: Option<&str>| -> Option<u64> {
         let field = field?.trim().trim_end_matches("MiB").trim();
@@ -263,6 +287,7 @@ pub(crate) fn parse_nvidia_smi(text: &str, cuda: bool) -> Vec<Gpu> {
                 free_bytes: mib(fields.next()),
                 used: cuda,
                 source: "nvidia-smi".to_string(),
+                pci: fields.next().and_then(pci_address),
             }
         })
         .collect()
@@ -282,6 +307,12 @@ pub fn hints(gpus: &[Gpu], built: &BuiltWith) -> Vec<String> {
     let mut hints = Vec::new();
     for gpu in gpus {
         match gpu.vendor {
+            GpuVendor::Nvidia if !built.cuda && built.candle_vulkan() => {
+                hints.push(format!("{}: usable by candle's Vulkan (ml@device vulkan)", gpu.name));
+            }
+            GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Other if built.candle_vulkan() => {
+                hints.push(format!("{}: usable by candle's Vulkan (ml@device vulkan)", gpu.name));
+            }
             GpuVendor::Nvidia if !built.cuda && (built.burn_cuda || built.burn_vulkan) => hints.push(format!(
                 "{}: usable by the burn engine (ml@engine burn, ml@device {})",
                 gpu.name,
@@ -306,7 +337,7 @@ pub fn hints(gpus: &[Gpu], built: &BuiltWith) -> Vec<String> {
             )),
             GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Other => hints.push(format!(
                 "{}: not used; the engine computes on NVIDIA (CUDA) and Apple (Metal) GPUs only, and on others through \
-                 Burn's Vulkan (a burn-vulkan build)",
+                 Vulkan (a vulkan or burn-vulkan build)",
                 gpu.name
             )),
             _ => {}

@@ -71,7 +71,8 @@ fn real(name: &str, kind: DeviceKind, settings: Value, strict: bool) -> RealDevi
 }
 
 /// The devices the real models run on, of the test engine and as this test binary was built: on candle the CPU (with
-/// Accelerate in an `accelerate` build), Metal and CUDA at f32 and the checkpoint's bf16; on Burn Flex, Metal at f32 and
+/// Accelerate in an `accelerate` build), Metal, CUDA and Vulkan at f32 and the checkpoint's bf16 (Vulkan's first GPU,
+/// or the one `MOQUI_ML_TEST_DEVICE` names); on Burn Flex, Metal at f32 and
 /// bf16, Vulkan at f32 and f16 (NVIDIA's has no bf16), CUDA at f32 (TF32, so not strict) and bf16. `MOQUI_ML_TEST_DEVICE`,
 /// when set to a GPU, keeps that GPU's alone.
 pub fn real_devices() -> Vec<RealDevice> {
@@ -91,6 +92,15 @@ pub fn real_devices() -> Vec<RealDevice> {
             if cfg!(feature = "cuda") {
                 list.push(real("cuda f32", DeviceKind::Cuda(0), json!({"dtype": "f32"}), true));
                 list.push(real("cuda bf16", DeviceKind::Cuda(0), json!({}), false));
+            }
+            if cfg!(feature = "vulkan") {
+                let kind = match tiny_device() {
+                    DeviceKind::Vulkan(n) => DeviceKind::Vulkan(n),
+                    _ => DeviceKind::Vulkan(0),
+                };
+                let name = kind.name();
+                list.push(real(&format!("{name} f32"), kind, json!({"dtype": "f32"}), true));
+                list.push(real(&format!("{name} bf16"), kind, json!({}), false));
             }
         }
         Engine::Burn => {
@@ -139,4 +149,15 @@ pub fn real_devices() -> Vec<RealDevice> {
         test_engine()
     );
     list
+}
+
+/// On candle's Vulkan, prints the ops that ran on the CPU since the last call (a model's ops without a Vulkan kernel
+/// yet, plans/Candle-Vulkan.md), and clears the counts; on other devices nothing.
+pub fn print_vulkan_fallbacks(name: &str, kind: DeviceKind) {
+    if test_engine() != Engine::Candle || !matches!(kind, DeviceKind::Vulkan(_)) {
+        return;
+    }
+    let counts = moqui_ml::candle_core::vulkan::fallback_counts();
+    moqui_ml::candle_core::vulkan::reset_fallback_counts();
+    println!("  {name}: ops run on the CPU (count): {counts:?}");
 }
