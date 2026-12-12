@@ -83,8 +83,8 @@ EOF
             cat <<EOF
 
   $(basename "$ARCHIVE_ML_HELPER") is the built-in engine's program (local models), which moqui starts
-  beside it. The GPU builds, moqui-ml-helper-cuda and moqui-ml-helper-vulkan, are installed beside it
-  separately (docs/ai/Built-In-Models.md, The helper process).
+  beside it, with candle's Vulkan for a GPU when it was built where glslc is. The CUDA build,
+  moqui-ml-helper-cuda, is installed beside it separately (docs/ai/Built-In-Models.md, The helper process).
 EOF
         fi
         if [ -n "$secrets" ]; then
@@ -520,8 +520,9 @@ without .zip or .tgz. That directory is a runtime directory with the binary in i
                   or --enterprise)
   moqui-ml-helper the built-in engine's program (local models), built beside moqui by ./moq build,
                   in every package but Lite: the one in the binary's directory (with --nobuild, the
-                  debug one when the debug binary is taken), refused when it is not there; the GPU
-                  helpers (./moq build --ml-helper) are not put in
+                  debug one when the debug binary is taken), refused when it is not there; with
+                  candle's Vulkan when it was built where glslc is; the CUDA helper (./moq build
+                  --ml-helper cuda) is not put in
   moqui-gpl-helper the GPL helper (GPL-3.0, a separate program moqui starts for mesh radios and
                   media processing), in every package but Lite, unless --no-gpl-helper: built
                   first with its media subcommand (FFmpeg; a failure stops the archive), or with
