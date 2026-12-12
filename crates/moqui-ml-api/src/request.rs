@@ -153,6 +153,18 @@ impl Effort {
     pub fn thinks(self) -> bool {
         matches!(self, Effort::Medium | Effort::High | Effort::Max)
     }
+
+    /// The reasoning level of this effort, as the conf's `<reasoning level>` and a catalog entry's `agent.reasoning`
+    /// name it: `none`, `low`, `medium`, `high` or `max`.
+    pub fn level(self) -> &'static str {
+        match self {
+            Effort::Off => "none",
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Max => "max",
+        }
+    }
 }
 
 /// A request's checked fields, its model not yet resolved.

@@ -130,4 +130,19 @@ fn the_settings_offer_each_model_once() {
     assert!(config::parse("{\"models\": [], \"other\": 1}")
         .unwrap_err()
         .contains("other"));
+    // a chat model's options at each reasoning level; one of another model or level is refused
+    let with = |reasoning: serde_json::Value| {
+        serde_json::json!({"configure": configure, "models": [chat], "reasoning": reasoning}).to_string()
+    };
+    let read = config::parse(&with(
+        serde_json::json!({"chat": {"high": {"reasoning_effort": "high"}}}),
+    ))
+    .unwrap();
+    assert_eq!(read.reasoning["chat"]["high"]["reasoning_effort"], "high");
+    assert!(config::parse(&with(serde_json::json!({"other": {"high": {}}})))
+        .unwrap_err()
+        .contains("not a chat model offered"));
+    assert!(config::parse(&with(serde_json::json!({"chat": {"xhigh": {}}})))
+        .unwrap_err()
+        .contains("xhigh"));
 }
