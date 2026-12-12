@@ -22,8 +22,8 @@
 //! A call's stop or deadline reaches it alone: its `onToken` answers `false` and the script ends it at the next step
 //! (its reply answered as stopped, or past its deadline as interrupted); the script is interrupted only when a step
 //! outlasts every call's deadline, or the session is closed. `onToken()` with no token sends nothing and answers the
-//! same, so a call still in its prompt (run a piece a step) is ended there. Tokens go to their callers without waiting for room: a
-//! slow caller does not hold up the others' steps.
+//! same, so a call still in its prompt (run a piece a step) is ended there. Tokens go to their callers without waiting
+//! for room: a slow caller does not hold up the others' steps.
 
 use std::collections::VecDeque;
 

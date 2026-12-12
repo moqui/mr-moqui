@@ -317,7 +317,7 @@ impl Context {
 
     /// The caller's choice of the next token, after [`Self::logits`]; it is pending.
     pub fn accept(&mut self, model: &Qwen4, token: u32) -> Result<()> {
-        if self.pending.is_some() || self.logits.is_none() {
+        if self.pending.is_some() || self.logits.is_none() || !self.queued.is_empty() {
             return Err(Error::op(OP, &[], "accept follows logits"));
         }
         self.decide(model, token)

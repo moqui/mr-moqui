@@ -1269,7 +1269,9 @@ fn batches_on_gpu() {
 /// under a second, where a prompt run whole holds it for the prompt's many seconds); each context's tokens as when it
 /// runs alone, up to a near tie (the batched kernels round otherwise), and the long one's log probabilities after its
 /// prompt within [`TIE`] of a whole prefill's. Shows the prompt's time against a lone prefill's, and alone through the
-/// queue, which runs the chunks a prefill does: the same tokens to the bit. The placement as `mtp_on_gpu`'s.
+/// queue, which runs the chunks a prefill does: the same tokens to the bit. Then a row beside a piece against it alone
+/// (within [`TIE`]), three prompts queued at once (the shortest first, one waiting for room), and a prompt queued
+/// behind a pending token as a prefill of it, to the bit. The placement as `mtp_on_gpu`'s.
 #[cfg(any(feature = "cuda", feature = "metal"))]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
@@ -1351,6 +1353,8 @@ fn long_prompt_beside_decoding_on_gpu() {
     while got_a.len() < 8 {
         step(&mut a, &mut got_a);
     }
+    // the decoder's tokens before the prompt, stepped alone
+    let ahead = got_a.len();
     let mut b = root_b.snapshot().unwrap();
     b.queue(&long).unwrap();
     let (mut during, mut steps, mut longest) = (0, 0, 0f32);
@@ -1385,10 +1389,102 @@ fn long_prompt_beside_decoding_on_gpu() {
     got_b.truncate(m);
     let same = |x: &[u32], y: &[u32]| x.iter().zip(y).take_while(|(p, q)| p == q).count();
     let (same_a, same_b) = (same(&got_a, &want_a), same(&got_b, &want_b));
-    let worst = (0..whole.len())
-        .filter(|&i| whole[i] > -10.0)
-        .map(|i| (pieces[i] - whole[i]).abs())
-        .fold(0f32, f32::max);
+    drop((a, b));
+    // the largest difference of two log softmaxes over the tokens the first gives more than e^-10
+    let apart = |x: &[f32], y: &[f32]| {
+        (0..y.len())
+            .filter(|&i| y[i] > -10.0)
+            .map(|i| (x[i] - y[i]).abs())
+            .fold(0f32, f32::max)
+    };
+    let worst = apart(&pieces, &whole);
+
+    // A row beside a prompt's piece, three prompts queued at once (the shortest first): one token after the short
+    // prompt, 600 tokens, the long prompt. The first step runs the token and 511 of the 600 in one call, the long one
+    // waiting; the token's log probabilities against it run alone.
+    let root_c = model.context(1024, 3).unwrap();
+    let mut x = root_a.snapshot().unwrap();
+    x.prefill(&model, short).unwrap();
+    let next = top(&log_softmax(&x.logits(&model).unwrap())) as u32;
+    x.queue(&[next]).unwrap();
+    assert!(
+        x.accept(&model, next).is_err(),
+        "no token accepted before the queued prompt runs"
+    );
+    let mut c = root_c.snapshot().unwrap();
+    c.queue(&long[..600]).unwrap();
+    let mut b = root_b.snapshot().unwrap();
+    b.queue(&long).unwrap();
+    let got = Context::step_many(
+        &model,
+        &mut [(&mut x, &opts, 2), (&mut c, &opts, 2), (&mut b, &opts, 2)],
+    )
+    .unwrap();
+    assert!(got.iter().all(|t| t.is_empty()), "no tokens in a prompt: {got:?}");
+    assert_eq!(
+        (x.queued(), c.queued(), b.queued()),
+        (0, 89, len),
+        "the shortest first, the long one waiting"
+    );
+    let beside = log_softmax(&x.logits(&model).unwrap());
+    let got = Context::step_many(&model, &mut [(&mut c, &opts, 2), (&mut b, &opts, 2)]).unwrap();
+    assert!(got.iter().all(|t| t.is_empty()));
+    assert_eq!(
+        (c.queued(), b.queued()),
+        (0, len - 423),
+        "the rest of the 600, the long one in the room left"
+    );
+    drop((x, b, c));
+    let mut x = root_a.snapshot().unwrap();
+    x.prefill(&model, short).unwrap();
+    x.prefill(&model, &[next]).unwrap();
+    let alone = log_softmax(&x.logits(&model).unwrap());
+    drop(x);
+    let row = apart(&beside, &alone);
+    // its best token alone, how far below its best beside the piece
+    let row_gap = beside[top(&beside)] - beside[top(&alone)];
+    let top5 = |lp: &[f32]| {
+        let mut order: Vec<usize> = (0..lp.len()).collect();
+        order.sort_by(|&p, &q| lp[q].total_cmp(&lp[p]));
+        order[..5].iter().map(|&i| (i, lp[i])).collect::<Vec<_>>()
+    };
+    println!(
+        "  a row beside a piece, top 5 {:?}; alone {:?}",
+        top5(&beside),
+        top5(&alone)
+    );
+
+    // A prompt queued behind a pending token (a kept conversation's next turn): the same chunks, so the same log
+    // probabilities and tokens as a prefill of it.
+    let behind = |queued: bool| {
+        let mut y = root_a.snapshot().unwrap();
+        y.prefill(&model, short).unwrap();
+        let mut out = Vec::new();
+        while out.len() < 8 {
+            step(&mut y, &mut out);
+        }
+        assert!(y.pending().is_some());
+        if queued {
+            y.queue(&long[..600]).unwrap();
+            while y.queued() > 0 {
+                assert!(Context::step_many(&model, &mut [(&mut y, &opts, 2)]).unwrap()[0].is_empty());
+            }
+        } else {
+            y.prefill(&model, &long[..600]).unwrap();
+        }
+        let lp = log_softmax(&y.logits(&model).unwrap());
+        let mut more = Vec::new();
+        while more.len() < 16 {
+            step(&mut y, &mut more);
+        }
+        more.truncate(16);
+        (lp, more)
+    };
+    assert_eq!(
+        behind(true),
+        behind(false),
+        "queued behind a pending token, as a prefill of it"
+    );
     println!(
         "a prompt of {len} tokens: whole {whole_s:.2}s ({:.0} tok/s); queued alone {queued_s:.2}s ({:.0} tok/s, {steps_alone} steps); beside a decoder {together_s:.2}s ({:.0} tok/s, {steps} steps)",
         len as f32 / whole_s,
@@ -1401,7 +1497,7 @@ fn long_prompt_beside_decoding_on_gpu() {
         longest * 1000.0
     );
     println!(
-        "the same as alone: the decoder {same_a} of {n}, the long one {same_b} of {m}; its log probabilities after the prompt within {worst:.4} of a whole prefill's"
+        "the same as alone: the decoder {same_a} of {n} ({ahead} before the prompt), the long one {same_b} of {m}; its log probabilities after the prompt within {worst:.4} of a whole prefill's; a row beside a piece within {row:.4} of it alone, its best {row_gap:.4} below the best"
     );
     assert!(longest < 1.0, "the decoder waited {longest:.2}s for a step");
     assert_eq!(
@@ -1413,8 +1509,18 @@ fn long_prompt_beside_decoding_on_gpu() {
         worst < TIE,
         "log probabilities after the pieces {worst} from a whole prefill's"
     );
-    // up to the France prompt's near tie at its fifth token
-    assert!(same_a >= 4, "{same_a}");
+    // the batched kernels round a row otherwise than one alone, which the model's gates can grow (see FAR)
+    assert!(
+        row_gap <= TIE,
+        "a row beside a piece: its best alone {row_gap} below the best"
+    );
+    assert!(row < FAR, "a row beside a piece {row} from it alone");
+    // the decoder's tokens beside the prompt's pieces, and the long one's after it, as alone up to a near tie
+    assert!(
+        same_a >= ahead + 8,
+        "the decoder as alone for {same_a}, {ahead} of them before the prompt"
+    );
+    assert!(same_b >= 8, "the long one as alone for {same_b}");
 }
 
 /// Past QSA's 2048 positions: 3000 tokens of text (`testdata/qwen4/long_3000.json`; `MOQUI_QWEN4_LONG=12000` for
