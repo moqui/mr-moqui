@@ -1351,7 +1351,7 @@ fn needle_on_cuda() {
 
 /// The chat contract through the session engine (plans/Qwen4-Local.md §5): `ml/qwen4.js` over `ec.ml.Qwen4`, admitted
 /// as a model that places itself, on `cuda:0` with a second GPU where there is one. Greedy turns of one conversation
-/// (the second going on from the first's kept context), a tool call held to its grammar (another conversation, which
+/// (the second going on from the first's kept context), a tool call in Qwen's XML (another conversation, which
 /// parks the first), the first's third turn (resumed), a sampled reply with the block drafting, a thinking reply. `MOQUI_QWEN4_CONTEXT` (32768) and `MOQUI_QWEN4_KV` (`auto`) set the context.
 #[cfg(feature = "cuda")]
 #[test]
@@ -1419,7 +1419,7 @@ fn chat_on_cuda() {
     };
     println!("loaded in {:?}: {info}", started.elapsed());
     assert_eq!(info["context"], context);
-    assert_eq!(info["tool_format"], "hermes");
+    assert_eq!(info["tool_format"], "qwen_xml");
 
     let generate = |messages: Value, options: Value| -> (String, Value) {
         let started = Instant::now();
@@ -1475,14 +1475,15 @@ fn chat_on_cuda() {
         json!([user("What is the weather in Paris, in celsius? Use the tool.")]),
         json!({"temperature": 0, "max_tokens": 200, "tools": tools, "cache": "tools"}),
     );
+    // Qwen's XML in the tags, as its template writes calls (no grammar holds it)
     let inner = text
         .split("<tool_call>")
         .nth(1)
         .and_then(|rest| rest.split("</tool_call>").next())
         .unwrap_or_else(|| panic!("no tool call: {call}"));
-    let parsed: Value = serde_json::from_str(inner.trim()).unwrap_or_else(|e| panic!("{e}: {inner:?}"));
-    assert_eq!(parsed["name"], "get_weather", "{parsed}");
-    assert_eq!(parsed["arguments"]["unit"], "celsius", "{parsed}");
+    assert!(inner.contains("<function=get_weather>"), "{inner:?}");
+    assert!(inner.contains("<parameter=unit>\ncelsius\n</parameter>"), "{inner:?}");
+    assert!(inner.contains("<parameter=city>\nParis\n</parameter>"), "{inner:?}");
 
     // The first conversation again: the tool call's parked it, and its next turn resumes it.
     assert!(call["timings"]["park_ms"].is_number(), "{call}");

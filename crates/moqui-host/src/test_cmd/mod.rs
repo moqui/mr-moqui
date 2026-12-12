@@ -1039,19 +1039,7 @@ fn run_with_database(
     // regression suite keeps to the fake engine, which needs none
     #[cfg(feature = "ml")]
     if args.acceptance {
-        let configured = fixture.factory.conf_setting("ml", "models-location");
-        let real = std::fs::canonicalize(runtime).unwrap_or_else(|_| runtime.to_path_buf());
-        if let Some(models) = acceptance_models_location(&real, &fixture.runtime_dir, &configured) {
-            let models = models.display().to_string();
-            match fixture
-                .factory
-                .set_conf_value("ml@models-location", Some(&models), false)
-            {
-                Ok(_) => tracing::info!("Acceptance specs use the models at {models}"),
-                Err(error) => tracing::warn!("The models of {models} are not given to the acceptance specs: {error}"),
-            }
-        }
-        moqui_llm::local::engine::install(&fixture.factory);
+        use_real_models(&fixture, runtime, "Acceptance specs");
     }
     let mut results = Vec::new();
     if args.coverage {
@@ -1355,6 +1343,26 @@ fn print_coverage(
         println!("Service coverage report: {}", path.display());
     }
     Ok(())
+}
+
+/// The built-in engine on the real runtime's models (`ml@models-location` resolved against it, not the scratch runtime
+/// the run boots in), as a server has them: for acceptance specs and a live agent run, whose model may be a built-in
+/// one (`what` names them in the log).
+#[cfg(feature = "ml")]
+pub(super) fn use_real_models(fixture: &fixture::TestFixture, runtime: &Path, what: &str) {
+    let configured = fixture.factory.conf_setting("ml", "models-location");
+    let real = std::fs::canonicalize(runtime).unwrap_or_else(|_| runtime.to_path_buf());
+    if let Some(models) = acceptance_models_location(&real, &fixture.runtime_dir, &configured) {
+        let models = models.display().to_string();
+        match fixture
+            .factory
+            .set_conf_value("ml@models-location", Some(&models), false)
+        {
+            Ok(_) => tracing::info!("{what} use the models at {models}"),
+            Err(error) => tracing::warn!("The models of {models} are not given to {what}: {error}"),
+        }
+    }
+    moqui_llm::local::engine::install(&fixture.factory);
 }
 
 /// The models an acceptance run on a scratch runtime uses: `ml@models-location` (empty is `models`) resolved against the

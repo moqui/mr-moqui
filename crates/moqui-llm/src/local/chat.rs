@@ -18,8 +18,9 @@
 //! - **The request** ([`encode`]): the facade's [`ModelRequest`] as a chat model script takes it, Hugging Face's chat
 //!   messages (the system text first; an assistant's `tool_calls` with object `arguments`; a tool result's
 //!   `tool_call_id` and `name`), Chat Completions' tool list, and the options: `max_tokens` (the request's output
-//!   limit, else the model's), `enable_thinking` (a reasoning level of medium or more, unless the model's
-//!   `api-config` says), `schema` (a response schema, held by the script's grammar) and `cache` (the user and the
+//!   limit, else the model's), the request's reasoning level's options (the model's `<reasoning level=...>`, such as
+//!   Qwen4's `reasoning_effort`), `enable_thinking` (a reasoning level of medium or more, unless the level's options or
+//!   the model's `api-config` say, by `enable_thinking` or a `reasoning_effort` other than `off`), `schema` (a response schema, held by the script's grammar) and `cache` (the user and the
 //!   conversation, so a conversation's next turn reuses its key/value cache and goes to the session that has it).
 //! - **The stream** ([`open_stream`]): the engine's [`LocalEngine::chat`] runs on a thread of its own within the
 //!   process-wide permits ([`super::with_permit`]), its text read by [`ToolText`] into the facade's own events, written
@@ -28,7 +29,8 @@
 //!   or the caller no longer reading) end the engine's call.
 //! - **Tool calls** ([`ToolText`]), per template family (the engine's [`LocalEngine::tool_format`], the script's
 //!   `info`), as the endpoint protocols decode theirs, and only when tools were offered: Hermes' and Qwen's
-//!   `<tool_call>{"name": ..., "arguments": ...}</tool_call>` anywhere in the reply (an unclosed one at the end read
+//!   `<tool_call>{"name": ..., "arguments": ...}</tool_call>`, or Qwen's XML inside the same tags
+//!   (`<function=name><parameter=p>value</parameter></function>`, Qwen3-Coder's and Qwen4's), anywhere in the reply (an unclosed one at the end read
 //!   too), and for Llama 3's format alone its JSON reply (`<|python_tag|>`, or a reply that is a JSON object with a
 //!   `name` that is an offered tool's and `parameters` or `arguments`, several separated by `;`). A reply of JSON that
 //!   is not such a call is text. A Qwen3 `<think>…</think>` is reasoning. A call's arguments given as a JSON string are
@@ -94,13 +96,19 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
                 "name": tool.name, "description": tool.description, "parameters": tool.schema()}})
         })
         .collect();
-    let configured_thinking = target
-        .model
-        .api_config
-        .as_ref()
-        .and_then(|config| config.get("enable_thinking"))
-        .and_then(Json::as_bool);
     let level = request.level(target);
+    // the level's own options (the model's `<reasoning level=...>`, Qwen4's `reasoning_effort`), over its api-config
+    let patch = target.model.reasoning.get(&level).and_then(Json::as_object);
+    let said = |name: &str| {
+        patch
+            .and_then(|patch| patch.get(name))
+            .or_else(|| target.model.api_config.as_ref().and_then(|config| config.get(name)))
+    };
+    let configured_thinking = said("enable_thinking").and_then(Json::as_bool).or_else(|| {
+        said("reasoning_effort")
+            .and_then(Json::as_str)
+            .map(|effort| effort != "off" && effort != "none")
+    });
     let thinking = configured_thinking.unwrap_or(matches!(
         level,
         ReasoningLevel::Medium | ReasoningLevel::High | ReasoningLevel::Max
@@ -113,6 +121,11 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
     let mut options = Map::new();
     if let Some(max) = request.max_output(target) {
         options.insert("max_tokens".to_string(), json!(max));
+    }
+    if let Some(patch) = patch {
+        for (name, value) in patch {
+            options.insert(name.clone(), value.clone());
+        }
     }
     options.insert("enable_thinking".to_string(), json!(thinking));
     if !tools.is_empty() {
@@ -149,6 +162,11 @@ const TOOL_OPEN: &str = "<tool_call>";
 const TOOL_CLOSE: &str = "</tool_call>";
 const THINK_OPEN: &str = "<think>";
 const THINK_CLOSE: &str = "</think>";
+/// A call written as Qwen's XML, inside the tool call tags.
+const FUNCTION_OPEN: &str = "<function=";
+const FUNCTION_CLOSE: &str = "</function>";
+const PARAMETER_OPEN: &str = "<parameter=";
+const PARAMETER_CLOSE: &str = "</parameter>";
 const PYTHON_TAG: &str = "<|python_tag|>";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +215,9 @@ pub struct ToolText {
     /// Whether the reasoning in progress has had more than whitespace (its leading whitespace is dropped).
     thought: bool,
     calls: usize,
+    /// Each offered tool's parameters whose schema type is `string`, for a call written as XML (Qwen's
+    /// `<function=…><parameter=…>`), whose values are text.
+    string_params: std::collections::HashMap<String, std::collections::HashSet<String>>,
 }
 
 impl ToolText {
@@ -212,7 +233,32 @@ impl ToolText {
             trim_next: true,
             thought: false,
             calls: 0,
+            string_params: std::collections::HashMap::new(),
         }
+    }
+
+    /// The offered tools as Chat Completions lists them (`[{type, function: {name, parameters}}]`): their string
+    /// parameters, for calls written as XML.
+    pub fn with_schemas(mut self, tools: Option<&Json>) -> Self {
+        for tool in tools.and_then(Json::as_array).into_iter().flatten() {
+            let function = tool.get("function").unwrap_or(tool);
+            let Some(name) = function.get("name").and_then(Json::as_str) else {
+                continue;
+            };
+            let strings = function
+                .pointer("/parameters/properties")
+                .and_then(Json::as_object)
+                .map(|properties| {
+                    properties
+                        .iter()
+                        .filter(|(_, schema)| schema.get("type").and_then(Json::as_str) == Some("string"))
+                        .map(|(param, _)| param.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.string_params.insert(name.to_string(), strings);
+        }
+        self
     }
 
     /// The calls read so far.
@@ -379,11 +425,17 @@ impl ToolText {
         }
     }
 
-    /// A call's JSON body: `{"name": ..., "arguments" | "parameters": ...}`; false when it is not one.
+    /// A call's body: JSON, `{"name": ..., "arguments" | "parameters": ...}`, or Qwen's XML ([`Self::xml_call`]);
+    /// false when it is neither.
     fn call(&mut self, body: &str, out: &mut Vec<Piece>) -> bool {
-        let mut values = serde_json::Deserializer::from_str(body.trim()).into_iter::<Json>();
-        let Some(Ok(value)) = values.next() else { return false };
-        match call_of(&value) {
+        let piece = if body.trim_start().starts_with(FUNCTION_OPEN) {
+            self.xml_call(body)
+        } else {
+            let mut values = serde_json::Deserializer::from_str(body.trim()).into_iter::<Json>();
+            let Some(Ok(value)) = values.next() else { return false };
+            call_of(&value)
+        };
+        match piece {
             Some(piece) => {
                 self.calls += 1;
                 self.pending_ws.clear();
@@ -392,6 +444,49 @@ impl ToolText {
             }
             None => false,
         }
+    }
+
+    /// A call written as Qwen's chat templates (Qwen3-Coder's, Qwen4's) write it:
+    /// `<function=NAME>` then `<parameter=PARAM>\nVALUE\n</parameter>` for each argument, then `</function>` (an
+    /// unclosed one read as far as it goes). A value loses one newline at each end; a string parameter's (the tool's
+    /// schema says) is text, another's is read as JSON where it parses, else text.
+    fn xml_call(&self, body: &str) -> Option<Piece> {
+        let rest = body.trim_start().strip_prefix(FUNCTION_OPEN)?;
+        let end = rest.find('>')?;
+        let name = rest[..end].trim().to_string();
+        if name.is_empty() {
+            return None;
+        }
+        let strings = self.string_params.get(&name);
+        let mut args = Map::new();
+        let mut rest = &rest[end + 1..];
+        while let Some(at) = rest.find(PARAMETER_OPEN) {
+            let after = &rest[at + PARAMETER_OPEN.len()..];
+            let close = after.find('>')?;
+            let param = after[..close].trim().to_string();
+            let value_and_more = &after[close + 1..];
+            let (value, next) = match value_and_more.find(PARAMETER_CLOSE) {
+                Some(stop) => (&value_and_more[..stop], &value_and_more[stop + PARAMETER_CLOSE.len()..]),
+                None => {
+                    let stop = value_and_more.find(FUNCTION_CLOSE).unwrap_or(value_and_more.len());
+                    (&value_and_more[..stop], "")
+                }
+            };
+            let value = value.strip_prefix('\n').unwrap_or(value);
+            let value = value.strip_suffix('\n').unwrap_or(value);
+            let is_string = strings.is_some_and(|strings| strings.contains(&param));
+            let parsed = if is_string {
+                Json::String(value.to_string())
+            } else {
+                serde_json::from_str::<Json>(value.trim()).unwrap_or_else(|_| Json::String(value.to_string()))
+            };
+            args.insert(param, parsed);
+            rest = next;
+        }
+        Some(Piece::Call {
+            name,
+            arguments: Json::Object(args).to_string(),
+        })
     }
 
     /// A Llama 3 reply of one or more calls of offered tools (separated by `;` or whitespace); false when it is not
@@ -584,7 +679,7 @@ fn run(
             } else {
                 ToolFormat::of(format.as_deref())
             };
-            let parser = parser.insert(ToolText::new(format, tools.clone()));
+            let parser = parser.insert(ToolText::new(format, tools.clone()).with_schemas(request.options.get("tools")));
             engine.chat(
                 model,
                 request,

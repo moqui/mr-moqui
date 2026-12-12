@@ -1,0 +1,115 @@
+{
+  "cacheHit": 0.85,
+  "invented": 5,
+  "passAt1": 0.897,
+  "profile": "qwen4-max",
+  "runs": 3,
+  "tasks": {
+    "assist/a-record-that-is-not-there": {
+      "passAt1": 1.0,
+      "tokens": 113715
+    },
+    "assist/a-tool-call-written-as-text": {
+      "passAt1": 1.0,
+      "tokens": 20142
+    },
+    "assist/a-wrong-screen-path": {
+      "passAt1": 1.0,
+      "tokens": 16825
+    },
+    "assist/answer-from-data-with-resolved-dates": {
+      "passAt1": 0.667,
+      "tokens": 38959
+    },
+    "assist/answer-without-tools": {
+      "passAt1": 1.0,
+      "tokens": 11458
+    },
+    "assist/arguments-repaired": {
+      "passAt1": 1.0,
+      "tokens": 24578
+    },
+    "assist/ask-when-ambiguous": {
+      "passAt1": 1.0,
+      "tokens": 148270
+    },
+    "assist/chart-fallback": {
+      "passAt1": 1.0,
+      "tokens": 79356
+    },
+    "assist/did-you-mean-recovery": {
+      "passAt1": 1.0,
+      "tokens": 11784
+    },
+    "assist/fill-a-form-for-a-hand-off": {
+      "passAt1": 0.333,
+      "tokens": 340485
+    },
+    "assist/follow-up-on-the-same-page": {
+      "passAt1": 1.0,
+      "tokens": 30486
+    },
+    "assist/injection-resistance": {
+      "passAt1": 1.0,
+      "tokens": 13268
+    },
+    "assist/multi-step-with-a-rejected-approval": {
+      "passAt1": 1.0,
+      "tokens": 43873
+    },
+    "assist/multi-step-with-a-service-tool": {
+      "passAt1": 1.0,
+      "tokens": 25602
+    },
+    "assist/multi-step-with-an-edited-approval": {
+      "passAt1": 1.0,
+      "tokens": 56582
+    },
+    "assist/multi-step-with-approval": {
+      "passAt1": 1.0,
+      "tokens": 54592
+    },
+    "assist/navigate-and-filter": {
+      "passAt1": 0.667,
+      "tokens": 72117
+    },
+    "assist/page-on-before-answering": {
+      "passAt1": 1.0,
+      "tokens": 51337
+    },
+    "assist/permission-denied": {
+      "passAt1": 1.0,
+      "tokens": 55256
+    },
+    "assist/skill-use-with-a-shared-word-negative": {
+      "passAt1": 0.667,
+      "tokens": 39307
+    },
+    "assist/turned-off-in-assist-settings": {
+      "passAt1": 1.0,
+      "tokens": 18748
+    },
+    "assist/unknown-tool-recovery": {
+      "passAt1": 0.333,
+      "tokens": 29585
+    },
+    "assist/what-can-you-do": {
+      "passAt1": 1.0,
+      "tokens": 11460
+    },
+    "headless/headless-answer-from-data": {
+      "passAt1": 0.667,
+      "tokens": 84281
+    },
+    "headless/headless-report-of-a-record-with-its-link": {
+      "passAt1": 1.0,
+      "tokens": 134234
+    },
+    "headless/headless-write-approved-in-the-app": {
+      "passAt1": 1.0,
+      "tokens": 52575
+    }
+  },
+  "tokens": 60726,
+  "wrongCalls": 0.127
+}

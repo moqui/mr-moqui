@@ -25,6 +25,8 @@
 //   `none`; `cuda:N`), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`, `reserve_mb`, `decode_threads`,
 //   `mtp_drafts` (tokens the block drafts a step, 2; 0 loads no block), and `contexts` (conversations held on the
 //   device at once, each with its caches for the whole context, 1).
+// - **Thinking.** `reasoning_effort` (`off`, `low`, `high`, `xhigh`: the template's; the conf's levels send it) says how
+//   much it thinks, `off` not at all; without it `enable_thinking` (false) says whether, at the template's `high`.
 // - **Sampling.** `temperature`, `top_k`, `top_p`, `min_p`, `presence_penalty` and `repetition_penalty`, each a call
 //   option or a setting; the defaults are the model card's: thinking 1.0, 20, 0.95, 0, 0, 1; without thinking 0.7,
 //   20, 0.8, 0, 1.5, 1. With the block, the drafts are kept by speculative sampling, so the reply follows the main
@@ -36,7 +38,7 @@
 //   context or the snapshot is taken, never a part.
 // - **Calls stepped together.** The catalog's `batches` setting has the engine share the loaded model among up to
 //   `contexts` sessions, their calls run by `start(model, messages, opts, onToken)` (the prompt run in, a job given
-//   back) and `step(model, jobs)` (a step of every running call: those held to a grammar a token each, the others
+//   back) and `step(model, jobs)` (a step of every running call: those held to a grammar, a response schema's, a token each, the others
 //   together through `ec.ml.Qwen4`'s `step`, the model run once over all of their tokens; each finished call's result,
 //   `null` for the others). `generate` is the two for one call. A call runs on a context of its own: one running is not
 //   parked for another.
@@ -233,8 +235,11 @@ function start(model, messages, opts, onToken) {
     const c = model.conf
     const started = Date.now()
     const tools = Array.isArray(o.tools) ? o.tools : []
-    const thinking = pick("enable_thinking", o, c, false)
-    const prompt = C.prompt_of(model, messages || [], tools, thinking, o.neutral_assistant === true, true)
+    // the template's reasoning effort (off, low, high, xhigh), which says whether it thinks; else enable_thinking
+    const effort = pick("reasoning_effort", o, c, null)
+    const thinking = given(effort) ? effort !== "off" : pick("enable_thinking", o, c, false)
+    const extra = given(effort) ? {reasoning_effort: effort} : {}
+    const prompt = C.prompt_of(model, messages || [], tools, thinking, o.neutral_assistant === true, true, extra)
     const ids = Array.from(prompt.ids)
     const max_new = pick("max_tokens", o, c.generate || {}, 1024)
     const card = thinking

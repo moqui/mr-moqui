@@ -38,8 +38,10 @@
 // - **Tool calls.** The template family decides the format (`tool_format`): Hermes' and Qwen's `<tool_call>` (when
 //   the template writes it) and Llama 3's JSON reply (`<|python_tag|>` or `{"name": ..., "parameters": ...}`). When the
 //   model opens a call, a grammar (ec.ml.Grammar) holds what follows to `{"name": <a tool's name>, "arguments" (or
-//   "parameters"): <that tool's parameters>}` until the call's JSON is complete, so the arguments parse. The text,
-//   tags included, streams as it is; the local protocol reads the calls out of it (crates/moqui-llm).
+//   "parameters"): <that tool's parameters>}` until the call's JSON is complete, so the arguments parse. A template
+//   that writes Qwen's XML in the tags (`<function=name><parameter=p>value</parameter></function>`, `qwen_xml`:
+//   Qwen3-Coder's, Qwen4's) is held to no grammar: the model writes the format it was trained on. The text, tags
+//   included, streams as it is; the local protocol reads the calls out of it (crates/moqui-llm).
 // - **The cache between turns.** With `cache`, the conversation's key/value cache is kept in the session after the
 //   call, with the tokens it holds; the next call of that key computes only the tokens past the longest common prefix
 //   (a turn's new messages), appending in place over the rest (Qwen3's template renders an earlier reply without the

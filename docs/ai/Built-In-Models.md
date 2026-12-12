@@ -191,7 +191,13 @@ pinned revision with only the files its script reads:
   - **Tool calls** are the template family's: Hermes' and Qwen's `<tool_call>` (when the template writes it) and
     Llama 3's JSON reply. When the model opens one, a grammar (`ec.ml.Grammar`) holds what follows to `{"name": <a
     tool's name>, "arguments": <its parameters>}` until the JSON is complete, so the arguments parse; a response
-    schema holds the whole reply the same way. The `local` protocol reads the calls out of the text (below).
+    schema holds the whole reply the same way. A template that writes Qwen's XML in the tags
+    (`<function=name><parameter=p>value</parameter></function>`, Qwen3-Coder's and Qwen4's: `tool_format`
+    `qwen_xml`) is held to no grammar, so the model writes the format it was trained on (a JSON grammar made Qwen4
+    write out of it, and drafting could carry a reply past the grammar's start). The `local` protocol reads the calls
+    out of the text (below), an XML parameter's value as text where the tool's schema says it is a string and as JSON
+    where it parses otherwise. A reply that starts inside a think block the prompt opened (Qwen4's template opens
+    `<think>` itself) has the tag put before its text, so the reader takes the thought as reasoning.
   - **The cache between turns.** A call with the conversation's key keeps its key/value cache in the session, and the
     next turn computes only the tokens past the longest prefix it shares with what the cache holds (the history up to
     the new messages; where the template rewrites an old turn, as Qwen3's renders an earlier reply without the
@@ -574,7 +580,10 @@ catalogs, and start its helper at the first call; one that does not start is log
 - **Chat** (plans §2.11): a feature bound to a chat model on the local endpoint (`title`, `summarize`, `classify`,
   Assist) is answered through the `local` protocol as an endpoint's is (`crates/moqui-llm/src/local/chat.rs`): the
   request becomes the chat script's messages, tools and options (`max_tokens` the request's output limit, else the
-  model's; `enable_thinking` for a reasoning level of medium or more unless the model's `api-config` says; a response
+  model's; the reasoning level's own options, the model's `<reasoning level=...>` JSON, such as Qwen4's
+  `{"reasoning_effort":"low"}` (its template's efforts are `off`, `low`, `high` and `xhigh`); `enable_thinking` for a
+  reasoning level of medium or more unless those options or the model's `api-config` say, by `enable_thinking` or a
+  `reasoning_effort` other than `off`; a response
   schema as `schema`; the user and the conversation as `cache`), the call runs on a thread of its own within the
   engine's permits, and its text streams back as the facade's events: text, `<think>` as reasoning, and tool calls,
   only when tools were offered, read per the template family the script's `info` names (`<tool_call>{json}</tool_call>`,

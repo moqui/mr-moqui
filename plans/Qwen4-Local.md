@@ -581,7 +581,7 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      reply 130 (79% of drafts kept), a paragraph of prose 94 (36% kept, the presence penalty no part of it); a tool
      call held to its grammar 75. Through the server's built-in engine (`qwen4_answers_through_its_binding`), the
      first open 54 s with the files' SHA-256 checks, a title in 0.35 s.
-   - *Next:* a grammar's mask on the GPU with drafting.
+   - *Next:* see §6.
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
 
@@ -641,6 +641,17 @@ The M1 Pro is not there yet:
 
 ## 6. Next steps (2026-12-12)
 
+*The Assist evaluation (2026-12-12).* The tools component's 26 agent tasks, 3 runs each (`moqui test tools --agents
+--llm-profile qwen4 --reasoning <level>`, baselines `baseline-qwen4-<level>.json`): pass@1 0.72 with thinking off,
+0.83 at low effort, 0.83 at high, 0.90 at xhigh (`max`), against Claude Haiku 0.96, Opus 0.91, Sonnet 0.85, Fable 0.82
+on the same tasks. Running it found and fixed, on the way: the test runner gave live runs no built-in engine; Qwen4's
+calls are XML in the tool call tags, which a JSON grammar had held it out of (now `qwen_xml`, no grammar, drafted); a
+level's `<reasoning>` options did not reach a local model (Qwen4's `reasoning_effort`); a reply that starts inside the
+think block its prompt opened read its thought as answer text; the helper's sandbox needs the model's real directory
+(`ml@model-roots`) when the store's entry links out. Where it falls short: it more often answers before reading the
+screen it should page or check, and at xhigh it invents a few references (5 in 78 runs, the Claude models none); its
+wrong calls, 12-15% of its tool calls, are about the Claude models' (11-13%, Fable's 4.5%).
+
 Where Qwen4 stands: a catalog model run whole in Rust over two 16 GB GPUs, 128k of context (256k at fp8), MTP drafting
 with speculative sampling, QSA, conversations parked in RAM, and several callers on one loaded model stepped together
 (§4 S4, items 5 and 6). From here the work moves up the stack for a while: the Assist agent's evaluation on Qwen4 (the
@@ -657,9 +668,12 @@ agent's work. What stays open for Qwen4 itself, by what it would buy:
     first turn (the recurrent layers cannot be cut back, but a snapshot taken there can be gone on from).
   - *How many contexts.* `contexts` is set by hand; the plan could choose it from the free memory and the context
     length, and the engine's place count follows it. A call waits for a place while every context runs one.
-- **For tool calls.** A reply held to a grammar (a tool call, a schema) goes a token a step with no drafts (75 tok/s
-  against 110-160 free). The grammar's mask on the GPU, and the drafts checked against it, would bring tool calls to
-  the free speed.
+- **For tool calls: done another way (2026-12-12).** The Assist runs showed the JSON grammar was the wrong frame:
+  Qwen4's template writes calls as XML in the tags (`<function=…><parameter=…>`), so the grammar held it to a format it
+  was not trained on, and a drafted step could carry a reply past the grammar's start (12 of 492 replies of the first
+  run left their call as text). Its calls are now `qwen_xml`, held to no grammar and read by the `local` protocol, so
+  they draft at the free speed (a tool call 172 tok/s against 75). A reply held to a response schema still goes a
+  token a step; the grammar's mask on the GPU with drafting would bring that to the free speed.
 - **For speed.**
   - *Drafting on prose.* Two drafts are kept 36% of the time on a paragraph of prose (79% on reasoning); a draft
     count that follows the acceptance (one draft where few are kept) would gain there.
@@ -669,5 +683,21 @@ agent's work. What stays open for Qwen4 itself, by what it would buy:
     `qsa_select` showed no difference); not explained yet, likely the machine's state. Measure again on a quiet box.
   - *The experts of a few rows* stay on the per-pair kernel below 6 rows (a single context's drafted check); a
     product by expert was tried and was slower (§4 S4).
+- **Setting up a local model (the user, 2026-12-12).** Running Qwen4 under the server took setup outside the
+  System app, which should be a local model's own settings on the Built-in page (`LlmLocalModel`), checked there:
+  - *Where its files are, per model.* A catalog model's files are found in the store (`ml@models-location/<id>`), and
+    the helper may read only the store and `ml@model-roots` (Landlock, symbolic links resolved). Qwen4's 36 GB are on
+    another disk, so the store's entry is a link and its target had to be added to the global `ml@model-roots` (in
+    `runtime/.env`) before the helper could open the files. A catalog model's row should take a location of its own
+    (a row with `location` is now a model added by hand, so a field of its own, or the hand model's meaning widened),
+    which the store reads the files from (their hashes checked as now) and the helper's confinement adds for that
+    model alone, rather than one root for every model.
+  - *Its other settings* on the same page: `contexts`, `kv_cache` and `max_tokens` (`contextLength`), `parked_mb`,
+    `mtp_drafts`, the sampling settings; with the plan's answer shown before a load (what fits on the GPUs at those
+    settings, as `placement_plans` prints it) and a refusal's numbers after one.
+  - *What it needs of the machine*: the CUDA helper (`./moq build --ml-helper cuda`, a toolkit no newer than the
+    driver) and its GPUs, named on the page when a model wants them and the helper is not there.
+  - *Its use by agents*: the conf's `qwen4` profile is for the dev instance and the evaluations; a server binds Assist
+    to it by a `LlmModel` row on the `local` endpoint, which the page could make from the local model.
 - **Elsewhere.** One 16 GB GPU with the experts that do not fit on the CPU, the CPU alone, and the M1 Pro (Metal) are
   placed by the plan but not measured since S3; the engram's row cache on a slower disk.

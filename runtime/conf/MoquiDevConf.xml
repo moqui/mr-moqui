@@ -155,6 +155,19 @@
             <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
             <reasoning level="max">{"output_config":{"effort":"xhigh"}}</reasoning>
         </model>
+        <!-- Qwen4 35B-A3B on the built-in engine (the framework's local endpoint, the catalog's
+            qwen4-35b-a3b-ud-q4_k_xl in runtime/models), for the dev instance and the live agent evals (its id is their
+            llm-profile name): the CUDA helper (moq build with ml-helper cuda) on two 16 GB GPUs. Its chat template's
+            reasoning efforts are off, low, high and xhigh (thinking with any but off); the conf has no xhigh level, so
+            max sends it. No price. -->
+        <model id="qwen4" endpoint="local" name="qwen4-35b-a3b-ud-q4_k_xl" tier="balanced" context-window="131072"
+                max-output="16000">
+            <reasoning level="none">{"reasoning_effort":"off"}</reasoning>
+            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="medium">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
+        </model>
         <!-- Example settings for Qwen in LM Studio, with the content of calls kept for testing:
         <model id="default" endpoint="default" name="qwen3.8-27b-imatrix-nvfp4-mtp" tier="balanced" context-window="32768"
                 max-output="6144" prompt-variant="small" result-cap-chars="4000" list-limit="10" reasoning-replay="none"

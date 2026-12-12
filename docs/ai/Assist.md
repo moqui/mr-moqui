@@ -226,6 +226,17 @@ model and reports them by role, so a model can be chosen for the work an agent d
   requirement in one conversation, from the interview to tested code, passes 128k of context, so a model with a large
   window and its prompt cache matter more than the price a token.
 
+On Qwen4 35B-A3B on the built-in engine (the dev conf's `qwen4`, two 16 GB GPUs, 2026-12-12), the tools component's
+26 tasks of navigation and app use, 3 runs each, against the Claude models' baselines (pass@1: Haiku 0.96, Opus 0.91,
+Sonnet 0.85, Fable 0.82):
+
+- by its reasoning effort: off (`none`) 0.72, `low` 0.83, `high` 0.83, xhigh (`max`) 0.90, about Opus's, at no cost
+  a call and with no data leaving the machine; the whole suite in 9, 11, 12 and 17 minutes;
+- with thinking it answers with data where the Claude models miss (resolved dates, a headless answer), and misses
+  more of the steps that turn on reading the screen first (paging before answering, a shared word in a skill); 12% to
+  15% of its tool calls are wrong, as 11% to 13% of Haiku's, Sonnet's and Opus's are (Fable's 4.5%); at xhigh it
+  repairs more arguments and invents a few references (5 in 78 runs; the Claude models none).
+
 `tier` and `<bind feature>` in the conf, or an agent's own `tier`, give each agent its model.
 
 ## The calls

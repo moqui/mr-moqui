@@ -45,9 +45,11 @@ function ids_of(value) {
     return typeof value === "number" ? [value] : []
 }
 
-// The template family's tool call format, from the template's text.
+// The template family's tool call format, from the template's text: Qwen's XML inside the tool call tags
+// (`<function=name><parameter=p>value</parameter></function>`, Qwen3-Coder's and Qwen4's) before Hermes' JSON in them.
 function tool_format(template) {
     if (!template) return null
+    if (template.includes("<tool_call>") && template.includes("<function=")) return "qwen_xml"
     if (template.includes("<tool_call>")) return "hermes"
     if (template.includes("<|python_tag|>") || (template.includes("ipython") && template.includes("parameters")))
         return "llama3"
@@ -108,9 +110,10 @@ function neutral_message(model, m, all) {
     return Object.assign({}, m, {tool_calls: neutral(model, m.tool_calls)})
 }
 
-function prompt_of(model, messages, tools, thinking, all, base) {
+function prompt_of(model, messages, tools, thinking, all, base, extra) {
     const safe = messages.map(m => neutral_message(model, m, all))
-    const opts = {add_generation_prompt: true, enable_thinking: thinking, bos_token: model.bos_token}
+    // `extra`: other arguments the template takes (Qwen4's `reasoning_effort`)
+    const opts = Object.assign({}, extra || {}, {add_generation_prompt: true, enable_thinking: thinking, bos_token: model.bos_token})
     if (tools && tools.length) opts.tools = neutral(model, tools)
     const text = ec.ml.chat_template(model.template, safe, opts)
     const ids = model.tok.encode(text, {add_special_tokens: false})
@@ -161,6 +164,9 @@ function reply(model, o, tools, ids, started, onToken) {
     let stopped = false
     // a reply that starts inside a think block (a template whose generation prompt opens one)
     let thinking_now = model.think_open !== null && ids.lastIndexOf(model.think_open) > ids.lastIndexOf(model.think_close)
+    // such a reply's text starts with the tag the prompt opened, so a reader sees a whole thought (Qwen4's template
+    // opens <think> itself)
+    const opened = thinking_now ? model.tok.decode([model.think_open]) : ""
     const emit = at => {
         // never between the halves of a surrogate pair (a stop string's hold may end there)
         const upto = at < r.text.length && at > 0 && is_high_surrogate(r.text.charCodeAt(at - 1)) ? at - 1 : at
@@ -194,7 +200,7 @@ function reply(model, o, tools, ids, started, onToken) {
             }
         }
         r.generated.push(id)
-        r.text = model.tok.decode(r.generated)
+        r.text = opened + model.tok.decode(r.generated)
         const stop_at = stops.length ? first_stop(r.text, stops) : -1
         if (stop_at >= 0) {
             r.text = r.text.slice(0, stop_at)

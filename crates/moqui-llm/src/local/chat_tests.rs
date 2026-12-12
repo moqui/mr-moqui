@@ -229,4 +229,77 @@ fn the_request_is_hugging_faces_messages_tools_and_options() {
     assert_eq!(encode(&thinking, &target(None))["options"]["enable_thinking"], true);
     let configured = target(Some(json!({"enable_thinking": false})));
     assert_eq!(encode(&thinking, &configured)["options"]["enable_thinking"], false);
+    // a level's own options (Qwen4's reasoning effort): sent, and thinking with any effort but off
+    let mut efforts = target(None);
+    efforts
+        .model
+        .reasoning
+        .insert(ReasoningLevel::Low, json!({"reasoning_effort": "low"}));
+    efforts
+        .model
+        .reasoning
+        .insert(ReasoningLevel::None, json!({"reasoning_effort": "off"}));
+    efforts
+        .model
+        .reasoning
+        .insert(ReasoningLevel::Max, json!({"reasoning_effort": "xhigh"}));
+    for (level, effort, on) in [
+        (ReasoningLevel::Low, "low", true),
+        (ReasoningLevel::None, "off", false),
+        (ReasoningLevel::Max, "xhigh", true),
+    ] {
+        let mut at = request.clone();
+        at.reasoning = Some(level);
+        let options = &encode(&at, &efforts)["options"];
+        assert_eq!(options["reasoning_effort"], effort, "{level:?}");
+        assert_eq!(options["enable_thinking"], on, "{level:?}");
+    }
+}
+
+/// Calls written as Qwen's XML (Qwen3-Coder's and Qwen4's templates) inside the tool call tags, fed a few characters at
+/// a time: a string parameter's value is its text (even when it reads as a number), another's is JSON where it parses;
+/// one newline at each end of a value goes; two calls in a reply, and one left unclosed at the end, are read.
+#[test]
+fn calls_written_as_qwens_xml_are_read() {
+    let tools = json!([
+        {"type": "function", "function": {"name": "screen", "parameters": {"type": "object", "properties": {
+            "go": {"type": "string"}, "id": {"type": "string"}, "limit": {"type": "integer"},
+            "fields": {"type": "object"}}}}},
+        {"type": "function", "function": {"name": "search", "parameters": {"type": "object", "properties": {
+            "q": {"type": "string"}}}}}
+    ]);
+    let text = "I'll look.\n<tool_call>\n<function=screen>\n<parameter=go>\n/apps/system/Home\n</parameter>\n\
+        <parameter=id>\n100050\n</parameter>\n<parameter=limit>\n20\n</parameter>\n<parameter=fields>\n\
+        {\"a\": [1, 2]}\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=search>\n<parameter=q>\n\
+        two\nlines\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=search>\n<parameter=q>\nopen";
+    for size in [1, 3, 7, 1000] {
+        let mut parser = ToolText::new(ToolFormat::Hermes, vec!["screen".to_string(), "search".to_string()])
+            .with_schemas(Some(&tools));
+        let mut out = Vec::new();
+        let chars: Vec<char> = text.chars().collect();
+        for piece in chars.chunks(size) {
+            parser.push(&piece.iter().collect::<String>(), &mut out);
+        }
+        parser.finish(&mut out);
+        let calls: Vec<&Piece> = out.iter().filter(|p| matches!(p, Piece::Call { .. })).collect();
+        assert_eq!(calls.len(), 3, "size {size}: {out:?}");
+        assert_eq!(
+            calls[0],
+            &call(
+                "screen",
+                json!({"go": "/apps/system/Home", "id": "100050", "limit": 20, "fields": {"a": [1, 2]}})
+            ),
+            "size {size}"
+        );
+        assert_eq!(calls[1], &call("search", json!({"q": "two\nlines"})), "size {size}");
+        assert_eq!(calls[2], &call("search", json!({"q": "open"})), "size {size}");
+        let text: String = out
+            .iter()
+            .filter_map(|p| match p {
+                Piece::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text, "I'll look.", "size {size}");
+    }
 }
