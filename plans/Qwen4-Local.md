@@ -463,7 +463,7 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
           step (the scores 1.37, uncoalesced; the choice 0.58); a warp a block key and three radix passes took decode
           to 81 tok/s and the prompt to 2,085. The prompt's file is built
           from llama.cpp's tokenizer (not committed: 1.4 MB).
-     4. *Several contexts:* see below.
+     4. *Several contexts, parked in RAM: first version done (2026-12-12).* See below.
    - *The settings*, a model's (the catalog entry's `settings` with its `LlmLocalModel.settingsJson` merged over them,
      which the System app edits), named as `chat.js`' are:
 
@@ -485,7 +485,14 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      follow the main model's distribution (a unit test draws 200,000 through it). At the thinking settings
      (temperature 1.0, top-k 20, top-p 0.95) over two GPUs: 100 tok/s plain, 122-124 at one draft (83-84% kept),
      109-149 at two and three (52-91% kept, by the prompt). Below greedy drafting's 140-163: each draft's and check
-     row's logits cross to the host; a top-k on the GPU would save that.
+     row's logits crossed to the host, and the selection there took about 0.7 ms a row.
+     - *The top-k on the GPU (2026-12-12).* Our fork's `top_k` gives each row's `k + n + 1` highest logits (`n` the
+       tokens the penalties count) and the penalized tokens' logits in one small copy, in two stages (a chunk of 4,096's
+       best, then the row's): about 35 us a call. Those decide the distribution exactly
+       (`ops::sample::sparse_probabilities_of`); a tie at the k-th with the one past it reads the row as before. The
+       same tokens and drafts kept as before: plain 105 tok/s (99), two drafts 143 and 171 (120 and 143), three 135
+       and 185 (108 and 146). A step's sampling went from 0.8-3 ms to 0.06. Through the engine (`chat_on_cuda`): a
+       paragraph of prose 104-107 tok/s (94), a reasoning reply 154 (130).
    - *Several contexts.* A context is its states: the 30 delta-rule layers' state and convolution rows (about 64 MB),
      the PLE rows and n-gram history (small), and the attention caches (and QSA's) to its length. Needed:
      - a context pool: the running context's states on the GPU, the others parked in RAM (60 GB here), copied up
@@ -495,6 +502,45 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
        each context's rows to its own states and cache, the weights read once for all), which is what makes several
        users cost less than one each;
      - the plan's sizing per context, and the engine's admission over contexts (how many resident, how many parked).
+   - *Parking, done (2026-12-12).*
+     - `Context::park` copies a context to the host: the delta rule's states and convolution rows, the PLE rows, the
+       pending pairs and logits, and the attention caches (the block's too) with the indexers' block keys to its
+       length. A conversation's snapshot where its messages end takes the conversation's copy of the caches (they
+       share them and it lies within them). `Parked::resume` writes the copy into a context's caches and the states
+       up, giving a context that shares those caches as a snapshot does.
+     - `parks_on_cuda`: a conversation and its snapshot parked, another conversation run in the same caches, both
+       resumed: each goes on sampling, drafts and all, to the token as a run never parked. At 12,000 tokens they park
+       in 0.08 s and resume in 0.03 at fp8 (153 MB of caches), 0.11 and 0.05 at f16 (288 MB); at 3,000, 0.06 and 0.02,
+       most of it the recurrent state (66 MB a context). The copies go through pageable memory (about 4.5 GB/s down,
+       7 up): a conversation of 100k tokens at fp8 should take about 0.3 s to park and 0.2 to resume.
+     - Found on the way, in the fork: `qsa_select` wrote its picks in the order its atomics landed and took any of the
+       blocks tied with the last pick (scores of 0 tie often), so past 2048 positions two sampled runs of one seed
+       parted within a few tokens. It now writes them in block order, ties to the first, at the same speed: a seed
+       repeats at any length. And candle's strided copy of an fp8 tensor on CUDA named its kernel wrongly.
+     - `PlacementConfig::contexts` (the `contexts` setting, 1): the plan leaves room for that many contexts' caches.
+     - `ml/qwen4.js` keeps conversations by key: `contexts` on the device, a call for another parking the one used
+       longest ago and resuming its own; `parked_mb` (8192) bounds the RAM, the oldest parked dropped past it. The
+       engine charges the host `parked_mb` beside the working memory. Its timings show `park_ms` and `resume_ms`.
+     - Still to come: pinned host memory for the copies.
+   - *A step over several contexts, done in the model (2026-12-12).*
+     - `Qwen4::forward_many` runs several contexts' tokens through the layers together: the embeddings, the dense
+       projections, the MoE and the head over all of their rows, each context's rows through its own PLE convolution,
+       delta-rule state and caches. `mtp_forward_many` does the same for the block. `Context::step_many` drafts for
+       all the contexts a round at a time and checks all their drafts in one call; `Context::step` is it for one (the
+       same tokens to the bit as before). `ec.ml.Qwen4`'s `step(contexts, options)`.
+     - Greedy argmax comes from the fork's `top_k` (the four highest; the full argmax only where all four tie): a
+       quarter of `argmax`'s time over the vocabulary, a drafted step a few percent faster for one context too.
+     - `batches_on_cuda` (two drafts a step, the reference prompts and 3,000 tokens of text, 128 tokens each), the
+       tokens a second over all the contexts, one at a time against together: 2 contexts 170 and 175 greedy, 140 and
+       164 sampled; 4 contexts 156 and 216, 138 and 198; 6 contexts 152 and 211, 142 and 209. A step's model call cost
+       14.2 ms for one context (3 rows), then about 10 ms more for each context before the shared drafting: the dense
+       projections are read once for the rows (2.7 to 3.1 ms for two), but the routed experts cost by row (a product
+       for each token and expert; two contexts choose few experts in common) and past 8 rows the projections leave
+       the few-rows kernel. Each context's greedy tokens are its own run's up to the first near tie (the batched
+       kernels round otherwise).
+     - Still to come: the engine giving one loaded model several callers' calls at once (each session now loads its
+       own model, which the GPUs cannot hold twice), so `ml/qwen4.js` can step their conversations together; a few-rows
+       kernel for the experts that reads each expert once for its rows.
 6. **The engine (§5), first version done (2026-12-11).** Qwen4 is a catalog model (`qwen4-35b-a3b-ud-q4_k_xl`,
    Unsloth's UD-Q4_K_XL at its pinned revision) run by `ml/qwen4.js` over `ec.ml.Qwen4`, as §5 decided: the script in
    control of the prompt, the conversation and the streaming; the forward pass, sampling and drafting in Rust.
@@ -516,7 +562,8 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
      reply 130 (79% of drafts kept), a paragraph of prose 94 (36% kept, the presence penalty no part of it); a tool
      call held to its grammar 75. Through the server's built-in engine (`qwen4_answers_through_its_binding`), the
      first open 54 s with the files' SHA-256 checks, a title in 0.35 s.
-   - *Next:* several contexts (above); a grammar's mask on the GPU with drafting; the sampled path's top-k on the GPU.
+   - *Next:* several callers' calls on one loaded model, stepped together (above); a grammar's mask on the GPU with
+     drafting.
 
 ## 5. Decisions for the engine (the user, 2026-12-11)
 

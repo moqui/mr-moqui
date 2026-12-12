@@ -1132,9 +1132,18 @@ fn working_of(need: &Need) -> u64 {
 
 /// Whether `spec`'s model places itself (its settings' `places_itself`, the catalog's: Qwen4, over the GPUs and the
 /// RAM by its own plan, which reads their free memory and refuses a load that does not fit). Admission then charges the
-/// host its working memory alone, the RAM it is given for its experts and caches there, and leaves the GPUs to it.
+/// host its working memory alone, the RAM it is given for its experts and caches there, and the RAM it may park
+/// conversations in (its `parked_mb`), and leaves the GPUs to it.
 fn places_itself(spec: &ModelSpec) -> bool {
     spec.settings.get("places_itself").and_then(serde_json::Value::as_bool) == Some(true)
+}
+
+/// The host bytes `spec`'s settings give it for parked conversations (`parked_mb`).
+fn parked_bytes(spec: &ModelSpec) -> u64 {
+    spec.settings
+        .get("parked_mb")
+        .and_then(serde_json::Value::as_f64)
+        .map_or(0, |mb| (mb.max(0.0) as u64) * MIB)
 }
 
 /// A confirmed script must still be the one confirmed.
@@ -1214,7 +1223,7 @@ impl Inner {
                 gpu: None,
                 need: Need {
                     weights_bytes: 0,
-                    working_bytes: working_of(&spec.need),
+                    working_bytes: working_of(&spec.need) + parked_bytes(spec),
                     exact: true,
                 },
             };

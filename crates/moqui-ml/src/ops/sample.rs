@@ -213,7 +213,7 @@ pub fn probabilities(logits: &[f32], opts: &SampleOptions, previous: &[u32]) -> 
 
 /// The repetition and presence penalties on the previous tokens' logits (each token once).
 fn penalize(row: &mut [f32], opts: &SampleOptions, previous: &[u32]) {
-    if opts.repetition_penalty == 1.0 && opts.presence_penalty == 0.0 {
+    if !penalized(opts) {
         return;
     }
     let (p, presence) = (opts.repetition_penalty as f32, opts.presence_penalty as f32);
@@ -258,18 +258,89 @@ pub fn sparse_probabilities(
         cand.truncate(k);
         cand.extend(ties);
     }
-    cand.retain(|&i| row[i as usize].is_finite());
+    let cand: Vec<(u32, f32)> = cand.into_iter().map(|i| (i, row[i as usize])).collect();
+    finish(cand, opts)
+}
+
+/// [`sparse_probabilities`] from a row's candidates, as a top-k on the device gives them (`candle_nn::fused::top_k`):
+/// `top`, the row's `k + n + 1` highest logits (or more) as `(index, logit)` (`k` the top-k, `n` the previous tokens,
+/// each once), and `extra`, the logits of the previous tokens and maybe others. A token not among them is unpenalized
+/// and no higher than any of `top`, so the distribution is the full row's, unless the `k`th highest after the penalties
+/// equals the lowest of `top` (others outside may equal it, and the full row keeps those ties): then `None`, for the
+/// caller to read the row. Needs a top-k and a temperature above 0.
+pub fn sparse_probabilities_of(
+    top: &[(u32, f32)],
+    extra: &[(u32, f32)],
+    opts: &SampleOptions,
+    previous: &[u32],
+) -> std::result::Result<Option<Vec<(u32, f32)>>, String> {
+    let Some(k) = opts.top_k.filter(|&k| k > 0) else {
+        return Err("candidates need a top-k".to_string());
+    };
+    if opts.temperature == 0.0 {
+        return Err("candidates need a temperature above 0".to_string());
+    }
+    if top.iter().chain(extra).any(|(_, l)| l.is_nan() || *l == f32::INFINITY) {
+        return Err("the logits hold NaN or +inf".to_string());
+    }
+    let mut seen = if penalized(opts) { previous.to_vec() } else { Vec::new() };
+    seen.sort_unstable();
+    seen.dedup();
+    if top.len() <= k + seen.len() {
+        return Err(format!(
+            "{} candidates for a top-k of {k} after {} previous tokens",
+            top.len(),
+            seen.len()
+        ));
+    }
+    let floor = top.iter().map(|&(_, l)| l).fold(f32::INFINITY, f32::min);
+    let mut cand: Vec<(u32, f32)> = top.iter().chain(extra).copied().collect();
+    cand.sort_unstable_by_key(|&(i, _)| i);
+    cand.dedup_by_key(|&mut (i, _)| i);
+    if let Some(t) = seen
+        .iter()
+        .find(|t| cand.binary_search_by_key(*t, |&(i, _)| i).is_err())
+    {
+        return Err(format!("previous token {t} is not among the candidates"));
+    }
+    let (p, presence) = (opts.repetition_penalty as f32, opts.presence_penalty as f32);
+    for (i, l) in cand.iter_mut() {
+        if seen.binary_search(i).is_ok() {
+            if p != 1.0 {
+                *l = if *l < 0.0 { *l * p } else { *l / p };
+            }
+            *l -= presence;
+        }
+    }
+    cand.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.cmp(&a.0)));
+    let kth = cand[k - 1].1;
+    if kth <= floor {
+        return Ok(None);
+    }
+    cand.retain(|&(_, l)| l >= kth);
+    finish(cand, opts).map(Some)
+}
+
+/// Whether the repetition or presence penalty changes any logit.
+pub(crate) fn penalized(opts: &SampleOptions) -> bool {
+    opts.repetition_penalty != 1.0 || opts.presence_penalty != 0.0
+}
+
+/// The steps after the top-k, over its candidates `(index, logit)` with the penalties applied: the softmax at the
+/// temperature, top-p and min-p; the most probable first.
+fn finish(mut cand: Vec<(u32, f32)>, opts: &SampleOptions) -> std::result::Result<Vec<(u32, f32)>, String> {
+    cand.retain(|&(_, l)| l.is_finite());
     if cand.is_empty() {
         return Err("no logit is finite".to_string());
     }
     // Most probable first; among equals the higher index first, so top-p drops the lower index first, as the dense
     // form's ascending stable order does.
-    cand.sort_by(|&a, &b| row[b as usize].total_cmp(&row[a as usize]).then(b.cmp(&a)));
+    cand.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.cmp(&a.0)));
     let t = opts.temperature as f32;
-    let max = row[cand[0] as usize] / t;
-    let exps: Vec<f32> = cand.iter().map(|&i| (row[i as usize] / t - max).exp()).collect();
+    let max = cand[0].1 / t;
+    let exps: Vec<f32> = cand.iter().map(|&(_, l)| (l / t - max).exp()).collect();
     let total: f32 = exps.iter().sum();
-    let mut probs: Vec<(u32, f32)> = cand.iter().zip(exps).map(|(&i, e)| (i, e / total)).collect();
+    let mut probs: Vec<(u32, f32)> = cand.iter().zip(exps).map(|(&(i, _), e)| (i, e / total)).collect();
     if let Some(p) = opts.top_p.filter(|&p| p < 1.0) {
         // As the dense form: from the least probable, a token goes while the probability up to and including it is at
         // most 1 - p; the most probable always stays.

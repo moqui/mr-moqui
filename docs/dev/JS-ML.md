@@ -275,14 +275,19 @@ D35, D40); the catalog sets it for both.
 A model whose forward pass, sampling and drafting run whole in Rust, the script rendering, keeping and streaming
 (plans/Qwen4-Local.md §5; `ml/qwen4.js`).
 
-- `new ec.ml.Qwen4(body, engram, {device, second_device, context, kv_cache, mtp, prefill_chunk, cpu_expert_layers,
-  engram_cache_mb, reserve_mb, decode_threads})`: Qwen4 (`qwen4exp`) from its body's and its engram's GGUF, placed by
-  its own plan on `device` (the session's by default), `second_device` (`auto`, the default: another CUDA GPU, used
-  only when the first lacks room; `none`; `cuda:N`) and the RAM, its attention cache sized for `context` tokens
-  (8192) at `kv_cache` (`auto`, `f32`, `f16`, `fp8`), with the multi-token prediction block unless `mtp` is false. A
-  plan that does not fit refuses the load. `plan` (what went where), `context_length`, `mtp`, `meta(key)` (the body's
-  GGUF metadata), `tokenizer()` (the body's), and `context({seed})`: a `Qwen4Context` for the context length, its
-  caches allocated then.
+- `new ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
+  cpu_expert_layers, engram_cache_mb, reserve_mb, decode_threads})`: Qwen4 (`qwen4exp`) from its body's and its
+  engram's GGUF, placed by its own plan on `device` (the session's by default), `second_device` (`auto`, the default:
+  another CUDA GPU, used only when the first lacks room; `none`; `cuda:N`) and the RAM, its attention cache sized for
+  `context` tokens (8192) at `kv_cache` (`auto`, `f32`, `f16`, `fp8`) for each of `contexts` contexts on the device
+  (1), with the multi-token prediction block unless `mtp` is false. A plan that does not fit refuses the load. `plan`
+  (what went where), `context_length`, `contexts`, `mtp`, `meta(key)` (the body's GGUF metadata), `tokenizer()` (the
+  body's), `context({seed})`: a `Qwen4Context` for the context length, its caches allocated then, and `step(contexts,
+  options)`: a step of each of several contexts (as their own `step`, `options` one object for all or an array of
+  one each), the block drafting for all of them a round at a time and the model run once over all of their tokens,
+  each one's tokens in order. The contexts must have caches of their own (not snapshots of one another). On two
+  16 GB GPUs four contexts stepped together give about 1.4 times the tokens a second of one at a time (the routed
+  experts, which differ by token, cost by row).
 - A `Qwen4Context`: `prefill(ids)` runs tokens after the context's; `step({temperature, top_k, top_p, min_p,
   presence_penalty, repetition_penalty, drafts})` decides the next tokens and gives them (one, or with `drafts` the
   block's drafts the model keeps and the token after them, by speculative sampling when sampling, so they follow the
@@ -293,9 +298,17 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   (going on writes the caches past their shared length), so a script makes one context and a snapshot of it for each
   sequence, and keeps a snapshot to go back to (a turn's prompt where the messages end). The recurrent layers'
   state cannot be cut back to a shorter length, so a script goes back only to a snapshot.
+- `park(sharing)` copies a context to host memory, a `Qwen4Parked`: its recurrent states, pending pairs and logits,
+  and its caches as far as it goes. `sharing`, a context of the same caches parked with it (the whole of a
+  conversation, this its snapshot), lends its copy of the caches where that holds this context. A `Qwen4Parked` has
+  `tokens`, `pending`, `length`, `bytes` (its own), `cache_bytes` (its caches' copy), `shares_caches(other)`, and
+  `resume(slot)`: the context back on the device, written into the caches of `slot` (a context, or a snapshot of one)
+  and sharing them as a snapshot does. A script keeps conversations past its contexts on the device this way (a
+  conversation past QSA's 2048 positions resumes to the token, its sampling's seed and all).
 
 The model and its contexts declare no bytes to the collector: the engine admits such a model by its catalog
-settings' `places_itself` (its working memory on the host; the GPUs its plan's to check).
+settings' `places_itself` (its working memory on the host, and its `parked_mb` for parked conversations; the GPUs its
+plan's to check). A `Qwen4Parked` declares its host bytes.
 
 ## Audio
 

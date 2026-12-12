@@ -389,7 +389,7 @@ fn a_gpu_fit_is_measured_against_its_memory() {
 /// A model that places itself (`places_itself`, Qwen4's) is charged its working memory on the host and nothing on a
 /// GPU, whatever its weights' size: its own plan reads the GPUs.
 #[test]
-fn a_model_that_places_itself_is_charged_its_working_memory() {
+fn a_model_that_places_itself_is_charged_its_working_memory_and_parking() {
     let engine = engine_with(60 * GIB);
     let scratch = crate::store::scratch::Scratch::new("places-itself");
     let script = scratch.write("m.js", b"({load() { return {} }})");
@@ -412,6 +412,9 @@ fn a_model_that_places_itself_is_charged_its_working_memory() {
     let place = engine.inner.placement(&spec, &any_device());
     assert_eq!(place.gpu, None);
     assert_eq!(place.need, need(0, 8 * GIB));
+    // and the RAM it parks conversations in
+    spec.settings = serde_json::json!({"places_itself": true, "parked_mb": 2048});
+    assert_eq!(engine.inner.placement(&spec, &any_device()).need, need(0, 10 * GIB));
     spec.settings = serde_json::json!({});
     assert_eq!(
         engine.inner.placement(&spec, &any_device()).need,

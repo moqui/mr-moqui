@@ -2353,6 +2353,8 @@ interface MoquiMlQwen4 {
     readonly plan: string;
     /** The tokens its attention cache is sized for. */
     readonly context_length: number;
+    /** The contexts its plan left room for on the device. */
+    readonly contexts: number;
     /** Whether it has its multi-token prediction block. */
     readonly mtp: boolean;
     /** A value of the body's GGUF metadata. */
@@ -2361,6 +2363,11 @@ interface MoquiMlQwen4 {
     tokenizer(): MoquiMlTokenizer;
     /** A context for the context length, its caches allocated now. */
     context(options?: { seed?: number }): MoquiMlQwen4Context;
+    /** A step of each of several contexts (their own caches), the model run once over all: each one's tokens. */
+    step(
+        contexts: MoquiMlQwen4Context[],
+        options?: (MoquiMlSampleOptions & { drafts?: number }) | (MoquiMlSampleOptions & { drafts?: number })[],
+    ): number[][];
 }
 
 /** A sequence of a Qwen4 model: the tokens run, and the one decided after them. */
@@ -2385,6 +2392,22 @@ interface MoquiMlQwen4Context {
     reseed(seed: number): void;
     /** This context as it stands, sharing its caches: only one of them goes on. */
     snapshot(): MoquiMlQwen4Context;
+    /** This context copied to host memory; `sharing`, one parked with it, lends its copy of the caches where it can. */
+    park(sharing?: MoquiMlQwen4Parked): MoquiMlQwen4Parked;
+}
+
+/** A Qwen4 context parked in host memory. */
+interface MoquiMlQwen4Parked {
+    readonly tokens: number[];
+    readonly pending: number | null;
+    readonly length: number;
+    /** Host bytes of its own: its states, pending pairs and logits. */
+    readonly bytes: number;
+    /** Host bytes of its caches' copy, which another parked with it may share. */
+    readonly cache_bytes: number;
+    shares_caches(other: MoquiMlQwen4Parked): boolean;
+    /** The context back on the device, in `slot`'s caches (it shares them as a snapshot does). */
+    resume(slot: MoquiMlQwen4Context): MoquiMlQwen4Context;
 }
 
 interface MoquiMlGrammarTool {
@@ -2612,6 +2635,7 @@ interface MoquiMl {
                 device?: string;
                 second_device?: string;
                 context?: number;
+                contexts?: number;
                 kv_cache?: "auto" | "f32" | "f16" | "fp8";
                 mtp?: boolean;
                 prefill_chunk?: number;

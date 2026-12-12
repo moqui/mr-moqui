@@ -194,6 +194,7 @@ pub(crate) struct Protos {
     pub grammar: ObjectRef,
     pub qwen4: ObjectRef,
     pub qwen4_context: ObjectRef,
+    pub qwen4_parked: ObjectRef,
     /// `ec.ml.nn`'s classes by name, each inheriting `forward` from one base.
     pub modules: Vec<(&'static str, ObjectRef)>,
 }
@@ -448,6 +449,7 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
         grammar: new_proto(context)?,
         qwen4: new_proto(context)?,
         qwen4_context: new_proto(context)?,
+        qwen4_parked: new_proto(context)?,
         modules,
     };
     let global = context.global_object()?;

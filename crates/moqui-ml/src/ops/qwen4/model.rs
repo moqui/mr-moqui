@@ -649,11 +649,10 @@ impl Qwen4 {
     }
 
     /// The residual after the last layer of each of `tokens` `(T, hc, d)` (what the MTP block reads) and the logits of
-    /// the last `(vocab,)`. A prompt's piece; the caller splits a long prompt.
-    pub fn forward_hidden(&self, tokens: &[u32], state: &mut Qwen4State) -> Result<(Tensor, Vec<f32>)> {
+    /// the last `(1, vocab)` on the device. A prompt's piece; the caller splits a long prompt.
+    pub fn forward_hidden(&self, tokens: &[u32], state: &mut Qwen4State) -> Result<(Tensor, Tensor)> {
         let pass = self.on_pool(tokens.len(), || self.run(tokens, state, &mut |_, _| {}, false, false))?;
-        let logits = (|| pass.logits.squeeze(0)?.to_vec1::<f32>())().op(OP, &[("logits", &pass.logits)])?;
-        Ok((pass.res, logits))
+        Ok((pass.res, pass.logits))
     }
 
     /// A check of drafted tokens: each of `tokens`'s residual `(T, hc, d)` and logits `(T, vocab)`, the state left
@@ -711,16 +710,73 @@ impl Qwen4 {
         record: bool,
         all: bool,
     ) -> Result<Pass> {
-        let t = tokens.len();
-        let mut ple_rows: Vec<Option<Tensor>> = vec![None; self.layers.len()];
-        let mut trails: Vec<MixerTrail> = Vec::with_capacity(if record { self.layers.len() } else { 0 });
-        let history_before = if record { Some(state.history.clone()) } else { None };
-        let ids: Vec<u64> = tokens.iter().map(|&t| t as u64).collect();
+        let mut seqs = [Seq {
+            tokens,
+            state,
+            record,
+            all,
+        }];
+        let mut passes = self.run_many(&mut seqs, trace)?;
+        Ok(passes.remove(0))
+    }
+
+    /// Several sequences' tokens in one call (a batched step): their rows go through the layers together, the weights
+    /// read once for all of them, and each sequence's through its own states (the PLE convolution's, the mixers').
+    /// Each sequence's [`Seq::record`] and [`Seq::all`] as [`Self::forward_checked`] and [`Self::forward_hidden`] have
+    /// them. Gives each its residual and logits.
+    pub fn forward_many(&self, seqs: &mut [Seq<'_>]) -> Result<Vec<(Tensor, Tensor)>> {
+        let total = seqs.iter().map(|s| s.tokens.len()).sum();
+        let passes = self.on_pool(total, || self.run_many(seqs, &mut |_, _| {}))?;
+        Ok(passes.into_iter().map(|p| (p.res, p.logits)).collect())
+    }
+
+    fn run_many(&self, seqs: &mut [Seq<'_>], trace: &mut dyn FnMut(&str, &Tensor)) -> Result<Vec<Pass>> {
+        let n = seqs.len();
+        if n == 0 || seqs.iter().any(|s| s.tokens.is_empty()) {
+            return Err(Error::op(OP, &[], "a call with no tokens"));
+        }
+        let lens: Vec<usize> = seqs.iter().map(|s| s.tokens.len()).collect();
+        let starts: Vec<usize> = lens
+            .iter()
+            .scan(0, |at, &len| {
+                let start = *at;
+                *at += len;
+                Some(start)
+            })
+            .collect();
+        let t: usize = lens.iter().sum();
+        // Each sequence's rows of `x`, or the whole of it for one.
+        let part = |x: &Tensor, i: usize| -> Result<Tensor> {
+            if n == 1 {
+                Ok(x.clone())
+            } else {
+                x.narrow(0, starts[i], lens[i]).op(OP, &[("x", x)])
+            }
+        };
+        let join = |parts: Vec<Tensor>| -> Result<Tensor> {
+            if parts.len() == 1 {
+                Ok(parts.into_iter().next().expect("one"))
+            } else {
+                Tensor::cat(&parts, 0).op(OP, &[])
+            }
+        };
+        let mut ple_rows: Vec<Vec<Option<Tensor>>> = vec![vec![None; self.layers.len()]; n];
+        let mut trails: Vec<Vec<MixerTrail>> = (0..n)
+            .map(|i| Vec::with_capacity(if seqs[i].record { self.layers.len() } else { 0 }))
+            .collect();
+        let history_before: Vec<Option<NgramHistory>> = seqs
+            .iter()
+            .map(|s| if s.record { Some(s.state.history.clone()) } else { None })
+            .collect();
+        let ids: Vec<u64> = seqs.iter().flat_map(|s| s.tokens.iter().map(|&t| t as u64)).collect();
         let first = self.layers.first().map_or(&self.device, |l| &l.device);
         let emb = self.embed.gather(&ids, first)?;
         let mut res =
             (|| emb.unsqueeze(1)?.broadcast_as((t, self.hc, self.d))?.contiguous())().op(OP, &[("embed", &emb)])?;
-        let rows = state.history.rows(&self.hash, tokens);
+        let mut rows = Vec::new();
+        for s in seqs.iter_mut() {
+            rows.extend(s.state.history.rows(&self.hash, s.tokens));
+        }
         trace("hc_init", &res);
         // The engram's rows are read on its reader threads while the layers before the PLE layer run (a row the page
         // cache does not hold is a disk read), and collected when that layer needs them.
@@ -739,7 +795,7 @@ impl Qwen4 {
                     res = (|| res.to_dtype(DType::F16)?.to_device(&layer.device)?.to_dtype(DType::F32))()
                         .op(OP, &[("res", &res)])?;
                 }
-                if let (Some(ple), Some(ple_state)) = (&layer.ple, state.ple[il].as_mut()) {
+                if let Some(ple) = &layer.ple {
                     let embedded = match &ngram {
                         Some(n) if n.device().same_device(&layer.device) => n.clone(),
                         Some(n) => {
@@ -758,34 +814,53 @@ impl Qwen4 {
                             n
                         }
                     };
-                    res = if record {
-                        let (out, rows) = ple.forward_recorded(&res, &embedded, ple_state)?;
-                        ple_rows[il] = Some(rows);
-                        out
-                    } else {
-                        ple.forward(&res, &embedded, ple_state)?
-                    };
+                    let mut outs = Vec::with_capacity(n);
+                    for (i, s) in seqs.iter_mut().enumerate() {
+                        let ple_state = s.state.ple[il]
+                            .as_mut()
+                            .ok_or_else(|| Error::op(OP, &[], format!("layer {il}'s PLE has no state")))?;
+                        let (x, e) = (part(&res, i)?, part(&embedded, i)?);
+                        outs.push(if s.record {
+                            let (out, rows) = ple.forward_recorded(&x, &e, ple_state)?;
+                            ple_rows[i][il] = Some(rows);
+                            out
+                        } else {
+                            ple.forward(&x, &e, ple_state)?
+                        });
+                    }
+                    res = join(outs)?;
                     trace(&format!("ple_out-{il}"), &res);
                 }
                 let mix = layer.mixer_hc.mix(&res)?;
                 trace(&format!("hc_mixed-{il}"), &mix.mixed);
-                let (out, name) = match (&layer.mixer, &mut state.mixers[il]) {
-                    (Mixer::Linear(net), MixerState::Linear(s)) if record => {
-                        let (out, trail) = net.forward_recorded(&mix.mixed, s)?;
-                        trails.push(MixerTrail::Linear(trail));
-                        (out, "linear_attn_out")
-                    }
-                    (Mixer::Linear(net), MixerState::Linear(s)) => (net.forward(&mix.mixed, s)?, "linear_attn_out"),
-                    (Mixer::Full(attn), MixerState::Full(s)) => {
-                        let len = s.len;
-                        let (out, rows) = attn.forward_recorded(&mix.mixed, s)?;
-                        if record {
-                            trails.push(MixerTrail::Full(len, rows));
+                let mut outs = Vec::with_capacity(n);
+                let mut name = "";
+                for (i, s) in seqs.iter_mut().enumerate() {
+                    let x = part(&mix.mixed, i)?;
+                    let out = match (&layer.mixer, &mut s.state.mixers[il]) {
+                        (Mixer::Linear(net), MixerState::Linear(st)) if s.record => {
+                            let (out, trail) = net.forward_recorded(&x, st)?;
+                            trails[i].push(MixerTrail::Linear(trail));
+                            out
                         }
-                        (out, "attn_output")
-                    }
-                    _ => return Err(Error::op(OP, &[], format!("layer {il}'s state is not its mixer's"))),
-                };
+                        (Mixer::Linear(net), MixerState::Linear(st)) => net.forward(&x, st)?,
+                        (Mixer::Full(attn), MixerState::Full(st)) => {
+                            let len = st.len;
+                            let (out, rows) = attn.forward_recorded(&x, st)?;
+                            if s.record {
+                                trails[i].push(MixerTrail::Full(len, rows));
+                            }
+                            out
+                        }
+                        _ => return Err(Error::op(OP, &[], format!("layer {il}'s state is not its mixer's"))),
+                    };
+                    name = match layer.mixer {
+                        Mixer::Linear(_) => "linear_attn_out",
+                        Mixer::Full(_) => "attn_output",
+                    };
+                    outs.push(out);
+                }
+                let out = join(outs)?;
                 trace(&format!("{name}-{il}"), &out);
                 res = combine(&res, &out, inject(&mix.inject, il)?)?;
                 let mix = layer.ffn_hc.mix(&res)?;
@@ -796,26 +871,57 @@ impl Qwen4 {
             }
             Ok(())
         })?;
-        if let Some(history) = history_before {
-            state.checkpoint = Some(Checkpoint {
-                tokens: tokens.to_vec(),
-                history,
-                ple: ple_rows,
-                mixers: trails,
-            });
+        for (i, (s, history)) in seqs.iter_mut().zip(history_before).enumerate() {
+            if let Some(history) = history {
+                s.state.checkpoint = Some(Checkpoint {
+                    tokens: s.tokens.to_vec(),
+                    history,
+                    ple: std::mem::take(&mut ple_rows[i]),
+                    mixers: std::mem::take(&mut trails[i]),
+                });
+            }
         }
         let res = res.to_device(&self.device).op(OP, &[("res", &res)])?;
-        let rows = if all {
-            res.clone()
-        } else {
-            res.narrow(0, t - 1, 1).op(OP, &[("res", &res)])?
-        };
-        let mixed = self.head_hc.mix(&rows)?.mixed;
+        // The rows whose logits each sequence wants, the head over all of them at once.
+        let mut wanted = Vec::with_capacity(n);
+        for (i, s) in seqs.iter().enumerate() {
+            wanted.push(if s.all {
+                part(&res, i)?
+            } else {
+                res.narrow(0, starts[i] + lens[i] - 1, 1).op(OP, &[("res", &res)])?
+            });
+        }
+        let counts: Vec<usize> = seqs.iter().map(|s| if s.all { s.tokens.len() } else { 1 }).collect();
+        let mixed = self.head_hc.mix(&join(wanted)?)?.mixed;
         trace("result_norm", &mixed);
         let logits = self.output.forward(&mixed)?;
         trace("result_output", &logits);
-        Ok(Pass { res, logits })
+        let mut passes = Vec::with_capacity(n);
+        let mut at = 0;
+        for (i, &count) in counts.iter().enumerate() {
+            let logits = if n == 1 {
+                logits.clone()
+            } else {
+                logits.narrow(0, at, count).op(OP, &[("logits", &logits)])?
+            };
+            at += count;
+            passes.push(Pass {
+                res: part(&res, i)?,
+                logits,
+            });
+        }
+        Ok(passes)
     }
+}
+
+/// One sequence of a batched call ([`Qwen4::forward_many`]).
+pub struct Seq<'a> {
+    pub tokens: &'a [u32],
+    pub state: &'a mut Qwen4State,
+    /// Leave the state able to step back to after any of the tokens ([`Qwen4::rollback`]), as a check of drafts does.
+    pub record: bool,
+    /// The logits of every token, else of the last.
+    pub all: bool,
 }
 
 /// What [`Qwen4::run`] gives: the residual after the last layer `(T, hc, d)` and the logits `(rows, vocab)`.

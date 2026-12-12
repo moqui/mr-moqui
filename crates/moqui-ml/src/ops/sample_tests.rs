@@ -194,6 +194,83 @@ fn the_sparse_distribution_is_the_dense_one() {
     );
 }
 
+/// A row's `k + n + 1` highest `(index, logit)` and the previous tokens' logits, as a top-k on the device gives them.
+type Pairs = Vec<(u32, f32)>;
+
+fn candidates(row: &[f32], k: usize, previous: &[u32]) -> (Pairs, Pairs) {
+    let mut seen = previous.to_vec();
+    seen.sort_unstable();
+    seen.dedup();
+    let mut order: Vec<u32> = (0..row.len() as u32).collect();
+    order.sort_by(|&a, &b| row[b as usize].total_cmp(&row[a as usize]));
+    let top = order[..k + seen.len() + 1]
+        .iter()
+        .map(|&i| (i, row[i as usize]))
+        .collect();
+    let extra = seen.iter().map(|&i| (i, row[i as usize])).collect();
+    (top, extra)
+}
+
+#[test]
+fn candidates_give_the_rows_distribution() {
+    // Without ties; the previous tokens among the highest, so the penalties move them past the k-th and others in.
+    let mut rng = Sampler::new(11);
+    let row: Vec<f32> = (0..5000).map(|_| (rng.next_f64() * 16.0 - 8.0) as f32).collect();
+    let mut order: Vec<u32> = (0..row.len() as u32).collect();
+    order.sort_by(|&a, &b| row[b as usize].total_cmp(&row[a as usize]));
+    let previous = vec![order[0], order[3], order[3], order[19], order[25], 4000, 7];
+    for opts in [
+        SampleOptions {
+            temperature: 1.0,
+            top_k: Some(20),
+            top_p: Some(0.95),
+            ..Default::default()
+        },
+        SampleOptions {
+            temperature: 0.7,
+            top_k: Some(20),
+            top_p: Some(0.8),
+            presence_penalty: 1.5,
+            ..Default::default()
+        },
+        // a penalty that raises the previous tokens
+        SampleOptions {
+            temperature: 0.6,
+            top_k: Some(5),
+            min_p: Some(0.05),
+            presence_penalty: -4.0,
+            repetition_penalty: 0.8,
+            ..Default::default()
+        },
+    ] {
+        let k = opts.top_k.unwrap();
+        let (top, extra) = candidates(&row, k, &previous);
+        let got = sparse_probabilities_of(&top, &extra, &opts, &previous)
+            .unwrap()
+            .unwrap();
+        let want = sparse_probabilities(&row, &opts, &previous).unwrap();
+        assert_eq!(got.len(), want.len(), "{opts:?}");
+        for (g, w) in got.iter().zip(&want) {
+            assert_eq!(g.0, w.0, "{opts:?}");
+            assert!((g.1 - w.1).abs() < 1e-6, "{opts:?}: {g:?} against {w:?}");
+        }
+    }
+    // Too few candidates, or a previous token missing, is refused.
+    let opts = SampleOptions {
+        temperature: 1.0,
+        top_k: Some(20),
+        presence_penalty: 1.0,
+        ..Default::default()
+    };
+    let (top, extra) = candidates(&row, 20, &previous);
+    assert!(sparse_probabilities_of(&top[..top.len() - 1], &extra, &opts, &previous).is_err());
+    assert!(sparse_probabilities_of(&top, &extra[1..], &opts, &previous).is_err());
+    // Ties at the k-th that may reach past the candidates: the caller reads the row.
+    let tied = vec![1.0f32; 100];
+    let (top, extra) = candidates(&tied, 20, &[]);
+    assert_eq!(sparse_probabilities_of(&top, &extra, &opts, &[]).unwrap(), None);
+}
+
 #[test]
 fn speculating_draws_from_the_target() {
     // A target and a different draft distribution over 5 tokens: drafts drawn from q, kept or replaced, come out as p.
