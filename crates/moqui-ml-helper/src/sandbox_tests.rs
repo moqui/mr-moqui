@@ -105,7 +105,8 @@ fn a_burn_helper_also_writes_its_kernel_cache_and_the_system_reach_is_narrow() {
 }
 
 /// With `ml@engine` `auto` (plans/archive/ML-Helper.md H7) the configure says candle with `per_device`, and a Vulkan
-/// helper's GPU sessions still run on Burn: it writes its kernel cache; a helper with no Burn GPU backend does not.
+/// helper's GPU sessions still run on Burn: it writes its kernel cache; a helper with no Burn GPU backend does not,
+/// unless it has candle's Vulkan, whose pipeline cache is kept there.
 #[test]
 fn an_auto_helper_with_a_burn_gpu_writes_its_kernel_cache() {
     let dir = scratch("auto");
@@ -125,5 +126,10 @@ fn an_auto_helper_with_a_burn_gpu_writes_its_kernel_cache() {
     let candle = configure(&dir, TensorEngine::Candle);
     let _ = std::fs::remove_dir_all(dir.join("models/.kernels"));
     assert_eq!(reach_built(&candle, None, &vulkan).write, [dir.join("tmp/ml-helper")]);
+    // candle's Vulkan keeps its pipeline cache there: written with ml@engine candle or auto
+    let candle_vulkan = BuiltWith::from_names(&["cpu", "vulkan"]);
+    let kept = [dir.join("models/.kernels"), dir.join("tmp/ml-helper")];
+    assert_eq!(reach_built(&candle, None, &candle_vulkan).write, kept);
+    assert_eq!(reach_built(&auto, None, &candle_vulkan).write, kept);
     let _ = std::fs::remove_dir_all(&dir);
 }

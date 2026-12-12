@@ -200,6 +200,8 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
     };
     served.close_all();
     served.engine.shutdown();
+    // what the GPU backends built and hold only in memory (candle's Vulkan pipelines), for the next start
+    moqui_ml::device::save_kernel_caches();
     let Served { out, .. } = match Arc::try_unwrap(served) {
         Ok(served) => served,
         // a thread of an open or a session still holds it: the writer ends when the last of them lets it go

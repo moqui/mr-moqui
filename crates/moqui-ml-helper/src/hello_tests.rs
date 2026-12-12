@@ -12,13 +12,29 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the helper sets in its own environment.
+//! What the helper sets in its own environment, and the engine its hello says its GPU runs on.
 
-use super::set_own_env;
+use super::{gpu_engine, set_own_env};
+use moqui_ml::device::BuiltWith;
+use moqui_ml_proto::types::TensorEngine;
 
 /// CUDA's `cuda:N` is nvidia-smi's GPU N (the PCI bus's order), as the server's detection numbers them.
 #[test]
 fn the_helper_numbers_cudas_gpus_in_the_pci_buss_order() {
     set_own_env();
     assert_eq!(std::env::var("CUDA_DEVICE_ORDER").as_deref(), Ok("PCI_BUS_ID"));
+}
+
+/// Burn's in a build whose only GPU backends are Burn's (the Vulkan helper); candle's where candle has a GPU of its
+/// own, its Vulkan included.
+#[test]
+fn the_hello_names_burn_for_the_gpu_only_where_candle_has_none() {
+    let built = |names: &[&str]| BuiltWith::from_names(names);
+    assert_eq!(gpu_engine(&built(&["cpu", "burn", "burn-vulkan"])), TensorEngine::Burn);
+    assert_eq!(gpu_engine(&built(&["cpu", "vulkan"])), TensorEngine::Candle);
+    assert_eq!(
+        gpu_engine(&built(&["cpu", "vulkan", "burn", "burn-vulkan"])),
+        TensorEngine::Candle
+    );
+    assert_eq!(gpu_engine(&built(&["cpu"])), TensorEngine::Candle);
 }
