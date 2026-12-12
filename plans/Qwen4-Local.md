@@ -459,7 +459,9 @@ and is kept only if `agrees_with_llama_cpp` and `agrees_on_cuda` still pass.
         - *A 256k run (2026-12-11, `needle_on_cuda`).* A sentence with a code word at about token 1,500, then this
           repository's docs and plans to 256,464 tokens, then the question. With an fp8 cache over the two cards (21
           layers on the 5060 Ti, as the plan puts them): the prompt in 126 s (2,033 tok/s), decode 75 tok/s after it,
-          1.6 and 2.6 GiB still free. Greedy decoding answers the code word exactly. The prompt's file is built
+          1.6 and 2.6 GiB still free. Greedy decoding answers the code word exactly. Decode's QSA work at 256k was 2 ms a
+          step (the scores 1.37, uncoalesced; the choice 0.58); a warp a block key and three radix passes took decode
+          to 81 tok/s and the prompt to 2,085. The prompt's file is built
           from llama.cpp's tokenizer (not committed: 1.4 MB).
      4. *Several contexts:* see below.
    - *The settings*, a model's (the catalog entry's `settings` with its `LlmLocalModel.settingsJson` merged over them,
