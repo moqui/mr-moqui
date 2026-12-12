@@ -88,7 +88,7 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 **Media and machine learning**
 - [Candle-Vulkan.md](Candle-Vulkan.md): Vulkan on candle for AMD, Intel and NVIDIA GPUs, in the default helper (plan,
   2026-12-12; V0 to V7): our own backend in the fork on llama.cpp's Vulkan shaders, until level with llama.cpp's
-  Vulkan; Burn out of the packages and the default checks. V0's baselines measured; the user's decisions are open.
+  Vulkan; Burn out of the packages and the default checks. V0's baselines measured, the user's decisions made (VK1 to VK5); V1 next.
 - [ML-Burn-Engine.md](ML-Burn-Engine.md): the built-in engine on Burn beside candle (plan, 2026-12-07; B1 to B5 and
   BE1 to BE10): `ec.ml` on Burn's Flex, Vulkan, CUDA and Metal, measured against candle; candle stays the default
   engine and Burn's backends are build options (BE5); Burn's main tracked on the branch `burn-update-0-23` (BE10);

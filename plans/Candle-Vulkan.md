@@ -1,6 +1,6 @@
 # Vulkan on candle
 
-Status 2026-12-12: exploring. The user's goal that day was Vulkan on candle, not on Burn: one GPU path for AMD, Intel
+Status 2026-12-12: V0 done and the decisions made (§5, VK1 to VK5); V1 is next. The user's goal that day was Vulkan on candle, not on Burn: one GPU path for AMD, Intel
 and other GPUs, and for NVIDIA without the CUDA toolkit, small enough to be in the default build. Metal stays the
 default on macOS, and CUDA stays a build option for NVIDIA. As with CUDA ([Qwen4-Local](Qwen4-Local.md) S3), the work
 goes until speed is roughly level with llama.cpp's Vulkan backend on the same device; more tuning comes after 0.1.0.
@@ -69,8 +69,8 @@ tokens a second.
 - **Load.** The machine was shared during these runs (load about 3.5), so the CPU-expert rows have some noise.
 - **Targets.** For our candle Vulkan, the targets are the Vulkan columns. Our candle CUDA is at about 3,650 and 106
   split ([Qwen4-Local](Qwen4-Local.md) S3).
-- **The 9900X's iGPU** is too small to help: it decodes at 9.8 tok/s, against the CPU's 25.4. `auto` should not pick an integrated GPU
-  by default (§5, decision 4).
+- **The 9900X's iGPU** is too small to help: it decodes at 9.8 tok/s, against the CPU's 25.4. `auto` probes an
+  integrated GPU against the CPU before using it (§5, VK4).
 - **Size.** `libggml-vulkan.so`, with every shader variant for every type, is 43 MB stripped and 6.0 MB with zstd -19.
   For comparison, `libggml-cuda.so` is 95 MB, and Burn's Vulkan adds 91 MiB to our helper. Committed SPIR-V,
   compressed and only the variants we use, should cost the helper well under 10 MB.
@@ -119,22 +119,15 @@ Our own backend in the fork, shaped like the CUDA work: `candle-core`'s `vulkan`
 | V3 | Quantized: `QStorage::Vulkan`, `mul_mat_vec` for Q4_0 to Q8_0, the K-quants, IQ4_NL and IQ4_XS; `mul_mm` with integer dot products for prompts; `mul_mat_id` for experts | A small chat model's decode and prompt are level with llama.cpp's Vulkan on the 5070 Ti and the iGPU |
 | V4 | Qwen4: the fused ops (gated delta rule, hyper-connections, `qk_norm_rope`, `kv_write`, gated attention with the f16 and fp8 caches, QSA's scores and select, `top_k`, `topk_softmax`, `silu_mul` and the rest), MTP, batched steps, parking; tests like `agrees_on_cuda` | Qwen4 agrees with the CPU and is level with llama.cpp's Vulkan on one card with CPU experts, and split |
 | V5 | Speech and the rest: the conv ops ASR and TTS use, and every family's tests on Vulkan | The families' real tests pass on Vulkan |
-| V6 | Packaging: the CPU helper gains Vulkan on Linux and Windows (its size measured); `ml@engine auto` takes CUDA if built, then Metal, then a discrete Vulkan GPU, then the CPU; `--ml-helper vulkan` is gone; Burn out of the packages and of `check-packages.sh` by default (an opt-in flag), its features kept; docs | `./moq build` gives one helper that uses a Vulkan GPU where there is one |
+| V6 | Packaging: the CPU helper gains Vulkan on Linux and Windows (its size measured); `ml@engine auto` takes CUDA if built, then Metal, then a discrete Vulkan GPU, then an integrated one that won its probe against the CPU (VK4), then the CPU; `--ml-helper vulkan` is gone; Burn out of the packages and of `check-packages.sh` by default (an opt-in flag), its features kept; docs | `./moq build` gives one helper that uses a Vulkan GPU where there is one |
 | V7 | Hardware: the user's AMD cards, an Intel GPU, Windows; Android's GPUs (Adreno, Mali) noted for later | Results recorded per device |
 
-## 5. Decisions for the user
+## 5. Decisions (the user, 2026-12-12)
 
-1. **The base:**
-   - our own backend on `ggml-vulkan`'s shaders (recommended);
-   - #4110 as it stands, taking its Slang toolchain and git dependencies;
-   - #4217's staged series.
-2. **Shaders:**
-   - SPIR-V committed, checked against its source (recommended);
-   - or compiled at build time, which needs `glslc` wherever candle builds.
-3. **The default build:** Vulkan in every Linux and Windows helper, once its size is known (V6).
-4. **Integrated GPUs:**
-   - `auto` takes only a discrete GPU, with an integrated one chosen by setting (recommended);
-   - or integrated ones too. An integrated GPU shares the CPU's memory bandwidth, so it may decode no faster than the
-     CPU.
-5. **Upstream:** offer the backend upstream later, after talking with #4110's and #4217's authors, or keep it in the
-   fork.
+| | Decision |
+|---|---|
+| VK1 | **The base:** our own backend in the fork, with the shaders ported from `ggml-vulkan` (§3), rather than #4110 (Slang), #4217's series (naga) or a hybrid of them. |
+| VK2 | **Shaders:** a generator in the fork compiles the GLSL with `glslc`. The SPIR-V is committed, compressed, with a check that it matches its source, so no build needs a shader compiler. |
+| VK3 | **The default build:** Vulkan goes in the default helper on Linux and Windows, if it is small. V6 confirms it adds well under about 10 MB. It replaces the Burn-based `moqui-ml-helper-vulkan`. CUDA stays a build option, and Metal stays the default on macOS. |
+| VK4 | **Integrated GPUs:** `auto` measures an integrated GPU the first time it meets one, with a short probe against the CPU. It keeps the GPU only if it wins, and the result is kept. A setting can still name the GPU or the CPU outright. Discrete GPUs need no probe. |
+| VK5 | **Upstream:** the backend stays in the fork while it is built. Once Qwen4 runs at the target, we talk with #4110's and #4217's authors and the maintainers, and offer it as small staged PRs if there is interest. |
