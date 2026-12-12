@@ -21,10 +21,8 @@ use super::*;
 #[test]
 fn a_rerank_request_is_read_and_answered() {
     let rerank = read(
-        json!({"model": " r ", "query": "orders", "documents": ["a", {"text": "b"}, "c"], "top_n": 2,
-            "return_documents": true})
-        .to_string()
-        .as_bytes(),
+        &json!({"model": " r ", "query": "orders", "documents": ["a", {"text": "b"}, "c"], "top_n": 2,
+        "return_documents": true}),
     )
     .unwrap();
     assert_eq!(
@@ -32,7 +30,7 @@ fn a_rerank_request_is_read_and_answered() {
         ("r", 3, Some(2))
     );
     assert_eq!(rerank.prompt_chars, 9);
-    let answer = answer("r", &rerank, &[0.1, 0.9, 0.5], 12);
+    let answer = answer("r", &rerank, &[0.1, 0.9, 0.5], 12).unwrap();
     assert_eq!(
         answer["results"],
         json!([{"index": 1, "relevance_score": 0.9_f32, "document": {"text": "b"}},
@@ -42,6 +40,10 @@ fn a_rerank_request_is_read_and_answered() {
     for (body, param) in [
         (json!({"query": "q", "documents": ["a"]}), "model"),
         (json!({"model": "r", "query": " ", "documents": ["a"]}), "query"),
+        (
+            json!({"model": "r", "query": "q".repeat(MAX_QUERY_CHARS + 1), "documents": ["a"]}),
+            "query",
+        ),
         (json!({"model": "r", "query": "q", "documents": []}), "documents"),
         (json!({"model": "r", "query": "q", "documents": [1]}), "documents"),
         (
@@ -53,11 +55,26 @@ fn a_rerank_request_is_read_and_answered() {
             "rank_fields",
         ),
     ] {
-        let refused = read(body.to_string().as_bytes()).unwrap_err();
+        let refused = read(&body).unwrap_err();
         assert_eq!(
             (refused.status, refused.param.as_deref()),
             (400, Some(param)),
             "{refused}"
         );
     }
+}
+
+/// A score JSON cannot hold is written as the helper protocol carries it (a NaN as 0, an infinity as the largest finite
+/// number) and ranked as written; scores that are not one a document are the engine's 500, not a panic.
+#[test]
+fn scores_are_written_finite_and_one_a_document() {
+    let rerank = read(&json!({"model": "r", "query": "q", "documents": ["a", "b", "c"]})).unwrap();
+    let answer = answer("r", &rerank, &[f32::NAN, -0.5, f32::INFINITY], 3).unwrap();
+    assert_eq!(
+        answer["results"],
+        json!([{"index": 2, "relevance_score": f32::MAX}, {"index": 0, "relevance_score": 0.0_f32},
+            {"index": 1, "relevance_score": -0.5_f32}])
+    );
+    let short = super::answer("r", &rerank, &[0.1], 3).unwrap_err();
+    assert_eq!((short.status, short.kind.as_str()), (500, "server_error"));
 }

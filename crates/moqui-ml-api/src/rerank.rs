@@ -14,7 +14,8 @@
 //! Rerank (`POST /v1/rerank`), which OpenAI's API has none of, in the shape llama.cpp's server and vLLM serve (Jina's
 //! and Cohere's; plans/Candle-Vulkan.md §6): a `query` and its `documents` (texts, or objects with a `text`) read
 //! ([`read`]), and each document's relevance written best first ([`answer`]), the first `top_n` of them, each with its
-//! `index` in the request and, with `return_documents`, its text.
+//! `index` in the request and, with `return_documents`, its text. The model reads the query beside each document, so
+//! the query is bounded on its own ([`MAX_QUERY_CHARS`]) as well as with the documents ([`MAX_PROMPT_CHARS`]).
 
 use serde_json::{json, Map, Value as Json};
 
@@ -26,6 +27,8 @@ use crate::ApiError;
 pub const FIELDS: [&str; 6] = ["model", "query", "documents", "top_n", "return_documents", "user"];
 /// The most documents of a request.
 pub const MAX_DOCUMENTS: usize = 1000;
+/// The most characters of the query, which the model reads once a document.
+pub const MAX_QUERY_CHARS: usize = 4000;
 
 /// A rerank request.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,22 +49,22 @@ fn bad(param: &str, message: &str) -> ApiError {
     ApiError::invalid(Some(param), "invalid_value", message)
 }
 
-/// A rerank request's body: a `model`, a `query` that is not blank, 1 to [`MAX_DOCUMENTS`] documents (texts, or
-/// objects with a `text`), within [`MAX_PROMPT_CHARS`] with the query, a `top_n` above 0 and `return_documents`.
+/// A rerank request's body (as [`crate::request::parse_body`] reads it, or a body of the caller's): a `model`, a
+/// `query` that is not blank and at most [`MAX_QUERY_CHARS`], 1 to [`MAX_DOCUMENTS`] documents (texts, or objects with
+/// a `text`), within [`MAX_PROMPT_CHARS`] with the query, a `top_n` above 0 and `return_documents`.
 ///
 /// # Errors
 ///
 /// The 400 naming what is wrong.
-pub fn read(body: &[u8]) -> Result<Rerank, ApiError> {
-    let body: Json = serde_json::from_slice(body)
-        .map_err(|error| ApiError::invalid(None, "invalid_json", &format!("the request body is not JSON: {error}")))?;
-    let Json::Object(mut fields) = body else {
+pub fn read(body: &Json) -> Result<Rerank, ApiError> {
+    let Json::Object(fields) = body else {
         return Err(ApiError::invalid(
             None,
             "invalid_json",
             "the request body must be a JSON object",
         ));
     };
+    let mut fields = fields.clone();
     if let Some(field) = fields.keys().find(|key| !FIELDS.contains(&key.as_str())) {
         return Err(ApiError::invalid(
             Some(field),
@@ -74,6 +77,9 @@ pub fn read(body: &[u8]) -> Result<Rerank, ApiError> {
         Some(Json::String(query)) if !query.trim().is_empty() => query.clone(),
         _ => return Err(bad("query", "query must be the text the documents are ranked against")),
     };
+    if query.chars().count() > MAX_QUERY_CHARS {
+        return Err(bad("query", &format!("query is at most {MAX_QUERY_CHARS} characters")));
+    }
     let documents = documents_of(&fields)?;
     let prompt_chars = query.chars().count() + documents.iter().map(|text| text.chars().count()).sum::<usize>();
     if prompt_chars > MAX_PROMPT_CHARS {
@@ -134,10 +140,37 @@ fn documents_of(fields: &Map<String, Json>) -> Result<Vec<String>, ApiError> {
         .collect()
 }
 
-/// The answer to `rerank` of `model`: each document's score (`scores`, in the request's order) best first, ties in the
-/// request's order, the first `top_n`, with the prompt's tokens.
-pub fn answer(model: &str, rerank: &Rerank, scores: &[f32], prompt_tokens: u64) -> Json {
-    let mut ranked: Vec<(usize, f32)> = scores.iter().copied().enumerate().collect();
+/// A score as JSON can hold it, as the helper protocol carries numbers: a NaN as 0, an infinity as the largest finite
+/// number of its sign.
+fn finite(score: f32) -> f32 {
+    if score.is_nan() {
+        0.0
+    } else {
+        score.clamp(f32::MIN, f32::MAX)
+    }
+}
+
+/// The answer to `rerank` of `model`: each document's score (`scores`, in the request's order, made finite) best first,
+/// ties in the request's order, the first `top_n`, with the prompt's tokens.
+///
+/// # Errors
+///
+/// A 500 `server_error` when there is not one score for each document (the engine's fault, not the caller's).
+pub fn answer(model: &str, rerank: &Rerank, scores: &[f32], prompt_tokens: u64) -> Result<Json, ApiError> {
+    if scores.len() != rerank.documents.len() {
+        return Err(ApiError::new(
+            500,
+            "server_error",
+            None,
+            None,
+            &format!(
+                "the model gave {} scores for {} documents",
+                scores.len(),
+                rerank.documents.len()
+            ),
+        ));
+    }
+    let mut ranked: Vec<(usize, f32)> = scores.iter().map(|score| finite(*score)).enumerate().collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     ranked.truncate(rerank.top_n.unwrap_or(usize::MAX));
     let results: Vec<Json> = ranked
@@ -152,13 +185,13 @@ pub fn answer(model: &str, rerank: &Rerank, scores: &[f32], prompt_tokens: u64) 
             result
         })
         .collect();
-    json!({
+    Ok(json!({
         "id": crate::new_id("rerank-"),
         "object": "list",
         "model": model,
         "results": results,
         "usage": {"prompt_tokens": prompt_tokens, "total_tokens": prompt_tokens},
-    })
+    }))
 }
 
 #[cfg(test)]
