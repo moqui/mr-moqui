@@ -492,6 +492,7 @@ impl From<FitReport> for w::FitReport {
             free: r.free,
             total: r.total,
             note: r.note,
+            plan: r.plan,
         }
     }
 }

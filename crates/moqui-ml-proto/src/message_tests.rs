@@ -19,8 +19,8 @@ use serde_json::json;
 
 use super::*;
 use crate::types::{
-    Classification, DeviceKind, DownloadPolicy, EmbedKind, ErrorKind, FileLoad, Isolation, Refusal, Segment,
-    SpeechEvent, Transcript, Word,
+    Classification, DeviceKind, DownloadPolicy, EmbedKind, ErrorKind, FileLoad, Isolation, PlanReport, Refusal,
+    Segment, SpeechEvent, Transcript, Word,
 };
 
 /// A directory of its own for a test, removed when it drops.
@@ -312,6 +312,20 @@ fn every_message_round_trips() {
             free: Some(2 << 30),
             total: Some(16 << 30),
             note: None,
+            plan: Some(PlanReport {
+                device: "cuda:0".to_string(),
+                budget: 15 << 30,
+                layers: 40,
+                device_layers: 21,
+                second_device: Some("cuda:1".to_string()),
+                second_layers: 19,
+                contexts: 2,
+                contexts_chosen: true,
+                context: 131072,
+                kv_cache: "f16".to_string(),
+                text: "budget 15.0 GB: …".to_string(),
+                ..PlanReport::default()
+            }),
         }),
         Body::Unload {
             model: "qwen3-asr-0.6b".to_string(),

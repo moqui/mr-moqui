@@ -71,6 +71,10 @@
 //!   (plans/archive/ML-Helper.md H3, H7): a family passes over it on a device of another class (Qwen3-TTS on Burn's
 //!   Vulkan is slower than real time), unless that leaves the family nothing. A binding of the model's own id runs it
 //!   anywhere.
+//! - **`settings_offered`** ([`offered`]): the settings of its `settings` an administrator may set on the Built-in
+//!   page, each with its type, range or choices and what it does, checked there before they reach the script.
+//! - **`agent`** ([`AgentDefaults`]), for a chat model: how the Built-in page makes an `LlmModel` for agents from it
+//!   (its tier, its most output tokens, a request patch per reasoning level as its chat template takes them).
 //!
 //! An entry that does not parse or check is logged and skipped, and the rest are kept (failure tolerance); a file that
 //! is not JSON or has no `models` array is an error.
@@ -79,6 +83,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+pub mod offered;
+
+pub use offered::{check_settings, OfferedSetting, SettingKind};
 
 /// The catalog format this code reads.
 pub const FORMAT: u64 = 1;
@@ -248,6 +256,53 @@ pub struct Embedding {
     pub document_prefix: String,
 }
 
+/// How the Built-in page makes an `LlmModel` for agents from a chat model (its `agent`): what the conf's `model`
+/// element would say of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentDefaults {
+    /// `fast`, `balanced` or `thorough`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    /// The most tokens a reply may take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output: Option<u64>,
+    /// A JSON object merged into the request per reasoning level (`none`, `low`, `medium`, `high`, `max`), the levels
+    /// its chat template takes: `{"none": {"reasoning_effort": "off"}, "high": {"reasoning_effort": "high"}}`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reasoning: BTreeMap<String, serde_json::Value>,
+}
+
+/// The reasoning levels an `agent`'s `reasoning` may name (the conf's `reasoning` levels).
+pub const REASONING_LEVELS: [&str; 5] = ["none", "low", "medium", "high", "max"];
+
+impl AgentDefaults {
+    fn check(&self) -> Result<(), String> {
+        if let Some(tier) = self
+            .tier
+            .as_deref()
+            .filter(|t| !matches!(*t, "fast" | "balanced" | "thorough"))
+        {
+            return Err(format!("agent: tier '{tier}': fast, balanced or thorough"));
+        }
+        if self.max_output == Some(0) {
+            return Err("agent: max_output is 0".to_string());
+        }
+        for (level, patch) in &self.reasoning {
+            if !REASONING_LEVELS.contains(&level.as_str()) {
+                return Err(format!(
+                    "agent: reasoning level '{level}': one of {}",
+                    REASONING_LEVELS.join(", ")
+                ));
+            }
+            if !patch.is_object() {
+                return Err(format!("agent: reasoning level '{level}' is not a JSON object"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// One model of a catalog, checked.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CatalogEntry {
@@ -280,6 +335,10 @@ pub struct CatalogEntry {
     pub devices: Vec<DeviceHint>,
     /// The device classes ([`DEVICE_CLASSES`]) it keeps up on, for its family; empty is every one.
     pub keeps_up_on: Vec<String>,
+    /// The settings an administrator may set ([`offered`]).
+    pub settings_offered: Vec<OfferedSetting>,
+    /// How an `LlmModel` for agents is made from it (a chat model's).
+    pub agent: Option<AgentDefaults>,
     /// Which catalog it came from (the caller's name for it: a component's `ml/catalog.json`).
     pub source: String,
 }
@@ -500,6 +559,10 @@ struct RawEntry {
     devices: Vec<DeviceHint>,
     #[serde(default)]
     keeps_up_on: Vec<String>,
+    #[serde(default)]
+    settings_offered: Vec<OfferedSetting>,
+    #[serde(default)]
+    agent: Option<AgentDefaults>,
 }
 
 #[derive(Deserialize)]
@@ -632,6 +695,13 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
     }
     keeps_up_on.sort();
     keeps_up_on.dedup();
+    offered::check_offered(&raw.settings_offered, &settings)?;
+    if let Some(agent) = &raw.agent {
+        if mode != Mode::Chat {
+            return Err(format!("\"agent\" on a {mode} model: it is a chat model's"));
+        }
+        agent.check()?;
+    }
     Ok(CatalogEntry {
         name: raw.name.unwrap_or_else(|| raw.id.clone()),
         id: raw.id,
@@ -656,6 +726,8 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
         family: raw.family,
         devices,
         keeps_up_on,
+        settings_offered: raw.settings_offered,
+        agent: raw.agent,
         source: source.to_string(),
     })
 }

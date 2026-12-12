@@ -417,6 +417,9 @@ fn a_model_that_places_itself_is_charged_its_working_memory_and_parking() {
     // and the RAM it parks conversations in
     spec.settings = serde_json::json!({"places_itself": true, "parked_mb": 2048});
     assert_eq!(engine.inner.placement(&spec, &any_device()).need, need(0, 10 * GIB));
+    // and its engram's row cache in RAM
+    spec.settings = serde_json::json!({"places_itself": true, "parked_mb": 2048, "engram_cache_mb": 1024});
+    assert_eq!(engine.inner.placement(&spec, &any_device()).need, need(0, 11 * GIB));
     spec.settings = serde_json::json!({});
     assert_eq!(
         engine.inner.placement(&spec, &any_device()).need,

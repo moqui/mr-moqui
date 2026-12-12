@@ -581,10 +581,50 @@ impl Qwen4 {
     /// Loads with the placement `config` plans for this device and model (plans/Qwen4-Local.md §5): the device by its
     /// name, its free memory, the model's sizes from the body's header. Gives the plan too, to show.
     pub fn load_with(body: &Path, engram: &Path, config: &PlacementConfig) -> Result<(Self, Plan)> {
+        let (device, second, plan) = Self::planned(body, config)?;
+        let kv_cache = config.kv_cache.dtype(!device.is_cpu())?;
+        let placement = Placement {
+            device,
+            cpu_expert_layers: plan.cpu_expert_layers,
+            engram_cache: config.engram_cache as usize,
+            // held to this machine's CPUs (a setting from a larger one); 0 is all of them
+            decode_threads: config
+                .cpu_decode_threads
+                .map(|n| n.min(std::thread::available_parallelism().map_or(n, |cpus| cpus.get())))
+                .unwrap_or_else(default_decode_threads),
+            split: second
+                .filter(|_| plan.second_layers > 0)
+                .map(|d| (d, plan.second_layers)),
+            mtp: config.mtp,
+            kv_cache,
+            qsa: true,
+        };
+        let mut model = Self::load_on(body, engram, &placement)?;
+        model.prefill_chunk = config.prefill_chunk;
+        Ok((model, plan))
+    }
+
+    /// The plan `config` gives the body `body` on this machine now, without loading it (the Built-in page's preview):
+    /// as [`Self::load_with`] plans, the devices opened and their free memory read.
+    pub fn plan_for(body: &Path, config: &PlacementConfig) -> Result<Plan> {
+        Self::plan_with(ModelSizes::read(body)?, config)
+    }
+
+    /// [`Self::plan_for`] of a body whose sizes were read already.
+    pub fn plan_with(sizes: ModelSizes, config: &PlacementConfig) -> Result<Plan> {
+        Self::placed(sizes, config).map(|(_, _, plan)| plan)
+    }
+
+    /// The device, the second GPU where the plan puts layers there, and the plan of `config` for the body `body`.
+    fn planned(body: &Path, config: &PlacementConfig) -> Result<(Device, Option<Device>, Plan)> {
+        Self::placed(ModelSizes::read(body)?, config)
+    }
+
+    /// [`Self::planned`] of a body's sizes.
+    fn placed(mut sizes: ModelSizes, config: &PlacementConfig) -> Result<(Device, Option<Device>, Plan)> {
         use moqui_ml_meta::device::DeviceKind;
         let kind = DeviceKind::parse(&config.device).map_err(|e| Error::Device(e.to_string()))?;
         let device = crate::device::device(crate::tensor::Engine::Candle, kind)?;
-        let mut sizes = ModelSizes::read(body)?;
         // A second GPU for the first layers, where the config names one.
         let second = match &config.second_device {
             Some(name) if !device.is_cpu() => {
@@ -599,7 +639,10 @@ impl Qwen4 {
             sizes.cpu_prompts.fill(true);
         }
         let plan = if device.is_cpu() {
+            // the caches in RAM, one context unless the config says more
+            let contexts = config.contexts.unwrap_or(1).max(1);
             Plan {
+                layers: sizes.experts.len(),
                 cpu_expert_layers: sizes.experts.len(),
                 budget: 0,
                 fixed: 0,
@@ -608,6 +651,14 @@ impl Qwen4 {
                 prompt_copy: 0,
                 second_layers: 0,
                 second_used: 0,
+                second_budget: 0,
+                contexts,
+                contexts_chosen: false,
+                cache: (sizes.kv_per_token + sizes.layer_index_per_token.iter().sum::<u64>())
+                    * config.context as u64
+                    * contexts as u64,
+                reserve_others: 0,
+                contexts_limit: None,
             }
         } else {
             let free = crate::device::gpu_memory(&device).and_then(|m| m.available_bytes);
@@ -634,22 +685,7 @@ impl Qwen4 {
                 None => Plan::new(config, &sizes, free)?,
             }
         };
-        let kv_cache = config.kv_cache.dtype(!device.is_cpu())?;
-        let placement = Placement {
-            device,
-            cpu_expert_layers: plan.cpu_expert_layers,
-            engram_cache: config.engram_cache as usize,
-            decode_threads: config.cpu_decode_threads.unwrap_or_else(default_decode_threads),
-            split: second
-                .filter(|_| plan.second_layers > 0)
-                .map(|d| (d, plan.second_layers)),
-            mtp: config.mtp,
-            kv_cache,
-            qsa: true,
-        };
-        let mut model = Self::load_on(body, engram, &placement)?;
-        model.prefill_chunk = config.prefill_chunk;
-        Ok((model, plan))
+        Ok((device, second, plan))
     }
 
     /// [`Self::forward`], showing `trace` the intermediate tensors under llama.cpp's names for them (`hc_mixed-0`,

@@ -65,7 +65,7 @@ use moqui_ml_proto::types::{
 };
 use serde_json::Value as Json;
 
-pub use choose::{built_helper, choose, probe, Chosen, CPU_HELPER, CUDA_HELPER, VULKAN_HELPER};
+pub use choose::{built_helper, choose, installed, probe, Chosen, CPU_HELPER, CUDA_HELPER, VULKAN_HELPER};
 use link::{NotReady, Reply, Unready, Wire};
 
 /// How long a helper has to say hello (a GPU's driver starting, its probe's kernels compiled).
@@ -497,6 +497,7 @@ impl RemoteEngine {
                 free: memory.available_bytes,
                 total: memory.total_bytes,
                 note: None,
+                plan: None,
             };
         }
         let hello = self.hello();
@@ -516,6 +517,7 @@ impl RemoteEngine {
                 free: memory.available_bytes,
                 total: memory.total_bytes,
                 note: None,
+                plan: None,
             },
         }
     }
@@ -1134,6 +1136,7 @@ fn fit_on_gpu(
         free: gpu.free_bytes,
         total: gpu.total_bytes,
         note: (engine == TensorEngine::Burn).then(|| burn_gpu_note(gpu.free_bytes.is_some())),
+        plan: None,
     }
 }
 

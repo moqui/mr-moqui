@@ -431,6 +431,16 @@ pub struct BuiltIn {
     /// The files locations (model and resolved directory) found to be mount points in this run, for rows that record
     /// none.
     files_mounts: Mutex<HashSet<(String, PathBuf)>>,
+    /// Each model's last load that was refused or failed, when and why (with an admission refusal's numbers, or its
+    /// script's own, as Qwen4's plan says them), until it next opens ([`BuiltIn::refusal`]).
+    refusals: Mutex<HashMap<String, Refused>>,
+}
+
+/// A model's load that was refused or failed: when, and the engine's words with their numbers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub at: Instant,
+    pub message: String,
 }
 
 /// A catalog model's `filesLocation` and `filesMounted` as its row has them.
@@ -448,6 +458,21 @@ pub struct Resolved {
     pub device: DeviceKind,
     /// Why it is not the first choice, when it is not (a GPU variant that did not fit or open).
     pub fallback: Option<String>,
+}
+
+/// Why a family's GPU variant `id` is passed over for not fitting `device` ([`BuiltIn::family_session`]): a variant
+/// that places itself, its own plan's refusal at its settings (with the plan's numbers: its need on the host is not its
+/// need on the GPU); any other, its need and the GPU's free memory.
+pub(crate) fn too_large(id: &str, device: DeviceKind, report: &ml::FitReport) -> String {
+    match report.plan.as_ref().and_then(|plan| plan.refused.as_ref()) {
+        Some(refused) => format!("{id} does not fit {} at its settings: {refused}", device.name()),
+        None => format!(
+            "{id} does not fit {}'s memory ({} needed, {} free)",
+            device.name(),
+            mib(report.need.total()),
+            report.free.map_or_else(|| "unknown".to_string(), mib)
+        ),
+    }
 }
 
 /// A family's variants in the order a session tries them, each with the device it opens on: with a GPU, the variants
@@ -595,7 +620,14 @@ impl BuiltIn {
             runtime: settings.runtime.clone(),
             files_taken: Mutex::new(HashMap::new()),
             files_mounts: Mutex::new(HashSet::new()),
+            refusals: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Model `id`'s last load that was refused (it did not fit: the admission's numbers) or failed (its script's
+    /// error, which for a model that places itself has its plan's numbers), when it has not opened since.
+    pub fn refusal(&self, id: &str) -> Option<Refused> {
+        lock(&self.refusals).get(id).cloned()
     }
 
     /// Takes every catalog model's files location from its row ([`BuiltIn::apply_files_location`]), as the engine
@@ -1407,13 +1439,7 @@ impl BuiltIn {
             if on_gpu && more {
                 let report = self.engine.fit_report(&spec);
                 if report.fit == ml::Fit::TooLarge {
-                    let why = format!(
-                        "{} does not fit {}'s memory ({} needed, {} free)",
-                        entry.id,
-                        device.name(),
-                        mib(report.need.total()),
-                        report.free.map_or_else(|| "unknown".to_string(), mib)
-                    );
+                    let why = too_large(&entry.id, *device, &report);
                     self.said_fallback(family, &entry.id, &why);
                     fallback.get_or_insert(why);
                     continue;
@@ -1498,7 +1524,26 @@ impl BuiltIn {
             affinity,
         };
         let who = caller_key.map_or_else(caller, str::to_string);
-        let session = self.engine.open_bounded(spec, &who, Json::Object(options), bounds)?;
+        let opened = self.engine.open_bounded(spec, &who, Json::Object(options), bounds);
+        match &opened {
+            Ok(_) => {
+                lock(&self.refusals).remove(&spec.id);
+            }
+            Err(error)
+                if matches!(
+                    error.kind,
+                    ErrorKind::Admission(_) | ErrorKind::Load(_) | ErrorKind::Script(_)
+                ) =>
+            {
+                let refused = Refused {
+                    at: Instant::now(),
+                    message: error.to_string(),
+                };
+                lock(&self.refusals).insert(spec.id.clone(), refused);
+            }
+            Err(_) => {}
+        }
+        let session = opened?;
         call.note_opened(&spec.id);
         Ok(session)
     }

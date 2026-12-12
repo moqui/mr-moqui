@@ -157,7 +157,7 @@ fn has_gpu(hello: &Hello, wanted: DeviceKind, discrete: bool) -> bool {
 }
 
 /// Whether `program` (a path, or a name on the `PATH`) is there to run.
-fn installed(program: &str) -> bool {
+pub fn installed(program: &str) -> bool {
     let path = Path::new(program);
     if path.components().count() > 1 {
         return path.is_file();
