@@ -1573,3 +1573,52 @@ fn a_model_that_places_itself_answers_its_plan_while_not_loaded() {
     other.settings = serde_json::json!({"places_itself": true});
     assert_eq!(engine.fit_spec(&other).plan, None);
 }
+
+/// The handshake of a shared model's capacity: a caller that arrives while the first one's slow load runs waits (the
+/// slot's capacity is 1 until the load is done) and joins once the loaded model says 3, rather than loading a copy;
+/// with a short wait it is refused, saying the model still loads.
+#[test]
+fn a_caller_arriving_mid_load_joins_once_the_capacity_is_known() {
+    let scratch = Scratch::new("places-mid-load");
+    let engine = Engine::new(
+        EngineConfig {
+            max_concurrent: 1,
+            ..config()
+        },
+        Log::default().hooks(None),
+    );
+    let script = BATCHES.replace(
+        "load() { return {resets: 0, started: 0, most: 0} }",
+        "load() { const t = Date.now(); while (Date.now() - t < 400) {} return {resets: 0, started: 0, most: 0, contexts: 3} }",
+    );
+    assert_ne!(script, BATCHES, "the load was made slow");
+    let mut model = spec(&scratch, "mid-load", Mode::Chat, &script, 1);
+    model.settings = serde_json::json!({"batches": true});
+    std::thread::scope(|s| {
+        let first = s.spawn(|| engine.open(&model, "a", serde_json::json!({})).expect("a loads"));
+        std::thread::sleep(Duration::from_millis(100));
+        let short = engine
+            .open_bounded(
+                &model,
+                "b",
+                serde_json::json!({}),
+                OpenBounds {
+                    wait: Some(Duration::from_millis(50)),
+                    give_up: None,
+                    affinity: None,
+                },
+            )
+            .expect_err("no place yet");
+        assert!(
+            matches!(&short.kind, ErrorKind::Busy(why) if why.contains("while it loads")),
+            "{short}"
+        );
+        let joiner = engine
+            .open(&model, "c", serde_json::json!({}))
+            .expect("c joins once loaded");
+        let held = first.join().expect("a");
+        assert_eq!(engine.loaded().len(), 1, "one model, not a copy");
+        assert_eq!(engine.loaded()[0].busy, 1, "one slot held by both");
+        drop((held, joiner));
+    });
+}

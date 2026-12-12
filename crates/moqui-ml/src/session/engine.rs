@@ -766,65 +766,78 @@ impl Engine {
             }
         }
         let capacity = batches(spec);
-        if capacity > 0 {
-            // A model sessions share: join its busy slot (no thread of its own), waiting while it loads, is full or
-            // gives its model a fresh state; an idle one is taken as a slot is, and only with none is one loaded.
-            let limit = bounds
-                .wait
-                .map_or(inner.config.queue_timeout, |wait| wait.min(inner.config.queue_timeout));
-            let until = Instant::now() + limit;
-            loop {
-                let busy_one = st.slots.iter().position(|s| s.shared(&key) && s.busy);
-                let releasing = st
-                    .slots
-                    .iter()
-                    .any(|s| s.capacity > 0 && s.key == key && s.releasing && !s.control.dead());
-                match busy_one {
-                    // the loaded model's own capacity: its script's, where its plan chose it
-                    Some(index)
-                        if st.slots[index].tx.is_some() && st.slots[index].holders < st.slots[index].capacity =>
-                    {
-                        st.take(caller);
-                        let slot = &mut st.slots[index];
-                        slot.holders += 1;
-                        slot.caller = Some(caller.to_string());
-                        let (id, tx, control) = (slot.id, slot.tx.clone().expect("loaded"), Arc::clone(&slot.control));
-                        return Ok(self.session(id, tx, control, spec, caller, options));
-                    }
-                    None if !releasing => break,
-                    _ => {}
-                }
-                if st.shutdown {
-                    return Err(fail(ErrorKind::Closed("the engine has shut down".to_string())));
-                }
-                if bounds.give_up.is_some_and(|give_up| give_up()) {
-                    return Err(fail(ErrorKind::Busy(format!(
-                        "the caller stopped waiting for a place on {}",
-                        spec.id
-                    ))));
-                }
-                let now = Instant::now();
-                if now >= until {
-                    let places = st
+        // the shared slot checked again after a turn in the queue: another open may have loaded the model meanwhile
+        loop {
+            if capacity > 0 {
+                // A model sessions share: join its busy slot (no thread of its own), waiting while it loads, is full or
+                // gives its model a fresh state; an idle one is taken as a slot is, and only with none is one loaded.
+                let limit = bounds
+                    .wait
+                    .map_or(inner.config.queue_timeout, |wait| wait.min(inner.config.queue_timeout));
+                let until = Instant::now() + limit;
+                loop {
+                    let busy_one = st.slots.iter().position(|s| s.shared(&key) && s.busy);
+                    let releasing = st
                         .slots
                         .iter()
-                        .find(|s| s.shared(&key))
-                        .map_or(capacity, |s| s.capacity);
-                    return Err(fail(ErrorKind::Busy(format!(
-                        "waited {:.1} s for a place among {}'s {places} sessions",
-                        limit.as_secs_f64(),
-                        spec.id
-                    ))));
+                        .any(|s| s.capacity > 0 && s.key == key && s.releasing && !s.control.dead());
+                    match busy_one {
+                        // the loaded model's own capacity: its script's, where its plan chose it
+                        Some(index)
+                            if st.slots[index].tx.is_some() && st.slots[index].holders < st.slots[index].capacity =>
+                        {
+                            st.take(caller);
+                            let slot = &mut st.slots[index];
+                            slot.holders += 1;
+                            slot.caller = Some(caller.to_string());
+                            let (id, tx, control) =
+                                (slot.id, slot.tx.clone().expect("loaded"), Arc::clone(&slot.control));
+                            return Ok(self.session(id, tx, control, spec, caller, options));
+                        }
+                        None if !releasing => break,
+                        _ => {}
+                    }
+                    if st.shutdown {
+                        return Err(fail(ErrorKind::Closed("the engine has shut down".to_string())));
+                    }
+                    if bounds.give_up.is_some_and(|give_up| give_up()) {
+                        return Err(fail(ErrorKind::Busy(format!(
+                            "the caller stopped waiting for a place on {}",
+                            spec.id
+                        ))));
+                    }
+                    let now = Instant::now();
+                    if now >= until {
+                        let shared = st.slots.iter().find(|s| s.shared(&key));
+                        let places = shared.map_or(capacity, |s| s.capacity);
+                        let loading = if shared.is_some_and(|s| s.tx.is_none()) {
+                            " while it loads"
+                        } else {
+                            ""
+                        };
+                        return Err(fail(ErrorKind::Busy(format!(
+                            "waited {:.1} s for a place among {}'s {places} sessions{loading}",
+                            limit.as_secs_f64(),
+                            spec.id
+                        ))));
+                    }
+                    st = inner
+                        .changed
+                        .wait_timeout(st, (until - now).min(GIVE_UP_POLL))
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0;
                 }
-                st = inner
-                    .changed
-                    .wait_timeout(st, (until - now).min(GIVE_UP_POLL))
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0;
             }
-        }
-        if st.queued() > 0 || st.busy() + st.reserved >= max || st.holding(caller) >= inner.session_share() {
-            st = inner.wait_turn(st, spec, caller, &bounds).map_err(fail)?;
+            if st.queued() > 0 || st.busy() + st.reserved >= max || st.holding(caller) >= inner.session_share() {
+                st = inner.wait_turn(st, spec, caller, &bounds).map_err(fail)?;
+                let loaded_meanwhile = capacity > 0 && st.slots.iter().any(|s| s.shared(&key) && s.busy);
+                if loaded_meanwhile {
+                    // join it rather than load a copy: the turn goes to the next waiter
+                    inner.dispatch(&mut st);
+                    continue;
+                }
+            }
+            break;
         }
         // A thread is ours from here: take a slot before the lock goes, or give the thread back.
         st.take(caller);
