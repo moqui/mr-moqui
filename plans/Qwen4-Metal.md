@@ -99,11 +99,16 @@ In the browser (the dev server with `moqui_conf__llm_facade__default_model=qwen4
 list and answered from its data in 6 steps, 135 s with the files' first hash check and the load; a follow-up took 7 s.
 The drawer's Fast tier is the conf's `claude-haiku`, not this model.
 
+**A shared opening (2026-12-12; [Qwen4-Local](Qwen4-Local.md) §6).** A new conversation goes on from where its prompt
+parts from the user's earlier ones, so it runs about 650 tokens of its first 5,340 rather than all. With the same system
+message, a first token in 0.6 s against 20.4 s. Through Assist the prompts part at the skill catalog, which goes by the
+first question, 4,697 tokens in: nine different tasks in a row had 0 cached on the first three and 4,697 on the rest,
+and the same short task took 8 s against 25. It does not change the work: three tasks, 6 runs each, passed 13 of 18 with
+it and 12 of 18 without.
+
 ## What is open
 
 - **Assist at `low` and higher efforts**, and 3 runs a task for a baseline file.
-- **The shared prefix** ([Qwen4-Local](Qwen4-Local.md) §6): every conversation starts with the same system prompt and
-  tools, about 5,000 tokens, 15 to 20 s here on each first turn.
 - **A draft count that follows the acceptance** (Qwen4-Local §6): without it drafting does not pay here.
 - **Prompt attention past 2,048 positions** runs a token at a time; as tiles over a group's blocks, as on CUDA, it would
   bring the long prompts nearer the short ones' speed.

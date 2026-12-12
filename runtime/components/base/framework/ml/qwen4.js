@@ -36,6 +36,16 @@
 //   renders the reply otherwise (Qwen's drops the reasoning of earlier turns). A call of the same key goes on from the
 //   longer of the two that its prompt starts with. The recurrent layers' state cannot be cut back, so only a whole kept
 //   context or the snapshot is taken, never a part.
+// - **A shared opening.** Conversations of one agent and user start with the same tools and system message, or much of
+//   it (Assist's are about 5,200 tokens, the first 4,700 the same: its skill catalog goes by the first question). A call
+//   with `cache` and `cache_prefix` (who may share, a text: the facade sends the user) that starts a conversation has
+//   the context parked where its system messages end, and where they part from a kept opening (so the second conversation
+//   to part there keeps what they share); the next conversation of the same `cache_prefix` whose prompt starts with
+//   exactly a kept one's tokens resumes the longest such and runs the rest alone; its `cached` counts them. One is kept
+//   only for 1,024 tokens or more past what the call resumed. The `prefixes` setting (8; 0 for none) bounds how many
+//   are kept, in `parked_mb` with the parked conversations. Without `cache_prefix`, or with `cache_whole` (the
+//   gateway's callers), nothing of another conversation is used, so no caller learns from `cached` or the time what
+//   another's prompt was.
 // - **Calls stepped together.** The catalog's `batches` setting has the engine share the loaded model among up to
 //   `contexts` sessions, their calls run by `start(model, messages, opts, onToken)` (the prompt run in, a job given
 //   back) and `step(model, jobs)` (a step of every running call: those held to a grammar, a response schema's, a token each, the others
@@ -46,10 +56,11 @@
 //   load); a call for another takes the place of the one used longest ago, which is parked in RAM (its states, and its
 //   caches as far as it goes) and resumed into a free place when its key comes again. `parked_mb` (8192) bounds the
 //   RAM the parked ones take; past it the one used longest ago goes (its next call starts from the beginning). 0 parks
-//   none.
+//   none, and no opening.
 //
 // The result has chat.js's fields, and `mtp`: `{steps, drafted, accepted}` of the block over the call; its timings
-// add `park_ms` and `resume_ms` where it parked another conversation or resumed its own.
+// add `park_ms` and `resume_ms` where it parked another conversation or resumed its own (or an opening), and `prefix_ms`
+// where it parked its opening for others.
 
 ;(() => {
 const C = ec.ml.require("lib/chat_text.js")
@@ -57,6 +68,10 @@ const {given, pick} = C
 
 // The prompt is run in pieces of this many tokens, so a session's interrupt lands between them.
 const PREFILL_PIECE = 8192
+
+// The fewest tokens an opening kept for other conversations saves them, past a shorter one kept: each takes about 66 MB
+// of recurrent state whatever its length.
+const PREFIX_FROM = 1024
 
 function file_of(weights, setting, pattern, what) {
     const names = Object.keys(weights.files || {})
@@ -106,6 +121,10 @@ function load(weights, conf) {
         // key -> {key, live, base, slot, parked, used}: on the device in `slot` (live, base), or parked
         // ({live, base, bytes})
         conversations: new Map(),
+        // the openings kept for other conversations: {scope, ids, parked, bytes, used}
+        prefixes: [],
+        most_prefixes: Math.max(0, Math.floor(pick("prefixes", {}, c, 8))),
+        // what the parked conversations and the openings take
         parked_bytes: 0,
         parked_budget: Math.max(0, pick("parked_mb", {}, c, 8192)) * 1048576
     })
@@ -124,6 +143,7 @@ function info(model) {
             resident: model.slots.filter(slot => slot.key !== null).length,
             running: model.slots.filter(slot => slot.running).length,
             parked: Array.from(model.conversations.values()).filter(conv => conv.parked).length,
+            prefixes: model.prefixes.length,
             bytes: model.parked_bytes,
             budget: model.parked_budget
         }
@@ -160,13 +180,63 @@ function park(model, conv, t) {
     conv.parked = {live, base, bytes}
     model.conversations.set(conv.key, conv)
     model.parked_bytes += bytes
+    trim(model)
+}
+
+// The parked conversations and openings used longest ago dropped until the rest fit the budget.
+function trim(model) {
+    if (model.parked_bytes <= model.parked_budget) return
     const parked = Array.from(model.conversations.values())
         .filter(c => c.parked)
+        .concat(model.prefixes)
         .sort((a, b) => a.used - b.used)
     for (const old of parked) {
         if (model.parked_bytes <= model.parked_budget) break
-        drop(model, old)
+        if (old.scope !== undefined) drop_prefix(model, old)
+        else drop(model, old)
     }
+}
+
+function drop_prefix(model, prefix) {
+    const at = model.prefixes.indexOf(prefix)
+    if (at < 0) return
+    model.prefixes.splice(at, 1)
+    model.parked_bytes -= prefix.bytes
+}
+
+// The longest kept opening of `scope` that the prompt `ids` starts with and goes past, or null.
+function find_prefix(model, scope, ids) {
+    let best = null
+    for (const p of scope ? model.prefixes : []) {
+        if (p.scope !== scope || p.ids.length >= ids.length || (best && p.ids.length <= best.ids.length)) continue
+        if (C.common_prefix(p.ids, ids) === p.ids.length) best = p
+    }
+    return best
+}
+
+// The most tokens the prompt `ids` starts with that a kept opening of `scope` starts with too.
+function shared_with(model, scope, ids) {
+    return model.prefixes.reduce((n, p) => (p.scope === scope ? Math.max(n, C.common_prefix(p.ids, ids)) : n), 0)
+}
+
+// `ctx`, which has run the opening `ids` and nothing more, parked for `scope`'s other conversations. A failure is
+// logged: the call goes on without.
+function keep_prefix(model, scope, ctx, ids, t) {
+    const started = Date.now()
+    let parked
+    try {
+        parked = ctx.park()
+    } catch (e) {
+        ec.logger.error(`qwen4: parking a conversation's opening failed, so others run it themselves: ${e}`)
+        return
+    }
+    const prefix = {scope, ids, parked, bytes: parked.bytes + parked.cache_bytes, used: Date.now()}
+    model.prefixes.push(prefix)
+    model.parked_bytes += prefix.bytes
+    while (model.prefixes.length > model.most_prefixes)
+        drop_prefix(model, model.prefixes.reduce((a, b) => (b.used < a.used ? b : a)))
+    trim(model)
+    t.prefix_ms = (t.prefix_ms || 0) + Date.now() - started
 }
 
 // A place on the device: a free one, else the one whose conversation was used longest ago, that conversation parked
@@ -188,8 +258,9 @@ function free_slot(model, t) {
 
 // The context to go on from for `key`'s prompt `ids`, and its place on the device: the kept conversation's (the whole
 // of it, or its snapshot where its messages end, resumed when parked) when the prompt starts with it and goes past it,
-// else a fresh one; `common` its tokens. The conversation is taken out of the kept ones (the call keeps it again).
-function take_context(model, key, ids, t) {
+// else a `fresh` one, from an opening `scope`'s conversations share where one is kept; `common` its tokens. The
+// conversation is taken out of the kept ones (the call keeps it again).
+function take_context(model, key, scope, ids, t) {
     const kept = key ? model.conversations.get(key) || null : null
     const own = kept ? (kept.parked ? kept.parked : kept) : null
     let best = null
@@ -202,8 +273,22 @@ function take_context(model, key, ids, t) {
     if (!best) {
         // going on from the beginning writes over its place's caches
         if (kept) drop(model, kept)
+        const prefix = find_prefix(model, scope, ids)
+        if (prefix) prefix.used = Date.now()
         const slot = free_slot(model, t)
-        return {ctx: model.slots[slot].root.snapshot(), common: 0, base: null, slot}
+        const root = model.slots[slot].root
+        if (prefix) {
+            const started = Date.now()
+            try {
+                const ctx = prefix.parked.resume(root)
+                t.resume_ms = Date.now() - started
+                return {ctx, common: prefix.ids.length, base: null, slot, fresh: true}
+            } catch (e) {
+                ec.logger.error(`qwen4: a kept opening was not resumed, so it goes and the prompt runs whole: ${e}`)
+                drop_prefix(model, prefix)
+            }
+        }
+        return {ctx: root.snapshot(), common: 0, base: null, slot, fresh: true}
     }
     let ctx = best.ctx
     let slot = kept.slot
@@ -257,6 +342,8 @@ function start(model, messages, opts, onToken) {
     const given_seed = pick("seed", o, c, null)
     const seed = given(given_seed) ? given_seed : Math.floor(Math.random() * 4294967296)
     const key = typeof o.cache === "string" && o.cache ? o.cache : null
+    const shares = key && model.most_prefixes > 0 && model.parked_budget > 0 && o.cache_whole !== true
+    const scope = shares && typeof o.cache_prefix === "string" && o.cache_prefix ? o.cache_prefix : null
     const moves = {}
     const result = (text, finish, cached, output, reasoning, t, mtp) => {
         const out = {
@@ -272,7 +359,7 @@ function start(model, messages, opts, onToken) {
     if (ids.length >= model.context) return {done: result("", "context_overflow", 0, 0, 0)}
     const room = Math.min(max_new, model.context - ids.length)
 
-    const taken = take_context(model, key, ids, moves)
+    const taken = take_context(model, key, scope, ids, moves)
     const slot = model.slots[taken.slot]
     slot.running = true
     const job = {
@@ -295,12 +382,27 @@ function start(model, messages, opts, onToken) {
         const ctx = job.ctx
         ctx.reseed(seed)
         job.before = ctx.stats
+        let at = job.common
+        const run_to = end => {
+            prefill(ctx, ids.slice(at, end))
+            at = end
+        }
+        // where the system messages part from another conversation's, and their end, for the ones that start with them
+        if (scope && taken.fresh) {
+            const all = o.neutral_assistant === true
+            const end = C.opening(model, ids, messages || [], tools, thinking, all, extra)
+            for (const stop of [Math.min(end, shared_with(model, scope, ids)), end]) {
+                if (stop < at + PREFIX_FROM || stop >= ids.length) continue
+                run_to(stop)
+                keep_prefix(model, scope, ctx, ids.slice(0, stop), moves)
+            }
+        }
         // the messages' end, for the next turn, where this prompt passes it
-        if (key && prompt.base > job.common && prompt.base < ids.length) {
-            prefill(ctx, ids.slice(job.common, prompt.base))
+        if (key && prompt.base > at && prompt.base < ids.length) {
+            run_to(prompt.base)
             job.base = ctx.snapshot()
-            prefill(ctx, ids.slice(prompt.base))
-        } else prefill(ctx, ids.slice(job.common))
+        }
+        run_to(ids.length)
         job.prefill_ms = Date.now() - started
         job.r = C.reply(model, o, tools, ids, started, onToken)
     } catch (e) {

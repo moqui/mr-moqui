@@ -663,9 +663,13 @@ agent's work. What stays open for Qwen4 itself, by what it would buy:
     caller's 100k-token conversation (about 40 s of prompt) stops every other caller's reply for that long. Run a
     prompt in pieces between steps (a call in its prompt takes a piece a step), or run the prompts' pieces in the
     same batched call as the others' decode rows.
-  - *A shared prefix.* Every Assist conversation starts with the same system prompt and tool list. A snapshot where
-    that prefix ends (parked, `Context::park`) resumed for each new conversation would save its prompt time on every
-    first turn (the recurrent layers cannot be cut back, but a snapshot taken there can be gone on from).
+  - *A shared prefix: done (2026-12-12).* A user's new Assist conversation goes on from a context parked where its
+    prompt parts from the ones before (`Context::park`; the recurrent layers cannot be cut back, but a snapshot taken
+    there can be gone on from): `qwen4.js`, "A shared opening", by the facade's `cache_prefix`, the user. The system
+    prompts are not the same whole: the skill catalog, about 4,700 tokens into 5,250, goes by the first question, so
+    the script finds where two part and parks there, and the third or fourth conversation after a load is the first to gain. To
+    gain from the second, the facade would say where its prompt stops being the same. The prompt names the user in its
+    first lines, so users could share only the tool list before it, in a snapshot of its own.
   - *How many contexts.* `contexts` is set by hand; the plan could choose it from the free memory and the context
     length, and the engine's place count follows it. A call waits for a place while every context runs one.
 - **For tool calls: done another way (2026-12-12).** The Assist runs showed the JSON grammar was the wrong frame:

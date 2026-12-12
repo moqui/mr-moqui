@@ -95,7 +95,7 @@ pinned revision with only the files its script reads:
 | `qwen3-tts-1.7b-customvoice` | `tts` | `qwen3_tts.js` | the 0.6B's: Qwen3-TTS-12Hz-1.7B-CustomVoice, more natural, 4.5 GB on a GPU at bf16 with its codec at f32; the family `qwen3-tts`'s GPU variant (`devices` `["gpu"]`) on candle's CUDA alone (`keeps_up_on` `["cpu", "cuda"]`: on Burn's Vulkan RTF 2.1, on an M1 Pro's Metal 1.08 alone) |
 | `qwen3-1.7b-q8_0` | `chat` | `chat.js` | `max_tokens` (8192: the context, held to the file's 40960), `temperature` (0.7), `top_p` (0.8), `top_k` (20): Qwen's own GGUF (`Qwen/Qwen3-1.7B-GGUF`), 1.8 GB |
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
-| `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), `contexts` (1: the callers served at once, each on a context of its own), `parked_mb` (8192), `batches` (the sessions share the model), and the other sampling settings by thinking or not: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`) |
+| `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), `contexts` (1: the callers served at once, each on a context of its own), `parked_mb` (8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`) |
 | `qwen4-35b-a3b-ud-iq4_nl` | `chat` | `qwen4.js` | the same, with `max_tokens` 65536, `kv_cache` fp8, `mtp_drafts` 0 and `parked_mb` 2048: Unsloth's UD-IQ4_NL (a body of 21.6 GB and the same engram), for a Mac with 32 GB of memory, on its GPU by Metal |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
@@ -169,8 +169,16 @@ pinned revision with only the files its script reads:
   call for another parks the one used longest ago in RAM (its states and its caches as far as it goes) and resumes
   its own, to the token, when it was parked: a conversation of 12,000 tokens and its snapshot park in 0.08 s and
   resume in 0.03 at fp8 (0.11 and 0.05 at f16), most of a short one's 0.06 and 0.02 its recurrent state (66 MB a
-  context). `parked_mb` (8192) bounds the RAM parked conversations take, the one used longest ago dropped past it. Measured on an RTX 5070 Ti and a 5060 Ti
-  (2026-12-11, `cargo test -p moqui-ml --release --features cuda --test qwen4 chat_on_gpu -- --ignored`): loaded in
+  context). `parked_mb` (8192) bounds the RAM parked conversations take, the one used longest ago dropped past it.
+  A user's conversations that start with the same tools and system message, or much of it, share having run them: the
+  facade sends `cache_prefix`, the user, with each conversation's key; a new conversation parks its context where its
+  system message ends and where it parts from an earlier one's, and the user's next one whose prompt starts with
+  exactly those tokens goes on from there, counting them as `cached`. Assist's system messages part at the skill
+  catalog, which goes by the first question, so there the third or fourth conversation is the first to gain. One is
+  kept for 1,024 tokens or more; `prefixes` (8, 0 for none) bounds how many, within `parked_mb`. Nothing is shared
+  between users, nor with the gateway's callers (`cache_whole`), who could tell another's prompt by it. Measured on an
+  RTX 5070 Ti and a 5060 Ti (2026-12-11,
+  `cargo test -p moqui-ml --release --features cuda --test qwen4 chat_on_gpu -- --ignored`): loaded in
   11 s from the page cache (54 s with the first SHA-256 check), 32768 tokens at f16 placed whole on the two GPUs;
   greedy decoding 110 to 160 tokens a second, a reasoning reply sampled at 154 (79% of drafts kept), a paragraph of
   prose at 104 to 107 (36%; 2026-12-12, the sampler's top-k on the GPU). `-p moqui-llm --release --features ml,moqui-ml/cuda --lib qwen4_answers_through_its_binding --
@@ -182,7 +190,9 @@ pinned revision with only the files its script reads:
   `cargo test -p moqui-ml --release --features metal,accelerate --test qwen4`), against llama.cpp on the same file:
   prompts at 333 to 353 tokens a second at 512 tokens, 254 at 12,000 (284) and 205 at 60,000 (241); decoding at 28
   (26); drafting 2 tokens a step at 31 (36 to 38). Drafting gains a tenth where most drafts are kept (reasoning, code)
-  and loses a third on prose, so the entry drafts none.
+  and loses a third on prose, so the entry drafts none. A new conversation with the 5,230 tokens of an earlier one's
+  system message and tools has its first token in 0.6 s, against 20.4 s; through Assist, a new one runs about 650 tokens
+  of 5,340.
 - **Chat models** (plans §2.11, D41: small ones in full) run `ml/chat.js` on `lib/transformer.js`, from the publisher's
   GGUF as it is: its tensors read by transformers' names and its settings from its metadata (`sd.config()`, JS-ML,
   Weights), quantized weights multiplied quantized on candle (dequantized at load on Burn, BE2), its tokenizer and

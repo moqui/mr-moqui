@@ -1419,6 +1419,7 @@ fn chat_on_gpu() {
     use std::time::{Duration, Instant};
 
     let ml_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/ml");
+    let prompt_dir = ml_dir.join("../prompt");
     let (model_dir, files) = model_files();
     let weights: u64 = files
         .iter()
@@ -1548,6 +1549,50 @@ fn chat_on_gpu() {
     println!("caches {}", info["caches"]);
     assert_eq!(info["caches"]["conversations"], 2, "{info}");
     assert_eq!(info["caches"]["parked"], 1, "{info}");
+
+    // Conversations of one scope that start with the same system message and tools (Assist's prompt, made as long with its
+    // tools as one of its conversations starts with): the second runs its own part alone, to the same reply.
+    let core = std::fs::read_to_string(prompt_dir.join("core.md")).expect("core.md");
+    let facts: String = (0..160)
+        .map(|n| {
+            format!(
+                "- Shelf {n} of the stock room holds bin {} and is counted on day {}.\n",
+                n * 7 + 3,
+                n % 28 + 1
+            )
+        })
+        .collect();
+    let opened = |question: &str| json!([{"role": "system", "content": format!("{core}\n\n{facts}")}, user(question)]);
+    let options = |more: Value| {
+        let mut options = json!({"temperature": 0, "max_tokens": 48, "tools": tools});
+        options
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        options
+    };
+    let (_, one) = generate(
+        opened("On what day is shelf 11 counted? Answer from your instructions in one short sentence."),
+        options(json!({"cache": "opening-1", "cache_prefix": "ann"})),
+    );
+    assert_eq!(one["usage"]["cached"], 0, "{one}");
+    assert!(one["timings"]["prefix_ms"].is_number(), "{one}");
+    let question = opened("Which bin does shelf 42 hold? Answer from your instructions in one short sentence.");
+    let (shared, two) = generate(
+        question.clone(),
+        options(json!({"cache": "opening-2", "cache_prefix": "ann"})),
+    );
+    let (input, cached) = (
+        two["usage"]["input"].as_u64().unwrap(),
+        two["usage"]["cached"].as_u64().unwrap(),
+    );
+    assert!(cached > 4000 && cached < input && input - cached < 100, "{two}");
+    let (alone, whole) = generate(question, options(json!({})));
+    assert_eq!(whole["usage"]["cached"], 0, "{whole}");
+    assert_eq!(shared, alone, "the reply of a run without the shared opening");
+    assert!(shared.contains("297"), "{shared}");
+    let first = |result: &Value| result["timings"]["first_token_ms"].as_f64().unwrap();
+    assert!(first(&two) * 3.0 < first(&whole), "{two} {whole}");
 
     // Sampled at the model card's settings, the block drafting.
     let (_, sampled) = generate(
