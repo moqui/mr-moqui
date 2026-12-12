@@ -206,8 +206,8 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt
   required unless the listener is on loopback: off loopback without `--keys` the helper does not start (exit 2).
 - **No keys** (loopback only, and said in the log): any program on the machine can use the engine, so a reverse proxy
   on the same host that publishes the helper still needs `--keys`. Web pages are held off: a request's `Host` must be
-  `localhost` or a loopback address (any port), and an `Origin`, when it has one, the same (`null` is refused), else
-  403 `host_not_allowed` or `origin_not_allowed` and the connection closed; so neither a blind cross-site request nor
+  `localhost` or a loopback address (any port), and an `Origin`, when it has one, the same (`null` is refused), each
+  given once, else 403 `host_not_allowed`, `origin_not_allowed` or `duplicate_header` and the connection closed; so neither a blind cross-site request nor
   a name a page rebinds to 127.0.0.1 reaches it.
 - **Types**: every route but the transcription's takes `application/json` alone (415 `unsupported_media_type`), keys
   or not, so a cross-site "simple" request (a form, `text/plain`) reaches none without a preflight.
@@ -233,25 +233,32 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --config helper.json --keys keys.txt
   `context_length_exceeded`; the engine's detail is in the log, not the answer. A stream that fails after it started
   ends with the API's error frame; PCM speech is left unended.
 - **Connections** (`src/api/server.rs`): at most 64 at once. A connection is *pending* until a request on it passes
-  the key (or, with no keys, the Host and Origin checks): at most 16 are pending, 4 of one address, and a new one past
-  either evicts the oldest pending (its own address's first). One past the whole cap evicts the oldest pending, or is
-  answered 503 `too_many_connections` and closed (just closed, with TLS) when every connection is past its key. So
-  clients with no key cannot hold the connections from one with a key, whose connection passes its key at once. There
-  is no cap per address on connections past the key: a server calling from one address uses as many as its calls.
+  the key (or, with no keys, the Host and Origin checks), and counted in its address's group (an IPv4 address, an IPv6
+  /64). Only when a new connection needs a slot is one evicted: a pending one of the group with the most pending, its
+  oldest that has had a second to send its request, or any of its own when that group holds more than its share of the
+  slots (64 over the groups pending); when none may go the newcomer is answered 503 `too_many_connections` and closed
+  (just closed, with TLS). Connections past their key are never evicted. So clients with no key, churning connections
+  from a few addresses or /64s, cannot keep out a keyed client, whose connection is young in a small group and passes
+  its key at once; and a keyed client's own burst is not evicted while there is room (each accepted connection reads
+  the head it sent before the next is taken). An attacker with as many groups as slots, each renewed every second, can
+  still fill them: that is past what a helper alone defends. There is no cap per address on connections past the key:
+  a server calling from one address uses as many as its calls.
 - **Limits** (`src/api/mod.rs` `Limits`): moqui-ml-api's bounds on every route; a JSON body at most 8 MiB and a
   transcription's audio 10 MiB (413 past either, by `Content-Length` before a byte is read); a pending connection's
   first request that passes its key within 10 s (its TLS handshake within that, and within 10 s itself); each request's
   head within 30 s, which also closes a keep-alive connection idle that long; its body within 120 s (408). A client
   that has taken none of its answer for 60 s is closed. A call waits to hand a piece to a client reading slowly only
-  until the engine's `call_timeout` and 5 s more, then is stopped and lets its session go; a streamed answer not taken
-  by then and 60 s more is cut and its connection closed.
+  until the engine's `call_timeout` and 5 s more from when its engine call was sent (the queue's wait and a model's
+  load do not count), then is stopped and lets its session go; a streamed answer not taken within 60 s of its call's
+  end is cut and its connection closed. A stream ends as whole only when its call ended so: one stopped, failed or
+  cut is left without its last chunk (no `[DONE]` for a chat, no whole PCM).
 - **The sandbox**: the settings, keys and certificate are read and the listener bound first; the devices are opened
   and probed as the stdin mode's hello does. Then Landlock holds it as above, with the offered models' scripts,
   directories and libraries read too and no TCP port at all: it binds and connects nowhere (Landlock's ABI 4), and
   accepting on the listener bound before needs no right. Accepting makes no new socket, so the seccomp filter refuses
   `socket` as in the stdin mode. On a kernel before ABI 4 Landlock has no TCP rules, and the seccomp filter alone keeps
   it from opening a socket to connect or bind with. Its log says what is held and what is not. Off loopback it serves
-  only when both Landlock and seccomp hold it (Landlock at least partly; else it says why and exits 2), unless
+  only when both Landlock and seccomp hold it (Landlock at least partly; else it says why and exits 3), unless
   `--allow-unconfined` (an old kernel, macOS, Windows); on loopback it warns and serves.
 
 ## Code and tests
