@@ -20,6 +20,11 @@
 // and record and public rooms are never refused, so a block cannot keep anyone out of a team's rooms. Unblocking brings
 // the hidden messages back, but not the mentions and Activity made during the block.
 //
+// - One list with XMPP's (XEP-0191; plans/Data-Model-Review.md, fault S9): an XMPP client's block of a JID of this
+//   server's user is a block of that person here (blockJids), and its block list holds the people blocked here
+//   (blockedJids); only other servers' JIDs and domains are rows of XmppBlockedJid. A change of the people blocked is
+//   pushed to the user's sessions (chatUser:<userId>, kind blocks) so an XMPP session reads its list again.
+//
 // The blocks are a preference, not a security boundary: blockedBy and blockersOf never fail (an error is logged and they
 // answer nobody, so the message is pushed and the call rings everyone), and setFilters changes each room on its own.
 
@@ -33,6 +38,8 @@ const FILTERS = ['CmfSpam', 'CmfBlocked']
 const CODES = { CmfSpam: 'spam', CmfBlocked: 'blocked' }
 /** The most people a user blocks. */
 const MAX_BLOCKS = 500
+const XMPP_BLOCK = 'moqui.xmpp.XmppBlockedJid'
+const JIDS = 'component://framework/service/org/moqui/chat/XmppJids.js'
 
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
@@ -196,6 +203,7 @@ function blockUser(p) {
     const row = ec.entity.makeValue(BLOCK)
     row.setFields({ userId: me, blockedUserId: other, blockedDate: ec.user.nowTimestamp }, true, null, null)
     row.create()
+    blocksChanged(me)
   }
   setFilters({ userId: me, chatRoomIdList: directRoomsOf(me, other), filterEnumId: 'CmfBlocked', replace: true })
   // out of the live locations the user shares in chat rooms once the block commits, never failing it
@@ -209,8 +217,97 @@ function unblockUser(p) {
   if (!me) return refuse('notSignedIn', 'Sign in first')
   const other = String(p.blockedUserId || '').trim()
   const row = other ? one(BLOCK, { userId: me, blockedUserId: other }) : null
-  if (row) row.delete()
+  if (row) {
+    row.delete()
+    blocksChanged(me)
+  }
   if (other) setFilters({ userId: me, chatRoomIdList: directRoomsOf(me, other), onlyFrom: 'CmfBlocked' })
+  return {}
+}
+
+/** The user's sessions read their block list again once this commits (an XMPP session keeps it: session/iq.rs is_blocked). */
+function blocksChanged(userId) {
+  ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({ topic: 'chatUser:' + userId, userIdList: [userId],
+    message: { kind: 'blocks' } }).disableAuthz().call()
+}
+
+// ---------- the XMPP block list (XEP-0191, XmppServices get#BlockedJids, block#Jids, unblock#Jids) ----------
+
+const jidOp = (op, parameters) => ec.resource.script(JIDS).execute(op, parameters)
+
+/** The current user's XMPP block list: the other servers' JIDs and domains they blocked, and the JIDs of the people blocked here. */
+function blockedJids() {
+  const me = ec.user.userId
+  if (!me) return { jidList: [] }
+  const out = new Set(Array.from(find(XMPP_BLOCK).condition('userId', me).selectField('jid').list()).map((row) => row.jid))
+  const people = blockedBy({ userId: me }).userIdList
+  if (people.length) {
+    for (const row of find(ACCOUNT).condition('userId', 'in', people).selectField('userId').selectField('username').list()) {
+      const jid = jidOp('localJid', { username: row.username }).jid
+      if (jid) out.add(jid)
+    }
+  }
+  return { jidList: Array.from(out) }
+}
+
+/** Of jidList, in lower case and bare: the people of this server it names (userId to JID), and the other JIDs. */
+function sortJids(jidList, me) {
+  const people = new Map()
+  const remote = []
+  for (const jid of jidList) {
+    const user = jidOp('localUser', { jid })
+    if (user.userId) {
+      if (user.userId !== me) people.set(user.userId, jid)
+    } else remote.push(jid)
+  }
+  return { people, remote }
+}
+
+/**
+ * Block jidList for the current user (at most 500 a call): a JID of this server's user blocks that person here
+ * (blockUser), any other is a row of XmppBlockedJid, at most xmpp-server@block-max-jids (1000) of them (SEC-COM-20) and
+ * MAX_BLOCKS people. A call that would pass either blocks none: resourceConstraint.
+ */
+function blockJids(p) {
+  const me = ec.user.userId
+  if (!me) return { resourceConstraint: false }
+  const asked = new Set()
+  for (const jid of Array.from(p.jidList || []).slice(0, 500)) {
+    const text = String(jid).trim().toLowerCase()
+    if (text && text.length <= 250) asked.add(text)
+  }
+  const { people, remote } = sortJids(asked, me)
+  const most = Number(ec.factory.getConfValue('xmpp-server@block-max-jids') || 1000)
+  if (most > 0 && remote.length) {
+    const held = new Set(Array.from(find(XMPP_BLOCK).condition('userId', me).selectField('jid').list()).map((row) => row.jid))
+    if (held.size + remote.filter((jid) => !held.has(jid)).length > most) return { resourceConstraint: true }
+  }
+  if (people.size) {
+    const held = new Set(blockedBy({ userId: me }).userIdList)
+    if (held.size + Array.from(people.keys()).filter((id) => !held.has(id)).length > MAX_BLOCKS) return { resourceConstraint: true }
+  }
+  for (const blockedUserId of people.keys()) blockUser({ blockedUserId })
+  for (const jid of remote) {
+    const row = ec.entity.makeValue(XMPP_BLOCK)
+    row.setFields({ userId: me, jid, createdDate: ec.user.nowTimestamp }, true, null, null)
+    row.createOrUpdate()
+  }
+  return { resourceConstraint: false }
+}
+
+/** Unblock jidList for the current user, or every JID and person when it is empty: the XMPP list is the chat list too. */
+function unblockJids(p) {
+  const me = ec.user.userId
+  if (!me) return {}
+  const list = Array.from(p.jidList || []).map((jid) => String(jid).trim().toLowerCase()).filter((jid) => jid)
+  if (!list.length) {
+    find(XMPP_BLOCK).condition('userId', me).deleteAll()
+    for (const blockedUserId of blockedBy({ userId: me }).userIdList) unblockUser({ blockedUserId })
+    return {}
+  }
+  const { people, remote } = sortJids(list, me)
+  if (remote.length) find(XMPP_BLOCK).condition('userId', me).condition('jid', 'in', remote).deleteAll()
+  for (const blockedUserId of people.keys()) unblockUser({ blockedUserId })
   return {}
 }
 
@@ -298,6 +395,7 @@ function roomBlock(p) {
 
 const operations = {
   blockedBy, blockersOf, blockersOfMe, setFilters, refilterPhoneRooms, blockUser, unblockUser, findBlocked, blockRoom, unblockRoom, roomBlock,
+  blockedJids, blockJids, unblockJids,
   phoneNumbers: (p) => ({ numberList: phoneNumbersOf(p.chatRoomId) }),
 }
 

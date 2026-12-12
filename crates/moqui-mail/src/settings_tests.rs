@@ -1293,11 +1293,13 @@ fn a_rule_is_tried_on_recent_mail_without_acting() {
         inbox
     );
     assert_eq!(
-        field(
-            &one(&facade, "moqui.basic.email.EmailRule", "emailRuleId", &rule),
-            "matchedCount"
-        ),
-        "0"
+        facade
+            .find("moqui.basic.email.EmailRuleUse")
+            .unwrap()
+            .eq("emailRuleId", text(&rule))
+            .count()
+            .unwrap(),
+        0
     );
     // the newest only
     let newest = ok(

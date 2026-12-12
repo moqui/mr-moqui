@@ -505,9 +505,11 @@ fn a_catalog_models_files_location_is_set_checked_shown_and_cleared() {
     assert!(local_model(&bed.facade, ID).is_none());
 
     login(ADMIN);
+    // named as resolved (macOS's /etc is /private/etc)
+    let etc = format!("system's {}", std::fs::canonicalize("/etc").unwrap().display());
     for (id, location, why) in [
         (ID, "relative/dir", "not an absolute path"),
-        (ID, "/etc", "system's /etc"),
+        (ID, "/etc", etc.as_str()),
         (ID, "/usr", "system's /usr"),
         (ID, models.as_str(), "models location"),
         (ID, other.as_str(), "another model's"),

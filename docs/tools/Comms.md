@@ -338,8 +338,10 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   - *What they still see.* A blocked person still sees you in the rooms you share and can still read your messages
     there; nothing tells them they are blocked.
   - *Unblock.* Their messages show again, but the mentions and Activity they made during the block do not come back.
-  - *Not covered.* A blocked person's reactions and poll votes still count in the totals; the XMPP blocklist of your
-    XMPP app (XEP-0191) is its own.
+  - *One list with your XMPP app.* Blocking a person here puts them on your XMPP app's blocklist (XEP-0191), and
+    blocking someone of this server in the XMPP app blocks them here, with all of the above; unblocking either way
+    unblocks both. Only the app's blocks of other servers' addresses are its own.
+  - *Not covered.* A blocked person's reactions and poll votes still count in the totals.
 - <a id="disappearing-messages"></a>**Disappearing messages and view-once** (plans/archive/Comms-Messaging.md §18.3 phase 16).
   - *The timer.* A room's menu, its Room settings or the timer chip in its header opens Disappearing messages: Off, 30
     seconds, 5 minutes, 1 hour, 8 hours, 1 day, 1 week or 4 weeks. Any member of a direct chat sets it, and a moderator or

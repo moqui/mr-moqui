@@ -1998,11 +1998,60 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    DROP TABLE terminal_os_account; DROP TABLE terminal_session_share;
    ```
 
-   On MySQL, the same with `MODIFY COLUMN fetch_token_hash TEXT`, and `business_dataset`'s `field_seq_ids` and
+   On MySQL, the same with `MODIFY COLUMN fetch_token_hash VARCHAR(255)`, and `business_dataset`'s `field_seq_ids` and
    `condition_seq_ids` to `TEXT` (Postgres keeps every text field as `TEXT` already).
 
    The two terminal tables are made again at the next start, keyed by the user's id; name the OS accounts again
    ([Terminal](ui/Terminal.md#os-accounts)).
+
+   Later in December 2026 (plans/Data-Model-Review.md, the third round of faults), on Postgres: the git object ids
+   wide enough for SHA-256 (the `git_*` tables are in the content database), the SMS day counts' key, and the login
+   history keyed by an id of its own, its rows kept:
+
+   ```sql
+   -- content database
+   ALTER TABLE git_repository ALTER COLUMN head_commit_id TYPE TEXT;
+   ALTER TABLE git_object ALTER COLUMN object_id TYPE TEXT, ALTER COLUMN delta_base_id TYPE TEXT;
+   ALTER TABLE git_ref ALTER COLUMN object_id TYPE TEXT;
+   ALTER TABLE git_commit_push ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE git_update_ref ALTER COLUMN old_object_id TYPE TEXT, ALTER COLUMN new_object_id TYPE TEXT;
+   ALTER TABLE git_commit_status ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE git_merge_request ALTER COLUMN head_commit_id TYPE TEXT, ALTER COLUMN base_commit_id TYPE TEXT,
+       ALTER COLUMN merge_commit_id TYPE TEXT;
+   ALTER TABLE git_merge_request_reviewer ALTER COLUMN reviewed_commit_id TYPE TEXT;
+   ALTER TABLE git_pipeline_run ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE git_ci_environment ALTER COLUMN last_commit_id TYPE TEXT;
+   ALTER TABLE git_deployment ALTER COLUMN commit_id TYPE TEXT;
+   -- main database
+   ALTER TABLE deployed_component ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE deployed_component_attestation ALTER COLUMN commit_id TYPE TEXT, ALTER COLUMN deployed_commit_id TYPE TEXT;
+   ALTER TABLE deployed_component_history ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE smithy_repository ALTER COLUMN component_commit_id TYPE TEXT;
+   ALTER TABLE smithy_merge_request ALTER COLUMN agreement_commit_id TYPE TEXT;
+   ALTER TABLE smithy_agreement_signature ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE smithy_run_approval ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE work_effort_git_commit ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE work_effort_git_ref ALTER COLUMN object_id TYPE TEXT;
+   ALTER TABLE communication_event_git_anchor ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE sms_send_count ALTER COLUMN counter_key TYPE VARCHAR(255);
+   -- the login history: moved aside before the start, which makes the table again, and copied back after it
+   ALTER TABLE user_login_history RENAME TO user_login_history_old;
+   ```
+
+   After the start:
+
+   ```sql
+   INSERT INTO user_login_history (user_login_history_id, user_id, from_date, thru_date, visit_id, successful_login)
+   SELECT 'ULH' || row_number() OVER (ORDER BY from_date), user_id, from_date, thru_date, visit_id, successful_login
+     FROM user_login_history_old;
+   DROP TABLE user_login_history_old;
+   ```
+
+   On MySQL the same columns, each with `MODIFY COLUMN ... VARCHAR(255)`. Three things are no longer read, and are left as
+   they are: a repository's old push mirror (`git_repository.push_mirror_remote_id`; give it a push mirror on its
+   screen instead, which `GitRepositoryMirror` keeps), an email rule's `matched_count` (the counts start again in
+   `email_rule_use`), and an XMPP block of a JID of this server (`xmpp_blocked_jid` rows of the server's domain: block
+   the person again, from the XMPP app or in chat, which keep one list now).
 
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 

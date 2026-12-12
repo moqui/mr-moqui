@@ -2189,7 +2189,7 @@ fn rules_conditions_actions_block_and_spam() {
     assert!(forwarded[0].body_text.contains("keep this"));
     assert_eq!(
         field(
-            &one(&facade, "moqui.basic.email.EmailRule", "emailRuleId", &news),
+            &one(&facade, "moqui.basic.email.EmailRuleUse", "emailRuleId", &news),
             "matchedCount"
         ),
         "1"

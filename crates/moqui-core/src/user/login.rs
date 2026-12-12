@@ -565,9 +565,6 @@ struct HistoryWritten {
 struct HistoryClaims {
     /// Each user's last claim of each kind.
     kinds: HashMap<(String, HistoryKind), i64>,
-    /// Each user's last `fromDate` of any kind: the row's key is only the user and `fromDate`, so logins of two kinds in
-    /// one millisecond take one after the other.
-    last_from: HashMap<String, i64>,
 }
 
 /// The minute a login claimed in [`HistoryWritten`]. Dropped without [`HistoryClaim::keep`] (the store failed, or
@@ -582,11 +579,10 @@ struct HistoryClaim {
 
 impl HistoryClaim {
     /// The minute from `now` for `user_id` and `kind`, or `None` when a login of that kind within the minute before
-    /// claimed it. Its `fromDate` is `now`, or a millisecond after the user's last one of any kind when that is not
-    /// before `now`, so no two rows of the user have one key.
+    /// claimed it. Its `fromDate` is `now`.
     fn take(written: Arc<HistoryWritten>, user_id: &str, kind: &HistoryKind, now: i64) -> Option<Self> {
         let key = (user_id.to_string(), kind.clone());
-        let from_date;
+        let from_date = now;
         {
             let mut claimed = moqui_lib::sync::lock(&written.claimed);
             if claimed.kinds.get(&key).is_some_and(|stamp| *stamp > now - 60_000) {
@@ -595,14 +591,6 @@ impl HistoryClaim {
             if claimed.kinds.len() >= HISTORY_CLAIMS_KEPT {
                 claimed.kinds.retain(|_, stamp| *stamp > now - 60_000);
             }
-            if claimed.last_from.len() >= HISTORY_CLAIMS_KEPT {
-                claimed.last_from.retain(|_, stamp| *stamp > now - 60_000);
-            }
-            from_date = claimed
-                .last_from
-                .get(user_id)
-                .map_or(now, |last| now.max(last.saturating_add(1)));
-            claimed.last_from.insert(user_id.to_string(), from_date);
             claimed.kinds.insert(key.clone(), from_date);
         }
         Some(Self {
@@ -632,8 +620,8 @@ impl Drop for HistoryClaim {
 }
 
 /// Create the history row in `fields` at `from_date` unless a row of the user and `kind` is there from the minute before
-/// it (written by another node, or before a restart). When another node took that key, it is created a millisecond
-/// later.
+/// it (written by another node, or before a restart): at most one a minute. The row has an id of its own, so two nodes
+/// that write at the same moment no longer meet on a key (plans/Data-Model-Review.md, fault B10).
 fn store_history(
     user_id: &str,
     kind: &HistoryKind,
@@ -659,34 +647,12 @@ fn store_history(
         return Ok(());
     }
     fields.insert("fromDate".to_string(), stamp_value(from_date));
-    let first = create_history(&fields);
-    if first.is_err() && history_key_taken(user_id, from_date) {
-        clear_message_errors();
-        fields.insert("fromDate".to_string(), stamp_value(from_date.saturating_add(1)));
-        return create_history(&fields);
-    }
-    first
+    create_history(&fields)
 }
 
 fn create_history(fields: &BTreeMap<String, Value>) -> Result<(), Error> {
     let options = crate::service::call::CallOptions::default();
     crate::service::call::sync_checked("create#moqui.security.UserLoginHistory", fields, &options).map(|_| ())
-}
-
-/// Whether a history row of `user_id` at `from_date` is there: the key a create failed on.
-fn history_key_taken(user_id: &str, from_date: i64) -> bool {
-    let found = || -> Result<i64, Error> {
-        Ok(entity_facade()?
-            .find(USER_LOGIN_HISTORY)?
-            .eq("userId", Value::string(user_id))
-            .eq("fromDate", stamp_value(from_date))
-            .count()?)
-    };
-    found().is_ok_and(|count| count > 0)
-}
-
-fn clear_message_errors() {
-    ExecutionContext::with_current(|ctx| ctx.message().clear_errors());
 }
 
 /// The password checks of each user running on this factory, and a signal when one ends. A Rust-only bound on concurrent

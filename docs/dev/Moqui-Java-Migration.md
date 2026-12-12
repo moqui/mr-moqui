@@ -104,6 +104,14 @@ DROP TABLE IF EXISTS artifact_hit_bin;
 The old `clean_ArtifactData_daily` and `clean_ElasticSearch*Messages_daily` job registrations are paused at start;
 their past runs stay.
 
+Some Java entities changed key or left the model (plans/Data-Model-Review.md, section 11):
+
+- `UserLoginHistory` is keyed by `userLoginHistoryId`, not `[userId, fromDate]`, on which two logins of a user in one
+  millisecond met. Before the first start, rename the table, and after it copy the rows back with ids, as the upgrade
+  steps of [Run-Deploy](../Run-Deploy.md) show.
+- `GlAccountTypePartyDefault` is retired: Java's posting defaults screen wrote it and no posting read it. Its table is
+  left as it is, unused.
+
 Records also name the services moved to `mantle.ext.*`: `moqui.service.message.SystemMessageType.consumeServiceName`
 (the NACHA return, BAI and OFX message types) and `moqui.service.job.ServiceJob.serviceName` (the NACHA file and
 Positive Pay jobs). Reload the data that defines them, or update the names with SQL as for locations above, for

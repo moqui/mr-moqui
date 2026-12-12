@@ -140,7 +140,8 @@ feature("A catalog model's files location is ML_MODEL_ADMIN's, refused outside w
     },
     then({viewer, admin}) {
         viewer.errors.includes("ML_MODEL_ADMIN")
-        admin.refused.system.errors.includes("system's /etc")
+        // named as resolved (macOS's /etc is /private/etc)
+        /system's (\/private)?\/etc/.test(admin.refused.system.errors)
         admin.refused.runtime.errors.includes("runtime directory")
         admin.refused.relative.errors.includes("not an absolute path")
         admin.set.errors == "" && String(admin.set.filesLocation).endsWith("/models/spec-own-files")
