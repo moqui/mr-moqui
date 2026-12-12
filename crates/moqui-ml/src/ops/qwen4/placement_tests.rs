@@ -135,6 +135,33 @@ fn a_layers_cache_and_state_go_where_the_layer_does() {
 }
 
 #[test]
+fn each_context_on_the_device_has_its_caches() {
+    // The last layer's cache for the context is 1 GB at f32: two contexts on the device take 2, so one layer fewer
+    // fits.
+    let sizes = ModelSizes {
+        kv_per_token: 1 << 10,
+        layer_kv_per_token: vec![0, 0, 0, 1 << 10],
+        ..sizes()
+    };
+    let one = PlacementConfig {
+        context: 1 << 20,
+        kv_cache: KvCache::F32,
+        ..config(GIB * 9 / 2 + RUNTIME)
+    };
+    let two = PlacementConfig {
+        contexts: 2,
+        ..one.clone()
+    };
+    let (a, b) = (
+        Plan::split(&one, &sizes, None, Some(8 * GIB)).unwrap(),
+        Plan::split(&two, &sizes, None, Some(8 * GIB)).unwrap(),
+    );
+    assert_eq!(b.second_layers, a.second_layers + 1);
+    let fixed = |c: &PlacementConfig| Plan::new(c, &sizes, None).unwrap().fixed;
+    assert_eq!(fixed(&two) - fixed(&one), GIB);
+}
+
+#[test]
 fn two_gpus_too_small_together_say_what_each_needs() {
     let two = PlacementConfig {
         second_device: Some("cuda:1".to_string()),

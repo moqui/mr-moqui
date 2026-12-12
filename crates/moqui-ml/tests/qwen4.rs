@@ -940,6 +940,124 @@ fn mtp_on_cuda() {
     }
 }
 
+/// Parking (`Context::park`, `Parked::resume`): a conversation past QSA's 2048 positions (`testdata/qwen4/long_3000.json`,
+/// `MOQUI_QWEN4_LONG=12000` for 12000) is parked with its snapshot where its messages end, another conversation runs in the same caches, and the first is
+/// resumed: it goes on sampling, drafts and all, as a run never parked does (to the token), and so does its snapshot.
+/// The placement as `mtp_on_cuda`'s (`MOQUI_QWEN4_SPLIT`, `MOQUI_QWEN4_KV`).
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs (36 GB) and a CUDA GPU of 16 GB"]
+fn parks_on_cuda() {
+    let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let reference: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(format!(
+            "{}/testdata/qwen4/long_{}.json",
+            env!("CARGO_MANIFEST_DIR"),
+            env("MOQUI_QWEN4_LONG", 3000)
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let long: Vec<u32> = reference["prompt"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap() as u32)
+        .collect();
+    let device = Device::from_candle(&candle_core::Device::new_cuda(env("MOQUI_QWEN4_CUDA", 0)).unwrap());
+    let placement = Placement {
+        device: device.clone(),
+        cpu_expert_layers: env("MOQUI_QWEN4_CPU_EXPERT_LAYERS", 0),
+        engram_cache: 0,
+        decode_threads: moqui_ml::ops::qwen4::model::default_decode_threads(),
+        split: split_from_env(),
+        mtp: true,
+        kv_cache: kv_cache_from_env(),
+        qsa: std::env::var_os("MOQUI_QWEN4_DENSE").is_none(),
+    };
+    let mut model = Qwen4::load_on(&shard("UD-Q4_K_XL", 1), &shard("UD-Q4_K_XL", 2), &placement).unwrap();
+    model.prefill_chunk = 512;
+    let opts = moqui_ml::ops::SampleOptions {
+        temperature: 1.0,
+        top_k: Some(20),
+        top_p: Some(0.95),
+        ..Default::default()
+    };
+    let (cut, n) = (long.len() - 500, 48);
+    let max_len = long.len() + 2 * n + 64;
+    let decode = |c: &mut moqui_ml::ops::qwen4::Context, until: usize, out: &mut Vec<u32>| {
+        while out.len() < until {
+            out.extend(c.step(&model, &opts, 2).unwrap());
+        }
+    };
+    // Never parked: the messages to `cut`, the rest, then 2n tokens; and from the snapshot at `cut` the rest again.
+    let (want, want_again) = {
+        let root = model.context(max_len, 7).unwrap();
+        let mut whole = root.snapshot().unwrap();
+        whole.prefill(&model, &long[..cut]).unwrap();
+        let mut at_cut = whole.snapshot().unwrap();
+        whole.prefill(&model, &long[cut..]).unwrap();
+        let mut want = Vec::new();
+        decode(&mut whole, 2 * n, &mut want);
+        at_cut.prefill(&model, &long[cut..]).unwrap();
+        let mut want_again = Vec::new();
+        decode(&mut at_cut, n, &mut want_again);
+        (want, want_again)
+    };
+
+    // Parked after n tokens, with its snapshot; another conversation in the same caches; resumed.
+    let root = model.context(max_len, 7).unwrap();
+    let mut a = root.snapshot().unwrap();
+    a.prefill(&model, &long[..cut]).unwrap();
+    let base = a.snapshot().unwrap();
+    a.prefill(&model, &long[cut..]).unwrap();
+    let mut got = Vec::new();
+    decode(&mut a, n, &mut got);
+    let started = std::time::Instant::now();
+    let parked = a.park(&model, None).unwrap();
+    let parked_base = base.park(&model, Some(&parked)).unwrap();
+    let park_s = started.elapsed().as_secs_f32();
+    assert!(
+        parked_base.shares_caches(&parked),
+        "the snapshot takes the conversation's copy of the caches"
+    );
+    println!(
+        "parked {} and {} tokens in {park_s:.3}s: caches {:.1} MB, states {:.1} and {:.1} MB",
+        parked.len(),
+        parked_base.len(),
+        parked.cache_bytes() as f64 / 1e6,
+        parked.bytes() as f64 / 1e6,
+        parked_base.bytes() as f64 / 1e6
+    );
+    drop((a, base));
+    let mut other = root.snapshot().unwrap();
+    other.prefill(&model, REFERENCE[0].prompt).unwrap();
+    let mut out = Vec::new();
+    decode(&mut other, n, &mut out);
+    drop(other);
+    let started = std::time::Instant::now();
+    let mut a = parked.resume(&model, &root).unwrap();
+    println!("resumed in {:.3}s", started.elapsed().as_secs_f32());
+    decode(&mut a, 2 * n, &mut got);
+    got.truncate(2 * n);
+    assert_eq!(
+        got,
+        want[..2 * n],
+        "the resumed conversation goes on as one never parked"
+    );
+    // Its snapshot, resumed after the conversation went on in the caches past it.
+    let mut b = parked_base.resume(&model, &root).unwrap();
+    b.prefill(&model, &long[cut..]).unwrap();
+    let mut again = Vec::new();
+    decode(&mut b, n, &mut again);
+    again.truncate(n);
+    assert_eq!(
+        again,
+        want_again[..n],
+        "the resumed snapshot goes on as one never parked"
+    );
+}
+
 /// Past QSA's 2048 positions: 3000 tokens of text (`testdata/qwen4/long_3000.json`; `MOQUI_QWEN4_LONG=12000` for
 /// 12000), then llama.cpp's 32 greedy tokens after them fed in, our log probabilities against llama.cpp's (QSA too).
 /// `MOQUI_QWEN4_DENSE` runs every position's attention instead, to compare; the placement as `decode_on_cuda`'s
@@ -1121,8 +1239,8 @@ fn needle_on_cuda() {
 
 /// The chat contract through the session engine (plans/Qwen4-Local.md §5): `ml/qwen4.js` over `ec.ml.Qwen4`, admitted
 /// as a model that places itself, on `cuda:0` with a second GPU where there is one. Greedy turns of one conversation
-/// (the second going on from the first's kept context), a tool call held to its grammar, a sampled reply with the
-/// block drafting, a thinking reply. `MOQUI_QWEN4_CONTEXT` (32768) and `MOQUI_QWEN4_KV` (`auto`) set the context.
+/// (the second going on from the first's kept context), a tool call held to its grammar (another conversation, which
+/// parks the first), the first's third turn (resumed), a sampled reply with the block drafting, a thinking reply. `MOQUI_QWEN4_CONTEXT` (32768) and `MOQUI_QWEN4_KV` (`auto`) set the context.
 #[cfg(feature = "cuda")]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB), a CUDA GPU of 16 GB and about 20 GB of memory"]
@@ -1232,8 +1350,8 @@ fn chat_on_cuda() {
     assert_eq!(first["finish"], "stop", "{first}");
     messages.push(json!({"role": "assistant", "content": text}));
     messages.push(user("And of Italy? One word."));
-    let (text, second) = generate(Value::Array(messages.clone()), greedy);
-    assert!(text.contains("Rome"), "{second}");
+    let (rome, second) = generate(Value::Array(messages.clone()), greedy.clone());
+    assert!(rome.contains("Rome"), "{second}");
     let cached = second["usage"]["cached"].as_u64().unwrap();
     assert!(cached >= first["usage"]["input"].as_u64().unwrap(), "{second}");
 
@@ -1253,6 +1371,24 @@ fn chat_on_cuda() {
     let parsed: Value = serde_json::from_str(inner.trim()).unwrap_or_else(|e| panic!("{e}: {inner:?}"));
     assert_eq!(parsed["name"], "get_weather", "{parsed}");
     assert_eq!(parsed["arguments"]["unit"], "celsius", "{parsed}");
+
+    // The first conversation again: the tool call's parked it, and its next turn resumes it.
+    assert!(call["timings"]["park_ms"].is_number(), "{call}");
+    messages.push(json!({"role": "assistant", "content": rome}));
+    messages.push(user("And of Spain? One word."));
+    let (text, third) = generate(Value::Array(messages.clone()), greedy);
+    assert!(text.contains("Madrid"), "{third}");
+    assert!(third["timings"]["resume_ms"].is_number(), "{third}");
+    assert!(
+        third["usage"]["cached"].as_u64().unwrap() >= second["usage"]["input"].as_u64().unwrap(),
+        "{third}"
+    );
+    let Ok(Response::Info(info)) = session.call(Request::Info) else {
+        panic!("info")
+    };
+    println!("caches {}", info["caches"]);
+    assert_eq!(info["caches"]["conversations"], 2, "{info}");
+    assert_eq!(info["caches"]["parked"], 1, "{info}");
 
     // Sampled at the model card's settings, the block drafting.
     let (_, sampled) = generate(

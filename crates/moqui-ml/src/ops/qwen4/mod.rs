@@ -37,7 +37,7 @@ pub mod qsa;
 pub mod row_cache;
 
 pub use attention::{Attention, AttentionState};
-pub use context::Context;
+pub use context::{Context, Parked};
 pub use delta_net::{DeltaState, GatedDeltaNet};
 pub use engram::{EngramTable, ENGRAM_TENSOR};
 pub use hyper::{combine, HyperConnection, Mix};

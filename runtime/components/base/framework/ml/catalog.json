@@ -779,7 +779,7 @@
       "id": "qwen4-35b-a3b-ud-q4_k_xl",
       "mode": "chat",
       "name": "Qwen4 35B-A3B (UD-Q4_K_XL)",
-      "description": "A large mixture-of-experts chat model (35B weights, about 3B active a token) at about 4.5 bits, for tool use, coding and long documents: on one or two CUDA GPUs of 16 GB, the experts that do not fit in RAM, its multi-token prediction drafting 2 tokens a step. 131072 tokens of context by default; 262144 with the fp8 cache (kv_cache) on two GPUs. Sampling at the model card's settings, by thinking or not.",
+      "description": "A large mixture-of-experts chat model (35B weights, about 3B active a token) at about 4.5 bits, for tool use, coding and long documents: on one or two CUDA GPUs of 16 GB, the experts that do not fit in RAM, its multi-token prediction drafting 2 tokens a step. 131072 tokens of context by default; 262144 with the fp8 cache (kv_cache) on two GPUs. Conversations past the one on the GPUs are parked in RAM (parked_mb) and resumed when they go on. Sampling at the model card's settings, by thinking or not.",
       "script": "component://framework/ml/qwen4.js",
       "settings": {
         "places_itself": true,
@@ -787,7 +787,9 @@
         "kv_cache": "auto",
         "second_device": "auto",
         "mtp_drafts": 2,
-        "top_k": 20
+        "top_k": 20,
+        "contexts": 1,
+        "parked_mb": 8192
       },
       "repository": "unsloth/Qwen4-35B-A3B-GGUF",
       "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",

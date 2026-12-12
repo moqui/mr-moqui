@@ -100,6 +100,8 @@ pub struct PlacementConfig {
     pub reserve: u64,
     /// Tokens the attention cache is sized for.
     pub context: usize,
+    /// The contexts on the device at once, each with its caches for [`Self::context`] (others are parked in RAM).
+    pub contexts: usize,
     /// The longest piece a prompt is run in; it bounds the working area.
     pub prefill_chunk: usize,
     /// The layers, from the first, whose experts stay on the CPU; `None` to fit as many on the device as the budget
@@ -127,6 +129,7 @@ impl Default for PlacementConfig {
             device_memory: None,
             reserve: GIB / 2,
             context: 8192,
+            contexts: 1,
             prefill_chunk: 512,
             cpu_expert_layers: None,
             engram_cache: 0,
@@ -313,10 +316,15 @@ pub fn cache_bytes(config: &PlacementConfig, at_f32: u64) -> u64 {
     at_f32 / 4 * config.kv_cache.bytes()
 }
 
+/// The positions the caches hold: the context's, for each context on the device.
+fn cached_tokens(config: &PlacementConfig) -> u64 {
+    config.context as u64 * config.contexts.max(1) as u64
+}
+
 /// The MTP block on the device, with its cache for the context, where the config loads it.
 fn mtp_bytes(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
     if config.mtp {
-        sizes.mtp + cache_bytes(config, sizes.mtp_kv_per_token) * config.context as u64
+        sizes.mtp + cache_bytes(config, sizes.mtp_kv_per_token) * cached_tokens(config)
     } else {
         0
     }
@@ -338,7 +346,7 @@ impl Plan {
         };
         let fixed = sizes.dense
             + (cache_bytes(config, sizes.kv_per_token) + sizes.layer_index_per_token.iter().sum::<u64>())
-                * config.context as u64
+                * cached_tokens(config)
             + sizes.state
             + WORK_PER_TOKEN * config.prefill_chunk as u64
             + RUNTIME
@@ -411,7 +419,7 @@ impl Plan {
             }
         };
         let second_budget = second_free.unwrap_or(0).saturating_sub(config.reserve);
-        let context = config.context as u64;
+        let context = cached_tokens(config);
         let layer = |l: usize| {
             sizes.layer_dense[l]
                 + sizes.experts[l]

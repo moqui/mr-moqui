@@ -22,20 +22,26 @@
 //   replaces it). The context is `max_tokens` (an admin's `contextLength`), 8192 when not set; the attention cache is
 //   allocated for all of it at load, so the plan refuses a context that does not fit. The placement settings:
 //   `kv_cache` (`auto`, `f32`, `f16`, `fp8`), `second_device` (`auto`: another CUDA GPU when the first lacks room;
-//   `none`; `cuda:N`), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`, `reserve_mb`, `decode_threads`, and
-//   `mtp_drafts` (tokens the block drafts a step, 2; 0 loads no block).
+//   `none`; `cuda:N`), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`, `reserve_mb`, `decode_threads`,
+//   `mtp_drafts` (tokens the block drafts a step, 2; 0 loads no block), and `contexts` (conversations held on the
+//   device at once, each with its caches for the whole context, 1).
 // - **Sampling.** `temperature`, `top_k`, `top_p`, `min_p`, `presence_penalty` and `repetition_penalty`, each a call
 //   option or a setting; the defaults are the model card's: thinking 1.0, 20, 0.95, 0, 0, 1; without thinking 0.7,
 //   20, 0.8, 0, 1.5, 1. With the block, the drafts are kept by speculative sampling, so the reply follows the main
 //   model's distribution. While a tool call's or a schema's grammar holds the reply, a token at a time, no drafts.
-// - **The cache between turns.** The model holds one conversation's context (the cache is allocated once, for the
-//   whole context): the conversation's, `cache`, kept after the call, with a snapshot of it where the messages end
-//   (before the generation prompt), where a next turn's prompt starts when the template renders the reply otherwise
-//   (Qwen's drops the reasoning of earlier turns). A call of the same key goes on from the longer of the two that its
-//   prompt starts with; a call of another key, or none, starts from the beginning and the kept one goes. The recurrent
-//   layers' state cannot be cut back, so only a whole kept context or the snapshot is taken, never a part.
+// - **The cache between turns.** A call's conversation (its key, `cache`) is kept after it: the whole of it, with a
+//   snapshot where the messages end (before the generation prompt), where a next turn's prompt starts when the template
+//   renders the reply otherwise (Qwen's drops the reasoning of earlier turns). A call of the same key goes on from the
+//   longer of the two that its prompt starts with. The recurrent layers' state cannot be cut back, so only a whole kept
+//   context or the snapshot is taken, never a part.
+// - **Several conversations.** `contexts` conversations stay on the device (each context's caches are allocated at
+//   load); a call for another takes the place of the one used longest ago, which is parked in RAM (its states, and its
+//   caches as far as it goes) and resumed into a free place when its key comes again. `parked_mb` (8192) bounds the
+//   RAM the parked ones take; past it the one used longest ago goes (its next call starts from the beginning). 0 parks
+//   none.
 //
-// The result has chat.js's fields, and `mtp`: `{steps, drafted, accepted}` of the block over the call.
+// The result has chat.js's fields, and `mtp`: `{steps, drafted, accepted}` of the block over the call; its timings
+// add `park_ms` and `resume_ms` where it parked another conversation or resumed its own.
 
 ;(() => {
 const C = ec.ml.require("lib/chat_text.js")
@@ -57,10 +63,12 @@ function load(weights, conf) {
     const engram = file_of(weights, c.engram, /-00002-of-00002\.gguf$/, "engram")
     const context = pick("max_tokens", {}, c, 8192)
     const drafts = pick("mtp_drafts", {}, c, 2)
+    const contexts = Math.max(1, Math.floor(pick("contexts", {}, c, 1)))
     const q = new ec.ml.Qwen4(body, engram, {
         device: c.device,
         second_device: c.second_device,
         context,
+        contexts,
         kv_cache: c.kv_cache,
         mtp: drafts > 0,
         prefill_chunk: c.prefill_chunk,
@@ -77,15 +85,21 @@ function load(weights, conf) {
         const id = tok.token_to_id(text)
         if (id !== null) eos.add(id)
     }
+    const slots = []
+    // every conversation is a snapshot of a slot's context, or resumed into its caches: the caches allocated once
+    for (let i = 0; i < contexts; i++) slots.push({root: q.context(), key: null})
     return C.chat_model(tok, template, c, {
         q,
-        // every conversation is a snapshot of this one: the caches allocated once
-        root: q.context(),
+        slots,
         eos,
         context,
         drafts,
         architecture: "qwen4",
-        kept: null
+        // key -> {key, live, base, slot, parked, used}: on the device in `slot` (live, base), or parked
+        // ({live, base, bytes})
+        conversations: new Map(),
+        parked_bytes: 0,
+        parked_budget: Math.max(0, pick("parked_mb", {}, c, 8192)) * 1048576
     })
 }
 
@@ -97,36 +111,105 @@ function info(model) {
         architecture: model.architecture,
         vocab: model.tok.vocab_size,
         plan: model.q.plan,
-        caches: {conversations: model.kept ? 1 : 0, bytes: 0, budget: 0}
+        caches: {
+            conversations: model.conversations.size,
+            resident: model.slots.filter(slot => slot.key !== null).length,
+            parked: Array.from(model.conversations.values()).filter(conv => conv.parked).length,
+            bytes: model.parked_bytes,
+            budget: model.parked_budget
+        }
     }
 }
 
-// The context to go on from for `key`'s prompt `ids`: the kept conversation's (the whole of it, or its snapshot where
-// its messages end) when the prompt starts with it and goes past it, else a fresh one; `common` its tokens.
-function take_context(model, key, ids) {
-    const kept = key && model.kept && model.kept.key === key ? model.kept : null
+// A conversation forgotten: its place on the device freed, its parked copy's bytes no longer counted.
+function drop(model, conv) {
+    model.conversations.delete(conv.key)
+    if (conv.parked) model.parked_bytes -= conv.parked.bytes
+    else if (conv.slot >= 0 && model.slots[conv.slot].key === conv.key) model.slots[conv.slot].key = null
+}
+
+// The resident conversation `conv` parked in RAM, its place freed; dropped when the budget has no room or the copy
+// fails (logged), and the parked used longest ago dropped until the rest fit.
+function park(model, conv, t) {
+    drop(model, conv)
+    if (model.parked_budget <= 0) return
+    const started = Date.now()
+    let live, base
+    try {
+        live = conv.live.park()
+        base = conv.base ? conv.base.park(live) : null
+    } catch (e) {
+        ec.logger.error(`qwen4: parking conversation ${conv.key} failed, so it goes (its next call starts over): ${e}`)
+        return
+    }
+    t.park_ms = (t.park_ms || 0) + Date.now() - started
+    const shared = base && base.shares_caches(live)
+    const bytes = live.bytes + live.cache_bytes + (base ? base.bytes + (shared ? 0 : base.cache_bytes) : 0)
+    conv.slot = -1
+    conv.live = null
+    conv.base = null
+    conv.parked = {live, base, bytes}
+    model.conversations.set(conv.key, conv)
+    model.parked_bytes += bytes
+    const parked = Array.from(model.conversations.values())
+        .filter(c => c.parked)
+        .sort((a, b) => a.used - b.used)
+    for (const old of parked) {
+        if (model.parked_bytes <= model.parked_budget) break
+        drop(model, old)
+    }
+}
+
+// A place on the device: a free one, else the one whose conversation was used longest ago, that conversation parked.
+function free_slot(model, t) {
+    const free = model.slots.findIndex(slot => slot.key === null)
+    if (free >= 0) return free
+    let oldest = null
+    for (const slot of model.slots) {
+        const conv = model.conversations.get(slot.key)
+        if (!oldest || conv.used < oldest.used) oldest = conv
+    }
+    const at = oldest.slot
+    park(model, oldest, t)
+    return at
+}
+
+// The context to go on from for `key`'s prompt `ids`, and its place on the device: the kept conversation's (the whole
+// of it, or its snapshot where its messages end, resumed when parked) when the prompt starts with it and goes past it,
+// else a fresh one; `common` its tokens. The conversation is taken out of the kept ones (the call keeps it again).
+function take_context(model, key, ids, t) {
+    const kept = key ? model.conversations.get(key) || null : null
+    const own = kept ? (kept.parked ? kept.parked : kept) : null
     let best = null
-    for (const ctx of kept ? [kept.live, kept.base] : []) {
+    for (const ctx of own ? [own.live, own.base] : []) {
         if (!ctx) continue
         const tokens = ctx.tokens
         if (tokens.length >= ids.length || C.common_prefix(tokens, ids) < tokens.length) continue
         if (!best || tokens.length > best.tokens.length) best = {ctx, tokens}
     }
     if (!best) {
-        // going on from the beginning writes over the kept conversation's caches
-        model.kept = null
-        return {ctx: model.root.snapshot(), common: 0, base: null}
+        // going on from the beginning writes over its place's caches
+        if (kept) drop(model, kept)
+        const slot = free_slot(model, t)
+        return {ctx: model.slots[slot].root.snapshot(), common: 0, base: null, slot}
     }
-    const ctx = best.ctx
+    let ctx = best.ctx
+    let slot = kept.slot
+    // the snapshot stays good when the whole conversation goes on on the device (it is a prefix of it)
+    const base = !kept.parked && ctx === kept.live ? kept.base : null
+    drop(model, kept)
+    if (kept.parked) {
+        slot = free_slot(model, t)
+        const started = Date.now()
+        ctx = ctx.resume(model.slots[slot].root)
+        t.resume_ms = Date.now() - started
+    }
     let common = best.tokens.length
     if (ctx.pending !== null) {
         if (ctx.pending === ids[common] && common + 1 < ids.length) common++
         else ctx.drop_pending()
     }
-    // the snapshot stays good when the whole conversation goes on (it is a prefix of it); not the other way
-    const base = ctx === kept.live ? kept.base : null
-    model.kept = null
-    return {ctx, common, base}
+    return {ctx, common, base, slot}
 }
 
 function prefill(ctx, ids) {
@@ -157,8 +240,14 @@ function generate(model, messages, opts, onToken) {
     const given_seed = pick("seed", o, c, null)
     const seed = given(given_seed) ? given_seed : Math.floor(Math.random() * 4294967296)
     const key = typeof o.cache === "string" && o.cache ? o.cache : null
+    const moves = {}
     const result = (text, finish, cached, output, reasoning, t, mtp) => {
-        const out = {text, finish, usage: {input: ids.length, cached, output, reasoning}, timings: t || {}}
+        const out = {
+            text,
+            finish,
+            usage: {input: ids.length, cached, output, reasoning},
+            timings: Object.assign({}, t || {}, moves)
+        }
         if (mtp) out.mtp = mtp
         if (o.echo) out.prompt = {text: prompt.text, ids}
         return out
@@ -166,7 +255,7 @@ function generate(model, messages, opts, onToken) {
     if (ids.length >= model.context) return result("", "context_overflow", 0, 0, 0)
     const room = Math.min(max_new, model.context - ids.length)
 
-    const taken = take_context(model, key, ids)
+    const taken = take_context(model, key, ids, moves)
     const ctx = taken.ctx
     const common = taken.common
     let base = taken.base
@@ -203,7 +292,10 @@ function generate(model, messages, opts, onToken) {
         }
     }
     const done = r.end()
-    if (key) model.kept = {key, live: ctx, base}
+    if (key) {
+        model.conversations.set(key, {key, live: ctx, base, slot: taken.slot, parked: null, used: Date.now()})
+        model.slots[taken.slot].key = key
+    }
     const after = ctx.stats
     const decode_ms = Date.now() - started - prefill_ms
     return result(
@@ -223,7 +315,7 @@ function generate(model, messages, opts, onToken) {
     )
 }
 
-// The next caller gets the model with the conversation it keeps.
+// The next caller gets the model with the conversations it keeps.
 function reset(model) {
     return model
 }

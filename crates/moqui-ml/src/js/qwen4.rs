@@ -13,16 +13,21 @@
  */
 
 //! Qwen4 (plans/Qwen4-Local.md §5): the whole model in Rust ([`crate::ops::qwen4`]), a model script in control.
-//! `ec.ml.Qwen4(body, engram, {device, second_device, context, kv_cache, mtp, prefill_chunk, cpu_expert_layers,
-//! engram_cache_mb, reserve_mb, decode_threads})` loads it, placed by its own plan over the device, a second GPU and
-//! the RAM; `model.context({seed})` gives a `Qwen4Context` for the model's context length, its caches allocated then.
-//! A context's `snapshot()` shares them (only one of a context and its snapshots goes on), so a script makes one
-//! context and a snapshot of it for each sequence. A context runs a prompt in (`prefill(ids)`), decodes a step at a
-//! time (`step({temperature, top_k, top_p, min_p, presence_penalty, repetition_penalty, drafts})`, the tokens the step
-//! decides), and gives the next token's logits to a caller choosing it itself (`logits()`, then `accept(id)`).
+//! `ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
+//! cpu_expert_layers, engram_cache_mb, reserve_mb, decode_threads})` loads it, placed by its own plan over the device, a
+//! second GPU and the RAM (with room for the caches of `contexts` contexts, 1); `model.context({seed})` gives a
+//! `Qwen4Context` for the model's context length, its caches allocated then. A context's `snapshot()` shares them (only
+//! one of a context and its snapshots goes on), so a script makes one context and a snapshot of it for each sequence. A
+//! context runs a prompt in (`prefill(ids)`), decodes a step at a time (`step({temperature, top_k, top_p, min_p,
+//! presence_penalty, repetition_penalty, drafts})`, the tokens the step decides), and gives the next token's logits to
+//! a caller choosing it itself (`logits()`, then `accept(id)`).
+//!
+//! A context's `park(sharing)` copies it to host memory, a `Qwen4Parked` (its caches' copy taken from `sharing`, one
+//! parked with it, where that holds it), and `parked.resume(slot)` writes it back into the caches of `slot`, a context,
+//! giving a context that shares them as a snapshot does.
 //!
 //! The model and its contexts declare no bytes to the collector: the weights are admission's, and a context's caches
-//! are on the GPU, sized once for the context length.
+//! are on the GPU, sized once for the context length. A parked context declares its host bytes.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -36,7 +41,7 @@ use super::convert::{arg_string, arg_usize, get_bool, get_num, get_string, numbe
 use super::generate::sample_options;
 use super::tensor::wrap;
 use super::{class, func, getter, weights, Fail, Ml, Res};
-use crate::ops::qwen4::{Context, KvCache, PlacementConfig, Qwen4};
+use crate::ops::qwen4::{Context, KvCache, Parked, PlacementConfig, Qwen4};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -45,6 +50,8 @@ struct Model {
     model: Rc<Qwen4>,
     plan: String,
     context: usize,
+    /// The contexts the plan left room for on the device.
+    contexts: usize,
     /// The body's metadata, for its tokenizer and chat template.
     meta: BTreeMap<String, GgufValue>,
 }
@@ -55,9 +62,20 @@ struct Sequence {
     context: RefCell<Context>,
 }
 
+/// A parked context and its model.
+struct ParkedSequence {
+    model: Rc<Qwen4>,
+    parked: Parked,
+}
+
 fn this_model(s: &mut Scope<'_>, what: &str) -> Res<Rc<Model>> {
     s.this_host_data::<Model>()?
         .ok_or_else(|| Fail::Type(format!("Qwen4.{what}: the receiver is not an ec.ml.Qwen4")))
+}
+
+fn this_parked(s: &mut Scope<'_>, what: &str) -> Res<Rc<ParkedSequence>> {
+    s.this_host_data::<ParkedSequence>()?
+        .ok_or_else(|| Fail::Type(format!("Qwen4Parked.{what}: the receiver is not a Qwen4Parked")))
 }
 
 fn this_sequence(s: &mut Scope<'_>, what: &str) -> Res<Rc<Sequence>> {
@@ -92,6 +110,9 @@ fn placement(s: &mut Scope<'_>, ml: &Ml, o: Option<&ObjectRef>) -> Res<Placement
     }
     if let Some(n) = get_num(s, o, "context")? {
         config.context = n.max(1.0) as usize;
+    }
+    if let Some(n) = get_num(s, o, "contexts")? {
+        config.contexts = n.max(1.0) as usize;
     }
     if let Some(name) = get_string(s, o, "kv_cache")? {
         config.kv_cache = KvCache::parse(&name).map_err(|e| Fail::Range(format!("Qwen4: kv_cache: {e}")))?;
@@ -165,6 +186,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
                 model: Rc::new(model),
                 plan,
                 context: config.context,
+                contexts: config.contexts,
                 meta,
             },
             Some(&made_model),
@@ -207,6 +229,9 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     })?;
     getter(context, ml, &model_proto, "context_length", |s, _| {
         Ok(Value::from(this_model(s, "context_length")?.context as f64))
+    })?;
+    getter(context, ml, &model_proto, "contexts", |s, _| {
+        Ok(Value::from(this_model(s, "contexts")?.contexts as f64))
     })?;
     getter(context, ml, &model_proto, "mtp", |s, _| {
         Ok(Value::Bool(this_model(s, "mtp")?.model.mtp.is_some()))
@@ -287,6 +312,62 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let stats = this_sequence(s, "stats")?.context.borrow().stats();
         let json = serde_json::json!({"steps": stats.steps, "drafted": stats.drafted, "accepted": stats.accepted});
         super::convert::json_to_js(s, &json)
+    })?;
+
+    let parked_proto = ml.protos.qwen4_parked.clone();
+    let made_parked = parked_proto.clone();
+    func(context, ml, &sequence_proto, "park", 1, move |s, _| {
+        let q = this_sequence(s, "park")?;
+        let sharing = s.arg_host_data::<ParkedSequence>(0)?;
+        let parked = q.context.borrow().park(&q.model, sharing.as_ref().map(|p| &p.parked))?;
+        let shared = sharing.as_ref().is_some_and(|p| parked.shares_caches(&p.parked));
+        let bytes = parked.bytes() + if shared { 0 } else { parked.cache_bytes() };
+        Ok(Value::Object(s.new_host_object_sized(
+            ParkedSequence {
+                model: Rc::clone(&q.model),
+                parked,
+            },
+            Some(&made_parked),
+            bytes as usize,
+        )?))
+    })?;
+    let made_resumed = sequence_proto.clone();
+    func(context, ml, &parked_proto, "resume", 1, move |s, _| {
+        let p = this_parked(s, "resume")?;
+        let slot = s
+            .arg_host_data::<Sequence>(0)?
+            .ok_or_else(|| Fail::Type("Qwen4Parked.resume: the slot is not a Qwen4Context".to_string()))?;
+        let context = p.parked.resume(&p.model, &slot.context.borrow())?;
+        Ok(Value::Object(s.new_host_object_sized(
+            Sequence {
+                model: Rc::clone(&p.model),
+                context: RefCell::new(context),
+            },
+            Some(&made_resumed),
+            0,
+        )?))
+    })?;
+    func(context, ml, &parked_proto, "shares_caches", 1, |s, _| {
+        let p = this_parked(s, "shares_caches")?;
+        let other = s.arg_host_data::<ParkedSequence>(0)?;
+        Ok(Value::Bool(other.is_some_and(|o| p.parked.shares_caches(&o.parked))))
+    })?;
+    getter(context, ml, &parked_proto, "tokens", |s, _| {
+        let ids = this_parked(s, "tokens")?.parked.tokens().to_vec();
+        ids_value(s, &ids)
+    })?;
+    getter(context, ml, &parked_proto, "pending", |s, _| {
+        let pending = this_parked(s, "pending")?.parked.pending();
+        Ok(pending.map_or(Value::Null, |id| Value::from(id as f64)))
+    })?;
+    getter(context, ml, &parked_proto, "length", |s, _| {
+        Ok(Value::from(this_parked(s, "length")?.parked.len() as f64))
+    })?;
+    getter(context, ml, &parked_proto, "bytes", |s, _| {
+        Ok(Value::from(this_parked(s, "bytes")?.parked.bytes() as f64))
+    })?;
+    getter(context, ml, &parked_proto, "cache_bytes", |s, _| {
+        Ok(Value::from(this_parked(s, "cache_bytes")?.parked.cache_bytes() as f64))
     })?;
     Ok(())
 }

@@ -29,6 +29,9 @@
 //! So of a context and its snapshots only one goes on at a time: going on with one writes over what the others hold
 //! past the point they share. A context made once for a model's whole context length, and a snapshot of it for each
 //! sequence, allocates the caches once.
+//!
+//! **Parking.** [`Context::park`] copies a context to host memory, so its caches can hold another's;
+//! [`Parked::resume`] writes it back into a context's caches (see the `park` module).
 
 use super::model::{MixerState, Qwen4, Qwen4State};
 use super::mtp::{DraftStats, MtpState};
@@ -39,6 +42,10 @@ use crate::ops::sample::{
 use crate::tensor::{DType, Tensor};
 
 const OP: &str = "qwen4.context";
+
+#[path = "park.rs"]
+mod park;
+pub use park::Parked;
 
 /// The most tokens the block drafts a step.
 pub const MAX_DRAFTS: usize = 8;
@@ -68,6 +75,8 @@ pub struct Context {
     rng: Sampler,
     max_len: usize,
     stats: DraftStats,
+    /// Names the attention caches, which snapshots share ([`Parked`]).
+    caches: u64,
 }
 
 impl Qwen4 {
@@ -91,6 +100,7 @@ impl Qwen4 {
             rng: Sampler::new(seed),
             max_len,
             stats: DraftStats::default(),
+            caches: park::new_caches(),
         })
     }
 }
