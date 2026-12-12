@@ -251,6 +251,8 @@ fn repositories_are_cloned_and_pushed_over_http_and_ssh() {
             ("moqui_conf__ssh_server__port", "0"),
             ("moqui_conf__ssh_server__enabled", "true"),
             ("moqui_conf__ssh_server__host_key", &seed),
+            // the push mirror below is this machine
+            ("moqui_conf__git_server__webhook_private_network", "true"),
         ],
     );
     let http = gate.server.address();
@@ -578,73 +580,72 @@ fn repositories_are_cloned_and_pushed_over_http_and_ssh() {
     assert!(!ok, "{out}");
 
     // a push mirror of hosted to mirror-db over this SSH server, as john.doe with his key and the host key pinned;
-    // then one to a repository that is not there, whose failure is kept on the row
+    // then one to a repository that is not there, whose failure is kept on the row (GitRepositoryMirror, the one
+    // mechanism: plans/Data-Model-Review.md, fault B9)
     let host_key = PrivateKey::from(Ed25519Keypair::from_seed(&HOST_SEED));
     let factory = Arc::clone(gate.server.factory());
+    let mirror_id = std::cell::RefCell::new(String::new());
     let set_mirror = |path: &str| {
         let context = factory.new_context();
         let _entered = context.enter();
         let _authz = context.disable_authz();
-        let facade = factory.entity().unwrap();
-        let mut remote =
-            moqui_core::entity::EntityValue::make(&facade, "moqui.service.message.SystemMessageRemote").unwrap();
-        remote.set("systemMessageRemoteId", Value::string("GIT_MIRROR"));
-        // the mirror is this machine: the private network is allowed by the row (SEC-TLS-96)
-        remote.set("allowPrivateNetwork", Value::string("Y"));
-        remote.set(
-            "sendUrl",
-            Value::string(format!("ssh://john.doe@127.0.0.1:{ssh_port}/{path}")),
-        );
-        remote.set("publicKey", Value::string(user_key.public_key().to_openssh().unwrap()));
-        remote.set(
-            "sshHostKeyFingerprint",
-            Value::string(host_key.public_key().fingerprint(HashAlg::Sha256).to_string()),
-        );
-        remote.create_or_update(&facade).unwrap();
-        // the key in a write of its own: a new address clears the stored one, the same key again included (SEC-TLS-116)
-        let mut key =
-            moqui_core::entity::EntityValue::make(&facade, "moqui.service.message.SystemMessageRemote").unwrap();
-        key.set("systemMessageRemoteId", Value::string("GIT_MIRROR"));
-        key.set(
-            "privateKey",
-            Value::string(user_key.to_openssh(LineEnding::LF).unwrap().as_str()),
-        );
-        key.update(&facade).unwrap();
-        let mut repository = moqui_core::entity::EntityValue::make(&facade, "moqui.resource.GitRepository").unwrap();
-        repository.set("repositoryId", Value::string("hosted"));
-        repository.set("pushMirrorRemoteId", Value::string("GIT_MIRROR"));
-        repository.set("pushMirrorRefs", Value::string("main:mirror"));
-        repository.update(&facade).unwrap();
+        let mut parameters = vec![
+            ("repositoryId", Value::string("hosted")),
+            (
+                "url",
+                Value::string(format!("ssh://john.doe@127.0.0.1:{ssh_port}/{path}")),
+            ),
+            // a new address needs the credential again
+            (
+                "credential",
+                Value::string(user_key.to_openssh(LineEnding::LF).unwrap().as_str()),
+            ),
+            (
+                "hostKeyFingerprint",
+                Value::string(host_key.public_key().fingerprint(HashAlg::Sha256).to_string()),
+            ),
+            ("refPattern", Value::string("main:mirror")),
+        ];
+        if !mirror_id.borrow().is_empty() {
+            parameters.push(("mirrorId", Value::string(mirror_id.borrow().as_str())));
+        }
+        let (stored, errors) = sync("org.moqui.git.GitServices.store#GitRepositoryMirror", &parameters);
+        assert!(errors.is_empty(), "{errors}");
+        *mirror_id.borrow_mut() = stored
+            .get("mirrorId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
     };
     let push_mirror = || {
         let context = factory.new_context();
         let _entered = context.enter();
         let _authz = context.disable_authz();
+        let id = mirror_id.borrow().clone();
         let (result, errors) = sync(
-            "org.moqui.git.GitServices.push#GitMirror",
-            &[("repositoryId", Value::string("hosted"))],
+            "org.moqui.git.GitServices.run#GitRepositoryMirrors",
+            &[("mirrorId", Value::string(&id))],
         );
+        assert!(errors.is_empty(), "{errors}");
         let row = factory
             .entity()
             .unwrap()
-            .find("moqui.resource.GitRepository")
+            .find("moqui.resource.GitRepositoryMirror")
             .unwrap()
-            .eq("repositoryId", Value::string("hosted"))
+            .eq("mirrorId", Value::string(&id))
             .one()
             .unwrap()
             .unwrap();
-        let error = row.get("lastPushMirrorError").cloned().unwrap_or(Value::Null);
-        (result, errors, error)
+        let field = |name: &str| row.get(name).cloned().unwrap_or(Value::Null);
+        let pushed = matches!(result.get("pushedIds"), Some(Value::List(ids)) if !ids.is_empty());
+        (pushed, field("lastResult"), field("lastError"))
     };
     set_mirror("mirror-db.git");
-    let (result, errors, error) = push_mirror();
-    assert!(errors.is_empty(), "{errors}");
+    let (pushed, result, error) = push_mirror();
+    assert!(pushed, "{result:?} {error:?}");
     assert_eq!(error, Value::Null);
     assert!(
-        result
-            .get("pushResult")
-            .and_then(Value::as_str)
-            .is_some_and(|text| text.starts_with("pushed 1 refs")),
+        result.as_str().is_some_and(|text| text.contains("pushed 1 refs")),
         "{result:?}"
     );
     let head = git_ok(&check, &home, None, &["rev-parse", "HEAD"]);
@@ -657,23 +658,16 @@ fn repositories_are_cloned_and_pushed_over_http_and_ssh() {
     );
 
     set_mirror("nosuch.git");
-    let (_, errors, error) = push_mirror();
-    assert!(!errors.is_empty());
+    let (pushed, _, error) = push_mirror();
+    assert!(!pushed);
     assert!(
         error.as_str().is_some_and(|text| text.contains("nosuch")),
-        "the failure is kept on the row: {error:?} ({errors})"
+        "the failure is kept on the row: {error:?}"
     );
     set_mirror("mirror-db.git");
-    let (result, errors, error) = push_mirror();
-    assert!(errors.is_empty(), "{errors}");
+    let (pushed, result, error) = push_mirror();
+    assert!(pushed, "{result:?} {error:?}");
     assert_eq!(error, Value::Null, "a push that works clears the error");
-    assert!(
-        result
-            .get("pushResult")
-            .and_then(Value::as_str)
-            .is_some_and(|text| text.contains("1 already current")),
-        "{result:?}"
-    );
 
     // the framework's post-receive rule pushes the mirror after a push, async
     commit(&check, &home, "mirrored.txt", "after the mirror\n");

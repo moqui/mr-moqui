@@ -55,8 +55,8 @@ fn services_that_trusted_their_caller_check_it() {
     let (fixture, _) = site("trust-rights");
     let repo = [("repositoryId", s("site"))];
 
-    // the delete right, as a push mirror's rows: export, fetch and the older push mirror
-    for service in ["export#GitRepository", "fetch#GitRepository", "push#GitMirror"] {
+    // the delete right, as a push mirror's rows: export and fetch
+    for service in ["export#GitRepository", "fetch#GitRepository"] {
         let (_, errors) = call(&fixture, READER, &git(service), &repo);
         assert!(errors.contains("may not delete"), "{service}: {errors}");
     }
