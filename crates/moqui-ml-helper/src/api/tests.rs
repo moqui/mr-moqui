@@ -511,6 +511,14 @@ fn the_bounds_refuse_what_is_past_them() {
     let over = served.post("/v1/chat/completions", &big);
     assert_eq!(over.status, 413);
     assert_eq!(over.json()["error"]["code"], "request_too_large");
+    let body = big.to_string();
+    let chunked = exchange(
+        served.connect(),
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: helper\r\nConnection: close\r\nContent-Type: application/json\r\n\
+         Transfer-Encoding: chunked\r\n\r\n",
+        format!("{:x}\r\n{body}\r\n0\r\n\r\n", body.len()).as_bytes(),
+    );
+    assert_eq!(chunked.status, 413);
     // moqui-ml-api's bounds: more tools than a request may offer
     let tools: Vec<Json> = (0..129)
         .map(|n| json!({"type": "function", "function": {"name": format!("t{n}")}}))
