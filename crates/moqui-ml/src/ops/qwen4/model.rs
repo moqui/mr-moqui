@@ -661,6 +661,21 @@ impl Qwen4 {
                     let second_free = crate::device::gpu_memory(s).and_then(|m| m.available_bytes);
                     Plan::split(config, &sizes, free, second_free)?
                 }
+                // Metal's memory is the system's; an override of the experts' placement is planned as on any GPU.
+                None if device.is_metal() && config.cpu_expert_layers.is_none() => {
+                    let available = crate::hardware::memory().available_bytes;
+                    let plan = Plan::shared(config, &sizes, free, available)?;
+                    let need = plan.fixed + plan.device_experts;
+                    if available.is_some_and(|a| need > a) {
+                        tracing::warn!(
+                            "Qwen4 takes {:.1} GB of memory, more than the {:.1} GB the system has available: other \
+                             programs' memory is compressed or swapped for it",
+                            need as f64 / (1u64 << 30) as f64,
+                            available.unwrap_or(0) as f64 / (1u64 << 30) as f64
+                        );
+                    }
+                    plan
+                }
                 None => Plan::new(config, &sizes, free)?,
             }
         };

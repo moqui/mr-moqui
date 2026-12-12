@@ -217,3 +217,7 @@ Our own backend in the fork, shaped like the CUDA work: `candle-core`'s `vulkan`
 | RH5 | The downloads: release builds of each helper package, with `glslc` | The packages are published with a release |
 
 These phases do not wait on V1 to V5, except that the Vulkan package needs V6. RH1 and RH2 can go first or alongside.
+
+The user, 2026-12-12: off loopback, `moqui-ml-helper serve` refuses to start unless Landlock and seccomp hold. On
+macOS and Windows, which have neither, it serves off loopback only with `--allow-unconfined`. That stays required
+there, with no default exemption.

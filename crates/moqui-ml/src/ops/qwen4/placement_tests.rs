@@ -329,3 +329,42 @@ fn on_two_gpus_the_chosen_contexts_fit_both() {
     assert!(plan.second_used <= plan.second_budget);
     assert_eq!(plan.second_budget, 8 * GIB - two.reserve);
 }
+
+#[test]
+fn a_gpu_that_shares_the_ram_holds_the_model_whole_or_refuses_it() {
+    let shared = PlacementConfig {
+        prefill_chunk: 0,
+        reserve: GIB,
+        ..PlacementConfig::default()
+    };
+    // 2 GB of dense weights, 4 of experts and the run's own.
+    let need = 6 * GIB + RUNTIME;
+    let plan = Plan::shared(&shared, &sizes(), Some(need + GIB), Some(need)).unwrap();
+    assert_eq!((plan.cpu_expert_layers, plan.host_experts, plan.prompt_copy), (0, 0, 0));
+    assert_eq!(plan.fixed + plan.device_experts, need);
+    // A little more than the system has available is had by compressing others' pages; more is refused.
+    Plan::shared(&shared, &sizes(), Some(need + GIB), Some(need - SHARED_SLACK)).unwrap();
+    let err = Plan::shared(&shared, &sizes(), Some(need + GIB), Some(need - SHARED_SLACK - 1))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("needs 6.2 GB") && err.contains("4.7 GB of RAM available"),
+        "{err}"
+    );
+    // The working set bounds it as any GPU's memory does, and a budget given wins.
+    Plan::shared(&shared, &sizes(), Some(need), Some(64 * GIB)).unwrap_err();
+    let given = PlacementConfig {
+        device_memory: Some(need),
+        ..shared
+    };
+    Plan::shared(&given, &sizes(), None, None).unwrap();
+}
+
+#[test]
+fn on_a_gpu_that_shares_the_ram_the_chosen_contexts_fit_beside_the_whole_model() {
+    // The whole model (6 GB with the first context's 1.25) and 2 GB a context past the first: 10 GB holds two.
+    let plan = Plan::shared(&auto(10 * GIB + RUNTIME), &with_cache(), None, None).unwrap();
+    assert_eq!((plan.contexts, plan.contexts_chosen), (2, true));
+    assert_eq!((plan.cpu_expert_layers, plan.cache), (0, 2 * GIB));
+    assert!(plan.fixed + plan.device_experts <= plan.budget);
+}
