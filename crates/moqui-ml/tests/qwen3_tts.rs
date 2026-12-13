@@ -951,12 +951,14 @@ fn the_real_model_computes_the_references_logits_and_greedy_codes() {
         } else {
             // bf16's drift is the checkpoint's on either engine (on the M1 Pro, 2026-12-07: candle's Metal 368/384,
             // Burn's Metal 363/384, both greedy past 3 frames; on the RTX 5070 Ti, 2026-12-09: candle's CUDA 355/384,
-            // which still speaks the sentence in its usual length)
+            // which still speaks the sentence in its usual length; 2026-12-12: candle's CUDA 361/384, candle's Vulkan
+            // 366/384, the RADV iGPU 360/384)
             assert!(
                 agree * 100 >= total * 92,
                 "{name}: teacher-forced top-1 {agree}/{total}"
             );
         }
+        common::print_vulkan_fallbacks(&name, device);
         drop(session);
         engine.shutdown();
     }
@@ -1057,6 +1059,7 @@ fn the_real_model_speaks_a_sentence_in_real_time_or_not() {
             assert_eq!(r["reason"], "end", "the end of speech came");
             assert!((3.0..=8.0).contains(&seconds), "{seconds} s of speech");
             assert!(rms > 0.01, "RMS {rms}");
+            common::print_vulkan_fallbacks(&name, device);
             drop(session);
             engine.shutdown();
         }

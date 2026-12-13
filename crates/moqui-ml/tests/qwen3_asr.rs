@@ -1084,6 +1084,7 @@ fn the_real_qwen3_asr_transcribes_as_the_reference_does() {
             let error = wer(&final_text, &fogg_text).min(wer(&final_text, FOGG_SPOKEN));
             assert!(error <= 0.1, "{name}: {final_text:?}");
         }
+        common::print_vulkan_fallbacks(&name, device);
         drop(session);
         engine.shutdown();
     }
