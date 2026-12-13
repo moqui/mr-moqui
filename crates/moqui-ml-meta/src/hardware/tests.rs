@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::linux::{parse_cpuinfo, parse_meminfo};
+use super::linux::{parse_cpuinfo, parse_meminfo, with_cgroup};
 use super::macos::{parse_sysctl, parse_vm_stat};
 use super::*;
 
@@ -152,6 +152,27 @@ fn linux_proc_files_parse() {
     let memory = parse_meminfo("MemTotal:       16384000 kB\nMemFree:  100 kB\nMemAvailable:    8192000 kB\n");
     assert_eq!(memory.total_bytes, Some(16_384_000 * 1024));
     assert_eq!(memory.available_bytes, Some(8_192_000 * 1024));
+}
+
+/// Mapped file pages a loaded model holds are taken out of `MemAvailable`, which counts them free, but not out of a
+/// cgroup limit's room, whose `memory.current` counts them used already: taken out of whichever figure is smaller,
+/// they would be counted twice under a container's limit.
+#[test]
+fn mapped_pages_come_out_of_meminfo_alone() {
+    const GIB: u64 = 1 << 30;
+    let meminfo = Memory {
+        total_bytes: Some(64 * GIB),
+        available_bytes: Some(40 * GIB),
+    };
+    let plain = with_cgroup(meminfo, 4 * GIB, None, None);
+    assert_eq!(plain.available_bytes, Some(36 * GIB));
+    // a limit of 16 GiB with 10 in use (the mapped pages among them): its 6 left stand
+    let limited = with_cgroup(meminfo, 4 * GIB, Some(16 * GIB), Some(10 * GIB));
+    assert_eq!(limited.available_bytes, Some(6 * GIB));
+    assert_eq!(limited.total_bytes, Some(16 * GIB));
+    // a limit with more room than the host has: the host's figure, less the mapped pages
+    let roomy = with_cgroup(meminfo, 4 * GIB, Some(60 * GIB), Some(2 * GIB));
+    assert_eq!(roomy.available_bytes, Some(36 * GIB));
 }
 
 #[test]

@@ -602,7 +602,7 @@ bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 # MIT OR Apache-2.0; already in the tree under candle.
 rayon = "1.12"
 # A GGUF's CPU tensors borrowed from a read-only map of the file instead of copied (moqui-ml src/weights/gguf.rs,
-# plans/Candle-Upstream.md B), and its read-ahead advice. MIT OR Apache-2.0; already in the tree under candle.
+# plans/Candle-Upstream.md B). MIT OR Apache-2.0; already in the tree under candle.
 memmap2 = "0.9"
 # The Metal device's name and working set for moqui-ml's hardware report, in a metal build only. MIT; the release candle's
 # metal feature already links.

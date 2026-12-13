@@ -35,9 +35,10 @@ fn engine_on(host_available: u64, gpu_free: &Arc<AtomicU64>) -> Engine {
         ..EngineConfig::default()
     };
     let hooks = EngineHooks {
-        memory: Arc::new(move || Memory {
+        // as /proc/meminfo's MemAvailable reads with no cgroup limit: mapped pages are counted free there
+        memory: Arc::new(move |mapped| Memory {
             total_bytes: Some(64 * GIB),
-            available_bytes: Some(host_available),
+            available_bytes: Some(host_available.saturating_sub(mapped)),
         }),
         device_memory: Arc::new(move |_| {
             Some(Memory {
@@ -265,7 +266,7 @@ fn idle_sessions_are_unloaded_only_when_that_makes_room() {
             ..EngineConfig::default()
         },
         EngineHooks {
-            memory: Arc::new(|| Memory {
+            memory: Arc::new(|_| Memory {
                 total_bytes: Some(64 * GIB),
                 available_bytes: Some(60 * GIB),
             }),
@@ -346,7 +347,7 @@ fn the_memory_cap_counts_the_hosts_part_alone() {
             ..EngineConfig::default()
         },
         EngineHooks {
-            memory: Arc::new(|| Memory {
+            memory: Arc::new(|_| Memory {
                 total_bytes: Some(64 * GIB),
                 available_bytes: Some(60 * GIB),
             }),

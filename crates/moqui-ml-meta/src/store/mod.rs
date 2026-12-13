@@ -934,7 +934,9 @@ impl Store {
                 actual,
             });
         }
-        fs::rename(&part, path).map_err(io_error(path))
+        fs::rename(&part, path).map_err(io_error(path))?;
+        read_only(path);
+        Ok(())
     }
 
     /// `path`, which exists, resolved and held inside `within` (itself resolved).
@@ -1035,6 +1037,23 @@ fn part_path(path: &Path) -> PathBuf {
 /// The bytes of a regular `.part` file (a link counts as none).
 fn part_len(path: &Path) -> u64 {
     fs::symlink_metadata(part_path(path)).map_or(0, |m| if m.file_type().is_file() { m.len() } else { 0 })
+}
+
+/// Makes a file the store wrote and checked read-only (0444, Unix): the engine maps a loaded model's weights, and a file
+/// overwritten in place under a map faults the process (docs/ai/Built-In-Models.md, The store). A copy over it by
+/// someone not root then fails, or with `cp -f` unlinks it first, which a map outlives; the store itself replaces a file
+/// by renaming over it and removes one by unlinking, both of which the directory's permissions decide. Not on Windows,
+/// where a read-only file cannot be removed. A failure is logged and the file left as it is.
+fn read_only(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(0o444)) {
+            tracing::warn!("{} is left writable: {error}", path.display());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 /// The model directories being fetched in this process: a second fetch of one is refused while the first runs.

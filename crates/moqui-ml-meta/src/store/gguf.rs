@@ -15,7 +15,8 @@
 //! A GGUF's metadata, read without the engine (plans/archive/ML-Helper.md §2.1): the server sizes a chat model added by
 //! hand from it (plans/archive/Machine-Learning.md §2.11, "Adding one") while the engine runs in a helper. Only the
 //! key/value header is read, each length bounded by the file's size, so a crafted file is refused rather than read
-//! past its end or into memory it does not have; the tensors are never read.
+//! past its end or into memory it does not have; the tensors are never read. The tensor table is read for the bytes of
+//! the quantized tensors ([`quantized_bytes`]), which the engine maps on the CPU rather than copies.
 
 use std::collections::BTreeMap;
 use std::io::{BufReader, Read, Seek};
@@ -69,8 +70,69 @@ pub fn chat_working_bytes(path: &Path, context: u64) -> Option<u64> {
         .checked_add(256 << 20)
 }
 
-/// The metadata of the GGUF at `path` (versions 2 and 3), or `None` when it is not one or does not read.
-fn metadata(path: &Path) -> Option<BTreeMap<String, Value>> {
+/// The most dimensions a tensor has (ggml's `GGML_MAX_DIMS`).
+const MAX_DIMS: u32 = 4;
+
+/// The bytes of the quantized tensors of the GGUF at `path`, by its tensor table (each tensor's elements over its type's
+/// block, times the block's bytes): what a load on the CPU maps rather than copies, while its f32, f16 and bf16 tensors
+/// are dequantized into memory of their own. The metadata is passed over, not kept, so a tokenizer's vocabulary costs
+/// only its reading. `None` when the file is not a GGUF, does not read, or has a type not known here.
+pub fn quantized_bytes(path: &Path) -> Option<u64> {
+    let (mut reader, tensors, entries) = open(path)?;
+    for _ in 0..entries {
+        let len = reader.u64()?;
+        reader.skip(len)?;
+        let kind = u32::from_le_bytes(reader.bytes()?);
+        // an array's strings are passed over, its numbers read one by one
+        reader.value(kind, true)?;
+    }
+    let mut total = 0u64;
+    for _ in 0..tensors {
+        let len = reader.u64()?;
+        reader.skip(len)?;
+        let dims = u32::from_le_bytes(reader.bytes()?);
+        if dims > MAX_DIMS {
+            return None;
+        }
+        let mut elements = 1u64;
+        for _ in 0..dims {
+            elements = elements.checked_mul(reader.u64()?)?;
+        }
+        let kind = u32::from_le_bytes(reader.bytes()?);
+        let _offset = reader.u64()?;
+        let (block, bytes) = block_of(kind)?;
+        if bytes > 0 {
+            total = total.saturating_add((elements / block).checked_mul(bytes)?);
+        }
+    }
+    Some(total)
+}
+
+/// A GGUF tensor type's block (elements) and its bytes; 0 bytes for the dense types (f32, f16, bf16), which are not
+/// counted. ggml's `type_traits`.
+fn block_of(kind: u32) -> Option<(u64, u64)> {
+    Some(match kind {
+        0 | 1 | 30 => (1, 0),
+        2 => (32, 18),
+        3 => (32, 20),
+        6 => (32, 22),
+        7 => (32, 24),
+        8 => (32, 34),
+        9 => (32, 36),
+        10 => (256, 84),
+        11 => (256, 110),
+        12 => (256, 144),
+        13 => (256, 176),
+        14 => (256, 210),
+        15 => (256, 292),
+        20 => (32, 18),
+        23 => (256, 136),
+        _ => return None,
+    })
+}
+
+/// The GGUF at `path` (versions 2 and 3) opened past its magic and version, with its tensor and metadata counts.
+fn open(path: &Path) -> Option<(Reader<BufReader<std::fs::File>>, u64, u64)> {
     let file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let mut reader = Reader {
@@ -84,11 +146,17 @@ fn metadata(path: &Path) -> Option<BTreeMap<String, Value>> {
     if !(2..=3).contains(&version) {
         return None;
     }
-    let _tensors = reader.u64()?;
+    let tensors = reader.u64()?;
     let entries = reader.u64()?;
     if entries > MAX_ENTRIES {
         return None;
     }
+    Some((reader, tensors, entries))
+}
+
+/// The metadata of the GGUF at `path` (versions 2 and 3), or `None` when it is not one or does not read.
+fn metadata(path: &Path) -> Option<BTreeMap<String, Value>> {
+    let (mut reader, _tensors, entries) = open(path)?;
     let mut meta = BTreeMap::new();
     for _ in 0..entries {
         let key = reader.string()?;

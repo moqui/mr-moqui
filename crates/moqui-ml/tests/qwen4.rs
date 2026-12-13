@@ -236,6 +236,19 @@ fn reads_the_files_and_the_engram() {
             *types.entry(format!("{:?}", info.ggml_dtype)).or_insert(0) += 1;
         }
         println!("{quant}: {} tensors {types:?}", content.tensor_infos.len());
+        // the store's lean reader of the tensor table (what admission counts mapped) agrees with candle's sizes
+        use candle_core::quantized::GgmlDType;
+        let quantized: u64 = content
+            .tensor_infos
+            .values()
+            .filter(|i| !matches!(i.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16))
+            .map(|i| (i.shape.elem_count() / i.ggml_dtype.block_size() * i.ggml_dtype.type_size()) as u64)
+            .sum();
+        assert_eq!(
+            moqui_ml::store::gguf::quantized_bytes(&path),
+            Some(quantized),
+            "{quant}"
+        );
         hashes.push(hash(&content));
     }
     assert_eq!(hashes[0], hashes[1]);

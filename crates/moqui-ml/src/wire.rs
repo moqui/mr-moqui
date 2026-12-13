@@ -87,6 +87,7 @@ impl From<EngineConfig> for w::EngineConfig {
             load_timeout: c.load_timeout,
             stop_grace: c.stop_grace,
             heap_floor_mb: c.heap_floor_mb,
+            map_weights: c.map_weights,
         }
     }
 }
@@ -112,6 +113,7 @@ impl From<w::EngineConfig> for EngineConfig {
             load_timeout: c.load_timeout,
             stop_grace: c.stop_grace,
             heap_floor_mb: c.heap_floor_mb,
+            map_weights: c.map_weights,
         }
     }
 }

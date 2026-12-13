@@ -54,14 +54,24 @@ pub(crate) fn parse_cpuinfo(text: &str) -> (Option<String>, Option<usize>) {
     (model.or(fallback), physical)
 }
 
-pub(super) fn memory() -> Memory {
-    let mut memory = fs::read_to_string("/proc/meminfo")
+pub(super) fn memory(mapped: u64) -> Memory {
+    let meminfo = fs::read_to_string("/proc/meminfo")
         .map(|text| parse_meminfo(&text))
         .unwrap_or_default();
-    // Under a cgroup v2 limit the limit is what this process can have.
     let cgroup = Path::new("/sys/fs/cgroup");
     let max = read_u64(&cgroup.join("memory.max"));
     let current = read_u64(&cgroup.join("memory.current"));
+    with_cgroup(meminfo, mapped, max, current)
+}
+
+/// `meminfo`'s figures with `mapped` bytes of mapped file pages taken out of `MemAvailable` (which counts them free), and
+/// under a cgroup v2 limit (`max`, with `current` in use, page cache included) the limit's room where it is smaller.
+pub(crate) fn with_cgroup(meminfo: Memory, mapped: u64, max: Option<u64>, current: Option<u64>) -> Memory {
+    let mut memory = Memory {
+        total_bytes: meminfo.total_bytes,
+        available_bytes: meminfo.available_bytes.map(|a| a.saturating_sub(mapped)),
+    };
+    // Under a cgroup v2 limit the limit is what this process can have.
     if let Some(max) = max {
         memory.total_bytes = Some(memory.total_bytes.map_or(max, |total| total.min(max)));
         if let Some(current) = current {

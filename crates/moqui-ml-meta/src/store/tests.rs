@@ -176,6 +176,14 @@ fn a_fetch_lays_out_files_reports_progress_and_verifies() {
         store.need(&model, HeldOn::Gpu).weights_bytes
     );
     let path = store.file_path("tiny", "model.safetensors").expect("path");
+    // read-only once checked (Unix), so a copy over a loaded model's mapped file fails rather than faulting it; the
+    // store still removes it (an unlink)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o777, 0o444);
+    }
     assert_eq!(weight_bytes(&path, Some("bf16"), true).expect("bf16"), 4 * 8 * 2);
     assert_eq!(weight_bytes(&path, None, false).expect("own"), 4 * 8 * 2);
     store.remove("tiny").expect("removes");
@@ -482,6 +490,8 @@ fn a_files_location_of_its_own_takes_the_place_of_the_store() {
         "the catalog's files alone"
     );
     // a file there that is not the catalog's is the admin's: reported by verify, never removed or replaced
+    // replaced, as an admin replaces a file the store made read-only
+    std::fs::remove_file(own.join("tok/vocab.txt")).expect("replace");
     std::fs::write(own.join("tok/vocab.txt"), b"a\nc\n").expect("changed");
     let Err(StoreError::Verify { kept, removed, .. }) = store.verify(&model) else {
         panic!("not the catalog's");
@@ -867,6 +877,11 @@ fn a_part_that_is_a_link_is_replaced_and_one_model_fetches_once_at_a_time() {
     let path = store.file_path("linked-part", "merges.txt").expect("path");
     assert_eq!(sha256_memo(&path).expect("memo"), sha(&body));
     std::thread::sleep(std::time::Duration::from_millis(5));
+    // written in place (the store left it read-only)
+    let mut writable = std::fs::metadata(&path).expect("meta").permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    writable.set_readonly(false);
+    std::fs::set_permissions(&path, writable).expect("writable");
     std::fs::write(&path, b"MERGES").expect("changed");
     assert_eq!(sha256_memo(&path).expect("memo"), sha(b"MERGES"));
 }

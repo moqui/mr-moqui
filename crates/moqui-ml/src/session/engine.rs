@@ -129,6 +129,8 @@ pub struct EngineConfig {
     pub stop_grace: Duration,
     /// A session's script heap before its working memory: see [`script_heap_bytes`].
     pub heap_floor_mb: u64,
+    /// `ml@map-weights`: a GGUF's CPU tensors mapped from the file rather than copied (weights/gguf.rs; on Unix only).
+    pub map_weights: bool,
 }
 
 impl Default for EngineConfig {
@@ -152,6 +154,7 @@ impl Default for EngineConfig {
             load_timeout: Duration::from_secs(600),
             stop_grace: Duration::from_secs(2),
             heap_floor_mb: 256,
+            map_weights: true,
         }
     }
 }
@@ -163,10 +166,15 @@ pub type ModelLogger = Arc<dyn Fn(&str, LogLevel, &str) + Send + Sync>;
 #[derive(Clone)]
 pub struct EngineHooks {
     pub logger: ModelLogger,
-    pub memory: Arc<dyn Fn() -> Memory + Send + Sync>,
+    /// The host's memory now, with the bytes loaded models hold as mapped file pages ([`State::mapped_held`]) taken
+    /// out of an available figure that counts the page cache as free ([`hardware::memory_less_mapped`]).
+    pub memory: HostMemory,
     /// A GPU's memory now ([`device::gpu_memory`]; a test's own); `None` where it is not known.
     pub device_memory: DeviceMemory,
 }
+
+/// How the engine reads the host's memory ([`EngineHooks::memory`]), given the mapped bytes loaded models hold.
+pub type HostMemory = Arc<dyn Fn(u64) -> Memory + Send + Sync>;
 
 /// How the engine reads a GPU's memory ([`EngineHooks::device_memory`]).
 pub type DeviceMemory = Arc<dyn Fn(&Device) -> Option<Memory> + Send + Sync>;
@@ -181,7 +189,7 @@ impl Default for EngineHooks {
                 LogLevel::Warn => tracing::warn!(model, "{text}"),
                 LogLevel::Error => tracing::error!(model, "{text}"),
             }),
-            memory: Arc::new(hardware::memory),
+            memory: Arc::new(hardware::memory_less_mapped),
             device_memory: Arc::new(device::gpu_memory),
         }
     }
@@ -565,8 +573,8 @@ struct Inner {
     handles: AtomicUsize,
     /// What a spec needs on a GPU, by its key, the GPU and the need it came with ([`Inner::placement`]).
     gpu_needs: Mutex<HashMap<String, Need>>,
-    /// What a model that places itself keeps in RAM as its file's pages, by its key and device ([`Inner::placement`]).
-    self_mapped: Mutex<HashMap<String, u64>>,
+    /// What a model keeps on the host as its files' mapped pages, by its key and device ([`Inner::mapped_bytes`]).
+    mapped_bytes: Mutex<HashMap<String, u64>>,
 }
 
 fn lock_map<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -652,6 +660,7 @@ impl Engine {
     pub fn new(config: EngineConfig, hooks: EngineHooks) -> Engine {
         let mut config = config;
         let compute_threads = super::pool::init_compute_pool(config.threads);
+        crate::weights::gguf::set_map_weights(config.map_weights);
         // GPU kernels compiled once per machine, under the models (a resolved location: a relative one, the default a
         // test leaves, keeps no cache)
         if config.models_location.is_absolute() {
@@ -681,7 +690,7 @@ impl Engine {
             workers: Arc::default(),
             handles: AtomicUsize::new(1),
             gpu_needs: Mutex::new(HashMap::new()),
-            self_mapped: Mutex::new(HashMap::new()),
+            mapped_bytes: Mutex::new(HashMap::new()),
         });
         if inner.config.idle_unload_minutes > 0 {
             let weak = Arc::downgrade(&inner);
@@ -965,7 +974,7 @@ impl Engine {
     /// How a model with `need` would fit now (System's mark); `model` is its id, whose loaded weights are shared.
     pub fn fit(&self, model: &str, need: &Need) -> Fit {
         let st = self.inner.lock();
-        let memory = (self.inner.hooks.memory)();
+        let memory = (self.inner.hooks.memory)(st.mapped_held());
         let limit = self.inner.limit();
         let shared = st.slots.iter().any(|s| s.model == model);
         let need_now = if shared { need.working_bytes } else { need.total() };
@@ -976,8 +985,7 @@ impl Engine {
         if ceiling.is_some_and(|c| need.total() > c) {
             return Fit::TooLarge;
         }
-        let available = memory.available_bytes.map(|a| a.saturating_sub(st.mapped_held()));
-        let free = match (available, limit.map(|l| l.saturating_sub(st.host_held()))) {
+        let free = match (memory.available_bytes, limit.map(|l| l.saturating_sub(st.host_held()))) {
             (Some(a), Some(l)) => Some(a.min(l)),
             (a, l) => a.or(l),
         };
@@ -993,7 +1001,9 @@ impl Engine {
     pub fn fit_spec(&self, spec: &ModelSpec) -> FitReport {
         let inner = &self.inner;
         let host = |need: Need| {
-            let memory = (inner.hooks.memory)();
+            // the figure admission reads: less the mapped weights of loaded models
+            let mapped = inner.lock().mapped_held();
+            let memory = (inner.hooks.memory)(mapped);
             FitReport {
                 fit: self.fit(&spec.id, &need),
                 device: None,
@@ -1267,14 +1277,15 @@ fn places_itself(spec: &ModelSpec) -> bool {
     spec.settings.get("places_itself").and_then(serde_json::Value::as_bool) == Some(true)
 }
 
-/// The bytes of `spec`'s GGUF files, which a load on the CPU maps rather than copies (weights/gguf.rs); a file not
-/// there counts none.
-fn gguf_bytes(spec: &ModelSpec) -> u64 {
-    spec.files
-        .iter()
-        .filter(|f| extension(f) == "gguf")
-        .filter_map(|f| std::fs::metadata(spec.dir.join(f)).ok())
-        .fold(0u64, |sum, meta| sum.saturating_add(meta.len()))
+/// The bytes of the quantized tensors of `spec`'s GGUF files, which a load on the CPU maps rather than copies
+/// (weights/gguf.rs; its f32, f16 and bf16 tensors are dequantized into memory of its own); `None` when a header does
+/// not read (a file not there yet).
+fn gguf_quantized_bytes(spec: &ModelSpec) -> Option<u64> {
+    let mut total = 0u64;
+    for file in spec.files.iter().filter(|f| extension(f) == "gguf") {
+        total = total.saturating_add(crate::weights::gguf::quantized_bytes(&spec.dir.join(file))?);
+    }
+    Some(total)
 }
 
 /// The sessions that share one loaded model of `spec` at once, before it loads: its settings' `contexts` (1, a whole
@@ -1389,7 +1400,7 @@ impl Inner {
                     working_bytes: working_of(&spec.need) + parked_bytes(spec) + setting_mb(spec, "engram_cache_mb"),
                     exact: true,
                 },
-                mapped: self.self_mapped(spec, device),
+                mapped: self.mapped_bytes(spec, device),
             };
         }
         if device.is_cpu() {
@@ -1397,7 +1408,7 @@ impl Inner {
             return Placement {
                 gpu: None,
                 need,
-                mapped: gguf_bytes(spec).min(need.weights_bytes),
+                mapped: self.mapped_bytes(spec, device),
             };
         }
         let gpu = device::device_name(device);
@@ -1432,18 +1443,41 @@ impl Inner {
         }
     }
 
-    /// What a model that places itself keeps in RAM as its file's pages on `device`: by its plan, the experts it leaves
-    /// there. Read from its file's header once for its key and device (a plan made again at its load may differ a
-    /// little with the GPU's free memory then).
-    fn self_mapped(&self, spec: &ModelSpec, device: &Device) -> u64 {
+    /// What `spec` keeps on the host as its files' mapped pages when it loads on `device`, the CPU (none on another,
+    /// whose tensors are read and uploaded): a GGUF's quantized tensors ([`gguf_quantized_bytes`]); for a model that
+    /// places itself (Qwen4) the experts its plan leaves in RAM, or on the CPU every quantized tensor of its body (its
+    /// engram is read by row, not mapped). Nothing where mapping is off (`ml@map-weights`, a system other than Unix).
+    /// The x86 and arm64 repacks of a 2-D matrix leave its blocks read once and evictable, yet they are counted, as the
+    /// copied blocks were before mapping; the experts are read from their blocks on every CPU (moe_swiglu_cpu,
+    /// indexed_matmul_t), never packed.
+    ///
+    /// Read from the files' headers once for the spec's key and device and kept for the engine's life; a self-placed
+    /// model's figure is its first plan's, which a plan made again at its load (against the GPUs' free memory then) may
+    /// change a little.
+    fn mapped_bytes(&self, spec: &ModelSpec, device: &Device) -> u64 {
+        if !crate::weights::gguf::maps_weights() {
+            return 0;
+        }
         let key = format!("{}\u{1}{}", spec.key(), device::device_name(device));
-        if let Some(mapped) = lock_map(&self.self_mapped).get(&key) {
+        if let Some(mapped) = lock_map(&self.mapped_bytes).get(&key) {
             return *mapped;
         }
-        let mapped = self_plan(spec, device)
-            .filter(|plan| plan.refused.is_none())
-            .map_or(0, |plan| plan.host_experts);
-        lock_map(&self.self_mapped).insert(key, mapped);
+        let mapped = if !places_itself(spec) {
+            if !device.is_cpu() {
+                return 0;
+            }
+            gguf_quantized_bytes(spec)
+        } else if device.is_cpu() {
+            crate::ops::qwen4::preview::body_of(&spec.dir, &spec.files, &spec.settings)
+                .and_then(|body| crate::weights::gguf::quantized_bytes(&body))
+        } else {
+            self_plan(spec, device)
+                .filter(|plan| plan.refused.is_none())
+                .map(|plan| plan.host_experts)
+        };
+        // kept only when the files read: one not there yet is read again at the next open
+        let Some(mapped) = mapped else { return 0 };
+        lock_map(&self.mapped_bytes).insert(key, mapped);
         mapped
     }
 
@@ -1618,9 +1652,7 @@ impl Inner {
         let limit = self.limit();
         let need = &place.need;
         let gpu = place.gpu.as_deref();
-        let host_free = (self.hooks.memory)()
-            .available_bytes
-            .map(|a| a.saturating_sub(st.mapped_held()));
+        let host_free = (self.hooks.memory)(st.mapped_held()).available_bytes;
         let gpu_free = gpu
             .and_then(|_| (self.hooks.device_memory)(device))
             .and_then(|memory| memory.available_bytes);

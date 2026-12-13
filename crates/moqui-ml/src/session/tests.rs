@@ -57,7 +57,7 @@ impl Log {
                 assert!(text != "panic now", "the native logger was asked to panic");
                 lines.lock().expect("log").push(format!("{model} {level:?} {text}"));
             }),
-            memory: Arc::new(move || Memory {
+            memory: Arc::new(move |_| Memory {
                 total_bytes: Some(64 << 30),
                 available_bytes: available,
             }),

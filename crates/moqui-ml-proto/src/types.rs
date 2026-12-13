@@ -350,6 +350,13 @@ pub struct EngineConfig {
     pub load_timeout: Duration,
     pub stop_grace: Duration,
     pub heap_floor_mb: u64,
+    /// `ml@map-weights`: a GGUF's CPU tensors mapped from the file, not copied; on when a server before it sent none.
+    #[serde(default = "map_weights_default")]
+    pub map_weights: bool,
+}
+
+fn map_weights_default() -> bool {
+    true
 }
 
 impl Default for EngineConfig {
@@ -374,6 +381,7 @@ impl Default for EngineConfig {
             load_timeout: Duration::from_secs(600),
             stop_grace: Duration::from_secs(2),
             heap_floor_mb: 256,
+            map_weights: true,
         }
     }
 }

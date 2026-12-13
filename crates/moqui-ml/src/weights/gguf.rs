@@ -21,12 +21,15 @@
 //! On the CPU the file is mapped, not read ([`map`], plans/Candle-Upstream.md B): a quantized tensor borrows its blocks
 //! from the map, so they are the file's pages in the page cache, read at their first use, rather than a second copy in
 //! the process's own memory. A GPU's tensors are read from the file and uploaded, so no map holds their pages in the
-//! process once they are there.
+//! process once they are there. Mapping is off with `ml@map-weights` false ([`set_map_weights`]) and on a system other
+//! than Unix (on Windows a mapped file cannot be replaced or removed, which the store does to a loaded model's files),
+//! and a file that cannot be mapped (a filesystem that refuses it) is read instead.
 
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use memmap2::Mmap;
@@ -86,6 +89,41 @@ pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<GgufRead> {
     })
 }
 
+/// `ml@map-weights`: whether a GGUF's CPU tensors are mapped, set once from the engine's settings (one engine a process).
+static MAP_WEIGHTS: AtomicBool = AtomicBool::new(true);
+
+/// Sets `ml@map-weights` for this process's loads ([`MAP_WEIGHTS`]).
+pub fn set_map_weights(on: bool) {
+    MAP_WEIGHTS.store(on, Ordering::Relaxed);
+}
+
+/// Whether a load on the CPU maps its GGUF: `ml@map-weights`, on Unix alone.
+pub(crate) fn maps_weights() -> bool {
+    cfg!(unix) && MAP_WEIGHTS.load(Ordering::Relaxed)
+}
+
+/// `path` mapped for its CPU tensors with its header ([`map`]), or `None` when mapping is off ([`maps_weights`]) or the
+/// file does not map (logged): the caller reads it instead.
+pub(crate) fn map_for_cpu(path: &Path) -> Option<(Content, Arc<Mmap>)> {
+    if !maps_weights() {
+        return None;
+    }
+    match map(path) {
+        Ok(mapped) => Some(mapped),
+        Err(error) => {
+            tracing::warn!("{} is read rather than mapped: {error}", path.display());
+            None
+        }
+    }
+}
+
+/// The bytes of the quantized tensors of the GGUF at `path`: what a load on the CPU leaves mapped ([`map_for_cpu`]),
+/// while its f32, f16 and bf16 tensors are dequantized into the process's own memory. Read from its tensor table with
+/// the metadata passed over (moqui-ml-meta's reader). `None` when the header does not read.
+pub(crate) fn quantized_bytes(path: &Path) -> Option<u64> {
+    moqui_ml_meta::store::gguf::quantized_bytes(path)
+}
+
 /// The GGUF file at `path` mapped read-only, with its header read: [`Content::tensor_mapped`] lends a CPU tensor its
 /// blocks from the map, which the tensor keeps alive, and uploads a GPU's from it.
 pub(crate) fn map(path: &Path) -> Result<(Content, Arc<Mmap>)> {
@@ -105,10 +143,9 @@ enum Source {
 }
 
 impl Source {
-    /// The file at `path` and its header, mapped when `device` is the CPU.
+    /// The file at `path` and its header, mapped when `device` is the CPU and mapping is on ([`map_for_cpu`]).
     fn open(path: &Path, device: &candle_core::Device) -> Result<(Content, Source)> {
-        if device.is_cpu() {
-            let (content, map) = map(path)?;
+        if let Some((content, map)) = device.is_cpu().then(|| map_for_cpu(path)).flatten() {
             return Ok((content, Source::Mapped(map)));
         }
         let mut file = File::open(path).map_err(|e| Error::io(path, e))?;
@@ -117,12 +154,7 @@ impl Source {
     }
 
     /// The tensor `info` (its data at `offset` in the file) on `device`: borrowed from the map on the CPU.
-    fn read(
-        &mut self,
-        info: &TensorInfo,
-        offset: u64,
-        device: &candle_core::Device,
-    ) -> candle_core::Result<QTensor> {
+    fn read(&mut self, info: &TensorInfo, offset: u64, device: &candle_core::Device) -> candle_core::Result<QTensor> {
         match self {
             Source::Mapped(map) => info.read_mapped(map, offset, device),
             Source::Read(file) => info.read(file, offset, device),

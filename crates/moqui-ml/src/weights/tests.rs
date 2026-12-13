@@ -698,8 +698,29 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
     assert_close(&here, &quantized, 0.5, 0.02, "q4k matmul on the test device");
 }
 
+/// What a CPU load leaves mapped is the quantized tensors alone: an f32 one is dequantized into memory of its own.
+#[test]
+fn a_ggufs_mapped_bytes_are_its_quantized_tensors() {
+    let scratch = Scratch::new("gguf-quantized-bytes");
+    let path = scratch.0.join("mixed.gguf");
+    let w = Tensor::from_vec(vec![0.25f32; 4 * 256], (4, 256), &Device::Cpu).unwrap();
+    let q = QTensor::quantize(candle(&w), GgmlDType::Q8_0).unwrap();
+    let norm = QTensor::quantize(
+        candle(&Tensor::new(&[1f32, 2.0, 3.0, 4.0], &Device::Cpu).unwrap()),
+        GgmlDType::F32,
+    )
+    .unwrap();
+    let mut file = std::fs::File::create(&path).unwrap();
+    gguf_file::write(&mut file, &[], &[("w", &q), ("norm", &norm)]).unwrap();
+    drop(file);
+    assert_eq!(super::gguf::quantized_bytes(&path), Some(4 * 8 * 34));
+    assert_eq!(super::gguf::quantized_bytes(&scratch.0.join("absent.gguf")), None);
+}
+
 /// A GGUF's quantized weights on the CPU are mapped from the file (weights/gguf.rs): they outlive its name, as the
 /// store's Remove (an unlink) and a download renamed over it leave a loaded model reading the file it mapped.
+// Unix only: on Windows a GGUF is read, not mapped (a mapped file there is neither replaced nor removed).
+#[cfg(unix)]
 #[test]
 fn a_loaded_ggufs_weights_outlive_its_file_name() {
     let scratch = Scratch::new("gguf-mapped");

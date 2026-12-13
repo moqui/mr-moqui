@@ -325,6 +325,16 @@ Keep it, as `runtime/db`, writable by the server's account alone, on no volume a
 shared by two servers (their caches and probe records are each one machine's). A download or a model added by hand never
 reaches `.kernels`: an id cannot start with `.`, and every file resolves inside its own model's directory.
 
+**Replacing a model's file.** The engine maps a loaded model's GGUF on the CPU ([Admission](#the-engine-and-its-settings),
+`ml@map-weights`), so its file must never be written in place while the model may be loaded: write the new file beside
+it and rename it over the old (a map keeps the old file), or unload the model first. `cp`, `scp` and `rsync --inplace`
+onto a loaded model's file write in place: the helper dies with SIGBUS at the next page it reads past a shorter file's
+end (the desktop and phone apps, which run the engine in their own process, die), and a copy of the same size changes
+the weights under a running model. The store does neither: a download is written beside the file and renamed, Verify
+and Remove unlink, and a file the store wrote and checked is made read-only (0444, Unix), so a copy over it by a user
+other than root fails (`cp -f` unlinks it first, which is safe). On an air-gapped server, copy a model in the same way:
+to a new name, then rename.
+
 ```
 models/
   qwen3-embedding-0.6b/
@@ -415,7 +425,9 @@ An admin gives a directory or a weight file under `ml@models-location` or one of
 one of the components' model scripts, or a `.js` file in the model's own directory. The store finds the safetensors
 and GGUF files there (a sharded checkpoint by its `*.safetensors.index.json`), the `.js` files with their SHA-256, and
 any pickles, which are never loaded. A script from the model's directory is shown with its SHA-256 and confirmed once;
-the model is pinned to that hash, and a changed file is refused until it is confirmed again.
+the model is pinned to that hash, and a changed file is refused until it is confirmed again. Its files are the admin's,
+so the store makes none of them read-only: replace a loaded model's weight file by writing beside it and renaming, or
+unload it first, never by copying over it ([Replacing a model's file](#the-store)).
 
 ## Sessions
 
@@ -515,16 +527,21 @@ environment name, `moqui_conf__ml__download=auto`):
   is measured again from the files. The free memory is read at admission, after any wait for a session thread. Idle
   models are unloaded to make room when that makes it fit; a model that would not fit with them gone is refused with
   the numbers, and none is unloaded for it. System's fit mark (fits, tight, too large) is the same check.
-- **A GGUF's weights on the CPU are its file's pages.** The loader maps the file (`weights/gguf.rs`, candle's
-  `Content::from_mmap`, plans/Candle-Upstream.md B) and a quantized tensor on the CPU borrows its blocks from the map:
-  they are read at their first use and held once, in the page cache, rather than copied into the process beside the
-  cached file; a GPU's tensors are uploaded from the map. The system counts those pages available, and would reclaim
-  them under pressure, so admission takes the mapped weights of loaded models (a GGUF on the CPU at its size, the
-  experts Qwen4's plan keeps in RAM) out of the free memory it reads, as it does the process's own memory. The tiles
-  candle repacks the blocks into at the first multiply (x86 with AVX-512 VNNI, arm64 with DotProd) are the process's
-  own memory and are not counted. A mapped file must not be overwritten in place while it is loaded (a page past a
-  truncated end faults the process): the store writes a download beside the file and renames it, and Verify and Remove
-  unlink, which a map outlives.
+- **A GGUF's weights on the CPU are its file's pages** (`ml@map-weights`, on by default). The loader maps the file
+  (`weights/gguf.rs`, candle's `Content::from_mmap`, plans/Candle-Upstream.md B) and a quantized tensor on the CPU
+  borrows its blocks from the map: they are read at their first use and held once, in the page cache, rather than
+  copied into the process beside the cached file. A GPU's tensors, and f32, f16 and bf16 ones (dequantized), are read
+  into memory of their own; a model wholly on GPUs maps nothing. A file that does not map, or a tensor not aligned for
+  its block type, is read instead. Off with `map-weights="false"` (model files on a network filesystem, where a mapped
+  page can fault when the server goes away), and never on Windows, where a mapped file can be neither replaced nor
+  removed. The system counts mapped pages available, and would reclaim them under pressure, so admission takes the
+  mapped weights of loaded models (a GGUF's quantized tensors on the CPU, the experts Qwen4's plan keeps in RAM, or all
+  of its body's quantized tensors on the CPU) out of Linux's `MemAvailable`; under a cgroup v2 limit, whose
+  `memory.current` counts those pages already, the limit's room is not reduced, and macOS's figure (free, inactive and
+  speculative pages) leaves them out by itself. System's fit and its free figure are the same check. The tiles candle
+  repacks a matrix's blocks into at the first multiply (x86 with AVX-512 VNNI, arm64 with DotProd) are the process's
+  own memory and are not counted, as before; the blocks they were made from are counted, though read once. A mapped
+  file must not be overwritten in place while it is loaded ([Replacing a model's file](#the-store)).
 - **A model sessions share** (its catalog settings' `batches`: Qwen4) is loaded once for up to `contexts` sessions
   (with none set, as many as its loaded model says, its `contexts`: Qwen4's plan chooses them at its load; one until
   it has loaded),
@@ -1009,6 +1026,11 @@ sets its context, `settingsJson` the sampling settings and `working_memory_mb`. 
 speed, which Installed then shows. Another architecture's GGUF (Gemma, Phi) keeps llama.cpp's names, which the script
 does not read. Its spec is kept while its row and the size and time of its location,
 directory and script are unchanged; the session hashes the script bytes it runs at every open.
+
+**Updating its files.** The engine maps a GGUF loaded on the CPU, so a new version of the file goes in beside the old
+and is renamed over it (or the model is unloaded first, on the Installed tab): copying over a loaded file with `cp`,
+`scp` or `rsync --inplace` takes the helper down, or the desktop app with it, and a copy of the same size changes the
+weights of the running model ([Replacing a model's file](#the-store)).
 
 ## On the desktop
 

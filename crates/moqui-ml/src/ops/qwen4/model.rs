@@ -44,13 +44,15 @@ use crate::tensor::{DType, Device, Tensor};
 
 const OP: &str = "qwen4.model";
 
-/// A GGUF body being read: its header, its file mapped for the CPU's tensors (the experts a [`Placement`] leaves there,
-/// which borrow their blocks from the map: crate::weights::gguf::map), and open for a GPU's, read and uploaded, so the
-/// map holds none of their pages.
+/// A GGUF body being read: its header, and its file, read for a GPU's tensors and the dense ones (dequantized into
+/// memory of their own) and mapped at the first quantized tensor kept on the CPU (the experts a [`Placement`] leaves
+/// there, which borrow their blocks from the map: crate::weights::gguf::map_for_cpu). A model wholly on GPUs is never
+/// mapped, and the map holds none of a GPU's pages.
 struct Gguf {
     path: PathBuf,
-    map: Arc<memmap2::Mmap>,
     file: File,
+    /// The map, once a CPU tensor asked for it: `Some(None)` when mapping is off or the file does not map (it is read).
+    map: Option<Option<Arc<memmap2::Mmap>>>,
     content: Content,
     /// Where the dense weights go.
     device: Device,
@@ -58,15 +60,15 @@ struct Gguf {
 
 impl Gguf {
     fn open(path: &Path, device: &Device) -> Result<Self> {
-        let (content, map) = crate::weights::gguf::map(path)?;
-        let file = File::open(path).map_err(|source| Error::Io {
+        let mut file = File::open(path).map_err(|source| Error::Io {
             path: path.to_path_buf(),
             source,
         })?;
+        let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
         Ok(Gguf {
             path: path.to_path_buf(),
-            map,
             file,
+            map: None,
             content,
             device: device.clone(),
         })
@@ -116,21 +118,35 @@ impl Gguf {
         values.iter().map(|v| v.to_bool().map_err(|e| self.fail(e))).collect()
     }
 
-    /// A tensor as stored, on `device`.
+    /// A tensor as stored, on `device`: borrowed from the map on the CPU.
     fn qtensor_on(&mut self, name: &str, device: &Device) -> Result<QTensor> {
         let cpu = candle_core::Device::Cpu;
         let device = device.as_candle().unwrap_or(&cpu);
-        let read = if device.is_cpu() {
-            self.content.tensor_mapped(&self.map, name, device)
+        let map = if device.is_cpu() {
+            let path = &self.path;
+            self.map
+                .get_or_insert_with(|| crate::weights::gguf::map_for_cpu(path).map(|(_, map)| map))
+                .clone()
         } else {
-            self.content.tensor(&mut self.file, name, device)
+            None
+        };
+        let read = match map {
+            Some(map) => self.content.tensor_mapped(&map, name, device),
+            None => self.content.tensor(&mut self.file, name, device),
         };
         read.map_err(|e| Error::format(&self.path, format!("{name}: {e}")))
     }
 
+    /// A tensor read from the file into memory of its own, on the CPU, for a dense weight: the map is not needed.
+    fn qtensor_read(&mut self, name: &str) -> Result<QTensor> {
+        self.content
+            .tensor(&mut self.file, name, &candle_core::Device::Cpu)
+            .map_err(|e| Error::format(&self.path, format!("{name}: {e}")))
+    }
+
     /// A tensor dequantized to f32, reshaped to `dims` when given.
     fn dense(&mut self, name: &str, dims: Option<&[usize]>) -> Result<Tensor> {
-        let q = self.qtensor_on(name, &Device::Cpu)?;
+        let q = self.qtensor_read(name)?;
         let t = q.dequantize(&candle_core::Device::Cpu).map_err(|e| self.fail(e))?;
         let t = Tensor::from_candle(t)
             .and_then(|t| t.to_device(&self.device))

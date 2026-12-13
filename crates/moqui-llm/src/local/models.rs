@@ -70,7 +70,7 @@ pub const DEFAULT_HELPER_IDLE_EXIT_MINUTES: u64 = 30;
 pub const HELPER_SPILL: &str = "tmp/ml-helper";
 
 /// The `ml` conf element: `<ml enabled models-location model-roots download threads max-concurrent max-memory-mb
-/// idle-unload-minutes device isolation helper helper-idle-exit-minutes/>`.
+/// idle-unload-minutes device isolation helper helper-idle-exit-minutes map-weights/>`.
 #[derive(Debug, Clone)]
 pub struct MlSettings {
     pub enabled: bool,
@@ -91,6 +91,9 @@ pub struct MlSettings {
     pub helper: String,
     /// `ml@helper-idle-exit-minutes`: the helper is stopped this long after its last session and call; 0 never.
     pub helper_idle_exit_minutes: u64,
+    /// `ml@map-weights`: a GGUF's CPU tensors mapped from the file rather than copied (on Unix); off for model files on
+    /// a network filesystem.
+    pub map_weights: bool,
     /// The runtime's `tmp/ml-helper`, which large samples cross through.
     pub spill: PathBuf,
     /// A setting that keeps the engine from starting (an `isolation` that does not read): local models answer
@@ -167,6 +170,15 @@ impl MlSettings {
                 false
             }
         };
+        let map_text = text("map-weights");
+        let map_weights = match map_text.to_ascii_lowercase().as_str() {
+            "" | "true" | "y" | "yes" => true,
+            "false" | "n" | "no" => false,
+            other => {
+                tracing::error!("ml@map-weights is {other:?}, not true or false; true is used");
+                true
+            }
+        };
         MlSettings {
             enabled,
             runtime: runtime.to_path_buf(),
@@ -200,6 +212,7 @@ impl MlSettings {
                 helper => helper,
             },
             helper_idle_exit_minutes: number("helper-idle-exit-minutes", DEFAULT_HELPER_IDLE_EXIT_MINUTES),
+            map_weights,
             spill: runtime.join(HELPER_SPILL),
             refusal,
         }
@@ -229,6 +242,7 @@ impl MlSettings {
             idle_unload_minutes: self.idle_unload_minutes,
             device: self.device,
             isolation: self.isolation,
+            map_weights: self.map_weights,
             ..EngineConfig::default()
         }
     }

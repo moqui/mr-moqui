@@ -152,12 +152,26 @@ pub fn cpu() -> Cpu {
 
 /// Total and available memory now: cheap enough for each admission check.
 pub fn memory() -> Memory {
+    memory_less_mapped(0)
+}
+
+/// [`memory`], with `mapped` bytes of file pages the caller holds mapped (a model's weights mapped from their file)
+/// taken out of an available figure that counts the page cache as free: Linux's `MemAvailable`, before its minimum with
+/// a cgroup v2 limit's room (`memory.current` counts the pages faulted in already). macOS's figure (free, inactive and
+/// speculative pages) leaves out the active file pages a loaded model reads, so it is not reduced.
+pub fn memory_less_mapped(mapped: u64) -> Memory {
     #[cfg(target_os = "macos")]
-    let memory = macos::memory();
+    let memory = {
+        let _ = mapped;
+        macos::memory()
+    };
     #[cfg(target_os = "linux")]
-    let memory = linux::memory();
+    let memory = linux::memory(mapped);
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let memory = Memory::default();
+    let memory = {
+        let _ = mapped;
+        Memory::default()
+    };
     memory
 }
 
