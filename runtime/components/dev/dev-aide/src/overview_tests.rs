@@ -249,3 +249,42 @@ fn a_component_with_no_hemp_set_counts_zeros_and_offers_the_first_story() {
     // the index's counts are the component's own still
     assert_eq!(card(&overview, "Service & API").count, Some(7));
 }
+
+/// The instance's own work: the site components first, then the components of a root developed here (an app built in
+/// place), each once; another root's components are upstream.
+#[test]
+fn the_own_components_are_the_sites_and_the_developed_roots() {
+    use crate::roots::{Root, RootComponent, RootKind};
+    let root = |id: &str, developed: bool, components: &[&str]| Root {
+        id: id.into(),
+        label: id.into(),
+        path: PathBuf::from(format!("/r/{id}")),
+        kind: RootKind::Git,
+        components: components
+            .iter()
+            .map(|name| RootComponent {
+                name: (*name).to_string(),
+                path: format!("runtime/components/addon/{name}"),
+                site: false,
+            })
+            .collect(),
+        upstream: !developed,
+        read_only: false,
+        developed,
+        publish_branch: None,
+        publish_branch_required: false,
+        hosted: None,
+        worktree_of: None,
+        conversation_id: None,
+        worktree_user_id: None,
+        hosted_branch: None,
+    };
+    let roots = [
+        root("mr-moqui", false, &["framework", "tools"]),
+        root("mr-marble", true, &["mr-marble", "my-site"]),
+        root("mr-mantle", false, &["mr-mantle"]),
+    ];
+    let own = own_components(&["my-site".to_string()], &roots);
+    assert_eq!(own, ["my-site", "mr-marble"]);
+    assert_eq!(own_components(&[], &roots[..1]), Vec::<String>::new());
+}

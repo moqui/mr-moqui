@@ -1427,7 +1427,7 @@ fn render_body(state: &RenderState) -> Result<(), Error> {
         wrap_json_envelope(state);
     }
     if !web::output_sent() && !state.dont_do_render.get() {
-        web::start_output(&super::sri::content_type_header(state));
+        super::sri::start_output(state);
     }
     Ok(())
 }
@@ -1473,11 +1473,8 @@ pub(super) fn json_envelope(
 ) -> serde_json::Value {
     let strip = super::sri::strip_controls;
     let target = &info.target_screen;
-    let title = if target.default_menu_title.is_empty() {
-        &target.screen_name
-    } else {
-        &target.default_menu_title
-    };
+    // localized and expanded as the menus and the path titles show it, so a `##` suffix does not show
+    let title = level_title("", &target.default_menu_title).unwrap_or_else(|| target.screen_name.clone());
     // The whole path for the breadcrumb, and how many of its last names are an extra path (the wiki space and page after
     // Wiki/wiki), which are not levels the client asks the tabs of.
     let extra_path_count = if info.full_path.ends_with(&info.extra_path) {
@@ -1499,7 +1496,7 @@ pub(super) fn json_envelope(
             "pathList": path_list,
             "pathTitles": path_titles,
             "extraPathCount": extra_path_count,
-            "title": strip(title),
+            "title": strip(&title),
             "renderModes": render_modes,
             "standalone": info.render_path_difference,
         }),
@@ -2628,6 +2625,11 @@ fn respond(
         }
         if screen_has_error() {
             save_error_parameters();
+            // the actions refused and wrote no answer of their own: the errors, not an empty body a drop-down's choices
+            // or a data read could not tell from no rows
+            if !web::output_sent() {
+                send_refusal_if_errors();
+            }
         }
         return Ok(());
     }

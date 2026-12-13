@@ -271,7 +271,7 @@ The keys that differ:
 | Esc | Close the top dialog, list or row editor; with nothing open, the palette | Close the top dialog or list; else clear the message; else leave the edits, after asking (F12 too) |
 | Previous / next page | PgUp / PgDn | F7 / F8, PgUp / PgDn |
 | Prompt: a drop-down's list, a date's picker, a text find's operator | F4, Alt+Down | F4 |
-| The palette | Ctrl+K, Ctrl+P, `:` | Ctrl+K, `:` |
+| The palette (a typed path, `/apps/...`, is its first row, Go to) | Ctrl+K, Ctrl+P, `:` | Ctrl+K, `:` |
 | Go to a path (`/apps/...`) or a menu title; with the apps' go-to chords, `g` then the chord's key (`g /` the path) | `g`, Ctrl+G | `g` |
 | Find text on the screen, then the next and previous match | Ctrl+F, `/`; F3, `n`; Shift+F3, `N` | `/`; `n`; `N` |
 | Quick create (with the screen's record, as the browser's +: `recordEntity`, `recordId`, `recordTitle` from its `context`; a kind that needs a record only on a screen with one) | `+` | F6, `+` |

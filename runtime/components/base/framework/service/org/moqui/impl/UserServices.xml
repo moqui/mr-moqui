@@ -1456,13 +1456,16 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The current user's devices signed in by key: the desktop and mobile clients, each a UserLoginKey made
             by the REST login with createLoginKey and deviceName (plans/archive/Mobile-Desktop.md, MD3). Unexpired ones, most
             recently used first: loginKey (the stored hash, which names the device for revoke), deviceName, fromDate,
-            lastUsedDate, thruDate, and current (the device of this request's login_key header).</description>
+            lastUsedDate, thruDate, and current (the device of this request's login_key header); an MCP OAuth client's
+            connection also with its grantId, listed while its grant lives.</description>
         <out-parameters><parameter name="deviceList" type="List"/></out-parameters>
     </service>
     <service verb="revoke" noun="UserDeviceKey" type="rust" location="moqui_core::service::user_keys::revoke_device_key">
         <description>Sign one of the current user's devices out, by its loginKey (the stored hash): its next request is
-            refused, and its notification socket closes within a minute.</description>
-        <in-parameters><parameter name="loginKey" required="true"/></in-parameters>
+            refused, and its notification socket closes within a minute. An MCP OAuth client's key revokes its grant (the
+            one its key names, or grantId from the device row), so the client cannot refresh it.</description>
+        <in-parameters><parameter name="loginKey" required="true"/>
+            <parameter name="grantId"><description>The MCP OAuth grant of the device row, when it has one</description></parameter></in-parameters>
     </service>
     <service verb="renew" noun="UserDeviceKey" type="rust" location="moqui_core::service::user_keys::renew_device_key">
         <description>A new key for the device of this request's login_key header, with the same deviceName and a full

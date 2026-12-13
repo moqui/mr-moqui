@@ -354,6 +354,46 @@ fn the_workspace_saves_checks_commits_and_publishes() {
         "{refused}"
     );
 
+    // a root developed here (the app this instance builds): its files are the work, writable in place with the lock on;
+    // Settings' row form sends no box left unticked (flagsShown), which turns it off again
+    let upstream_location = upstream.canonicalize().unwrap();
+    let store_root = |fields: &[(&str, &str)]| {
+        let mut parameters = vec![("location", upstream_location.to_str().unwrap())];
+        parameters.extend_from_slice(fields);
+        call(&factory, "john.doe", &format!("{WS}store#Root"), &parameters).unwrap();
+    };
+    let listed_root = || {
+        let roots = call(&factory, "john.doe", &format!("{WS}get#Roots"), &[]).unwrap();
+        moqui_lib::json::to_json(&roots["roots"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|root| root["id"] == "upstream-app")
+            .cloned()
+            .unwrap()
+    };
+    let up_read_only = || {
+        let file = call(
+            &factory,
+            "john.doe",
+            &format!("{WS}get#File"),
+            &[("rootId", "upstream-app"), ("path", "service/upapp/Up.xml")],
+        )
+        .unwrap();
+        text(&file, "readOnly")
+    };
+    store_root(&[("developed", "true")]);
+    assert_eq!(listed_root()["developed"], true);
+    assert_eq!(listed_root()["upstream"], false);
+    assert_eq!(up_read_only(), "false");
+    // another caller's store without the flag keeps it; the row form's, with flagsShown, turns it off
+    store_root(&[("label", "upstream-app")]);
+    assert_eq!(listed_root()["developed"], true);
+    store_root(&[("label", "upstream-app"), ("flagsShown", "Y")]);
+    assert_eq!(listed_root()["developed"], false);
+    assert_eq!(listed_root()["upstream"], true);
+    assert_eq!(up_read_only(), "true");
+
     // the extend tier: writes the site component, not upstream, and cannot turn the lock off
     let ext_file = call(
         &factory,

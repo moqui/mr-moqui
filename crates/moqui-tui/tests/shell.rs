@@ -1450,3 +1450,43 @@ fn the_palettes_recent_is_the_servers_records_else_the_screens_gone_to() {
         )]
     );
 }
+
+/// A path typed whole over the path prompt's own `/` goes to that path, not `//apps/tools`; and Ctrl+K, whose key line
+/// says Go to, offers a typed path as its first row too.
+#[test]
+fn a_path_typed_over_the_prompts_slash_or_in_the_palette_is_offered_once() {
+    let (mut session, link) = chorded(KeyScheme::Modern);
+    let first = |session: &Session| {
+        session
+            .palette_rows()
+            .into_iter()
+            .next()
+            .map(|row| (row.group, row.act))
+    };
+    press(&mut session, &link, Key::Char('g'));
+    press(&mut session, &link, Key::Char('/'));
+    for ch in "/apps/tools".chars() {
+        press(&mut session, &link, Key::Char(ch));
+    }
+    assert!(matches!(session.top_overlay(), Some(Overlay::Palette(palette)) if palette.text == "//apps/tools"));
+    assert_eq!(
+        first(&session),
+        Some(("Go to".to_string(), MenuAct::Url("/apps/tools".to_string())))
+    );
+    press(&mut session, &link, Key::Escape);
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    for ch in "/apps/tools".chars() {
+        press(&mut session, &link, Key::Char(ch));
+    }
+    assert_eq!(
+        first(&session),
+        Some(("Go to".to_string(), MenuAct::Url("/apps/tools".to_string())))
+    );
+    press(&mut session, &link, Key::Escape);
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+    press(&mut session, &link, Key::Char('t'));
+    assert!(
+        session.palette_rows().iter().all(|row| row.group != "Go to"),
+        "a word is a search, not a path"
+    );
+}

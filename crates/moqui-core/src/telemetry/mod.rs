@@ -1045,6 +1045,15 @@ impl Telemetry {
         self.shared.config.enabled && !self.shared.stopped.load(Ordering::Acquire)
     }
 
+    /// Share of the ordinary telemetry queue currently occupied (`0.0..=1.0`, the larger of records and bytes),
+    /// lock-free, for adaptive load shedding at the OTLP receiver.
+    pub fn queue_load(&self) -> f64 {
+        let (ordinary_records, ordinary_bytes) = self.shared.config.capacity.ordinary();
+        let records = self.shared.queued_records.load(Ordering::Relaxed) as f64 / ordinary_records.max(1) as f64;
+        let bytes = self.shared.queued_bytes.load(Ordering::Relaxed) as f64 / ordinary_bytes.max(1) as f64;
+        records.max(bytes).clamp(0.0, 1.0)
+    }
+
     /// The SDK's instruments as Prometheus text (exposition format 0.0.4), cumulative since start, then the metrics
     /// received over OTLP and from scrape targets (a received family named like one of this server's is left out);
     /// None when telemetry is off or its metrics cannot be collected.

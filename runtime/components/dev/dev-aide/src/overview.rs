@@ -1267,6 +1267,22 @@ fn hemp_components(factory: &ExecutionContextFactory) -> Vec<String> {
         .collect()
 }
 
+/// The instance's own work by component: the site components (the default one first), then those in a root
+/// developed here. Its stories' detail links are followed, and its parts are not counted upstream.
+pub(crate) fn own_components(sites: &[String], roots: &[crate::roots::Root]) -> Vec<String> {
+    let mut own = sites.to_vec();
+    for component in roots
+        .iter()
+        .filter(|root| root.developed)
+        .flat_map(|root| root.components.iter())
+    {
+        if !own.contains(&component.name) {
+            own.push(component.name.clone());
+        }
+    }
+    own
+}
+
 // hemp: dev-aide:outline/Overview dev-aide:process/DerivedState
 /// `get#HempOverview`: the map's counts for `component`, the site component by default (else the first with a
 /// `hemp/` set), with the components a picker offers.
@@ -1287,12 +1303,16 @@ fn get_hemp_overview(
             .map(|component| component.location.clone())
     };
     let with_hemp = hemp_components(factory);
+    // the instance's own work: the site components, then the components of the roots developed here (not upstream)
+    let own = own_components(
+        &settings.site_components,
+        &crate::roots::roots(factory, &settings, facade.as_ref()),
+    );
     let asked = text(parameters, "component");
     let name = if asked.is_empty() {
-        settings
-            .default_site()
-            .filter(|site| location(site).is_some())
-            .map(str::to_string)
+        own.iter()
+            .find(|name| location(name).is_some())
+            .cloned()
             .or_else(|| with_hemp.first().cloned())
             .unwrap_or_default()
     } else {
@@ -1303,16 +1323,9 @@ fn get_hemp_overview(
         None if name.is_empty() => HempSet::default(),
         None => return Err(LibError::new(format!("no component {name} is loaded"))),
     };
-    let site = settings.site_components.contains(&name);
+    let follow = own.contains(&name);
     let load = |component: &str| location(component).map(|dir| read_set(component, &dir));
-    let overview = count(
-        main,
-        site,
-        &settings.site_components,
-        &with_hemp,
-        &load,
-        &IndexJoins { factory },
-    );
+    let overview = count(main, follow, &own, &with_hemp, &load, &IndexJoins { factory });
     // the picker: the components with a hemp/ set, and the one shown when it has none
     let mut offered = with_hemp;
     if !name.is_empty() && !offered.contains(&name) {

@@ -154,6 +154,7 @@
             assistApprove: "Approve", assistReject: "Reject", assistFeedback: "What should the agent do instead?", assistViewRun: "View run",
             assistSendAnswer: "Send", assistAnswerInAssist: "This question picks a record: answer it in Assist.",
             assistWaitingFor: "Waiting for {0}", assistAskedBy: "Asked by {0}", assistDecidedBy: "{0} by {1}", assistNoDecide: "This could not be decided",
+            assistModeratorsDecide: "A moderator of the room decides this",
             assistStates: { pending: "Waiting", approved: "Approved", rejected: "Rejected", executed: "Done", executing: "Running", failed: "Failed",
                 expired: "Expired", conflict: "Changed meanwhile", handedOff: "Handed to the screen", answered: "Answered", done: "Done" } },
         // The status presets until the user keeps their own (the preference CHAT_STATUS_PRESETS), as IronStone's chat settings
@@ -322,6 +323,8 @@
                 rows: Array.isArray(card.rows) ? card.rows.map((row) => ({ label: row.label || row.field || "", current: row.current ?? "", proposed: row.proposed ?? "" })) : [],
                 options: Array.isArray(card.options) ? card.options.map((option) => (moqui.isPlainObject(option) ? option.label : String(option))).filter((label) => label) : [],
                 canDecide: card.kind === "approval" && pending,
+                // an outside agent's write (a remote member's): only a moderator or owner of the room decides it
+                moderatorsDecide: card.kind === "approval" && pending && !!card.moderatorsDecide ? text.assistModeratorsDecide : "",
                 canAnswer: card.kind === "question" && pending && mine && !card.hasFields,
                 fields: formHere ? fields : [],
                 canAnswerForm: formHere && pending && mine,
@@ -3361,6 +3364,7 @@
                 '<table v-if="card.rows.length" class="m-assist-card-rows"><tr v-for="row in card.rows" :key="row.label">' +
                     '<th>{{row.label}}</th><td class="m-assist-current">{{row.current}}</td><td>→</td><td class="m-assist-proposed">{{row.proposed}}</td></tr></table>' +
                 '<div v-if="card.askedBy" class="m-assist-card-asked text-caption">{{card.askedBy}}</div>' +
+                '<div v-if="card.moderatorsDecide" class="m-assist-card-waiting text-caption">{{card.moderatorsDecide}}</div>' +
                 '<div v-if="card.canDecide" class="m-assist-card-actions">' +
                     '<q-input v-if="rejecting" v-model="feedback" dense outlined autogrow :label="labels.assistFeedback" class="m-assist-feedback"></q-input>' +
                     '<q-btn unelevated no-caps dense color="primary" :label="labels.assistApprove" :loading="busy" class="m-assist-approve" @click="approve"></q-btn>' +

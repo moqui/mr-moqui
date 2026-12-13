@@ -98,6 +98,8 @@ fn slot(id: u64, model: &str, gpu: Option<&str>, need: Need, loading: bool) -> S
         control: Arc::new(Control::new(Duration::from_millis(10))),
         tx: None,
         affinities: VecDeque::new(),
+        capacity: 0,
+        holders: 0,
     }
 }
 
@@ -384,6 +386,45 @@ fn a_gpu_fit_is_measured_against_its_memory() {
     assert_eq!(report.device, None);
     assert_eq!(report.fit, Fit::Fits);
     assert_eq!(report.free, Some(60 * GIB));
+}
+
+/// A model that places itself (`places_itself`, Qwen4's) is charged its working memory on the host and nothing on a
+/// GPU, whatever its weights' size: its own plan reads the GPUs.
+#[test]
+fn a_model_that_places_itself_is_charged_its_working_memory_and_parking() {
+    let engine = engine_with(60 * GIB);
+    let scratch = crate::store::scratch::Scratch::new("places-itself");
+    let script = scratch.write("m.js", b"({load() { return {} }})");
+    let mut spec = ModelSpec {
+        id: "m".to_string(),
+        mode: Mode::Chat,
+        script,
+        script_sha256: None,
+        settings: serde_json::json!({"places_itself": true}),
+        dir: scratch.path().to_path_buf(),
+        files: Vec::new(),
+        file_sha256: Vec::new(),
+        file_loads: Vec::new(),
+        need: need(36 * GIB, 8 * GIB),
+        dtype: None,
+        device: None,
+        engine: None,
+        lib_roots: Vec::new(),
+    };
+    let place = engine.inner.placement(&spec, &any_device());
+    assert_eq!(place.gpu, None);
+    assert_eq!(place.need, need(0, 8 * GIB));
+    // and the RAM it parks conversations in
+    spec.settings = serde_json::json!({"places_itself": true, "parked_mb": 2048});
+    assert_eq!(engine.inner.placement(&spec, &any_device()).need, need(0, 10 * GIB));
+    // and its engram's row cache in RAM
+    spec.settings = serde_json::json!({"places_itself": true, "parked_mb": 2048, "engram_cache_mb": 1024});
+    assert_eq!(engine.inner.placement(&spec, &any_device()).need, need(0, 11 * GIB));
+    spec.settings = serde_json::json!({});
+    assert_eq!(
+        engine.inner.placement(&spec, &any_device()).need,
+        need(36 * GIB, 8 * GIB)
+    );
 }
 
 /// On candle's CUDA, a model whose weights would not fit the GPU's free memory now is refused by admission with the

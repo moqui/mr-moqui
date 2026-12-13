@@ -18,10 +18,13 @@ along with this software (see the LICENSE.md file). If not, see
     attribution and notice before Download, and its progress; a fit mark on every model; Add from disk, whose script of
     the model's own directory runs only once confirmed with its SHA-256. The services
     (org.moqui.agent.LocalModelServices, crates/moqui-llm/src/local/ admin.rs) check AgentAdmin, and ML_MODEL_ADMIN for
-    Download, Remove, Add from disk and Confirm. -->
+    Download, Remove, Add from disk, Confirm and a catalog model's files location (where its files are read from, in
+    place of the store). A catalog model's Set up opens BuiltInModel: the settings its entry offers, where it would load
+    at them, the GPU helper it wants, and a model for agents. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Built-in" default-menu-index="2">
 
+    <transition name="builtInModel"><default-response url="../BuiltInModel"/></transition>
     <transition name="download">
         <service-call name="org.moqui.agent.LocalModelServices.download#LocalModel" in-map="{localModelId: localModelId}" out-map="downloadOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${localModelId}: ${downloadOut.stateText}. Refresh to see its progress.</message></if></actions>
@@ -63,6 +66,12 @@ along with this software (see the LICENSE.md file). If not, see
                 in-map="{localModelId: localModelId, contextLength: contextLength, device: device, dtype: dtype,
                     idleUnloadMinutes: idleUnloadMinutes, settingsJson: settingsJson}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Saved the settings of ${localModelId}</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="storeFilesLocation">
+        <service-call name="org.moqui.agent.LocalModelServices.store#LocalModelFilesLocation" out-map="filesOut"
+                in-map="{localModelId: localModelId, filesLocation: filesLocation}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">The files of ${localModelId} are read from ${filesOut.filesText}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
     <transition name="tryModel">
@@ -200,6 +209,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${scriptColor}">${scriptState}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${scriptColor}">${scriptState}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: scriptState})}]]></text></render-mode>
                 </default-field></field>
                 <field name="tools" align="right"><default-field title="">
+                    <link url="builtInModel" text="Set up" icon="sym_o_settings_suggest" link-type="anchor-button" style="m-btn-flat"
+                            condition="!isHand" parameter-map="{localModelId: localModelId}"/>
                     <link url="load" link-type="hidden-form-link" icon="sym_o_play_arrow" text="Load" style="m-btn-flat"
                             condition="running &amp;&amp; canTry &amp;&amp; !loaded" parameter-map="{localModelId: localModelId}"/>
                     <link url="unload" link-type="hidden-form-link" icon="sym_o_stop" text="Unload" style="m-btn-flat"
@@ -230,6 +241,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                     <container-dialog id="ModelSettings_${localModelId}" type="default" button-text="Settings" icon="sym_o_tune" width="600" title="Settings of ${localModelId}">
+                        <label type="p" style="m-muted" text="They apply at the model's next load: unload it to have its next use load it with them.${isHand ? '' : ' Set up lists the settings its catalog entry offers, one at a time.'}"/>
                         <form-single name="ModelSettings_${localModelId}" transition="storeSettings">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="contextLength" from="contextLength"><default-field title="Context length" tooltip="The most tokens of a text (the script's max_tokens); empty is the model's own"><text-line size="10"/></default-field></field>
@@ -285,7 +297,21 @@ along with this software (see the LICENSE.md file). If not, see
                     <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateLabel}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${stateColor}">${stateLabel}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateLabel})}]]></text></render-mode>
                 </default-field></field>
                 <field name="progressText"><default-field title=""><display text="${progressPercent != null ? progressPercent + '% · ' : ''}${progressText}${failedText}"/></default-field></field>
+                <field name="filesText"><default-field title="Files"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
+                    <link url="builtInModel" text="Set up" icon="sym_o_settings_suggest" link-type="anchor-button" style="m-btn-flat"
+                            parameter-map="{localModelId: localModelId}"/>
+                    <container-dialog id="FilesLocation_${localModelId}" type="default" button-text="Files location" icon="sym_o_folder" width="600"
+                            title="Where the files of ${localModelId} are" disable-condition="!mayManage"
+                            disable-message="Setting where a model's files are needs the ML_MODEL_ADMIN permission">
+                        <label type="p" text="Read from ${filesText}."/>
+                        <label type="p" style="m-muted" text="A directory of its own, such as one on another disk, in place of ${modelsLocation}/${localModelId}: the files are checked against the catalog there, and a download writes there. The model helper may read it, so it must be an existing directory outside the system's directories and the runtime. A change restarts the helper; empty is the store."/>
+                        <form-single name="FilesLocation_${localModelId}" transition="storeFilesLocation">
+                            <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
+                            <field name="filesLocation" from="filesLocation"><default-field title="Directory" tooltip="Its full path on the server; empty is the store"><text-line size="60"/></default-field></field>
+                            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
                     <container-dialog id="Download_${localModelId}" type="default" button-text="${retry ? 'Try again' : 'Download'}" icon="sym_o_download" width="600"
                             title="Download ${name}" condition="canDownload" disable-condition="!mayManage"
                             disable-message="Downloading a model needs the ML_MODEL_ADMIN permission">

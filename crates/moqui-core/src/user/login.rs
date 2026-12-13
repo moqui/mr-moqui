@@ -565,9 +565,6 @@ struct HistoryWritten {
 struct HistoryClaims {
     /// Each user's last claim of each kind.
     kinds: HashMap<(String, HistoryKind), i64>,
-    /// Each user's last `fromDate` of any kind: the row's key is only the user and `fromDate`, so logins of two kinds in
-    /// one millisecond take one after the other.
-    last_from: HashMap<String, i64>,
 }
 
 /// The minute a login claimed in [`HistoryWritten`]. Dropped without [`HistoryClaim::keep`] (the store failed, or
@@ -582,11 +579,10 @@ struct HistoryClaim {
 
 impl HistoryClaim {
     /// The minute from `now` for `user_id` and `kind`, or `None` when a login of that kind within the minute before
-    /// claimed it. Its `fromDate` is `now`, or a millisecond after the user's last one of any kind when that is not
-    /// before `now`, so no two rows of the user have one key.
+    /// claimed it. Its `fromDate` is `now`.
     fn take(written: Arc<HistoryWritten>, user_id: &str, kind: &HistoryKind, now: i64) -> Option<Self> {
         let key = (user_id.to_string(), kind.clone());
-        let from_date;
+        let from_date = now;
         {
             let mut claimed = moqui_lib::sync::lock(&written.claimed);
             if claimed.kinds.get(&key).is_some_and(|stamp| *stamp > now - 60_000) {
@@ -595,14 +591,6 @@ impl HistoryClaim {
             if claimed.kinds.len() >= HISTORY_CLAIMS_KEPT {
                 claimed.kinds.retain(|_, stamp| *stamp > now - 60_000);
             }
-            if claimed.last_from.len() >= HISTORY_CLAIMS_KEPT {
-                claimed.last_from.retain(|_, stamp| *stamp > now - 60_000);
-            }
-            from_date = claimed
-                .last_from
-                .get(user_id)
-                .map_or(now, |last| now.max(last.saturating_add(1)));
-            claimed.last_from.insert(user_id.to_string(), from_date);
             claimed.kinds.insert(key.clone(), from_date);
         }
         Some(Self {
@@ -632,8 +620,8 @@ impl Drop for HistoryClaim {
 }
 
 /// Create the history row in `fields` at `from_date` unless a row of the user and `kind` is there from the minute before
-/// it (written by another node, or before a restart). When another node took that key, it is created a millisecond
-/// later.
+/// it (written by another node, or before a restart): at most one a minute. The row has an id of its own, so two nodes
+/// that write at the same moment no longer meet on a key (plans/Data-Model-Review.md, fault B10).
 fn store_history(
     user_id: &str,
     kind: &HistoryKind,
@@ -659,34 +647,12 @@ fn store_history(
         return Ok(());
     }
     fields.insert("fromDate".to_string(), stamp_value(from_date));
-    let first = create_history(&fields);
-    if first.is_err() && history_key_taken(user_id, from_date) {
-        clear_message_errors();
-        fields.insert("fromDate".to_string(), stamp_value(from_date.saturating_add(1)));
-        return create_history(&fields);
-    }
-    first
+    create_history(&fields)
 }
 
 fn create_history(fields: &BTreeMap<String, Value>) -> Result<(), Error> {
     let options = crate::service::call::CallOptions::default();
     crate::service::call::sync_checked("create#moqui.security.UserLoginHistory", fields, &options).map(|_| ())
-}
-
-/// Whether a history row of `user_id` at `from_date` is there: the key a create failed on.
-fn history_key_taken(user_id: &str, from_date: i64) -> bool {
-    let found = || -> Result<i64, Error> {
-        Ok(entity_facade()?
-            .find(USER_LOGIN_HISTORY)?
-            .eq("userId", Value::string(user_id))
-            .eq("fromDate", stamp_value(from_date))
-            .count()?)
-    };
-    found().is_ok_and(|count| count > 0)
-}
-
-fn clear_message_errors() {
-    ExecutionContext::with_current(|ctx| ctx.message().clear_errors());
 }
 
 /// The password checks of each user running on this factory, and a signal when one ends. A Rust-only bound on concurrent
@@ -1613,6 +1579,7 @@ pub fn get_scoped_key(scope: &str, device: &str) -> Result<String, Error> {
         policy::login_key_device_expire_hours(),
         Some(device.as_str()),
         Some(scope),
+        None,
     )
 }
 
@@ -1683,6 +1650,49 @@ pub fn get_scoped_key_for(user_id: &str, scope: &str, device: &str) -> Result<St
         policy::login_key_device_expire_hours(),
         Some(device.as_str()),
         Some(scope),
+        None,
+    )
+}
+
+/// The scope of an MCP OAuth access token ([`make_mcp_key`]): the MCP server's login takes it, and every other refuses it,
+/// as for any scoped key ([`check_login_key`]). Not one of [`KEY_SCOPES`]: such a key is made only by the MCP server's
+/// token endpoint, for a user's consent, never by `create#UserScopedKey`.
+pub const MCP_KEY_SCOPE: &str = "mcp";
+
+/// The `description` of an MCP access token before the id of the grant it belongs to (`AgentMcpOAuthGrant`): every key
+/// of a grant, the current one and those a refresh ended, names it, so signing any of them out revokes the grant.
+pub const MCP_GRANT_MARK: &str = "mcp-grant:";
+
+/// A new access token of `user_id` for the OAuth grant `grant_id` of the MCP server, a key that opens only the MCP
+/// server ([`MCP_KEY_SCOPE`]), named `device` in the user's device list (where signing it out revokes its grant,
+/// [`MCP_GRANT_MARK`]) and good for `minutes`. Made by the token endpoint for a grant the user consented to, with
+/// nobody signed in; the key itself is returned once and stored hashed.
+///
+/// # Errors
+///
+/// Returns an error for no user or grant, minutes that are not positive, or when the row cannot be written.
+pub fn make_mcp_key(user_id: &str, grant_id: &str, device: &str, minutes: i64) -> Result<String, Error> {
+    if user_id.is_empty() || grant_id.is_empty() || minutes <= 0 {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::BadRequest,
+            "an MCP access token needs a user and a lifetime",
+        ));
+    }
+    let device: String = device.trim().chars().take(255).collect();
+    let device = if device.is_empty() {
+        "MCP client".to_string()
+    } else {
+        device
+    };
+    #[allow(clippy::cast_precision_loss)] // minutes of a token's life, far below 2^52
+    let hours = minutes as f64 / 60.0;
+    let description = format!("{MCP_GRANT_MARK}{grant_id}");
+    make_key(
+        user_id,
+        hours,
+        Some(device.as_str()),
+        Some(MCP_KEY_SCOPE),
+        Some(description.as_str()),
     )
 }
 
@@ -1788,10 +1798,15 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     else {
         return Ok(None);
     };
-    // A find by the primary key alone: the owner and the device are checked here.
+    // A find by the primary key alone: the owner and the device are checked here. A key made for one service alone
+    // (an MCP access token, a gateway key) is not a device's: it is renewed by its own service, or not at all
     let device = text_field(&old, "deviceName");
     let old_thru = field_millis(&old, "thruDate");
-    if text_field(&old, "userId") != user_id || device.is_empty() || old_thru.is_some_and(|thru| thru <= now) {
+    if text_field(&old, "userId") != user_id
+        || device.is_empty()
+        || !key_scope(&old).is_empty()
+        || old_thru.is_some_and(|thru| thru <= now)
+    {
         return Ok(None);
     }
     let hours = policy::login_key_device_expire_hours();
@@ -1913,10 +1928,16 @@ fn make_login_key(hours: f64, device: Option<&str>) -> Result<String, Error> {
 }
 
 fn make_login_key_for(user_id: &str, hours: f64, device: Option<&str>) -> Result<String, Error> {
-    make_key(user_id, hours, device, None)
+    make_key(user_id, hours, device, None, None)
 }
 
-fn make_key(user_id: &str, hours: f64, device: Option<&str>, scope: Option<&str>) -> Result<String, Error> {
+fn make_key(
+    user_id: &str,
+    hours: f64,
+    device: Option<&str>,
+    scope: Option<&str>,
+    description: Option<&str>,
+) -> Result<String, Error> {
     let login_key = super::factor::random_string(40)?;
     let hashed = password::hash_login_key(&login_key)?;
     let from = now_millis();
@@ -1935,6 +1956,9 @@ fn make_key(user_id: &str, hours: f64, device: Option<&str>, scope: Option<&str>
     if let Some(scope) = scope {
         row.set("scope", Value::string(scope));
     }
+    if let Some(description) = description {
+        row.set("description", Value::string(description));
+    }
     // A device's key made right after a strong sign-in of this session (a second factor, SSO) is a strong one: it
     // counts toward strong_recent_auth with a recent sign-in on the device. One made after a password alone is not,
     // until a strong re-authentication in a request it signs in (note_strong_auth_at).
@@ -1948,10 +1972,16 @@ fn make_key(user_id: &str, hours: f64, device: Option<&str>, scope: Option<&str>
     tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
         row.create(&facade)
     })?;
+    // an MCP access token's ended keys stay a day, each naming its grant, so a device list read before a refresh still
+    // revokes it (`moqui_llm::mcp::oauth` `clean` removes them)
     let expired = facade
         .find(USER_LOGIN_KEY)?
         .eq("userId", Value::string(user_id))
         .condition(moqui_db::sql::Condition::less("thruDate", stamp_value(from)))
+        .condition(moqui_db::sql::Condition::or(vec![
+            moqui_db::sql::Condition::is_null("scope"),
+            moqui_db::sql::Condition::not_equals("scope", Value::string(MCP_KEY_SCOPE)),
+        ]))
         .list()?;
     for old in expired.iter() {
         old.delete(&facade)?;

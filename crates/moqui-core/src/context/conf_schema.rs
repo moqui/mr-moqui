@@ -208,8 +208,19 @@ pub static CATALOG: &[Unit] = &[
         // read on each post (moqui-report browser.rs)
         single("browser", Class::Live),
         // the OTLP receiver's switches, read on each request over HTTP and gRPC, which the gRPC listener's entry also
-        // reads to open its own port while a service is on (plans/archive/Runtime-Config.md §3.8, RC9); the rest is read once
-        single("receiver", TELEMETRY).attrs(&[("enabled", LISTENERS), ("grpc-enabled", LISTENERS)]),
+        // reads to open its own port while a service is on (plans/archive/Runtime-Config.md §3.8, RC9); its shedding
+        // settings are read on each 1s tick; the rest is read once
+        single("receiver", TELEMETRY).attrs(&[
+            ("enabled", LISTENERS),
+            ("grpc-enabled", LISTENERS),
+            ("shed-mode", Class::Live),
+            ("shed-cpu-trip", Class::Live),
+            ("shed-cpu-release", Class::Live),
+            ("shed-queue-trip", Class::Live),
+            ("shed-queue-release", Class::Live),
+            ("shed-step-seconds", Class::Live),
+            ("shed-retry-after", Class::Live),
+        ]),
     ]),
     // only read at boot for deprecation warnings
     single("server-stats", Class::Live).children(&[keyed("artifact-stats", &["type", "sub-type"], Class::Live)]),
@@ -267,6 +278,7 @@ pub static CATALOG: &[Unit] = &[
                 single("connections", LISTENER),
                 single("requests", LISTENER),
                 single("overload", WEB_PROTECTION),
+                single("load-shedding", WEB_PROTECTION),
                 keyed("rate-limit", &["name"], WEB_PROTECTION),
                 keyed("ban", &["name"], WEB_PROTECTION),
                 keyed("client-rule", &["name"], WEB_PROTECTION),
@@ -353,8 +365,20 @@ pub static CATALOG: &[Unit] = &[
         keyed("ai-task", &["name"], LLM),
         // the MCP and A2A servers' and the gateway's switches, which their routes read on each request
         // (plans/archive/Runtime-Config.md §3.8, RC9); the rest of each is read when the agent runtime is built
+        // OAuth for it, read on each request to its routes and its consent page
         single("mcp", LLM)
-            .attrs(&[("server-enabled", ROUTES)])
+            .attrs(&[
+                ("server-enabled", ROUTES),
+                ("oauth-enabled", Class::Live),
+                ("oauth-access-minutes", Class::Live),
+                ("oauth-refresh-days", Class::Live),
+                ("oauth-code-seconds", Class::Live),
+                ("oauth-registration", Class::Live),
+                ("oauth-redirect-hosts", Class::Live),
+                // a remote chat member's turn, read as each turn starts and each call checks it
+                ("turn-minutes", Class::Live),
+                ("turn-replies", Class::Live),
+            ])
             .secrets(&[("request-state-key", Secret::Kept)]),
         single("a2a", LLM).attrs(&[("enabled", ROUTES), ("allow-origins", Class::Live)]),
         // read by clean#AgentData each time it runs
@@ -424,10 +448,10 @@ pub static CATALOG: &[Unit] = &[
             keyed("queue-kind", &["name"], EDGE),
             keyed("replicate", &["set"], EDGE).children(&[keyed("entity", &["name"], EDGE)]),
         ]),
-    // read at boot: which components load, the node's role, the server's time zone
+    // read at boot: which components load, the node's role, the server's locale and time zone
     single(
         "instance",
-        Class::Restart("the purpose, role and time zone are read at boot"),
+        Class::Restart("the purpose, role, locale and time zone are read at boot"),
     ),
     // the seal's gate runs before the factory is built (plans/archive/Sealed-Secrets.md §3.3); the method seal.json records wins
     single(

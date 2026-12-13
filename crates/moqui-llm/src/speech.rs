@@ -64,10 +64,11 @@ const MAX_TURNS_SECONDS: u32 = 14_400;
 /// How often a whole recording's progress is told ([`transcribe_turns`]).
 const PROGRESS_EVERY: Duration = Duration::from_secs(2);
 
-/// Whether `language` is a plain language tag (`en`, `pt-BR`); anything else is not sent.
+/// Whether `language` is a plain language tag (`en`, `pt-BR`); anything else is not sent. The API's rule, which the
+/// gateway's transcription route holds to too.
 #[must_use]
 pub fn plain_language(language: &str) -> bool {
-    !language.is_empty() && language.len() <= 8 && language.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+    moqui_ml_api::audio::plain_language(language)
 }
 
 /// `request`'s media type, without parameters, when it is audio (or a WebM recording).

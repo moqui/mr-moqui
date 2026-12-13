@@ -1294,3 +1294,22 @@ fn a_run_a_line_over_a_mesh_started_writes_under_the_mesh_mark() {
     );
     assert!(calls("mesh-run-1:member-written").is_empty());
 }
+
+/// A card's arguments reach the drawer for a change set and for a card whose Approve acts in the page first
+/// (`pageAction`: the terminal open, which approves with them and the new session's id), as stored; another tool's
+/// stay out, and the marker is the card's, not its record.
+#[test]
+fn a_page_action_card_carries_its_arguments() {
+    {
+        let bed = bed("page-action-plain");
+        let _entered = bed.ctx.enter();
+        let (_, plain) = paused_run(&bed, "test_approve", json!({"key": "plain-1"}));
+        assert_eq!(view(&bed, &plain).to_json()["arguments"], Json::Null);
+    }
+    let bed = bed("page-action");
+    let _entered = bed.ctx.enter();
+    let (_, acting) = paused_run(&bed, "test_approve", json!({"key": "page-1", "pageAction": true}));
+    let card = view(&bed, &acting).to_json();
+    assert_eq!(card["arguments"], json!({"key": "page-1", "pageAction": true}));
+    assert_eq!(card["record"], Json::Null);
+}

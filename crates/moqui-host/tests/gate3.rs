@@ -100,7 +100,12 @@ fn artifact_group_detail_renders_as_text_csv_xml_and_html_print() {
     // values as its header. The group's members grow with the apps, so the rows are checked one by one.
     let (content_type, csv) = get("csv");
     assert_eq!(content_type.as_deref(), Some("text/csv;charset=UTF-8"));
-    let rows: Vec<&str> = csv.lines().collect();
+    // the body starts with a UTF-8 BOM, so Excel reads it as UTF-8; the rows follow it
+    let rows: Vec<&str> = csv
+        .strip_prefix('\u{FEFF}')
+        .unwrap_or_else(|| panic!("no BOM: {csv}"))
+        .lines()
+        .collect();
     assert_eq!(
         rows[0], "Artifact Type,Artifact Name,Name Is Pattern,Inherit Authz,Filter Map,Delete Link",
         "{csv}"

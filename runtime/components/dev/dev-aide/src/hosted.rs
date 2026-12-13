@@ -108,6 +108,7 @@ pub(crate) fn root_of(row: &EntityValue) -> Option<Root> {
         // the hosting's rights decide its writes, not the site components (4.10)
         upstream: false,
         read_only: field("readOnly") == "Y",
+        developed: false,
         publish_branch: None,
         publish_branch_required: false,
         hosted: None,

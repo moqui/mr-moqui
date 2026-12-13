@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserPermission userPermissionId="ExamplePerm" description="Example Permission"/>
     <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ExamplePerm"
             fromDate="1265184000000" thruDate=""/>
-    <moqui.security.UserLoginHistory userId="EX_JOHN_DOE" fromDate="1265184000000" successfulLogin="Y"/>
+    <moqui.security.UserLoginHistory userLoginHistoryId="EX_JOHN_DOE_1" userId="EX_JOHN_DOE" fromDate="1265184000000" successfulLogin="Y"/>
     <!-- his own name for Assist (docs/ai/Assist.md "The assistant's name") -->
     <moqui.security.UserPreference userId="EX_JOHN_DOE" preferenceKey="ASSIST_NAME" preferenceValue="Pip"/>
 

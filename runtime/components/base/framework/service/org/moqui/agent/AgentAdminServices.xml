@@ -288,6 +288,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="exposeMcp"/>
             <parameter name="previewMode"/>
             <parameter name="disabled"/>
+            <parameter name="uiResourceUri"><description>An MCP Apps panel (ui://moqui/...), empty for none</description></parameter>
             <parameter name="lockVersion" type="Long"><description>The version read; empty for a new row</description></parameter>
         </in-parameters>
         <out-parameters>

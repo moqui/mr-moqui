@@ -30,8 +30,8 @@
 //! run of this process holding it), is taken over before `expireLockTime`, and a worker checks that
 //! its run still holds the lock before it runs the service (`plans/archive/High-Level-Review.md` HL-026).
 //!
-//! A cron expression is read in the machine's time zone ([`job_time_zone`]), the zone the operating
-//! system reports. That is not the server zone `instance@default-time-zone` names (UTC in MoquiDefaultConf).
+//! A cron expression is read in the server zone `instance@default-time-zone` names ([`job_time_zone`], UTC in
+//! MoquiDefaultConf), as Java's, whose start makes that zone the JVM default. The machine's zone is not used.
 //! The pass still skips a job only when the previous occurrence is strictly before the last run, so
 //! a last run at that occurrence still runs, as Java's `!lastSchedule.isBefore(lastRunDt)`.
 //!
@@ -122,10 +122,10 @@ pub fn current_job_name() -> Option<String> {
     CURRENT_JOB_RUN.with(|slot| slot.borrow().as_ref().map(|(_, job_name)| job_name.clone()))
 }
 
-/// The time zone a ServiceJob cron expression is read in: the machine's zone, the one the operating
-/// system reports. It is not the server zone `instance@default-time-zone` names.
+/// The time zone a ServiceJob cron expression is read in: the server zone `instance@default-time-zone` names
+/// ([`crate::l10n::server_time_zone`]), as Java's start makes it the JVM default its cron reads. Not the machine's.
 pub fn job_time_zone() -> jiff::tz::TimeZone {
-    jiff::tz::TimeZone::system()
+    crate::l10n::server_time_zone()
 }
 
 /// A job handed to a worker.

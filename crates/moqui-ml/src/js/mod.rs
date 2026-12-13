@@ -26,7 +26,7 @@
 //! - What candle lacks is native, in [`crate::ops`] (rule 2); nothing loops over elements in the script.
 //!
 //! The modules: `tensor` (the Tensor class and its methods), `create` (making tensors), `functional` (`ec.ml.F`), `nn`
-//! (`ec.ml.nn`), `decoder` (`nn.DecoderLayer`), `weights` (`load`, state dicts), `generate` (`KVCache`, `sample`, `chat_template`), `audio`,
+//! (`ec.ml.nn`), `decoder` (`nn.DecoderLayer`), `weights` (`load`, state dicts), `generate` (`KVCache`, `sample`, `chat_template`), `qwen4` (`Qwen4`, a whole model in Rust), `audio`,
 //! `tokens` (`tokenizer`), `files` (`read_text`, `read_json`), `memory` (`scope`, `dispose`, `memory`), `library`
 //! (`require`), `convert` (arguments and typed arrays).
 //! docs/dev/JS-ML.md is the reference.
@@ -49,6 +49,7 @@ mod generate;
 mod library;
 mod memory;
 mod nn;
+mod qwen4;
 mod template;
 mod tensor;
 mod tokens;
@@ -70,6 +71,7 @@ use quickjs_oxide::engine::api::core::{
 
 use crate::ops::Sampler;
 
+pub use library::pin_libraries;
 pub use template::{chat_template, json_value};
 
 /// What a model script's `ec` may reach: the device it computes on, the directory its weight files must be in, and
@@ -132,7 +134,12 @@ fn device_report(device: &Device) -> serde_json::Value {
     let engine = device.engine().to_string();
     let built = crate::device::built_with();
     let backends: &[(&str, bool)] = match device.engine() {
-        crate::tensor::Engine::Candle => &[("cpu", built.cpu), ("metal", built.metal), ("cuda", built.cuda)],
+        crate::tensor::Engine::Candle => &[
+            ("cpu", built.cpu),
+            ("metal", built.metal),
+            ("cuda", built.cuda),
+            ("vulkan", built.vulkan),
+        ],
         crate::tensor::Engine::Burn => &[
             ("cpu", built.burn),
             ("cuda", built.burn_cuda),
@@ -191,6 +198,9 @@ pub(crate) struct Protos {
     pub kv_cache: ObjectRef,
     pub sampler: ObjectRef,
     pub grammar: ObjectRef,
+    pub qwen4: ObjectRef,
+    pub qwen4_context: ObjectRef,
+    pub qwen4_parked: ObjectRef,
     /// `ec.ml.nn`'s classes by name, each inheriting `forward` from one base.
     pub modules: Vec<(&'static str, ObjectRef)>,
 }
@@ -443,6 +453,9 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
         kv_cache: new_proto(context)?,
         sampler: new_proto(context)?,
         grammar: new_proto(context)?,
+        qwen4: new_proto(context)?,
+        qwen4_context: new_proto(context)?,
+        qwen4_parked: new_proto(context)?,
         modules,
     };
     let global = context.global_object()?;
@@ -479,6 +492,7 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
     define(context, &ml_obj, "nn", Value::Object(nn_obj))?;
     weights::install(context, &ml, &ml_obj)?;
     generate::install(context, &ml, &ml_obj)?;
+    qwen4::install(context, &ml, &ml_obj)?;
     tokens::install(context, &ml, &ml_obj)?;
     files::install(context, &ml, &ml_obj)?;
     let audio_obj = context.new_object()?;

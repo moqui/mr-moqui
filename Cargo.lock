@@ -1646,13 +1646,14 @@ dependencies = [
 [[package]]
 name = "candle-core"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d11c8be87cfbaef9ebb62fb3f850d1fc8e00cc1d11d393fdbe55a4d5c2cdb325"
+source = "git+https://github.com/moqui/candle?rev=f267b7c593b839638d215ab5f453f9fe559e12fc#f267b7c593b839638d215ab5f453f9fe559e12fc"
 dependencies = [
  "accelerate-src",
+ "ash",
  "byteorder",
  "candle-kernels",
  "candle-metal-kernels",
+ "candle-vulkan-kernels",
  "cudarc",
  "float8",
  "gemm",
@@ -1671,6 +1672,7 @@ dependencies = [
  "safetensors 0.8.0",
  "thiserror 2.0.21",
  "tokenizers",
+ "tracing",
  "yoke",
  "zerocopy",
  "zip 9.9.0",
@@ -1679,8 +1681,7 @@ dependencies = [
 [[package]]
 name = "candle-kernels"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dc057aec95c3b1a0e595227cd039c1436da596f79ccc9e025ba17d070315851"
+source = "git+https://github.com/moqui/candle?rev=f267b7c593b839638d215ab5f453f9fe559e12fc#f267b7c593b839638d215ab5f453f9fe559e12fc"
 dependencies = [
  "cudaforge",
 ]
@@ -1688,8 +1689,7 @@ dependencies = [
 [[package]]
 name = "candle-metal-kernels"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e9fdf9f3fb13fb677fec22802f85515e4bdf9a2b8fa153efb5454eced755932"
+source = "git+https://github.com/moqui/candle?rev=f267b7c593b839638d215ab5f453f9fe559e12fc#f267b7c593b839638d215ab5f453f9fe559e12fc"
 dependencies = [
  "block2",
  "half",
@@ -1704,12 +1704,12 @@ dependencies = [
 [[package]]
 name = "candle-nn"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "437fabe77547c2447c7bdf3cc946e19db29a2832440176b419f77c80b0a9a05e"
+source = "git+https://github.com/moqui/candle?rev=f267b7c593b839638d215ab5f453f9fe559e12fc#f267b7c593b839638d215ab5f453f9fe559e12fc"
 dependencies = [
  "accelerate-src",
  "candle-core",
  "candle-metal-kernels",
+ "float8",
  "half",
  "libc",
  "num-traits",
@@ -1719,6 +1719,11 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "candle-vulkan-kernels"
+version = "0.11.1"
+source = "git+https://github.com/moqui/candle?rev=f267b7c593b839638d215ab5f453f9fe559e12fc#f267b7c593b839638d215ab5f453f9fe559e12fc"
 
 [[package]]
 name = "castaway"
@@ -8307,6 +8312,7 @@ dependencies = [
  "moqui-helper",
  "moqui-lib",
  "moqui-ml",
+ "moqui-ml-api",
  "moqui-ml-helper",
  "moqui-ml-meta",
  "moqui-ml-proto",
@@ -8315,6 +8321,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "tracing",
  "url",
 ]
@@ -8413,17 +8420,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "moqui-ml-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "moqui-ml-helper"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "hyper",
+ "hyper-util",
  "landlock",
  "libc",
+ "moqui-audio",
  "moqui-ml",
+ "moqui-ml-api",
  "moqui-ml-meta",
  "moqui-ml-proto",
+ "rcgen",
+ "reqwest",
  "rustix 1.1.6",
+ "rustls",
  "seccompiler",
+ "serde",
  "serde_json",
+ "sha2 0.11.3",
+ "socket2",
+ "subtle",
+ "tokio",
+ "tokio-rustls",
+ "toml",
  "tracing",
 ]
 
@@ -8436,6 +8468,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tracing",
+ "url",
 ]
 
 [[package]]

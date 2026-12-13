@@ -41,11 +41,22 @@ resource or network access, and weight files only inside the model's directory. 
 | `stt` | `transcribe(model, pcm16k, {language, timestamps})`, or `open(model, opts)` giving `push(pcm)` and `finish()` |
 | `tts` | `voices(model)`, `speak(model, text, {voice, rate}, onFrame)` |
 | `vad` | `open(model)` giving `push(pcm)` |
-| `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` |
+| `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` (`ml/chat.js`, `ml/qwen4.js`; their text side is `lib/chat_text.js`) |
 
 A callback that returns `false` ends a `speak` or `generate` loop. A script may have `reset(model)`, which gives the
-next caller of the session its model (the framework's chat script keeps its conversations' caches there). The session's interrupt stops a script that does
-not return. Wrap each step of a loop in `ec.ml.scope` ([Memory](#memory)).
+next caller of the session its model (the framework's chat script keeps its conversations' caches there).
+
+A chat model whose catalog settings say `batches` (Qwen4) is shared: up to `contexts` sessions (with none set, as many
+as its loaded model says as its own `contexts`, one until it has loaded: Qwen4's plan's number) hold one loaded model
+at once (their callers join it rather than load another; past them a caller waits for a place), and its script steps
+their calls together. It has `start(model, messages, opts, onToken)`, which takes a call's prompt (Qwen4's queues it,
+to run a piece a step) and gives back a job of its own, and `step(model, jobs)`, a step of every running call that
+streams each one's tokens through its own `onToken` and answers, aligned with the jobs, a finished call's result or
+`null` for one that goes on; calls start between steps. A call's stop or deadline reaches it alone (its `onToken`
+answers `false`, the script ends it at the next step; past its deadline its answer is an interruption), and its tokens
+go to its caller without waiting on a slow one. `onToken()` with no token sends nothing and answers the same, so a
+call still in its prompt is ended there. The model's `reset` runs when the last session leaves. The session's
+interrupt stops a script that does not return. Wrap each step of a loop in `ec.ml.scope` ([Memory](#memory)).
 
 ```js
 ({
@@ -242,7 +253,7 @@ D35, D40); the catalog sets it for both.
   `truncate(n)` the next append copies the kept positions into new buffers (no longer than the old ones, never
   doubled), so a view taken before is never written; `truncate(n, {in_place: true})` appends into the same buffers
   with no copy, for a script that holds no view past `n` (a chat's cache between turns).
-- `ec.ml.sample(logits, {temperature, top_k, top_p, repetition_penalty, history, seed})`: a token id for `(vocab,)`,
+- `ec.ml.sample(logits, {temperature, top_k, top_p, min_p, repetition_penalty, presence_penalty, history, seed})`: a token id for `(vocab,)`,
   an array for `(batch, vocab)`; temperature 0 is greedy. Without `seed` it draws from `manual_seed`'s generator;
   `new ec.ml.Sampler(seed).sample(logits, opts)` keeps a generator of its own for a decoding loop.
 - `new ec.ml.Grammar(tokenizer, spec)` holds the output to a JSON schema (`{schema}`) or to a tool call (`{tools:
@@ -267,7 +278,55 @@ D35, D40); the catalog sets it for both.
   `namespace`, Python's string and dict methods, `raise_exception`, `strftime_now`, and Python's `tojson`). Every
   extra option is a template variable (`enable_thinking`, `bos_token`). A template is downloaded data and renders
   natively, so a render is bounded: minijinja's fuel (2,000,000: one per instruction and per 64 bytes made), 50
-  levels of recursion and 4 MiB of output; past any of them it throws.
+  levels of recursion and 4 MiB of output; past any of them it throws. transformers' own `{% generation %}` tag
+  (it marks the assistant's text for training; Qwen4's template has it) renders its body as it is.
+
+## Whole models in Rust
+
+A model whose forward pass, sampling and drafting run whole in Rust, the script rendering, keeping and streaming
+(plans/Qwen4-Local.md §5; `ml/qwen4.js`).
+
+- `new ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
+  cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads})`: Qwen4 (`qwen4exp`) from its body's and its
+  engram's GGUF, placed by its own plan on `device` (the session's by default), `second_device` (`auto`, the default:
+  another CUDA GPU, used only when the first lacks room; `none`; `cuda:N`) and the RAM, its attention cache sized for
+  `context` tokens (8192) at `kv_cache` (`auto`, `f32`, `f16`, `fp8`) for each of `contexts` contexts on the device
+  (with none given, as many as its plan finds room for beside the weights, 1 to 8, each GPU it uses keeping
+  `reserve_others_mb` (8192) free for the other models), with the multi-token prediction
+  block unless `mtp` is false. A plan that does not fit refuses the load. `plan`
+  (what went where), `context_length`, `contexts`, `mtp`, `meta(key)` (the body's GGUF metadata), `tokenizer()` (the
+  body's), `context({seed})`: a `Qwen4Context` for the context length, its caches allocated then, and `step(contexts,
+  options)`: a step of each of several contexts (as their own `step`, `options` one object for all or an array of
+  one each), the block drafting for all of them a round at a time and the model run once over all of their tokens,
+  each one's tokens in order. The contexts must have caches of their own (not snapshots of one another). On two
+  16 GB GPUs four contexts stepped together give about 1.6 times the tokens a second of one at a time, eight about 2
+  times. A context with a prompt queued runs a piece of it in the same call and gives no tokens: the step's prompt
+  rows are `prefill_chunk` (512) less the others' rows, the shortest prompt first, so the others keep getting tokens
+  while a long prompt runs (beside a 100k-token prompt, a decoding context's longest wait about a quarter of a
+  second), and a context alone runs its prompt in the chunks `prefill` would.
+- A `Qwen4Context`: `prefill(ids)` runs tokens after the context's (what is queued first); `queue(ids)` queues them
+  instead, a prompt its steps run a piece at a time (the model's `step`, or its own), `queued` what is left of it and
+  `drop_queued()` dropping that (a call stopped in its prompt); `step({temperature, top_k, top_p, min_p,
+  presence_penalty, repetition_penalty, drafts})` decides the next tokens and gives them (one, or with `drafts` the
+  block's drafts the model keeps and the token after them, by speculative sampling when sampling, so they follow the
+  model's distribution); `logits()` the next token's logits `(vocab,)` and `accept(id)` a caller's own choice of it
+  (a grammar's). A step's last token is decided, not yet run: `pending`, after `tokens` (the tokens run); `length`
+  both, `max_len`, `stats` (`{steps, drafted, accepted}` of the block), `drop_pending()`, `reseed(seed)`.
+  `snapshot()` is a context as this one stands, sharing its caches: of a context and its snapshots only one goes on
+  (going on writes the caches past their shared length), so a script makes one context and a snapshot of it for each
+  sequence, and keeps a snapshot to go back to (a turn's prompt where the messages end). The recurrent layers'
+  state cannot be cut back to a shorter length, so a script goes back only to a snapshot.
+- `park(sharing)` copies a context to host memory, a `Qwen4Parked`: its recurrent states, pending pairs and logits,
+  and its caches as far as it goes. `sharing`, a context of the same caches parked with it (the whole of a
+  conversation, this its snapshot), lends its copy of the caches where that holds this context. A `Qwen4Parked` has
+  `tokens`, `pending`, `length`, `bytes` (its own), `cache_bytes` (its caches' copy), `shares_caches(other)`, and
+  `resume(slot)`: the context back on the device, written into the caches of `slot` (a context, or a snapshot of one)
+  and sharing them as a snapshot does. A script keeps conversations past its contexts on the device this way (a
+  conversation past QSA's 2048 positions resumes to the token, its sampling's seed and all).
+
+The model and its contexts declare no bytes to the collector: the engine admits such a model by its catalog
+settings' `places_itself` (its working memory on the host, and its `parked_mb` for parked conversations; the GPUs its
+plan's to check). A `Qwen4Parked` declares its host bytes.
 
 ## Audio
 

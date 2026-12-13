@@ -26,7 +26,7 @@ server beside these.
 | `tui` | `application/json` | `ScreenTui.js` | The terminal's JSON node document ([TUI](../ui/TUI.md)) |
 | `html-print`, `xsl-fo` | `text/html` | `ScreenHtmlPrint.js` | The print document, which becomes a PDF. `xsl-fo` is an alias: the macros see `html-print` |
 | `text` | `text/plain` | `ScreenText.js` | Fixed-width columns |
-| `csv` | `text/csv` | `ScreenCsv.js` | A header line and a line per row for each form-list |
+| `csv` | `text/csv` | `ScreenCsv.js` | A UTF-8 BOM, then a header line and a line per row for each form-list. The renderer writes the BOM as it opens the response (`sri::start_output`), so Excel reads the file as UTF-8 and not as the system code page; a screen whose actions sent their own response gets none |
 | `xml` | `text/xml` | `ScreenXml.js` | An element per screen, an entry per form-list row |
 | `xlsx` | the spreadsheet type | `ScreenXlsx.js` | A workbook with a sheet per form-list. A binary mode (`screen-output`): the unit fills the workbook with `sri.xlsx*` calls and writes no text |
 
@@ -322,7 +322,7 @@ Theme, menus and the shell:
 | `getCurrentThemeId()` | The theme of the render: the user's, else one of the user's groups', else the default of the screen theme type |
 | `getThemeValues(resourceTypeEnumId, themeId)` | The theme's `ScreenThemeResource` values of a type, in sequence (`STRT_STYLESHEET`, `STRT_SCRIPT`, ...) |
 | `getThemeIconClass(text)` | The icon class of the first `ScreenThemeIcon` pattern the text matches, or null |
-| `getMenuItems(path?, includeNonMenu?)` | The permitted subscreens of a screen, in menu order. Pass true to also list non-menu screens. Each item has `hasRequiredParameters` and these properties: `name`, `title`, `url`, `disabled`, `inPath`, `image`, `imageType`, `hasParameters`, `location`, `menuIndex`, `component`, `group` (the localized `menu-group`, empty for none: the first of a run of items that share one is drawn under it as a caption) |
+| `getMenuItems(path?, includeNonMenu?)` | The permitted subscreens of a screen, in menu order. Pass true to also list non-menu screens. Each item has `hasRequiredParameters` and these properties: `name`, `title` (the localized `menu-title`, not expanded), `url`, `disabled`, `inPath`, `image`, `imageType`, `hasParameters`, `location`, `menuIndex`, `component`, `group` (the localized `menu-group`, empty for none: the first of a run of items that share one is drawn under it as a caption) |
 | `getMenuData(pathNames)` | The data of the `menuData` transition, or null after an error was sent |
 | `getExtItems(pathNames)` | The declared actions and panels of the screen at the path, or null after an error was sent |
 | `getShellData()` | The data of the `shellData` transition |

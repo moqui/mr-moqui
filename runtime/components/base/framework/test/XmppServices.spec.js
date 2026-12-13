@@ -74,7 +74,7 @@ spec({
         })
         sys(() => {
             for (const entity of ["moqui.xmpp.XmppPepItem", "moqui.xmpp.XmppPepNode", "moqui.xmpp.XmppUpload", "moqui.xmpp.XmppFastToken",
-                    "moqui.xmpp.XmppBlockedJid", "moqui.xmpp.XmppPushRegistration", "moqui.security.UserAppPassword"]) {
+                    "moqui.xmpp.XmppBlockedJid", "moqui.xmpp.XmppPushRegistration", "moqui.security.UserAppPassword", "moqui.chat.ChatUserBlock"]) {
                 ec.entity.find(entity).condition("userId", "in", [A, B, C]).deleteAll()
             }
         })
@@ -420,6 +420,42 @@ feature("PEP bytes, blocked JIDs and push registrations stop at their caps; an u
         pushes == 1
         cleaned.errors == ""
         left.join(",") == "given.txt,new.txt"
+    }
+})
+
+// one block list for chat and XMPP: a JID of this server's user blocks that person in chat, a chat block is in the XMPP
+// list, and unblocking all clears both (plans/Data-Model-Review.md, fault S9)
+feature("a block of a local JID is a chat block, a chat block is on the XMPP list, and unblocking all clears both", {
+    when() {
+        return withConf("xmpp-server@domain", "moqui.test", () => {
+            const jidOfA = username(A) + "@moqui.test"
+            const blocked = as(C, "block#Jids", {jidList: [jidOfA.toUpperCase() + "/phone", "far@x.test"]})
+            const people = () => sys(() => Array.from(ec.entity.find("moqui.chat.ChatUserBlock").condition("userId", C).list()).map(row => row.blockedUserId))
+            const remote = () => sys(() => Array.from(ec.entity.find("moqui.xmpp.XmppBlockedJid").condition("userId", C).list()).map(row => row.jid))
+            const afterBlock = {people: people(), remote: remote(), list: as(C, "get#BlockedJids", {}).jidList}
+            // a block made in chat is on the XMPP list: as A, through the chat's own service (which the app's chat screens
+            // are allowed)
+            const chat = (verb) => {
+                ec.user.internalLoginUser(username(A))
+                return as(null, "org.moqui.chat.ChatBlockServices." + verb + "#ChatUser", {blockedUserId: B})
+            }
+            const chatBlock = chat("block")
+            const listOfA = as(A, "get#BlockedJids", {}).jidList
+            chat("unblock")
+            const unblocked = as(C, "unblock#Jids", {jidList: []})
+            return {jidOfA, blocked, afterBlock, chatBlock, listOfA, unblocked, afterUnblock: {people: people(), remote: remote()}}
+        })
+    },
+    then({jidOfA, blocked, afterBlock, chatBlock, listOfA, unblocked, afterUnblock}) {
+        blocked.errors == "" && blocked.resourceConstraint == false
+        afterBlock.people.join() == A
+        // the local JID is no XMPP row; the other server's is (the rows of the caps feature stay)
+        afterBlock.remote.includes("far@x.test") && !afterBlock.remote.some(jid => jid.endsWith("@moqui.test"))
+        afterBlock.list.includes(jidOfA) && afterBlock.list.includes("far@x.test")
+        chatBlock.errors == ""
+        listOfA.includes(username(B) + "@moqui.test")
+        unblocked.errors == ""
+        afterUnblock.people.length == 0 && afterUnblock.remote.length == 0
     }
 })
 

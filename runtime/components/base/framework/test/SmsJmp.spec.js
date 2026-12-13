@@ -6,6 +6,7 @@
 // bridge, the system's sender, or with self-service off; disconnect#MyJmp ends it. connect#MyJmpElsewhere (plans/JMP-Chat2.md
 // JC1) makes an sms-jmp-client bridge for a JID on another server, its password kept and never shown; an ownerEcho item is
 // refused but from the adapter. Every refusal has its positive case.
+// The system's sender on an SMS bridge is the one check#SystemSender answers for (a sign-in code by text, offered only then).
 // The adapter itself is crates/moqui-channels/src/jmp_tests.rs. Run: ./moq test framework --spec SmsJmp
 const ADMIN = "SMS_JMP_ADMIN"
 const OWNER = "SMS_JMP_OWNER"
@@ -124,9 +125,22 @@ feature("the system never texts from a JMP number: the policy, the number and th
         const bridgeRefused = admin("org.moqui.chat.ChatBridgeServices.store#Bridge", {chatBridgeId: JMP, name: "JMP spec renamed"})
         sys(() => ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", NUM_SMS).updateAll({messagingBridgeId: SMS}))
         const bridgeSaved = admin("org.moqui.chat.ChatBridgeServices.store#Bridge", {chatBridgeId: JMP, name: "JMP spec renamed"})
-        return {policyRefused, policySaved, moveRefused, bridgeRefused, bridgeSaved, system: systemNumber()}
+        // whether a sign-in code can go by text (check#SystemSender): with the number set, with its bridge off, and with none
+        const canText = () => as(OTHER_USER, "org.moqui.SmsServices.check#SystemSender").available
+        const system = systemNumber()
+        const set = canText()
+        const bridgeStatus = (statusId) => sys(() => ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", SMS).updateAll({statusId}))
+        const statusId = bridgeRow(SMS).statusId
+        bridgeStatus("CbsDisabled")
+        const bridgeOff = canText()
+        bridgeStatus(statusId)
+        setSystemNumber(null)
+        const none = canText()
+        setSystemNumber(system)
+        return {policyRefused, policySaved, moveRefused, bridgeRefused, bridgeSaved, system, sender: [set, bridgeOff, none]}
     },
-    then({policyRefused, policySaved, moveRefused, bridgeRefused, bridgeSaved, system}) {
+    then({policyRefused, policySaved, moveRefused, bridgeRefused, bridgeSaved, system, sender}) {
+        sender == [true, false, false]
         policyRefused.reasonCode == "jmpNoAutomation"
         policySaved.errors == ""
         moveRefused.reasonCode == "jmpNoAutomation"

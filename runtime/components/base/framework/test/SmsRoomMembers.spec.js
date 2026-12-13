@@ -343,3 +343,17 @@ feature("an add's other refusals: a room open to every user, the room's members,
         optedOut.reasonCode == "optedOut"
     }
 })
+
+// a day's count is kept for the longest key: a prefix and a 40-character id (plans/Data-Model-Review.md, fault B13)
+feature("a day's count of a room or a user with a 40-character id is kept", {
+    when() {
+        const counterKey = "room:" + "R".repeat(40)
+        make("moqui.call.SmsSendCount", {counterKey, dayDate: new Date(nowMs()).toISOString().slice(0, 10), sentCount: 1})
+        const kept = counted(counterKey)
+        sys(() => ec.entity.find("moqui.call.SmsSendCount").condition("counterKey", counterKey).deleteAll())
+        return {kept}
+    },
+    then({kept}) {
+        kept == 1
+    }
+})

@@ -18,7 +18,8 @@
 //! tried here. Reference: docs/ai/Built-In-Models.md, "The Built-in page".
 //!
 //! A row with a `location` is a model added by hand: its directory or weight file, mode and script. A row without one
-//! holds only the settings of the catalog model of its id. The settings, for either: `settingsJson` merged over the
+//! holds only the settings of the catalog model of its id, and its `filesLocation`: the directory its files are read
+//! from in place of its directory in the store. The settings, for either: `settingsJson` merged over the
 //! catalog entry's settings, `contextLength` as the script's `max_tokens`, `device` and `dtype`, and
 //! `idleUnloadMinutes`.
 
@@ -45,6 +46,12 @@ pub struct LocalModelRow {
     pub description: Option<String>,
     /// A model added by hand: its directory or weight file, resolved. `None` for a catalog model's settings.
     pub location: Option<String>,
+    /// A catalog model's own files location, resolved: the directory its files are read from in place of its directory
+    /// in the store.
+    pub files_location: Option<String>,
+    /// Whether the files location was a mount point (another disk's) when it was set: it is refused while nothing is
+    /// mounted on it. `None` for a row set some other way (a data load): the engine finds out at its first take.
+    pub files_mounted: Option<bool>,
     pub mode: Option<String>,
     /// `component://...`, or the path of a `.js` file in the model's own directory.
     pub script_location: Option<String>,
@@ -86,6 +93,12 @@ impl LocalModelRow {
             id: text_of(row, "localModelId").unwrap_or_default(),
             description: text_of(row, "description"),
             location: text_of(row, "location"),
+            files_location: text_of(row, "filesLocation"),
+            files_mounted: match text_of(row, "filesMounted").as_deref() {
+                Some("Y") => Some(true),
+                Some("N") => Some(false),
+                _ => None,
+            },
             mode: text_of(row, "mode"),
             script_location: text_of(row, "scriptLocation"),
             script_sha256: text_of(row, "scriptSha256").map(|hash| hash.to_ascii_lowercase()),
@@ -108,11 +121,25 @@ impl LocalModelRow {
         }
     }
 
+    /// Its settings over its catalog entry's, as the engine builds a spec with them
+    /// (`moqui_ml_proto::types::ModelSpec::from_catalog_own`, which the standalone helper's settings share).
+    #[cfg(feature = "ml")]
+    pub fn own_settings(&self) -> moqui_ml_proto::types::OwnSettings {
+        moqui_ml_proto::types::OwnSettings {
+            settings: self.settings.clone(),
+            context_length: self.context_length,
+            device: self.device.clone(),
+            dtype: self.dtype.clone(),
+        }
+    }
+
     /// What the engine's cached spec of the model depends on in this row.
     pub fn fingerprint(&self) -> String {
         format!(
-            "{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
+            "{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
             self.location,
+            self.files_location,
+            self.files_mounted,
             self.mode,
             self.script_location,
             self.script_sha256,

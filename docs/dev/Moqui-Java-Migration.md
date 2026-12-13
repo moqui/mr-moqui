@@ -49,6 +49,7 @@ retired. On GitHub the renamed repositories redirect from their old names. The f
   `test/client/suite.js` server.
 - **Test dependencies**: a spec that needed `mantle-usl` and `SimpleScreens` selected together now needs `mr-mantle` and
   `mr-marble`. One component, `mr-mantle`, now covers what took two selections before.
+- **Vendor screens**: Marble no longer has the Simple Screens `Vendor` screens; keep internal organizations in Party.
 
 ### What stays the same
 
@@ -102,6 +103,14 @@ DROP TABLE IF EXISTS artifact_hit_bin;
 
 The old `clean_ArtifactData_daily` and `clean_ElasticSearch*Messages_daily` job registrations are paused at start;
 their past runs stay.
+
+Some Java entities changed key or left the model (plans/Data-Model-Review.md, section 11):
+
+- `UserLoginHistory` is keyed by `userLoginHistoryId`, not `[userId, fromDate]`, on which two logins of a user in one
+  millisecond met. Before the first start, rename the table, and after it copy the rows back with ids, as the upgrade
+  steps of [Run-Deploy](../Run-Deploy.md) show.
+- `GlAccountTypePartyDefault` is retired: Java's posting defaults screen wrote it and no posting read it. Its table is
+  left as it is, unused.
 
 Records also name the services moved to `mantle.ext.*`: `moqui.service.message.SystemMessageType.consumeServiceName`
 (the NACHA return, BAI and OFX message types) and `moqui.service.job.ServiceJob.serviceName` (the NACHA file and

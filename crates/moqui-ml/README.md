@@ -17,10 +17,12 @@ with PyTorch's layouts and meaning; an `Error` names the operation, its operands
 
 - `src/device.rs`: the engines (candle, burn) and their devices as built, and `session_device`, the device a session
   opens on its device's engine (`ml@engine` `auto`, plans/archive/ML-Helper.md H7: the CPU on candle's in any build) or
-  on one engine (`candle`, `burn`): on candle the CPU, Metal and
-  CUDA (features `metal`, `cuda`, `accelerate`; never `mkl`), on Burn Flex, CUDA, Vulkan and Metal (features
-  `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`); and `auto`. `gpu_memory`: a GPU's free and total memory for
-  admission (candle's CUDA and Metal by their own reading, Burn's GPUs estimated; plans/archive/ML-Helper.md H-6).
+  on one engine (`candle`, `burn`): on candle the CPU, Metal, CUDA and Vulkan (features `metal`, `cuda`, `vulkan`,
+  `accelerate`; never `mkl`; plans/Candle-Vulkan.md), on Burn Flex, CUDA, Vulkan and Metal (features `burn`,
+  `burn-cuda`, `burn-vulkan`, `burn-metal`); and `auto`: on candle CUDA, Metal, a discrete Vulkan GPU, then an
+  integrated one that won its probe against the CPU (`src/device_probe.rs`, kept in the kernel cache), else the CPU. `gpu_memory`: a GPU's free and total memory for
+  admission (candle's CUDA and Metal by their own reading, Burn's GPUs and candle's Vulkan estimated;
+  plans/archive/ML-Helper.md H-6).
 - `src/weights`: safetensors (single, or sharded through `model.safetensors.index.json`) and GGUF into a `StateDict`
   (`get`, `prefix`, `has`, `keys`, `meta`, `matmul`). Floating point tensors load at f32 on the CPU unless a dtype is
   asked for; GGUF's quantized tensors stay quantized for `QMatMul`. A quantizing load (`quantize`, candle's CPU) reads
@@ -57,6 +59,10 @@ with PyTorch's layouts and meaning; an `Error` names the operation, its operands
 - `src/js`: `ec.ml` and `ec.logger` on a model script's runtime.
 - `src/audio`: `rfft`/`irfft`, `stft`/`istft` (real and imaginary tensors), `hann_window`, `mel_filterbank` (HTK and
   Slaney), `mel_spectrogram` and `whisper_log_mel` (Qwen3-ASR's features).
+- `src/ops/qwen4`: Qwen4 (`qwen4exp`, Qwen4-35B-A3B) from a GGUF: the n-gram hash and its engram table read a row
+  at a time, hyper-connections, the per-layer n-gram embedding, Gated DeltaNet, gated attention and the experts
+  (stacked, on a GPU or the CPU per layer: `Placement`; whole on a Mac's GPU), and the whole text model (`model.rs`). It needs candle at
+  moqui's fork ([Build-Test, Forks](../../docs/Build-Test.md#forks)).
 - `src/ops` also has what candle lacks that `ec.ml` needs: `einsum`, `topk`, `sort` and `cumsum` along any dim,
   `tril`/`triu`, `pad`'s modes, `interpolate`, an LSTM, batch norm, weight norm, seeded `randn` and `multinomial`.
   For the speech codecs' vocoders: a `conv1d` without candle's im2col (dense and depthwise, stride 1) and
@@ -75,6 +81,8 @@ cargo test -p moqui-ml --features metal -- --ignored    # and the fused blocks o
 MOQUI_ML_TEST_ENGINE=burn cargo test -p moqui-ml --features burn --lib      # the lib tests on Burn's Flex
 MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=vulkan cargo test -p moqui-ml --features burn-vulkan --lib
 MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=metal cargo test -p moqui-ml --features burn-metal --lib   # on a Mac
+MOQUI_ML_TEST_DEVICE=vulkan:0 cargo test -p moqui-ml --release --features vulkan --test qwen3_text -- --ignored --nocapture
+                                                        # the real embedder and reranker on candle's Vulkan GPU 0
 cargo test -p moqui-ml --test qwen3_text                # the framework's Qwen3 text scripts (tests/qwen3_text.rs)
 cargo test -p moqui-ml --test qwen3_asr                 # the speech to text script (tests/qwen3_asr.rs)
 cargo test -p moqui-ml --test qwen3_tts                 # the framework's text to speech script (tests/qwen3_tts.rs)
@@ -84,6 +92,7 @@ MOQUI_ML_TEST_ENGINE=burn cargo test -p moqui-ml --features burn-metal --test qw
 cargo test -p moqui-ml --features burn-metal --test kernel_cache   # Burn's kernels kept under the models location
 cargo test -p moqui-ml --release --test candle_bench -- --ignored --nocapture   # timings of candle's CPU matmul
 cargo test -p moqui-ml --release --test decoder_bench -- --ignored --nocapture  # a decoder step's projections and layer
+MOQUI_QWEN4_GGUF=<dir> cargo test -p moqui-ml --release --test qwen4 -- --ignored --nocapture # Qwen4 against llama.cpp
 ```
 
 The catalog, store, session and engine design and settings, and the framework's model scripts

@@ -94,6 +94,11 @@ impl Links {
         lock(&self.live).get(worker_id).cloned()
     }
 
+    /// Whether a worker is connected, with room or not.
+    pub(crate) fn any(&self) -> bool {
+        !lock(&self.live).is_empty()
+    }
+
     /// The worker with the most room, if any has room (D17's rule within this node; AP2 adds the call's media node).
     pub(crate) fn roomiest(&self) -> Option<Arc<WorkerLink>> {
         lock(&self.live)

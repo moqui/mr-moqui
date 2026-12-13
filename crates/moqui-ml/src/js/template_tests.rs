@@ -77,3 +77,14 @@ fn a_runaway_template_is_stopped_quickly() {
         start.elapsed()
     );
 }
+
+/// transformers' `{% generation %}` tag (Qwen4's template) renders its body as it is, its whitespace control kept.
+#[test]
+fn the_generation_tag_renders_its_body() {
+    let out = js().text(
+        "ec.ml.chat_template('{% for m in messages %}<{{ m.role }}>\\n  {%- generation -%}\\n  {{ m.content }}\\n  \
+         {%- endgeneration -%}\\n</{{ m.role }}>{% endfor %}{% generation %}!{% endgeneration %}', \
+         [{role: 'assistant', content: 'hi'}])",
+    );
+    assert_eq!(out, "<assistant>hi</assistant>!");
+}

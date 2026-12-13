@@ -101,6 +101,26 @@ fn raw_text_keeps_whitespace() {
     assert!(trimmed.first_named("b").and_then(|child| child.text()).is_none());
 }
 
+/// A file checked out with CRLF line ends reads as one with LF (XML 1.0 2.11): `\r\n` and a lone `\r` are `\n` in
+/// attribute values, text and CDATA, while `&#13;` is still a `\r`. Lines are counted the same either way.
+#[test]
+fn crlf_line_ends_read_as_lf() {
+    let xml = "<root a=\"one\r\ntwo\rthree&#13;\">\r\n<b>x\r\ny\rz</b>\r\n<c><![CDATA[p\r\nq\rr]]></c>\r\n<d/></root>";
+    let raw = MNode::parse_text_raw("crlf.xml", xml).unwrap();
+    assert_eq!(raw.attribute("a").as_deref(), Some("one\ntwo\nthree\r"));
+    let text = |name: &str| raw.first_named(name).and_then(|child| child.text());
+    assert_eq!(text("b").as_deref(), Some("x\ny\nz"));
+    assert_eq!(text("c").as_deref(), Some("p\nq\nr"));
+    assert_eq!(raw.text().as_deref(), Some("\n\n\n"));
+    assert_eq!(raw.first_named("d").unwrap().line(), 10);
+    let events: Vec<XmlEvent> = {
+        let mut reader = XmlEvents::new(None, xml);
+        std::iter::from_fn(|| reader.next_event().unwrap()).collect()
+    };
+    assert!(events.contains(&XmlEvent::Text("x\ny\nz".to_string())), "{events:?}");
+    assert!(events.contains(&XmlEvent::Text("p\nq\nr".to_string())), "{events:?}");
+}
+
 #[test]
 fn writer_cdata_round_trips() {
     let root = MNode::parse_text("t.xml", r#"<root b="1" a="2">a &lt; b &amp; c<child>x</child></root>"#).unwrap();

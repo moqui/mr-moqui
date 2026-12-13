@@ -172,11 +172,11 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <transition name="revokeClientDevice" method="post">
-        <parameter name="loginKey" required="true"/>
+        <parameter name="loginKey" required="true"/><parameter name="grantId"/>
         <actions><script><![CDATA[
             if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
             else {
-                ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserDeviceKey').parameters({loginKey: loginKey}).disableAuthz().call()
+                ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserDeviceKey').parameters({loginKey: loginKey, grantId: grantId}).disableAuthz().call()
                 if (ec.message.hasError()) ec.web.sendJsonError(400, ec.message.errorsString)
                 else ec.web.sendJsonResponse({revoked: true})
             }

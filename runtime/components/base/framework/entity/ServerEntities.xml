@@ -137,7 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="gitRepositoryId" type="id"/>
         <field name="remoteUrl" type="text-medium"/>
         <field name="branch" type="text-medium"/>
-        <field name="commitId" type="text-short"/>
+        <field name="commitId" type="text-medium"/>
         <field name="username" type="text-medium"/>
         <field name="accessToken" type="text-medium" encrypt="true"/>
         <field name="dataTypes" type="text-medium"><description>The data types to load, comma separated.</description></field>
@@ -157,9 +157,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="componentName" type="text-medium" is-pk="true"/>
         <field name="issuedDate" type="date-time"><description>When the source signed the attestation taken last</description></field>
         <field name="deploymentId" type="id"><description>The source server's deployment</description></field>
-        <field name="commitId" type="text-short"><description>The commit it attests: the only one another cluster
+        <field name="commitId" type="text-medium"><description>The commit it attests: the only one another cluster
             member applies for it under require-passed-run</description></field>
-        <field name="deployedCommitId" type="text-short"><description>The commit an attested deploy put in place: the
+        <field name="deployedCommitId" type="text-medium"><description>The commit an attested deploy put in place: the
             only one a start writes from the database under require-passed-run</description></field>
         <field name="repositoryUrl" type="text-medium"/>
         <field name="branch" type="text-medium"/>
@@ -172,7 +172,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="historyDate" type="date-time" is-pk="true"/>
         <field name="action" type="text-short"><description>load, deploy, update, remove, or data</description></field>
         <field name="status" type="text-short"/>
-        <field name="commitId" type="text-short"/>
+        <field name="commitId" type="text-medium"/>
         <field name="userId" type="id"/>
         <field name="report" type="text-very-long"/>
     </entity>

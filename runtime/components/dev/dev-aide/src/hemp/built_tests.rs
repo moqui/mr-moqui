@@ -103,6 +103,7 @@ fn set() -> Set {
         root_path: PathBuf::from("/nowhere"),
         dir: "site".into(),
         site: true,
+        own: true,
         indexed: false,
         has_hemp: true,
     }

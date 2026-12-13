@@ -15,8 +15,9 @@
 //! The OpenAI Responses API, also xAI's (from Java's `OpenAiResponsesProtocol`). Stateless: `store` is always false
 //! and `include` always asks for `reasoning.encrypted_content`, so a reasoning item can be replayed; each reasoning item
 //! of a reply is in its replay bag and goes back, before the message's own items, to the same endpoint and model only
-//! (encrypted reasoning made by one deployment is refused by another). The conversation id is the `prompt_cache_key`;
-//! a server that does not take it can drop it with `{"prompt_cache_key":null}` in the model's api-config. The
+//! (encrypted reasoning made by one deployment is refused by another). The conversation id is the `prompt_cache_key`
+//! (as Chat Completions writes it, [`super::chat_completions::cache_key_of`]); a model with `prompt-cache-key="false"`
+//! sends none, for a server that does not take it. The
 //! temperature is left out when a reasoning effort other than none is set, since those models refuse it.
 
 use std::collections::BTreeMap;
@@ -74,8 +75,13 @@ impl Protocol for Responses {
                 json!({"format": {"type": "json_schema", "name": schema.name, "schema": schema.schema, "strict": schema.strict}}),
             );
         }
-        if let Some(key) = &request.cache_key {
-            body.insert("prompt_cache_key".to_string(), json!(key));
+        if target.model.behavior.prompt_cache_key != Some(false) {
+            if let Some(key) = &request.cache_key {
+                body.insert(
+                    "prompt_cache_key".to_string(),
+                    json!(super::chat_completions::cache_key_of(key)),
+                );
+            }
         }
         let mut body = Json::Object(body);
         apply_patches(&mut body, target, request.level(target));

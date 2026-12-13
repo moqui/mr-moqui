@@ -23,7 +23,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_lib::object::{to_plain_string, Value};
 
 use super::access::HOST_PERMISSION;
-use super::services::{answer, refuse, text, Out};
+use super::services::{answer, refuse, text, user_id_of, usernames_of, Out};
 
 const ENTITY: &str = "moqui.terminal.TerminalOsAccount";
 
@@ -47,7 +47,7 @@ fn name_ok(name: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
 }
 
-/// `find#TerminalOsAccounts`: the users' accounts in force.
+/// `find#TerminalOsAccounts`: the users' accounts in force, each with the username its account has now.
 pub fn find_terminal_os_accounts(_parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     if !may_keep("view") {
         return refuse("notAllowed", "Not allowed");
@@ -55,67 +55,113 @@ pub fn find_terminal_os_accounts(_parameters: &BTreeMap<String, Value>, facade: 
     let rows = facade
         .find(ENTITY)?
         .eq("thruDate", Value::Null)
-        .order_by("username", false)
         .disable_authz()
         .list()?;
-    let listed: Vec<serde_json::Value> = rows
+    let rows: Vec<BTreeMap<&str, String>> = rows
         .values()
         .iter()
         .map(|row| {
             let text = |key: &str| row.get(key).map(to_plain_string).unwrap_or_default();
-            serde_json::json!({"username": text("username"), "osUsername": text("osUsername"), "fromDate": text("fromDate")})
+            BTreeMap::from([
+                ("userId", text("userId")),
+                ("osUsername", text("osUsername")),
+                ("fromDate", text("fromDate")),
+            ])
         })
         .collect();
+    let ids: Vec<String> = rows.iter().map(|row| row["userId"].clone()).collect();
+    let names = usernames_of(facade, &ids);
+    let mut listed: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|row| {
+            serde_json::json!({
+                "userId": row["userId"],
+                "username": names.get(&row["userId"]).cloned().unwrap_or_default(),
+                "osUsername": row["osUsername"],
+                "fromDate": row["fromDate"],
+            })
+        })
+        .collect();
+    listed.sort_by(|a, b| a["username"].as_str().cmp(&b["username"].as_str()));
     answer("accounts", &serde_json::Value::Array(listed))
 }
 
-/// End the row in force of `username`, if any.
-fn expire(facade: &EntityFacade, username: &str) -> Result<(), moqui_core::context::Error> {
-    let rows = facade
-        .find(ENTITY)?
-        .eq("username", Value::string(username))
-        .eq("thruDate", Value::Null)
-        .disable_authz()
-        .list()?;
-    for mut row in rows.values().iter().cloned() {
-        row.set("thruDate", moqui_core::user::now_value());
-        row.update(facade)?;
+/// The id of the account the form names by its username now, or the refusal.
+fn named_user(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Result<(String, String), Out> {
+    let username = text(parameters, "username");
+    match user_id_of(facade, &username) {
+        Some(user_id) => Ok((user_id, username)),
+        None => Err(refuse("badUser", "No such user")),
     }
-    Ok(())
 }
 
-/// `store#TerminalOsAccount`: `username`'s host sessions run as `osUsername` from now on.
+/// `store#TerminalOsAccount`: the host sessions of the account `username` names now run as `osUsername` from now on.
+/// The row is the account's (by its id), so a later change of the username keeps it and another account given the old
+/// username does not get it.
 pub fn store_terminal_os_account(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     if !may_keep("update") {
         return refuse("notAllowed", "Not allowed");
     }
-    let (username, os_username) = (text(parameters, "username"), text(parameters, "osUsername"));
-    if username.is_empty() || !name_ok(&os_username) || os_username == "root" {
+    let os_username = text(parameters, "osUsername");
+    if text(parameters, "username").is_empty() || !name_ok(&os_username) || os_username == "root" {
         return refuse(
             "badAccount",
             "Name a user and an OS account (letters, digits, . _ -; never root)",
         );
     }
+    let (user_id, username) = match named_user(parameters, facade) {
+        Ok(named) => named,
+        Err(refused) => return refused,
+    };
     // the administrator is checked above; the rows are the terminal's own
     let _authz = moqui_core::context::ExecutionContext::with_current(|ec| ec.disable_authz());
-    expire(facade, &username)?;
-    let mut row = facade.make_value(ENTITY)?;
-    row.set("username", Value::string(&username));
-    row.set("fromDate", moqui_core::user::now_value());
+    let existing = facade
+        .find(ENTITY)?
+        .eq("userId", Value::string(&user_id))
+        .disable_authz()
+        .one()?;
+    let creating = existing.is_none();
+    let mut row = match existing {
+        Some(row) => row,
+        None => {
+            let mut row = facade.make_value(ENTITY)?;
+            row.set("userId", Value::string(&user_id));
+            row
+        }
+    };
     row.set("osUsername", Value::string(&os_username));
-    row.create(facade)?;
-    tracing::info!("terminal: {username}'s host sessions run as the OS account {os_username} from now on");
+    row.set("fromDate", moqui_core::user::now_value());
+    row.set("thruDate", Value::Null);
+    if creating {
+        row.create(facade)?;
+    } else {
+        row.update(facade)?;
+    }
+    tracing::info!("terminal: {username}'s ({user_id}) host sessions run as the OS account {os_username} from now on");
     Ok(BTreeMap::new())
 }
 
-/// `expire#TerminalOsAccount`: `username` has no OS account from now on, so no host session where run-as is person.
+/// `expire#TerminalOsAccount`: the account `username` names has no OS account from now on, so no host session where
+/// run-as is person.
 pub fn expire_terminal_os_account(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     if !may_keep("update") {
         return refuse("notAllowed", "Not allowed");
     }
-    let username = text(parameters, "username");
+    let (user_id, username) = match named_user(parameters, facade) {
+        Ok(named) => named,
+        Err(refused) => return refused,
+    };
     let _authz = moqui_core::context::ExecutionContext::with_current(|ec| ec.disable_authz());
-    expire(facade, &username)?;
-    tracing::info!("terminal: {username} has no OS account from now on");
+    if let Some(mut row) = facade
+        .find(ENTITY)?
+        .eq("userId", Value::string(&user_id))
+        .eq("thruDate", Value::Null)
+        .disable_authz()
+        .one()?
+    {
+        row.set("thruDate", moqui_core::user::now_value());
+        row.update(facade)?;
+    }
+    tracing::info!("terminal: {username} ({user_id}) has no OS account from now on");
     Ok(BTreeMap::new())
 }

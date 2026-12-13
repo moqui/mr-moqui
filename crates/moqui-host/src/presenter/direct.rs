@@ -380,6 +380,14 @@ fn cancel_presenter_request(parameters: &Parameters, facade: &EntityFacade) -> O
         return refuse("notRunning", "Only the running request is cancelled");
     }
     let session_id = text(&session, "presenterSessionId");
+    // the host who cancelled it is named, so an MCP client's hold a host cancelled is not taken again at once
+    // (super::control::take_hold); a pause's cancel names no one
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        let mut named = request.clone();
+        named.set("decidedByUserId", Value::string(me()));
+        named.update(facade)?;
+    }
     super::services::cancel_running(facade, &session_id)?;
     if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {
         super::services::start_next(&factory, facade, &session_id);

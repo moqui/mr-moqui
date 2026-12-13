@@ -29,27 +29,18 @@ fn target() -> Target {
     }
 }
 
+/// A request is the API's reading of it (moqui-ml-api's `request`, which tests its allowlists): its model is the alias,
+/// its effort the reasoning level, and its refusal the reply in OpenAI's shape.
 #[test]
-fn only_the_allowlisted_fields_pass_and_tools_are_functions() {
+fn a_request_is_read_by_the_api_with_its_alias_and_level() {
     let ok = prepare(
         Kind::Chat,
-        json!({"model": "fast", "messages": [{"role": "user", "content": "hi"}], "stream": true,
-            "stream_options": {"include_usage": false}, "temperature": 0.2, "reasoning_effort": "high", "n": 1,
-            "tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]})
-        .to_string()
-        .as_bytes(),
+        json!({"model": " fast ", "messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "xhigh"})
+            .to_string()
+            .as_bytes(),
     )
     .unwrap();
-    assert_eq!(ok.alias, "fast");
-    assert!(ok.stream && !ok.include_usage);
-    assert_eq!(ok.level, Some(ReasoningLevel::High));
-    assert!(!ok.fields.contains_key("model") && !ok.fields.contains_key("stream_options"));
-    assert!(
-        ok.prompt_chars > "userhi".len(),
-        "the tools count too: {}",
-        ok.prompt_chars
-    );
-
+    assert_eq!((ok.alias.as_str(), ok.level), ("fast", Some(ReasoningLevel::Max)));
     let (status, body) = refused(
         Kind::Chat,
         json!({"model": "fast", "messages": [{"role": "user"}], "base_url": "http://x"}),
@@ -58,54 +49,63 @@ fn only_the_allowlisted_fields_pass_and_tools_are_functions() {
         (status, body["error"]["code"].as_str(), body["error"]["param"].as_str()),
         (400, Some("unsupported_parameter"), Some("base_url"))
     );
-    let (_, body) = refused(
-        Kind::Chat,
-        json!({"model": "fast", "messages": [{"role": "user"}], "web_search_options": {}}),
-    );
-    assert_eq!(body["error"]["param"], "web_search_options");
-    let (_, body) = refused(
-        Kind::Chat,
-        json!({"model": "fast", "messages": [{"role": "user"}], "tools": [{"type": "web_search"}]}),
-    );
-    assert_eq!(body["error"]["code"], "unsupported_tool");
-    let (_, body) = refused(Kind::Chat, json!({"model": "fast", "messages": []}));
-    assert_eq!(body["error"]["param"], "messages");
-    let (_, body) = refused(Kind::Chat, json!({"messages": [{"role": "user"}]}));
-    assert_eq!(body["error"]["param"], "model");
-    let (_, body) = refused(
-        Kind::Chat,
-        json!({"model": "m", "messages": [{"role": "user"}], "stream_options": {"include_obfuscation": true}}),
-    );
-    assert_eq!(body["error"]["param"], "stream_options");
-    // one choice a call, and output limits that are whole numbers
-    let (_, body) = refused(
-        Kind::Chat,
-        json!({"model": "m", "messages": [{"role": "user"}], "n": 8}),
-    );
+}
+
+/// A client's `prompt_cache_key`: the upstream body carries it as the client sent it (no patch makes one); to a model
+/// that keys its prompt cache by it (`prompt-cache-key="true"`, a remote helper) it goes in the caller's own namespace,
+/// so two callers' equal keys, and a key equal to one of the server's own conversation ids, never meet; to another
+/// model it goes as it came.
+#[test]
+fn a_clients_cache_key_is_put_in_the_callers_namespace() {
+    let mut target = target();
+    let caller = |user: &str, client: Option<&str>| Caller {
+        user_id: user.to_string(),
+        client: client.map(|id| Client {
+            client_id: id.to_string(),
+            aliases: Vec::new(),
+            daily_tokens: None,
+            daily_cost: None,
+            requests_per_minute: None,
+        }),
+    };
+    let sent = |target: &Target, extra: Json, caller: &Caller| {
+        let mut request = json!({"model": "fast", "messages": [{"role": "user", "content": "hi"}]});
+        if let (Json::Object(request), Json::Object(extra)) = (&mut request, extra) {
+            request.extend(extra);
+        }
+        let prepared = prepare(Kind::Chat, request.to_string().as_bytes()).unwrap();
+        let mut body = upstream_body(&prepared, target, prepared.level);
+        namespace_cache_key(&mut body, target, caller);
+        body.get("prompt_cache_key").cloned()
+    };
+    let ann = caller("ANN", Some("C1"));
+    let key = json!({"prompt_cache_key": "100250"});
+    // no flag: as the client gave it, and none for none
+    assert_eq!(sent(&target, key.clone(), &ann), Some(json!("100250")));
+    assert_eq!(sent(&target, json!({}), &ann), None);
+
+    target.model.behavior.prompt_cache_key = Some(true);
+    let ann_key = sent(&target, key.clone(), &ann).unwrap();
+    let ann_key = ann_key.as_str().unwrap();
+    assert!(ann_key.starts_with("sha256:") && ann_key.len() == 39, "{ann_key}");
+    // not the server's own conversation 100250, as the provider sends it
+    assert_ne!(ann_key, crate::provider::chat_completions::cache_key_of("100250"));
     assert_eq!(
-        (body["error"]["param"].as_str(), body["error"]["code"].as_str()),
-        (Some("n"), Some("unsupported_value"))
+        sent(&target, key.clone(), &ann),
+        Some(json!(ann_key)),
+        "the same caller and key: the same"
     );
-    let (_, body) = refused(
-        Kind::Chat,
-        json!({"model": "m", "messages": [{"role": "user"}], "max_tokens": -1}),
-    );
-    assert_eq!(body["error"]["param"], "max_tokens");
-    let (_, body) = refused(
-        Kind::Responses,
-        json!({"model": "m", "input": "x", "previous_response_id": "r1"}),
-    );
-    assert!(body["error"]["message"].as_str().unwrap().contains("store: false"));
-    let (_, body) = refused(Kind::Responses, json!({"model": "m", "input": "x", "store": true}));
-    assert_eq!(body["error"]["param"], "store");
-    let (_, body) = refused(
-        Kind::Responses,
-        json!({"model": "m", "input": "x", "tools": [{"type": "mcp", "server_url": "x"}]}),
-    );
-    assert_eq!(body["error"]["code"], "unsupported_tool");
-    let (_, body) = refused(Kind::Embeddings, json!({"model": "m", "input": "x", "stream": true}));
-    assert_eq!(body["error"]["param"], "stream");
-    assert_eq!(refused(Kind::Chat, json!([1])).0, 400);
+    for other in [
+        caller("BOB", Some("C1")),
+        caller("ANN", Some("C2")),
+        caller("ANN", None),
+    ] {
+        assert_ne!(sent(&target, key.clone(), &other), Some(json!(ann_key)), "{other:?}");
+    }
+    // a caller with no key has a namespace of its own too
+    let none = sent(&target, json!({}), &ann).unwrap();
+    assert_ne!(none, json!(ann_key));
+    assert_ne!(sent(&target, json!({}), &caller("BOB", None)), Some(none));
 }
 
 #[test]
@@ -556,9 +556,10 @@ fn a_form_of_many_parts_is_refused_before_it_is_parsed() {
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
 
-/// A speech request's JSON: its text, voice, format and speed checked; the text counts as its prompt.
+/// A speech request's JSON (checked by the API, moqui-ml-api's `request`): its text counts as its prompt, its reserve
+/// is its audio, and an endpoint's body is the model's speech api-config under the request's fields.
 #[test]
-fn a_speech_request_is_checked() {
+fn a_speech_request_is_reserved_and_sent() {
     let ok = prepare(
         Kind::Speech,
         json!({"model": "tts", "input": "Hello there", "voice": "fake-a", "response_format": "pcm", "speed": 1.5})
@@ -569,33 +570,6 @@ fn a_speech_request_is_checked() {
     assert_eq!((ok.alias.as_str(), ok.prompt_chars), ("tts", 11));
     // its reserve: the text's tokens and its audio, about 3 tokens a character at speed 1 (here 1.5)
     assert!(ok.reserve(&target()).tokens >= 22, "{:?}", ok.reserve(&target()));
-    for (body, param) in [
-        (json!({"model": "tts"}), "input"),
-        (json!({"model": "tts", "input": "  "}), "input"),
-        (
-            json!({"model": "tts", "input": "x".repeat(crate::speak::MAX_TEXT_CHARS + 1)}),
-            "input",
-        ),
-        (json!({"model": "tts", "input": "hi", "voice": "../etc"}), "voice"),
-        (json!({"model": "tts", "input": "hi", "voice": "a:b"}), "voice"),
-        (
-            json!({"model": "tts", "input": "hi", "response_format": "ulaw"}),
-            "response_format",
-        ),
-        (json!({"model": "tts", "input": "hi", "speed": 9}), "speed"),
-        (json!({"model": "tts", "input": "hi", "stream": true}), "stream"),
-        (
-            json!({"model": "tts", "input": "hi", "instructions": "x"}),
-            "instructions",
-        ),
-    ] {
-        let (status, refusal) = refused(Kind::Speech, body);
-        assert_eq!(
-            (status, refusal["error"]["param"].as_str()),
-            (400, Some(param)),
-            "{refusal}"
-        );
-    }
     // the endpoint's body: the model's speech api-config under the request's fields (a chat model's keys left out),
     // the provider's name, wav by default
     let mut target = target();
@@ -695,9 +669,6 @@ fn the_audio_routes_and_what_each_model_takes() {
     let read = moqui_core::web::multipart::parse(&content_type, &body).unwrap();
     assert_eq!(read.fields[1], ("prompt".to_string(), "a\r\n--b\r\n".to_string()));
     assert_eq!(read.files[0].read_bytes().unwrap(), b"RIFF--x");
-    assert_eq!(audio_signature(b"OggS\0\0"), Some("audio/ogg"));
-    assert_eq!(audio_signature(b"RIFF\0\0\0\0WAVEfmt "), Some("audio/wav"));
-    assert_eq!(audio_signature(b"????"), None);
     // a speech call's reserve is its text's audio, less when it is spoken faster
     let fields = |speed: f64| json!({"speed": speed}).as_object().unwrap().clone();
     assert_eq!(speech_tokens(100, &fields(1.0)), 300);

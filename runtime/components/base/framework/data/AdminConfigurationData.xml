@@ -27,19 +27,12 @@ along with this software (see the LICENSE.md file). If not, see
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
 
     <!-- The instance preferences (editable Y), each read by the code its description names through
-        ConfigurationServices.get#InstancePreference. Presentation: what the instance is called and the locale and time zone
-        shown for a person who has none of their own; the conf's instance@default-locale and instance@default-time-zone hold until one is set.
-        The server's own zone (how the server reads a timestamp with no zone) stays instance@default-time-zone, deployment
-        configuration below. -->
+        ConfigurationServices.get#InstancePreference. Presentation: what the instance is called. The default locale and time
+        zone are not preferences: they are the conf's instance@default-locale and instance@default-time-zone, deployment
+        configuration below, set in System › Configuration or the environment. -->
     <moqui.server.InstanceSetting settingKey="instance.displayName" title="Instance name" settingGroup="Presentation"
             description="What this instance is called where people see it: the name of the company or of the installation"
             valueTypeEnumId="IsvText" maxLength="80" defaultValue="" editable="Y" sequenceNum="10"/>
-    <moqui.server.InstanceSetting settingKey="instance.defaultLocale" title="Default locale" settingGroup="Presentation"
-            description="The language and formats shown for a person who has chosen none; a person's own locale wins"
-            valueTypeEnumId="IsvLocale" defaultValue="en_US" propertyName="instance@default-locale" editable="Y" sequenceNum="20"/>
-    <moqui.server.InstanceSetting settingKey="instance.defaultTimeZone" title="Default time zone" settingGroup="Presentation"
-            description="The time zone times are shown in for a person who has chosen none; a person's own zone wins, and business dates keep their owners' meaning"
-            valueTypeEnumId="IsvTimeZone" defaultValue="UTC" propertyName="instance@default-time-zone" editable="Y" sequenceNum="30"/>
     <!-- design-admin §19 Q6: how long a client may go unseen before a sign-in from it counts as a new device
         (IdentityServices.notify#NewDeviceSignIn, impl-admin P10) -->
     <moqui.server.InstanceSetting settingKey="signin.newDeviceWindowDays" title="New-device sign-in window (days)" settingGroup="Sign-in"
@@ -57,14 +50,14 @@ along with this software (see the LICENSE.md file). If not, see
             description="Production, test or development: what the instance is run for" valueTypeEnumId="IsvText"
             propertyName="instance@purpose" restartRequired="Y" sequenceNum="1010"
             operatorNote="Set moqui_conf__instance__purpose in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
-    <moqui.server.InstanceSetting settingKey="conf.defaultLocale" title="Server default locale" settingGroup="Deployment"
-            description="The locale of a session with no user and no preference above" valueTypeEnumId="IsvText"
-            propertyName="instance@default-locale" restartRequired="Y" sequenceNum="1020"
-            operatorNote="Set moqui_conf__instance__default_locale in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
-    <moqui.server.InstanceSetting settingKey="conf.defaultTimeZone" title="Server time zone" settingGroup="Deployment"
-            description="The zone the server reads a time with no zone in" valueTypeEnumId="IsvText"
-            propertyName="instance@default-time-zone" restartRequired="Y" sequenceNum="1030"
-            operatorNote="Set moqui_conf__instance__default_time_zone in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+    <moqui.server.InstanceSetting settingKey="conf.defaultLocale" title="Default locale" settingGroup="Deployment"
+            description="The language and formats for a person who has chosen none and whose browser names none, and for jobs and other work with no person"
+            valueTypeEnumId="IsvText" propertyName="instance@default-locale" restartRequired="Y" sequenceNum="1020"
+            operatorNote="Set default-locale on the instance element in System › Configuration › Edit, or moqui_conf__instance__default_locale in the environment or runtime/.env, and restart"/>
+    <moqui.server.InstanceSetting settingKey="conf.defaultTimeZone" title="Default time zone" settingGroup="Deployment"
+            description="The time zone for a person who has chosen none, and the server's own: jobs and their schedules, and times read with no zone"
+            valueTypeEnumId="IsvText" propertyName="instance@default-time-zone" restartRequired="Y" sequenceNum="1030"
+            operatorNote="Set default-time-zone on the instance element in System › Configuration › Edit, or moqui_conf__instance__default_time_zone in the environment or runtime/.env, and restart"/>
     <moqui.server.InstanceSetting settingKey="conf.databaseTimeZone" title="Database time zone" settingGroup="Deployment"
             description="The zone times are stored in" valueTypeEnumId="IsvText" propertyName="entity-facade@database-time-zone"
             restartRequired="Y" sequenceNum="1040"

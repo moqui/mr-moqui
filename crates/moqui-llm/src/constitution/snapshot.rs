@@ -123,7 +123,10 @@ pub fn pick(
                 source: "unavailable".to_string(),
                 organization_id: None,
                 hash: None,
-                locale: user_locale.unwrap_or_else(|| "en".to_string()),
+                // with no document to name its default, the server's (instance@default-locale)
+                locale: user_locale
+                    .or_else(|| locale::normalize(&moqui_core::l10n::server_locale()))
+                    .unwrap_or_else(|| "en".to_string()),
             };
             (picked, None)
         }

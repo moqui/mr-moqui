@@ -23,6 +23,10 @@
 //! `reasoning_content` is kept to be echoed, even empty, since DeepSeek's thinking mode refuses a tool turn without it.
 //! A tool call's fields beyond id, type and function (Gemini's `extra_content` with its thought signature) and a
 //! message's `extra_content` are replayed too.
+//!
+//! A server that keys its prompt cache by conversation (a `moqui-ml-helper serve`, OpenAI) is sent the conversation's
+//! id as `prompt_cache_key` when the model says `prompt-cache-key="true"` ([`cache_key_of`]); it is not sent otherwise,
+//! since some servers refuse a field they do not know.
 
 use std::collections::BTreeMap;
 
@@ -77,6 +81,11 @@ impl Protocol for ChatCompletions {
                 json!({"type": "json_schema", "json_schema": {"name": schema.name, "schema": schema.schema, "strict": schema.strict}}),
             );
         }
+        if target.model.behavior.prompt_cache_key == Some(true) {
+            if let Some(key) = &request.cache_key {
+                body.insert("prompt_cache_key".to_string(), json!(cache_key_of(key)));
+            }
+        }
         let mut body = Json::Object(body);
         apply_patches(&mut body, target, request.level(target));
         Ok(HttpCall {
@@ -89,6 +98,30 @@ impl Protocol for ChatCompletions {
     fn decoder(&self) -> Box<dyn Decoder> {
         Box::new(ChatDecoder::default())
     }
+}
+
+/// The most characters of a `prompt_cache_key` (OpenAI's and the helper's bound).
+const MAX_CACHE_KEY_CHARS: usize = 128;
+
+/// A conversation's id as a `prompt_cache_key`: itself, in the clear, when it is 1 to [`MAX_CACHE_KEY_CHARS`] of `A-Z
+/// a-z 0-9 _ - . : @ / + =` (the characters the helper takes); else, and for an id already shaped as this hash
+/// (`sha256:` and 32 hex digits, which could stand for another id), `sha256:` and the first 16 bytes of its SHA-256 in
+/// hex: the same conversation always has the same key. The hash is for the field's format, not to hide the id.
+pub(crate) fn cache_key_of(key: &str) -> String {
+    let plain = (1..=MAX_CACHE_KEY_CHARS).contains(&key.len())
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_-.:@/+=".contains(&byte));
+    let hash_shaped = key
+        .strip_prefix("sha256:")
+        .is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    if plain && !hash_shaped {
+        return key.to_string();
+    }
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(key.as_bytes());
+    let hex: String = digest[..16].iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("sha256:{hex}")
 }
 
 fn messages(request: &ModelRequest, target: &Target) -> Vec<Json> {

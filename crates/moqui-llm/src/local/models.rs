@@ -26,18 +26,19 @@
 //!   the binary (the runtime's embedded files) has no file on disk: its `ml/` is copied out to the runtime's
 //!   `tmp/ml-scripts/<component>/ml-<hash of the scripts>/` when first used (written aside and renamed into place),
 //!   since a session reads its script as a file.
-//! - **Downloads** go through [`moqui_core::outbound::open_with_abort`], one file at a time as a stream, resumed with a
-//!   `Range` request (a `206` whose `Content-Range` starts elsewhere is asked again for the whole file); a redirect
-//!   (Hugging Face's to its CDN) is followed by hand, https only, at most five, with no header that could identify the
-//!   server. A download that brings no byte for [`STALL`], or whose stop flag is set, is closed at once. Internal
-//!   addresses are refused on a production instance, as a stored row's are
-//!   ([`moqui_core::outbound::deny_private_network`]).
+//! - **A catalog model's own files location** (`LlmLocalModel.filesLocation`) is checked by [`check_files_location`]
+//!   and [`files_location_for`] (moqui-ml-meta's `store::location`, which the standalone helper shares) before the
+//!   store reads and writes it and the helper may read it.
+//! - **Downloads** are moqui-ml-meta's `store::download` (the standalone helper's `pull` shares it) over
+//!   [`moqui_core::outbound::open_with_abort`]: one file at a time as a stream, resumed with a `Range` request (a `206`
+//!   whose `Content-Range` starts elsewhere is asked again for the whole file); a redirect (Hugging Face's to its CDN)
+//!   is followed by hand, https only, at most five, with no header that could identify the server. A download that
+//!   brings no byte for [`STALL`], or whose stop flag is set, is closed at once. Internal addresses are refused on a
+//!   production instance, as a stored row's are ([`moqui_core::outbound::deny_private_network`]).
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Mutex;
+use std::time::Duration;
 
 use moqui_lib::sync::Abort;
 use sha2::{Digest, Sha256};
@@ -49,7 +50,8 @@ pub use moqui_ml_proto;
 
 use moqui_ml_meta::catalog::Catalog;
 use moqui_ml_meta::device::DeviceKind;
-use moqui_ml_meta::store::{Fetch, Sink, Store};
+use moqui_ml_meta::store::download::{self, Answer, Download, Get, Transport};
+use moqui_ml_meta::store::{is_mount_point, location, OwnLocation, Store};
 use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, Isolation, TensorEngine as Engine};
 
 use moqui_core::context::ExecutionContextFactory;
@@ -72,6 +74,8 @@ pub const HELPER_SPILL: &str = "tmp/ml-helper";
 #[derive(Debug, Clone)]
 pub struct MlSettings {
     pub enabled: bool,
+    /// The runtime directory the settings were read in.
+    pub runtime: PathBuf,
     /// Resolved against the runtime directory.
     pub models_location: PathBuf,
     pub model_roots: Vec<PathBuf>,
@@ -183,6 +187,7 @@ impl MlSettings {
         };
         MlSettings {
             enabled,
+            runtime: runtime.to_path_buf(),
             models_location: path(if location.is_empty() {
                 DEFAULT_MODELS_LOCATION
             } else {
@@ -276,6 +281,91 @@ impl MlSettings {
     pub fn download_name(&self) -> &'static str {
         download_name(self.download)
     }
+}
+
+/// Directories a test's files locations may be in (their scratch directories are under `/tmp` or a home's hidden
+/// directory), for the checks of what may be one.
+#[cfg(test)]
+static TEST_ROOTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Lets a test's files locations be in `dir` (resolved), whatever [`location::denied`] says of it.
+#[cfg(test)]
+pub(crate) fn allow_test_root(dir: &Path) {
+    moqui_lib::sync::lock(&TEST_ROOTS).push(dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
+}
+
+/// Whether `real` is let past [`location::denied`]: in a test, in one of its roots.
+fn let_in(real: &Path) -> bool {
+    #[cfg(test)]
+    if moqui_lib::sync::lock(&TEST_ROOTS)
+        .iter()
+        .any(|root| real.starts_with(root))
+    {
+        return true;
+    }
+    let _ = real;
+    false
+}
+
+/// `text`, a catalog model's own files location (`LlmLocalModel.filesLocation`), checked and resolved (symbolic links
+/// followed) by moqui-ml-meta's [`location::check_files_location`], which the standalone helper's settings share: what
+/// the store reads the model's files from and writes its download to, and the helper may read. It must be an absolute
+/// path to an existing directory, and either in `models_location` (which the helper reads and the store writes
+/// already) or not denied ([`location::denied`]: the system's trees, the temporary ones, the homes and the server
+/// user's hidden ones), and not the runtime directory `runtime`, above it or in it other than in `models_location` (the
+/// runtime's conf, database and `.env` stay out of the helper's reach). [`Store::check_files_use`] is what the store
+/// needs of it besides.
+///
+/// # Errors
+///
+/// Why the location is refused, naming it.
+pub fn check_files_location(text: &str, runtime: &Path, models_location: &Path) -> Result<PathBuf, String> {
+    location::check_files_location(text, Some(runtime), models_location, &let_in)
+}
+
+/// Whether `dir` is a mount point ([`is_mount_point`]; in a test, also one it says is).
+pub fn mount_point(dir: &Path) -> bool {
+    #[cfg(test)]
+    if moqui_lib::sync::lock(&TEST_MOUNTS).iter().any(|mount| mount == dir) {
+        return true;
+    }
+    is_mount_point(dir)
+}
+
+/// Directories a test says are mount points.
+#[cfg(test)]
+static TEST_MOUNTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Says (or with `false` no longer says) `dir` is a mount point, for a test.
+#[cfg(test)]
+pub(crate) fn set_test_mount(dir: &Path, mounted: bool) {
+    let mut mounts = moqui_lib::sync::lock(&TEST_MOUNTS);
+    mounts.retain(|mount| mount != dir);
+    if mounted {
+        mounts.push(dir.to_path_buf());
+    }
+}
+
+/// [`check_files_location`] for catalog model `id` of `catalog` in `store`, with what the store needs of it
+/// ([`Store::check_files_use`]: clear of the store's other models and of the other models' own locations), and its
+/// disk: `mounted` `None` as it is set (whether it is a mount point now is recorded), `Some(was)` as a row is taken
+/// (one that was a mount point when it was set is refused while nothing is mounted on it, an unmounted disk's empty
+/// directory).
+///
+/// # Errors
+///
+/// Why the location is refused, naming it.
+pub fn files_location_for(
+    id: &str,
+    text: &str,
+    mounted: Option<bool>,
+    runtime: &Path,
+    store: &Store,
+    catalog: &Catalog,
+) -> Result<OwnLocation, String> {
+    let real = check_files_location(text, runtime, store.location())?;
+    let mount = mount_point(&real);
+    location::own_location(id, real, mounted, mount, store, catalog)
 }
 
 /// `ask`, `auto` or `never`.
@@ -506,152 +596,53 @@ fn copy_out(from: &Path, to: &Path) -> Result<(), String> {
     })
 }
 
-/// The most redirects a download follows.
-const MAX_REDIRECTS: usize = 5;
-/// The longest one file's download may take; a fetch stopped by it resumes where it stopped.
-const FILE_TIMEOUT: Duration = Duration::from_secs(6 * 3600);
 /// A download that brings no byte for this long is stopped (and resumes at the next fetch).
-pub const STALL: Duration = Duration::from_secs(60);
+pub const STALL: Duration = download::STALL;
 
-/// The store's downloads over the server's outbound HTTP client ([`moqui_core::outbound::open_with_abort`]): a
-/// stream per file, stopped when no byte comes for [`HttpFetch::stall`] or when its stop flag is set (the engine's
-/// shutdown), and then the connection is closed. It runs on a thread with no trace context of a request, so no
-/// `traceparent` goes to the model's host.
-#[derive(Debug, Clone)]
-pub struct HttpFetch {
-    stop: Option<Arc<AtomicBool>>,
-    stall: Duration,
-}
+/// The store's downloads over the server's outbound HTTP client ([`moqui_core::outbound::open_with_abort`]):
+/// moqui-ml-meta's [`Download`], which the standalone helper's `pull` shares, on [`Outbound`]. A stream per file, stopped
+/// when no byte comes for [`STALL`] or when its stop flag is set (the engine's shutdown, [`HttpFetch::stopped_by`]),
+/// and then the connection is closed. It runs on a thread with no trace context of a request, so no `traceparent` goes
+/// to the model's host.
+pub type HttpFetch = Download<Outbound>;
 
-impl Default for HttpFetch {
-    fn default() -> Self {
-        HttpFetch {
-            stop: None,
-            stall: STALL,
-        }
-    }
-}
+/// The server's outbound HTTP client as a download's transport: no redirect followed (the download follows them, https
+/// only), internal addresses refused on a production instance ([`moqui_core::outbound::deny_private_network`]), stopped
+/// by the download's abort.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Outbound;
 
-impl HttpFetch {
-    /// A fetch that stops once `stop` is set.
-    pub fn stopped_by(stop: Arc<AtomicBool>) -> HttpFetch {
-        HttpFetch {
-            stop: Some(stop),
-            ..HttpFetch::default()
-        }
-    }
-}
-
-/// When a download is stopped: its stop flag, or no byte since `last` for `stall`.
-fn download_abort(stop: Option<Arc<AtomicBool>>, stall: Duration, last: Arc<Mutex<Instant>>) -> Abort {
-    Abort::new(move || {
-        stop.as_ref().is_some_and(|stop| stop.load(Ordering::SeqCst)) || moqui_lib::sync::lock(&last).elapsed() >= stall
-    })
-}
-
-/// The first byte of a `Content-Range: bytes <first>-<last>/<size>`.
-fn range_start(headers: &[(String, String)]) -> Option<u64> {
-    let value = headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-range"))
-        .map(|(_, value)| value.trim())?;
-    value.strip_prefix("bytes ")?.split('-').next()?.trim().parse().ok()
-}
-
-impl Fetch for HttpFetch {
-    fn get(&self, url: &str, offset: u64, sink: &mut dyn Sink) -> Result<(), String> {
+impl Transport for Outbound {
+    fn get(&self, get: Get) -> Result<Answer, String> {
         use moqui_core::outbound::{self, Method, OpenRequest};
-        let mut at = url.to_string();
-        let mut offset = offset;
-        let deny_internal = outbound::deny_private_network("");
-        let last = Arc::new(Mutex::new(Instant::now()));
-        let abort = download_abort(self.stop.clone(), self.stall, Arc::clone(&last));
-        let why = |what: String| {
-            if self.stop.as_ref().is_some_and(|stop| stop.load(Ordering::SeqCst)) {
-                format!("{what}: the download was stopped (the engine stopped)")
-            } else if moqui_lib::sync::lock(&last).elapsed() >= self.stall {
-                format!(
-                    "{what}: no data came for {} s; fetch again to resume",
-                    self.stall.as_secs()
-                )
-            } else {
-                what
-            }
-        };
-        for _ in 0..=MAX_REDIRECTS + 1 {
-            if !at.starts_with("https://") {
-                return Err(format!("{} is not https", outbound::redacted(&at)));
-            }
-            let mut headers = Vec::new();
-            if offset > 0 {
-                headers.push(("Range".to_string(), format!("bytes={offset}-")));
-            }
-            *moqui_lib::sync::lock(&last) = Instant::now();
-            let response = outbound::open_with_abort(
-                OpenRequest {
-                    method: Method::Get,
-                    url: at.clone(),
-                    headers,
-                    body: None,
-                    timeout: Some(FILE_TIMEOUT),
-                    follow_redirects: false,
-                    deny_internal,
-                },
-                Some(&abort),
-            )
-            .map_err(|error| why(error.to_string()))?;
-            match response.status {
-                206 if range_start(&response.headers) != Some(offset) => {
-                    // a range other than the one asked for: ask again for the whole file
-                    offset = 0;
-                }
-                200 | 206 => {
-                    sink.begin(if response.status == 206 { offset } else { 0 })
-                        .map_err(|error| error.to_string())?;
-                    let mut reader = response.reader;
-                    let mut buffer = vec![0u8; 256 * 1024];
-                    loop {
-                        let read = reader
-                            .read(&mut buffer)
-                            .map_err(|error| why(format!("{} stopped: {error}", outbound::redacted(&at))))?;
-                        if read == 0 {
-                            return Ok(());
-                        }
-                        *moqui_lib::sync::lock(&last) = Instant::now();
-                        sink.write(&buffer[..read]).map_err(|error| error.to_string())?;
-                    }
-                }
-                301 | 302 | 303 | 307 | 308 => {
-                    let location = response
-                        .headers
-                        .iter()
-                        .find(|(name, _)| name.eq_ignore_ascii_case("location"))
-                        .map(|(_, value)| value.trim().to_string())
-                        .ok_or_else(|| format!("{} redirected with no Location", outbound::redacted(&at)))?;
-                    at = joined(&at, &location)?;
-                }
-                status => {
-                    return Err(format!(
-                        "{} answered {status} {}",
-                        outbound::redacted(&at),
-                        outbound::reason_phrase(status)
-                    ))
-                }
-            }
-        }
-        Err(format!(
-            "{} redirected more than {MAX_REDIRECTS} times",
-            outbound::redacted(url)
-        ))
+        let abort = get.abort;
+        let response = outbound::open_with_abort(
+            OpenRequest {
+                method: Method::Get,
+                url: get.url,
+                headers: get.headers,
+                body: None,
+                timeout: Some(get.timeout),
+                follow_redirects: false,
+                deny_internal: outbound::deny_private_network(""),
+            },
+            Some(&Abort::new(move || abort())),
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(Answer {
+            status: response.status,
+            headers: response.headers,
+            reader: response.reader,
+        })
     }
-}
 
-/// A redirect's `Location` against the URL it came from.
-fn joined(base: &str, location: &str) -> Result<String, String> {
-    let base = url::Url::parse(base).map_err(|error| format!("{base}: {error}"))?;
-    base.join(location)
-        .map(String::from)
-        .map_err(|error| format!("the redirect to {location}: {error}"))
+    fn redacted(&self, url: &str) -> String {
+        moqui_core::outbound::redacted(url)
+    }
+
+    fn reason(&self, status: u16) -> &'static str {
+        moqui_core::outbound::reason_phrase(status)
+    }
 }
 
 #[cfg(test)]

@@ -379,7 +379,7 @@ feature("a job is changed only where its owner registered it: never its service,
         audits(JOB, jobs.config).some(
             row => row.changedFieldName == "parameter.dailyCount" && row.changeReason == "Spec: keep more"
         )
-        // resumed: its next run, in the machine's time zone
+        // resumed: its next run, in the server's time zone
         out.resumed.applied === true && out.resumed.state == "scheduled"
         has(out.resumed.nextRunText, /^\d{4}-\d\d-\d\d 04:00 \(.+\)$/)
         out.pausedAgain.applied === true && out.pausedAgain.state == "paused" && !out.pausedAgain.nextRunText

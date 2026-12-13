@@ -186,6 +186,7 @@ fn like_on_a_text_fts_field_finds_by_word_on_postgres() {
         ("F1", "The big warehouse on the river"),
         ("F2", "A small warehouse"),
         ("F3", "Big boats"),
+        ("F4", "合同管理手册"),
     ] {
         let mut row = facade.make_value("moqui.test.TestFts").unwrap();
         row.set("testFtsId", Value::string(id));
@@ -207,9 +208,14 @@ fn like_on_a_text_fts_field_finds_by_word_on_postgres() {
     };
     assert_eq!(ids(Condition::like("body", Value::string("%warehouse%"))), ["F1", "F2"]);
     assert_eq!(ids(Condition::like("body", Value::string("%BIG warehouse%"))), ["F1"]);
-    assert_eq!(ids(Condition::not_like("body", Value::string("%warehouse%"))), ["F3"]);
+    assert_eq!(
+        ids(Condition::not_like("body", Value::string("%warehouse%"))),
+        ["F3", "F4"]
+    );
     // a prefix-only pattern stays SQL LIKE, case and all
     assert_eq!(ids(Condition::like("body", Value::string("Big%"))), ["F3"]);
+    // Han stays SQL LIKE, so a word the English stemmer cannot match is still found
+    assert_eq!(ids(Condition::like("body", Value::string("%合同管理%"))), ["F4"]);
     drop(facade);
     drop(cluster);
 }

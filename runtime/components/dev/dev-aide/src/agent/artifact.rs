@@ -16,8 +16,8 @@
 //! artifact index. `trace` is the HEMP trace (plans/Dev-HEMP.md §3.5): from code to the designs and activities it was
 //! built for, or from a requirement or design to its code, its name looked up exactly. An
 //! answer gives each artifact's id, kind, name, location and line, its component and whether that component is the
-//! site's or upstream (D17), and the site components by name (`siteComponents`), so the model knows where an extension
-//! goes.
+//! site's, developed here (in a root Settings marks so: changed in place) or upstream (D17), and the site components
+//! by name (`siteComponents`), so the model knows where an extension goes.
 //!
 //! With `project`, the same answers are about another Moqui project on the server's machine (a Java Moqui checkout,
 //! an MR Moqui clone or runtime, [`moqui_devkit::project`]): read into memory on first use and kept fresh with its
@@ -126,12 +126,12 @@ impl Default for ArtifactTool {
 
 /// An artifact for the model: its location in place of the file's path, and which side of the line it is on.
 pub(crate) fn shown(context: &Context, artifact: &ArtifactRow) -> Json {
-    let site = roots::locate(&context.roots, Path::new(&artifact.path))
-        .is_some_and(|(root, relative)| root.is_site_path(&relative));
+    let side = roots::locate(&context.roots, Path::new(&artifact.path))
+        .map_or("upstream", |(root, relative)| root.side_of(&relative));
     let location = super::location_of(context, Path::new(&artifact.path)).unwrap_or_else(|| artifact.path.clone());
     let mut out = json!({
         "id": artifact.id, "kind": artifact.kind, "name": artifact.name, "component": artifact.component,
-        "file": location, "line": artifact.line, "side": if site { "site" } else { "upstream" },
+        "file": location, "line": artifact.line, "side": side,
     });
     if !artifact.summary.is_empty() {
         out["summary"] = json!(artifact.summary);

@@ -16,7 +16,9 @@ along with this software (see the LICENSE.md file). If not, see
     added by hand", D13, D16; docs/ai/Built-In-Models.md "The Built-in page"). The bodies are Rust:
     crates/moqui-llm/src/local/admin.rs and admin_engine.rs; a build without the ml feature says it has no built-in
     engine (Bind and Try it on the fake engine still work). Every service needs AgentAdmin; Download, Remove, Add from
-    disk and Confirm also need ML_MODEL_ADMIN. A refusal is an error message naming the permission. -->
+    disk, Confirm and a catalog model's files location also need ML_MODEL_ADMIN. A refusal is an error message naming
+    the permission. A catalog model's setup page (get#LocalModelSetup, store#LocalModelSetting,
+    create#LocalModelAgentModel; crates/moqui-llm/src/local/admin_setup.rs) needs AgentAdmin. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <service verb="get" noun="BuiltInModels" type="rust" location="moqui_llm::local::admin::get_built_in_models"
@@ -122,8 +124,9 @@ along with this software (see the LICENSE.md file). If not, see
             model): contextLength (the script's max_tokens), device (cpu, metal, cuda, vulkan or auto, as ml@device takes
             them), dtype (f32, f16 or bf16),
             idleUnloadMinutes (unloads it sooner than ml@idle-unload-minutes) and settingsJson (a JSON object merged over
-            the catalog entry's settings). An empty value clears it. Refuses a model that is neither in a catalog nor
-            added from disk, and a value that does not read.</description>
+            the catalog entry's settings, each setting the entry offers held to its type and range). An empty value
+            clears it. Refuses a model that is neither in a catalog nor added from disk, and a value that does not
+            read.</description>
         <in-parameters>
             <parameter name="localModelId" required="true"/>
             <parameter name="contextLength"/>
@@ -132,6 +135,95 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="idleUnloadMinutes"/>
             <parameter name="settingsJson"/>
         </in-parameters>
+    </service>
+
+    <service verb="get" noun="LocalModelSetup" type="rust" location="moqui_llm::local::admin::get_local_model_setup"
+            transaction="ignore">
+        <description>A catalog model's setup page (docs/ai/Built-In-Models.md, "Setting up a model"), changing nothing:
+            the settings its catalog entry offers (settings_offered), each with its value set here, the catalog's or
+            what an unset one does, what it takes and its choices; for a model that places itself (Qwen4) its own plan
+            at those settings before a load (the model helper's answer: what goes on each GPU, what stays in RAM, the
+            contexts and their caches) or the plan's refusal with its numbers, or why there is no plan; its last load's
+            refusal or failure with its numbers until it next opens; the GPU build of the model helper it wants
+            (./moq build --ml-helper cuda) when that is not here; and for a chat model its LlmModel on the local
+            endpoint for agents, or whether one can be made. With settingName, that setting's row alone. Refuses a
+            model in no catalog.</description>
+        <in-parameters>
+            <parameter name="localModelId" required="true"/>
+            <parameter name="settingName"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="localModelId"/>
+            <parameter name="name"/>
+            <parameter name="mode"/>
+            <parameter name="description"/>
+            <parameter name="installed" type="Boolean"/>
+            <parameter name="loaded" type="Boolean"/>
+            <parameter name="appliedText"/>
+            <parameter name="settingList" type="List"/>
+            <parameter name="placesItself" type="Boolean"/>
+            <parameter name="planList" type="List"/>
+            <parameter name="planText"/>
+            <parameter name="planRefused"/>
+            <parameter name="planNote"/>
+            <parameter name="fitText"/>
+            <parameter name="refusedText"/>
+            <parameter name="helperText"/>
+            <parameter name="agentModelId"/>
+            <parameter name="agentText"/>
+            <parameter name="canMakeAgent" type="Boolean"/>
+        </out-parameters>
+    </service>
+
+    <service verb="store" noun="LocalModelSetting" type="rust" location="moqui_llm::local::admin::store_local_model_setting">
+        <description>One setting a catalog model's entry offers, on its LlmLocalModel row's settingsJson (made with no
+            location when there is none): value read as the setting's type (a whole number, a number, one of its
+            choices, true or false) and refused outside its range or choices; empty clears it, so the catalog's value
+            or the script's own applies. The model's script reads it at its next load. Refuses a model in no catalog and
+            a setting it does not offer.</description>
+        <in-parameters>
+            <parameter name="localModelId" required="true"/>
+            <parameter name="settingName" required="true"/>
+            <parameter name="value"/>
+        </in-parameters>
+        <out-parameters><parameter name="valueText"/></out-parameters>
+    </service>
+
+    <service verb="create" noun="LocalModelAgentModel" type="rust" location="moqui_llm::local::admin::create_local_model_agent_model">
+        <description>An LlmModel on the local endpoint for a catalog chat model, so Assist and the other features can be
+            bound to it: its id the model's (else local-id), its providerModel the model's id, its tier, maxOutput and
+            reasoningJson (a request patch per reasoning level its chat template takes) from its catalog entry's agent
+            defaults (else fast, a quarter of its context at most 4096, no levels), its contextWindow its context length
+            (contextLength, else its settings' max_tokens). Refuses a model that is not a chat model, and one that a
+            model on the local endpoint names already.</description>
+        <in-parameters><parameter name="localModelId" required="true"/></in-parameters>
+        <out-parameters><parameter name="modelId"/></out-parameters>
+    </service>
+
+    <service verb="store" noun="LocalModelFilesLocation" type="rust" location="moqui_llm::local::admin::store_local_model_files_location">
+        <description>Where a catalog model's files are read from in place of its directory in the store
+            (ml@models-location/id), such as a directory on another disk: filesLocation on its LlmLocalModel row, kept
+            resolved (symbolic links followed); empty clears it. It widens what the sandboxed model helper reads and
+            where the store writes, so it needs ML_MODEL_ADMIN and must be an absolute path to an existing directory:
+            in the models location (not the location itself, another model's directory there or its .kernels), or else
+            not /, not in or above a system, temporary or shared tree (/etc, /proc, /sys, /dev, /boot, /run, /usr,
+            /bin, /sbin, /lib*, /var's system trees, /root, /tmp, macOS's /private and /System, /Library), not the
+            homes' directory or a user's home itself, not in a hidden directory of a home or a macOS user's Library;
+            never the runtime directory, above it or in it other than in the models location, nor another model's
+            files location. Whether it is a mount point (another disk's) is recorded as filesMounted: while nothing is
+            mounted on it, it is refused. The files are checked against the catalog's hashes there as in the store, and
+            a download writes there. The engine takes it at once, and a change of what the helper reads restarts it
+            (its loaded models load again at their next use). Refuses a model in no catalog and one being
+            downloaded.</description>
+        <in-parameters>
+            <parameter name="localModelId" required="true"/>
+            <parameter name="filesLocation"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="filesLocation"/>
+            <parameter name="filesMounted" type="Boolean"/>
+            <parameter name="filesText"/>
+        </out-parameters>
     </service>
 
     <service verb="try" noun="LocalModel" type="rust" location="moqui_llm::local::admin::try_local_model"

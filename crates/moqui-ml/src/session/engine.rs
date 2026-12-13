@@ -20,6 +20,10 @@
 //!   given the model a fresh state (`reset(model)`, or `load` again); then it stays loaded, idle, for the next caller
 //!   of the same model and script, and is unloaded after `idle_unload_minutes` (0: at once), or sooner when its
 //!   thread or memory is wanted for another model.
+//! - **Shared models.** A model whose settings say `batches` (Qwen4, whose script steps its calls together) is held by
+//!   up to its `contexts` sessions at once on one thread: a caller joins its slot without a thread of its own, and past
+//!   them waits for a place (the queue's timeout) rather than loading another copy. A session's stops reach its own
+//!   calls alone, and the model is given a fresh state when the last session leaves (`session/batched.rs`).
 //! - **Queues.** When every thread is busy, or the caller holds its share of them (`caller_session_share`), a caller
 //!   waits in its mode's queue, of at most `queue_depth`, holding at most `caller_queue_share` places in it; past
 //!   either, or after `queue_timeout`, it is refused as busy. When a thread frees, the modes take turns, and within a
@@ -358,7 +362,8 @@ pub enum Fit {
 
 /// How a model would fit now, and where: the fit, the GPU it would load on (none for the CPU), its need there (at the
 /// dtype it loads at), and that memory's free and total bytes; and what the figures do not see, when something
-/// (`note`: a Burn GPU's free memory is an estimate, or not known).
+/// (`note`: a Burn GPU's free memory is an estimate, or not known); for a model that places itself, its own plan at its
+/// settings (`plan`, [`self_plan`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FitReport {
     pub fit: Fit,
@@ -367,6 +372,7 @@ pub struct FitReport {
     pub free: Option<u64>,
     pub total: Option<u64>,
     pub note: Option<String>,
+    pub plan: Option<moqui_ml_proto::types::PlanReport>,
 }
 
 /// A model with sessions, for System.
@@ -407,11 +413,21 @@ struct Slot {
     /// The affinities of the opens it served (OpenBounds::affinity), the most recent last, at most
     /// [`AFFINITIES_KEPT`].
     affinities: VecDeque<String>,
+    /// The sessions that may hold it at once, for a model whose script steps their calls together ([`batches`]); 0
+    /// for one.
+    capacity: usize,
+    /// The sessions holding it.
+    holders: usize,
 }
 
 impl Slot {
     fn reusable(&self, key: &str) -> bool {
         !self.busy && self.key == key && self.tx.is_some() && !self.control.dead() && !self.control.closed()
+    }
+
+    /// A slot of `key` that sessions share, alive and not giving its model a fresh state.
+    fn shared(&self, key: &str) -> bool {
+        self.capacity > 0 && self.key == key && !self.releasing && !self.control.dead() && !self.control.closed()
     }
 
     fn serves(&self, affinity: &str) -> bool {
@@ -628,18 +644,27 @@ impl Engine {
     /// `max_concurrent` of 0 is computed from the device ([`auto_concurrent`]).
     pub fn new(config: EngineConfig, hooks: EngineHooks) -> Engine {
         let mut config = config;
+        let compute_threads = super::pool::init_compute_pool(config.threads);
+        // Burn's GPU kernels compiled once per machine, under the models (a resolved location: a relative one, the
+        // default a test leaves, keeps CubeCL's own); a session on Burn may run with any ml@engine (`auto`'s Vulkan)
+        if config.models_location.is_absolute() {
+            let kernels = config.models_location.join(".kernels");
+            crate::device::set_kernel_cache(&kernels);
+            // auto meets a GPU that is not discrete alone: its probe against the CPU, on the pool just sized, says
+            // whether auto takes it (plans/Candle-Vulkan.md VK4), before the session threads are sized for the device
+            // auto takes; candle's Vulkan is not used with ml@engine burn
+            if config.device == DeviceKind::Auto
+                && (config.engine == crate::tensor::Engine::Candle || config.per_device)
+            {
+                crate::device::weigh_probed_gpu(&kernels);
+            }
+        }
         if config.max_concurrent == 0 {
             config.max_concurrent = auto_concurrent(&config, &hooks);
             tracing::info!(
                 "ml@max-concurrent auto: {} session threads on this device",
                 config.max_concurrent
             );
-        }
-        let compute_threads = super::pool::init_compute_pool(config.threads);
-        // Burn's GPU kernels compiled once per machine, under the models (a resolved location: a relative one, the
-        // default a test leaves, keeps CubeCL's own); a session on Burn may run with any ml@engine (`auto`'s Vulkan)
-        if config.models_location.is_absolute() {
-            crate::device::set_kernel_cache(&config.models_location.join(".kernels"));
         }
         let inner = Arc::new(Inner {
             config,
@@ -749,8 +774,79 @@ impl Engine {
                     .0;
             }
         }
-        if st.queued() > 0 || st.busy() + st.reserved >= max || st.holding(caller) >= inner.session_share() {
-            st = inner.wait_turn(st, spec, caller, &bounds).map_err(fail)?;
+        let capacity = batches(spec);
+        // the shared slot checked again after a turn in the queue: another open may have loaded the model meanwhile
+        loop {
+            if capacity > 0 {
+                // A model sessions share: join its busy slot (no thread of its own), waiting while it loads, is full or
+                // gives its model a fresh state; an idle one is taken as a slot is, and only with none is one loaded.
+                let limit = bounds
+                    .wait
+                    .map_or(inner.config.queue_timeout, |wait| wait.min(inner.config.queue_timeout));
+                let until = Instant::now() + limit;
+                loop {
+                    let busy_one = st.slots.iter().position(|s| s.shared(&key) && s.busy);
+                    let releasing = st
+                        .slots
+                        .iter()
+                        .any(|s| s.capacity > 0 && s.key == key && s.releasing && !s.control.dead());
+                    match busy_one {
+                        // the loaded model's own capacity: its script's, where its plan chose it
+                        Some(index)
+                            if st.slots[index].tx.is_some() && st.slots[index].holders < st.slots[index].capacity =>
+                        {
+                            st.take(caller);
+                            let slot = &mut st.slots[index];
+                            slot.holders += 1;
+                            slot.caller = Some(caller.to_string());
+                            let (id, tx, control) =
+                                (slot.id, slot.tx.clone().expect("loaded"), Arc::clone(&slot.control));
+                            return Ok(self.session(id, tx, control, spec, caller, options));
+                        }
+                        None if !releasing => break,
+                        _ => {}
+                    }
+                    if st.shutdown {
+                        return Err(fail(ErrorKind::Closed("the engine has shut down".to_string())));
+                    }
+                    if bounds.give_up.is_some_and(|give_up| give_up()) {
+                        return Err(fail(ErrorKind::Busy(format!(
+                            "the caller stopped waiting for a place on {}",
+                            spec.id
+                        ))));
+                    }
+                    let now = Instant::now();
+                    if now >= until {
+                        let shared = st.slots.iter().find(|s| s.shared(&key));
+                        let places = shared.map_or(capacity, |s| s.capacity);
+                        let loading = if shared.is_some_and(|s| s.tx.is_none()) {
+                            " while it loads"
+                        } else {
+                            ""
+                        };
+                        return Err(fail(ErrorKind::Busy(format!(
+                            "waited {:.1} s for a place among {}'s {places} sessions{loading}",
+                            limit.as_secs_f64(),
+                            spec.id
+                        ))));
+                    }
+                    st = inner
+                        .changed
+                        .wait_timeout(st, (until - now).min(GIVE_UP_POLL))
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0;
+                }
+            }
+            if st.queued() > 0 || st.busy() + st.reserved >= max || st.holding(caller) >= inner.session_share() {
+                st = inner.wait_turn(st, spec, caller, &bounds).map_err(fail)?;
+                let loaded_meanwhile = capacity > 0 && st.slots.iter().any(|s| s.shared(&key) && s.busy);
+                if loaded_meanwhile {
+                    // join it rather than load a copy: the turn goes to the next waiter
+                    inner.dispatch(&mut st);
+                    continue;
+                }
+            }
+            break;
         }
         // A thread is ours from here: take a slot before the lock goes, or give the thread back.
         st.take(caller);
@@ -762,6 +858,7 @@ impl Engine {
             st.serve(index, bounds.affinity);
             let slot = &mut st.slots[index];
             slot.busy = true;
+            slot.holders = 1;
             slot.caller = Some(caller.to_string());
             let (id, tx, control) = (slot.id, slot.tx.clone().expect("reusable"), Arc::clone(&slot.control));
             return Ok(self.session(id, tx, control, spec, caller, options));
@@ -794,6 +891,8 @@ impl Engine {
             control: Arc::clone(&control),
             tx: None,
             affinities: VecDeque::new(),
+            capacity,
+            holders: 1,
         });
         let index = st.slots.len() - 1;
         st.serve(index, bounds.affinity);
@@ -801,11 +900,17 @@ impl Engine {
         let started = Inner::spawn(inner, spec, id, Arc::clone(&control), &need, device);
         let mut st = inner.lock();
         match started {
-            Ok(tx) => {
+            Ok((tx, places)) => {
                 if let Some(slot) = st.slots.iter_mut().find(|s| s.id == id) {
                     slot.tx = Some(tx.clone());
                     slot.loading = false;
+                    // a shared model holds the sessions its script says once loaded (1 until then, with none set)
+                    if slot.capacity > 0 {
+                        slot.capacity = places.max(1);
+                    }
                 }
+                // sessions waiting to share it
+                inner.changed.notify_all();
                 drop(st);
                 Ok(self.session(id, tx, control, spec, caller, options))
             }
@@ -813,6 +918,7 @@ impl Engine {
                 st.slots.retain(|s| s.id != id);
                 st.give_back(caller);
                 inner.dispatch(&mut st);
+                inner.changed.notify_all();
                 Err(err)
             }
         }
@@ -838,6 +944,8 @@ impl Engine {
             options,
             timeout: self.inner.config.call_timeout,
             last_seq: AtomicU64::new(0),
+            shared: batches(spec) > 0,
+            sent: Mutex::new(Vec::new()),
         }
     }
 
@@ -885,12 +993,24 @@ impl Engine {
                 free: memory.available_bytes,
                 total: memory.total_bytes,
                 note: None,
+                plan: None,
             }
         };
         let Ok(device) = inner.session_device(spec) else {
             return host(spec.need);
         };
         let place = inner.placement(spec, &device);
+        if places_itself(spec) {
+            // its own plan, while it is not loaded (loaded, the device's free memory no longer has it in)
+            let key = spec.key();
+            let loaded = inner.lock().slots.iter().any(|s| s.key == key);
+            let mut report = host(place.need);
+            report.plan = (!loaded).then(|| self_plan(spec, &device)).flatten();
+            if report.plan.as_ref().is_some_and(|plan| plan.refused.is_some()) {
+                report.fit = Fit::TooLarge;
+            }
+            return report;
+        }
         let Some(gpu) = place.gpu else {
             return host(place.need);
         };
@@ -927,6 +1047,7 @@ impl Engine {
             free,
             total: memory.total_bytes,
             note,
+            plan: None,
         }
     }
 
@@ -1130,6 +1251,53 @@ fn working_of(need: &Need) -> u64 {
     }
 }
 
+/// Whether `spec`'s model places itself (its settings' `places_itself`, the catalog's: Qwen4, over the GPUs and the
+/// RAM by its own plan, which reads their free memory and refuses a load that does not fit). Admission then charges the
+/// host its working memory alone, the RAM it is given for its experts and caches there, and the RAM it may park
+/// conversations in (its `parked_mb`), and leaves the GPUs to it.
+fn places_itself(spec: &ModelSpec) -> bool {
+    spec.settings.get("places_itself").and_then(serde_json::Value::as_bool) == Some(true)
+}
+
+/// The sessions that share one loaded model of `spec` at once, before it loads: its settings' `contexts` (1, a whole
+/// number however written) where they say `batches` (Qwen4: the script steps every running call's tokens together,
+/// `start` and `step`), else 0, a session each. Once loaded, its slot holds what its model says
+/// (`worker::places_of`: with no `contexts` set, the number Qwen4's plan chose at its load).
+pub(super) fn batches(spec: &ModelSpec) -> usize {
+    if spec.settings.get("batches").and_then(serde_json::Value::as_bool) != Some(true) {
+        return 0;
+    }
+    spec.settings
+        .get("contexts")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|n| n.is_finite() && n.fract() == 0.0 && *n >= 1.0)
+        .map_or(1, |n| n as usize)
+}
+
+/// The plan of a model that places itself on `device` at its settings, where the engine has its planner: Qwen4's
+/// (`ml/qwen4.js`, [`crate::ops::qwen4::preview`]). `None` for another model, or one whose files are not its own.
+pub(super) fn self_plan(spec: &ModelSpec, device: &Device) -> Option<moqui_ml_proto::types::PlanReport> {
+    if !places_itself(spec) || spec.script.file_name().and_then(|name| name.to_str()) != Some("qwen4.js") {
+        return None;
+    }
+    crate::ops::qwen4::preview::report_of(&spec.dir, &spec.files, &spec.settings, &device::device_name(device))
+}
+
+/// The host bytes `spec`'s settings give it for parked conversations (`parked_mb`).
+fn parked_bytes(spec: &ModelSpec) -> u64 {
+    setting_mb(spec, "parked_mb")
+}
+
+/// The host bytes a MiB setting of `spec`'s gives it (`parked_mb`, Qwen4's engram row cache `engram_cache_mb`), 0 when
+/// it has none.
+fn setting_mb(spec: &ModelSpec, key: &str) -> u64 {
+    spec.settings
+        .get(key)
+        .and_then(serde_json::Value::as_f64)
+        .filter(|mb| mb.is_finite())
+        .map_or(0, |mb| (mb.max(0.0) as u64) * MIB)
+}
+
 /// A confirmed script must still be the one confirmed.
 fn confirmed(spec: &ModelSpec) -> Result<(), ErrorKind> {
     let Some(expected) = &spec.script_sha256 else {
@@ -1202,6 +1370,16 @@ impl Inner {
     /// loads at there (kept per spec and device, as the files are read only for that), else
     /// [`Inner::effective_need`].
     fn placement(&self, spec: &ModelSpec, device: &Device) -> Placement {
+        if places_itself(spec) {
+            return Placement {
+                gpu: None,
+                need: Need {
+                    weights_bytes: 0,
+                    working_bytes: working_of(&spec.need) + parked_bytes(spec) + setting_mb(spec, "engram_cache_mb"),
+                    exact: true,
+                },
+            };
+        }
         if device.is_cpu() {
             return Placement {
                 gpu: None,
@@ -1220,7 +1398,9 @@ impl Inner {
             crate::tensor::Engine::Candle => "candle",
             _ => "burn",
         };
-        let class = DeviceKind::parse(&gpu).ok().and_then(|kind| device_class(engine, kind));
+        let class = DeviceKind::parse(&gpu)
+            .ok()
+            .and_then(|kind| device_class(engine, kind, device::is_integrated_gpu(device)));
         let on = LoadOn {
             held: held_on_device(device),
             class,
@@ -1504,12 +1684,12 @@ impl Inner {
         control: Arc<Control>,
         need: &Need,
         device: Device,
-    ) -> Result<Sender<ToWorker>, SessionError> {
+    ) -> Result<(Sender<ToWorker>, usize), SessionError> {
         let fail = |kind| SessionError::new(&spec.id, spec.mode, kind);
         let memory = device.clone();
         let heap = script_heap_bytes(self.config.heap_floor_mb, need);
         let (tx, inbox) = mpsc::channel();
-        let (loaded_tx, loaded): (Sender<Result<(), SessionError>>, Receiver<_>) = mpsc::channel();
+        let (loaded_tx, loaded): (Sender<Result<usize, SessionError>>, Receiver<_>) = mpsc::channel();
         let hook = Arc::clone(&self.hooks.logger);
         let model = spec.id.clone();
         let weak = Arc::downgrade(self);
@@ -1527,6 +1707,7 @@ impl Inner {
             heap_bytes: usize::try_from(heap).unwrap_or(usize::MAX),
             working_bytes: working_of(need),
             load_timeout: self.config.load_timeout,
+            batch: batches(spec),
             logger: Arc::new(move |level, text| hook(&model, level, text)),
             released: Box::new(move |fresh| {
                 if let Some(inner) = weak.upgrade() {
@@ -1551,7 +1732,7 @@ impl Inner {
             .map_err(|e| fail(ErrorKind::Load(format!("the session thread did not start: {e}"))))?;
         let limit = self.config.load_timeout.saturating_add(self.config.stop_grace);
         match loaded.recv_timeout(limit) {
-            Ok(Ok(())) => Ok(tx),
+            Ok(Ok(places)) => Ok((tx, places)),
             Ok(Err(err)) => Err(err),
             Err(RecvTimeoutError::Timeout) => {
                 control.kill();
@@ -1573,6 +1754,13 @@ impl Inner {
         st.give_back(caller);
         if let Some(index) = st.slots.iter().position(|s| s.id == slot) {
             let s = &mut st.slots[index];
+            if s.holders > 1 {
+                // another session still holds the shared model: it goes on, and a waiting session may join
+                s.holders -= 1;
+                self.changed.notify_all();
+                return;
+            }
+            s.holders = 0;
             s.caller = None;
             let alive = !s.control.dead() && s.tx.as_ref().is_some_and(|tx| tx.send(ToWorker::Release).is_ok());
             if alive {
@@ -1631,6 +1819,10 @@ pub struct Session {
     timeout: Duration,
     /// The sequence number of the last call sent.
     last_seq: AtomicU64,
+    /// It shares its model with other sessions ([`batches`]): a stop reaches only its own calls (`sent`), not every
+    /// call up to its last.
+    shared: bool,
+    sent: Mutex<Vec<u64>>,
 }
 
 impl fmt::Debug for Session {
@@ -1672,6 +1864,9 @@ impl Session {
         let (reply, rx) = reply::channel(reply::CHUNKS_QUEUED);
         let seq = self.control.next_seq();
         self.last_seq.store(seq, Ordering::SeqCst);
+        if self.shared {
+            self.sent.lock().unwrap_or_else(PoisonError::into_inner).push(seq);
+        }
         if self.inner.shut.load(Ordering::SeqCst) || self.control.closed() {
             reply.done(Event::Done(Err(self.closed("the engine has shut down"))));
         } else {
@@ -1702,6 +1897,12 @@ impl Session {
     /// Stops the calls sent so far: their callbacks answer `false` from now on, one not started is not run, and a
     /// running one is interrupted if it does not return within the engine's stop grace. Later calls are not touched.
     pub fn stop(&self) {
+        if self.shared {
+            for &seq in self.sent.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+                self.control.stop_one(seq);
+            }
+            return;
+        }
         self.control.stop_upto(self.last_seq.load(Ordering::SeqCst));
     }
 
@@ -1709,13 +1910,18 @@ impl Session {
     /// callback's `false` ends the call itself with its answer (a chat's reply, its usage and its kept cache); one
     /// that does not runs on to the call's deadline.
     pub fn ask_stop(&self) {
+        if self.shared {
+            return self.stop();
+        }
         self.control.ask_upto(self.last_seq.load(Ordering::SeqCst));
     }
 
     /// [`Pending::stop`] of the call numbered `seq` ([`Pending::seq`]), from a thread that does not hold its
     /// [`Pending`] (a helper's reader, answering a cancel); with `ask`, [`Session::ask_stop`]'s kind of stop.
     pub fn stop_call(&self, seq: u64, ask: bool) {
-        if ask {
+        if self.shared {
+            self.control.stop_one(seq);
+        } else if ask {
             self.control.ask_upto(seq);
         } else {
             self.control.stop_upto(seq);
@@ -1741,7 +1947,11 @@ pub struct Pending<'s> {
 impl Pending<'_> {
     /// Stops this call (and none sent after it).
     pub fn stop(&self) {
-        self.session.control.stop_upto(self.seq);
+        if self.session.shared {
+            self.session.control.stop_one(self.seq);
+        } else {
+            self.session.control.stop_upto(self.seq);
+        }
     }
 
     /// The call's number in its session, for [`Session::stop_call`].
@@ -1780,6 +1990,11 @@ impl Iterator for Pending<'_> {
             .unwrap_or_else(|_| Event::Done(Err(self.session.closed("its thread ended during the call"))));
         if matches!(event, Event::Done(_)) {
             self.done = true;
+            if self.session.shared {
+                // answered: a later stop of the session's calls leaves it alone
+                let mut sent = self.session.sent.lock().unwrap_or_else(PoisonError::into_inner);
+                sent.retain(|&s| s != self.seq);
+            }
         }
         Some(event)
     }

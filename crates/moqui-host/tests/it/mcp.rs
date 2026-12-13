@@ -75,6 +75,11 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
         exposeMcp="Y" exposeAssistant="N" lockVersion="2"/>
     <moqui.agent.AgentToolExposure toolName="find_enums" serviceName="org.moqui.impl.BasicServices.find#Enumeration"
         title="Find enumerations" exposeMcp="Y" lockVersion="1"/>
+    <moqui.agent.AgentSkill skillId="MCP_IT_SHIP" skillName="it-ship" title="Ship an order" description="Use when shipping an order."
+        skillKind="procedure" body="Ship order {{orderId}} today." statusId="AgskPublished" provenance="admin"
+        frontMatterJson='{"arguments":[{"name":"orderId","description":"The order","required":true}]}'/>
+    <moqui.agent.AgentSkill skillId="MCP_IT_REF" skillName="it-facts" title="Facts" description="Use when reading facts."
+        skillKind="reference" body="Facts." statusId="AgskPublished" provenance="admin"/>
     <moqui.security.ArtifactGroup artifactGroupId="MCP_TEST" description="MCP test"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="MCP_TEST" artifactName="component://mcpscreens/.*"
         nameIsPattern="Y" artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
@@ -96,6 +101,13 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserGroupMember userGroupId="MCP_CALLERS" userId="MCP_ANN" fromDate="1265184000000"/>
     <moqui.security.UserGroupMember userGroupId="MCP_CALLERS" userId="MCP_BOB" fromDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupId="MCP_CALLERS" userPermissionId="AgentUse" fromDate="1265184000000"/>
+    <!-- bob may use the Dashboards app (its report services): report resources are his, not ann's -->
+    <moqui.security.UserGroup userGroupId="MCP_DASH" description="Dashboards users"/>
+    <moqui.security.UserGroupMember userGroupId="MCP_DASH" userId="MCP_BOB" fromDate="1265184000000"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="MCP_DASH_APP" userGroupId="MCP_DASH" artifactGroupId="DASHBOARDS_APP"
+        authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
+    <!-- ann is an MCP user as the seed's group makes one: the services MCP resources read through -->
+    <moqui.security.UserGroupMember userGroupId="AGENT_MCP_USERS" userId="MCP_ANN" fromDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupId="MCP_CALLERS" userPermissionId="McpServerUse" fromDate="1265184000000"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="MCP_TEST_CALLERS" userGroupId="MCP_CALLERS" artifactGroupId="MCP_TEST"
         authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
@@ -129,7 +141,11 @@ impl Caller {
             ("Mcp-Method".to_string(), method),
             ("Authorization".to_string(), auth),
         ];
-        if let Some(name) = body["params"]["name"].as_str() {
+        // tools/call and prompts/get by their name, resources/read by its uri
+        if let Some(name) = body["params"]["name"]
+            .as_str()
+            .or_else(|| body["params"]["uri"].as_str())
+        {
             headers.push(("Mcp-Name".to_string(), name.to_string()));
         }
         for (name, value) in extra {
@@ -173,6 +189,226 @@ impl Caller {
         );
         response["result"].clone()
     }
+}
+
+/// MCP resources over HTTP with authorization on (plans/archive/MCP-Resources-Prompts-Apps.md MR1, MR2): wiki pages, drive
+/// files and report definitions read through their services as the caller, and refused alike when not theirs.
+#[test]
+fn the_mcp_resources_over_http() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = start_with_conf_files("mcp", Some(DATA), CONF, &[], &FILES);
+    let factory = Arc::clone(gate.server.factory());
+    let address = gate.server.address();
+    let ann = Caller {
+        address,
+        key: login_key(&factory, "ann.mcp"),
+    };
+    let bob = Caller {
+        address,
+        key: login_key(&factory, "bob.mcp"),
+    };
+
+    // resources with authorization on (MR1): a wiki page of an open space, not one of a space ann may not view
+    wiki_pages(&factory);
+    let read = |uri: &str| {
+        let (status, body) = ann.rpc("resources/read", json!({"uri": uri, "_meta": meta(json!({}))}));
+        assert_eq!(status, 200, "{uri}: {body}");
+        body
+    };
+    let page = read("moqui://wiki/MCPOPEN/Guide");
+    assert!(
+        page["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Read the guide."),
+        "{page}"
+    );
+    assert_eq!(page["result"]["contents"][0]["mimeType"], "text/markdown");
+    let secret = read("moqui://wiki/MCPSECRT/Plans");
+    assert_eq!(secret["error"]["code"].as_i64(), Some(-32602), "{secret}");
+    let (status, listed) = ann.rpc("resources/list", json!({"_meta": meta(json!({}))}));
+    assert_eq!(status, 200, "{listed}");
+    let uris: Vec<&str> = listed["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|resource| resource["uri"].as_str())
+        .collect();
+    assert!(
+        uris.contains(&"moqui://wiki/MCPOPEN/Guide") && !uris.iter().any(|uri| uri.contains("MCPSECRT")),
+        "{uris:?}"
+    );
+    assert!(uris.contains(&"moqui://skill/it-facts") && uris.contains(&"moqui://constitution"));
+    // MR2: a file of ann's drive, not one of bob's; a report for bob (the Dashboards app's), not for ann
+    let ann_drive = drive_file(&factory, "ann.mcp", "notes/Hello.txt", "Hello from the drive.");
+    let bob_drive = drive_file(&factory, "bob.mcp", "Private.txt", "Bob's own.");
+    let file = read(&format!("moqui://drive/{ann_drive}/notes/Hello.txt"));
+    assert_eq!(file["result"]["contents"][0]["text"], "Hello from the drive.", "{file}");
+    for refused in [
+        format!("moqui://drive/{bob_drive}/Private.txt"),
+        format!("moqui://drive/{ann_drive}/notes/../notes/Hello.txt"),
+        "moqui://report/monitor-overview".to_string(),
+    ] {
+        assert_eq!(read(&refused)["error"]["code"].as_i64(), Some(-32602), "{refused}");
+    }
+    let (_, listed) = ann.rpc("resources/list", json!({"_meta": meta(json!({}))}));
+    let uris: Vec<&str> = listed["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|resource| resource["uri"].as_str())
+        .collect();
+    assert!(
+        !uris.iter().any(|uri| uri.starts_with("moqui://report/")),
+        "no report without the Dashboards app: {uris:?}"
+    );
+    let (status, dashboard) = bob.rpc(
+        "resources/read",
+        json!({"uri": "moqui://report/monitor-overview", "_meta": meta(json!({}))}),
+    );
+    assert_eq!(status, 200, "{dashboard}");
+    let panels = dashboard["result"]["contents"][0]["text"].as_str().unwrap_or_default();
+    assert!(
+        panels.contains("## Panels") && panels.contains("moqui://report/monitor-overview/requests"),
+        "{dashboard}"
+    );
+    assert!(read("moqui://constitution")["result"]["contents"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("C01"));
+    // MCP Apps: the report chart's page with Chart.js in it, and report_run_query naming it for a client of apps
+    let apps = json!({"extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}});
+    let (status, panel) = bob.rpc(
+        "resources/read",
+        json!({"uri": "ui://moqui/report-chart", "_meta": meta(apps.clone())}),
+    );
+    assert_eq!(status, 200, "{panel}");
+    let page = &panel["result"]["contents"][0];
+    assert_eq!(page["mimeType"], "text/html;profile=mcp-app");
+    assert!(
+        page["text"].as_str().unwrap_or_default().contains("Chart.js"),
+        "Chart.js is inlined"
+    );
+    let (_, tools) = bob.rpc("tools/list", json!({"_meta": meta(apps)}));
+    let query = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "report_run_query")
+        .cloned()
+        .unwrap_or_else(|| panic!("report_run_query is listed for bob: {tools}"));
+    assert_eq!(
+        query["_meta"]["ui"]["resourceUri"], "ui://moqui/report-chart",
+        "{query}"
+    );
+    // ann made a remote chat member's user: an outside agent's, it reads no drive and no wiki space but its turns' rooms'
+    {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        for (entity, fields) in [
+            (
+                "moqui.agent.AgentRemoteEndpoint",
+                vec![
+                    ("endpointId", "MCP_EP"),
+                    ("kindEnumId", "ArekWebhook"),
+                    ("url", "https://hooks.example.com/x"),
+                ],
+            ),
+            (
+                "moqui.agent.AgentDefinition",
+                vec![
+                    ("agentId", "mcp_remote"),
+                    ("agentName", "Remote"),
+                    ("surfaces", "chat"),
+                    ("chatUserId", "MCP_ANN"),
+                    ("remoteEndpointId", "MCP_EP"),
+                ],
+            ),
+        ] {
+            let mut value = facade.make_value(entity).unwrap();
+            for (name, text) in fields {
+                value.set(name, moqui_lib::object::Value::string(text));
+            }
+            value.create(&facade).unwrap();
+        }
+    }
+    for refused in [
+        format!("moqui://drive/{ann_drive}/notes/Hello.txt"),
+        "moqui://wiki/MCPOPEN/Guide".to_string(),
+    ] {
+        assert_eq!(
+            read(&refused)["error"]["code"].as_i64(),
+            Some(-32602),
+            "a remote member reads no {refused}"
+        );
+    }
+}
+
+/// An open wiki space with a page, and a space whose view is restricted (ann has no WikiSpaceUser row), by bob.
+fn wiki_pages(factory: &Arc<ExecutionContextFactory>) {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::internal_login_user("bob.mcp").unwrap();
+    let _authz = context.disable_authz();
+    let call = |name: &str, parameters: Json| {
+        let parameters = moqui_lib::json::from_json(&parameters);
+        let moqui_lib::object::Value::Map(map) = parameters else {
+            unreachable!()
+        };
+        moqui_core::service::call::sync_checked(
+            name,
+            &map.into_iter().collect(),
+            &moqui_core::service::call::CallOptions::default(),
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    };
+    call(
+        "org.moqui.resource.WikiServices.create#WikiSpace",
+        json!({"wikiSpaceId": "MCPOPEN", "description": "Open"}),
+    );
+    call(
+        "org.moqui.resource.WikiServices.update#WikiPage",
+        json!({"wikiSpaceId": "MCPOPEN", "pageName": "Guide", "pageText": "# Guide\n\nRead the guide.\n"}),
+    );
+    call(
+        "org.moqui.resource.WikiServices.create#WikiSpace",
+        json!({"wikiSpaceId": "MCPSECRT", "description": "Secret", "restrictView": "Y"}),
+    );
+    call(
+        "org.moqui.resource.WikiServices.update#WikiPage",
+        json!({"wikiSpaceId": "MCPSECRT", "pageName": "Plans", "pageText": "# Plans\n\nSecret.\n"}),
+    );
+}
+
+/// A text file of `username`'s personal drive at `path`: its drive id.
+fn drive_file(factory: &Arc<ExecutionContextFactory>, username: &str, path: &str, text: &str) -> String {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::internal_login_user(username).unwrap();
+    let _authz = context.disable_authz();
+    let options = moqui_core::service::call::CallOptions::default();
+    let drives = moqui_core::service::call::sync_checked(
+        "org.moqui.resource.FileServices.get#UserDrives",
+        &std::collections::BTreeMap::new(),
+        &options,
+    )
+    .unwrap();
+    let drive_id = drives
+        .get("personalDriveId")
+        .map(moqui_lib::object::to_plain_string)
+        .expect("a personal drive");
+    let parameters: std::collections::BTreeMap<String, moqui_lib::object::Value> =
+        [("driveId", drive_id.as_str()), ("path", path), ("text", text)]
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), moqui_lib::object::Value::string(value)))
+            .collect();
+    moqui_core::service::call::sync_checked("org.moqui.resource.FileServices.save#Text", &parameters, &options)
+        .unwrap_or_else(|error| panic!("save#Text: {error}"));
+    drive_id
 }
 
 fn login_key(factory: &Arc<ExecutionContextFactory>, username: &str) -> String {
@@ -318,6 +554,38 @@ fn the_mcp_server_over_http_on_postgres() {
     for name in ["data", "find_enums", "search", "skill", "update_enum_type"] {
         assert!(names.iter().any(|known| known == name), "{name} in {names:?}");
     }
+
+    // prompts: the caller's procedure skills, with authorization on (plans/archive/MCP-Resources-Prompts-Apps.md MP1)
+    let (status, prompts) = ann.rpc("prompts/list", json!({"_meta": meta(json!({}))}));
+    assert_eq!(status, 200, "{prompts}");
+    let prompt_names: Vec<&str> = prompts["result"]["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|prompt| prompt["name"].as_str())
+        .collect();
+    assert!(
+        prompt_names.contains(&"it-ship") && !prompt_names.contains(&"it-facts"),
+        "{prompt_names:?}"
+    );
+    let (status, got) = ann.rpc(
+        "prompts/get",
+        json!({"name": "it-ship", "arguments": {"orderId": "O-7"}, "_meta": meta(json!({}))}),
+    );
+    assert_eq!(status, 200, "{got}");
+    assert!(
+        got["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Ship order O-7 today."),
+        "{got}"
+    );
+    assert_eq!(
+        carl.rpc("prompts/list", json!({"_meta": meta(json!({}))})).0,
+        403,
+        "prompts need the MCP permissions too"
+    );
+
     assert!(!names.iter().any(|name| name == "run_tool"), "{names:?}");
 
     // screen goes on in its session, which only its user may name
@@ -329,6 +597,47 @@ fn the_mcp_server_over_http_on_postgres() {
         assert_eq!(again["_meta"]["org.moqui/session"], session.as_str(), "{again}");
         let foreign = bob.call("screen", json!({"session": session}), json!({}));
         assert_eq!(foreign["isError"], true, "{foreign}");
+        // MCP Apps: for a client that renders them, the page for the record card beside the text
+        let apps = meta(json!({"elicitation": {"url": {}},
+            "extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}}));
+        let (_, tools) = ann.rpc("tools/list", json!({"_meta": apps.clone()}));
+        let screen = tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "screen")
+            .cloned();
+        assert_eq!(
+            screen.map(|tool| tool["_meta"]["ui"]["resourceUri"].clone()),
+            Some(json!("ui://moqui/record-card"))
+        );
+        let carded = ann.call("screen", json!({"session": session}), json!({"_meta": apps}));
+        let card = &carded["structuredContent"];
+        assert_eq!(
+            card["path"].as_str().map(|path| path.starts_with("/apps")),
+            Some(true),
+            "{carded}"
+        );
+        let url = card["url"].as_str().unwrap_or_default();
+        assert!(
+            url.starts_with("http") && url.ends_with(card["path"].as_str().unwrap_or("?")),
+            "the page on this server: {carded}"
+        );
+        assert!(
+            card["title"].as_str().is_some_and(|title| !title.is_empty()),
+            "{carded}"
+        );
+        let page = card["text"].as_str().unwrap_or_default();
+        assert!(
+            !page.is_empty() && !page.contains("session: "),
+            "the page as the model read it, no session line"
+        );
+        // exactly the text the model read (its ai-opt-out fields masked by the render), less the session line
+        assert!(text(&carded).starts_with(page), "{carded}");
+        assert!(
+            first.get("structuredContent").is_none(),
+            "none for a client without apps"
+        );
     } else {
         eprintln!("SKIPPED: the screen checks of the MCP test: this build has no screen sessions (the tui feature)");
     }
@@ -573,15 +882,12 @@ fn auth_proxy(target: SocketAddr, authorization: String) -> SocketAddr {
 const CONFORMANCE: [&str; 4] = ["server-stateless", "tools-list", "dns-rebinding-protection", "caching"];
 
 /// The checks of those scenarios that do not apply here, so their failure is expected: the diagnostic tools of the
-/// suite's reference server, and the caching hints of resources and prompts, which this server does not serve.
-const NOT_APPLICABLE: [&str; 7] = [
+/// suite's reference server. The caching hints of prompts and resources are checked since this server serves them.
+const NOT_APPLICABLE: [&str; 4] = [
     "sep-2575-server-rejects-undeclared-capability",
     "sep-2575-missing-capability-http-400",
     "sep-2575-http-server-no-independent-requests-on-stream",
     "sep-2575-server-no-log-without-loglevel",
-    "sep-2549-prompts-list-caching-hints",
-    "sep-2549-resources-list-caching-hints",
-    "sep-2549-resources-templates-list-caching-hints",
 ];
 
 /// The `[check-id] STATUS` lines of the suite's output, its colors left out.

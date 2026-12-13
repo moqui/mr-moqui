@@ -234,7 +234,7 @@ fn section<'a>(doc: &'a Json, name: &str) -> &'a serde_json::Map<String, Json> {
 fn an_empty_section_a_failed_section_and_a_section_iterate_are_one_document() {
     let output = render(
         "sections",
-        r#"<screen require-authentication="false" default-menu-title="Enums"><actions><script>
+        r#"<screen require-authentication="false" default-menu-title="Enums##Sections"><actions><script>
             ec.message.addMessage("saved ok")
             ec.message.addMessage("watch this", "danger")
         </script></actions><widgets>
@@ -264,6 +264,7 @@ fn an_empty_section_a_failed_section_and_a_section_iterate_are_one_document() {
     assert_eq!(doc["v"], json!(1));
     assert_eq!(doc["screen"]["path"], json!("/"));
     assert_eq!(doc["screen"]["pathList"], json!([]));
+    // localized, so a `##` key shows its words
     assert_eq!(doc["screen"]["title"], json!("Enums"));
     assert_eq!(doc["screen"]["standalone"], json!(0));
     assert_eq!(doc["focus"], json!(""));

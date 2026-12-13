@@ -45,6 +45,10 @@ use crate::error::{Error, Result};
 pub const QWEN2_SPLIT: &str =
     r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
+/// Qwen3.5's split (llama.cpp's `qwen35`, and Qwen4's `qwen4`): Qwen2's, with a letter's combining marks part of its
+/// word.
+pub const QWEN35_SPLIT: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
 /// Llama 3's split (llama.cpp's `llama-bpe`): as Qwen2's with digits in runs of up to three.
 pub const LLAMA3_SPLIT: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
@@ -75,6 +79,17 @@ impl BpePipeline {
             split: QWEN2_SPLIT,
             nfc: true,
             ignore_merges: false,
+            bos: None,
+            eos: None,
+        }
+    }
+
+    /// Qwen3.5's (`qwen35`), and with `ignore_merges` Qwen4's (`qwen4`, as llama.cpp reads it).
+    pub fn qwen35(ignore_merges: bool) -> Self {
+        BpePipeline {
+            split: QWEN35_SPLIT,
+            nfc: true,
+            ignore_merges,
             bos: None,
             eos: None,
         }
@@ -327,7 +342,8 @@ impl Tokenizer {
     }
 
     /// From a GGUF's own vocabulary (`tokenizer.ggml.*`): its `gpt2` model, byte-level BPE, with the split its
-    /// `tokenizer.ggml.pre` names (`qwen2`, `llama-bpe`, or GPT-2's own). SentencePiece's `llama` model is not read yet.
+    /// `tokenizer.ggml.pre` names (`qwen2`, `qwen35`, `qwen4`, `llama-bpe`, or GPT-2's own). SentencePiece's `llama`
+    /// model is not read yet.
     pub fn from_gguf(meta: &BTreeMap<String, Value>) -> Result<Self> {
         let model = meta
             .get("tokenizer.ggml.model")
@@ -382,6 +398,8 @@ impl Tokenizer {
             .map(String::as_str);
         let base = match pre {
             Some("qwen2") => BpePipeline::qwen2(),
+            Some("qwen35") => BpePipeline::qwen35(false),
+            Some("qwen4") => BpePipeline::qwen35(true),
             Some("llama-bpe") | Some("llama3") => BpePipeline::llama3(),
             Some("gpt2") | Some("default") | None => BpePipeline::gpt2(),
             Some(other) => {

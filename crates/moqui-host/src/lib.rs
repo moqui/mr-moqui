@@ -228,6 +228,8 @@ mod guard_share;
 #[cfg(feature = "axum")]
 mod http;
 #[cfg(feature = "axum")]
+mod shed;
+#[cfg(feature = "axum")]
 pub mod in_process;
 // the listener registry (plans/archive/Runtime-Config.md §3.1), where a server boots: the boot starts and stops its listeners
 // through it

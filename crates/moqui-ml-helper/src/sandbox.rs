@@ -18,7 +18,8 @@
 //!
 //! - **No core dump** ([`no_core_dumps`], every Unix): a crash does not write the weights or a caller's text to disk.
 //! - **Landlock** ([`confine`], Linux): once, after the configure and before the first session, every thread of the
-//!   process is held to what [`reach`] lists: reading (never executing) the models, the components' script libraries
+//!   process is held to what [`reach`] lists: reading (never executing) the models (the store, `ml@model-roots` and
+//!   each catalog model's own files location, which the server sends resolved), the components' script libraries
 //!   and model scripts, its own executable file, the system's libraries (`/usr`, `/lib*`), the dynamic linker's and the
 //!   GPU drivers' few files under `/etc`, its own `/proc/self` and the few system tables a CPU or GPU stack reads in
 //!   `/proc` and `/sys`; writing only its kernel cache and its spill directory; the GPU device files and `/dev/null`,
@@ -32,6 +33,11 @@
 //!   (and `io_uring_setup`, whose operations a filter cannot see) with an error, so the helper cannot reach a pathname
 //!   Unix socket, such as a local database's, which Landlock before its ABI 9 does not cover, nor send UDP. The sockets
 //!   a GPU driver made at the hello stay usable.
+//! - **Serving** ([`confine_serving`], the serve mode, plans/Candle-Vulkan.md §6 RH2): the same, with the offered
+//!   models' scripts, directories and libraries read too. Its listener was bound before, and accepting on it needs no
+//!   right to bind, so no TCP port is granted: it binds and connects nowhere (Landlock's ABI 4), and accepting makes
+//!   no new socket, so seccomp holds as in the stdin mode. A kernel before ABI 4 has no TCP rules: the seccomp filter
+//!   alone keeps it from opening a socket to connect or bind with.
 
 use std::path::{Path, PathBuf};
 
@@ -122,17 +128,29 @@ fn reach_built(configure: &Configure, exe: Option<&Path>, built: &BuiltWith) -> 
     let engine = &configure.engine;
     let mut data: Vec<PathBuf> = vec![engine.models_location.clone()];
     data.extend(engine.model_roots.iter().cloned());
+    // each as the server resolved it, and only while it still resolves to itself (a link swapped in since is not
+    // followed to wherever it points now)
+    data.extend(
+        configure
+            .files_locations
+            .iter()
+            .filter(|location| location.canonicalize().is_ok_and(|real| real == **location))
+            .cloned(),
+    );
     data.extend(configure.lib_roots.iter().cloned());
     data.extend(configure.script_roots.iter().cloned());
     data.extend(exe.map(Path::to_path_buf));
     let system: Vec<PathBuf> = LIBRARIES.iter().chain(SYSTEM).map(PathBuf::from).collect();
     let mut write = Vec::new();
-    // the kernel cache is Burn's GPU kernels': made and written only when sessions may run on Burn's GPU, with
-    // ml@engine burn, or with auto (each session on its device's engine, plans/archive/ML-Helper.md H7) in a helper
-    // built with one of Burn's GPU backends (the Vulkan helper's GPU sessions)
+    // the kernel cache is Burn's GPU kernels', candle's Vulkan pipelines' and its integrated GPU's probe's: made and
+    // written only when sessions may run on Burn's GPU, with ml@engine burn, or with auto (each session on its device's
+    // engine, plans/archive/ML-Helper.md H7) in a helper built with one of Burn's GPU backends (a Burn Vulkan build's
+    // GPU sessions); or on candle's Vulkan, in a helper built with it and not ml@engine burn
     let burn = configure.engine.engine == moqui_ml_proto::types::TensorEngine::Burn
         || (configure.engine.per_device && (built.burn_cuda || built.burn_vulkan || built.burn_metal));
-    let kernel_cache = configure.kernel_cache.as_ref().filter(|_| burn);
+    let candle_vulkan = built.candle_vulkan()
+        && (configure.engine.engine == moqui_ml_proto::types::TensorEngine::Candle || configure.engine.per_device);
+    let kernel_cache = configure.kernel_cache.as_ref().filter(|_| burn || candle_vulkan);
     for dir in [kernel_cache, configure.spill.as_ref()].into_iter().flatten() {
         if let Err(error) = std::fs::create_dir_all(dir) {
             tracing::warn!("{} was not made: {error}", dir.display());
@@ -178,6 +196,18 @@ fn existing(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 /// enforced, and how, for the log.
 #[cfg(target_os = "linux")]
 pub fn confine(configure: &Configure) -> Result<(bool, &'static str), String> {
+    confine_to(configure, &[])
+}
+
+/// [`confine`] for the serve mode: `read` (the offered models' scripts, directories and libraries) read too (see the
+/// module notes).
+#[cfg(target_os = "linux")]
+pub fn confine_serving(configure: &Configure, read: &[PathBuf]) -> Result<(bool, &'static str), String> {
+    confine_to(configure, read)
+}
+
+#[cfg(target_os = "linux")]
+fn confine_to(configure: &Configure, read: &[PathBuf]) -> Result<(bool, &'static str), String> {
     use landlock::{
         make_bitflags, path_beneath_rules, Access, AccessFs, AccessNet, CompatLevel, Compatible, RestrictSelfAttr,
         Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope, ABI,
@@ -185,7 +215,8 @@ pub fn confine(configure: &Configure) -> Result<(bool, &'static str), String> {
     // ABI 9 handles connecting to a pathname Unix socket (granted nowhere); an older kernel takes what it has
     let abi = ABI::V9;
     let exe = std::env::current_exe().ok();
-    let reach = reach(configure, exe.as_deref());
+    let mut reach = reach(configure, exe.as_deref());
+    reach.data = existing(reach.data.into_iter().chain(read.iter().cloned()).collect());
     let read = make_bitflags!(AccessFs::{ReadFile | ReadDir});
     let never = make_bitflags!(AccessFs::{
         Execute | MakeChar | MakeBlock | MakeFifo | MakeSock | MakeSym | IoctlDev | ResolveUnix
@@ -216,6 +247,12 @@ pub fn confine(configure: &Configure) -> Result<(bool, &'static str), String> {
 /// Landlock is Linux's; elsewhere the helper reads what its user may.
 #[cfg(not(target_os = "linux"))]
 pub fn confine(_configure: &Configure) -> Result<(bool, &'static str), String> {
+    Ok((false, "not available on this system (Linux only)"))
+}
+
+/// Landlock is Linux's; elsewhere the serving helper reads and binds what its user may.
+#[cfg(not(target_os = "linux"))]
+pub fn confine_serving(_configure: &Configure, _read: &[PathBuf]) -> Result<(bool, &'static str), String> {
     Ok((false, "not available on this system (Linux only)"))
 }
 

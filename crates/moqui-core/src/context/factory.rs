@@ -429,6 +429,7 @@ impl ExecutionContextFactory {
         if let Some(before_init) = &options.before_init {
             before_init(&conf_node)?;
         }
+        crate::l10n::init_server_locale(&super::conf_env::conf_attribute(&conf_node, super::conf_env::LOCALE));
         crate::l10n::init_server_time_zone(&super::conf_env::conf_attribute(&conf_node, super::conf_env::TIME_ZONE));
         let entity = Arc::new(RwLock::new(None));
         let resource = ResourceFacade::new(runtime_dir.clone(), component_roots(&components), Arc::clone(&entity));

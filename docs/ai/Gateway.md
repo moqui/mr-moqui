@@ -6,8 +6,11 @@ as it does for its agents. The same configured models make embeddings for semant
 LLM embedder). The design is [plans/archive/LLM-A2A-Assist.md](../../plans/archive/LLM-A2A-Assist.md) (4.17, 4.2, D10, 4.19). As of Oct
 22, 2026 (13.13 built).
 
-The code: `crates/moqui-llm/src/gateway/mod.rs` (routes, auth, the allowlists, aliases, admission, the pass-through),
-`crates/moqui-llm/src/embed.rs` (embeddings and `LlmEmbedder`), the host adapter
+The code: `crates/moqui-llm/src/gateway/mod.rs` (routes, auth, aliases, admission, the pass-through),
+`crates/moqui-ml-api` (OpenAI's API as the built-in engine's models speak it, which the helper's serve mode shares
+([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6): the allowlists and the reading of requests, the writing of answers
+and streams, the reading of tool calls from a model's text), `crates/moqui-llm/src/embed.rs` (embeddings and
+`LlmEmbedder`), the host adapter
 `crates/moqui-host/src/llm/gateway.rs`, and the embedder choice in `crates/moqui-host/src/search.rs`. Tests: the unit
 tests in both core files, and `crates/moqui-host/tests/it/gateway.rs` (over HTTP on embedded Postgres against a fake
 model server on loopback, and the official OpenAI Python client, below).
@@ -62,7 +65,7 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
 | `GET /models`, `GET /models/{alias}` | The aliases the caller may use whose model can take a call; a chat model on the built-in engine with its `context_length` once known |
 | `POST /chat/completions` | Whole or streamed, to a `chat-completions` endpoint, or answered in the server's own process by a chat model on the built-in engine ([Chat on the built-in engine](#chat-on-the-built-in-engine)) |
 | `POST /responses` | Whole or streamed (the event names kept), to a `responses` endpoint, with `store: false`, or by a chat model on the built-in engine |
-| `POST /embeddings` | To the `/v1/embeddings` of a `chat-completions` or `responses` endpoint, or answered in the server's own process by a model on the built-in engine's `local` endpoint ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.2), with the same list, usage row and quotas; text input only, `dimensions` only as the model's own size, `encoding_format` `float` or `base64` |
+| `POST /embeddings` | To the `/v1/embeddings` of a `chat-completions` or `responses` endpoint, or answered in the server's own process by a model on the built-in engine's `local` endpoint ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.2), with the same list, usage row and quotas; text input only, `dimensions` only as the model's own size, `encoding_format` `float` or `base64`. At most 2,048 inputs (OpenAI's own limit) on either; on the built-in engine each input at most 32 Ki characters (or tokens) and 1 Mi in all, an endpoint's model held to its own server's limits (400 `invalid_value`) |
 | `POST /audio/transcriptions` | Speech to text, OpenAI's `multipart/form-data` form ([Audio](#audio)), to the `/v1/audio/transcriptions` of a `chat-completions` or `responses` endpoint or to a model on the built-in engine |
 | `POST /audio/speech` | Text to speech, OpenAI's JSON, audio back ([Audio](#audio)), to the `/v1/audio/speech` of such an endpoint or to a model on the built-in engine |
 
@@ -112,7 +115,17 @@ answers
 `/chat/completions` and `/responses` in the server's own process, as the audio routes do (§2.6): a desktop in client
 mode, an agent, another node or another server uses this server's small models with its own key, client and quotas.
 The keys, `require-client`, the aliases (a request names an alias, never a model's file), the allowlists, admission and
-the `LlmCall` row are the other routes'. The code is `crates/moqui-llm/src/gateway/local_chat.rs`.
+the `LlmCall` row are the other routes'. The code is `crates/moqui-llm/src/gateway/local_chat.rs` (the model, the
+call and its log) on `crates/moqui-ml-api` (`chat`: the request read and the engine's body; `answer`: the events written
+as the API's answer; `tool_text`: the calls read from the model's text).
+
+A helper's serve mode answers the same routes from the same reading ([Ml-Helper, Serve
+mode](../interfaces/Ml-Helper.md#serve-mode)), so the built-in models of a helper on another machine are an endpoint of
+the `chat-completions` protocol here, which the gateway passes calls through to as any model server's ([Ml-Helper, A
+server on a remote helper](../interfaces/Ml-Helper.md#a-server-on-a-remote-helper)). To such a model (one with
+`prompt-cache-key="true"`) a client's `prompt_cache_key`, or its absence, goes as `sha256:` and a hash of the caller's
+user, its client and that key, as the engine's chat here namespaces its cache by the caller: one caller's key never
+meets another's, nor the server's own conversation ids, on the helper. To any other model it goes as the client sent it.
 
 **The request** is read into the local protocol's chat (the messages, tools and options a chat script takes) and sent
 through the protocol's own open, so the endpoint's slot, the engine's permits and the call's deadline and cancel apply:
@@ -124,7 +137,7 @@ through the protocol's own open, so the endpoint's slot, the engine's permits an
 | `response_format` (`json_schema`, `json_object`) | `text.format` | `schema`: the whole reply is held to it (so with no required call no tool is offered) |
 | `max_tokens`, `max_completion_tokens` | `max_output_tokens` | `max_tokens`: the request's, else the model's `max-output`, else 1024; at most the model's context (the engine's once a call has asked it, else the model's `context-window`, else 32,768) |
 | `temperature`, `top_p`, `seed`, `stop` (at most 4) | `temperature`, `top_p` | the same |
-| `reasoning_effort` | `reasoning.effort` | `enable_thinking` (Qwen3): medium or more thinks; else the model's `api-config` `enable_thinking`, else the alias feature's level |
+| `reasoning_effort` | `reasoning.effort` | the level's options of the model's `<reasoning>` (Qwen4's `reasoning_effort`, under the body's own fields), which say whether it thinks, else `enable_thinking` (Qwen3) at medium or more; with no effort the model's `api-config` `enable_thinking`, else the alias feature's level. An effort OpenAI has no name for is 400 `invalid_value` |
 | `parallel_tool_calls` false | the same | only the reply's first call is kept |
 
 `presence_penalty`, `frequency_penalty`, `logit_bias` and Responses' `truncation` are taken and not applied;
@@ -188,7 +201,8 @@ curl https://erp.example.com/llm/v1/chat/completions -H "Authorization: Bearer $
 The two audio routes serve endpoint models and models on the built-in engine alike ([Machine-Learning](../../plans/archive/Machine-Learning.md)
 §2.6), so a desktop in client mode, an agent, another node or another server uses this server's speech with its own key,
 client and quotas. The code is `prepare_transcription`, `check_audio` and the audio half of `Upstream` in
-`crates/moqui-llm/src/gateway/mod.rs`.
+`crates/moqui-llm/src/gateway/mod.rs`, on `crates/moqui-ml-api`'s `audio` (the form's parts and the speech request
+checked, the audio's type by its bytes, the transcript written).
 
 The apps' shell (`moqui.speech`, [Desktop-Client](../ui/Desktop-Client.md#speech-on-this-computer)) asks these routes
 for the aliases `transcribe` and `speak` when the device has no model of its own, with the account's device key as the

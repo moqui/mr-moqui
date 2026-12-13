@@ -47,7 +47,8 @@ use moqui_ml::hardware;
 use moqui_ml::session::{Engine, EngineHooks, Event, Session};
 use moqui_ml::wire;
 use moqui_ml_proto::message::{
-    check_welcome, read_message, write_message, Body, Configure, DeviceInfo, Envelope, LogRecord, Queued, Status,
+    check_welcome, read_message, says_ready_status, write_message, Body, Configure, DeviceInfo, Envelope, LogRecord,
+    Queued, Status,
 };
 use moqui_ml_proto::types as w;
 use moqui_ml_proto::{ProtoError, EXIT_VERSION};
@@ -100,23 +101,24 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
     let mut output = output;
     let mut hello = crate::hello::hello(&options.version, options.devices.clone());
     hello.revision = Some(options.revision.clone());
-    let devices = hello.devices.clone();
+    let mut devices = hello.devices.clone();
     // the hello and the handshake on this thread, before the writer: Landlock, applied below, holds only the threads
     // started after it
     if let Err(error) = write_message(&mut output, &Envelope::new(Body::Hello(hello)), None) {
         tracing::error!("the hello was not written: {error}");
         return 1;
     }
-    match read_message(&mut input, None) {
+    let welcomed = match read_message(&mut input, None) {
         Ok(Some(Envelope {
             body: Body::Welcome { protocol },
             ..
-        })) => {
-            if let Err(error) = check_welcome(protocol) {
+        })) => match check_welcome(protocol) {
+            Ok(agreed) => agreed,
+            Err(error) => {
                 tracing::error!("welcomed to a version this helper does not speak: {error}");
                 return EXIT_VERSION;
             }
-        }
+        },
         Ok(Some(Envelope {
             body: Body::Refused { reason },
             ..
@@ -133,7 +135,7 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
             tracing::error!("the server's welcome did not read: {error}");
             return 1;
         }
-    }
+    };
     let configure = match read_message(&mut input, None) {
         Ok(Some(Envelope {
             body: Body::Configure(configure),
@@ -160,6 +162,8 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
     }
     let (out, writer) = Out::start(output, spill.clone());
     let hooks = options.hooks.unwrap_or_else(|| own_hooks(&out));
+    // a probe of a GPU against the CPU is kept for this build's revision (plans/Candle-Vulkan.md VK4)
+    moqui_ml::device::set_build_revision(&options.revision);
     let engine = Engine::new(configure.engine.clone().into(), hooks);
     tracing::info!(
         engine = %configure.engine.engine,
@@ -167,6 +171,8 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
         device = %configure.engine.device.name(),
         "the engine is ready"
     );
+    // an integrated GPU's probe against the CPU, which the engine ran as it started with ml@device auto
+    crate::hello::weighed(&mut devices);
     let served = Arc::new(Served {
         engine,
         out,
@@ -176,6 +182,10 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
         opens: Mutex::new(HashMap::new()),
         next_session: AtomicU64::new(1),
     });
+    if says_ready_status(welcomed) {
+        // the status unasked, once ready: the server takes the helper as ready when it comes (READY_STATUS)
+        served.reply(None, Body::Status(served.status()));
+    }
     let code = loop {
         match read_message(&mut input, spill.as_deref()) {
             Ok(Some(message)) => {
@@ -200,6 +210,8 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
     };
     served.close_all();
     served.engine.shutdown();
+    // what the GPU backends built and hold only in memory (candle's Vulkan pipelines), for the next start
+    moqui_ml::device::save_kernel_caches();
     let Served { out, .. } = match Arc::try_unwrap(served) {
         Ok(served) => served,
         // a thread of an open or a session still holds it: the writer ends when the last of them lets it go
@@ -594,12 +606,29 @@ impl Served {
                 continue;
             }
             let timeout = job.timeout.unwrap_or(self.engine.config().call_timeout);
+            // the cancel is looked at and the call sent under one lock, so a stop that came first is never raced by
+            // the call's start: a call stopped before it was sent is not run, as the engine answers one stopped before
+            // it starts (an ask still runs it, its callbacks answering false)
+            let mut calls = lock(&self.calls);
+            if calls.get(&call).and_then(|state| state.cancel) == Some(false) {
+                calls.remove(&call);
+                drop(calls);
+                let stopped = w::SessionError {
+                    model: held.session.model().to_string(),
+                    mode: held.session.mode(),
+                    kind: w::ErrorKind::Interrupted("it was stopped before it started".to_string()),
+                };
+                self.out
+                    .send(Envelope::on_session(Some(call), held.id, Body::Failed(stopped)));
+                continue;
+            }
             let pending = held.session.send_within(job.request.into(), timeout);
             let seq = pending.seq();
-            let cancel = lock(&self.calls).get_mut(&call).and_then(|state| {
+            let cancel = calls.get_mut(&call).and_then(|state| {
                 state.seq = Some(seq);
                 state.cancel
             });
+            drop(calls);
             if let Some(ask) = cancel {
                 held.session.stop_call(seq, ask);
             }
@@ -763,4 +792,4 @@ fn body_kind(body: &Body) -> &'static str {
 
 #[cfg(test)]
 #[path = "serve_tests.rs"]
-mod tests;
+pub(crate) mod tests;

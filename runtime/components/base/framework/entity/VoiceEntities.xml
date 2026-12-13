@@ -826,8 +826,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Texts sent a day, for the limits (VoicePolicy smsMaxPerUserPerDay, smsMaxPerDay, smsSystemMaxPerDay):
             counterKey is user:(userId), all (the users' texts in all), system (the sends with no user, counted apart, so
             users' texts cannot use up the budget of sign-in codes) or promo:(phoneNumber) (the promotional texts of one of
-            our numbers, smsMaxPromotionalPerNumber); dayDate the day in UTC (yyyy-MM-dd).</description>
-        <field name="counterKey" type="id" is-pk="true"/>
+            our numbers, smsMaxPromotionalPerNumber) or room:(chatRoomId) (a room's texts to its text members); dayDate the
+            day in UTC (yyyy-MM-dd). counterKey is id-long: a prefix and a 40-character id do not fit an id
+            (plans/Data-Model-Review.md, fault B13).</description>
+        <field name="counterKey" type="id-long" is-pk="true"/>
         <field name="dayDate" type="text-short" is-pk="true"/>
         <field name="sentCount" type="number-integer"/>
         <field name="lastSentDate" type="date-time"/>

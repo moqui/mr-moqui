@@ -161,6 +161,12 @@ fn a_redirect_location_keeps_what_follows_its_host() {
     );
     assert_eq!(local_path("https://erp.example.com"), "/");
     assert_eq!(local_path("/qapps/Order"), "/qapps/Order");
+    // followed, the browser shell's address is the screen under /apps (a record link's resolver answers one)
+    assert_eq!(
+        redirect_path("/qapps/marble/HumanRes?id=1"),
+        "/apps/marble/HumanRes?id=1"
+    );
+    assert_eq!(redirect_path("/apps/marble/Order"), "/apps/marble/Order");
 }
 
 #[test]
@@ -179,6 +185,19 @@ fn a_relative_url_drops_the_last_segment_before_dot_dot() {
         "/apps/gallery/detail"
     );
     assert_eq!(resolve_url("/apps/gallery/List", "./Detail"), "/apps/gallery/Detail");
+}
+
+#[test]
+fn a_failed_request_shows_its_message_without_the_script_location() {
+    let thrown = "Error: Picklist not found\n    at requirePicklists (component://app/Picklists.js:56:73)\n    at <eval>";
+    assert_eq!(
+        link_error(Error::new(thrown)),
+        LinkError::Remote("Error: Picklist not found".into())
+    );
+    assert_eq!(
+        link_error(Error::of_kind(ErrorKind::AuthenticationRequired, thrown)),
+        LinkError::Auth("Authentication required".into())
+    );
 }
 
 #[test]

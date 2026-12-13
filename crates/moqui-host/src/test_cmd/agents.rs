@@ -115,6 +115,11 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
     moqui_llm::start(&fixture.factory);
     #[cfg(all(feature = "axum", feature = "tui"))]
     crate::llm::screens::install(&fixture.factory);
+    // a live model may be a built-in one (a local endpoint's): the engine on the real runtime's models
+    #[cfg(feature = "ml")]
+    if matches!(mode, Mode::Live { .. }) {
+        super::use_real_models(&fixture, runtime, "The agents");
+    }
 
     let label = match &args.reasoning {
         Some(level) if matches!(mode, Mode::Live { .. }) => format!("{}-{level}", mode.label()),
@@ -273,8 +278,9 @@ fn file_safe(text: &str) -> String {
 }
 
 /// A live run's model settings from the real runtime's `.env`: its `llm-facade` entries (an endpoint's key, the
-/// default model), which the scratch runtime the tests boot on does not have. Nothing else of the file is read, so the
-/// runtime's other secrets stay out of the test database. A property or environment variable already set wins.
+/// default model) and its `ml` ones (the built-in engine's, such as `model-roots` for a model whose files are on another
+/// disk), which the scratch runtime the tests boot on does not have. Nothing else of the file is read, so the runtime's
+/// other secrets stay out of the test database. A property or environment variable already set wins.
 fn carry_llm_settings(runtime: &Path) {
     let Ok(text) = std::fs::read_to_string(runtime.join(".env")) else {
         return;
@@ -292,12 +298,15 @@ fn carry_llm_settings(runtime: &Path) {
     }
 }
 
-/// The `llm-facade` entries of dotenv text with a value: those whose environment name is under
-/// `moqui_conf__llm_facade__`, in any case.
+/// The `llm-facade` and `ml` entries of dotenv text with a value: those whose environment name is under
+/// `moqui_conf__llm_facade__` or `moqui_conf__ml__`, in any case.
 pub(super) fn llm_settings(text: &str) -> Vec<(String, String)> {
     moqui_lib::env::parse_dotenv(text)
         .into_iter()
-        .filter(|(name, value)| name.to_ascii_lowercase().starts_with("moqui_conf__llm_facade__") && !value.is_empty())
+        .filter(|(name, value)| {
+            let name = name.to_ascii_lowercase();
+            (name.starts_with("moqui_conf__llm_facade__") || name.starts_with("moqui_conf__ml__")) && !value.is_empty()
+        })
         .collect()
 }
 

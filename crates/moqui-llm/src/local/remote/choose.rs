@@ -12,16 +12,17 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Which helper program runs the engine (`ml@helper`, plans/archive/ML-Helper.md §2.1, H7): `auto` takes a GPU helper
-//! that is installed and whose hello reports a working GPU of its kind, CUDA first, then Vulkan, else the CPU helper.
-//! With
-//! `ml@engine` `auto` (each session on its device's engine) the Vulkan helper is taken for a discrete GPU, since its
-//! CPU sessions run on candle's CPU as the CPU helper's do (a Vulkan helper from before, protocol version 1, is not:
-//! it would run every session on candle, its GPU unused); with `candle` or `burn` only a helper whose GPU runs on that
-//! engine is (the Vulkan helper is Burn's, so with candle it is not tried: its GPU would go unused). Any other value is
-//! a program's name or path: a name (`moqui-ml-helper-cuda`) is looked for as `auto`'s are, beside the server's own
-//! executable first, then on the `PATH` (moqui-helper's lookup); a path is used as it is. A GPU helper is tried by
-//! [`probe`]: started, its hello read and agreed, its input closed.
+//! Which helper program runs the engine (`ml@helper`, plans/archive/ML-Helper.md §2.1, H7; plans/Candle-Vulkan.md
+//! V6): `auto` takes the CUDA helper when it is installed and its hello reports a working CUDA GPU, else the default
+//! helper, which has Metal on macOS and candle's Vulkan where it was built with `glslc` (its own `ml@device` `auto`
+//! then takes a discrete Vulkan GPU, an integrated one that won its probe against the CPU, or the CPU). With
+//! `ml@engine` `candle` or `burn` the CUDA helper is taken only when its GPU runs on that engine; with `auto` (each
+//! session on its device's engine) one of an older build that runs every session on one engine only when that engine
+//! is the configure's. Burn's Vulkan build (`--features burn-vulkan`, a developer's option in no package) is not
+//! looked for: `ml@helper` names it. Any other value is a program's name or path: a name (`moqui-ml-helper-cuda`) is
+//! looked for as `auto`'s are, beside the server's own executable first, then on the `PATH` (moqui-helper's lookup); a
+//! path is used as it is. The CUDA helper is tried by [`probe`]: started, its hello read and agreed, its input
+//! closed.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -32,16 +33,15 @@ use moqui_helper::lookup::helper_command;
 use moqui_helper::process::{CommandSpawn, Spawn};
 use moqui_ml_proto::frame::read_frame;
 use moqui_ml_proto::message::{read_hello, runs_per_device, Hello};
-use moqui_ml_proto::types::{DeviceKind, TensorEngine};
+use moqui_ml_proto::types::DeviceKind;
 
 use super::EngineChoice;
 
-/// The CPU helper (Metal and Accelerate on macOS).
+/// The default helper: the CPU, with Metal and Accelerate on macOS and candle's Vulkan where it was built with
+/// `glslc`.
 pub const CPU_HELPER: &str = "moqui-ml-helper";
 /// candle's CUDA build of the helper.
 pub const CUDA_HELPER: &str = "moqui-ml-helper-cuda";
-/// Burn's Vulkan build of the helper.
-pub const VULKAN_HELPER: &str = "moqui-ml-helper-vulkan";
 
 /// How long a probed helper has to say hello.
 const PROBE_WAIT: Duration = Duration::from_secs(60);
@@ -69,13 +69,10 @@ pub fn choose(helper: &str, choice: EngineChoice) -> Chosen {
     } else {
         engine.to_string()
     };
-    for &(name, wanted) in candidates(choice) {
-        let program = helper_command("", name);
-        if !installed(&program) {
-            continue;
-        }
+    let program = helper_command("", CUDA_HELPER);
+    if installed(&program) {
         match probe(&program) {
-            Ok(hello) => match passed_over(&hello, wanted, choice) {
+            Ok(hello) => match passed_over(&hello, choice) {
                 None => {
                     tracing::info!(
                         "ml@helper auto: {program}, whose GPU works on {} (ml@engine {said})",
@@ -92,15 +89,15 @@ pub fn choose(helper: &str, choice: EngineChoice) -> Chosen {
         }
     }
     let program = helper_command("", CPU_HELPER);
-    tracing::info!("ml@helper auto: {program}, on the CPU (ml@engine {said})");
+    tracing::info!("ml@helper auto: {program}, the default helper (ml@engine {said})");
     Chosen { program, hello: None }
 }
 
-/// Why `auto` passes over the GPU helper whose hello is `hello`, which must report a GPU of `wanted`'s kind; `None`
-/// when it is taken. With `ml@engine` `candle` or `burn` its GPU's engine must be that one; with `auto` it must run
-/// each session on its device's engine (a helper from before, protocol version 1, runs every session on one engine:
-/// it is taken as for `candle`, so an older Vulkan helper is not), and a Vulkan GPU must be a discrete one.
-fn passed_over(hello: &Hello, wanted: DeviceKind, choice: EngineChoice) -> Option<String> {
+/// Why `auto` passes over the CUDA helper whose hello is `hello`, which must report a CUDA GPU; `None` when it is
+/// taken. With `ml@engine` `candle` or `burn` its GPU's engine must be that one; with `auto` it must run each session
+/// on its device's engine (a helper from before, protocol version 1, runs every session on one engine: it is taken as
+/// for `candle`).
+fn passed_over(hello: &Hello, choice: EngineChoice) -> Option<String> {
     let per_device = choice.per_device && runs_per_device(hello);
     let engine = choice.engine;
     if !per_device && hello.engine.known() != Some(engine) {
@@ -114,27 +111,10 @@ fn passed_over(hello: &Hello, wanted: DeviceKind, choice: EngineChoice) -> Optio
             format!("computes on {}, and ml@engine is {engine}", hello.engine.as_str())
         });
     }
-    if has_gpu(hello, wanted, per_device) {
+    if has_cuda(hello) {
         return None;
     }
-    let discrete = per_device && matches!(wanted, DeviceKind::Vulkan(_));
-    Some(format!(
-        "found no working GPU of its kind{}",
-        if discrete { " (a discrete one)" } else { "" }
-    ))
-}
-
-/// The GPU helpers `auto` tries for `choice`, in order, with the device each must report: the Vulkan build is Burn's;
-/// the CUDA build's engine is its hello's (candle's, or a Burn CUDA build's), checked when it is probed unless each
-/// session takes its device's engine.
-fn candidates(choice: EngineChoice) -> &'static [(&'static str, DeviceKind)] {
-    match choice.engine {
-        TensorEngine::Candle if !choice.per_device => &[(CUDA_HELPER, DeviceKind::Cuda(0))],
-        _ => &[
-            (CUDA_HELPER, DeviceKind::Cuda(0)),
-            (VULKAN_HELPER, DeviceKind::Vulkan(0)),
-        ],
-    }
+    Some("found no working CUDA GPU".to_string())
 }
 
 /// A program `ml@helper` names, for the server's executable `exe`: a name beside it when it is there, else on the
@@ -146,18 +126,16 @@ fn named(helper: &str, exe: Option<&Path>) -> String {
     moqui_helper::lookup::helper_program("", helper, exe)
 }
 
-/// Whether `hello` reports a GPU of `wanted`'s kind; with `discrete`, a Vulkan GPU it says is not integrated (an
-/// integrated one can be slower than the CPU, and is used only by name).
-fn has_gpu(hello: &Hello, wanted: DeviceKind, discrete: bool) -> bool {
-    hello.devices.iter().any(|device| match (device.kind.known(), wanted) {
-        (Some(DeviceKind::Cuda(_)), DeviceKind::Cuda(_)) => true,
-        (Some(DeviceKind::Vulkan(_)), DeviceKind::Vulkan(_)) => !discrete || device.integrated == Some(false),
-        _ => false,
-    })
+/// Whether `hello` reports a CUDA GPU.
+fn has_cuda(hello: &Hello) -> bool {
+    hello
+        .devices
+        .iter()
+        .any(|device| matches!(device.kind.known(), Some(DeviceKind::Cuda(_))))
 }
 
 /// Whether `program` (a path, or a name on the `PATH`) is there to run.
-fn installed(program: &str) -> bool {
+pub fn installed(program: &str) -> bool {
     let path = Path::new(program);
     if path.components().count() > 1 {
         return path.is_file();

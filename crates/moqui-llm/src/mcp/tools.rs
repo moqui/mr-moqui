@@ -21,13 +21,23 @@
 //! the exposure's title and description (an admin renames them for local terms) and `lockVersion`; past
 //! `max-direct-tools` services, `find_tools`, `describe_tools` and `run_tool` stand for them. Sorted by name.
 //!
+//! `present` (the presenter in a call, [`crate::tools::present`]) is listed when this node can work one.
+//!
+//! `chat_reply` is listed only for a remote chat member, a caller that is the chat user of an agent with a remote
+//! endpoint ([`crate::remote_member`]): the member's answer in the turn its wake gave it. It is the member's own speech
+//! in a room it belongs to, so it is no run and asks no approval; it is not offered as a tool of the registry either,
+//! so no policy or exposure can hand it to anyone else, and it counts against the turn's replies. A call carrying the
+//! turn's token in `_meta` (`org.moqui/turn`) is bound to the turn: its write's conversation names the turn's room, so
+//! its approval is a card there that a person in the room decides as a chat agent's ([`crate::chat::room_approval`]),
+//! and it answers `input_required` with its `requestState` and no URL elicitation; the retry runs it once decided.
+//!
 //! A call of a read tool runs with no run, under the read fence, as the caller. A call that may write (a write
-//! service, `run_tool`, `screen`, whose press of a saving button is held) is a run of the `mcp` surface: a conversation
-//! (for `screen` the one its `session` argument names, so a screen session goes on across calls; it answers the
-//! session with each result), one tool call, and the run's lease while it works, so its approvals, events and card are
-//! those of any run. The run ends with the call and stores the result; a write pauses it AuthRequired for its owner
-//! and answers `input_required` ([`super::state`]). The engine never steps such a run: a decision is read by the
-//! client's retry, which runs the approved call here, once.
+//! service, `run_tool`, `screen` or a `present` press, whose press of a saving button is held) is a run of the `mcp`
+//! surface: a conversation (for `screen` the one its `session` argument names, so a screen session goes on across
+//! calls; it answers the session with each result), one tool call, and the run's lease while it works, so its
+//! approvals, events and card are those of any run. The run ends with the call and stores the result; a write pauses
+//! it AuthRequired for its owner and answers `input_required` ([`super::state`]). The engine never steps such a run: a
+//! decision is read by the client's retry, which runs the approved call here, once.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -57,6 +67,11 @@ const READ_TOOLS: [&str; 5] = ["data", "discover", "screen", "search", "skill"];
 const LAZY_TOOLS: [&str; 3] = ["describe_tools", "find_tools", "run_tool"];
 const RUN_TOOL: &str = "run_tool";
 const SCREEN: &str = "screen";
+/// A remote member's answer in its turn ([`crate::remote_member::reply`]).
+pub const CHAT_REPLY: &str = "chat_reply";
+/// The `_meta` key of a call made in a remote member's turn: the turn's token.
+pub const META_TURN: &str = "org.moqui/turn";
+const PRESENT: &str = crate::tools::present::NAME;
 /// The argument of `screen` that names its session.
 const SESSION: &str = "session";
 /// The key of the approval's input request.
@@ -71,6 +86,13 @@ pub struct Ctx<'a> {
     pub agent: AgentDef,
     pub policy: ToolPolicy,
     pub caps: ClientCaps,
+    /// The remote member's turn a call is made in (`_meta` `org.moqui/turn`).
+    pub turn: Option<crate::remote_member::Turn>,
+    /// The caller is a remote chat member's user (an outside agent's), or was: its reads keep to its turns' rooms.
+    pub remote_member: bool,
+    /// For a remote member, whether its agent allows writes ([`crate::remote_member::member_writes`]); `true` for any
+    /// other caller.
+    pub writes_allowed: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -118,6 +140,19 @@ impl<'a> Ctx<'a> {
         if moqui_core::devtools::dev_aide_user(factory, &caller.user_id) {
             caps = caps.with([caps::DEV]);
         }
+        // the presenter in a call, when this node can start and work one (the `present` tool)
+        if crate::presenter::controls(factory) {
+            caps = caps.with([caps::PRESENT]);
+        }
+        // a remote member's user, and whether its agent allows writes: one that cannot be told refuses the request, as
+        // a policy that cannot be read does
+        let member = quietly(|| crate::remote_member::member_writes(&facade, &caller.user_id)).map_err(|error| {
+            tracing::error!(
+                "whether MCP caller {} is a remote chat member could not be read: {error}",
+                caller.user_id
+            );
+            McpError::internal("whether the caller is a remote chat member could not be read")
+        })?;
         Ok(Self {
             factory,
             facade,
@@ -129,7 +164,15 @@ impl<'a> Ctx<'a> {
             agent,
             policy,
             caps,
+            turn: None,
+            remote_member: member.is_some(),
+            writes_allowed: member.unwrap_or(true),
         })
+    }
+
+    /// Whether the caller reads only: a read-only OAuth grant, or a remote member whose agent does not allow writes.
+    fn reads_only(&self) -> bool {
+        self.caller.read_only || !self.writes_allowed
     }
 
     fn result_cap(&self) -> usize {
@@ -144,6 +187,8 @@ pub enum Runs {
     Tool(Arc<dyn AgentTool>),
     /// An exposed service, through `run_tool`.
     Service(Box<Entry>),
+    /// `chat_reply`, a remote member's answer in its turn: no run.
+    Reply,
 }
 
 /// One tool of `tools/list`.
@@ -157,6 +202,8 @@ pub struct Listed {
     pub classification: Classification,
     pub runs: Runs,
     pub lock_version: Option<i64>,
+    /// The MCP Apps panel of its results (`AgentToolExposure.uiResourceUri`), for a client that renders apps.
+    pub ui_resource: Option<String>,
 }
 
 impl Listed {
@@ -168,6 +215,7 @@ impl Listed {
                 .iter()
                 .find(|tool| tool.spec().name == RUN_TOOL)
                 .cloned(),
+            Runs::Reply => None,
         }
     }
 
@@ -176,7 +224,13 @@ impl Listed {
         match &self.runs {
             Runs::Tool(tool) => tool.spec().may_pause || !tool.spec().classification.is_read(),
             Runs::Service(entry) => !entry.classification.is_read(),
+            Runs::Reply => true,
         }
+    }
+
+    /// Whether this call of it may write: `present` only when it presses a button, its other actions read.
+    fn may_write_with(&self, arguments: &Json) -> bool {
+        self.may_write() && (self.name != PRESENT || crate::tools::present::may_write(arguments))
     }
 
     /// The arguments of the registry tool: a service's go to `run_tool` by its catalog name, and `screen`'s session is
@@ -191,11 +245,12 @@ impl Listed {
                 }
                 args
             }
-            Runs::Tool(_) => arguments.clone(),
+            Runs::Tool(_) | Runs::Reply => arguments.clone(),
         }
     }
 
-    pub fn to_json(&self) -> Json {
+    /// The tool as `tools/list` names it; with `apps` (a client that renders MCP Apps), its panel in `_meta.ui`.
+    pub fn to_json(&self, apps: bool) -> Json {
         let read = self.classification.is_read() && !self.may_write();
         let mut annotations =
             json!({"readOnlyHint": read, "openWorldHint": self.classification == Classification::External});
@@ -206,6 +261,9 @@ impl Listed {
         let mut meta = json!({"org.moqui/classification": self.classification.as_str()});
         if let Some(version) = self.lock_version {
             meta["org.moqui/lockVersion"] = json!(version);
+        }
+        if let Some(uri) = self.ui_resource.as_ref().filter(|_| apps) {
+            meta["ui"] = json!({"resourceUri": uri, "visibility": ["model", "app"]});
         }
         let mut tool = Map::new();
         tool.insert("name".to_string(), json!(self.name));
@@ -286,6 +344,8 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             },
             description: spec.description.clone(),
             classification: spec.classification,
+            // the record card beside a screen's page, for a client that renders apps
+            ui_resource: (spec.name == SCREEN).then(|| super::apps::RECORD_CARD.to_string()),
             runs: Runs::Tool(tool),
             lock_version: None,
         }
@@ -305,6 +365,15 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             })
             .map(|offered| of_tool(Arc::clone(&offered.tool))),
     );
+    // a remote chat member's answer in its turn, for that member alone
+    match quietly(|| crate::remote_member::agent_of_member(&ctx.facade, &ctx.user.user_id)) {
+        Ok(Some(_)) => out.push(reply_listed()),
+        Ok(None) => {}
+        Err(error) => tracing::error!(
+            "whether MCP caller {} is a remote chat member could not be read: {error}",
+            ctx.user.user_id
+        ),
+    }
     let catalog = Catalog::for_mcp(&ctx.facade, &ctx.caps, &ctx.policy, &ctx.agent.role_groups());
     let services: Vec<&Entry> = catalog
         .entries
@@ -342,7 +411,7 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             if description.is_empty() {
                 description = format!("Runs {} as the user.", entry.service_name().unwrap_or(&entry.name));
             }
-            if waits(entry) {
+            if waits(entry, ctx.remote_member) {
                 description.push_str(" It waits for the user's approval in Moqui before it changes anything.");
             } else if !entry.classification.is_read() {
                 description.push_str(" It runs at once, and Moqui audits it.");
@@ -354,6 +423,11 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
                 schema: input_schema(&schema),
                 classification: entry.classification,
                 lock_version: entry.exposure().map(|exposure| exposure.lock_version),
+                // a panel goes with a read: its Refresh calls the tool again
+                ui_resource: entry
+                    .exposure()
+                    .and_then(|exposure| exposure.ui_resource_uri.clone())
+                    .filter(|_| entry.classification.is_read()),
                 runs: Runs::Service(Box::new(entry.clone())),
             });
         }
@@ -362,12 +436,38 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
     out
 }
 
+/// `chat_reply` as listed.
+fn reply_listed() -> Listed {
+    Listed {
+        name: CHAT_REPLY.to_string(),
+        title: "Reply in the chat room".to_string(),
+        description: "Post your answer in the chat room of the turn you were woken for, as your chat user: plain text \
+            (blank lines part paragraphs), in the turn's thread unless threadRootEventSeq names another message of the \
+            room. A turn takes a few replies; the last closes it. Read the room first with chat_get_timeline."
+            .to_string(),
+        schema: json!({"type": "object", "additionalProperties": false, "required": ["turn", "text"], "properties": {
+            "turn": {"type": "string", "description": "The turn token your wake gave you"},
+            "text": {"type": "string", "description": "Your reply, plain text"},
+            "threadRootEventSeq": {"type": "integer",
+                "description": "Post in the thread of this message of the room instead of the turn's"}}}),
+        classification: Classification::Write,
+        runs: Runs::Reply,
+        lock_version: None,
+        ui_resource: None,
+    }
+}
+
 /// `tools/list`: every tool in one page, private to the caller, fresh for the conf's `tools-ttl-ms`.
 ///
 /// # Errors
 ///
 /// A cursor this server did not make, or no MCP agent.
-pub fn list(factory: &Arc<ExecutionContextFactory>, caller: &Caller, params: &Json) -> Result<Json, McpError> {
+pub fn list(
+    factory: &Arc<ExecutionContextFactory>,
+    caller: &Caller,
+    params: &Json,
+    meta: &Meta,
+) -> Result<Json, McpError> {
     if params
         .get("cursor")
         .is_some_and(|cursor| !cursor.is_null() && cursor.as_str() != Some(""))
@@ -378,47 +478,22 @@ pub fn list(factory: &Arc<ExecutionContextFactory>, caller: &Caller, params: &Js
     }
     count_hit("tools/list")?;
     let ctx = Ctx::new(factory, caller)?;
-    let tools: Vec<Json> = cached(&ctx).iter().map(Listed::to_json).collect();
+    // a read-only OAuth grant sees no tool that may change data, nor does a remote member whose agent does not allow
+    // writes, but for its own chat_reply and screen to read with
+    let tools: Vec<Json> = cached(&ctx)
+        .iter()
+        .filter(|listed| !ctx.reads_only() || read_only_may_list(listed) || member_reads_with(&ctx, listed))
+        .map(|listed| listed.to_json(meta.mcp_apps()))
+        .collect();
     Ok(json!({"resultType": "complete", "tools": tools,
         "ttlMs": crate::facade(factory).conf().mcp.tools_ttl_ms, "cacheScope": "private"}))
 }
 
-/// The tool lists built for the factory, by caller, each kept for the conf's `tools-ttl-ms` (what the caller may cache
-/// too): a call and a list do not build it again. What a call runs is checked again as it runs. They are a factory
-/// extension, never a process static keyed by the factory's address: a factory made after another was dropped may
-/// have its address, and would get its tools.
-#[derive(Default)]
-struct Lists(std::sync::Mutex<std::collections::HashMap<String, Built>>);
-
-/// A list and when it was built.
-type Built = (Instant, Arc<[Listed]>);
-
-/// The most lists kept; past it the lapsed ones are dropped, then all.
-const LISTS_MAX: usize = 1024;
-
-/// [`listed`] for the caller, from the cache while it is fresh.
+/// [`listed`] for the caller, from the factory's cache while it is fresh ([`super::lists::cached`]): by the user alone,
+/// a read-only grant's filter run after it. What a call runs is checked again as it runs.
 fn cached(ctx: &Ctx<'_>) -> Arc<[Listed]> {
     let ttl = Duration::from_millis(crate::facade(ctx.factory).conf().mcp.tools_ttl_ms);
-    let cache = ctx.factory.extension(|_| Lists::default());
-    let key = &ctx.user.user_id;
-    let now = Instant::now();
-    if let Some((built, list)) = moqui_lib::sync::lock(&cache.0).get(key) {
-        if now.duration_since(*built) < ttl {
-            return Arc::clone(list);
-        }
-    }
-    let list: Arc<[Listed]> = Arc::from(listed(ctx));
-    if !ttl.is_zero() {
-        let mut lists = moqui_lib::sync::lock(&cache.0);
-        if lists.len() >= LISTS_MAX {
-            lists.retain(|_, (built, _)| now.duration_since(*built) < ttl);
-            if lists.len() >= LISTS_MAX {
-                lists.clear();
-            }
-        }
-        lists.insert(key.clone(), (now, Arc::clone(&list)));
-    }
-    list
+    super::lists::cached(ctx.factory, &ctx.user.user_id, ttl, || listed(ctx))
 }
 
 /// What a call answers.
@@ -428,6 +503,55 @@ pub enum Called {
     Wait(Box<dyn FnOnce() -> Json + Send>),
 }
 
+/// What a panel's tool answered, as JSON for its panel (`structuredContent`): the text when it is a JSON object within
+/// the result cap (a service tool's `{ok, tool, result}`), else none and the panel reads the text.
+///
+/// `screen`'s is its page for the record card: the title, the path and parameters, the page's URL on this server and
+/// the screen as text (`fitted`, as the model read it, cut to the result cap).
+fn structured(ctx: &Ctx<'_>, name: &str, result: &tools::ToolResult, fitted: &str) -> Option<Json> {
+    if name == SCREEN {
+        let data = result.data.as_ref()?;
+        let path = data.get("path").and_then(Json::as_str).unwrap_or_default();
+        // a page of this server: a path from its root (never `//host` or a relative one), each segment encoded
+        let mut url = format!(
+            "{}/{}",
+            ctx.caller.base_url.trim_end_matches('/'),
+            super::resources::encode_path(path)
+        );
+        if let Some(parameters) = data
+            .get("parameters")
+            .and_then(Json::as_object)
+            .filter(|map| !map.is_empty())
+        {
+            let query: Vec<String> = parameters
+                .iter()
+                .map(|(key, value)| {
+                    format!(
+                        "{}={}",
+                        super::resources::encode(key),
+                        super::resources::encode(value.as_str().unwrap_or_default())
+                    )
+                })
+                .collect();
+            url.push('?');
+            url.push_str(&query.join("&"));
+        }
+        let from_root = path.starts_with('/') && !path.starts_with("//") && !path.split('/').any(|part| part == "..");
+        let url = from_root.then_some(url);
+        return Some(json!({"ok": data.get("ok"), "title": data.get("title"), "path": path,
+            "parameters": data.get("parameters"), "url": url, "text": fitted}));
+    }
+    if result.text.len() > ctx.result_cap() {
+        return None;
+    }
+    let mut answer = serde_json::from_str::<Json>(&result.text)
+        .ok()
+        .filter(Json::is_object)?;
+    // the name the panel calls it again by: the MCP name, not the catalog's
+    answer["tool"] = json!(name);
+    Some(answer)
+}
+
 /// A `CallToolResult` of text.
 pub fn tool_result(text: &str, is_error: bool) -> Json {
     json!({"resultType": "complete", "content": [{"type": "text", "text": text}], "isError": is_error})
@@ -435,7 +559,7 @@ pub fn tool_result(text: &str, is_error: bool) -> Json {
 
 /// Count a request against the caller's AT_LLM tarpit (`mcp:tools/call`, `mcp:tools/list`): by the method, never by a
 /// tool name the caller chose, so a caller who changes the name has no fresh count each time (SEC-AI-99).
-fn count_hit(name: &str) -> Result<(), McpError> {
+pub(crate) fn count_hit(name: &str) -> Result<(), McpError> {
     let artifact = format!("mcp:{name}");
     let counted = ExecutionContext::with_current(|ec| {
         let pushed = ec.push_checked("AT_LLM", &artifact, "view", Authz::NotRequired, Tarpit::Count, None);
@@ -485,10 +609,75 @@ pub fn call(
     };
     // counted before anything is built, every name under the method's one count
     count_hit("tools/call")?;
-    let ctx = Ctx::new(factory, caller)?;
-    let Some(listed) = cached(&ctx).iter().find(|listed| listed.name == name).cloned() else {
+    let mut ctx = Ctx::new(factory, caller)?;
+    let list = cached(&ctx);
+    let Some(listed) = list.iter().find(|listed| listed.name == name).cloned() else {
         return Err(McpError::invalid_params(format!("Unknown tool: {name}")));
     };
+    if caller.read_only && !read_only_may_call(&ctx, &listed, &arguments) {
+        return Err(McpError::invalid_params(format!(
+            "{name} may change data, and this connection was granted read-only access; connect again with \"Ask \
+             before changes\" to use it"
+        )));
+    }
+    if !ctx.writes_allowed && !member_reads_with(&ctx, &listed) && !read_only_may_call(&ctx, &listed, &arguments) {
+        return Err(McpError::invalid_params(format!(
+            "{name} may change data, and this agent's writes are not turned on; an administrator turns them on in \
+             the agent's Remote member settings (Allow writes)"
+        )));
+    }
+    // a present press runs the screen tool: never for a caller the policy, role group or host does not offer it
+    if listed.name == PRESENT && crate::tools::present::may_write(&arguments) && !list.iter().any(|l| l.name == SCREEN)
+    {
+        return Ok(Called::Now(tool_result(
+            "present presses a button through the screen tool, which this MCP client is not offered, so nothing was \
+             pressed.",
+            true,
+        )));
+    }
+    // a first call in a remote member's turn: the token must open a live turn of the caller's (a retry goes on with the
+    // turn its first call had, kept on its conversation). With no token, a remote member's call is bound to its newest
+    // live turn when all its live turns are in one room and thread (a client whose model cannot set _meta, as a
+    // routine's); when they are in more than one, a write must name one, since its card goes to that turn's room
+    let first = matches!(params.get("requestState"), None | Some(Json::Null));
+    if first {
+        match params.get("_meta").and_then(|meta| meta.get(META_TURN)) {
+            None | Some(Json::Null) => {
+                let live = quietly(|| crate::remote_member::member_live_turns(&ctx.facade, &ctx.user.user_id))
+                    .map_err(|error| {
+                        tracing::error!(
+                            "the turns of MCP caller {} could not be read: {error}",
+                            ctx.user.user_id
+                        );
+                        McpError::internal("the caller's turns could not be read")
+                    })?;
+                if let Some(mut turns) = live.filter(|turns| !turns.is_empty()) {
+                    let one_thread = turns
+                        .iter()
+                        .all(|turn| turn.room_id == turns[0].room_id && turn.thread_root == turns[0].thread_root);
+                    if one_thread {
+                        ctx.turn = turns.pop();
+                    } else if !matches!(listed.runs, Runs::Reply) && listed.may_write_with(&arguments) {
+                        return Err(McpError::invalid_params(format!(
+                            "you have {} open turns, in more than one chat room or thread: name the one this call is \
+                             for with _meta {META_TURN} (the turn token of its wake), so its approval goes to that room",
+                            turns.len()
+                        )));
+                    }
+                }
+            }
+            Some(Json::String(token)) => {
+                let turn = crate::remote_member::open_turn(&ctx.facade, token, &ctx.user.user_id)
+                    .map_err(|why| McpError::invalid_params(format!("_meta {META_TURN}: {why}")))?;
+                ctx.turn = Some(turn);
+            }
+            Some(_) => {
+                return Err(McpError::invalid_params(format!(
+                    "_meta {META_TURN} is the turn token of your wake"
+                )))
+            }
+        }
+    }
     let digest = state::digest(name, &arguments);
     let origin = ExecutionContext::with_current(|ec| {
         let before = ec.agent_origin();
@@ -502,7 +691,15 @@ pub fn call(
         before
     })
     .flatten();
+    // put back as it was however the call ends, a panic too
+    let restore = super::resources::RestoreOrigin(Some(origin));
     let called = match params.get("requestState") {
+        _ if matches!(listed.runs, Runs::Reply) => Ok(Called::Now(
+            match crate::remote_member::reply(ctx.factory, &ctx.facade, &ctx.user.user_id, &arguments) {
+                Ok(text) => tool_result(&text, false),
+                Err(why) => tool_result(&why, true),
+            },
+        )),
         Some(Json::String(text)) => retry(
             &ctx,
             &listed,
@@ -517,7 +714,7 @@ pub fn call(
             "requestState must be the string the server gave",
         )),
     };
-    ExecutionContext::with_current(|ec| ec.set_agent_origin(origin));
+    drop(restore);
     called
 }
 
@@ -526,11 +723,18 @@ fn fresh(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json, digest: &str, meta: &
     let tool = listed
         .tool()
         .ok_or_else(|| McpError::internal("the tool is not registered on this server"))?;
-    if !listed.may_write() {
-        return Ok(Called::Now(direct(ctx, tool.as_ref(), &listed.tool_args(arguments))));
+    if !listed.may_write_with(arguments) {
+        let structure = (meta.mcp_apps() && listed.ui_resource.is_some()).then_some(listed.name.as_str());
+        return Ok(Called::Now(direct(
+            ctx,
+            tool.as_ref(),
+            &listed.tool_args(arguments),
+            structure,
+        )));
     }
-    // a write is approved by its owner through a link: a client that cannot show one cannot make it
-    if !meta.url_elicitation() && writes(ctx, listed, arguments) {
+    // a write is approved by its owner through a link: a client that cannot show one cannot make it (one in a remote
+    // member's turn is approved by a card in the room instead)
+    if ctx.turn.is_none() && !meta.url_elicitation() && writes(ctx, listed, arguments) {
         return Err(missing_url_elicitation());
     }
     let key = match state::keys(ctx.factory) {
@@ -552,30 +756,69 @@ fn fresh(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json, digest: &str, meta: &
         Err(busy) => return Ok(Called::Now(tool_result(&busy, true))),
     };
     let outcome = call_run.invoke(ctx, tool.as_ref(), &listed.tool_args(arguments), None);
-    call_run.finish(ctx, listed, outcome, digest, &key, meta)
+    call_run.finish(ctx, listed, outcome, digest, &key, meta, false)
+}
+
+/// Whether a read-only OAuth grant sees `listed`: a tool that cannot write, and `run_tool`, the lazy way to the read
+/// services past `max-direct-tools`, which refuses a write by name ([`read_only_may_call`]).
+fn read_only_may_list(listed: &Listed) -> bool {
+    !listed.may_write() || listed.name == RUN_TOOL
+}
+
+/// Whether a read-only OAuth grant may make the call: a tool that cannot write, or `run_tool` naming a read service.
+fn read_only_may_call(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json) -> bool {
+    if !listed.may_write() {
+        return true;
+    }
+    if listed.name != RUN_TOOL {
+        return false;
+    }
+    let name = arguments.get("name").and_then(Json::as_str).unwrap_or_default();
+    Catalog::for_mcp(&ctx.facade, &ctx.caps, &ctx.policy, &ctx.agent.role_groups())
+        .get(name)
+        .is_some_and(entry_reads)
+}
+
+/// Whether a catalog entry only reads, as [`Listed::may_write`] judges a tool: a read service, or an add-on tool that is a
+/// read and never pauses (`save_skill`, a READ that waits for its user, may not run under a read-only grant).
+pub(super) fn entry_reads(entry: &Entry) -> bool {
+    entry.classification.is_read()
+        && match &entry.target {
+            tools::catalog::Target::AddOn(tool) => !tool.spec().may_pause && tool.spec().classification.is_read(),
+            tools::catalog::Target::Service(_) => true,
+        }
 }
 
 /// Whether the call is a write known before it runs that waits for its approval: a write service, or `run_tool` naming
 /// one, whose exposure's MCP approval mode is not policy (a `screen` press is known only once the screen holds it).
 fn writes(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json) -> bool {
     match &listed.runs {
-        Runs::Service(entry) => waits(entry),
+        Runs::Service(entry) => waits(entry, ctx.remote_member),
         Runs::Tool(tool) if tool.spec().name == RUN_TOOL => {
             let name = arguments.get("name").and_then(Json::as_str).unwrap_or_default();
             Catalog::for_mcp(&ctx.facade, &ctx.caps, &ctx.policy, &ctx.agent.role_groups())
                 .get(name)
-                .is_some_and(waits)
+                .is_some_and(|entry| waits(entry, ctx.remote_member))
         }
-        Runs::Tool(_) => false,
+        Runs::Tool(_) | Runs::Reply => false,
     }
 }
 
-/// Whether a call of the catalog entry is a write that waits for its approval.
-fn waits(entry: &Entry) -> bool {
+/// The tools a remote member whose agent does not allow writes has beside a read-only grant's: its own `chat_reply`,
+/// and `screen` to read with (its presses that would save are refused, [`approvals`]). Never for a read-only OAuth
+/// grant, which has neither.
+fn member_reads_with(ctx: &Ctx<'_>, listed: &Listed) -> bool {
+    ctx.remote_member && !ctx.caller.read_only && (matches!(listed.runs, Runs::Reply) || listed.name == SCREEN)
+}
+
+/// Whether a call of the catalog entry is a write that waits for its approval: every write of a remote member's
+/// (`remote_member`), whose writes never run at once.
+fn waits(entry: &Entry, remote_member: bool) -> bool {
     !entry.classification.is_read()
-        && entry
-            .exposure()
-            .is_none_or(|exposure| exposure.mcp_approval != tools::ApprovalMode::Policy)
+        && (remote_member
+            || entry
+                .exposure()
+                .is_none_or(|exposure| exposure.mcp_approval != tools::ApprovalMode::Policy))
 }
 
 /// The error of a write for a client that does not take URL elicitations.
@@ -590,7 +833,7 @@ fn missing_url_elicitation() -> McpError {
 }
 
 /// A read with no run: fenced as a READ, as the caller.
-fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json) -> Json {
+fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, structure: Option<&str>) -> Json {
     let tool_call_id = format!("mcp-{}", state::nonce().unwrap_or_default());
     let mut sink = EventSink::new(ctx.factory, &ctx.facade, "", &ctx.user.user_id).detached();
     let mut budget = Budget::default();
@@ -632,7 +875,13 @@ fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json) -> Json {
         .fit(text)
     };
     match outcome {
-        ToolOutcome::Done(result) => tool_result(&fit(&result.text), false),
+        ToolOutcome::Done(result) => {
+            let mut answer = tool_result(&fit(&result.text), false);
+            if let Some(structured) = structure.and_then(|name| structured(ctx, name, &result, &fit(&result.text))) {
+                answer["structuredContent"] = structured;
+            }
+            answer
+        }
         ToolOutcome::Failed(text) => tool_result(&fit(&text), true),
         ToolOutcome::Pause(_) => tool_result(
             "This call needs an answer the MCP server cannot ask for, so it did not run.",
@@ -645,11 +894,16 @@ fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json) -> Json {
 /// tool's held writes are judged as a WRITE), the conf's time to live.
 fn approvals(ctx: &Ctx<'_>, tool: &dyn AgentTool, can_ask: bool) -> Approvals<'static> {
     let spec = tool.spec();
-    let rule = if spec.classification.is_read() {
+    let mut rule = if spec.classification.is_read() {
         ctx.policy.rule_as(&spec.name, Classification::Write)
     } else {
         ctx.policy.rule_for(spec)
     };
+    // a remote member whose agent does not allow writes asks for none: a screen press that would save is refused
+    // before any approval or card is made, as is any other tool's write that got past the list
+    if !ctx.writes_allowed {
+        rule.offered = false;
+    }
     Approvals::new(rule.mode, can_ask)
         .with_write_rule(rule)
         .with_ttl_minutes(crate::facade(ctx.factory).conf().limits.approval_ttl_minutes)
@@ -724,6 +978,20 @@ impl CallRun {
                                     _ => run::clear_active(facade, id, &active)?,
                                 }
                             }
+                            // the session's room is this call's turn's, or none: a turn it had before does not carry
+                            // over to a call made outside it (after the busy check, so a waiting card keeps its room)
+                            let tie = match &ctx.turn {
+                                Some(turn) => Some(turn_fields(Some(turn))),
+                                None if text_of(&row, "remoteTurnId").is_some() => Some(turn_fields(None)),
+                                None => None,
+                            };
+                            if let Some(fields) = tie {
+                                facade
+                                    .find(run::CONVERSATION)?
+                                    .eq("conversationId", Value::string(id))
+                                    .disable_authz()
+                                    .update_all(fields)?;
+                            }
                             id.to_string()
                         }
                         None => {
@@ -736,6 +1004,11 @@ impl CallRun {
                             row.set("title", Value::string(format!("MCP: {}", listed.name)));
                             row.set("lastMessageSeq", Value::I64(0));
                             row.set("createdDate", run::stamp(now));
+                            if ctx.turn.is_some() {
+                                for (field, value) in turn_fields(ctx.turn.as_ref()) {
+                                    row.set(&field, value);
+                                }
+                            }
                             row.create(facade)?;
                             text_of(&row, "conversationId").unwrap_or_default()
                         }
@@ -856,7 +1129,8 @@ impl CallRun {
     fn invoke(&self, ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, input: Option<&ToolInput>) -> ToolOutcome {
         let mut sink = EventSink::new(ctx.factory, &ctx.facade, &self.run.run_id, &ctx.user.user_id);
         let mut budget = Budget::default();
-        let mut screen = (tool.spec().name == SCREEN).then(|| ScreenHandle::new(&self.run.conversation_id));
+        let mut screen =
+            matches!(tool.spec().name.as_str(), SCREEN | PRESENT).then(|| ScreenHandle::new(&self.run.conversation_id));
         let reference = ToolCallRef {
             tool_call_id: self.tool_call_id.clone(),
             provider_call_id: format!("mcp-{}", self.tool_call_id),
@@ -898,6 +1172,7 @@ impl CallRun {
 
     /// What the call came to: a result ends the run with it stored; an approval pauses the run and answers
     /// `input_required`.
+    #[allow(clippy::too_many_arguments)]
     fn finish(
         self,
         ctx: &Ctx<'_>,
@@ -906,6 +1181,7 @@ impl CallRun {
         digest: &str,
         key: &[u8],
         meta: &Meta,
+        retried: bool,
     ) -> Result<Called, McpError> {
         let fit = |text: &str| {
             Spill {
@@ -930,6 +1206,11 @@ impl CallRun {
             ToolOutcome::Done(result) => {
                 let text = session_note(fit(&result.text));
                 let mut answer = tool_result(&text, false);
+                if meta.mcp_apps() && listed.ui_resource.is_some() {
+                    if let Some(structured) = structured(ctx, &listed.name, &result, &fit(&result.text)) {
+                        answer["structuredContent"] = structured;
+                    }
+                }
                 if listed.name == SCREEN {
                     answer["_meta"] = json!({"org.moqui/session": self.run.conversation_id});
                 }
@@ -948,12 +1229,24 @@ impl CallRun {
                     self.cancel(ctx, "the approval could not be read");
                     return Err(McpError::internal("the approval could not be read"));
                 };
-                if !meta.url_elicitation() {
+                // a call in a remote member's turn is decided by its card in the room: no link
+                let turn_room = turn_room(ctx, &self.run.conversation_id, &self.run.run_id, retried);
+                if turn_room.is_none() && !meta.url_elicitation() {
                     self.cancel(ctx, "the MCP client takes no URL elicitations");
                     return Err(missing_url_elicitation());
                 }
                 self.pause(ctx, pause)?;
-                Ok(Called::Now(input_required(ctx, &view, listed, digest, key, true)?))
+                let mut answer = input_required(ctx, &view, listed, digest, key, turn_room.is_none())?;
+                if let Some((room_id, thread_root)) = turn_room {
+                    let approval = &mut answer["_meta"]["org.moqui/approval"];
+                    approval["chatRoomId"] = json!(room_id);
+                    approval["threadRootEventSeq"] = json!(thread_root);
+                    approval["message"] = json!(
+                        "This waits for a person in the chat room to approve its card. Call again with the same \
+                         arguments and this requestState: the call goes on once it is decided."
+                    );
+                }
+                Ok(Called::Now(answer))
             }
             ToolOutcome::Pause(_) => {
                 self.cancel(ctx, "the tool asked for input the MCP server cannot ask for");
@@ -1087,6 +1380,78 @@ impl CallRun {
         }
         run::engine(ctx.factory).forget(&self.run.run_id);
     }
+}
+
+/// The fields that tie a conversation of an MCP call to a remote member's turn (its room, its thread and the turn, so
+/// its approval's card goes to the room, [`crate::chat`]), or untie it with `None`.
+fn turn_fields(turn: Option<&crate::remote_member::Turn>) -> Vec<(String, Value)> {
+    vec![
+        (
+            "chatRoomId".to_string(),
+            turn.map_or(Value::Null, |turn| Value::string(&turn.room_id)),
+        ),
+        (
+            "threadRootEventSeq".to_string(),
+            turn.and_then(|turn| turn.thread_root).map_or(Value::Null, Value::I64),
+        ),
+        (
+            "remoteTurnId".to_string(),
+            turn.map_or(Value::Null, |turn| Value::string(&turn.turn_id)),
+        ),
+    ]
+}
+
+/// The room and thread of the turn a call is in: this call's turn on a first call; on a retry (`retried`), the turn its
+/// conversation is tied to, when that turn was open as the run began. `None` for a call in no turn.
+fn turn_room(ctx: &Ctx<'_>, conversation_id: &str, run_id: &str, retried: bool) -> Option<(String, Option<i64>)> {
+    if let Some(turn) = &ctx.turn {
+        return Some((turn.room_id.clone(), turn.thread_root));
+    }
+    if !retried {
+        return None;
+    }
+    let found = quietly(|| -> Result<Option<(String, Option<i64>)>, moqui_lib::error::Error> {
+        let Some(conversation) = ctx
+            .facade
+            .find(run::CONVERSATION)?
+            .eq("conversationId", Value::string(conversation_id))
+            .disable_authz()
+            .one()?
+        else {
+            return Ok(None);
+        };
+        let Some(turn_id) = text_of(&conversation, "remoteTurnId") else {
+            return Ok(None);
+        };
+        let turn = ctx
+            .facade
+            .find(crate::remote_member::TURN)?
+            .eq("turnId", Value::string(&turn_id))
+            .disable_authz()
+            .one()?;
+        let began = ctx
+            .facade
+            .find(run::RUN)?
+            .eq("runId", Value::string(run_id))
+            .disable_authz()
+            .one()?
+            .and_then(|row| row.get("submittedDate").and_then(crate::millis_of));
+        let (Some(turn), Some(began)) = (turn, began) else {
+            return Ok(None);
+        };
+        let at = |field: &str| turn.get(field).and_then(crate::millis_of);
+        let open = at("createdDate").is_some_and(|created| created <= began)
+            && at("expireDate").is_some_and(|expires| began < expires)
+            && at("closedDate").is_none_or(|closed| began < closed);
+        Ok(open
+            .then(|| text_of(&conversation, "chatRoomId"))
+            .flatten()
+            .map(|room| (room, crate::int_of(&conversation, "threadRootEventSeq"))))
+    });
+    found.unwrap_or_else(|error| {
+        tracing::error!("the turn of MCP call run {run_id} could not be read: {error}");
+        None
+    })
 }
 
 /// The `input_required` answer of a call waiting for `view`: the link the owner decides at (with the elicitation,
@@ -1298,7 +1663,7 @@ fn resume(
         ToolOutcome::Done(result) if ran_not => ToolOutcome::Failed(result.text),
         outcome => outcome,
     };
-    call_run.finish(ctx, listed, outcome, digest, key, meta)
+    call_run.finish(ctx, listed, outcome, digest, key, meta, true)
 }
 
 /// The stored answer of a call whose run ended: its result, else why it has none.

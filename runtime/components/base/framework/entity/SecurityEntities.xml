@@ -583,7 +583,8 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="displayUserId" related="userId"/></relationship>
         <index name="DEVICE_CRED_CODE" unique="true"><index-field name="registrationCodeHash"/></index>
         <index name="DEVICE_CRED_USER"><index-field name="displayUserId"/></index>
-        <index name="DEVICE_CRED_OPKEY"><index-field name="operationKey"/></index>
+        <!-- unique: two registrations at once under one key cannot both make a device (plans/Data-Model-Review.md, fault T5) -->
+        <index name="DEVICE_CRED_OPKEY_UQ" unique="true"><index-field name="operationKey"/></index>
     </entity>
     <entity entity-name="UserSshKey" package="moqui.security" use="configuration" cache="never">
         <description>A public key a user logs in with on the built-in SSH server (ssh-server@enabled, on ssh-server@port). The key is matched by its
@@ -599,9 +600,13 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
         <index name="USER_SSH_KEY_FP"><index-field name="fingerprint"/></index>
     </entity>
+    <!-- Keyed by an id of its own, not Java's [userId, fromDate], on which two logins of a user in one millisecond met
+        (plans/Data-Model-Review.md K1, fault B10); a Java database's rows take ids in fromDate order (docs/Run-Deploy.md,
+        the upgrade steps). -->
     <entity entity-name="UserLoginHistory" package="moqui.security" use="nontransactional" cache="never">
-        <field name="userId" type="id" is-pk="true"/>
-        <field name="fromDate" type="date-time" is-pk="true"/>
+        <field name="userLoginHistoryId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="fromDate" type="date-time"/>
         <field name="thruDate" type="date-time"/>
         <field name="visitId" type="id"/>
         <!-- passwordUsed removed: storing the password a login tried is a bad idea, too much security risk (a wrong
@@ -611,6 +616,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user">
             <description>No FK in order to allow externally authenticated users.</description></relationship>
         <relationship type="one" related="moqui.server.Visit" short-alias="visit"/>
+        <index name="USER_LOGIN_HIST_USER"><index-field name="userId"/><index-field name="fromDate"/></index>
     </entity>
     <entity entity-name="UserPasswordHistory" package="moqui.security" use="nontransactional" cache="never">
         <field name="userId" type="id" is-pk="true"/>

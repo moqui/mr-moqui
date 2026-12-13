@@ -893,10 +893,11 @@ fn check_tarpit(artifact_type: &str, name: &str) -> Result<(), Error> {
         return Ok(());
     }
     // with nobody signed in, the hits and the lock are the client address's, so one client past the limit does not lock
-    // the artifact for every signed-out visitor (SEC-WEB-14)
+    // the artifact for every signed-out visitor (SEC-WEB-14): the request's, else the one `with_client_ip` gave (a
+    // host route with no web request, such as the MCP server's OAuth registration)
     let user_id = match current_user_id()?.filter(|id| !id.is_empty()) {
         Some(user_id) => user_id,
-        None => anonymous_tarpit_subject(&crate::web::current_client_ip()),
+        None => anonymous_tarpit_subject(&super::login::client_ip()),
     };
     let key = format!("{user_id}@{artifact_type}:{name}");
     let now = now_millis();

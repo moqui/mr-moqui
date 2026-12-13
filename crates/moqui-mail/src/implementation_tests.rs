@@ -1224,7 +1224,7 @@ fn screen_body_renders_html_and_text_and_sends_with_attachments() {
     assert_eq!(part("report-one.csv").1, "text/csv");
     assert_eq!(
         String::from_utf8_lossy(&part("report-one.csv").2).trim(),
-        "name,greeting\none,Ada"
+        "\u{FEFF}name,greeting\none,Ada"
     );
     assert!(String::from_utf8_lossy(&part("report-two.csv").2).contains("two,Ada"));
     assert_eq!(part("report.txt").1, "text/plain");

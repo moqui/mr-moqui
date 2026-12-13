@@ -223,6 +223,16 @@ pub fn content_type_header(state: &RenderState) -> String {
     format!("{};charset={}", state.content_type, state.character_encoding)
 }
 
+/// Open the screen's response: its `Content-Type`, and for csv a UTF-8 BOM first, so Excel reads the file as UTF-8 and
+/// not as the system code page (Chinese Windows Excel took GBK). Only the screen's own writer opens it: a screen whose
+/// actions sent their own response (`ec.web.sendJsonResponse`) gets no mark after that body, and a nested unit none.
+pub fn start_output(state: &RenderState) {
+    web::start_output(&content_type_header(state));
+    if state.render_mode == "csv" {
+        web::write_output("\u{FEFF}");
+    }
+}
+
 /// Append text to the response. The first write opens it. Nothing is written once a redirect or
 /// another response has stopped the render, or once a response sent as it is written lost its client: then the
 /// render stops, as Java's does when its writer fails.
@@ -232,7 +242,7 @@ pub fn write(state: &RenderState, text: &str) {
         return;
     }
     if !web::output_sent() {
-        web::start_output(&content_type_header(state));
+        start_output(state);
     }
     if !web::write_output(&super::stamp::inject(text)) {
         state.dont_do_render.set(true);

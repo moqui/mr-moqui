@@ -624,9 +624,9 @@ fn merge_webapp_children(base: &MNode, over: &MNode) {
     merge_web_protection(base, over);
 }
 
-/// `web-protection`: its attributes and its single children (`connections`, `requests`, `overload`) merge
-/// attributes, `rate-limit` and `ban` merge by `name`, and a rule merges by `name` when it has one and appends when
-/// it has none.
+/// `web-protection`: its attributes and its single children (`connections`, `requests`, `overload`, `load-shedding`)
+/// merge attributes, `rate-limit` and `ban` merge by `name`, and a rule merges by `name` when it has one and appends
+/// when it has none.
 fn merge_web_protection(base: &MNode, over: &MNode) {
     let Some(over_node) = over.first_named("web-protection") else {
         return;
@@ -636,7 +636,7 @@ fn merge_web_protection(base: &MNode, over: &MNode) {
         return;
     };
     base_node.copy_attributes_from(&over_node);
-    for single in ["connections", "requests", "overload"] {
+    for single in ["connections", "requests", "overload", "load-shedding"] {
         base_node.merge_single_child(&over_node, single);
     }
     base_node.merge_children_by_keys(

@@ -384,7 +384,11 @@ fn the_drawer_calls_over_http_on_postgres() {
         "renameConversation",
         &json!({"conversationId": conversation_id, "title": "Pricing\nquestions"}),
     );
-    assert_eq!((status, renamed["title"].as_str()), (200, Some("Pricing questions")), "{renamed}");
+    assert_eq!(
+        (status, renamed["title"].as_str()),
+        (200, Some("Pricing questions")),
+        "{renamed}"
+    );
     let (_, list) = john.get("conversations", "search=Pricing");
     assert_eq!(list["conversations"][0]["title"], "Pricing questions", "{list}");
     let (status, _) = ann.post(
@@ -400,7 +404,11 @@ fn the_drawer_calls_over_http_on_postgres() {
         "conversations",
         "filter=record&recordEntityName=moqui.security.UserAccount&recordId=EX_JOHN_DOE",
     );
-    assert_eq!(list["conversations"][0]["conversationId"], conversation_id.as_str(), "{list}");
+    assert_eq!(
+        list["conversations"][0]["conversationId"],
+        conversation_id.as_str(),
+        "{list}"
+    );
     let (status, _) = ann.post("attachConversation", &record);
     assert_eq!(status, 404);
     let (status, _) = john.post(
@@ -980,10 +988,11 @@ fn the_drawer_calls_over_http_on_postgres() {
     let (status, _) = bob.get("mentions", "kind=records&q=john");
     assert_eq!(status, 403);
     // the calls of 13.14 (the_drawer_extras_over_http_on_postgres): a file and an action are required, and dictation
-    // waits for a model bound to transcribe
+    // waits for a model bound to transcribe, and reading aloud for one bound to speak
     for (call, code) in [
         ("attachments", (400, "invalid")),
         ("transcribe", (501, "not_available")),
+        ("speak", (501, "not_available")),
         ("textAction", (400, "invalid")),
     ] {
         let (status, answer) = john.post(call, &json!({}));
@@ -1952,6 +1961,64 @@ fn the_drawer_extras_over_http_on_postgres() {
     }
     let (_, boot) = john.get("bootstrap", "");
     assert_eq!(boot["features"]["transcribe"], true, "{boot}");
+    assert_eq!(boot["features"]["speak"], false, "{boot}");
+    // reading aloud: the model bound to speak (the built-in engine's fake voice) answers a WAV, sent as the response
+    {
+        let facade = factory.entity().unwrap();
+        let _authz = context.disable_authz();
+        for (entity, fields) in [
+            (
+                "moqui.llm.LlmModel",
+                vec![
+                    ("modelId", "assist-voice".to_string()),
+                    ("endpointId", "local".to_string()),
+                    ("providerModel", "fake:tts".to_string()),
+                    ("tier", "fast".to_string()),
+                ],
+            ),
+            (
+                "moqui.llm.LlmFeatureBinding",
+                vec![
+                    ("featureId", "speak".to_string()),
+                    ("modelId", "assist-voice".to_string()),
+                    ("reasoningLevel", "none".to_string()),
+                ],
+            ),
+        ] {
+            let mut row = facade.make_value(entity).unwrap();
+            for (name, value) in fields {
+                row.set(name, Value::string(value));
+            }
+            row.create(&facade).unwrap();
+        }
+    }
+    let (_, boot) = john.get("bootstrap", "");
+    assert_eq!(boot["features"]["speak"], true, "{boot}");
+    let (status, headers, audio) = john.post_raw("speak", &json!({"text": "Hello there."}), true);
+    let media_type = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.clone());
+    assert_eq!(
+        (status, media_type.as_deref(), audio.starts_with("RIFF")),
+        (200, Some("audio/wav"), true),
+        "{audio:.200}"
+    );
+    assert_eq!(rows(&factory, "moqui.llm.LlmCall", "modelId", "assist-voice").len(), 1);
+    // streamed: raw 16-bit PCM at 24 kHz as the model makes it (stream#Speech), its call kept as well
+    let (status, headers, streamed) = john.post_raw("speak", &json!({"text": "Hello there.", "stream": "true"}), true);
+    let media_type = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.clone());
+    assert_eq!(
+        (status, media_type.as_deref(), streamed.is_empty()),
+        (200, Some("audio/pcm;rate=24000"), false),
+        "{streamed:.200}"
+    );
+    assert_eq!(rows(&factory, "moqui.llm.LlmCall", "modelId", "assist-voice").len(), 2);
+    let (status, empty) = john.post("speak", &json!({"text": " "}));
+    assert_eq!((status, empty["code"].as_str()), (400, Some("invalid")), "{empty}");
     let (status, heard_text) = john.post_file(
         "transcribe",
         "audio",

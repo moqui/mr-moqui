@@ -581,7 +581,11 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         ("/System/Llm/Models/ModelDetail?modelId=gate-model", "fake-1"),
         ("/System/Llm/Models/ModelDetail?modelId=default", "Capabilities"),
         ("/System/Llm/Models/EndpointDetail?endpointId=gate-fake", "Set Key"),
-        ("/System/Llm/Usage", "gate-model"),
+        // two days either side of today: the daily row is the server zone's day (UTC), John's today is US/Central's
+        (
+            "/System/Llm/Usage?usageDate_period=2r&usageDate_poffset=1",
+            "gate-model",
+        ),
         ("/System/Llm/Calls/CallList", &call_id),
         (&call_detail, "fake-1"),
         ("/System/Llm/PromptPreview", "## In the drawer"),

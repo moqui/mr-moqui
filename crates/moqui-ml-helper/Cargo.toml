@@ -21,9 +21,11 @@ path = "src/main.rs"
 [features]
 default = []
 # The GPU builds, forwarded to moqui-ml: candle's CUDA (the moqui-ml-helper-cuda package; needs nvcc to build), Burn's
-# Vulkan (moqui-ml-helper-vulkan, for AMD and Intel GPUs) and the rest of Burn's backends as build options. On macOS
-# Metal and Accelerate are always on (below), as the server had them.
+# Vulkan (moqui-ml-helper-vulkan, for AMD and Intel GPUs) and the rest of Burn's backends as build options; candle's
+# Vulkan (needs glslc to build; plans/Candle-Vulkan.md, in no package until V6). On macOS Metal and Accelerate are
+# always on (below), as the server had them.
 cuda = ["moqui-ml/cuda"]
+vulkan = ["moqui-ml/vulkan"]
 burn = ["moqui-ml/burn"]
 burn-cuda = ["burn", "moqui-ml/burn-cuda"]
 burn-vulkan = ["burn", "moqui-ml/burn-vulkan"]
@@ -34,13 +36,43 @@ moqui-ml = { workspace = true }
 moqui-ml-proto = { workspace = true }
 moqui-ml-meta = { workspace = true }
 serde_json = { workspace = true }
+# The serve mode (src/api, plans/Candle-Vulkan.md §6 RH2): OpenAI's API over HTTP from the helper's own engine, so a
+# GPU in another machine serves a server. The API's reading and writing are moqui-ml-api's (the server's gateway links
+# it too); the audio a transcription decodes and a speech call encodes, moqui-audio's (the engine links it already).
+moqui-ml-api = { workspace = true }
+moqui-audio = { workspace = true }
+# HTTP/1.1 on hyper alone (no axum or tower), on a small Tokio runtime; the engine's calls stay on threads of their own.
+tokio = { workspace = true, features = ["rt", "net", "time", "sync", "macros", "io-util"] }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+bytes = { workspace = true }
+# HTTPS on rustls with aws-lc (the workspace's one crypto provider; ring stays off).
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+# The keys held as their SHA-256 and compared in constant time.
+sha2 = { workspace = true }
+subtle = { workspace = true }
 # The engine's own log, written to standard error for the server's supervisor to keep and pass on.
 tracing = { workspace = true }
+# The standalone helper (src/standalone, plans/Candle-Vulkan.md §6 RH3): its settings file, TOML (new to the default
+# helper's build; the Burn builds had it under cubecl; never in the server's tree), and `pull`'s downloads over
+# reqwest's blocking client (the workspace's, on rustls with aws-lc), which only `pull` uses: `serve` makes no socket
+# once confined.
+toml = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+# A self-signed certificate for the serve mode's HTTPS test, and its client.
+rcgen = { workspace = true }
+base64 = { workspace = true }
+# Clients bound to other loopback addresses, for the serve mode's test of an attacker of several.
+socket2 = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # No core dump; the protocol's output on its own descriptor, standard output pointed at standard error so a library's
-# print cannot break a frame.
-rustix = { workspace = true, features = ["process", "stdio"] }
+# print cannot break a frame; the standalone scripts' file system kind (statfs: no cleanup on a network one).
+rustix = { workspace = true, features = ["process", "stdio", "fs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The helper holds itself to the directories of its configure (src/sandbox.rs), as moqui-gpl-helper's media does.

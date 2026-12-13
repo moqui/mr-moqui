@@ -34,6 +34,7 @@ fn the_repository_shell_has_its_page_scripts_and_libraries() {
         "/js/WebrootCall.render.js",
         "/js/WebrootCallKeys.js",
         "/js/WebrootSpeech.js",
+        "/js/WebrootAssist.js",
     ] {
         assert!(body.contains(script), "{script}");
     }
@@ -41,6 +42,7 @@ fn the_repository_shell_has_its_page_scripts_and_libraries() {
         "/shell/js/shell.js",
         "/shell/js/bundled-screens.js",
         "/js/MoquiLib.js",
+        "/js/WebrootAssist.js",
         "/js/WebrootVue.qvt.render.js",
         "/libs/vue/vue.runtime.global.prod.js",
         "/libs/quasar/quasar.umd.prod.js",

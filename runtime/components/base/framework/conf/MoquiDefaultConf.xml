@@ -9,8 +9,10 @@
         ec.factory.getConfValue('instance@purpose')); set it by moqui_conf__instance__purpose or the runtime conf, as a
         component's conf merges after the components are chosen for it. id: this server's id, else a cluster member
         keeps its own in runtime/db/instance_id. node-role: empty for a normal node, else front, front_edge, edge or
-        all-in-one (plans/archive/Edge-Node2.md §4.3). default-locale and default-time-zone: of a session with no user locale or
-        zone, and the server's own times (the entity facade's database-time-zone is the zone times are stored in). -->
+        all-in-one (plans/archive/Edge-Node2.md §4.3). default-locale and default-time-zone: the system's defaults, the only
+        ones (no instance preference holds them): the locale of a person who has chosen none and whose browser names none, the
+        zone of a person who has chosen none, and both of the server's own work with no person, ServiceJob crons included,
+        never the machine's zone (the entity facade's database-time-zone is the zone times are stored in). -->
     <instance purpose="production" id="" node-role="" default-locale="en_US" default-time-zone="UTC"/>
 
     <!-- The sealed start (plans/archive/Sealed-Secrets.md §3.3, docs/Run-Deploy.md "Sealed start"): the server opens its
@@ -93,7 +95,8 @@
         what one user may send in a day. changes-keep-days: how long a user's change log is kept for a client to read.
         edit-window-minutes: how long after sending a message may be edited. link-previews false makes none;
         link-preview-service: a service that fetches a link's page in place of the server. agent-entry-services: the
-        services a message to an agent goes to, comma separated. held-overdue-days: a held message due longer is failed
+        services a message to an agent goes to, comma separated (handle#ChatMessage for an agent of this server,
+        deliver#ChatTurn for a remote member, docs/ai/Assist.md "Remote members"). held-overdue-days: a held message due longer is failed
         (deviceAway); schedule-user-per-run: the most messages of one sender a run of the schedule job sends.
         groupme-node-max: the GroupMe push connections one node holds; groupme-self-service false keeps users from
         connecting their own GroupMe; imessage-self-service false keeps users from connecting their own Mac's iMessage
@@ -133,7 +136,8 @@
             device-auto-expire-days="30" spam-purge-days="0" attachment-root="dbresource://chat"
             attachment-max-bytes="26214400" attachment-daily-bytes="1073741824" changes-keep-days="30"
             edit-window-minutes="1440" link-previews="true" link-preview-service=""
-            agent-entry-services="org.moqui.agent.AgentServices.handle#ChatMessage" held-overdue-days="7"
+            agent-entry-services="org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn"
+            held-overdue-days="7"
             schedule-user-per-run="20" groupme-node-max="50" groupme-self-service="true" imessage-self-service="true" sim-sync="true" sim-send-wait-hours="72"
             jmp-self-service="true" jmp-client-node-max="50" view-once-days="14"
             expiry-round-limit="2000" contact-service="" otp-keywords="" calendar-uid-domain="chat.moqui">
@@ -413,10 +417,12 @@
         <!-- The Assist presenter (plans/archive/Assist-Presenter.md): enabled lets hosts start one; worker-urls, a comma list of
             browser workers' ws:// URLs this node dials with token (a secret) or token-file; empty starts a child worker
             on this machine (development: it runs as this node's user). server-url is the origin the worker's browser
-            opens the server at (empty: https://localhost and the HTTPS port). max-sessions is the child's limit. -->
+            opens the server at (empty: https://localhost and the HTTPS port). max-sessions is the child's limit.
+            mcp-hold-minutes: an MCP client's hold on a presenter (the present tool) is let go after this long with no
+            call of it, so the call's queue goes on. -->
         <presenter enabled="false" worker-urls="" token="" token-file="" server-url="" max-sessions="2"
                 act-preview-ms="600" no-host-minutes="5" idle-minutes="30" max-minutes="240" failure-limit="3"
-                external-allow="" external-block=""/>
+                external-allow="" external-block="" mcp-hold-minutes="5"/>
         <captions enabled="false" chunk-seconds="5" queue="6" workers="2" timeout-seconds="20"
                 language="" store="false" retention-days="30" prompt-audio="" prompt-text=""/>
         <queue tick-seconds="5" prompt-location=""/>
@@ -643,7 +649,8 @@
              listener's own port. Both are read on each request, so they switch while the server runs (System > Conf >
              Services and ports); off, the paths answer as the server answers a path it does not know. -->
         <receiver enabled="true" grpc-enabled="false" body-limit="4194304" requests-per-minute="600"
-                concurrent-requests="8"/>
+                concurrent-requests="8" shed-mode="off" shed-cpu-trip="0.85" shed-cpu-release="0.65"
+                shed-queue-trip="0.80" shed-queue-release="0.50" shed-step-seconds="7" shed-retry-after="5"/>
     </telemetry>
     <!-- Artifact telemetry defaults: screen/service/LLM spans+metrics; content metrics; entity frames off. SQL client
          spans are written inside a trace, so a scheduler poll or a data load writes none; so are transaction spans
@@ -885,6 +892,9 @@
                         max-uploads-per-client="16"
                         request-timeout="300"/>
                 <overload queue-timeout="10" retry-after="5"/>
+                <load-shedding mode="off" cpu-trip="0.85" cpu-release="0.65" cpu-alpha="0.35"
+                        queue-wait-trip-ms="2000" queue-wait-release-ms="500"
+                        step-seconds="7" retry-after="5" max-tracked="100000"/>
 
                 <rate-limit name="all" requests="50" seconds="1" burst="500"/>
                 <!-- the password and code checks (a re-authentication's password, SEC-WEB-81; a second factor's code at /rest/verifyOtp, and its sending, too:
@@ -1232,11 +1242,22 @@
         <!-- The MCP server (docs/ai/MCP.md): agent names the AgentDefinition whose tool policy and role group bound its
             tools; request-state-key (standard base64, 32 bytes or more) signs the requestState of a write waiting for
             its approval, else a key derived from the session cookie key (webapp session-config cookie-key) does; approval-wait is the seconds a retry waits
-            for the owner's decision. -->
+            for the owner's decision. oauth-enabled serves OAuth 2.1 for it (docs/ai/MCP.md "OAuth"): the metadata
+            documents, client registration, the consent page and the token endpoint; an access token lasts
+            oauth-access-minutes, a grant's refresh tokens oauth-refresh-days from its consent, a code oauth-code-seconds;
+            oauth-registration is open (registration and metadata document clients), cimd-only (metadata documents only)
+            or off (no new clients); oauth-redirect-hosts, comma separated, are the hosts a client's https redirect URI may
+            name (claude.ai; empty for none), beside loopback (127.0.0.1, [::1], localhost), which is always taken. OAuth
+            needs public-url in production (its issuer and resource), and is off when public-url has a path.
+            turn-minutes and turn-replies bound a remote chat member's turn (docs/ai/Assist.md "Remote members"): how long
+            after the message that woke it the member may reply and ask for approvals in its room, and how many replies
+            (chat_reply) it may post in it. -->
         <mcp server-enabled="false" protocol-version="2026-07-28" tools-ttl-ms="300000" call-timeout="60"
                 client-enabled="true" max-result-bytes="1000000" agent="mcp" public-url=""
                 trust-forwarded-headers="false" request-state-key="" approval-wait="20"
-                max-direct-tools="40"/>
+                max-direct-tools="40" oauth-enabled="false" oauth-access-minutes="60" oauth-refresh-days="30"
+                oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai" turn-minutes="30"
+                turn-replies="3"/>
         <!-- the OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md): each alias names a model or a feature; callers
             use a login key or app password that an LlmApiClient with the gateway scope names
         <gateway enabled="true" require-client="true" timeout="300">
@@ -1357,16 +1378,18 @@
         4), max-memory-mb what loaded models may hold in all (0: no cap beyond the free memory),
         idle-unload-minutes how long a model with no caller stays loaded (0: unloaded at once). engine is the tensor
         engine: auto by default, each session on the engine its device needs (plans/archive/ML-Helper.md H7: the CPU on
-        candle's, with its q8_0 loads, in any helper; Vulkan on Burn's; CUDA and Metal on the engine the helper runs
-        them on), or candle or burn for every session (plans/ML-Burn-Engine.md; burn needs a helper built with the burn
+        candle's, with its q8_0 loads, in any helper; CUDA, Metal and Vulkan on the engine the helper runs them on,
+        candle's in every package), or candle or burn for every session (plans/ML-Burn-Engine.md; burn needs a helper built with the burn
         feature, and burn-cuda or burn-vulkan for its GPUs; its CPU is Flex). device is cpu, metal, cuda, vulkan or
-        auto: auto by default, the best GPU the helper has (CUDA, then Metal, then Vulkan's discrete GPU), else the CPU;
-        cpu keeps the models off a GPU; cuda:1 names nvidia-smi's second GPU. metal is either engine's, vulkan Burn's.
+        auto: auto by default, the best GPU the helper has (CUDA, then Metal, then a discrete Vulkan GPU, then an
+        integrated one that beat the CPU in a short probe, its result kept in the models location's .kernels), else the
+        CPU; cpu keeps the models off a GPU; cuda:1 names nvidia-smi's second GPU, vulkan:1 the second Vulkan GPU
+        (discrete ones first). metal is either engine's; vulkan is candle's, Burn's in a burn-vulkan build.
         isolation is in-process (within the helper's process; worker, a child process of the helper, is later). helper
-        is the helper program: auto takes moqui-ml-helper-cuda, then moqui-ml-helper-vulkan (for a discrete GPU), when
-        one is installed (beside the server's binary, else on the PATH) and reports a working GPU of its kind (of
-        engine's engine when it is candle or burn), else moqui-ml-helper (the CPU, Metal on a Mac); any other value is
-        a program's name on the PATH or a path. helper-idle-exit-minutes is how long the helper runs with no session
+        is the helper program: auto takes moqui-ml-helper-cuda when it is installed (beside the server's binary, else
+        on the PATH) and reports a working CUDA GPU (of engine's engine when it is candle or burn), else
+        moqui-ml-helper (the CPU, Metal on a Mac, candle's Vulkan where it was built with glslc); any other value is a
+        program's name on the PATH or a path. helper-idle-exit-minutes is how long the helper runs with no session
         open and no call before it is stopped, giving its memory back (0: never); it starts again at the next use. -->
     <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
             max-memory-mb="0" idle-unload-minutes="30" engine="auto" device="auto" isolation="in-process"

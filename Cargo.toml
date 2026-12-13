@@ -46,6 +46,9 @@ members = [
     # an engine helper process (plans/archive/ML-Helper.md §2.1, H-3).
     "crates/moqui-ml-meta",
     "crates/moqui-ml-proto",
+    # OpenAI's API for the built-in engine's models, which the gateway and the helper's serve mode both speak
+    # (plans/Candle-Vulkan.md §6, RH1); no candle and no framework.
+    "crates/moqui-ml-api",
     # The engine in a helper process the server supervises (plans/archive/ML-Helper.md §2.1, H-4): the server links no
     # candle.
     "crates/moqui-ml-helper",
@@ -151,6 +154,9 @@ moqui-ml = { path = "crates/moqui-ml" }
 # server and an engine helper (plans/archive/ML-Helper.md §2.1, H-3).
 moqui-ml-meta = { path = "crates/moqui-ml-meta" }
 moqui-ml-proto = { path = "crates/moqui-ml-proto" }
+# OpenAI's API for the built-in engine: requests read, answers and streams written, tool calls read from a model's text
+# (plans/Candle-Vulkan.md §6); moqui-llm's gateway links it.
+moqui-ml-api = { path = "crates/moqui-ml-api" }
 # The engine's helper binary and its serve loop (plans/archive/ML-Helper.md §2.1, H-4); moqui-llm's tests run its loop
 # in their own process.
 moqui-ml-helper = { path = "crates/moqui-ml-helper" }
@@ -327,6 +333,9 @@ rustls-platform-verifier = "0.7"
 # The query strings the desktop and mobile client reads and writes (crates/moqui-client offline, sync). Already in the
 # graph under reqwest.
 url = "2"
+# The standalone ML helper's settings file (crates/moqui-ml-helper src/standalone/settings.rs): parsing and serde only.
+# The helper's alone (the Burn builds had it under cubecl); not in the server's tree.
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 # TLS acceptor for the public HTTPS listener. aws-lc via the rustls entry above; ring stays off.
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
 # The public key of a presented certificate, which the edge link and the apps' LAN path pin (moqui-lib tls_pin.rs). Already in the graph
@@ -612,6 +621,15 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # A dependency of a dependency (turn-server-proto's) held at moqui's fork (docs/Build-Test.md Forks). stun-types comes
 # from the same workspace, so both are patched to keep one copy in the graph.
 [patch.crates-io]
+# candle 0.11.1 at moqui's fork, its main: upstream's main with ours merged (docs/Build-Test.md Forks), for Qwen4
+# (crates/moqui-ml/src/ops/qwen4): the IQ4_NL and IQ4_XS quantizations, Q8_0 weights' activations quantized at Q8_0 on the x86 repack
+# path (it took Q8_K) and a partial last tile there, CPU paths for QTensor::indexed_moe_forward and a whole SwiGLU mixture of
+# experts (moe_swiglu_cpu) with an expert-major AVX-512 kernel for prompts, AVX2 quantization of activations to Q8_0 and
+# Q8_K, and fused ops for Gated DeltaNet,
+# hyper-connections, decoder steps and gated attention (candle_nn::gated_delta_net, hyper_connection, fused).
+# candle-nn comes from the same workspace.
+candle-core = { git = "https://github.com/moqui/candle", rev = "f267b7c593b839638d215ab5f453f9fe559e12fc" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "f267b7c593b839638d215ab5f453f9fe559e12fc" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 # yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-decode-bounds (docs/Build-Test.md Forks): an update's values nest at

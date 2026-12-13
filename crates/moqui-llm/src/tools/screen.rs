@@ -212,7 +212,10 @@ impl AgentTool for ScreenTool {
             Some(write) => held_write(ctx, &factory, &answer, &write, said_unchanged),
             None => ToolOutcome::Done(ToolResult {
                 text: answer.text.clone(),
-                data: Some(json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters})),
+                data: Some(
+                    json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters,
+                    "title": answer.title}),
+                ),
             }),
         }
     }
@@ -289,7 +292,10 @@ fn session_of(ctx: &TurnContext<'_>, sessions: &dyn ScreenSessions) -> String {
 fn refused(answer: &ScreenAnswer, why: &str) -> ToolOutcome {
     ToolOutcome::Done(ToolResult {
         text: replace_outcome(&answer.text, &format!("--- error {why}")),
-        data: Some(json!({"ok": false, "path": answer.path, "parameters": answer.parameters, "approval": "refused"})),
+        data: Some(
+            json!({"ok": false, "path": answer.path, "parameters": answer.parameters, "title": answer.title,
+            "approval": "refused"}),
+        ),
     })
 }
 
@@ -593,7 +599,7 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
             ToolOutcome::Done(ToolResult {
                 text: format!("{line}\n{}", answer.text),
                 data: Some(
-                    json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters,
+                    json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters, "title": answer.title,
                     "approval": if answer.ok { "executed" } else { "failed" }, "approvalId": grant.approval_id}),
                 ),
             })

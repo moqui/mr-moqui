@@ -27,10 +27,11 @@ pub enum DeviceKind {
     Cpu,
     Metal(usize),
     Cuda(usize),
-    /// A Vulkan GPU (Burn's), by its index among the discrete GPUs.
+    /// A Vulkan GPU: candle's (discrete GPUs numbered first, then integrated ones), or Burn's in a burn-vulkan build.
     Vulkan(usize),
-    /// The best device the engine has: on candle CUDA if built and present, then Metal, then the CPU; on Burn CUDA,
-    /// then Vulkan's discrete GPU, then Flex.
+    /// The best device the engine has: on candle CUDA if built and present, then Metal, then a discrete Vulkan GPU, then
+    /// an integrated one that won its probe against the CPU, then the CPU; on Burn CUDA, then Vulkan's discrete GPU,
+    /// then Flex.
     Auto,
 }
 
@@ -123,6 +124,8 @@ pub struct BuiltWith {
     pub cpu: bool,
     pub metal: bool,
     pub cuda: bool,
+    /// candle's Vulkan (plans/Candle-Vulkan.md).
+    pub vulkan: bool,
     pub accelerate: bool,
     /// Burn, on Flex.
     pub burn: bool,
@@ -132,13 +135,14 @@ pub struct BuiltWith {
 }
 
 impl BuiltWith {
-    /// The names of what is built in, in a fixed order (`cpu`, `metal`, `cuda`, `accelerate`, `burn`, `burn-cuda`,
-    /// `burn-vulkan`, `burn-metal`).
+    /// The names of what is built in, in a fixed order (`cpu`, `metal`, `cuda`, `vulkan`, `accelerate`, `burn`,
+    /// `burn-cuda`, `burn-vulkan`, `burn-metal`).
     pub fn names(&self) -> Vec<&'static str> {
         let all = [
             ("cpu", self.cpu),
             ("metal", self.metal),
             ("cuda", self.cuda),
+            ("vulkan", self.vulkan),
             ("accelerate", self.accelerate),
             ("burn", self.burn),
             ("burn-cuda", self.burn_cuda),
@@ -148,6 +152,13 @@ impl BuiltWith {
         all.iter().filter(|(_, on)| *on).map(|(name, _)| *name).collect()
     }
 
+    /// Whether candle's Vulkan is the build's Vulkan: built, and Burn's not. In a build with both (no package has
+    /// them; plans/Candle-Vulkan.md V6 drops Burn's from the packages) Vulkan stays Burn's, as its hello lists Burn's
+    /// GPUs and numbering, and candle's is refused.
+    pub fn candle_vulkan(&self) -> bool {
+        self.vulkan && !self.burn_vulkan
+    }
+
     /// The flags of `names` as [`BuiltWith::names`] gives them (a helper's hello); a name not known is left out.
     pub fn from_names<S: AsRef<str>>(names: &[S]) -> BuiltWith {
         let has = |name: &str| names.iter().any(|n| n.as_ref() == name);
@@ -155,6 +166,7 @@ impl BuiltWith {
             cpu: has("cpu"),
             metal: has("metal"),
             cuda: has("cuda"),
+            vulkan: has("vulkan"),
             accelerate: has("accelerate"),
             burn: has("burn"),
             burn_cuda: has("burn-cuda"),

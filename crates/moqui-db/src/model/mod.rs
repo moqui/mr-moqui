@@ -822,6 +822,16 @@ fn extend_into(entity_node: &MNode, extend_node: &MNode) -> Result<(), Error> {
     for field in extend_node.children_named("field") {
         let name = require_attr(&field, "name")?;
         if let Some(existing) = entity_node.first_named_attrs("field", &[("name", name.as_str())]) {
+            // as Java, an extension may change a field it names again; a type changed this way is said, as it once
+            // narrowed a field the entity's own code writes wider (plans/Data-Model-Review.md, fault B12)
+            if let (Some(was), Some(now)) = (optional_attr(&existing, "type"), optional_attr(&field, "type")) {
+                if was != now {
+                    tracing::warn!(
+                        "extend-entity {} changes the type of its field {name} from {was} to {now}",
+                        optional_attr(entity_node, "entity-name").unwrap_or_default()
+                    );
+                }
+            }
             existing.copy_attributes_from(&field);
         } else {
             entity_node.append_node(field.deep_copy());

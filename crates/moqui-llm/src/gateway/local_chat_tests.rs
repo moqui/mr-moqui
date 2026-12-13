@@ -14,19 +14,12 @@
 
 use std::sync::Arc;
 
+use serde_json::json;
+
 use super::*;
-use crate::gateway::{prepare, serve, Answer, Held, HttpRequest};
+use crate::gateway::{serve, Answer, Held, HttpRequest};
 use moqui_core::context::ExecutionContext;
 use moqui_lib::object::Value;
-
-fn refusal(reply: Reply) -> (u16, Json) {
-    (reply.status, serde_json::from_str(&reply.body).unwrap())
-}
-
-fn chat_refused(body: Json) -> Json {
-    let prepared = prepare(Kind::Chat, body.to_string().as_bytes()).unwrap();
-    refusal(read_chat(&prepared.fields, prepared.prompt_chars).unwrap_err()).1
-}
 
 fn local_target(api_config: Option<Json>, max_output: Option<u32>) -> Target {
     let mut model = crate::conf::ModelConf::new("m", "local", "fake:chat");
@@ -46,328 +39,54 @@ fn search_tool() -> Json {
         "parameters": {"type": "object", "properties": {"status": {"type": "string"}}}}})
 }
 
-/// A Chat Completions request becomes the chat script's messages (text only; a developer's as a system message, an
-/// assistant's calls with object arguments, a tool result named by its call), tools, choice, schema and sampling, and
-/// what the engine does not take is refused with the parameter named.
+/// Whether the model thinks: the request's level, else the model's api-config, else its feature's.
 #[test]
-fn a_chat_request_is_read_for_the_engine() {
-    let body = json!({"model": "x", "messages": [
-        {"role": "developer", "content": "be brief"},
-        {"role": "user", "content": [{"type": "text", "text": "find "}, {"type": "text", "text": "them"}]},
-        {"role": "assistant", "content": null, "tool_calls": [{"id": "c1", "type": "function",
-            "function": {"name": "find_orders", "arguments": "{\"status\": \"open\"}"}}]},
-        {"role": "tool", "tool_call_id": "c1", "content": "[]"},
-    ], "tools": [search_tool()], "tool_choice": {"type": "function", "function": {"name": "find_orders"}},
-        "response_format": {"type": "json_schema", "json_schema": {"name": "r", "schema": {"type": "object"}}},
-        "temperature": 0.2, "top_p": 0.9, "seed": -1, "stop": "END", "parallel_tool_calls": false,
-        "presence_penalty": 0.5, "user": "someone"});
-    let prepared = prepare(Kind::Chat, body.to_string().as_bytes()).unwrap();
-    let ask = read_chat(&prepared.fields, prepared.prompt_chars).unwrap();
-    assert_eq!(
-        ask.messages,
-        vec![
-            json!({"role": "system", "content": "be brief"}),
-            json!({"role": "user", "content": "find them"}),
-            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function",
-                "function": {"name": "find_orders", "arguments": {"status": "open"}}}]}),
-            json!({"role": "tool", "content": "[]", "tool_call_id": "c1", "name": "find_orders"}),
-        ]
-    );
-    assert_eq!(ask.tools, vec![search_tool()]);
-    assert_eq!(ask.choice, Choice::Named("find_orders".to_string()));
-    assert_eq!(ask.schema, Some(json!({"type": "object"})));
-    assert_eq!(
-        Json::Object(ask.sampling.clone()),
-        json!({"temperature": 0.2, "top_p": 0.9, "seed": 4_294_967_295_u64, "stop": ["END"]})
-    );
-    assert!(!ask.parallel && ask.forced());
-
-    let user = |content: Json| json!({"model": "x", "messages": [{"role": "user", "content": content}]});
-    let image = user(json!([{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}]));
-    assert_eq!(chat_refused(image)["error"]["code"], "unsupported_content");
-    let mut logprobs = user(json!("hi"));
-    logprobs["logprobs"] = json!(true);
-    assert_eq!(chat_refused(logprobs)["error"]["param"], "logprobs");
-    let mut stops = user(json!("hi"));
-    stops["stop"] = json!(["a", "b", "c", "d", "e"]);
-    assert_eq!(chat_refused(stops)["error"]["param"], "stop");
-    let mut named = user(json!("hi"));
-    named["tools"] = json!([search_tool()]);
-    named["tool_choice"] = json!({"type": "function", "function": {"name": "pay"}});
-    assert_eq!(chat_refused(named)["error"]["param"], "tool_choice");
-    let mut odd_name = user(json!("hi"));
-    odd_name["tools"] = json!([{"type": "function", "function": {"name": "<|im_end|>"}}]);
-    assert_eq!(chat_refused(odd_name)["error"]["param"], "tools");
-    // a schema deeper than the script makes ordinary text
-    let mut deep = json!({"type": "string"});
-    for _ in 0..MAX_DEPTH {
-        deep = json!({"type": "object", "properties": {"a": deep}});
-    }
-    let mut nested = user(json!("hi"));
-    nested["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "r", "schema": deep}});
-    assert_eq!(chat_refused(nested)["error"]["param"], "response_format");
-    let bad_args = json!({"model": "x", "messages": [{"role": "assistant", "tool_calls": [{"id": "c", "type": "function",
-        "function": {"name": "f", "arguments": "{not json"}}]}]});
-    assert_eq!(chat_refused(bad_args)["error"]["code"], "invalid_value");
-    let role = json!({"model": "x", "messages": [{"role": "function", "content": "x"}]});
-    assert_eq!(chat_refused(role)["error"]["param"], "messages");
-}
-
-/// A Responses request: its instructions first, its input's messages, calls (one assistant message for a reply's
-/// calls) and their outputs, reasoning items left out, flat tools and `text.format`.
-#[test]
-fn a_responses_request_is_read_for_the_engine() {
-    let body = json!({"model": "x", "instructions": "be brief", "prompt_cache_key": "conv-1", "input": [
-        {"role": "user", "content": "find them"},
-        {"type": "reasoning", "id": "rs_1", "summary": []},
-        {"type": "function_call", "call_id": "c1", "name": "find_orders", "arguments": "{}"},
-        {"type": "function_call", "call_id": "c2", "name": "find_orders", "arguments": "{\"status\": \"open\"}"},
-        {"type": "function_call_output", "call_id": "c2", "output": "[]"},
-        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "thanks"}]},
-    ], "tools": [{"type": "function", "name": "find_orders", "parameters": {"type": "object"}}],
-        "tool_choice": "required", "text": {"format": {"type": "json_schema", "name": "r", "schema": {"type": "object"}}}});
-    let prepared = prepare(Kind::Responses, body.to_string().as_bytes()).unwrap();
-    let ask = read_responses(&prepared.fields, prepared.prompt_chars).unwrap();
-    assert_eq!(ask.messages.len(), 5, "{:?}", ask.messages);
-    assert_eq!(ask.messages[0], json!({"role": "system", "content": "be brief"}));
-    assert_eq!(ask.messages[2]["tool_calls"].as_array().map(Vec::len), Some(2));
-    assert_eq!(ask.messages[3]["name"], "find_orders");
-    assert_eq!(ask.messages[4], json!({"role": "user", "content": "thanks"}));
-    assert_eq!(ask.tools[0]["function"]["name"], "find_orders");
-    assert_eq!(ask.choice, Choice::Required);
-    assert_eq!(ask.schema, Some(json!({"type": "object"})));
-    assert_eq!(ask.cache_key.as_deref(), Some("conv-1"));
-    let file = json!({"model": "x", "input": [{"type": "input_file", "file_id": "f"}]});
-    let prepared = prepare(Kind::Responses, file.to_string().as_bytes()).unwrap();
-    let (status, error) = refusal(read_responses(&prepared.fields, prepared.prompt_chars).unwrap_err());
-    assert_eq!((status, error["error"]["param"].as_str()), (400, Some("input")));
-}
-
-/// The body the engine is sent: a required call's schema (one tool's, or any of them) with the call told in the system
-/// message and no tools for the template, no tools for `none` or beside a response schema, the limit and thinking, the
-/// conversation's cache and the assistant's text made ordinary; the limit and thinking rules.
-#[test]
-fn the_body_holds_a_required_call_and_the_options() {
+fn thinking_follows_the_request_the_model_and_the_feature() {
     let target = local_target(None, None);
-    let mut ask = Ask {
-        messages: vec![json!({"role": "user", "content": "hi"})],
-        tools: vec![search_tool()],
-        choice: Choice::Named("find_orders".to_string()),
-        schema: Some(json!({"type": "string"})),
-        parallel: true,
-        thinking: true,
-        max_tokens: 100,
-        ..Ask::default()
-    };
-    let body = body(&ask, &target, "ANN", "gateway:C1");
-    let options = &body["options"];
-    assert_eq!(body["model"], "fake:chat");
-    // the forced call is told plainly, not offered in the template's own call format the grammar would refuse
-    assert!(options.get("tools").is_none(), "{options}");
-    let note = body["messages"][0]["content"].as_str().unwrap_or_default();
-    assert_eq!(body["messages"][0]["role"], "system", "{body}");
-    assert!(
-        note.contains("this function") && note.contains("\"find_orders\"") && note.contains("Finds orders"),
-        "{note}"
-    );
-    assert_eq!(body["messages"][1], json!({"role": "user", "content": "hi"}));
-    assert_eq!(options["schema"]["properties"]["name"], json!({"const": "find_orders"}));
-    assert_eq!(
-        options["schema"]["properties"]["arguments"]["properties"]["status"],
-        json!({"type": "string"})
-    );
-    assert_eq!(
-        (
-            &options["max_tokens"],
-            &options["enable_thinking"],
-            &options["cache"],
-            &options["neutral_assistant"]
-        ),
-        (&json!(100), &json!(true), &json!("ANN\ngateway:C1"), &json!(true))
-    );
-    ask.choice = Choice::Required;
-    ask.messages.insert(0, json!({"role": "system", "content": "be brief"}));
-    let required = super::body(&ask, &target, "ANN", "g");
-    assert!(required["options"]["schema"]["anyOf"].is_array());
-    let system = required["messages"][0]["content"].as_str().unwrap_or_default();
-    assert!(
-        system.starts_with("be brief\n\nAnswer only with a call") && system.contains("find_orders"),
-        "the note joins the system message: {system}"
-    );
-    assert_eq!(required["messages"].as_array().map(Vec::len), Some(2));
-    ask.choice = Choice::None;
-    let none = super::body(&ask, &target, "ANN", "g");
-    assert!(none["options"].get("tools").is_none());
-    assert_eq!(none["options"]["schema"], json!({"type": "string"}));
-    assert_eq!(none["messages"][0]["content"], "be brief");
-    // auto beside a response schema: the reply is held to the schema, so no tool is offered; without one they are
-    ask.choice = Choice::Auto;
-    assert!(super::body(&ask, &target, "ANN", "g")["options"].get("tools").is_none());
-    ask.schema = None;
-    assert_eq!(
-        super::body(&ask, &target, "ANN", "g")["options"]["tools"],
-        json!([search_tool()])
-    );
-
-    // the limit: the request's, at most the model's max-output and its context; else the model's, else the default
-    assert_eq!(
-        output_limit(Some(5000), &local_target(None, Some(2000)), Some(1000)),
-        1000
-    );
-    assert_eq!(output_limit(Some(500), &local_target(None, Some(2000)), None), 500);
-    assert_eq!(output_limit(None, &local_target(None, Some(2000)), None), 2000);
-    assert_eq!(output_limit(None, &target, None), DEFAULT_OUTPUT);
-    assert_eq!(output_limit(Some(1 << 40), &target, None), UNKNOWN_CONTEXT);
-    // thinking: the request's level, else the model's api-config, else its feature's
     let configured = local_target(Some(json!({"enable_thinking": true})), None);
-    assert!(thinking(Some(ReasoningLevel::High), None, &target));
-    assert!(!thinking(Some(ReasoningLevel::Low), None, &configured));
-    assert!(thinking(None, None, &configured));
-    assert!(thinking(None, Some(ReasoningLevel::Medium), &target));
-    assert!(!thinking(None, None, &target));
-}
-
-fn ask_of(choice: Choice, parallel: bool) -> Ask {
-    Ask {
-        tools: vec![search_tool()],
-        choice,
-        parallel,
-        max_tokens: 10,
-        ..Ask::default()
-    }
-}
-
-/// The cache's namespace: the caller's own (the same for every conversation of one client), another for another
-/// `prompt_cache_key` or `user`; the chat script tells conversations apart within it by their messages. A
-/// `prompt_cache_key` out of bounds is refused.
-#[test]
-fn the_cache_namespace_is_the_callers() {
-    let turn = |messages: Json, extra: Json| {
-        let mut body = json!({"model": "x", "messages": messages});
-        if let (Json::Object(body), Json::Object(extra)) = (&mut body, extra) {
-            body.extend(extra);
-        }
-        let prepared = prepare(Kind::Chat, body.to_string().as_bytes()).unwrap();
-        read_chat(&prepared.fields, prepared.prompt_chars)
-            .unwrap()
-            .conversation()
+    let thinks = |asked, bound, target: &Target| {
+        let mut ask = Ask::default();
+        reason(&mut ask, asked, bound, target);
+        ask.thinking
     };
-    let first = json!([{"role": "system", "content": "be brief"}, {"role": "user", "content": "hello"}]);
-    let other = json!([{"role": "system", "content": "be brief"}, {"role": "user", "content": "goodbye"}]);
-    let key = turn(first.clone(), json!({}));
-    assert_eq!(key.len(), 32);
-    assert_eq!(key, turn(other.clone(), json!({})), "one namespace for the caller's conversations");
-    assert_ne!(key, turn(first.clone(), json!({"user": "end-user-2"})), "another end user");
-    let keyed = turn(first, json!({"prompt_cache_key": "c-1"}));
-    assert_ne!(keyed, key);
-    assert_eq!(keyed, turn(other.clone(), json!({"prompt_cache_key": "c-1"})), "the caller's key decides");
-    assert_ne!(keyed, turn(other, json!({"prompt_cache_key": "c-2"})));
-    for bad in [
-        json!(""),
-        json!("a\nb"),
-        json!("x".repeat(MAX_CACHE_KEY_CHARS + 1)),
-        json!(5),
+    assert!(thinks(Some(ReasoningLevel::High), None, &target));
+    assert!(!thinks(Some(ReasoningLevel::Low), None, &configured));
+    assert!(thinks(None, None, &configured));
+    assert!(thinks(None, Some(ReasoningLevel::Medium), &target));
+    assert!(!thinks(None, None, &target));
+}
+
+/// A model with `<reasoning>` patches of its own (Qwen4's `reasoning_effort`) is given its level's options, as the
+/// local protocol gives an agent's call them and a helper's serve mode its catalog's: the asked level, else the bound.
+#[test]
+fn the_level_gives_the_model_its_reasoning_options() {
+    let mut target = local_target(None, None);
+    for (level, effort) in [
+        (ReasoningLevel::None, "off"),
+        (ReasoningLevel::Medium, "low"),
+        (ReasoningLevel::High, "high"),
     ] {
-        let refused = chat_refused(json!({"model": "x", "messages": [{"role": "user", "content": "hi"}],
-            "prompt_cache_key": bad}));
-        assert_eq!(refused["error"]["param"], "prompt_cache_key", "{refused}");
+        target
+            .model
+            .reasoning
+            .insert(level, json!({"reasoning_effort": effort}));
     }
-}
-
-/// A schema the grammar cannot hold (an object of more than 64 required properties), as a response format or a tool's
-/// parameters, is the caller's 400, not the engine's failure.
-#[test]
-fn a_schema_the_grammar_cannot_hold_is_refused() {
-    let names: Vec<String> = (0..=MAX_REQUIRED).map(|at| format!("p{at}")).collect();
-    let properties: Map<String, Json> = names
-        .iter()
-        .map(|name| (name.clone(), json!({"type": "string"})))
-        .collect();
-    let wide = json!({"type": "object", "properties": {"inner": {"type": "object", "properties": properties,
-        "required": names}}});
-    let user = json!([{"role": "user", "content": "hi"}]);
-    let schema = chat_refused(json!({"model": "x", "messages": user,
-        "response_format": {"type": "json_schema", "json_schema": {"name": "r", "schema": wide}}}));
+    let mut ask = Ask::default();
+    reason(&mut ask, Some(ReasoningLevel::High), None, &target);
+    assert_eq!((&ask.options["reasoning_effort"], ask.thinking), (&json!("high"), true));
+    reason(&mut ask, None, Some(ReasoningLevel::Medium), &target);
+    assert_eq!((&ask.options["reasoning_effort"], ask.thinking), (&json!("low"), true));
+    reason(
+        &mut ask,
+        Some(ReasoningLevel::None),
+        Some(ReasoningLevel::High),
+        &target,
+    );
+    assert_eq!((&ask.options["reasoning_effort"], ask.thinking), (&json!("off"), false));
     assert_eq!(
-        (schema["error"]["type"].as_str(), schema["error"]["param"].as_str()),
-        (Some("invalid_request_error"), Some("response_format")),
-        "{schema}"
+        body(&ask, "fake:chat", "ANN", "c")["options"]["reasoning_effort"],
+        "off"
     );
-    assert!(schema["error"]["message"]
-        .as_str()
-        .unwrap_or_default()
-        .contains("65 required"));
-    let tool = chat_refused(json!({"model": "x", "messages": user,
-        "tools": [{"type": "function", "function": {"name": "wide", "parameters": wide}}]}));
-    assert_eq!(tool["error"]["param"], "tools", "{tool}");
-    // 64 are held
-    let mut held = wide.clone();
-    held["properties"]["inner"]["required"] = json!(names[..MAX_REQUIRED]);
-    let prepared = prepare(
-        Kind::Chat,
-        json!({"model": "x", "messages": user, "response_format":
-            {"type": "json_schema", "json_schema": {"name": "r", "schema": held}}})
-        .to_string()
-        .as_bytes(),
-    )
-    .unwrap();
-    assert!(read_chat(&prepared.fields, prepared.prompt_chars).is_ok());
-}
-
-/// A required call's JSON reply is read as the call, and without parallel calls only the first call is passed on.
-#[test]
-fn the_shaper_reads_a_required_call_and_one_call_without_parallel() {
-    let mut shaper = Shaper::new(&ask_of(Choice::Required, true));
-    let mut out = Vec::new();
-    for delta in ["{\"name\": \"find_", "orders\", \"arguments\": {\"status\": \"open\"}}"] {
-        shaper.push(
-            ProviderEvent::Text {
-                index: 0,
-                delta: delta.to_string(),
-            },
-            &mut out,
-        );
-    }
-    shaper.push(ProviderEvent::Finish(Finish::Stop), &mut out);
-    assert!(out.is_empty(), "held to the end: {out:?}");
-    shaper.end(&mut out);
-    assert!(
-        matches!(&out[0], Out::Call { index: 0, name, .. } if name == "find_orders"),
-        "{out:?}"
-    );
-    assert_eq!(
-        out[1],
-        Out::Args {
-            index: 0,
-            delta: "{\"status\":\"open\"}".to_string()
-        }
-    );
-    assert_eq!(shaper.finish, Some(Finish::ToolCalls));
-
-    let mut shaper = Shaper::new(&ask_of(Choice::Auto, false));
-    let mut out = Vec::new();
-    for index in 0..2 {
-        shaper.push(
-            ProviderEvent::ToolStart {
-                index,
-                call_id: format!("c{index}"),
-                name: "find_orders".to_string(),
-            },
-            &mut out,
-        );
-        shaper.push(
-            ProviderEvent::ToolArgs {
-                index,
-                delta: "{}".to_string(),
-            },
-            &mut out,
-        );
-        shaper.push(ProviderEvent::ToolEnd { index }, &mut out);
-    }
-    shaper.push(ProviderEvent::Finish(Finish::ToolCalls), &mut out);
-    shaper.end(&mut out);
-    assert_eq!(out.len(), 2, "{out:?}");
-    assert_eq!(shaper.finish, Some(Finish::ToolCalls));
 }
 
 /// The SSE frames of a stream (`data:` lines), `[DONE]` as a string.
@@ -706,7 +425,10 @@ fn chat_on_the_built_in_engine_answers_through_the_gateway() {
     assert_eq!(cached(Json::Array(guess)), 0, "a guess at another conversation's reply");
     next.push(json!({"role": "assistant", "content": "Fake local reply to: And order 2?"}));
     next.push(json!({"role": "user", "content": "And order 3?"}));
-    assert!(cached(Json::Array(next)) > following, "the conversation's turn after, its own cache still kept");
+    assert!(
+        cached(Json::Array(next)) > following,
+        "the conversation's turn after, its own cache still kept"
+    );
 
     // a tool call, whole and streamed (its arguments in deltas of the call's index)
     let ask_tool = json!({"model": "chat", "tools": [search_tool()],

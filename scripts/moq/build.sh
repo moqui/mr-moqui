@@ -585,6 +585,9 @@ moqui_binary() {
     else
         ensure_vault_wasm soft
     fi
+    if [ -z "$built" ] && package_has_ml "$package"; then
+        ml_helper_warn_no_vulkan "$(dirname "$bin")/$(ml_helper_name cpu)"
+    fi
     if [ -n "$built" ] && package_has_ml "$package" &&
         { [ "${MOQ_ML_HELPER:-}" != 0 ] || [ -n "${ML_HELPER_NEEDED:-}" ]; }; then
         build_ml_helper "$package"
@@ -1135,9 +1138,11 @@ build_gpl_helper() {
 # ========== the ML helpers ==========
 
 # moqui-ml-helper (crates/moqui-ml-helper), the built-in engine's program, which a package with the ml feature starts
-# and supervises (plans/archive/ML-Helper.md H1; docs/Build-Test.md, The ML helpers): the CPU helper (Metal and
-# Accelerate on macOS) beside every such package's moqui, and on request the GPU builds, moqui-ml-helper-cuda (candle's
-# CUDA) and moqui-ml-helper-vulkan (Burn's Vulkan), which ml@helper auto looks for beside it.
+# and supervises (plans/archive/ML-Helper.md H1; docs/Build-Test.md, The ML helpers): the default helper beside every
+# such package's moqui (Metal and Accelerate on macOS; candle's Vulkan elsewhere where glslc is found,
+# plans/Candle-Vulkan.md V6), and on request the CUDA build, moqui-ml-helper-cuda (candle's CUDA), which ml@helper auto
+# looks for beside it. Burn's backends are build options of the helper in no package (cargo build -p moqui-ml-helper
+# --features burn-vulkan).
 
 # Whether the package $1 has the built-in engine (moqui-host's ml feature): Maximal, Debug and Enterprise; not Lite.
 package_has_ml() {
@@ -1147,7 +1152,7 @@ package_has_ml() {
     return 0
 }
 
-# The helper's file name for the build $1 (cpu, cuda or vulkan), .exe on Windows.
+# The helper's file name for the build $1 (cpu or cuda), .exe on Windows.
 ml_helper_name() {
     local name=moqui-ml-helper
     [ "$1" = cpu ] || name=$name-$1
@@ -1159,8 +1164,113 @@ ml_helper_name() {
 ml_helper_features() {
     case $1 in
         cuda) echo cuda ;;
-        vulkan) echo burn-vulkan ;;
     esac
+}
+
+# Whether the default helper is built with candle's Vulkan on this system: everywhere but macOS, where Metal is its GPU.
+ml_helper_vulkan_system() {
+    case $MOQ_UNAME in
+        Darwin) return 1 ;;
+    esac
+    return 0
+}
+
+# The glslc to try, as candle-vulkan-kernels' build looks for it: GLSLC when it is set (a path, or a name on the PATH),
+# else glslc on the PATH (glslc.exe on Windows, which the LunarG Vulkan SDK puts there). Nothing when there is none.
+ml_helper_glslc_candidate() {
+    if [ -n "${GLSLC:-}" ]; then
+        printf '%s\n' "$GLSLC"
+        return 0
+    fi
+    command -v glslc 2>/dev/null
+}
+
+# Whether the glslc $1 compiles a compute shader, from its standard input: what candle's Vulkan shaders need of it.
+ml_helper_glslc_compiles() {
+    printf '#version 450\nlayout(local_size_x = 1) in;\nvoid main() {}\n' |
+        "$1" -fshader-stage=compute - -o - >/dev/null 2>&1
+}
+
+# The optional GLSL extensions of candle's Vulkan shaders that the glslc $1 lacks, each with the shader variants
+# candle-vulkan-kernels' build leaves out without it (its OPTIONAL_EXTENSIONS), one a line as "<extension>|<variants>":
+# GL_EXT_bfloat16 (shaderc 2026.1, glslang 16, or newer; Debian 13's 2025.2 has not) for the bf16 product on
+# cooperative matrices, which the backend then runs on its other kernels.
+ml_helper_glslc_missing() {
+    printf '#version 450\n#extension GL_EXT_bfloat16 : require\nlayout(local_size_x = 1) in;\nvoid main() {}\n' |
+        "$1" -fshader-stage=compute - -o - >/dev/null 2>&1 || echo 'GL_EXT_bfloat16|matmul_cm_bf16'
+}
+
+# glslc, the GLSL to SPIR-V compiler candle's Vulkan shaders are compiled with when the helper builds
+# (plans/Candle-Vulkan.md VK2): the candidate (ml_helper_glslc_candidate) when it runs and compiles a compute shader
+# (ml_helper_glslc_compiles). Nothing else: one that does not run, or does not compile, is none (ml_helper_glslc_warning
+# says which). One without an optional extension still builds Vulkan, less the variants that need it
+# (ml_helper_glslc_partial says which).
+ml_helper_find_glslc() {
+    local found
+    found=$(ml_helper_glslc_candidate) || return 1
+    "$found" --version >/dev/null 2>&1 || return 1
+    ml_helper_glslc_compiles "$found" || return 1
+    printf '%s\n' "$found"
+}
+
+# A warning when the glslc $1 lacks an optional extension of the shaders: which, and the variants candle's build leaves
+# out without it (it says so too, as a cargo warning), which the Vulkan backend runs on its other kernels.
+ml_helper_glslc_partial() {
+    local line ext variants
+    while IFS= read -r line; do
+        ext=${line%%|*}
+        variants=${line#*|}
+        warn "$1 ($("$1" --version 2>/dev/null | head -n 1)) has no $ext: candle's Vulkan is built without its $variants shader variant, whose products run on the backend's other kernels; a newer glslc (shaderc 2026.1, glslang 16) builds it"
+    done < <(ml_helper_glslc_missing "$1")
+}
+
+# Why there is no glslc for the helper's build: none, GLSLC naming one that does not run, or one that does not compile a
+# compute shader (with its version).
+ml_helper_glslc_why() {
+    local found
+    if ! found=$(ml_helper_glslc_candidate); then
+        echo "no glslc here"
+    elif ! "$found" --version >/dev/null 2>&1; then
+        echo "GLSLC is set to $found, which does not run"
+    else
+        echo "$found ($("$found" --version 2>/dev/null | head -n 1)) does not compile a compute shader"
+    fi
+}
+
+# How to install a glslc, on each system: the lines after a warning or refusal without one.
+ml_helper_glslc_hint() {
+    cat <<'EOF'
+  glslc compiles candle's Vulkan shaders when the helper builds (docs/Build-Test.md, The ML helpers).
+  To use a GPU through Vulkan, install one and build again (shaderc 2026.1, glslang 16, or newer builds every variant):
+    Debian, Ubuntu:    sudo apt install glslc
+    Fedora:            sudo dnf install glslc
+    Arch:              sudo pacman -S shaderc
+    openSUSE:          sudo zypper install shaderc
+    Windows:           the LunarG Vulkan SDK (winget install KhronosGroup.VulkanSDK), which carries glslc
+    elsewhere:         set GLSLC to the compiler's path
+EOF
+}
+
+# The warning of a build without glslc: why (ml_helper_glslc_why), that the default helper is built without candle's
+# Vulkan, and how to install one (ml_helper_glslc_hint).
+ml_helper_glslc_warning() {
+    warn "$(ml_helper_glslc_why): the ML helper is built without candle's Vulkan, so it computes on the CPU; the rest of the build goes on.
+$(ml_helper_glslc_hint)"
+}
+
+# Whether the ML helper $1 says it was built with candle's Vulkan (its --version names what it was built with).
+ml_helper_has_vulkan() {
+    "$1" --version 2>/dev/null | grep -Eq 'built with (.*, )?vulkan[,)]'
+}
+
+# A warning when the ML helper $1, which this run did not build (--nobuild), was built without candle's Vulkan though
+# glslc is here: a plain cargo build of it (without --features vulkan), which ./moq build replaces.
+ml_helper_warn_no_vulkan() {
+    local helper=$1
+    ml_helper_vulkan_system && [ -x "$helper" ] && ! dry_run || return 0
+    ml_helper_find_glslc >/dev/null || return 0
+    ml_helper_has_vulkan "$helper" ||
+        warn "$(rel "$helper") was built without candle's Vulkan though glslc is here (a plain cargo build?): it computes on the CPU; drop --nobuild, or ./moq build, to build it with Vulkan"
 }
 
 # The words of ./moq build's cargo arguments ($@) that also go to the helpers' builds, one a line: what says how cargo
@@ -1237,38 +1347,32 @@ ml_helper_cuda_check() {
     printf '%s\n' "$toolkit"
 }
 
-# Whether this machine has a Vulkan loader, which the Vulkan helper loads at run time (its build does not need one):
-# a warning saying what to install when it has none.
-ml_helper_vulkan_check() {
-    local found=''
-    case $(uname -s) in
-        Linux)
-            if ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so\.1'; then
-                found=1
-            else
-                for found in /usr/lib/*/libvulkan.so.1 /usr/lib*/libvulkan.so.1 /usr/local/lib/libvulkan.so.1; do
-                    [ -e "$found" ] && break
-                    found=''
-                done
-            fi
-            [ -n "$found" ] ||
-                warn "no Vulkan loader (libvulkan.so.1) here: moqui-ml-helper-vulkan builds, and runs where there is one with a GPU driver's Vulkan ICD (Debian and Ubuntu: apt install libvulkan1 mesa-vulkan-drivers for AMD and Intel; NVIDIA's driver has its own ICD; Fedora: dnf install vulkan-loader mesa-vulkan-drivers)"
-            ;;
-        Darwin) warn "moqui-ml-helper-vulkan on macOS needs MoltenVK; the CPU helper already has Metal, which candle computes on there" ;;
-    esac
-}
-
-# Build the CPU helper for the package $1 with the profile of its moqui, in the workspace's target directory, so it
-# lands beside moqui at target/<package>/moqui-ml-helper; then $2... are the cargo arguments of ./moq build, of which
-# only those ml_helper_cargo_args keeps go to it. A failure stops the build.
+# Build the default helper for the package $1 with the profile of its moqui, in the workspace's target directory, so
+# it lands beside moqui at target/<package>/moqui-ml-helper: with candle's Vulkan (--features vulkan, GLSLC naming the
+# glslc found) where glslc is found and the system is not macOS, else without it after a warning, the build going on
+# (plans/Candle-Vulkan.md VK2, VK3): a glslc that does not compile a compute shader is none, checked before cargo runs,
+# and one without an optional extension is said (ml_helper_glslc_partial); then $2... are
+# the cargo arguments of ./moq build, of which only those ml_helper_cargo_args keeps go to it. A failure stops the
+# build.
 build_ml_helper() {
-    local package=$1 arg
+    local package=$1 arg glslc=''
     shift
     local -a args
     args=()
     while IFS= read -r arg; do args+=("$arg"); done < <(ml_helper_cargo_args "$@")
-    info "Building the ML helper (crates/moqui-ml-helper) beside $(rel "$(binary_path "$package")")" >&2
-    run_cmd cargo build --profile "$(package_profile "$package")" -p moqui-ml-helper ${args[@]+"${args[@]}"} >&2 ||
+    if ml_helper_vulkan_system; then
+        glslc=$(ml_helper_find_glslc) || ml_helper_glslc_warning
+        [ -z "$glslc" ] || ml_helper_glslc_partial "$glslc"
+    fi
+    local -a vulkan
+    vulkan=()
+    if [ -n "$glslc" ]; then
+        vulkan=(env "GLSLC=$(win_path "$glslc")")
+        args=(--features vulkan ${args[@]+"${args[@]}"})
+    fi
+    info "Building the ML helper (crates/moqui-ml-helper$([ -z "$glslc" ] || printf ', with Vulkan: glslc %s' "$glslc")) beside $(rel "$(binary_path "$package")")" >&2
+    run_cmd ${vulkan[@]+"${vulkan[@]}"} cargo build --profile "$(package_profile "$package")" -p moqui-ml-helper \
+        ${args[@]+"${args[@]}"} >&2 ||
         die "cargo build of the ML helper (crates/moqui-ml-helper) failed (--no-ml-helper skips it)"
     local built
     built=$ROOT/target/$(package_dir "$package")/$(ml_helper_name cpu)
@@ -1276,7 +1380,7 @@ build_ml_helper() {
     info "The ML helper is at $(rel "$built")" >&2
 }
 
-# Build the GPU helper $2 (cuda or vulkan) for the package $1 with its moqui's profile, in a target directory of its own
+# Build the GPU helper $2 (cuda) for the package $1 with its moqui's profile, in a target directory of its own
 # (target/ml-helper-<kind>: its features would otherwise rebuild the CPU helper's crates each time), and link it beside
 # moqui as moqui-ml-helper-<kind>; then $3... are ./moq build's cargo arguments, as for build_ml_helper. A failure
 # stops the build.
@@ -1290,7 +1394,6 @@ build_ml_helper_gpu() {
     target_dir=$ROOT/target/ml-helper-$kind
     case $kind in
         cuda) stamp=$(ml_helper_cuda_check) || exit 1 ;;
-        vulkan) ml_helper_vulkan_check ;;
     esac
     cargo_target_dir "$target_dir" || die "could not create $(rel "$target_dir")"
     # candle compiles its kernels with nvcc in candle-kernels' build script, which cargo does not run again when only
@@ -1337,14 +1440,19 @@ ml_helper_beside() {
 }
 
 # The ML helpers beside the package $1's moqui that this build did not make ($2, the names it made, space separated)
-# and that are older than moqui: a warning for each, since ml@helper auto takes a GPU helper over the CPU one and a
-# helper of an older build than the server says so at its hello (docs/Build-Test.md, The ML helpers). User-built GPU
-# helpers are not removed.
+# and that are older than moqui: a warning for each, since ml@helper auto takes the CUDA helper over the default one
+# and a helper of an older build than the server says so at its hello (docs/Build-Test.md, The ML helpers); and Burn's
+# moqui-ml-helper-vulkan of an earlier --ml-helper vulkan, which nothing looks for now (plans/Candle-Vulkan.md VK3).
+# User-built helpers are not removed.
 ml_helper_warn_stale() {
-    local package=$1 made=$2 bin kind name helper how
+    local package=$1 made=$2 bin kind name helper how old
     bin=$(binary_path "$package")
     dry_run || [ ! -f "$bin" ] || {
-        for kind in cpu cuda vulkan; do
+        old=$(dirname "$bin")/moqui-ml-helper-vulkan
+        ! moq_on_windows || old=$old.exe
+        [ ! -f "$old" ] ||
+            warn "$(rel "$old") (Burn's Vulkan helper) is no longer used: the default helper has candle's Vulkan where glslc is found, and ml@helper auto does not look for it; remove it"
+        for kind in cpu cuda; do
             name=$(ml_helper_name "$kind")
             helper=$(dirname "$bin")/$name
             case " $made " in *" $name "*) continue ;; esac
@@ -1358,14 +1466,15 @@ ml_helper_warn_stale() {
     }
 }
 
-# Add the GPU helpers named in $1 (cuda, vulkan, or both with a comma) to ML_HELPER_GPUS, each once.
+# Add the GPU helpers named in $1 (cuda) to ML_HELPER_GPUS, each once.
 add_ml_helper_gpus() {
     local kind
-    [ -n "$1" ] || die "--ml-helper needs cuda or vulkan"
+    [ -n "$1" ] || die "--ml-helper needs cuda"
     for kind in $(printf '%s\n' "$1" | tr ',' ' '); do
         case $kind in
-            cuda | vulkan) ;;
-            *) die "--ml-helper takes cuda or vulkan (the CPU helper is built by default), not '$kind'" ;;
+            cuda) ;;
+            vulkan) die "--ml-helper vulkan is gone: the default helper has candle's Vulkan where glslc is found (docs/Build-Test.md, The ML helpers); Burn's Vulkan is a developer's build option: cargo build -p moqui-ml-helper --features burn-vulkan" ;;
+            *) die "--ml-helper takes cuda (the default helper is built anyway), not '$kind'" ;;
         esac
         case " $ML_HELPER_GPUS " in
             *" $kind "*) ;;
@@ -1401,7 +1510,7 @@ task_build() {
             --gpl-helper) gpl_helper=1 ;;
             --no-ml-helper) ml_helper=0 ;;
             --ml-helper)
-                [ $# -ge 2 ] || die "--ml-helper needs cuda or vulkan"
+                [ $# -ge 2 ] || die "--ml-helper needs cuda"
                 add_ml_helper_gpus "$2"
                 shift
                 ;;
@@ -1495,22 +1604,24 @@ media subcommand's too, for a package with media).
 
 A package with the built-in engine (ml: Maximal, Debug and Enterprise; not Lite) also gets the ML
 helper beside its moqui binary: moqui-ml-helper (crates/moqui-ml-helper), the program the server
-runs the engine in, on the CPU (with Metal and Accelerate on macOS). It is built with the package's
-profile, cargo build --profile <profile> -p moqui-ml-helper, so it lands at
+runs the engine in, on the CPU, with Metal and Accelerate on macOS and elsewhere candle's Vulkan for
+a GPU when glslc is found (GLSLC, then the PATH): cargo build --profile <profile> -p moqui-ml-helper
+--features vulkan, with GLSLC naming it. Without glslc it warns, naming the package to install for
+each system, and builds the helper without Vulkan; the rest of the build goes on. It lands at
 target/<package>/moqui-ml-helper; of the cargo arguments after -- only those that say how cargo runs
 (--offline, --locked, --frozen, -j, -v, -q, --timings, --keep-going, --color) go to it, never the
 server's features. A failure stops the build; --no-ml-helper (or MOQ_ML_HELPER=0) skips it.
---ml-helper cuda and --ml-helper vulkan (either, both, or cuda,vulkan) build the optional GPU
-helpers too, each in a target directory of its own (target/ml-helper-cuda, target/ml-helper-vulkan)
-and linked beside moqui as moqui-ml-helper-cuda (candle's CUDA) and moqui-ml-helper-vulkan (Burn's
-Vulkan), which ml@helper auto takes when their GPU works (docs/Build-Test.md, The ML helpers). The
-CUDA build needs nvcc, found as candle's build finds it (NVCC, the PATH, CUDA_HOME/bin, then
-/usr/local/cuda/bin), and refuses a toolkit newer than the driver's CUDA (nvidia-smi):
+--ml-helper cuda builds the optional CUDA helper too, in a target directory of its own
+(target/ml-helper-cuda), linked beside moqui as moqui-ml-helper-cuda (candle's CUDA), which
+ml@helper auto takes when its GPU works (docs/Build-Test.md, The ML helpers). It needs nvcc, found as
+candle's build finds it (NVCC, the PATH, CUDA_HOME/bin, then /usr/local/cuda/bin), and refuses a
+toolkit newer than the driver's CUDA (nvidia-smi):
   PATH=/usr/local/cuda-13.1/bin:\$PATH ./moq build --ml-helper cuda
-  ./moq build --ml-helper vulkan
-A helper beside moqui that this build did not make and that is older than moqui is named in a
-warning (a GPU one from an earlier --ml-helper, or the CPU one with --no-ml-helper), with how to
-rebuild it; it is not removed. ./moq run, test and the other tasks that build moqui build the CPU
+Burn's backends are build options of the helper in no package (cargo build -p moqui-ml-helper
+--features burn-vulkan). A helper beside moqui that this build did not make and that is older than
+moqui is named in a warning (the CUDA one from an earlier --ml-helper, or the default one with
+--no-ml-helper), with how to rebuild it; it is not removed, nor is an old moqui-ml-helper-vulkan,
+which is named as no longer used. ./moq run, test and the other tasks that build moqui build the CPU
 helper with it (not with --nobuild or MOQ_ML_HELPER=0), and the server warns at the helper's hello
 when it is of another build.
 
@@ -1538,9 +1649,8 @@ $EMBED_OPTIONS_HELP
       --no-gpl-helper  Do not clone or build the GPL helper (MOQ_GPL_HELPER=0)
       --gpl-helper     Build the GPL helper whatever the package, a failure stopping the build
                        (MOQ_GPL_HELPER=1)
-      --no-ml-helper   Do not build the CPU ML helper, moqui-ml-helper (MOQ_ML_HELPER=0)
-      --ml-helper KIND Build a GPU ML helper too: cuda (moqui-ml-helper-cuda) or vulkan
-                       (moqui-ml-helper-vulkan); again, or cuda,vulkan, for both
+      --no-ml-helper   Do not build the default ML helper, moqui-ml-helper (MOQ_ML_HELPER=0)
+      --ml-helper cuda Build the CUDA ML helper too (moqui-ml-helper-cuda)
       --               End of moq options; the rest goes to cargo
 EOF
 }

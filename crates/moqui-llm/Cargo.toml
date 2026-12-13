@@ -13,7 +13,7 @@ publish.workspace = true
 
 # The built-in engine (plans/archive/Machine-Learning.md §2.2, D18): a model on the local endpoint runs on moqui-ml in
 # the helper process moqui-ml-helper (src/local/engine.rs, models.rs, remote; plans/archive/ML-Helper.md H1, H-4), so
-# this feature links no candle or Burn: its GPU builds are the helper's (moqui-ml-helper's cuda and burn-vulkan).
+# this feature links no candle or Burn: its GPU builds are the helper's (moqui-ml-helper's cuda, vulkan and burn-vulkan).
 # Without it a local model that is not the fake answers notBuiltIn (src/local).
 [features]
 ml = ["dep:moqui-ml-proto", "dep:moqui-helper"]
@@ -25,6 +25,10 @@ moqui-audio = { workspace = true }
 # The built-in engine under the ml feature: the helper protocol and the supervisor of its process (src/local/remote).
 moqui-ml-proto = { workspace = true, optional = true }
 moqui-helper = { workspace = true, optional = true, features = ["process"] }
+# OpenAI's API for the built-in engine (the gateway's reading of requests and writing of answers, and the reading of
+# tool calls from a model's text, src/gateway and src/local/chat.rs), shared with the helper's serve mode
+# (plans/Candle-Vulkan.md §6); no candle.
+moqui-ml-api = { workspace = true }
 # The device names a model's settings may give, read as ml@device reads them, in every build (src/local/admin.rs);
 # no candle (plans/archive/ML-Helper.md §2.1).
 moqui-ml-meta = { workspace = true }
@@ -55,6 +59,10 @@ moqui-core = { workspace = true, features = ["http", "test-support", "telemetry"
 # hooks; the helper's binary is the integration test's (tests/ml_helper.rs). Tests only: the library links neither.
 moqui-ml = { workspace = true }
 moqui-ml-helper = { workspace = true }
+# The server on a remote helper (src/provider/remote_helper_tests.rs): the serve mode's settings built in the test.
+moqui-ml-proto = { workspace = true }
+# The serve mode's runtime, stopped by the test.
+tokio = { workspace = true, features = ["sync"] }
 
 # The engine in the built helper binary, killed and started again (plans/archive/ML-Helper.md H-4): it runs the
 # workspace's target/<profile>/moqui-ml-helper (cargo build -p moqui-ml-helper; cargo test --workspace builds it) or

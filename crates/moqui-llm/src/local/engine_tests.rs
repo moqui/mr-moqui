@@ -315,6 +315,136 @@ fn a_catalog_model_embeds_and_classifies_through_the_local_engine_and_says_how_i
     engine.shutdown();
 }
 
+/// A catalog model's row with a files location of its own: its files are read there in place of the store, and the
+/// helper is configured to read it (started again when it changes). One refused (a disk not mounted yet, the system's)
+/// leaves the model with no files, never the store's, and nothing is downloaded for it; it is checked again at each
+/// use, so the directory appearing is taken at the next, and saving the same text again works. Cleared, it is the
+/// store's directory again.
+#[test]
+fn a_catalog_models_own_files_location_is_read_and_given_to_the_helper() {
+    let scratch = Scratch::new("own-files");
+    let disk = Scratch::new("own-files-disk");
+    crate::local::models::allow_test_root(&disk.0);
+    scratch.downloaded("tiny-embed");
+    let own = disk.0.canonicalize().unwrap().join("tiny-embed");
+    let own_text = own.display().to_string();
+    let location: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(Some(own_text.clone())));
+    let rows_location = Arc::clone(&location);
+    let fetch = Arc::new(MemoryFetch::default());
+    let engine = scratch
+        .engine("auto", Arc::clone(&fetch) as Arc<dyn Fetch + Send + Sync>)
+        .with_rows(Arc::new(move |name| {
+            (name == "tiny-embed").then(|| LocalModelRow {
+                id: name.to_string(),
+                files_location: rows_location.lock().unwrap().clone(),
+                ..LocalModelRow::default()
+            })
+        }));
+    let embedder = model("embed-model", "tiny-embed");
+    let texts = ["ab".to_string()];
+    let embed = |engine: &BuiltIn| engine.embed(&embedder, &texts, EmbedKind::Document, &within());
+    // not there yet (a disk not mounted): no files at all, not the store's, and no download with ml@download auto
+    engine.apply_files_locations();
+    assert!(engine.engine().files_locations().is_empty());
+    let refused = embed(&engine).unwrap_err();
+    assert_eq!(refused.code(), "notDownloaded", "{refused}");
+    assert!(refused.message().contains("has no files to read") && refused.message().contains("is not there"));
+    assert!(
+        !engine.status(&embedder).downloaded,
+        "the store's files are not read in its place"
+    );
+    let download = engine.start_download("tiny-embed").unwrap_err();
+    assert!(download.contains("refused"), "{download}");
+    assert_eq!(fetch.1.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing fetched");
+    // the disk mounted: taken at the next use
+    disk.write("tiny-embed/config.json", CONFIG);
+    assert_eq!(embed(&engine).unwrap(), [vec![1.0, 1.0, 0.0, 0.0]]);
+    assert_eq!(
+        engine.engine().files_locations(),
+        std::slice::from_ref(&own),
+        "the helper reads it"
+    );
+    // the row changed elsewhere to the system's: taken at the next use, and refused
+    *location.lock().unwrap() = Some("/etc".to_string());
+    let refused = embed(&engine).unwrap_err();
+    // named as resolved (macOS's /etc is /private/etc)
+    let etc = format!("system's {}", std::fs::canonicalize("/etc").unwrap().display());
+    assert!(refused.message().contains(&etc), "{refused}");
+    assert!(
+        engine.engine().files_locations().is_empty(),
+        "nothing more for the helper to read"
+    );
+    // its own refused once, then given again by the Built-in page with the same text: read at once
+    *location.lock().unwrap() = Some(own_text.clone());
+    std::fs::rename(&own, disk.0.join("away")).unwrap();
+    assert!(embed(&engine).is_err());
+    std::fs::rename(disk.0.join("away"), &own).unwrap();
+    let saved = LocalModelRow {
+        id: "tiny-embed".to_string(),
+        files_location: Some(own_text.clone()),
+        ..LocalModelRow::default()
+    };
+    assert!(engine.apply_files_location("tiny-embed", Some(&saved)));
+    assert!(engine.status(&embedder).downloaded);
+    assert_eq!(engine.engine().files_locations(), std::slice::from_ref(&own));
+    // set as another disk's mount point, and nothing mounted on it now: refused, never written beneath
+    let mounted = LocalModelRow {
+        files_mounted: Some(true),
+        ..saved.clone()
+    };
+    assert!(engine.apply_files_location("tiny-embed", Some(&mounted)));
+    let unmounted = engine.store().files_refused("tiny-embed").expect("refused");
+    assert!(unmounted.contains("nothing is mounted"), "{unmounted}");
+    assert!(engine.apply_files_location("tiny-embed", Some(&saved)));
+    // cleared: the store's directory
+    *location.lock().unwrap() = None;
+    assert!(engine.status(&embedder).downloaded, "the store's files");
+    assert!(engine.engine().files_locations().is_empty());
+    engine.shutdown();
+}
+
+/// A row that records nothing of its mount (a data load): a mount point found at its location, at the first take or
+/// later, is kept for the run, and once nothing is mounted there the location is refused, not read beneath; mounted
+/// again, it is read again.
+#[test]
+fn an_unrecorded_mount_is_found_and_then_refused_while_unmounted() {
+    use crate::local::models::set_test_mount;
+    let scratch = Scratch::new("own-mount");
+    let disk = Scratch::new("own-mount-disk");
+    crate::local::models::allow_test_root(&disk.0);
+    disk.write("tiny-embed/config.json", CONFIG);
+    let own = disk.0.canonicalize().unwrap().join("tiny-embed");
+    let row = LocalModelRow {
+        id: "tiny-embed".to_string(),
+        files_location: Some(own.display().to_string()),
+        files_mounted: None,
+        ..LocalModelRow::default()
+    };
+    let rows_row = row.clone();
+    let engine = scratch
+        .engine("never", Arc::new(MemoryFetch::default()))
+        .with_rows(Arc::new(move |name| (name == "tiny-embed").then(|| rows_row.clone())));
+    let embedder = model("embed-model", "tiny-embed");
+    // not a mount at the first take: taken as it is
+    engine.apply_files_locations();
+    assert!(engine.status(&embedder).downloaded);
+    assert!(!engine.store().own_location("tiny-embed").unwrap().mount);
+    // the disk mounted later: found at the next use and kept
+    set_test_mount(&own, true);
+    assert!(engine.status(&embedder).downloaded);
+    assert!(engine.store().own_location("tiny-embed").unwrap().mount, "found");
+    // unmounted: refused at the next use, never read beneath
+    set_test_mount(&own, false);
+    assert!(!engine.status(&embedder).downloaded);
+    let why = engine.store().files_refused("tiny-embed").expect("refused");
+    assert!(why.contains("nothing is mounted"), "{why}");
+    // mounted again: read again
+    set_test_mount(&own, true);
+    assert!(engine.status(&embedder).downloaded);
+    set_test_mount(&own, false);
+    engine.shutdown();
+}
+
 #[test]
 fn a_chat_model_streams_its_reply_keeps_a_conversation_and_reports_its_context() {
     let scratch = Scratch::new("chat");
@@ -942,6 +1072,7 @@ fn claimed_gpu(total: u64) -> moqui_ml_proto::message::DeviceInfo {
         free_bytes: Some(total),
         bf16: Some(true),
         integrated: None,
+        beats_cpu: None,
     }
 }
 
@@ -1020,13 +1151,16 @@ fn a_familys_variants_are_tried_gpu_first_then_cpu() {
     };
     let f = catalog.family("f");
     assert_eq!(
-        names(family_order(&f, Some(DeviceKind::Cuda(0)), &on_candle)),
+        names(family_order(&f, Some(DeviceKind::Cuda(0)), false, &on_candle)),
         ["large cuda:0", "small cuda:0", "small cpu", "cpu-only cpu"]
     );
-    assert_eq!(names(family_order(&f, None, &on_candle)), ["small cpu", "cpu-only cpu"]);
+    assert_eq!(
+        names(family_order(&f, None, false, &on_candle)),
+        ["small cpu", "cpu-only cpu"]
+    );
     let g = catalog.family("g");
     assert_eq!(
-        names(family_order(&g, None, &on_candle)),
+        names(family_order(&g, None, false, &on_candle)),
         ["gpu-alone cpu"],
         "a family always has a CPU try"
     );
@@ -1045,9 +1179,10 @@ fn on_vulkan_helper(kind: DeviceKind) -> ml::TensorEngine {
     }
 }
 
-/// The framework's speech families (plans/archive/ML-Helper.md H3, H7): on candle's CUDA the 1.7B variants first; on
-/// Burn's Vulkan, where Qwen3-TTS does not keep up (its variants keep up on candle's classes alone), text to speech
-/// goes to the 0.6B on candle's CPU while speech to text keeps the 1.7B on the GPU; with no GPU, the 0.6B on the CPU.
+/// The framework's speech families (plans/archive/ML-Helper.md H3, H7): on candle's CUDA and candle's Vulkan the 1.7B
+/// variants first (plans/Candle-Vulkan.md V5); on Burn's Vulkan, where Qwen3-TTS does not keep up (its variants keep up
+/// on candle's classes alone), text to speech goes to the 0.6B on candle's CPU while speech to text keeps the 1.7B on
+/// the GPU; with no GPU, the 0.6B on the CPU.
 #[test]
 fn a_family_passes_over_a_variant_on_an_engine_it_does_not_keep_up_on() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1068,11 +1203,11 @@ fn a_family_passes_over_a_variant_on_an_engine_it_does_not_keep_up_on() {
     let cuda = Some(DeviceKind::Cuda(0));
     let vulkan = Some(DeviceKind::Vulkan(0));
     assert_eq!(
-        names(family_order(&asr, cuda, &on_candle)),
+        names(family_order(&asr, cuda, false, &on_candle)),
         ["qwen3-asr-1.7b cuda:0", "qwen3-asr-0.6b cuda:0", "qwen3-asr-0.6b cpu"]
     );
     assert_eq!(
-        names(family_order(&tts, cuda, &on_candle)),
+        names(family_order(&tts, cuda, false, &on_candle)),
         [
             "qwen3-tts-1.7b-customvoice cuda:0",
             "qwen3-tts-0.6b-customvoice cuda:0",
@@ -1080,7 +1215,25 @@ fn a_family_passes_over_a_variant_on_an_engine_it_does_not_keep_up_on() {
         ]
     );
     assert_eq!(
-        names(family_order(&asr, vulkan, &on_vulkan_helper)),
+        names(family_order(&tts, vulkan, false, &on_candle)),
+        [
+            "qwen3-tts-1.7b-customvoice vulkan:0",
+            "qwen3-tts-0.6b-customvoice vulkan:0",
+            "qwen3-tts-0.6b-customvoice cpu"
+        ]
+    );
+    // an integrated GPU on candle (vulkan-integrated), where neither 1.7B keeps up (the Ryzen 9900X's: Qwen3-ASR-1.7B
+    // at RTF 1.6, Qwen3-TTS's 0.6B at 2.9): text to speech on the CPU, speech to text the 0.6B on the GPU (RTF 0.40)
+    assert_eq!(
+        names(family_order(&tts, vulkan, true, &on_candle)),
+        ["qwen3-tts-0.6b-customvoice cpu"]
+    );
+    assert_eq!(
+        names(family_order(&asr, vulkan, true, &on_candle)),
+        ["qwen3-asr-0.6b vulkan:0", "qwen3-asr-0.6b cpu"]
+    );
+    assert_eq!(
+        names(family_order(&asr, vulkan, false, &on_vulkan_helper)),
         [
             "qwen3-asr-1.7b vulkan:0",
             "qwen3-asr-0.6b vulkan:0",
@@ -1088,11 +1241,11 @@ fn a_family_passes_over_a_variant_on_an_engine_it_does_not_keep_up_on() {
         ]
     );
     assert_eq!(
-        names(family_order(&tts, vulkan, &on_vulkan_helper)),
+        names(family_order(&tts, vulkan, false, &on_vulkan_helper)),
         ["qwen3-tts-0.6b-customvoice cpu"]
     );
     assert_eq!(
-        names(family_order(&tts, None, &on_candle)),
+        names(family_order(&tts, None, false, &on_candle)),
         ["qwen3-tts-0.6b-customvoice cpu"]
     );
 }
@@ -1119,7 +1272,7 @@ fn a_family_that_keeps_up_nowhere_passes_over_its_variants_for_a_gpu_alone() {
     let on_burn = |_: DeviceKind| ml::TensorEngine::Burn;
     for gpu in [DeviceKind::Vulkan(0), DeviceKind::Cuda(0)] {
         assert_eq!(
-            names(family_order(&tts, Some(gpu), &on_burn)),
+            names(family_order(&tts, Some(gpu), false, &on_burn)),
             [
                 format!("qwen3-tts-0.6b-customvoice {}", gpu.name()),
                 "qwen3-tts-0.6b-customvoice cpu".to_string()
@@ -1129,12 +1282,12 @@ fn a_family_that_keeps_up_nowhere_passes_over_its_variants_for_a_gpu_alone() {
         );
     }
     assert_eq!(
-        names(family_order(&tts, None, &on_burn)),
+        names(family_order(&tts, None, false, &on_burn)),
         ["qwen3-tts-0.6b-customvoice cpu"]
     );
-    // a family with no keeps_up_on keeps its whole order, the 1.7B on the GPU first
+    // a family whose variants keep up there keeps its whole order, the 1.7B on the GPU first
     assert_eq!(
-        names(family_order(&asr, Some(DeviceKind::Vulkan(0)), &on_burn)),
+        names(family_order(&asr, Some(DeviceKind::Vulkan(0)), false, &on_burn)),
         [
             "qwen3-asr-1.7b vulkan:0",
             "qwen3-asr-0.6b vulkan:0",
@@ -1300,7 +1453,7 @@ fn a_familys_plan_takes_each_variants_own_device() {
     family_catalog(&scratch);
     let engine = engine_claiming(&scratch, "", Vec::new());
     let members = engine.catalog().family("tiny-voice");
-    let order = family_order(&members, Some(DeviceKind::Cuda(0)), &on_candle);
+    let order = family_order(&members, Some(DeviceKind::Cuda(0)), false, &on_candle);
     let plan = |own: &dyn Fn(&str) -> Option<DeviceKind>| -> Vec<String> {
         family_plan(&order, |entry| own(&entry.id))
             .into_iter()
@@ -1428,4 +1581,35 @@ fn auto_legs_count_the_agents_chat_model_and_are_kept() {
     assert_eq!(cpu.auto_legs(Some("tiny-chat")), 1);
     engine.shutdown();
     cpu.shutdown();
+}
+
+/// A family's GPU variant passed over for a fit too large says why: a variant that places itself (Qwen4), its plan's
+/// refusal at its settings; another, its need against the GPU's free memory.
+#[test]
+fn a_variant_too_large_says_its_plans_refusal_or_its_need() {
+    let report = |plan: Option<ml::PlanReport>| ml::FitReport {
+        fit: ml::Fit::TooLarge,
+        device: Some("cuda:0".to_string()),
+        need: Need {
+            weights_bytes: 2 << 30,
+            working_bytes: 0,
+            exact: true,
+        },
+        free: Some(1 << 30),
+        total: Some(16 << 30),
+        note: None,
+        plan,
+    };
+    let plain = too_large("asr", DeviceKind::Cuda(0), &report(None));
+    assert!(plain.contains("2048.0 MiB needed, 1024.0 MiB free"), "{plain}");
+    let refused = ml::PlanReport {
+        refused: Some("Qwen4's dense weights, cache and working area need 9.0 GB of the device's memory".to_string()),
+        ..ml::PlanReport::default()
+    };
+    let planned = too_large("qwen4", DeviceKind::Cuda(0), &report(Some(refused)));
+    assert_eq!(
+        planned,
+        "qwen4 does not fit cuda:0 at its settings: Qwen4's dense weights, cache and working area need 9.0 GB of the \
+         device's memory"
+    );
 }

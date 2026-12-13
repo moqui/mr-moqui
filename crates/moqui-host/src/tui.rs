@@ -22,7 +22,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
-use moqui_core::context::{Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
+use moqui_core::context::{client_text, Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
 use moqui_core::screen::{RenderOptions, RenderOrigin, RenderOutput, PAGE_PATH_HEADER};
 use moqui_core::user::CodeLogin;
 use moqui_lib::object::Value;
@@ -519,7 +519,7 @@ impl InProcess {
             .map_err(link_error)?;
         match rx.recv() {
             Ok(Ok(value)) => Ok(value),
-            Ok(Err(err)) => Err(LinkError::Remote(err.message().to_string())),
+            Ok(Err(err)) => Err(LinkError::Remote(client_text(err.message()))),
             Err(_) => Err(LinkError::Remote("request worker dropped the result".into())),
         }
     }
@@ -1010,11 +1010,17 @@ pub(crate) fn page_path_header(path: &str) -> String {
     out
 }
 
+/// A failed request as the client shows it: the message without a script's stack and source lines
+/// ([`client_text`]), as a web answer has it. Those go to the log.
 fn link_error(err: Error) -> LinkError {
     if err.kind() == ErrorKind::AuthenticationRequired {
         return LinkError::Auth("Authentication required".into());
     }
-    LinkError::Remote(err.to_string())
+    let shown = client_text(err.message());
+    if shown != err.message() {
+        tracing::warn!("Terminal request failed: {}", err.diagnostic());
+    }
+    LinkError::Remote(shown)
 }
 
 fn value_map(fields: &BTreeMap<String, String>) -> BTreeMap<String, Value> {
@@ -1039,6 +1045,12 @@ fn check_status(output: &RenderOutput) -> Result<(), LinkError> {
     Ok(())
 }
 
+/// A redirect's path as the terminal opens it: the browser shell's address of a screen (`/qapps/...`, which a record
+/// link's resolver answers) is the screen itself under `/apps`, as it is for the terminal's links.
+fn redirect_path(location: &str) -> String {
+    moqui_tui::terminal_url(&local_path(location))
+}
+
 /// Where a level's request went on to: a transition's redirect, as a 3xx or as the JSON a `tui` request gets, with the
 /// messages the transition left (`runJob`'s, a save's), which only the JSON form carries.
 struct Redirect {
@@ -1049,7 +1061,7 @@ struct Redirect {
 
 fn redirect_of(output: &RenderOutput) -> Result<Option<Redirect>, LinkError> {
     if (300..400).contains(&output.status) {
-        let Some(location) = output.header("Location").map(local_path) else {
+        let Some(location) = output.header("Location").map(redirect_path) else {
             return Err(LinkError::Remote(format!("HTTP {} with no Location", output.status)));
         };
         let (bare, query) = split_query(&location);
@@ -1079,7 +1091,7 @@ fn redirect_of(output: &RenderOutput) -> Result<Option<Redirect>, LinkError> {
         );
         return Err(LinkError::Remote(errors.join("; ")));
     }
-    let location = local_path(&outcome.screen_url);
+    let location = redirect_path(&outcome.screen_url);
     let (bare, query) = split_query(&location);
     let mut parameters = outcome.parameters;
     parameters.extend(query.map(query_parameters).unwrap_or_default());

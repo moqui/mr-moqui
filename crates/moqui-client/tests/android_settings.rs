@@ -3147,12 +3147,14 @@ fn an_app_whose_pages_vibrate_declares_vibrate() {
 /// The intents the app and its patched WebView client find an app for with `resolveActivity` (a page's file input with
 /// `capture`: the camera's IMAGE_CAPTURE and VIDEO_CAPTURE) are named in the manifest's `<queries>`: Android 11 and later
 /// hide the other apps from this one otherwise, so `resolveActivity` found no camera and Chat's Attach › Camera opened
-/// the photo picker (seen on the emulator, Android 16: "AppsFilter … com.android.camera2 BLOCKED").
+/// the photo picker (seen on the emulator, Android 16: "AppsFilter … com.android.camera2 BLOCKED"). The same for
+/// `ExternalLinks.openExternal`'s web link (VIEW), whose default browser it looks for when the build takes the link.
 #[test]
 fn every_intent_the_app_resolves_is_in_the_manifests_queries() {
     let actions = [
         ("MediaStore.ACTION_IMAGE_CAPTURE", "android.media.action.IMAGE_CAPTURE"),
         ("MediaStore.ACTION_VIDEO_CAPTURE", "android.media.action.VIDEO_CAPTURE"),
+        ("Intent.ACTION_VIEW", "android.intent.action.VIEW"),
     ];
     let sources: Vec<PathBuf> = [
         android().join("app/src/main/java/org/moqui/mobile"),
@@ -3173,7 +3175,9 @@ fn every_intent_the_app_resolves_is_in_the_manifests_queries() {
             let made = &before[intent..];
             let (_, action) = actions
                 .iter()
-                .find(|(constant, _)| made.starts_with(&format!("Intent({constant})")))
+                .find(|(constant, _)| {
+                    made.starts_with(&format!("Intent({constant})")) || made.starts_with(&format!("Intent({constant},"))
+                })
                 .unwrap_or_else(|| {
                     panic!(
                         "{}: an intent resolved that this check does not know: {}",

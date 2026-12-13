@@ -50,23 +50,54 @@ val hostName = Regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0
 val linkHosts = (buildEnv("MOQUI_ANDROID_LINK_HOSTS") ?: "").split(',').map { it.trim().lowercase() }
     .filter { it.isNotEmpty() }.distinct()
 linkHosts.forEach { require(hostName.matches(it)) { "MOQUI_ANDROID_LINK_HOSTS: not a host name: $it" } }
+// Optional custom URI schemes the app opens alongside MOQUI_ANDROID_LINK_HOSTS (comma-separated, none by default).
+val schemeName = Regex("^[a-z][a-z0-9+.-]{1,31}$")
+val reservedSchemes = setOf("http", "https", "file", "content", "javascript", "data", "intent", "about", "blob", "org.moqui.mobile")
+val linkSchemes = (buildEnv("MOQUI_ANDROID_LINK_SCHEMES") ?: "").split(',').map { it.trim().lowercase() }
+    .filter { it.isNotEmpty() }.distinct()
+linkSchemes.forEach {
+    require(schemeName.matches(it) && it !in reservedSchemes) { "MOQUI_ANDROID_LINK_SCHEMES: invalid scheme: $it" }
+}
 val linksManifest = layout.buildDirectory.file("generated/moqui-links/AndroidManifest.xml").get().asFile
-if (linkHosts.isNotEmpty()) {
+if (linkHosts.isNotEmpty() || linkSchemes.isNotEmpty()) {
     linksManifest.parentFile.mkdirs()
-    val hosts = linkHosts.joinToString("\n") { "                <data android:host=\"$it\" />" }
-    linksManifest.writeText(
-        """<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
-        <activity android:name="org.moqui.mobile.MainActivity" android:exported="true">
-            <intent-filter>
+    val hostFilter = if (linkHosts.isNotEmpty()) {
+        val hosts = linkHosts.joinToString("\n") { "                <data android:host=\"$it\" />" }
+        """            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" />
                 <data android:scheme="http" />
 $hosts
-            </intent-filter>
+            </intent-filter>"""
+    } else ""
+    val schemeFilter = if (linkSchemes.isNotEmpty()) {
+        val schemes = linkSchemes.joinToString("\n") { "                <data android:scheme=\"$it\" />" }
+        """            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+$schemes
+            </intent-filter>"""
+    } else ""
+    val schemeQueries = if (linkSchemes.isNotEmpty()) {
+        val q = linkSchemes.joinToString("\n") {
+            """        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="$it" />
+        </intent>"""
+        }
+        "    <queries>\n$q\n    </queries>\n"
+    } else ""
+    linksManifest.writeText(
+        """<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+$schemeQueries    <application>
+        <activity android:name="org.moqui.mobile.MainActivity" android:exported="true">
+$hostFilter
+$schemeFilter
         </activity>
     </application>
 </manifest>
@@ -102,8 +133,9 @@ android {
         // the contacts sync's account type (ContactsSync.kt, res/xml/authenticator.xml and syncadapter.xml;
         // plans/archive/Comms-Messaging2.md §4): <applicationId>.account, so a second app built from this code keeps its own
         resValue("string", "account_type", "$appId.account")
-        // the hosts of MOQUI_ANDROID_LINK_HOSTS: a shared text's first link to one of them opens (MainActivity)
+        // the hosts and schemes of MOQUI_ANDROID_LINK_HOSTS / MOQUI_ANDROID_LINK_SCHEMES: a shared text's first matching link opens (MainActivity)
         buildConfigField("String[]", "LINK_HOSTS", linkHosts.joinToString(", ", "{", "}") { "\"$it\"" })
+        buildConfigField("String[]", "LINK_SCHEMES", linkSchemes.joinToString(", ", "{", "}") { "\"$it\"" })
         // the instrumented tests (src/androidTest: the chat notifications on a device; how to run them on the emulator:
         // docs/ui/Mobile-Client.md#tests)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

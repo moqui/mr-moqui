@@ -328,4 +328,90 @@ fn a_variant_names_the_device_classes_it_keeps_up_on() {
     assert_eq!(large.keeps_up_on, ["cpu", "cuda", "metal"]);
     assert!(large.keeps_up_on(Some("cuda")) && large.keeps_up_on(Some("cpu")) && large.keeps_up_on(None));
     assert!(!large.keeps_up_on(Some("vulkan")) && !large.keeps_up_on(Some("burn-cpu")));
+    // candle's Vulkan and Burn's are classes of their own
+    let vulkan = Catalog::parse(
+        &catalog(vec![entry("tts-vk", serde_json::json!({"keeps_up_on": ["vulkan"]}))]),
+        "test",
+    )
+    .expect("parses");
+    let vulkan = vulkan.get("tts-vk").expect("vk");
+    assert!(vulkan.keeps_up_on(Some("vulkan")) && !vulkan.keeps_up_on(Some("burn-vulkan")));
+}
+
+#[test]
+fn an_entry_offers_settings_and_a_chat_model_its_agent_defaults() {
+    let chat = |extra: serde_json::Value| {
+        let mut base = serde_json::json!({
+            "mode": "chat",
+            "embedding": null,
+            "settings": {"kv_cache": "auto"},
+            "settings_offered": [
+                {"name": "contexts", "type": "integer", "min": 1, "max": 16, "unset": "as many as fit"},
+                {"name": "kv_cache", "type": "choice", "choices": ["auto", "fp8"]}
+            ],
+            "agent": {"tier": "balanced", "max_output": 16000,
+                      "reasoning": {"none": {"reasoning_effort": "off"}, "max": {"reasoning_effort": "xhigh"}}}
+        });
+        for (key, value) in extra.as_object().expect("an object") {
+            base[key] = value.clone();
+        }
+        base
+    };
+    let text = catalog(vec![
+        entry("good", chat(serde_json::json!({}))),
+        entry(
+            "bad-default",
+            chat(serde_json::json!({"settings": {"kv_cache": "f16"}})),
+        ),
+        entry(
+            "bad-level",
+            chat(serde_json::json!({"agent": {"reasoning": {"xhigh": {}}}})),
+        ),
+        entry("not-chat", serde_json::json!({"agent": {"tier": "fast"}})),
+    ]);
+    let catalog = Catalog::parse(&text, "test").expect("parses");
+    let good = catalog.get("good").expect("the good entry");
+    assert_eq!(good.settings_offered.len(), 2);
+    assert_eq!(good.settings_offered[0].kind, SettingKind::Integer);
+    assert_eq!(good.settings_offered[0].unset.as_deref(), Some("as many as fit"));
+    let agent = good.agent.as_ref().expect("its agent defaults");
+    assert_eq!(
+        (agent.tier.as_deref(), agent.max_output),
+        (Some("balanced"), Some(16000))
+    );
+    assert_eq!(agent.reasoning["max"]["reasoning_effort"], "xhigh");
+    let skipped: Vec<(Option<&str>, &str)> = catalog
+        .problems
+        .iter()
+        .map(|p| (p.id.as_deref(), p.message.as_str()))
+        .collect();
+    assert_eq!(skipped.len(), 3, "{skipped:?}");
+    assert!(skipped[0].1.contains("its own settings: kv_cache"), "{skipped:?}");
+    assert!(skipped[1].1.contains("reasoning level 'xhigh'"), "{skipped:?}");
+    assert!(skipped[2].1.contains("a chat model's"), "{skipped:?}");
+}
+
+/// The framework's own catalog parses whole, and Qwen4 offers its settings: its contexts left to its plan.
+#[test]
+fn the_framework_catalog_offers_qwen4_its_settings() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/ml/catalog.json");
+    let catalog = Catalog::parse(&std::fs::read_to_string(path).expect("the catalog"), "framework").expect("parses");
+    assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
+    let qwen4 = catalog.get("qwen4-35b-a3b-ud-q4_k_xl").expect("Qwen4");
+    let contexts = qwen4
+        .settings_offered
+        .iter()
+        .find(|s| s.name == "contexts")
+        .expect("contexts offered");
+    assert!(contexts.unset.is_some() && qwen4.settings.get("contexts").is_none());
+    let kv = qwen4
+        .settings_offered
+        .iter()
+        .find(|s| s.name == "kv_cache")
+        .expect("kv_cache offered");
+    assert_eq!(kv.choices, ["auto", "f32", "f16", "fp8"]);
+    assert_eq!(qwen4.keeps_up_on, ["cuda"]);
+    let agent = qwen4.agent.as_ref().expect("its agent defaults");
+    assert_eq!(agent.reasoning.len(), 5);
 }

@@ -350,7 +350,8 @@ applied first, as above, so an opt-out of a spammer still holds.
 `message`, `isPromotional`; `successful`, `messageId`, `errorMessage`) with `fromNumber` and `userId` added, and is
 internal (`allow-remote="false"`). From `fromNumber`, else `VoicePolicy.smsSystemNumber`, it goes straight to the
 provider (`send#BridgeDirect`: no room, no delivery row, no retry), so a sign-in code (`UserServices.send#AuthcCodeSms`)
-is seen by nobody else. The checks are `check#SmsSend`'s, with the system's own day limit (`smsSystemMaxPerDay`) when
+is seen by nobody else. `check#SystemSender` answers whether there is such a number, on a bridge that is on; the account
+screens offer a factor by text only then. The checks are `check#SmsSend`'s, with the system's own day limit (`smsSystemMaxPerDay`) when
 `userId` is empty: the people's texts do not count toward it, nor it toward theirs. A promotional text with no user
 counts for its number's day of promotional texts instead (`smsMaxPromotionalPerNumber`). A refusal or a failure is an
 error with its `reasonCode`. Marketing's texts (Mantle) go through it with `isPromotional`, sent as the system from the

@@ -306,6 +306,11 @@ pub(crate) async fn listen(
     reload_conf_on_hangup(&factory, shutdown_rx.clone());
     crate::monitor::register_guard_gauges(&factory, &guard);
     tokio::spawn(sweep(Arc::clone(&guard), shutdown_rx.clone()));
+    tokio::spawn(sample_load(
+        Arc::clone(&factory),
+        Arc::clone(&guard),
+        shutdown_rx.clone(),
+    ));
     // the certificates of the names set up with ACME, written by each member, and the late bind's signal, from now on
     // (the first sync was `acme::load`'s above)
     crate::acme::start(&factory, shutdown_rx.clone());
@@ -727,6 +732,35 @@ async fn sweep(guard: Arc<Guard>, mut stopped: tokio::sync::watch::Receiver<bool
         tokio::select! {
             _ = stopped.wait_for(|stopped| *stopped) => return,
             () = tokio::time::sleep(Duration::from_secs(30)) => guard.sweep(),
+        }
+    }
+}
+
+/// Sample CPU and queue saturation every second to drive adaptive load shedding for the HTTP edge and OTLP receiver.
+/// With both shedders off (the default) it reads nothing: the CPU and queue-wait gauges stay where they were, and the
+/// first second after one is turned on primes the CPU reading.
+async fn sample_load(
+    factory: Arc<ExecutionContextFactory>,
+    guard: Arc<Guard>,
+    mut stopped: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut cpu = crate::shed::CpuSampler::new();
+    loop {
+        tokio::select! {
+            _ = stopped.wait_for(|stopped| *stopped) => return,
+            () = tokio::time::sleep(Duration::from_secs(1)) => {
+                let receiver_on = crate::monitor::receiver_shedding_on(&factory);
+                if !guard.shedding_on() && !receiver_on {
+                    cpu.reset();
+                    continue;
+                }
+                let now = std::time::Instant::now();
+                let reading = cpu.sample();
+                guard.tick_shedder(now, reading);
+                if receiver_on {
+                    crate::monitor::tick_receiver(&factory, now, reading);
+                }
+            }
         }
     }
 }
@@ -1238,6 +1272,14 @@ async fn metrics(
         stats.checked_out, stats.parked, stats.waiting, idle, stats.checkouts, depth, statements, statement_ms
     );
     text.push_str(&state.guard.metrics());
+    let shed = state.guard.shed_snapshot();
+    text.push_str(&format!(
+        "cpu_ewma {:.4}\nrequest_queue_wait_ms_ewma {:.2}\n",
+        shed.cpu_ewma, shed.secondary_ewma
+    ));
+    for (name, value) in crate::monitor::receiver_metrics_values(&state.factory) {
+        text.push_str(&format!("{name} {value}\n"));
+    }
     let counters = moqui_core::telemetry::for_factory(&state.factory).counters();
     text.push_str(&format!("telemetry_queued_total {}\ntelemetry_exported_total {}\ntelemetry_dropped_total {}\ntelemetry_export_failures_total {}\n", counters.queued, counters.exported, counters.dropped, counters.failed));
     text.push_str(&format!(
@@ -1290,6 +1332,14 @@ async fn prometheus_metrics(
     let guard = state.guard.values();
     let guard_names: Vec<String> = guard.iter().map(|(name, _)| format!("moqui_{name}")).collect();
     for (name, (_, value)) in guard_names.iter().zip(guard) {
+        observed.push((name.as_str(), value as f64));
+    }
+    let shed = state.guard.shed_snapshot();
+    observed.push(("moqui_cpu_ewma", shed.cpu_ewma));
+    observed.push(("moqui_request_queue_wait_ms_ewma", shed.secondary_ewma));
+    let receiver = crate::monitor::receiver_metrics_values(&state.factory);
+    let receiver_names: Vec<String> = receiver.iter().map(|(name, _)| format!("moqui_{name}")).collect();
+    for (name, (_, value)) in receiver_names.iter().zip(receiver) {
         observed.push((name.as_str(), value as f64));
     }
     let totals = [
@@ -1661,6 +1711,12 @@ async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, n
         && page_trace.bytes().any(|byte| byte != b'0')
     {
         span.set_attribute("moqui.page.trace_id", Value::string(page_trace));
+    }
+    if let Some(shed_note) = request.extensions().get::<crate::guard::ShedNote>().copied() {
+        span.set_attribute("moqui.shed.limited", Value::Bool(true));
+        span.set_attribute("moqui.shed.enforced", Value::Bool(false));
+        span.set_attribute("moqui.cpu.ewma", Value::F64(shed_note.cpu_ewma));
+        span.set_attribute("moqui.request.queue_wait_ms_ewma", Value::F64(shed_note.queue_wait_ms));
     }
     let response = next.run(request).await;
     if let Some(length) = response

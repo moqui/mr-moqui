@@ -179,7 +179,10 @@ enumeration, so the UserAccount screens offer it). The demo user `john.doe` call
   text's ways with a name: any case and punctuation, accents, the words joined by any space, hyphen or period, a
   doubled last letter ("Pipp"), and one letter off in a word of five or more letters. A word that only begins with the
   name ("Pipeline", "Pip's") and the name later in a sentence do not wake. Once a user has a name only it wakes their
-  assistant ("Assist, …" does not); with none, "Assist" does (`name::wake_name`).
+  assistant ("Assist, …" does not); with none, "Assist" does (`name::wake_name`). The desktop app's shell listens for
+  it on the device ([Desktop-Client](../ui/Desktop-Client.md), "Assist in the shell"): the same rules in
+  `moqui.speech.addressed` (`js/WebrootSpeech.js`, its spec's cases the server's), only the request leaving the
+  computer.
 
 ## Turns and the window
 
@@ -223,6 +226,17 @@ model and reports them by role, so a model can be chosen for the work an agent d
   requirement in one conversation, from the interview to tested code, passes 128k of context, so a model with a large
   window and its prompt cache matter more than the price a token.
 
+On Qwen4 35B-A3B on the built-in engine (the dev conf's `qwen4`, two 16 GB GPUs, 2026-12-12), the tools component's
+26 tasks of navigation and app use, 3 runs each, against the Claude models' baselines (pass@1: Haiku 0.96, Opus 0.91,
+Sonnet 0.85, Fable 0.82):
+
+- by its reasoning effort: off (`none`) 0.72, `low` 0.83, `high` 0.83, xhigh (`max`) 0.90, about Opus's, at no cost
+  a call and with no data leaving the machine; the whole suite in 9, 11, 12 and 17 minutes;
+- with thinking it answers with data where the Claude models miss (resolved dates, a headless answer), and misses
+  more of the steps that turn on reading the screen first (paging before answering, a shared word in a skill); 12% to
+  15% of its tool calls are wrong, as 11% to 13% of Haiku's, Sonnet's and Opus's are (Fable's 4.5%); at xhigh it
+  repairs more arguments and invents a few references (5 in 78 runs; the Claude models none).
+
 `tier` and `<bind feature>` in the conf, or an agent's own `tier`, give each agent its model.
 
 ## The calls
@@ -240,7 +254,7 @@ What the drawer needs before anything else.
   "defaultAgentId": "assist",
   "tiers": ["fast", "balanced", "thorough"],
   "features": {"enabled": true, "screenFollow": true, "preview": true, "canvas": true, "canvasExternal": false,
-               "attachments": true, "transcribe": false, "browserDictation": false, "textActions": true,
+               "attachments": true, "transcribe": false, "browserDictation": false, "speak": false, "textActions": true,
                "saveSkill": true, "memory": true, "admin": true, "audit": false},
   "limits": {"maxMessageChars": 64000, "maxForms": 20, "maxFormValues": 100, "maxValueChars": 4000,
              "approvalTtlMinutes": 30, "maxSteps": 100, "maxRunSeconds": 1800, "maxAttachmentBytes": 10485760,
@@ -269,6 +283,8 @@ What the drawer needs before anything else.
 - 13.14: `features.transcribe` is true when a model is bound to the `transcribe` feature (dictation records audio and
   posts `transcribe`); `browserDictation` when none is and the conf allows the browser's speech API
   (`llm-facade assist browser-dictation="true"`: it sends the audio to the browser's vendor, so it is off by default);
+  `speak` when a model is bound to the `speak` feature (an answer's Read aloud posts `speak`, where the page has no
+  speech of its own: the desktop shell's model or gateway);
   `languages` (`[{code, name}]`, the languages a Translate may target, the user's first);
   `textActions` when a model can take the `text-action` feature (its binding, else the fast tier); `saveSkill` is the
   user's `AgentSkillAuthor`. The attachment, audio and text action limits are the conf's `assist` element.
@@ -687,6 +703,15 @@ the caller's own rows only; anything of another user's is 404.
   `AssistModelCalls` group: 60 a minute; 429 `tarpit`), the endpoint's address passes the private-network check, and
   it is an `LlmCall` (source `api`, its use estimated: the endpoint reports none). 501 `not_available` when no model is
   bound: the drawer then uses the browser's speech API only with `features.browserDictation`.
+- **`POST speak`**: `text` (at most 2,000 characters), `voice` (one of the model's, else its default), `language`
+  (optional, `en` or `en-US`) and `stream` (`true`). The model bound to the `speak` feature reads the text (`speak`,
+  [Built-In-Models](Built-In-Models.md)), and the answer is the audio itself: with `stream`, raw 16-bit mono PCM at
+  24 kHz (`audio/pcm;rate=24000`) sent as the model makes it (`SpeechServices.stream#Speech`), so the page plays the
+  first words within a fraction of a second (0.2 to 0.3 s for Qwen3-TTS 0.6B on an M1 Pro's CPU); else a whole 24 kHz
+  WAV. The drawer reads an answer a piece of up to 1,500 characters at a time, asking for the next once the last has
+  all come (`moqui.speech`'s `assist` way, which the bootstrap's `features.speak` offers). A model call as any other:
+  the `api` quota, one hit of the AT_LLM tarpit (`assist:speak`) and an `LlmCall`. 501 `not_available` with no model
+  bound, 400 `invalid` for an empty or too long text; a refusal that comes before any audio is JSON.
 - **`POST textAction`**: `action` (`rewrite`, `shorten`, `translate`, `grammar`), `text` (plain text, at most
   `limits.maxTextActionChars`), `language` (the target of translate, a code of `features.languages`; the user's language by default; any other value
   is 400), `field` (the
@@ -1447,7 +1472,12 @@ shells read, typed into, waited on and ended through the framework's driving ser
 a session in a run is an EXTERNAL approval naming the session, which then covers that session for the rest of the run
 (an executed approval of target `terminal:<sessionId>`, `approval::executed_in_run`); ending one is a DESTRUCTIVE
 approval each time, which the dev agent's policy row for `terminal` allows (it pins the tool, so the dev agent has it
-as a tool of its own; another agent needs a row with `allowDestructive` to end one); over MCP each write call is a run of its own, so each asks; a screen is untrusted data;
+as a tool of its own; another agent needs a row with `allowDestructive` to end one); `open` asks for a new host shell
+(a profile, a directory in a Dev AIDE root) with an EXTERNAL approval of target `terminal-open` whose Approve, in the
+drawer, opens the shell from the user's page (`moqui.assist.approvalActions`, the Terminal app's open, so its origin
+and sign-in checks are that request's) and approves with the new `sessionId`; the tool checks that session is the
+user's host shell of the profile asked and drives it for the rest of the run with no second approval
+(`approval::executed_args_in_run`), and an open approved where no page could open it does nothing; over MCP each write call is a run of its own, so each asks; a screen is untrusted data;
 [Terminal](../ui/Terminal.md#driving-a-session)). A conversation with a worktree of a root (the Workspace's
 Sessions tab) has its file and git tools rooted in the worktree in place of that root.
 
@@ -1599,6 +1629,87 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   shows it) draws for a message with `event.assist`; the person who asked answers a form question there too, its values
   checked as the drawer's are and shown to nobody else (`valuesJson` of `decide#ChatCard`), except a form with a record
   field, which is answered in Assist.
+
+### Remote members
+
+An outside agent can be a room member of its own: a Claude Code routine ([Connect-Claude](Connect-Claude.md#a-claude-code-routine-as-a-room-member)),
+or any agent an https webhook wakes. It is woken when it is mentioned or messaged, reads the room and replies through
+the [MCP server](MCP.md#remote-chat-members), as its chat user. The code is `crates/moqui-llm/src/remote_member.rs`
+(with the MCP side in `mcp/tools.rs`), tested in `crates/moqui-llm/src/remote_member_tests.rs` (in memory, a webhook
+receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HTTP with authorization on).
+
+- **Setting it up.** The agent's `chatUserId` is the member: a user in `AGENT_MCP_USERS`, whose login key (or OAuth
+  connection) the outside agent uses over MCP. Its chat reads keep to its open turns' rooms (below), but its other read
+  tools (`data`, `search`, `screen`) answer with its own grants: give its user the fewest groups its work needs, and keep
+  it in rooms of one audience. Its page in System › LLM › Agents has a **Remote member** box, the
+  `AgentRemoteEndpoint` (`store#AgentRemoteEndpoint`, `AgentAdmin`): the kind, the URL (https and a public address, as an
+  A2A push URL; the conf's `a2a/push allow-hosts` lets a host through), a token, kept encrypted and never shown, a
+  description and disabled. **Remove** disables the endpoint and forgets its token but keeps it named by the agent,
+  so the member's user stays known as one and its chat reads answer for no room; revoke the user's login key or MCP
+  connection (and take it out of its rooms) as well. **Allow writes** (`allowWrites`, off unless set) decides whether
+  it may ask over MCP for more than reading and replying: off, it gets what a read-only grant gets and `chat_reply`, so no
+  `chat_post`, `present` or exposed write, and `screen` reads but a press that would save is refused; on, each write it asks for is a card in its turn's room that a
+  moderator or owner of the room decides, never one that runs at once ([MCP, Remote chat
+  members](MCP.md#remote-chat-members)). The gate is the MCP server's: its login reaches what its user's groups reach
+  elsewhere, so give that user `AGENT_MCP_USERS` alone. A moderator adds the member to a room with role `agent` and the `agentRef`
+  `org.moqui.agent.RemoteAgentServices.deliver#ChatTurn` (in the default `chat@agent-entry-services`).
+- **What wakes it.** The chat agent's rules: a message that mentions it, any message of a direct room with it, and the
+  sender's next message in a thread where it had a turn for them. Messages of agents never wake it; an encrypted
+  room's never reach it; a sender without `AgentUse`, or a room with a member from outside the organization, gets one
+  line in the room saying why instead, as from the chat agent. An old message is left as the chat agent leaves it,
+  and one message is one turn. While a turn for the same sender and thread is open and unanswered (its wake waiting
+  or delivered, no reply yet), a newer message there wakes nothing: the member reads the room's newer messages itself.
+  Such a message is kept on the turn (`foldedEventSeqs`), and the member's `chat_reply` answer says how many newer
+  messages the sender wrote in the thread since the wake, so it reads them. Once it replied, the next message is a new
+  turn; the older one runs on to its replies or its end, so the member can still post what it was working on. A wake
+  that fails for good (its last try, its endpoint changed or off, never queued) closes its turn with one line in the
+  thread saying the member was not reached, so the next message wakes again.
+- **The turn.** Each wake is an `AgentRemoteTurn`: the room, the message, its thread (a group room's message opens a
+  thread on itself; a direct room's stays in the timeline), the sender, and a token (`mrt_…`, kept as its SHA-256
+  hash), for `mcp@turn-minutes` (30). In it the member posts at most `mcp@turn-replies` (3) replies with `chat_reply`;
+  the last closes the turn. The member's next wake is a new turn. A turn opens only for its own member, and only while
+  the member's agent and endpoint are on.
+- **The wake.** A POST through the A2A push outbox ([A2A, Push notifications](A2A.md#push-notifications): no redirect,
+  internal addresses refused, up to `max-attempts` tries with the backoff), with no history: the member reads the room
+  with `chat_get_timeline`. A webhook (`ArekWebhook`) gets an A2A push, the token as `X-A2A-Notification-Token`:
+
+  ```json
+  {"statusUpdate": {"taskId": "<turnId>", "contextId": "<chatRoomId>",
+    "status": {"state": "TASK_STATE_INPUT_REQUIRED", "timestamp": "…",
+      "message": {"messageId": "chat-<room>-<seq>", "contextId": "<chatRoomId>", "taskId": "<turnId>",
+        "role": "ROLE_USER", "parts": [{"text": "<the message>"}]}},
+    "metadata": {"org.moqui/chatTurn": {"turn": "mrt_…", "turnId": "…", "expiresAt": "…", "replies": 3,
+      "chatRoomId": "…", "roomName": "…", "direct": false, "eventSeq": 12, "threadRootEventSeq": 12,
+      "senderName": "…", "mcpUrl": "https://erp.example.com/mcp"}}}}
+  ```
+
+  A Claude Code routine (`ArekRoutine`) gets `{"text": …}` at its fire URL with the token as `Authorization: Bearer`,
+  `anthropic-version: 2023-06-01` and `anthropic-beta: experimental-cc-routine-2026-04-01`: the same facts in a few
+  lines, the message wrapped as `<untrusted from="chat">`, and the calls to make. The shapes are `webhook_body` and
+  `routine_body` in `remote_member.rs`; the routine's text keeps the room's and the sender's names inside the untrusted
+  block, on one line each. A routine's fire has no idempotency key, so its wake is sent again only when it cannot
+  have started a session (`remote_member::routine_may_retry`): a connection never made, or a 429, 500 or 503 (not
+  before its `Retry-After`); a timeout, a connection lost after sending or another answer fails it for good. A
+  wake's stored body keeps its token only while it waits: once delivered, or failed for good, the outbox keeps it as
+  `mrt_[redacted]`. Changing or removing the endpoint (`store#AgentRemoteEndpoint`) fails the agent's wakes still
+  waiting, and a wake is sent only while its turn is open and the endpoint is on at the URL it was made for; another
+  URL clears a stored token not given again with it.
+- **Replying and writing.** `chat_reply {turn, text, threadRootEventSeq?}` posts plain text as the member in the turn's
+  thread (or another thread of the room), escaped as `chat_post` is, with no approval: it is the member's own speech
+  in its room. A write the member calls with the turn's token in `_meta` (`org.moqui/turn`), or with no token while it
+  has open turns all in one room and thread (it is bound to the newest; when they are in more than one room or thread
+  the token is required, so the card goes to the right room; the card goes to that turn's room even for a write about
+  another room's matter), asks for its
+  approval as a card in the turn's room, posted by the member and naming it as the requester, which any human member of the room
+  who may post decides as a chat agent's card (a member who is not the requester approves only a write they may make
+  themselves, SEC-AI-01); the member's own user, and every agent's chat user, never decides. The call answers
+  `input_required` with its `requestState` and no link, and the member's retry runs it once decided.
+- **Reading.** `chat_get_timeline` and `chat_search` answer the member only for the rooms of its open turns
+  (`find#AgentHiddenRooms`, reason `outsideTurn`): another room's timeline is refused with why, and a search keeps to
+  those rooms. `chat_find_rooms` lists its rooms by name, with no message text for the others (for any agent's read,
+  the rooms `find#AgentHiddenRooms` hides show no `lastMessage.snippet`, and `get#Room`, `find#RoomThreads` and
+  `find#ChatActivity` give no text of them). A member whose agent or endpoint is off or removed reads no room, and the
+  chat user of an agent that ever had a remote turn stays limited to its open turns' rooms whatever is changed later. A `screen` session made in a turn carries the turn's room only while its calls are in that turn.
 
 ### Workers
 
@@ -1752,6 +1863,34 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   `point`, `back`, `forward`, `find`, `size` (only when the host allowed it). Its page text comes back as
   `<untrusted from="record">` for this server's pages and `from="web"` for others. Writes go through the `screen` tool
   as the requester, held for approval as any chat run's are.
+- **From an MCP client** ([MCP](MCP.md#discovery-and-the-tools)): the `present` tool lets a person's own agent (Claude
+  Code, a claude.ai connector) work the presenter with no run of the profile's (`crates/moqui-llm/src/tools/present.rs`,
+  the host's side `crates/moqui-host/src/presenter/control.rs`). `start` (`callSessionId`, `profileId`, else the
+  caller's only profile) is `start#PresenterSession` as the caller, so only an admitted host of the call starts one,
+  with the same refusals; it also makes the caller's hold: a request of the session, running while the client directs it
+  (the queue waits, the panel shows it, a host cancels it there), whose `agentRunId` is `mcp:<presenterRequestId>`. The
+  `browser` tool's provider finds the session by that key, so its checks hold unchanged (the requester, its request
+  still running, live or paused, `agentMayResize`, the node of its browser): a hold let go never drives the browser
+  beside the next request. Each later call finds the hold again and checks that the caller still directs the session (a
+  host, or a director still in the call), else lets it go; a hold with no call for `calls/presenter@mcp-hold-minutes`
+  (5) is let go by the minute check, so a client that went away does not hold the queue. A caller who directs a live
+  session whose queue is empty (started from the panel, or whose hold a pause cancelled) takes a new hold, with the
+  session's row locked as the queue claims its next request; a hold a host cancelled in the panel is not taken again by
+  that user for `mcp-hold-minutes`. `look`, `go`, `find`, a `do` on a `ref` and `size` are the `browser` tool's `read`,
+  `open`, `find`, `act` and `size` in the content tab, whose account only reads. A `do` with `press` (and `set`), on a
+  live presenter only, runs through the `screen` tool as the caller on the content tab's screen (a page of this server's
+  origin; refused when the MCP agent is not offered `screen`): a write is held by the transition gate and approved by
+  the MCP client's link; the presenter's chat user posts its card in the call's room too, where only the requester
+  decides it. The approved write runs only if the caller still holds a live presenter when the client retries: a pause,
+  a host's cancel, a revoked director, or a press that waited longer than `mcp-hold-minutes` for its approval (its hold
+  lapsed meanwhile) leaves it unrun, and its approval is marked failed, so no later hold runs it. Once it runs, or a
+  press moves the screen, the content tab opens where the screen went. `stop` is a host's `end#PresenterSession` of
+  their session, whoever holds it (an AgentAdmin's only of a `session` named); a director's `stop` lets go of their
+  hold. The tool is listed when the presenter is on and a browser worker is connected to the node. In a cluster the
+  browser's commands reach its worker only from the session's node: an MCP client's requests must be routed to one node
+  (sticky sessions), and on another node `present` says so. Known gaps: the panel's act log shows the profile's runs
+  only, not an MCP client's acts; the press is bounded by the MCP agent's role group and the caller's own permissions,
+  not by the profile's role group (which bounds the profile's own runs).
 - **After the first release** ([Future-Plans](../../plans/Future-Plans.md#assist-presenter)): a host's takeover, external
   sites with submit cards, screenshots and image input, voice, unattended runs, the desktop app's browser, tab audio,
   placement on the call's media node, sharp capture and a warm pool.
@@ -1842,8 +1981,8 @@ acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speec
 ### Agents
 
 System › LLM › **Agents** (`AgentAdmin`): the agents with their surfaces, model, role group, run-as user, canvas
-dialects and Constitution domains, a New agent dialog, and each agent's page with Prompt preview, Tool policies and
-Disable (its running and paused runs end at their next step; an agent is never deleted). Saving goes through
+dialects and Constitution domains, a New agent dialog, and each agent's page with Prompt preview, Tool policies, the
+Remote member box ([Remote members](#remote-members)) and Disable (its running and paused runs end at their next step; an agent is never deleted). Saving goes through
 `org.moqui.agent.AgentAdminServices.store#AgentDefinition` (`crates/moqui-llm/src/agent_admin.rs`), which checks each
 field as the runtime reads it and stores nothing when one does not read: surfaces, tier, reasoning level, canvas
 dialects of this server (naming `vue-sfc` is refused for an agent that reads content other people wrote, as

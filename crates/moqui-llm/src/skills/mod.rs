@@ -23,8 +23,10 @@
 //! **Front matter** ([`parse_skill`]): `name` (kebab-case) and `description` ("Use when …", at most 160 characters;
 //! `summary` is the same key) are required; `title`, `kind` (procedure, reference, guide), `aliases` (`tags` adds to
 //! them), `unlocks`, `requires`, `screens`, `services`, `risk` (reversible, confirm, irreversible), `agents`
-//! (`audience` is the same key), `surfaces`, `locked`, `version`, `overrides` and `sections` (a map of section slug to
-//! its purpose) are optional. Lists are `[a, b]` or `- item` lines; an unknown key is logged and ignored.
+//! (`audience` is the same key), `surfaces`, `locked`, `version`, `overrides`, `sections` (a map of section slug to
+//! its purpose) and `arguments` (a map of argument name to what it is, a name ending in `?` optional: what a procedure
+//! offered as an MCP prompt asks for, filled into its `{{name}}` placeholders) are optional. Lists are `[a, b]` or
+//! `- item` lines; an unknown key is logged and ignored.
 //!
 //! **Sections** are the `##` headings outside code fences, addressed by slug: `name#slug` ([`slug`]).
 //!
@@ -149,6 +151,25 @@ impl Provenance {
     }
 }
 
+/// One argument a skill asks for (`arguments` in its front matter): offered as an MCP prompt's argument and filled
+/// into the body's `{{name}}`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SkillArgument {
+    pub name: String,
+    pub description: String,
+    pub required: bool,
+}
+
+impl SkillArgument {
+    /// Whether `name` may name an argument: a letter, then letters, digits and `_`, at most 64.
+    pub fn valid_name(name: &str) -> bool {
+        let mut chars = name.chars();
+        name.len() <= 64
+            && chars.next().is_some_and(|ch| ch.is_ascii_alphabetic())
+            && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    }
+}
+
 /// One skill.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Skill {
@@ -179,6 +200,8 @@ pub struct Skill {
     pub overrides: Option<String>,
     /// Section slug to what it holds, from the front matter's `sections`.
     pub purposes: BTreeMap<String, String>,
+    /// What it asks for when it is run as an MCP prompt, from the front matter's `arguments`.
+    pub arguments: Vec<SkillArgument>,
     /// The owner of a personal skill.
     pub owner: Option<String>,
     pub provenance: Provenance,
@@ -290,6 +313,8 @@ impl Skill {
             "overrides": self.overrides,
             "sections": self.purposes,
             "locked": self.locked,
+            "arguments": self.arguments.iter().map(|argument| json!({"name": argument.name,
+                "description": argument.description, "required": argument.required})).collect::<Vec<_>>(),
         })
     }
 
@@ -339,6 +364,23 @@ impl Skill {
                         .collect()
                 })
                 .unwrap_or_default(),
+            arguments: front
+                .get("arguments")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|argument| {
+                    Some(SkillArgument {
+                        name: argument.get("name")?.as_str()?.to_string(),
+                        description: argument
+                            .get("description")
+                            .and_then(Json::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        required: argument.get("required").and_then(Json::as_bool).unwrap_or(true),
+                    })
+                })
+                .collect(),
             owner: text_of(row, "ownerUserId"),
             provenance: text_of(row, "provenance")
                 .and_then(|text| Provenance::parse(&text))
@@ -426,6 +468,13 @@ impl Skill {
             lines.push("sections:".to_string());
             for (slug, purpose) in &self.purposes {
                 lines.push(format!("  {slug}: {purpose}"));
+            }
+        }
+        if !self.arguments.is_empty() {
+            lines.push("arguments:".to_string());
+            for argument in &self.arguments {
+                let optional = if argument.required { "" } else { "?" };
+                lines.push(format!("  {}{optional}: {}", argument.name, argument.description));
             }
         }
         lines.push("---".to_string());
@@ -633,6 +682,35 @@ pub fn parse_skill(text: &str) -> Result<Skill, String> {
                 }
                 _ => problems.push("sections is not a map of section to purpose".to_string()),
             },
+            "arguments" => {
+                // a map of name to what it is, or a list of names; a name ending in ? is optional
+                let named: Vec<(String, String)> = match value {
+                    FrontValue::Map(pairs) => pairs.clone(),
+                    FrontValue::List(_) | FrontValue::Text(_) => {
+                        list(value).into_iter().map(|name| (name, String::new())).collect()
+                    }
+                };
+                for (key, description) in named {
+                    let key = key.trim();
+                    let (name, required) = match key.strip_suffix('?') {
+                        Some(name) => (name.trim(), false),
+                        None => (key, true),
+                    };
+                    if !SkillArgument::valid_name(name) {
+                        problems.push(format!(
+                            "argument {key} is not a name (a letter, then letters, digits and _)"
+                        ));
+                    } else if skill.arguments.iter().any(|argument| argument.name == name) {
+                        problems.push(format!("argument {name} is named twice"));
+                    } else {
+                        skill.arguments.push(SkillArgument {
+                            name: name.to_string(),
+                            description: description.trim().to_string(),
+                            required,
+                        });
+                    }
+                }
+            }
             other => unknown.push(other.to_string()),
         }
     }

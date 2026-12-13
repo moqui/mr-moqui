@@ -1,7 +1,10 @@
 # moqui-build: the image pipeline jobs run in (docs/interfaces/Pipelines.md "Images", plans/Dogfood.md §8.3). The same
 # Debian base as the server's image (Containerfile), with what a build and a test run of MR Moqui need
 # (docs/Build-Test.md): the pinned Rust toolchain, a C toolchain, git, bash and curl, the libraries the embedded
-# Postgres loads, and what the GPL helper's FFmpeg build needs (nasm, meson, ninja, zlib's headers, libclang). Node builds the verified webroot libraries. Chromium and a Java runtime for OpenSearch are optional, by build argument.
+# Postgres loads, what the GPL helper's FFmpeg build needs (nasm, meson, ninja, zlib's headers, libclang), and glslc for
+# candle's Vulkan shaders, so the ML helper built here, a release's among them, has Vulkan: Debian 13's (shaderc 2025.2)
+# has no GL_EXT_bfloat16, so candle's build leaves out its bf16 cooperative-matrix variant (matmul_cm_bf16), which the
+# backend runs on its other kernels (docs/Build-Test.md, The ML helpers). Node builds the verified webroot libraries. Chromium and a Java runtime for OpenSearch are optional, by build argument.
 # It holds the moqui binary too: the runner is `moqui ci-run`, and the built-in pipeline of a component repository
 # runs `./moq test` in the MR Moqui tree at /opt/moqui.
 #
@@ -27,6 +30,7 @@ RUN apt-get update \
         cmake \
         curl \
         git \
+        glslc \
         jq \
         libgcc-s1 \
         libclang-dev \
@@ -85,6 +89,7 @@ RUN chmod 755 /usr/local/bin/moqui /usr/local/bin/moqui-ml-helper \
 
 # What a job writes is on the volume: the cargo registry and build caches, the home of its tools.
 ENV MOQUI_HOME=/opt/moqui \
+    GLSLC=/usr/bin/glslc \
     HOME=/workspace/home \
     CARGO_HOME=/workspace/.cargo \
     CARGO_TERM_COLOR=never

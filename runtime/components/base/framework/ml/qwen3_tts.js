@@ -60,8 +60,9 @@
 //   top five at each, the check against the reference (crates/moqui-ml/tests/qwen3_tts.rs).
 //
 // Settings (the catalog's `settings`, a call's options over them): `voice` (ryan), `language` (auto: an ISO code such
-// as `en` or the model's name such as `english`), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400, 192 s;
-// never over the reference's max_new_tokens, and at most 60 + 8 a text token), `max_text_tokens` (512), the sampling
+// as `en`, with a region or not, or the model's name such as `english`; one it does not speak is told from the text),
+// `first_push_frames` (1), `push_frames` (4), `max_frames` (2400, 192 s; never over the reference's max_new_tokens, and
+// at most 60 + 8 a text token), `max_text_tokens` (512), the sampling
 // names above, `dtype` (the talker's for ec.ml.load; none: f32 on a CPU and on Burn's CUDA, the file's bf16 on another
 // GPU; f16 loads at f32, as its code predictor overflows), `quantize` (ec.ml.load's, for the talker and code predictor:
 // `q8_0` speaks in real time on a CPU but less faithfully, its end of speech sometimes late; the catalog sets it, D35) and
@@ -173,12 +174,16 @@
         if (!own(model.spk_id, voice)) {
             throw new Error(`qwen3_tts: no voice '${voice}' (the voices are ${Object.keys(model.spk_id).join(", ")})`)
         }
-        let language = String(pick(o.language, c.language, "auto")).toLowerCase()
-        if (own(LANGUAGES, language)) language = LANGUAGES[language]
+        // a name of the model's (`english`), or an ISO code with or without a region (`en`, `en-US`, as a page's locale
+        // gives it); any other is logged and the model tells the language from the text, as qwen3_asr detects it
+        const asked = String(pick(o.language, c.language, "auto")).toLowerCase()
+        let language = asked
         if (language !== "auto" && !own(model.language_id, language)) {
-            throw new Error(
-                `qwen3_tts: no language '${language}' (the languages are auto, ${Object.keys(model.language_id).join(", ")})`
-            )
+            const code = language.split(/[-_]/)[0]
+            language = own(LANGUAGES, code) && own(model.language_id, LANGUAGES[code]) ? LANGUAGES[code] : "auto"
+            if (language === "auto") {
+                ec.logger.info(`qwen3_tts: language '${asked}' is not one the model speaks (${Object.keys(model.language_id).join(", ")}); it is told from the text`)
+            }
         }
         const greedy = value("do_sample") === false || value("temperature") === 0
         const sub_greedy = value("subtalker_dosample") === false || value("subtalker_temperature") === 0

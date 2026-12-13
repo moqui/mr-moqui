@@ -854,6 +854,9 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentHandoff",
         "moqui.agent.AgentInput",
         "moqui.agent.AgentLesson",
+        // MCP OAuth's clients and grants (docs/ai/MCP.md, OAuth), written by its endpoints, never by a run's sim
+        "moqui.agent.AgentMcpOAuthClient",
+        "moqui.agent.AgentMcpOAuthGrant",
         "moqui.agent.AgentMcpServer",
         "moqui.agent.AgentMcpServerTool",
         "moqui.agent.AgentMcpUserToken",
@@ -869,7 +872,10 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentPushDelivery",
         "moqui.agent.AgentQuestion",
         "moqui.agent.AgentRemoteA2a",
+        // a remote chat member's endpoint (configuration) and turns, written by its services, never by a run's sim
+        "moqui.agent.AgentRemoteEndpoint",
         "moqui.agent.AgentRemoteTask",
+        "moqui.agent.AgentRemoteTurn",
         "moqui.agent.AgentScore",
         "moqui.agent.AgentScorer",
         "moqui.agent.AgentScorerAttach",

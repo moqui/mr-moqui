@@ -35,7 +35,8 @@ use crate::http::HttpState;
 /// Add `GET /assist/runs/{runId}/events` (SSE), `GET /assist/runs/{runId}/events.json` and `GET /assist/sandbox` (the
 /// Vue SFC frame document, [`sandbox`]) to `app`, and behind their switches (plans/archive/Runtime-Config.md §3.8: each mounted
 /// always, answering as an unknown path while it is off) the A2A server's `/a2a`, `/a2a/{*rest}` and
-/// `/.well-known/agent-card.json` ([`a2a`]), the MCP server's `/mcp` and its public documents ([`mcp`]), and the
+/// `/.well-known/agent-card.json` ([`a2a`]), the MCP server's `/mcp`, its public documents and its OAuth routes
+/// ([`mcp`]), and the
 /// OpenAI-compatible gateway's `/llm/v1` and `/llm/v1/{*rest}` ([`gateway`]).
 pub(crate) fn routes(app: Router<Arc<HttpState>>, state: &Arc<HttpState>) -> Router<Arc<HttpState>> {
     use crate::http::carried::{gated, Carried};
@@ -49,7 +50,13 @@ pub(crate) fn routes(app: Router<Arc<HttpState>>, state: &Arc<HttpState>) -> Rou
         .route("/mcp/server-card", get(mcp::document))
         .route("/mcp/setup", get(mcp::document))
         .route("/.well-known/mcp.json", get(mcp::document))
-        .route("/.well-known/ai-catalog.json", get(mcp::document));
+        .route("/.well-known/ai-catalog.json", get(mcp::document))
+        // OAuth 2.1 for it, each 404 while oauth-enabled is off (the consent page is the webroot screen oauth/mcp)
+        .route("/.well-known/oauth-protected-resource", get(mcp::oauth_document))
+        .route("/.well-known/oauth-protected-resource/mcp", get(mcp::oauth_document))
+        .route("/.well-known/oauth-authorization-server", get(mcp::oauth_document))
+        .route("/oauth/mcp/register", any(mcp::oauth_endpoint))
+        .route("/oauth/mcp/token", any(mcp::oauth_endpoint));
     let gateway_routes = Router::new()
         .route("/llm/v1", any(gateway::handle))
         .route("/llm/v1/{*rest}", any(gateway::handle));

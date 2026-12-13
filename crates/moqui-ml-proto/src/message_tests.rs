@@ -19,8 +19,8 @@ use serde_json::json;
 
 use super::*;
 use crate::types::{
-    Classification, DeviceKind, DownloadPolicy, EmbedKind, ErrorKind, FileLoad, Isolation, Refusal, Segment,
-    SpeechEvent, Transcript, Word,
+    Classification, DeviceKind, DownloadPolicy, EmbedKind, ErrorKind, FileLoad, Isolation, PlanReport, Refusal,
+    Segment, SpeechEvent, Transcript, Word,
 };
 
 /// A directory of its own for a test, removed when it drops.
@@ -260,6 +260,7 @@ fn every_message_round_trips() {
         free_bytes: Some(23_000 << 20),
         bf16: Some(true),
         integrated: None,
+        beats_cpu: None,
     };
     let memory = Memory {
         total_bytes: Some(64 << 30),
@@ -285,6 +286,7 @@ fn every_message_round_trips() {
             script_roots: vec![PathBuf::from("/srv/moqui/runtime/components/base/framework/ml/models")],
             kernel_cache: Some(PathBuf::from("/srv/moqui/runtime/models/.kernels")),
             spill: Some(PathBuf::from("/srv/moqui/runtime/tmp/ml-helper")),
+            files_locations: vec![PathBuf::from("/mnt/models/qwen4")],
         }),
         Body::Open {
             spec: spec(),
@@ -311,6 +313,20 @@ fn every_message_round_trips() {
             free: Some(2 << 30),
             total: Some(16 << 30),
             note: None,
+            plan: Some(PlanReport {
+                device: "cuda:0".to_string(),
+                budget: 15 << 30,
+                layers: 40,
+                device_layers: 21,
+                second_device: Some("cuda:1".to_string()),
+                second_layers: 19,
+                contexts: 2,
+                contexts_chosen: true,
+                context: 131072,
+                kv_cache: "f16".to_string(),
+                text: "budget 15.0 GB: …".to_string(),
+                ..PlanReport::default()
+            }),
         }),
         Body::Unload {
             model: "qwen3-asr-0.6b".to_string(),
@@ -525,10 +541,18 @@ fn the_handshake_refuses_versions_that_do_not_meet() {
 /// (from before it) still speaks, at version 1, and is taken to run every session on the configure's engine.
 #[test]
 fn a_helper_before_version_2_runs_every_session_on_one_engine() {
-    assert_eq!(PROTOCOL, (1, 2));
+    assert_eq!(PROTOCOL, (1, 4));
     let current = Hello::new("0.0.1", TensorEngine::Burn);
-    assert_eq!(agree(&current), Ok(crate::PER_DEVICE));
-    assert!(runs_per_device(&current));
+    assert_eq!(agree(&current), Ok(crate::READY_STATUS));
+    assert!(runs_per_device(&current) && reads_files_locations(&current));
+    // a helper of version 4 says its status once ready (plans/Candle-Vulkan.md V6); one welcomed before it does not
+    assert!(says_ready_status(crate::READY_STATUS) && !says_ready_status(crate::FILES_LOCATIONS));
+    // a helper of version 2 runs per device, but does not read the files locations
+    let two = Hello {
+        protocol: (1, 2),
+        ..current.clone()
+    };
+    assert!(runs_per_device(&two) && !reads_files_locations(&two));
     let older = Hello {
         protocol: (1, 1),
         ..current.clone()
@@ -827,6 +851,22 @@ fn a_session_runs_on_the_engine_its_device_needs() {
     );
     // a row's burn-cpu
     assert_eq!(session_engine(candle, true, Some(burn), DeviceKind::Cpu, &vulkan), burn);
+    // candle's Vulkan: Vulkan on candle's in a build with it alone; on Burn's in a build with both, whose hello lists
+    // Burn's GPUs
+    let candle_vulkan = BuiltWith::from_names(&["cpu", "vulkan"]);
+    assert_eq!(
+        session_engine(burn, true, None, DeviceKind::Vulkan(1), &candle_vulkan),
+        candle
+    );
+    let both_vulkan = BuiltWith::from_names(&["cpu", "vulkan", "burn", "burn-vulkan"]);
+    assert_eq!(
+        session_engine(candle, true, None, DeviceKind::Vulkan(0), &both_vulkan),
+        burn
+    );
+    assert_eq!(
+        session_engine(burn, true, None, DeviceKind::Vulkan(0), &both_vulkan),
+        burn
+    );
 }
 
 #[test]

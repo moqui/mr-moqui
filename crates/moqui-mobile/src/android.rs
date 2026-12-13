@@ -954,38 +954,52 @@ pub(crate) fn network_metered() -> Result<bool, String> {
     })
 }
 
-/// Open `url` with Android's handler of its scheme (the browser for http and https), as a new task.
+/// Open `url` with an external handler on Android, excluding this app so builds claiming web hosts never loop back.
 pub(crate) fn open_url(url: &str) -> Result<(), String> {
     with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ExternalLinks"))?;
         let text = env.new_string(url)?;
-        let uri_class = env.find_class(jni_str!("android/net/Uri"))?;
-        let uri = env
-            .call_static_method(
-                &uri_class,
-                jni_str!("parse"),
-                jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"),
-                &[JValue::Object(&text)],
-            )?
-            .l()?;
-        let action = env.new_string("android.intent.action.VIEW")?;
-        let intent_class = env.find_class(jni_str!("android/content/Intent"))?;
-        let intent = env.new_object(
-            &intent_class,
-            jni_sig!("(Ljava/lang/String;Landroid/net/Uri;)V"),
-            &[JValue::Object(&action), JValue::Object(&uri)],
+        env.call_static_method(
+            &class,
+            jni_str!("openExternal"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
+            &[JValue::Object(app), JValue::Object(&text)],
         )?;
-        // FLAG_ACTIVITY_NEW_TASK: started from the application context
-        env.call_method(
-            &intent,
-            jni_str!("addFlags"),
-            jni_sig!("(I)Landroid/content/Intent;"),
-            &[JValue::Int(0x1000_0000)],
+        Ok(())
+    })
+}
+
+/// Open Android's native share chooser for plain text and/or URL, excluding this app.
+pub(crate) fn share_text(title: &str, text: &str, url: &str) -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ExternalLinks"))?;
+        let j_title = env.new_string(title)?;
+        let j_text = env.new_string(text)?;
+        let j_url = env.new_string(url)?;
+        env.call_static_method(
+            &class,
+            jni_str!("shareText"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+            &[
+                JValue::Object(app),
+                JValue::Object(&j_title),
+                JValue::Object(&j_text),
+                JValue::Object(&j_url),
+            ],
         )?;
-        env.call_method(
-            app,
-            jni_str!("startActivity"),
-            jni_sig!("(Landroid/content/Intent;)V"),
-            &[JValue::Object(&intent)],
+        Ok(())
+    })
+}
+
+/// Open Android's "Open by default" link settings for this app (API 31+), falling back to App Details.
+pub(crate) fn open_link_settings() -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ExternalLinks"))?;
+        env.call_static_method(
+            &class,
+            jni_str!("openLinkSettings"),
+            jni_sig!("(Landroid/content/Context;)V"),
+            &[JValue::Object(app)],
         )?;
         Ok(())
     })

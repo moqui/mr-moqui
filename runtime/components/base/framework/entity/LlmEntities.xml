@@ -90,6 +90,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="intentPrefilter" type="text-short"><description>none or hint</description></field>
         <field name="sideCalls" type="text-indicator"><description>N: no calls besides a step's own (no intent hint, the
             deterministic compaction summary, no schema repair); the agent evaluation's replay model</description></field>
+        <field name="promptCacheKey" type="text-indicator"><description>Y: a call sends its conversation's id as
+            prompt_cache_key (a moqui-ml-helper serve, OpenAI); N: never; empty: the protocol's own (Responses sends
+            it, Chat Completions does not)</description></field>
         <field name="charsPerToken" type="number-decimal"/>
         <field name="disabled" type="text-indicator"/>
         <field name="lastUpdatedByUserId" type="id"/>
@@ -134,7 +137,11 @@ along with this software (see the LICENSE.md file). If not, see
             directory or a weight file under ml@models-location or ml@model-roots, resolved), its mode and its script: a
             component's model script (component://...) or a .js file in the model's own directory, which runs only when
             confirmed by a holder of ML_MODEL_ADMIN with the SHA-256 shown to them, and not after the file changes. A
-            catalog model's row has no location: only its settings. The settings, for either: settingsJson (merged over
+            catalog model's row has no location: only its settings, and filesLocation when its files are in a
+            directory of their own (another disk), read from there in place of its entry in the store and readable by
+            the model helper; set by a holder of ML_MODEL_ADMIN, checked (an existing directory outside the system's
+            trees and the runtime; one refused leaves the model with no files), and a change restarts the helper. The
+            settings, for either: settingsJson (merged over
             the catalog entry's settings, the conf of the script's load), contextLength (the script's max_tokens), device
             and dtype (where and at what the weights run), idleUnloadMinutes (shorter than ml@idle-unload-minutes unloads
             it sooner).</description>
@@ -142,6 +149,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="description" type="text-medium"/>
         <field name="location" type="text-long"><description>The directory or weight file of a model added by hand,
             resolved; empty for a catalog model</description></field>
+        <field name="filesLocation" type="text-long"><description>The directory a catalog model's files are read from in
+            place of its entry in the store (ml@models-location/id), resolved; empty is the store</description></field>
+        <field name="filesMounted" type="text-indicator"><description>Y when filesLocation was a mount point (another
+            disk's) when it was set: it is refused while nothing is mounted on it, so a download never fills the disk
+            beneath</description></field>
         <field name="mode" type="text-short"><description>embed, classify, stt, tts, vad or chat</description></field>
         <field name="scriptLocation" type="text-long"><description>component://... or the path of a .js file in the
             model's directory</description></field>

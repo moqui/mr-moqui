@@ -46,14 +46,15 @@ offered two ways:
 
 ### 1.4 Outside agents (OAuth)
 
-- T3 serves `/oauth/mcp/*`. MR Moqui MCP auth has bearer keys and app passwords. OAuth is "later" in
-  [docs/ai/MCP.md](../../docs/ai/MCP.md). Agent Code builds it:
-  - dynamic client registration `POST /oauth/mcp/register` → `AgentMcpOAuthClient`;
-  - authorize page `/oauth/mcp/authorize` (a Moqui screen; the user signs in, picks an access level: read-only,
-    approval-required, auto-accept-edits, full-access; recent sign-in needed for full-access);
-  - token `POST /oauth/mcp/token` (PKCE S256 only) → `AgentMcpOAuthGrant` plus a scoped `UserLoginKey`;
-  - metadata `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`.
-- Grants are listed in **Settings > Connections > Agents** with revoke.
+- The framework serves OAuth 2.1 for its MCP server, so Agent Code builds none of its own: `/oauth/mcp/register`
+  (RFC 7591 and Client ID Metadata Documents), the consent page `/oauth/mcp/authorize`, `/oauth/mcp/token` (PKCE S256
+  only, rotating refresh tokens) and the metadata documents, with the entities `moqui.agent.AgentMcpOAuthClient` and
+  `AgentMcpOAuthGrant` in the framework's `AgentEntities.xml` ([docs/ai/MCP.md, OAuth](../../docs/ai/MCP.md#oauth)).
+  An access token is a `UserLoginKey` of the user with scope `mcp`; the consent's access levels are `AgoaRead` (read
+  only) and `AgoaAsk` (writes wait for approval). Agent Code's other levels (auto-accept-edits, full-access, with a
+  recent sign-in for full-access) would be added there as more `AgentMcpOAuthAccess` values.
+- Grants are listed in the user's devices (each access token is a device named `<client> (MCP)`) and, for an admin,
+  in System › LLM › MCP OAuth, with revoke. **Settings > Connections > Agents** may list them again.
 - An outside agent is a caller without a parent run. Tools that need one (`delegate_task`, worktree handoff) return
   `parent_not_active`.
 

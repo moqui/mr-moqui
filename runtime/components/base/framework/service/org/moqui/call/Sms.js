@@ -1056,6 +1056,18 @@ function sendMessage(p) {
   out.outcome === 'uncertain' ? 'uncertain' : out.outcome === 'retry' ? 'retryable' : 'permanent')
 }
 
+/**
+ * org.moqui.SmsServices.check#SystemSender: whether the system has a number to text from, as sendMessage picks it with no
+ * fromNumber: VoicePolicy.smsSystemNumber, on a messaging bridge that is on and not a person's JMP number.
+ */
+function systemSender() {
+  const fromNumber = smsPolicy().smsSystemNumber
+  const number = fromNumber ? one(NUMBER, { phoneNumber: voice('toE164', { phoneNumber: fromNumber }).number || fromNumber }) : null
+  if (!number || blank(number.messagingBridgeId) || isJmpNumber(number)) return { available: false }
+  const bridge = one(BRIDGE, { chatBridgeId: number.messagingBridgeId })
+  return { available: !!bridge && bridge.statusId !== 'CbsDisabled' }
+}
+
 // ---------- the user's numbers ----------
 
 /** The numbers the current user may text from, with their descriptions. */
@@ -1120,7 +1132,7 @@ const operations = {
     const dest = voice('classify', { phoneNumber: p.phoneNumber })
     return (dest.number ? destinationRefusal(dest, blank(p.userId) ? null : p.userId) : null) || {}
   },
-  ensurePairRoom, pairRoomFor, openPairRoom, checkSend, noteSent, releaseSend, noteKeyword, noteOptSignal, receive, sendMessage, myTextNumbers,
+  ensurePairRoom, pairRoomFor, openPairRoom, checkSend, noteSent, releaseSend, noteKeyword, noteOptSignal, receive, sendMessage, systemSender, myTextNumbers,
   syncNumberRooms, phoneNames,
   keyword: (p) => ({ keyword: keywordOf(p.text) }),
 }

@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="event" type="text-short"><description>push, merge-request, tag, schedule, manual or deploy</description></field>
         <field name="refName" type="text-medium"><description>The full ref the run is for (refs/heads/main,
             refs/tags/v1); a merge request's target branch ref for its event</description></field>
-        <field name="commitId" type="text-short"/>
+        <field name="commitId" type="text-medium"/>
         <field name="mergeRequestId" type="id"/>
         <field name="sourceRepositoryId" type="id"><description>The fork a merge request comes from, when it does</description></field>
         <field name="triggeredByUserId" type="id"/>
@@ -243,7 +243,7 @@ along with this software (see the LICENSE.md file). If not, see
             which deploy to it besides protected branches, separated by spaces. A merge request's run never does.</description></field>
         <field name="dataTypes" type="text-medium"><description>The data types the target loads of a deployed component's
             data files, comma separated; signed in the attestation. Empty for the target's defaults.</description></field>
-        <field name="lastCommitId" type="text-short"/>
+        <field name="lastCommitId" type="text-medium"/>
         <field name="lastDeploymentId" type="id"/>
         <field name="lastDeployDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
@@ -329,13 +329,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="repositoryId" type="id"/>
         <field name="environmentId" type="id"/>
         <field name="environmentName" type="text-medium"/>
-        <field name="commitId" type="text-short"/>
+        <field name="commitId" type="text-medium"/>
         <field name="refName" type="text-medium"><description>The branch deployed (refs/heads/...); the commit is its
             head when asked for, or an older commit of it (a tag's, or one asked for: plans/Dogfood.md DG13), which the
             target fetches as the branch's head through the deployment's fetch token</description></field>
         <field name="tagName" type="text-medium"><description>The tag deployed (refs/tags/...), when a tag was asked
             for: its commit is on refName</description></field>
-        <field name="fetchTokenHash" type="text-short"><description>The SHA-256 of the deploy step's fetch token
+        <field name="fetchTokenHash" type="text-medium"><description>The SHA-256 of the deploy step's fetch token, 64 hex
+            characters
             (mqcd_...), with which the target fetches the repository from this server, given its branch at the
             deployment's commit; set while the step posts and cleared when it ends</description></field>
         <field name="fetchTokenExpireDate" type="date-time"/>

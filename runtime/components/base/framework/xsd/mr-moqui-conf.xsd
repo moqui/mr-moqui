@@ -320,6 +320,31 @@ along with this software (see the LICENSE.md file). If not, see
                 and closes as it changes, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8); off, a
                 call is UNIMPLEMENTED. Default false.</xs:documentation></xs:annotation>
             </xs:attribute>
+            <xs:attribute name="shed-mode"><xs:annotation><xs:documentation>Targeted per-ingest-key load shedding
+                (plans/proposals/Load-Shedding.md): off, shadow (decides and counts without refusing) or enforce
+                (503 / UNAVAILABLE with Retry-After). Read on each 1s sample tick. Default off.</xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token">
+                    <xs:enumeration value="off"/><xs:enumeration value="shadow"/><xs:enumeration value="enforce"/>
+                </xs:restriction></xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="shed-cpu-trip" type="xs:decimal"><xs:annotation><xs:documentation>Smoothed CPU
+                utilization (0 to 1) at which receiver load shedding trips. Default 0.85.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="shed-cpu-release" type="xs:decimal"><xs:annotation><xs:documentation>Smoothed CPU
+                utilization (0 to 1) below which receiver load shedding releases. Default 0.65.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="shed-queue-trip" type="xs:decimal"><xs:annotation><xs:documentation>Telemetry queue or
+                concurrency-permit occupancy ratio (0 to 1) at which receiver load shedding trips. Default 0.80.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="shed-queue-release" type="xs:decimal"><xs:annotation><xs:documentation>Telemetry queue
+                or concurrency-permit occupancy ratio (0 to 1) below which receiver load shedding releases. Default 0.50.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="shed-step-seconds" type="xs:positiveInteger"><xs:annotation><xs:documentation>Seconds
+                between exponential shed-set widening steps while overload continues. Default 7.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="shed-retry-after" type="xs:positiveInteger"><xs:annotation><xs:documentation>Retry-After
+                seconds sent on receiver overload refusals (503 / 429 and gRPC metadata). Default 5.</xs:documentation></xs:annotation>
+            </xs:attribute>
         </xs:complexType></xs:element>
         <xs:element name="browser" minOccurs="0"><xs:complexType>
             <xs:annotation><xs:documentation>Real-user monitoring from signed-in qvt pages: a page load span with its web
@@ -942,6 +967,35 @@ along with this software (see the LICENSE.md file). If not, see
                         longer is answered 503 instead of run. 0 is no limit.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="retry-after" type="xs:string"><xs:annotation><xs:documentation>
                         The Retry-After seconds of a 503 for a full queue or a busy server (5).</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
+                <xs:element minOccurs="0" name="load-shedding"><xs:complexType>
+                    <xs:annotation><xs:documentation>Targeted adaptive load shedding at the HTTP edge
+                        (plans/proposals/Load-Shedding.md): protects CPU and the request pool by shedding clients whose
+                        traffic or payload bytes grew the most rather than failing steady clients. Applied live on
+                        web-protection conf reload.</xs:documentation></xs:annotation>
+                    <xs:attribute name="mode" default="off"><xs:annotation><xs:documentation>
+                        off, shadow (decides, counts and tags spans without refusing) or enforce (503 with Retry-After
+                        and X-Moqui-Overload: load-shed). Default off.</xs:documentation></xs:annotation>
+                        <xs:simpleType><xs:restriction base="xs:token">
+                            <xs:enumeration value="off"/><xs:enumeration value="shadow"/><xs:enumeration value="enforce"/>
+                        </xs:restriction></xs:simpleType>
+                    </xs:attribute>
+                    <xs:attribute name="cpu-trip" type="xs:string" default="0.85"><xs:annotation><xs:documentation>
+                        Smoothed CPU utilization (0 to 1) at which load shedding trips (0.85).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="cpu-release" type="xs:string" default="0.65"><xs:annotation><xs:documentation>
+                        Smoothed CPU utilization (0 to 1) below which load shedding releases (0.65).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="cpu-alpha" type="xs:string" default="0.35"><xs:annotation><xs:documentation>
+                        EWMA smoothing factor for 1s CPU and queue-wait samples (0.35).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="queue-wait-trip-ms" type="xs:string" default="2000"><xs:annotation><xs:documentation>
+                        Smoothed request-pool queue wait in milliseconds at which load shedding trips (2000); 0 disables.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="queue-wait-release-ms" type="xs:string" default="500"><xs:annotation><xs:documentation>
+                        Smoothed request-pool queue wait in milliseconds below which load shedding releases (500).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="step-seconds" type="xs:string" default="7"><xs:annotation><xs:documentation>
+                        Seconds between exponential shed-set widening steps while overload continues (7).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="retry-after" type="xs:string" default="5"><xs:annotation><xs:documentation>
+                        Retry-After seconds sent on load-shed 503 responses (5).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-tracked" type="xs:string" default="100000"><xs:annotation><xs:documentation>
+                        Maximum distinct clients tracked for growth ranking (100000); unseen clients fail open past this.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" maxOccurs="unbounded" name="rate-limit"><xs:complexType>
                     <xs:annotation><xs:documentation>Per client: requests per seconds sustained and burst at once, over
@@ -1749,6 +1803,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="side-calls" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>
                     false: no calls besides a step's own (no intent hint, the deterministic compaction summary, no schema
                     repair call)</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="prompt-cache-key" type="boolean-expandable"><xs:annotation><xs:documentation>
+                    true: a call sends its conversation's id as prompt_cache_key, which a server keys its prompt cache
+                    by (a moqui-ml-helper serve, OpenAI); false: never. Unset is the protocol's own: responses sends
+                    it, chat-completions does not.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="chars-per-token" type="xs:string"/>
                 <xs:attribute name="disabled" type="boolean-expandable" default="false"/>
             </xs:complexType></xs:element>
@@ -1910,6 +1968,33 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="request-state-key" type="xs:string"/>
                 <xs:attribute name="approval-wait" type="xs:string" default="20"/>
                 <xs:attribute name="max-direct-tools" type="xs:string" default="40"/>
+                <xs:attribute name="oauth-enabled" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                    Serve OAuth 2.1 for the MCP server (docs/ai/MCP.md "OAuth"): the protected resource and authorization
+                    server metadata, client registration, the consent page /oauth/mcp/authorize and the token endpoint;
+                    off (or with the server off) they answer 404. Read on each request. Set public-url in production (the
+                    issuer and resource are the request's Host without it); OAuth stays off when public-url has a path.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="oauth-access-minutes" type="xs:string" default="60"><xs:annotation><xs:documentation>
+                    How long an access token (a UserLoginKey of scope mcp) lasts.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="turn-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>
+                    How long a remote chat member's turn lasts from the message that woke it: it replies (chat_reply) and
+                    asks for approvals in its room until then (docs/ai/Assist.md "Remote members"). Read on each
+                    call.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="turn-replies" type="xs:string" default="3"><xs:annotation><xs:documentation>
+                    The replies a remote chat member may post in one turn; the last closes it.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="oauth-refresh-days" type="xs:string" default="30"><xs:annotation><xs:documentation>
+                    How long a grant's refresh tokens last from the code's exchange: the grant's hard end, not moved by a
+                    refresh.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="oauth-code-seconds" type="xs:string" default="60"><xs:annotation><xs:documentation>
+                    How long an authorization code may wait for its exchange (at most 600).</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="oauth-registration" default="open"><xs:annotation><xs:documentation>
+                    Which clients are taken: open, dynamic registration (RFC 7591) and Client ID Metadata Documents;
+                    cimd-only, metadata documents alone; off, neither (the clients registered before stay).</xs:documentation></xs:annotation>
+                    <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="open"/><xs:enumeration value="cimd-only"/>
+                        <xs:enumeration value="off"/></xs:restriction></xs:simpleType></xs:attribute>
+                <xs:attribute name="oauth-redirect-hosts" type="xs:string" default="claude.ai"><xs:annotation><xs:documentation>
+                    The hosts, comma separated, a client's https redirect URI may name; empty for none. A redirect URI to
+                    loopback (127.0.0.1, [::1], localhost; Claude Code and other clients on the user's computer) is always
+                    taken.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:element name="gateway" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>The OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md), off by
@@ -2066,18 +2151,21 @@ along with this software (see the LICENSE.md file). If not, see
                 burn-vulkan and burn-metal, its CPU Flex). A model's own device burn-cpu runs it on Flex whatever this
                 says.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="device" type="xs:string" default="auto"><xs:annotation><xs:documentation>cpu, metal, cuda,
-                vulkan (metal:1, cuda:1, vulkan:1 for another) or auto (the best GPU the helper has: CUDA, then Metal,
-                which every macOS build has, then Vulkan's discrete GPU; else the CPU, as in the Linux packages). vulkan
-                is Burn's alone, metal both engines' (Burn's in a burn-metal build); with engine burn cpu is Flex.
+                vulkan (metal:1, cuda:1, vulkan:1 for another; Vulkan's discrete GPUs are numbered first) or auto (the
+                best GPU the helper has: CUDA, then Metal, which every macOS build has, then a discrete Vulkan GPU, then
+                an integrated Vulkan GPU that beat the CPU in a short probe, measured once and kept in the models
+                location's .kernels; else the CPU). vulkan is candle's (the default helper's, built where glslc is), Burn's
+                in a burn-vulkan build; metal both engines' (Burn's in a burn-metal build); with engine burn cpu is
+                Flex.
                 cuda:N is nvidia-smi's GPU N (the helper numbers CUDA's GPUs in the PCI bus's order): this is how a GPU
                 is picked, the helper getting no CUDA_VISIBLE_DEVICES.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="isolation" type="xs:string" default="in-process"><xs:annotation><xs:documentation>in-process
                 (within the helper's process); worker (a child process of the helper) is later.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="helper" type="xs:string" default="auto"><xs:annotation><xs:documentation>The helper
-                program the engine runs in: auto takes moqui-ml-helper-cuda, then moqui-ml-helper-vulkan (for a
-                discrete GPU), when one is installed (beside the server's binary, else on the PATH) and its hello
-                reports a working GPU of its kind (of engine's engine when it is candle or burn), else moqui-ml-helper
-                (the CPU; Metal on a Mac). Any other value is a program's name on the PATH or a path (a program alone,
+                program the engine runs in: auto takes moqui-ml-helper-cuda when it is installed (beside the server's
+                binary, else on the PATH) and its hello reports a working CUDA GPU (of engine's engine when it is candle
+                or burn), else moqui-ml-helper (the CPU; Metal on a Mac; candle's Vulkan where it was built with
+                glslc). Any other value is a program's name on the PATH or a path (a program alone,
                 no arguments).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="helper-idle-exit-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
                 long the helper runs with no session open and no call before it is stopped, giving its memory back; it is
@@ -2643,7 +2731,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="edit-window-minutes" type="non-neg-int-expandable" default="1440"/>
             <xs:attribute name="link-previews" type="boolean-expandable" default="true"/>
             <xs:attribute name="link-preview-service" type="xs:string"/>
-            <xs:attribute name="agent-entry-services" type="xs:string" default="org.moqui.agent.AgentServices.handle#ChatMessage"/>
+            <xs:attribute name="agent-entry-services" type="xs:string" default="org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn"/>
             <xs:attribute name="held-overdue-days" type="non-neg-int-expandable" default="7"/>
             <xs:attribute name="schedule-user-per-run" type="non-neg-int-expandable" default="20"/>
             <xs:attribute name="groupme-node-max" type="non-neg-int-expandable" default="50"/>
@@ -2952,6 +3040,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="failure-limit" type="xs:string" default="3"><xs:annotation><xs:documentation>Failed requests in a row that pause a presenter.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="external-allow" type="xs:string" default=""><xs:annotation><xs:documentation>With external sites on, a comma list of the only domains reachable; empty allows every public one.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="external-block" type="xs:string" default=""><xs:annotation><xs:documentation>With external sites on, a comma list of domains refused.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="mcp-hold-minutes" type="xs:string" default="5"><xs:annotation><xs:documentation>An MCP client's hold on a presenter (the present tool) is let go after this long with no call of it.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="captions"><xs:complexType>
                     <xs:attribute name="enabled" type="xs:string" default="false"/>

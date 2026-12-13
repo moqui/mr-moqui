@@ -86,7 +86,10 @@ type Out = Result<BTreeMap<String, Value>, Error>;
 /// # Errors
 ///
 /// A read failed.
-pub(crate) fn untrusted_sources(facade: &EntityFacade, agent: &moqui_core::entity::EntityValue) -> Result<Vec<String>, Error> {
+pub(crate) fn untrusted_sources(
+    facade: &EntityFacade,
+    agent: &moqui_core::entity::EntityValue,
+) -> Result<Vec<String>, Error> {
     let agent_id = text_of(agent, "agentId").unwrap_or_default();
     let flag = |field: &str| text_of(agent, field).as_deref() == Some("Y");
     let mut sources = Vec::new();
@@ -105,7 +108,8 @@ pub(crate) fn untrusted_sources(facade: &EntityFacade, agent: &moqui_core::entit
     ] {
         let rows = facade.find(entity)?.disable_authz().list()?;
         let names_it = rows.values().iter().any(|row| {
-            text_of(row, "allowedAgents").is_some_and(|names| list_of(&names).iter().any(|name| *name == "*" || *name == agent_id))
+            text_of(row, "allowedAgents")
+                .is_some_and(|names| list_of(&names).iter().any(|name| *name == "*" || *name == agent_id))
         });
         if names_it {
             sources.push(what.to_string());
@@ -448,7 +452,11 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
             }
         }
     }
-    for worker in text_of(&row, "allowedWorkers").as_deref().map(list_of).unwrap_or_default() {
+    for worker in text_of(&row, "allowedWorkers")
+        .as_deref()
+        .map(list_of)
+        .unwrap_or_default()
+    {
         if worker == agent_id {
             problems.push("allowedWorkers: an agent is not its own worker".to_string());
         } else if facade

@@ -27,7 +27,6 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use moqui_core::backup::{
     archive_name, dump_name, is_archive_name, parse_archive_name, retain, ArchiveIn, BackupMode, BackupOutcome,
@@ -187,7 +186,8 @@ fn backup_one(
         take_physical(dir, target, &name, from, request.fast_checkpoint, request.timeout)?
     };
     let archives = archives_for_retain(dir, &target.prefix);
-    let plan = retain(&archives, stamp, &TimeZone::system(), request);
+    // the daily, weekly and monthly tiers are the server zone's (instance@default-time-zone), not the machine's
+    let plan = retain(&archives, stamp, &moqui_core::l10n::server_time_zone(), request);
     let (renames, removed, rewritten) = apply_plan(dir, &plan);
     let path = published_path(dir, &name, &renames);
     let bytes = bytes_of(&path);

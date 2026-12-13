@@ -33,6 +33,7 @@ pub mod linear;
 pub mod lstm;
 pub mod norm;
 pub mod pad;
+pub mod qwen4;
 pub mod random;
 pub mod rope;
 pub mod sample;

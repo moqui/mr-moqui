@@ -1150,7 +1150,8 @@
             const textLink = st.textLinks || linkType === "anchor" || (st.inList && linkType !== "anchor-button");
             if (parts.disabled) {
                 const reason = unavailableReason(parts.reason, accessibleLabel || (l.text ? x(l.text) : ""));
-                if (parts.anchor && textLink) return "<span" + A(Object.assign({ class: "text-grey-5" }, reason.attrs)) + ">" +
+                // muted, not disabled grey: the value still has to be read (#bdbdbd measured 1.73:1 on a light surface)
+                if (parts.anchor && textLink) return "<span" + A(Object.assign({ class: "m-muted" }, reason.attrs)) + ">" +
                     linkBody(n, parts.text, parts.img) + reason.tip + "</span>";
                 return "<span" + A(reason.attrs) + "><q-btn" + A({
                     dense: true, "no-caps": true, disabled: true, flat: true, class: cls("m-link", style), id: formId || null,
@@ -1165,9 +1166,12 @@
                 const tag = screen ? "m-link" : "a";
                 const key = keyOf(n);
                 const inner = linkBody(n, parts.text, parts.img) + keyHint(key);
+                // a transition that answers no screen (a download) is the browser's to follow: the shell takes the other
+                // plain links to its screens (onScreenAnchorClick)
                 return "<" + tag + A(Object.assign({
                     href, id: formId || null, target: xn(l.target) || null, "load-id": xn(l.load) || null,
-                    "data-confirm": confirmation || null, "aria-label": accessibleLabel, class: textLink ? cls("m-link-text", style) : null
+                    "data-confirm": confirmation || null, "aria-label": accessibleLabel, class: textLink ? cls("m-link-text", style) : null,
+                    "data-browser-navigation": !screen && parts.url.isTransition()
                 }, keyAttrs(key))) + ">" + (textLink ? inner : "<q-btn" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true,
                     "aria-label": accessibleLabel }, btnKind(btnType, "m-link", style))) + ">" + inner + "</q-btn>") + "</" + tag + ">";
             }

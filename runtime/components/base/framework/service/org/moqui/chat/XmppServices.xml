@@ -823,45 +823,27 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Blocking and push ========== -->
 
+    <!-- One block list with chat's (ChatBlocks.js, plans/Data-Model-Review.md fault S9): a JID of this server's user is a
+        block of that person in chat (ChatUserBlock), with what a chat block does; only other servers' JIDs and domains
+        are rows of XmppBlockedJid. -->
     <service verb="get" noun="BlockedJids">
+        <description>The signed-in user's block list: other servers' JIDs and domains, and the JIDs of the people they
+            blocked here, in chat or over XMPP.</description>
         <out-parameters><parameter name="jidList" type="List"/></out-parameters>
-        <actions><script>jidList = Array.from(ec.entity.find('moqui.xmpp.XmppBlockedJid').condition('userId', ec.user.userId).disableAuthz().list()).map((row) => row.jid)</script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockedJids', context))</script></actions>
     </service>
     <service verb="block" noun="Jids">
-        <description>Block the JIDs of jidList (at most 500 a call). A user blocks at most xmpp-server@block-max-jids (1000):
-            a call that would pass it blocks none (resourceConstraint true).</description>
+        <description>Block the JIDs of jidList (at most 500 a call): one of this server's user blocks that person (as
+            ChatBlockServices block#ChatUser, at most 500 people), any other is kept, at most xmpp-server@block-max-jids
+            (1000). A call that would pass either blocks none (resourceConstraint true).</description>
         <in-parameters><parameter name="jidList" type="List" required="true"/></in-parameters>
         <out-parameters><parameter name="resourceConstraint" type="Boolean"/></out-parameters>
-        <actions><script><![CDATA[
-            resourceConstraint = false
-            const asked = new Set()
-            for (const jid of Array.from(jidList).slice(0, 500)) {
-                const text = String(jid).trim().toLowerCase()
-                if (text && text.length <= 250) asked.add(text)
-            }
-            // a user's block list is bounded (SEC-COM-20)
-            const most = Number(ec.factory.getConfValue('xmpp-server@block-max-jids') || 1000)
-            if (most > 0) {
-                const held = new Set(Array.from(ec.entity.find('moqui.xmpp.XmppBlockedJid').condition('userId', ec.user.userId)
-                        .selectField('jid').disableAuthz().list()).map((row) => row.jid))
-                const adding = Array.from(asked).filter((text) => !held.has(text)).length
-                if (held.size + adding > most) { resourceConstraint = true; return }
-            }
-            for (const text of asked) {
-                const row = ec.entity.makeValue('moqui.xmpp.XmppBlockedJid')
-                row.setFields({userId: ec.user.userId, jid: text, createdDate: ec.user.nowTimestamp}, true, null, null)
-                row.createOrUpdate()
-            }
-        ]]></script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockJids', context))</script></actions>
     </service>
     <service verb="unblock" noun="Jids">
-        <description>Unblock the JIDs of jidList, or all of them when it is empty.</description>
+        <description>Unblock the JIDs of jidList, or all of them when it is empty: the people blocked in chat too.</description>
         <in-parameters><parameter name="jidList" type="List"/></in-parameters>
-        <actions><script><![CDATA[
-            let find = ec.entity.find('moqui.xmpp.XmppBlockedJid').condition('userId', ec.user.userId).disableAuthz()
-            if (jidList && jidList.length) find = find.condition('jid', 'in', Array.from(jidList).map((jid) => String(jid).trim().toLowerCase()))
-            find.deleteAll()
-        ]]></script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('unblockJids', context))</script></actions>
     </service>
 
     <service verb="enable" noun="Push">

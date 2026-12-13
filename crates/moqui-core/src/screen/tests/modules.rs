@@ -326,8 +326,8 @@ fn a_section_is_generated_once_per_mode_and_again_when_its_file_changes() {
     }
     assert_eq!(first.generated.unit_count(), 2);
     assert!(Arc::ptr_eq(&first, &def()));
-    // another mode makes its own units (csv writes no labels, so the body is empty)
-    assert_eq!(render("csv").body_text(), "");
+    // another mode makes its own units (csv writes no labels, so the body is the UTF-8 mark)
+    assert_eq!(render("csv").body_text(), "\u{FEFF}");
     assert_eq!(first.generated.unit_count(), 4);
 
     std::fs::write(

@@ -17,12 +17,14 @@
 //! - `audit`: `release-audit-<version>.md`, the licenses, advisories, AUTHORS signatures and versions (audit.rs);
 //! - `test-report`: `release-test-<version>.md` from a `./moq release-test` results directory (test_report.rs);
 //! - `version`: the version set in every place versions.rs knows (set_version.rs);
-//! - `tag`: `v<version>` tags and the release branch in each repository of the release (tag.rs).
+//! - `tag`: `v<version>` tags and the release branch in each repository of the release (tag.rs);
+//! - `notices`: the third-party notices of a binary of the workspace, from the crates it links (notices.rs).
 
 mod audit;
 mod authors;
 mod cmd;
 mod licenses;
+mod notices;
 mod report;
 mod repos;
 mod set_version;
@@ -41,7 +43,8 @@ const USAGE: &str = "usage:
   moqui-release audit [--root DIR] [--version X] [--out FILE] [--app DIR=TARGET]... [--moq PATH]
   moqui-release test-report --dir DIR [--root DIR] [--version X] [--out FILE]
   moqui-release version <version> [component...] [--check] [--root DIR]
-  moqui-release tag [--version X] [--push] [--sign] [--root DIR]";
+  moqui-release tag [--version X] [--push] [--sign] [--root DIR]
+  moqui-release notices --package NAME [--features LIST] [--target TRIPLE] [--title TEXT] [--out FILE] [--root DIR]";
 
 #[derive(Default)]
 struct Args {
@@ -51,6 +54,10 @@ struct Args {
     dir: Option<PathBuf>,
     moq: Option<PathBuf>,
     apps: Vec<(String, String)>,
+    package: Option<String>,
+    features: Option<String>,
+    target: Option<String>,
+    title: Option<String>,
     check: bool,
     push: bool,
     sign: bool,
@@ -72,6 +79,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--out" => parsed.out = Some(PathBuf::from(value("--out")?)),
             "--dir" => parsed.dir = Some(PathBuf::from(value("--dir")?)),
             "--moq" => parsed.moq = Some(PathBuf::from(value("--moq")?)),
+            "--package" => parsed.package = Some(value("--package")?),
+            "--features" => parsed.features = Some(value("--features")?),
+            "--target" => parsed.target = Some(value("--target")?),
+            "--title" => parsed.title = Some(value("--title")?),
             "--app" => {
                 let spec = value("--app")?;
                 let (dir, target) = spec.split_once('=').ok_or("--app takes DIR=TARGET")?;
@@ -113,6 +124,7 @@ fn main() -> ExitCode {
         "audit" => run_audit(root, args),
         "test-report" => run_test_report(root, args),
         "version" => run_version(root, args),
+        "notices" => run_notices(root, args),
         "tag" => tag::run(
             &root,
             &tag::Options {
@@ -200,4 +212,25 @@ fn run_version(root: PathBuf, args: Args) -> Result<(), String> {
     }
     println!("Written. Read the diffs and commit in each repository: ./moq git diff");
     Ok(())
+}
+
+/// The notices of `--package`'s binary for its features and target, to `--out` or standard output.
+fn run_notices(root: PathBuf, args: Args) -> Result<(), String> {
+    let package = args
+        .package
+        .ok_or("notices needs --package, the workspace package whose binary they are for")?;
+    let text = notices::run(&notices::Options {
+        root,
+        package,
+        features: args.features,
+        target: args.target,
+        title: args.title,
+    })?;
+    match args.out {
+        Some(out) => std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display())),
+        None => {
+            print!("{text}");
+            Ok(())
+        }
+    }
 }

@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use moqui_helper::process::{HelperChild, HelperProcess, Spawn};
 use moqui_ml::session::EngineHooks;
 use moqui_ml_meta::hardware::Memory;
-use moqui_ml_proto::message::{write_message, Body, DeviceInfo, Envelope, Hello};
+use moqui_ml_proto::message::{write_message, Body, DeviceInfo, Envelope, Hello, Status};
 use moqui_ml_proto::types::{EmbedKind, TensorEngine};
 use serde_json::json;
 
@@ -66,6 +66,8 @@ impl Scratch {
             lib_roots: Vec::new(),
             script_roots: vec![self.0.clone()],
             spill: self.0.join("spill"),
+            files_locations: Vec::new(),
+            runtime: self.0.join("runtime"),
         }
     }
 
@@ -144,6 +146,92 @@ fn an_idle_helper_is_stopped_and_started_again_at_the_next_need() {
             ..
         })
     ));
+}
+
+/// A change of the catalog models' own files locations stops the helper that runs (its sandbox is fixed at its
+/// configure), and the next open starts one configured with them; the same locations again change nothing.
+#[test]
+fn a_changed_files_location_starts_the_helper_again_configured_with_it() {
+    let scratch = Scratch::new("files");
+    let engine = RemoteEngine::with_spawn(
+        scratch.config(),
+        scratch.conf("auto", None),
+        in_process(EngineHooks::default()),
+    );
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    let configured = |engine: &RemoteEngine| {
+        lock(&engine.inner.run)
+            .as_ref()
+            .map(|run| run.wire.configure().files_locations.clone())
+    };
+    assert_eq!(configured(&engine), Some(Vec::new()));
+    let own = scratch.0.join("disk");
+    std::fs::create_dir_all(&own).unwrap();
+    crate::local::models::allow_test_root(&scratch.0);
+    assert!(engine.set_files_locations(vec![own.clone()]).changed());
+    assert!(!engine.helper().1 && configured(&engine).is_none(), "stopped");
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    assert_eq!(configured(&engine), Some(vec![own.clone()]), "started again with it");
+    assert!(
+        !engine.set_files_locations(vec![own.clone()]).changed(),
+        "the same again"
+    );
+    assert!(engine.helper().1, "and the helper runs on");
+    // checked again as a helper starts: one refused now is left out, said in the log
+    assert!(engine
+        .set_files_locations(vec![own.clone(), PathBuf::from("/etc")])
+        .changed());
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    assert_eq!(configured(&engine), Some(vec![own.clone()]), "/etc left out");
+    // a model in one left out (not there as the helper started) is refused saying so, not left to the sandbox; once
+    // it is there, the helper starts again with it
+    let late = scratch.0.join("late");
+    assert!(engine.set_files_locations(vec![own.clone(), late.clone()]).changed());
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    assert_eq!(configured(&engine), Some(vec![own.clone()]), "not there yet");
+    let mut in_late = scratch.spec();
+    in_late.dir = late.join("tiny");
+    let Err(refused) = engine.open_bounded(&in_late, "user-1", json!({}), OpenBounds::default()) else {
+        panic!("refused");
+    };
+    assert!(
+        matches!(&refused.kind, ErrorKind::Config(why) if why.contains("not given")),
+        "{refused:?}"
+    );
+    std::fs::create_dir_all(late.join("tiny")).unwrap();
+    std::fs::write(late.join("tiny/config.json"), "{}").unwrap();
+    assert_eq!(embed(&engine, &in_late), vec![vec![3.0, 1.0]]);
+    assert_eq!(configured(&engine), Some(vec![own.clone(), late.clone()]), "taken back");
+    // left out again and back within the minute: not taken back again yet (a restart ends every session)
+    assert!(engine.set_files_locations(vec![own.clone()]).changed());
+    std::fs::rename(&late, scratch.0.join("away")).unwrap();
+    assert!(engine.set_files_locations(vec![own.clone(), late.clone()]).changed());
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    std::fs::rename(scratch.0.join("away"), &late).unwrap();
+    let Err(damped) = engine.open_bounded(&in_late, "user-1", json!({}), OpenBounds::default()) else {
+        panic!("damped");
+    };
+    assert!(
+        matches!(&damped.kind, ErrorKind::Config(why) if why.contains("less than")),
+        "{damped:?}"
+    );
+    engine.shutdown();
+    // a helper of an older build ignores the files locations: a model in one is refused naming the stale build
+    let older = Hello {
+        protocol: (1, 2),
+        ..Hello::new("0.0.1", TensorEngine::Candle)
+    };
+    let mut kept = scratch.spec();
+    kept.dir = own.join("tiny");
+    let why = stale_for_files(&older, std::slice::from_ref(&own), &kept).expect("refused");
+    assert!(why.contains("older build") && why.contains("./moq build"), "{why}");
+    assert_eq!(
+        stale_for_files(&older, std::slice::from_ref(&own), &scratch.spec()),
+        None,
+        "in the store"
+    );
+    let current = Hello::new("0.0.1", TensorEngine::Candle);
+    assert_eq!(stale_for_files(&current, std::slice::from_ref(&own), &kept), None);
 }
 
 /// A helper of this server's build says so; one of another build (a helper left from an older `./moq build`) is used,
@@ -227,6 +315,7 @@ impl Spawn for OtherVersion {
                 free_bytes: None,
                 bf16: None,
                 integrated: None,
+                beats_cpu: None,
             }];
             hello.memory = Memory::default();
             let _ = write_message(&mut out_write, &Envelope::new(Body::Hello(hello)), None);
@@ -293,6 +382,108 @@ fn a_helper_of_another_version_is_refused_and_one_not_installed_is_said_so() {
     engine.shutdown();
 }
 
+/// A helper that says a hello of `protocol` and then nothing, reading its input until it ends or it is killed (counted).
+struct Silent {
+    protocol: (u32, u32),
+    kills: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+struct SilentChild {
+    exit: Arc<Mutex<Option<i32>>>,
+    kills: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl HelperChild for SilentChild {
+    fn try_exit(&mut self) -> Option<Option<i32>> {
+        self.exit.lock().unwrap().map(Some)
+    }
+
+    fn kill(&mut self) {
+        self.kills.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.exit.lock().unwrap().get_or_insert(137);
+    }
+}
+
+impl Spawn for Silent {
+    fn spawn(&self, _args: &[String]) -> std::io::Result<HelperProcess> {
+        let (mut stdin_read, stdin_write) = std::io::pipe()?;
+        let (out_read, mut out_write) = std::io::pipe()?;
+        let exit = Arc::new(Mutex::new(None));
+        let thread_exit = Arc::clone(&exit);
+        let protocol = self.protocol;
+        std::thread::spawn(move || {
+            let mut hello = Hello::new(link::SERVER_VERSION, TensorEngine::Candle);
+            hello.protocol = protocol;
+            let _ = write_message(&mut out_write, &Envelope::new(Body::Hello(hello)), None);
+            let mut rest = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut stdin_read, &mut rest);
+            drop(out_write);
+            thread_exit.lock().unwrap().get_or_insert(0);
+        });
+        Ok(HelperProcess {
+            stdin: Box::new(stdin_write),
+            stdout: Box::new(out_read),
+            stderr: None,
+            child: Box::new(SilentChild {
+                exit,
+                kills: Arc::clone(&self.kills),
+            }),
+        })
+    }
+
+    fn program(&self) -> String {
+        format!("moqui-ml-helper (silent, protocol {:?})", self.protocol)
+    }
+}
+
+/// plans/Candle-Vulkan.md V6: a helper of protocol 4 that never says its ready status after the configure is not taken
+/// as ready, and is killed when its wait is over; one of protocol 3, which says none, is ready at once.
+#[test]
+fn a_helper_that_never_says_it_is_ready_is_killed_and_one_before_version_4_is_not_waited_for() {
+    let scratch = Scratch::new("ready-status");
+    let kills = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let silent = Arc::new(Silent {
+        protocol: moqui_ml_proto::PROTOCOL,
+        kills: Arc::clone(&kills),
+    });
+    let engine = RemoteEngine::with_spawn_waiting(
+        scratch.config(),
+        scratch.conf("auto", None),
+        silent,
+        Duration::from_millis(400),
+    );
+    let bounds = OpenBounds {
+        wait: Some(Duration::from_millis(1500)),
+        ..OpenBounds::default()
+    };
+    let refused = engine.open_bounded(&scratch.spec(), "user-1", json!({}), bounds);
+    assert!(refused.is_err(), "never ready: {refused:?}");
+    assert!(engine.hello().is_none(), "not taken as ready");
+    until("the silent helper is killed", || {
+        kills.load(std::sync::atomic::Ordering::SeqCst) > 0
+    });
+    engine.shutdown();
+
+    let older = Arc::new(Silent {
+        protocol: (1, moqui_ml_proto::READY_STATUS - 1),
+        kills: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+    });
+    let engine = RemoteEngine::with_spawn_waiting(
+        scratch.config(),
+        scratch.conf("auto", None),
+        older,
+        Duration::from_secs(30),
+    );
+    let started = Instant::now();
+    // it answers no open, but its handshake is done without a ready status: its hello is there long before the wait
+    std::thread::scope(|scope| {
+        scope.spawn(|| engine.open_bounded(&scratch.spec(), "user-1", json!({}), OpenBounds::default()));
+        until("the version 3 helper is ready", || engine.hello().is_some());
+        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+        engine.shutdown();
+    });
+}
+
 #[test]
 fn asks_of_an_idle_helper_hold_its_stop_off_only_while_they_wait() {
     let scratch = Scratch::new("asks");
@@ -325,7 +516,7 @@ fn a_slow_choice_of_the_helper_holds_up_only_the_opens_that_wait_for_it() {
             hello: None,
         }
     });
-    let engine = RemoteEngine::start(scratch.config(), scratch.conf("auto", None), None, chooser);
+    let engine = RemoteEngine::start(scratch.config(), scratch.conf("auto", None), None, chooser, HELLO_WAIT);
     let started = Instant::now();
     let bounds = OpenBounds {
         wait: Some(Duration::from_millis(200)),
@@ -384,6 +575,7 @@ fn a_helpers_devices_say_where_weights_are_held() {
                 free_bytes: None,
                 bf16: None,
                 integrated: None,
+                beats_cpu: None,
             });
         }
         hello
@@ -418,6 +610,24 @@ fn a_helpers_devices_say_where_weights_are_held() {
     );
     assert_eq!(held_on(&burn, None, DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
     assert_eq!(held_on(&burn, None, DeviceKind::Cpu, Some(&vulkan)), HeldOn::Cpu);
+    // ...and named, its Vulkan GPU is not candle's to run (the helper refuses the open): the CPU's plan
+    assert_eq!(
+        held_on(&candle, None, DeviceKind::Vulkan(0), Some(&vulkan)),
+        HeldOn::CandleCpu
+    );
+    // a helper with candle's Vulkan (the default helper, plans/Candle-Vulkan.md V6) runs it for ml@engine candle or
+    // auto, named or for device auto
+    let candle_vulkan = hello(TensorEngine::Candle, &["cpu", "vulkan"], DeviceKind::Vulkan(0));
+    assert_eq!(
+        held_on(&candle, None, DeviceKind::Vulkan(0), Some(&candle_vulkan)),
+        HeldOn::Gpu
+    );
+    for config in [&candle, &auto] {
+        assert_eq!(
+            held_on(config, None, DeviceKind::Auto, Some(&candle_vulkan)),
+            HeldOn::Gpu
+        );
+    }
     // ml@engine auto (plans/archive/ML-Helper.md H7): the Vulkan GPU on Burn, the CPU on candle's, which quantizes; a
     // row's burn-cpu on Flex
     assert_eq!(held_on(&auto, None, DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
@@ -471,6 +681,56 @@ fn a_helpers_devices_say_where_weights_are_held() {
         gpu_of(&integrated, &auto, None, DeviceKind::Vulkan(0)).map(|gpu| gpu.kind.name()),
         Some("vulkan:0".to_string())
     );
+    // candle's integrated GPU: auto takes it only when its ready status says it won its probe against the CPU (VK4)
+    let mut igpu = candle_vulkan.clone();
+    for device in &mut igpu.devices {
+        if device.kind.known() == Some(DeviceKind::Vulkan(0)) {
+            device.integrated = Some(true);
+        }
+    }
+    assert!(gpu_of(&igpu, &auto, None, DeviceKind::Auto).is_none(), "not weighed");
+    let status = |beats_cpu| Status {
+        devices: igpu
+            .devices
+            .iter()
+            .cloned()
+            .map(|mut device| {
+                if device.integrated == Some(true) {
+                    device.beats_cpu = Some(beats_cpu);
+                }
+                device
+            })
+            .collect(),
+        ..Status::default()
+    };
+    let mut lost = igpu.clone();
+    super::link::take_weighed(&mut lost, &status(false));
+    assert!(gpu_of(&lost, &auto, None, DeviceKind::Auto).is_none(), "lost: the CPU");
+    assert_eq!(held_on(&auto, None, DeviceKind::Auto, Some(&lost)), HeldOn::CandleCpu);
+    let mut won = igpu.clone();
+    super::link::take_weighed(&mut won, &status(true));
+    assert_eq!(
+        gpu_of(&won, &auto, None, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
+        Some("vulkan:0".to_string())
+    );
+    // auto's order: a CUDA GPU before a Vulkan one (the hello lists CUDA's first), a discrete Vulkan GPU before an
+    // integrated one that won
+    let mut both = hello(TensorEngine::Candle, &["cpu", "cuda", "vulkan"], DeviceKind::Cuda(0));
+    both.devices.extend(won.devices.iter().skip(1).cloned());
+    assert_eq!(
+        gpu_of(&both, &auto, None, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
+        Some("cuda:0".to_string())
+    );
+    // listed as the helper numbers them, discrete GPUs first: the integrated one that won is vulkan:1
+    let mut discrete = won.clone();
+    discrete.devices[1].kind = DeviceKind::Vulkan(1).into();
+    let mut card = candle_vulkan.devices[1].clone();
+    card.integrated = Some(false);
+    discrete.devices.insert(1, card);
+    assert_eq!(
+        gpu_of(&discrete, &auto, None, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
+        Some("vulkan:0".to_string())
+    );
     // a fit with nothing loaded: past the memory, most of what is free, or within it
     let config = EngineConfig::default();
     let memory = Memory {
@@ -485,4 +745,66 @@ fn a_helpers_devices_say_where_weights_are_held() {
     assert_eq!(fit_unloaded(&config, &need(2000), memory), Fit::TooLarge);
     assert_eq!(fit_unloaded(&config, &need(450), memory), Fit::Tight);
     assert_eq!(fit_unloaded(&config, &need(100), memory), Fit::Fits);
+}
+
+/// `moqui models` reads an integrated GPU's probe from the record the helper keeps, for the helper's revision, so it
+/// takes the device the helper's auto does (plans/Candle-Vulkan.md VK4).
+#[test]
+fn a_reader_takes_the_probe_from_the_record_for_the_helpers_revision() {
+    use moqui_ml_meta::device_probe::{verdict, ProbeKey, PROBE_VERSION};
+    let scratch = Scratch::new("record");
+    let kernels = scratch.0.join("models/.kernels");
+    let mut hello = Hello::new(link::SERVER_VERSION, TensorEngine::Candle);
+    hello.revision = Some("rev-a".to_string());
+    hello.built_with = vec!["cpu".to_string(), "vulkan".to_string()];
+    hello.devices = vec![DeviceInfo {
+        kind: DeviceKind::Vulkan(0).into(),
+        name: "AMD Radeon Graphics (RADV RAPHAEL_MENDOCINO)".to_string(),
+        total_bytes: None,
+        free_bytes: None,
+        bf16: None,
+        integrated: Some(true),
+        beats_cpu: None,
+    }];
+    let key = |revision: &str| ProbeKey {
+        gpu: "AMD Radeon Graphics (RADV RAPHAEL_MENDOCINO)".to_string(),
+        vendor_id: 0x1002,
+        device_id: 0,
+        driver: "radv".to_string(),
+        cpu: "cpu".to_string(),
+        threads: 12,
+        revision: revision.to_string(),
+        probe: PROBE_VERSION,
+    };
+    let mut none = hello.clone();
+    take_recorded_probes(&mut none, &kernels);
+    assert_eq!(none.devices[0].beats_cpu, None, "no record");
+    verdict(&kernels, &key("rev-b"), || {
+        Ok((Duration::from_millis(1), Duration::from_millis(10)))
+    });
+    let mut other = hello.clone();
+    take_recorded_probes(&mut other, &kernels);
+    assert_eq!(other.devices[0].beats_cpu, None, "another build's probe");
+    verdict(&kernels, &key("rev-a"), || {
+        Ok((Duration::from_millis(10), Duration::from_millis(1)))
+    });
+    take_recorded_probes(&mut hello, &kernels);
+    assert_eq!(hello.devices[0].beats_cpu, Some(false));
+    let config = EngineConfig {
+        per_device: true,
+        ..EngineConfig::default()
+    };
+    assert!(
+        gpu_of(&hello, &config, None, DeviceKind::Auto).is_none(),
+        "lost: the CPU"
+    );
+    assert!(
+        gpu_of(&other, &config, None, DeviceKind::Auto).is_none(),
+        "not weighed: the CPU"
+    );
+    other.devices[0].beats_cpu = Some(true);
+    assert!(
+        gpu_of(&other, &config, None, DeviceKind::Auto).is_some(),
+        "won: the GPU"
+    );
 }

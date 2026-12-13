@@ -354,7 +354,12 @@ impl Registry {
             }
             if let Some(text) = text_of(row, "apiConfigJson") {
                 match json_object(&text) {
-                    Ok(patch) => model.api_config = Some(patch),
+                    Ok(mut patch) => {
+                        if let Some(problem) = crate::conf::take_cache_key_flag(&mut patch) {
+                            self.problems.push(format!("LlmModel {id} apiConfigJson: {problem}"));
+                        }
+                        model.api_config = Some(patch);
+                    }
                     Err(problem) => self
                         .problems
                         .push(format!("LlmModel {id} apiConfigJson: {problem}; it is left out")),
@@ -413,6 +418,7 @@ impl Registry {
             if let Some(on) = flag_of(row, "sideCalls") {
                 behavior.no_side_calls = !on;
             }
+            set_some(&mut behavior.prompt_cache_key, flag_of(row, "promptCacheKey"));
             set_some(
                 &mut model.chars_per_token,
                 decimal_of(row, "charsPerToken").and_then(|value| value.to_string().parse().ok()),

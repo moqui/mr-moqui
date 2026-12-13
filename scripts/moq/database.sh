@@ -357,7 +357,7 @@ function hex_dec(h,    i, d, c, v) {
 # Cargo writes the fingerprint as 16 hex digits. The dep list stores that value little-endian.
 function hex_le_dec(h,    i, rev) {
     h = tolower(h)
-    if (h !~ /^[0-9a-f]{16}$/) return ""
+    if (h !~ ("^" HEX16 "$")) return ""
     rev = ""
     for (i = 7; i >= 0; i--) rev = rev substr(h, i * 2 + 1, 2)
     return hex_dec(rev)
@@ -368,7 +368,7 @@ function hex_le_dec(h,    i, rev) {
 function note_fp_file(path, hash,    hf, hline, dec) {
     hf = path
     sub(/\.json$/, "", hf)
-    if ((getline hline < hf) > 0 && hline ~ /^[0-9a-fA-F]{16}$/) {
+    if ((getline hline < hf) > 0 && tolower(hline) ~ ("^" HEX16 "$")) {
         dec = hex_le_dec(hline)
         if (dec == "") {
             close(hf)
@@ -407,7 +407,13 @@ function keep_build_scripts(    changed, i, n, h, m, j, rn, k) {
     } while (changed)
 }
 
-BEGIN { FS = "\t" }
+# Sixteen hex digits, spelled out: mawk (the default awk on Debian and Ubuntu) panics on {16} before an
+# optional group, and older mawk has no {n} intervals at all.
+BEGIN {
+    FS = "\t"
+    HEX16 = ""
+    for (i = 0; i < 16; i++) HEX16 = HEX16 "[0-9a-f]"
+}
 
 $1 == "K" {
     force[$2] = 1
@@ -645,19 +651,19 @@ function base(path) {
 }
 
 function dir_hash(name) {
-    if (match(name, /-[0-9a-f]{16}$/)) return substr(name, RSTART + 1, 16)
+    if (match(name, "-" HEX16 "$")) return substr(name, RSTART + 1, 16)
     return ""
 }
 
 function file_hash(name) {
-    if (match(name, /-[0-9a-f]{16}(\.[^.]*)?$/)) return substr(name, RSTART + 1, 16)
+    if (match(name, "-" HEX16 "([.][^.]*)?$")) return substr(name, RSTART + 1, 16)
     return ""
 }
 
 function file_stem(name,    stem) {
     if (file_hash(name) == "") return ""
     stem = name
-    sub(/-[0-9a-f]{16}(\.[^.]*)?$/, "", stem)
+    sub("-" HEX16 "([.][^.]*)?$", "", stem)
     if (name ~ /\.(rlib|rmeta|so|dylib|a|dll)$/ && stem ~ /^lib./) sub(/^lib/, "", stem)
     return stem
 }
@@ -676,7 +682,7 @@ function up(path) {
 
 # A unit directory of the build directory layout: build/<package>/<hash>.
 function is_unit(dir) {
-    return base(dir) ~ /^[0-9a-f]{16}$/ && base(up(up(dir))) == "build"
+    return base(dir) ~ ("^" HEX16 "$") && base(up(up(dir))) == "build"
 }
 
 # A path of the earlier layout goes whole (X) when the profile has units in the new layout.
@@ -685,7 +691,13 @@ function old_unit(line, path) {
     else print line
 }
 
-BEGIN { FS = "\t" }
+# Sixteen hex digits, spelled out: mawk (the default awk on Debian and Ubuntu) panics on {16} before an
+# optional group, and older mawk has no {n} intervals at all.
+BEGIN {
+    FS = "\t"
+    HEX16 = ""
+    for (i = 0; i < 16; i++) HEX16 = HEX16 "[0-9a-f]"
+}
 
 {
     mtime = $1 + 0
@@ -767,7 +779,7 @@ END {
             hash = dir_hash(base(dir))
             if (hash == "") continue
             pkg = base(dir)
-            sub(/-[0-9a-f]{16}$/, "", pkg)
+            sub("-" HEX16 "$", "", pkg)
         }
         kind = json_name[i]
         sub(/\.json$/, "", kind)

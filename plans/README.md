@@ -10,6 +10,18 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
 - [Future-Plans.md](Future-Plans.md): the plans for after v0.1.0 (Comms' next steps first), and a digest of the unbuilt proposals.
 - [Performance-Summary.md](Performance-Summary.md): digest of the performance plan, the recorded numbers and the Mantle USL audit.
 
+**Data model**
+- [Data-Model-Review.md](Data-Model-Review.md): the review of the whole data model before 0.1.0 (Dec 12, 2026;
+  analysis, eleven domain reads and decisions; nothing changed, no work started, and the user is letting it rest
+  before any begins, so a decision may still be revisited): where the model is against Moqui Java's (1,526 entities,
+  982 new), the rule for a change that is safe in a cluster on mixed versions, and what was decided for keys (natural
+  keys without the date for about 25 dated associations, a sequenced id for 15 and for dated settings rows), for
+  what becomes one (`RecordContent`, notes as communication events, one approval model, one operation receipt, the
+  framework's locks and counters), for the legacy entities nothing writes, for names and types, and the framework
+  support it needs (a model lint, a compatibility check, the audit log, the ETL). Each domain's detail, checked
+  against the services and screens, is in [data-model-review/](data-model-review/). Its section 11 lists the faults
+  in behavior the reads found on the way, the security ones first.
+
 **UI review plans**
 
 Full screen inventories, user workflows, verification maps and running records for the framework apps, without
@@ -31,6 +43,10 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   [artifact authoring](ui-review-dev-aide-authoring.md), including the guided terminal editors.
 
 **Phase 13: LLM, A2A and Assist**
+- The MCP server's prompts (procedure skills as Claude Code slash commands), resources (`moqui://` skills, the
+  Constitution, wiki pages, drive files and report panels) and MCP Apps (the `ui://` report chart and record card) are
+  built: [MCP-Resources-Prompts-Apps](archive/MCP-Resources-Prompts-Apps.md) (MP1 to MA2, Dec 11, 2026) is archived,
+  its live checks in [Testing-Needed](Testing-Needed.md).
 - [agent-code/](agent-code/README.md): the features and UI of T3 Code (a coding-agent workbench) on the agent runtime
   (design, Nov 22, 2026, not built): T3's threads, runs, turn items, projects, worktrees, checkpoints, providers and
   scheduled tasks mapped onto `AgentConversation`, `AgentRun` and the other agent entities; provider adapters for
@@ -82,6 +98,11 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 - [IronStone THREE](../runtime/components/addon/mr-three/plan/concept.md) (`mr-three`, Three-d Hosted-Roleplay Enterprise Ensuite): the 3D add-on on the three.js ecosystem, kept in its own component: 3D previews and later editors inside the business apps, and a game-like village UI laid over the qvt UI, with each division a building (a PASS front office open to the world, the BOSS back office behind a lock and privacy glass), a world grant for internal and external users, decorations that show real state, avatars, meeting rooms on the existing calls and distance audio. Its [technical design](../runtime/components/addon/mr-three/plan/design-technical.md) lists what the framework must gain, kept small and reusable (a socket for a component's own messages, a shell layer, model media types, changes to calls); the [world design](../runtime/components/addon/mr-three/plan/design-world.md) is a skeleton. Plan; nothing built.
 
 **Media and machine learning**
+- [Candle-Vulkan.md](Candle-Vulkan.md): Vulkan on candle for AMD, Intel and NVIDIA GPUs, in the default helper (plan,
+  2026-12-12; V0 to V7): our own backend in the fork on llama.cpp's Vulkan shaders, until level with llama.cpp's
+  Vulkan; Burn out of the packages and the default checks; `glslc` at build time, skipped with a warning; the
+  helper on another machine as a download, serving OpenAI's API (§6, RH1 to RH5). V0's baselines measured, the
+  user's decisions made (VK1 to VK6); V1 next.
 - [ML-Burn-Engine.md](ML-Burn-Engine.md): the built-in engine on Burn beside candle (plan, 2026-12-07; B1 to B5 and
   BE1 to BE10): `ec.ml` on Burn's Flex, Vulkan, CUDA and Metal, measured against candle; candle stays the default
   engine and Burn's backends are build options (BE5); Burn's main tracked on the branch `burn-update-0-23` (BE10);
@@ -96,6 +117,8 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   2026-12-10) is archived, with the engine in a CPU helper and optional candle CUDA and Burn Vulkan ones, each session
   on its device's engine, the 1.7B speech models as the GPU default, GPU memory in admission, a cheaper end of a live
   turn and the gateway's cache key; what is after it is in [Future-Plans](Future-Plans.md#machine-learning).
+- [Qwen4-Local.md](Qwen4-Local.md): Qwen4-35B-A3B on the built-in engine, on CUDA and the CPU (built; next steps in its §6), and
+  [Qwen4-Metal.md](Qwen4-Metal.md): the same on a 32 GB Mac's GPU (built 2026-12-12; what is open at its end).
 - The built-in ML engine is built: [Machine-Learning](archive/Machine-Learning.md) (M0b to M11, 2026-12-05 to
   2026-12-09) is archived, with `moqui-ml` and `ec.ml` on candle, the Qwen3 embedder, reranker, speech to text and
   text to speech, the speech worker, Assist in calls, transcripts, speech on the desktop and Android, and small chat

@@ -691,17 +691,28 @@ where
         } else {
             request.method().as_str()
         };
-        web.guard
-            .check(
-                remote.ip(),
-                client,
-                &host,
-                method,
-                request.uri().path(),
-                request.headers(),
-            )
-            .err()
-            .map(|refused| *refused.response)
+        let checked = web.guard.check(
+            remote.ip(),
+            client,
+            &host,
+            method,
+            request.uri().path(),
+            request.headers(),
+        );
+        match checked {
+            Err(refused) => Some(*refused.response),
+            Ok(()) => match web
+                .guard
+                .check_load(client, &host, request.uri().path(), request.headers())
+            {
+                Ok(Some(note)) => {
+                    request.extensions_mut().insert(note);
+                    None
+                }
+                Ok(None) => None,
+                Err(refused) => Some(*refused.response),
+            },
+        }
     };
     // a websocket, a git clone or push (which has its own idle timeout), an upload (whose screen has the
     // deadline once it has arrived), and a model call of the LLM gateway (whose own timeout bounds it, answered in

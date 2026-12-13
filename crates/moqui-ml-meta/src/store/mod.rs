@@ -24,20 +24,33 @@
 //!   `Range` request, and renamed into place only when its SHA-256 matches; a mismatch is removed and refused.
 //! - Only safetensors, GGUF and small JSON and text files are fetched; a pickle never is.
 //! - Every path is held to `ml@models-location` and `ml@model-roots`, symbolic links resolved.
+//! - **A catalog model's own files location** ([`Store::set_files_location`], its `LlmLocalModel.filesLocation`): its
+//!   files are read from, checked in, fetched into and removed from that directory in place of `<location>/<id>`, held
+//!   to it as the store's own are held to the store. The directory is the admin's: only the catalog's files are listed
+//!   there, a file there is never replaced or removed unless it is the catalog's (by its SHA-256), and the directory is
+//!   never made. The host checks the directory before it is set (it widens what the helper reads,
+//!   [`Store::check_files_use`] for what the store needs of it); one it refused leaves the model with no files at all
+//!   ([`StoreError::FilesLocation`]), never the store's. The store's clones share the locations.
+//! - [`download`]: the [`Fetch`] the server's outbound client and the standalone helper's `pull` share, over the
+//!   host's HTTP [`download::Transport`] (redirects followed https only, a resumed range checked, a stalled or stopped
+//!   download closed).
+//! - [`location`]: what may be a catalog model's own files location, checked by the server and the standalone helper.
 //! - [`hand`]: a model an admin adds from disk, and the hash its script is confirmed by.
 //! - [`need`]: the memory a model's weights take at the dtype it runs in, for the engine's admission check.
 //! - [`gguf`]: a GGUF's metadata, for a chat model's working memory.
 
+pub mod download;
 pub mod gguf;
 pub mod hand;
+pub mod location;
 pub mod need;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -47,7 +60,8 @@ use crate::catalog::{self, CatalogEntry, ModelFile};
 /// The suffix of a file being fetched.
 pub const PART: &str = ".part";
 
-/// How a host fetches a URL for [`Store::fetch`]: the server's HTTP client, a test's fake.
+/// How a host fetches a URL for [`Store::fetch`]: a [`download::Download`] over the server's or the helper's HTTP
+/// client, the desktop's own, a test's fake.
 pub trait Fetch {
     /// GETs `url` from byte `offset`: a `Range: bytes=<offset>-` request when `offset` is not 0. Before any data it
     /// calls [`Sink::begin`] with the offset the body starts at: `offset` when the server answered the range (206),
@@ -98,11 +112,13 @@ pub enum StoreError {
         need: u64,
         free: u64,
     },
-    /// Files missing or removed for not matching the catalog.
+    /// Files missing, removed for not matching the catalog, or (in a model's own files location, which is not the
+    /// store's to clear) left there not matching it.
     Verify {
         id: String,
         missing: Vec<String>,
         removed: Vec<(String, String)>,
+        kept: Vec<(String, String)>,
     },
     /// A fetched file whose SHA-256 is not the catalog's: removed.
     Mismatch {
@@ -136,6 +152,11 @@ pub enum StoreError {
     Busy {
         id: String,
     },
+    /// The model's own files location was refused: it has no files until that is put right or cleared.
+    FilesLocation {
+        id: String,
+        message: String,
+    },
 }
 
 impl fmt::Display for StoreError {
@@ -150,13 +171,21 @@ impl fmt::Display for StoreError {
                 mib(*need),
                 mib(*free)
             ),
-            StoreError::Verify { id, missing, removed } => {
+            StoreError::Verify {
+                id,
+                missing,
+                removed,
+                kept,
+            } => {
                 write!(f, "model '{id}' does not verify")?;
                 if !missing.is_empty() {
                     write!(f, "; missing: {}", missing.join(", "))?;
                 }
                 for (file, why) in removed {
                     write!(f, "; {file} removed: {why}")?;
+                }
+                for (file, why) in kept {
+                    write!(f, "; {file} is not the catalog's ({why}) and is left in the model's files location")?;
                 }
                 Ok(())
             }
@@ -172,6 +201,9 @@ impl fmt::Display for StoreError {
                 path.display()
             ),
             StoreError::NoModel { path, message } => write!(f, "{}: {message}", path.display()),
+            StoreError::FilesLocation { id, message } => {
+                write!(f, "model '{id}' has no files to read: {message}")
+            }
             StoreError::Busy { id } => write!(
                 f,
                 "model '{id}': a fetch of it is already running (in this process or another, such as moqui models fetch)"
@@ -225,12 +257,54 @@ pub enum Status {
 /// How much free space a directory's filesystem has; `None` when the system does not say.
 pub type FreeSpace = Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
 
-/// The model store at `ml@models-location`, with the other directories models may be added from.
+/// The model store at `ml@models-location`, with the other directories models may be added from, and the catalog
+/// models whose files are in a directory of their own.
 #[derive(Clone)]
 pub struct Store {
     location: PathBuf,
     roots: Vec<PathBuf>,
+    /// Catalog models' own files locations by id, shared by the store's clones.
+    files: Arc<RwLock<BTreeMap<String, Own>>>,
     free_space: FreeSpace,
+}
+
+/// A catalog model's own files location, as the host set it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Own {
+    /// The directory, the catalog's files (relative paths), which alone are listed there, and whether the directory
+    /// was a mount point (another disk's) when it was set.
+    At {
+        dir: PathBuf,
+        files: Vec<String>,
+        mount: bool,
+    },
+    /// Refused, and why: the model has no files.
+    Refused(String),
+}
+
+/// A catalog model's own files location as the host checked it: the directory, resolved, and whether it was a mount
+/// point (another disk's) then, so it is refused while nothing is mounted on it ([`is_mount_point`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnLocation {
+    pub dir: PathBuf,
+    pub mount: bool,
+}
+
+/// Whether `dir` is a mount point: on another device than its parent (Unix; never elsewhere).
+pub fn is_mount_point(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (fs::metadata(dir), fs::metadata(dir.join(".."))) {
+            (Ok(here), Ok(parent)) => here.dev() != parent.dev(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        false
+    }
 }
 
 impl fmt::Debug for Store {
@@ -238,6 +312,7 @@ impl fmt::Debug for Store {
         f.debug_struct("Store")
             .field("location", &self.location)
             .field("roots", &self.roots)
+            .field("files", &*self.files.read().unwrap_or_else(PoisonError::into_inner))
             .finish_non_exhaustive()
     }
 }
@@ -249,6 +324,7 @@ impl Store {
         Store {
             location: location.into(),
             roots,
+            files: Arc::new(RwLock::new(BTreeMap::new())),
             free_space: Arc::new(free_space),
         }
     }
@@ -268,13 +344,128 @@ impl Store {
         &self.roots
     }
 
-    /// The directory of model `id` (whether or not it is there).
+    /// The directory of model `id` (whether or not it is there): its own files location when it has one, else its
+    /// directory in the store; none when its own location was refused.
     pub fn model_dir(&self, id: &str) -> Result<PathBuf, StoreError> {
         catalog::check_id(id).map_err(|message| StoreError::Outside {
             path: PathBuf::from(id),
             message,
         })?;
-        Ok(self.location.join(id))
+        match self.own(id) {
+            Some(Own::At { dir, .. }) => Ok(dir),
+            Some(Own::Refused(message)) => Err(StoreError::FilesLocation {
+                id: id.to_string(),
+                message,
+            }),
+            None => Ok(self.location.join(id)),
+        }
+    }
+
+    fn own(&self, id: &str) -> Option<Own> {
+        self.files
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()
+    }
+
+    /// The directory a path of model `id` is held to: its own files location, else the store.
+    fn root_of(&self, id: &str) -> PathBuf {
+        self.files_location(id).unwrap_or_else(|| self.location.clone())
+    }
+
+    /// The directory catalog model `id`'s files are read from in place of its directory in the store, when it has one.
+    pub fn files_location(&self, id: &str) -> Option<PathBuf> {
+        match self.own(id)? {
+            Own::At { dir, .. } => Some(dir),
+            Own::Refused(_) => None,
+        }
+    }
+
+    /// Why catalog model `id`'s own files location was refused, when it was: it has no files until that changes.
+    pub fn files_refused(&self, id: &str) -> Option<String> {
+        match self.own(id)? {
+            Own::Refused(why) => Some(why),
+            Own::At { .. } => None,
+        }
+    }
+
+    /// Sets catalog model `entry`'s own files location: `Some(Ok(location))` a directory the host has checked,
+    /// `Some(Err(why))` one it refused (the model then has no files), `None` its directory in the store. Whether that
+    /// changed anything.
+    pub fn set_files_location(&self, entry: &CatalogEntry, location: Option<Result<OwnLocation, String>>) -> bool {
+        let mut files = self.files.write().unwrap_or_else(PoisonError::into_inner);
+        let own = location.map(|location| match location {
+            Ok(OwnLocation { dir, mount }) => Own::At {
+                dir,
+                files: entry.files.iter().map(|file| file.path.clone()).collect(),
+                mount,
+            },
+            Err(why) => Own::Refused(why),
+        });
+        match own {
+            Some(own) => files.insert(entry.id.clone(), own.clone()) != Some(own),
+            None => files.remove(&entry.id).is_some(),
+        }
+    }
+
+    /// Every catalog model's own files location that the helper could not read already, sorted, each once: those in
+    /// the store or one of `ml@model-roots` are read with them.
+    pub fn files_locations(&self) -> Vec<PathBuf> {
+        let readable: Vec<PathBuf> = std::iter::once(&self.location)
+            .chain(self.roots.iter())
+            .map(|root| root.canonicalize().unwrap_or_else(|_| root.clone()))
+            .collect();
+        let files = self.files.read().unwrap_or_else(PoisonError::into_inner);
+        let mut locations: Vec<PathBuf> = files
+            .values()
+            .filter_map(|own| match own {
+                Own::At { dir, .. } => Some(dir.clone()),
+                Own::Refused(_) => None,
+            })
+            .filter(|dir| !readable.iter().any(|root| dir.starts_with(root)))
+            .collect();
+        locations.sort();
+        locations.dedup();
+        locations
+    }
+
+    /// What the store needs of `real`, a resolved directory, as catalog model `id`'s own files location: not the
+    /// store itself nor holding it, not in the store's directory of another model (`is_model`) or a hidden one of the
+    /// store's (its `.kernels`), and not another model's own files location, in one or holding one.
+    pub fn check_files_use(&self, id: &str, real: &Path, is_model: impl Fn(&str) -> bool) -> Result<(), String> {
+        let store = self.location.canonicalize().unwrap_or_else(|_| self.location.clone());
+        let shown = real.display();
+        if store.starts_with(real) {
+            return Err(format!(
+                "the files location {shown} is the models location {} or holds it",
+                store.display()
+            ));
+        }
+        if let Ok(inside) = real.strip_prefix(&store) {
+            let first = inside
+                .components()
+                .next()
+                .map(|part| part.as_os_str().to_string_lossy().to_string())
+                .unwrap_or_default();
+            if first.starts_with('.') || (first != id && is_model(&first)) {
+                return Err(format!(
+                    "the files location {shown} is in the models location's {first}, which is another model's"
+                ));
+            }
+        }
+        let files = self.files.read().unwrap_or_else(PoisonError::into_inner);
+        for (other, own) in files.iter().filter(|(other, _)| *other != id) {
+            if let Own::At { dir, .. } = own {
+                if dir.starts_with(real) || real.starts_with(dir) {
+                    return Err(format!(
+                        "the files location {shown} is, is in or holds the files location of model {other} ({})",
+                        dir.display()
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The path of a catalog file in model `id`'s directory.
@@ -287,46 +478,108 @@ impl Store {
         Ok(dir.join(file))
     }
 
-    /// The model directories there are, by id; a directory whose name is not an id, and hidden ones, are left out.
+    /// The model directories there are, by id, with each catalog model's own files location that is there in place of
+    /// its directory in the store (only the catalog's files there, each with a fetch's part); a directory whose name is
+    /// not an id, and hidden ones, are left out.
     pub fn list(&self) -> Vec<Installed> {
-        let Ok(entries) = fs::read_dir(&self.location) else {
-            return Vec::new();
+        let installed_at = |id: String, dir: PathBuf, mut files: Vec<(String, u64)>| {
+            files.sort();
+            let bytes = files.iter().map(|(_, size)| size).sum();
+            let partial = files.iter().any(|(path, _)| path.ends_with(PART));
+            Installed {
+                id,
+                dir,
+                files,
+                bytes,
+                partial,
+            }
         };
-        let mut installed: Vec<Installed> = entries
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
-            .filter_map(|entry| {
-                let id = entry.file_name().to_str()?.to_string();
-                catalog::check_id(&id).ok()?;
-                let dir = entry.path();
-                let mut files = Vec::new();
-                walk(&dir, "", &mut files);
-                files.sort();
-                let bytes = files.iter().map(|(_, size)| size).sum();
-                let partial = files.iter().any(|(path, _)| path.ends_with(PART));
-                Some(Installed {
-                    id,
-                    dir,
-                    files,
-                    bytes,
-                    partial,
-                })
+        let own = self.files.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let mut installed: Vec<Installed> = fs::read_dir(&self.location)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+                    .filter_map(|entry| {
+                        let id = entry.file_name().to_str()?.to_string();
+                        catalog::check_id(&id).ok()?;
+                        if matches!(own.get(&id), Some(Own::At { .. })) {
+                            return None;
+                        }
+                        let mut files = Vec::new();
+                        walk(&entry.path(), "", &mut files);
+                        Some(installed_at(id, entry.path(), files))
+                    })
+                    .collect()
             })
-            .collect();
+            .unwrap_or_default();
+        for (id, own) in own {
+            let Own::At { dir, files: names, .. } = own else {
+                continue;
+            };
+            if !dir.is_dir() {
+                continue;
+            }
+            let mut files = Vec::new();
+            let real_dir = dir.canonicalize().ok();
+            for name in names {
+                let path = dir.join(&name);
+                if !held_in(&path, real_dir.as_deref()) {
+                    continue;
+                }
+                for (shown, at) in [
+                    (name.clone(), path.clone()),
+                    (format!("{name}{PART}"), part_path(&path)),
+                ] {
+                    if let Some(meta) = fs::symlink_metadata(&at).ok().filter(|meta| meta.is_file()) {
+                        files.push((shown, meta.len()));
+                    }
+                }
+            }
+            installed.push(installed_at(id, dir, files));
+        }
         installed.sort_by(|a, b| a.id.cmp(&b.id));
         installed
     }
 
     /// How `entry` stands by its files' sizes (quick: no hashing).
     pub fn status(&self, entry: &CatalogEntry) -> Status {
+        match self.model_dir(&entry.id) {
+            Ok(dir) => self.status_in(&dir, entry, self.files_location(&entry.id).is_some()),
+            Err(_) => Status::Missing,
+        }
+    }
+
+    /// How `entry` stands in its directory in the store, whatever its own files location: what is left there.
+    pub fn status_in_store(&self, entry: &CatalogEntry) -> Status {
+        match catalog::check_id(&entry.id) {
+            Ok(()) => self.status_in(&self.location.join(&entry.id), entry, false),
+            Err(_) => Status::Missing,
+        }
+    }
+
+    /// How `entry` stands in `dir`; in a model's own files location (`own`) a link is not one of its files, nor is a
+    /// file whose directory leads out of it (as Verify and the helper find them).
+    fn status_in(&self, dir: &Path, entry: &CatalogEntry, own: bool) -> Status {
         let mut have = 0;
         let mut complete = true;
+        let real_dir = own.then(|| dir.canonicalize().ok()).flatten();
         for file in &entry.files {
-            let Ok(path) = self.file_path(&entry.id, &file.path) else {
+            if catalog::check_relative_path(&file.path).is_err() {
                 return Status::Missing;
+            }
+            let path = dir.join(&file.path);
+            if own && !held_in(&path, real_dir.as_deref()) {
+                complete = false;
+                continue;
+            }
+            let meta = if own {
+                fs::symlink_metadata(&path).ok().filter(fs::Metadata::is_file)
+            } else {
+                fs::metadata(&path).ok()
             };
-            match fs::metadata(&path) {
-                Ok(meta) if meta.len() == file.size => have += file.size,
+            match meta {
+                Some(meta) if meta.len() == file.size => have += file.size,
                 _ => {
                     complete = false;
                     have += part_len(&path).min(file.size);
@@ -343,13 +596,22 @@ impl Store {
         }
     }
 
-    /// Checks each of `entry`'s files by size and then SHA-256. A file of the wrong size or hash is removed, and the
-    /// model refused naming each file and why.
+    /// Checks each of `entry`'s files by size and then SHA-256. A file of the wrong size or hash is removed (left in
+    /// place in the model's own files location), and the model refused naming each file and why.
     pub fn verify(&self, entry: &CatalogEntry) -> Result<(), StoreError> {
+        let own = self.files_location(&entry.id).is_some();
         let mut missing = Vec::new();
         let mut removed = Vec::new();
+        let mut kept = Vec::new();
         for file in &entry.files {
             let path = self.file_path(&entry.id, &file.path)?;
+            if own && fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                kept.push((
+                    file.path.clone(),
+                    "a symbolic link, which is not read in a files location".to_string(),
+                ));
+                continue;
+            }
             let meta = match fs::metadata(&path) {
                 Ok(meta) => meta,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -358,7 +620,7 @@ impl Store {
                 }
                 Err(e) => return Err(io_error(&path)(e)),
             };
-            self.held(&path, &self.location)?;
+            self.held(&path, &self.root_of(&entry.id))?;
             let why = if meta.len() == file.size {
                 let actual = sha256_file(&path)?;
                 (actual != file.sha256).then(|| format!("SHA-256 {actual} is not the catalog's {}", file.sha256))
@@ -366,24 +628,41 @@ impl Store {
                 Some(format!("{} bytes, the catalog says {}", meta.len(), file.size))
             };
             if let Some(why) = why {
-                fs::remove_file(&path).map_err(io_error(&path))?;
-                removed.push((file.path.clone(), why));
+                if own {
+                    kept.push((file.path.clone(), why));
+                } else {
+                    fs::remove_file(&path).map_err(io_error(&path))?;
+                    removed.push((file.path.clone(), why));
+                }
             }
         }
-        if missing.is_empty() && removed.is_empty() {
+        if missing.is_empty() && removed.is_empty() && kept.is_empty() {
             Ok(())
         } else {
             Err(StoreError::Verify {
                 id: entry.id.clone(),
                 missing,
                 removed,
+                kept,
             })
         }
     }
 
-    /// Removes model `id`'s directory and everything in it.
+    /// Removes model `id`'s directory in the store and everything in it. A model with its own files location is
+    /// refused: [`Store::remove_entry`] removes its catalog files there.
     pub fn remove(&self, id: &str) -> Result<(), StoreError> {
-        let dir = self.model_dir(id)?;
+        if let Some(own) = self.files_location(id) {
+            return Err(StoreError::Outside {
+                path: own,
+                message: format!("the files location of model '{id}', not a directory of the store"),
+            });
+        }
+        catalog::check_id(id).map_err(|message| StoreError::Outside {
+            path: PathBuf::from(id),
+            message,
+        })?;
+        // its directory in the store, also when its own files location was refused (what is left there)
+        let dir = self.location.join(id);
         if !dir.exists() {
             return Ok(());
         }
@@ -396,6 +675,75 @@ impl Store {
             });
         }
         fs::remove_dir_all(&real).map_err(io_error(&real))
+    }
+
+    /// Removes `entry`'s files: its directory in the store, or in its own files location only the catalog's files (by
+    /// size and SHA-256), with a fetch's parts and lock, leaving the directory and anything else in it. Answers the
+    /// files left there for not being the catalog's, and why.
+    pub fn remove_entry(&self, entry: &CatalogEntry) -> Result<Vec<(String, String)>, StoreError> {
+        let Some(own) = self.files_location(&entry.id) else {
+            return self.remove(&entry.id).map(|()| Vec::new());
+        };
+        let mut kept = Vec::new();
+        if !own.is_dir() {
+            return Ok(kept);
+        }
+        let gone = |path: &Path| match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io_error(path)(e)),
+            _ => Ok(()),
+        };
+        for file in &entry.files {
+            let path = self.file_path(&entry.id, &file.path)?;
+            if let Some(parent) = path.parent().filter(|parent| parent.exists()) {
+                self.held(parent, &own)?;
+            }
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if !meta.is_file() => kept.push((file.path.clone(), "not a file".to_string())),
+                Ok(meta) if meta.len() != file.size => kept.push((
+                    file.path.clone(),
+                    format!("{} bytes, the catalog says {}", meta.len(), file.size),
+                )),
+                Ok(_) => {
+                    let actual = sha256_memo(&path)?;
+                    if actual == file.sha256 {
+                        gone(&path)?;
+                    } else {
+                        kept.push((
+                            file.path.clone(),
+                            format!("SHA-256 {actual} is not the catalog's {}", file.sha256),
+                        ));
+                    }
+                }
+                Err(_) => {}
+            }
+            gone(&part_path(&path))?;
+        }
+        gone(&own.join(FETCH_LOCK))?;
+        Ok(kept)
+    }
+
+    /// Refuses a model's own files location `dir` that was another disk's mount point when it was set and is no longer
+    /// one (nothing is mounted on it: its directory is the disk's beneath).
+    fn still_mounted(&self, id: &str, dir: &Path) -> Result<(), StoreError> {
+        match self.own(id) {
+            Some(Own::At { mount: true, .. }) if !is_mount_point(dir) => Err(StoreError::FilesLocation {
+                id: id.to_string(),
+                message: format!(
+                    "its files location {} was another disk's mount point when it was set, and nothing is mounted on \
+                     it now",
+                    dir.display()
+                ),
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    /// The own files location of catalog model `id` as it was set, when it has one.
+    pub fn own_location(&self, id: &str) -> Option<OwnLocation> {
+        match self.own(id)? {
+            Own::At { dir, mount, .. } => Some(OwnLocation { dir, mount }),
+            Own::Refused(_) => None,
+        }
     }
 
     /// Fetches `entry`'s files that are not already there and right, each into `<file>.part`, resuming a part left
@@ -415,23 +763,58 @@ impl Store {
                 reason,
             })?;
         }
-        fs::create_dir_all(&dir).map_err(io_error(&dir))?;
-        self.held(&dir, &self.location)?;
+        // a files location of its own is made by its owner, never here (a disk not mounted leaves an empty directory
+        // where it would be)
+        self.still_mounted(&entry.id, &dir)?;
+        if self.files_location(&entry.id).is_some() {
+            if !dir.is_dir() {
+                return Err(StoreError::Outside {
+                    path: dir,
+                    message: format!("the files location of model '{}' is not a directory", entry.id),
+                });
+            }
+        } else {
+            fs::create_dir_all(&dir).map_err(io_error(&dir))?;
+        }
+        self.held(&dir, &self.root_of(&entry.id))?;
         // Another process (the server and `moqui models fetch`) never writes the same parts: an OS lock on the
         // model's lock file, held until the fetch returns.
         let _locked = lock_fetch(&dir, &entry.id)?;
         // What is to fetch: a file of the right size and hash is kept; any other is fetched again.
+        let own = self.files_location(&entry.id).is_some();
         let mut todo: Vec<(&ModelFile, PathBuf)> = Vec::new();
         for file in &entry.files {
             let path = self.file_path(&entry.id, &file.path)?;
             if let Some(parent) = path.parent() {
+                // held before anything is made under it, and again once made (a link made meanwhile)
+                let mut existing = parent;
+                while !existing.exists() {
+                    existing = existing.parent().unwrap_or(&dir);
+                }
+                self.held(existing, &dir)?;
+                // never a directory made on the disk beneath an unmounted one
+                self.still_mounted(&entry.id, &dir)?;
                 fs::create_dir_all(parent).map_err(io_error(parent))?;
                 self.held(parent, &dir)?;
             }
-            if fs::metadata(&path).is_ok_and(|m| m.len() == file.size) && sha256_file(&path)? == file.sha256 {
-                continue;
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_file() && meta.len() == file.size && sha256_file(&path)? == file.sha256 => {
+                    continue;
+                }
+                // the model's own files location is the admin's: a file there that is not the catalog's is theirs
+                Ok(_) if own => {
+                    return Err(StoreError::Refused {
+                        path: file.path.clone(),
+                        reason: format!(
+                            "{} is in the files location of model '{}' and is not the catalog's file, so it is not \
+                             replaced: move it away, or clear the location",
+                            path.display(),
+                            entry.id
+                        ),
+                    })
+                }
+                _ => todo.push((file, path)),
             }
-            todo.push((file, path));
         }
         let total: u64 = todo.iter().map(|(file, _)| file.size).sum();
         let need: u64 = todo
@@ -449,6 +832,8 @@ impl Store {
         }
         let mut done_before = 0;
         for (file, path) in todo {
+            // a disk taken away during a long download is not filled beneath, file by file
+            self.still_mounted(&entry.id, &dir)?;
             self.fetch_file(entry, file, &path, fetch, done_before, total, progress)?;
             done_before += file.size;
         }
@@ -467,11 +852,20 @@ impl Store {
         progress: &mut dyn FnMut(&Progress) -> bool,
     ) -> Result<(), StoreError> {
         let part = part_path(path);
-        // A link or a directory at the part's name is not ours to write through: it goes, and the fetch starts over.
-        if fs::symlink_metadata(&part).is_ok_and(|m| !m.file_type().is_file()) {
-            fs::remove_file(&part)
-                .or_else(|_| fs::remove_dir_all(&part))
-                .map_err(io_error(&part))?;
+        // A link at the part's name is not ours to write through: it goes (the link alone), and the fetch starts over;
+        // anything else there that is not a file (a directory) is not the store's to remove.
+        match fs::symlink_metadata(&part) {
+            Ok(meta) if meta.file_type().is_symlink() => fs::remove_file(&part).map_err(io_error(&part))?,
+            Ok(meta) if !meta.is_file() => {
+                return Err(StoreError::Refused {
+                    path: file.path.clone(),
+                    reason: format!(
+                        "{} is there and is not a file, so the download is not written",
+                        part.display()
+                    ),
+                })
+            }
+            _ => {}
         }
         let mut offset = part_len(path);
         if offset > file.size {
@@ -479,12 +873,15 @@ impl Store {
             offset = 0;
         }
         if offset < file.size {
-            let mut out = OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(false)
-                .open(&part)
-                .map_err(io_error(&part))?;
+            let mut options = OpenOptions::new();
+            options.create(true).write(true).truncate(false);
+            // never through a link put at the part's name after the check above
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
+            }
+            let mut out = options.open(&part).map_err(io_error(&part))?;
             out.set_len(offset).map_err(io_error(&part))?;
             out.seek(SeekFrom::Start(offset)).map_err(io_error(&part))?;
             let mut sink = PartSink {
@@ -616,6 +1013,17 @@ impl Sink for PartSink<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether the directory of `path` resolves inside `real_dir` (itself resolved; none is never): a link on the way out
+/// of it is not followed.
+fn held_in(path: &Path, real_dir: Option<&Path>) -> bool {
+    let Some(real_dir) = real_dir else {
+        return false;
+    };
+    path.parent()
+        .and_then(|parent| parent.canonicalize().ok())
+        .is_some_and(|parent| parent.starts_with(real_dir))
 }
 
 fn part_path(path: &Path) -> PathBuf {

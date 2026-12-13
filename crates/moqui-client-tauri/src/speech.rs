@@ -140,6 +140,69 @@ pub async fn speech_speak(
     .await
 }
 
+/// The readings the page stopped ([`speech_speak_stop`]) while [`speech_speak_stream`] made them, by the page's id; a
+/// stream takes its id out as it ends, and the set is kept to the last few.
+static STOPPED: std::sync::Mutex<std::collections::BTreeSet<u64>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+/// The most stopped ids kept (a stop that came after its reading ended stays until pushed out).
+const STOPPED_KEPT: usize = 64;
+
+fn stopped(id: u64) -> bool {
+    moqui_lib::sync::lock(&STOPPED).contains(&id)
+}
+
+/// `text` read aloud as the model makes it: each piece of audio (16-bit 24 kHz mono samples in base64) sent to
+/// `on_audio` as it comes, the first within a fraction of a second, so the page plays it as it is made. `id` is the
+/// page's for [`speech_speak_stop`]. Answers `{model, millis, firstMillis, stopped}` once it has all been sent.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn speech_speak_stream(
+    app: AppHandle,
+    webview: Webview,
+    nonce: Option<String>,
+    text: String,
+    voice: Option<String>,
+    id: u64,
+    on_audio: tauri::ipc::Channel<String>,
+) -> Result<Value, String> {
+    let speech = shell_speech(&app, &webview, nonce.as_deref())?;
+    if text.len() > speech::MAX_SPEAK_CHARS * 4 {
+        return Err("The text is too long".to_string());
+    }
+    blocking(move || {
+        let mut gone = false;
+        let spoken = speech.speak_frames(&text, voice.as_deref(), &mut |frame| {
+            // stopped by the page, or the page is gone: the model stops, and nothing more is sent
+            gone = gone || stopped(id) || on_audio.send(speech::pcm16_le_base64(frame)).is_err();
+            !gone
+        });
+        let was_stopped = moqui_lib::sync::lock(&STOPPED).remove(&id) || gone;
+        match spoken {
+            Ok(spoken) => Ok(json!({
+                "model": spoken.model,
+                "millis": spoken.millis,
+                "firstMillis": spoken.first_millis,
+                "stopped": was_stopped,
+            })),
+            Err(_) if was_stopped => Ok(json!({ "stopped": true })),
+            Err(error) => Err(error),
+        }
+    })
+    .await
+}
+
+/// Stop the reading [`speech_speak_stream`] makes for the page's `id`.
+#[tauri::command]
+pub async fn speech_speak_stop(app: AppHandle, webview: Webview, nonce: Option<String>, id: u64) -> Result<(), String> {
+    shell_speech(&app, &webview, nonce.as_deref())?;
+    let mut ids = moqui_lib::sync::lock(&STOPPED);
+    ids.insert(id);
+    while ids.len() > STOPPED_KEPT {
+        ids.pop_first();
+    }
+    Ok(())
+}
+
 /// The device's speech models: `action` `list` (the default), `download` (asked for by the person, with `id`; with
 /// `wifiOnly`, on the phone it waits for an unmetered network), `cancel` or `remove` (with `id`). Answers the list after
 /// the action ([`models_json`]).

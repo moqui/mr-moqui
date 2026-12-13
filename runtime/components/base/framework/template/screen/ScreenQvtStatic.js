@@ -1070,6 +1070,8 @@
                 const textLink = st.textLinks || linkType === "anchor" || (st.inList && linkType !== "anchor-button");
                 const attrs = Object.assign({ ":href": href, ":disable": disable, ":aria-label": accessibleLabel, target: at(n, "target-window") || null, "load-id": at(n, "dynamic-load-id") || null, class: textLink ? cls("m-link-text", style) : null }, confirmAttr);
                 if (!toScreen) {
+                    // a transition (a download) is the browser's to follow, as in ScreenQvt
+                    if (found && found.isTransition) attrs["data-browser-navigation"] = true;
                     attrs[":href"] = "(" + disable + ")?undefined:(" + href + ")";
                     attrs[":aria-disabled"] = disable;
                     attrs[":tabindex"] = "(" + disable + ")?-1:undefined";

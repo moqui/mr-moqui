@@ -209,10 +209,12 @@ fn a_script_location_is_a_file_of_a_loaded_component_and_nothing_else() {
     }
 }
 
+/// The server's downloads are moqui-ml-meta's `Download` (its own tests: redirects, ranges, the stop) on the outbound
+/// client.
 #[test]
-fn a_download_is_https_only_and_a_redirect_is_resolved_against_its_url() {
+fn a_download_is_https_only() {
     struct Nothing;
-    impl Sink for Nothing {
+    impl moqui_ml_meta::store::Sink for Nothing {
         fn begin(&mut self, _from: u64) -> std::io::Result<()> {
             Ok(())
         }
@@ -220,26 +222,12 @@ fn a_download_is_https_only_and_a_redirect_is_resolved_against_its_url() {
             Ok(())
         }
     }
+    use moqui_ml_meta::store::Fetch;
     let refused = HttpFetch::default()
         .get("http://models.example/a.json", 0, &mut Nothing)
         .unwrap_err();
     assert!(refused.contains("is not https"), "{refused}");
-    assert_eq!(
-        joined(
-            "https://huggingface.co/Qwen/x/resolve/abc/model.safetensors",
-            "https://cdn.example/f?sig=1"
-        )
-        .unwrap(),
-        "https://cdn.example/f?sig=1"
-    );
-    assert_eq!(
-        joined(
-            "https://huggingface.co/Qwen/x/resolve/abc/model.safetensors",
-            "/api/blob/1"
-        )
-        .unwrap(),
-        "https://huggingface.co/api/blob/1"
-    );
+    assert_eq!(Outbound.reason(404), "Not Found");
 }
 
 #[test]
@@ -278,22 +266,60 @@ fn a_setting_that_does_not_read_fails_closed() {
     assert!(read(&[]).refusal.is_none());
 }
 
+/// A catalog model's own files location widens what the sandboxed helper reads: an absolute path to a directory there
+/// is, resolved, and never the runtime (or above it, or in it outside the models location); the scratch directory is
+/// let past [`denied`], which has its own test.
 #[test]
-fn a_download_stops_when_its_flag_is_set_or_no_byte_comes_and_a_resumed_range_is_checked() {
-    let stop = Arc::new(AtomicBool::new(false));
-    let last = Arc::new(Mutex::new(Instant::now()));
-    let abort = download_abort(Some(Arc::clone(&stop)), Duration::from_millis(50), Arc::clone(&last));
-    assert!(!abort.is_aborted());
-    stop.store(true, Ordering::SeqCst);
-    assert!(abort.is_aborted(), "the engine stopped");
-    let stalled = download_abort(None, Duration::from_millis(50), Arc::clone(&last));
-    std::thread::sleep(Duration::from_millis(80));
-    assert!(stalled.is_aborted(), "no byte for the stall time");
-    *last.lock().unwrap() = Instant::now();
-    assert!(!stalled.is_aborted(), "a byte came");
-
-    let headers = |value: &str| vec![("Content-Range".to_string(), value.to_string())];
-    assert_eq!(range_start(&headers("bytes 1000-1999/2000")), Some(1000));
-    assert_eq!(range_start(&headers("bytes */2000")), None);
-    assert_eq!(range_start(&[]), None);
+fn a_files_location_is_an_existing_directory_outside_the_system_and_the_runtime() {
+    let scratch = Scratch::new("files-location");
+    allow_test_root(&scratch.0);
+    let runtime = scratch.0.join("runtime");
+    let models = runtime.join("models");
+    for dir in ["runtime/models/qwen4", "runtime/conf", "disk/qwen4"] {
+        std::fs::create_dir_all(scratch.0.join(dir)).unwrap();
+    }
+    scratch.write("disk/file.gguf", "x");
+    let check = |text: &str| check_files_location(text, &runtime, &models);
+    let real = |path: &str| scratch.0.join(path).canonicalize().unwrap();
+    let disk = scratch.0.join("disk/qwen4");
+    assert_eq!(check(&format!(" {} ", disk.display())), Ok(real("disk/qwen4")));
+    assert_eq!(
+        check(&models.join("qwen4").display().to_string()),
+        Ok(real("runtime/models/qwen4"))
+    );
+    let refused = |text: &str, why: &str| {
+        let error = check(text).expect_err(text);
+        assert!(error.contains(why), "{text}: {error}");
+    };
+    refused("disk/qwen4", "not an absolute path");
+    refused(&scratch.0.join("disk/gone").display().to_string(), "is not there");
+    refused(
+        &scratch.0.join("disk/file.gguf").display().to_string(),
+        "not a directory",
+    );
+    refused("/", "whole file system");
+    for system in ["/etc", "/usr", "/usr/share", "/proc", "/sys", "/dev"] {
+        if Path::new(system).is_dir() {
+            refused(system, "system's");
+        }
+    }
+    refused(&runtime.display().to_string(), "runtime directory");
+    refused(&runtime.join("conf").display().to_string(), "runtime directory");
+    refused(&scratch.0.display().to_string(), "runtime directory");
+    #[cfg(unix)]
+    {
+        // a link is followed: to the system it is refused, elsewhere it is its target
+        std::os::unix::fs::symlink("/etc", scratch.0.join("etc-link")).unwrap();
+        refused(&scratch.0.join("etc-link").display().to_string(), "/etc");
+        std::os::unix::fs::symlink(&disk, scratch.0.join("disk-link")).unwrap();
+        assert_eq!(
+            check(&scratch.0.join("disk-link").display().to_string()),
+            Ok(real("disk/qwen4"))
+        );
+        std::os::unix::fs::symlink(runtime.join("conf"), scratch.0.join("disk/conf-link")).unwrap();
+        refused(
+            &scratch.0.join("disk/conf-link").display().to_string(),
+            "runtime directory",
+        );
+    }
 }

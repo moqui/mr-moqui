@@ -155,6 +155,46 @@
             <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
             <reasoning level="max">{"output_config":{"effort":"xhigh"}}</reasoning>
         </model>
+        <!-- Qwen4 35B-A3B on the built-in engine (the framework's local endpoint, the catalog's
+            qwen4-35b-a3b-ud-q4_k_xl in runtime/models), for the dev instance and the live agent evals (its id is their
+            llm-profile name): the CUDA helper (moq build with ml-helper cuda) on two 16 GB GPUs. Its chat template's
+            reasoning efforts are off, low, high and xhigh (thinking with any but off); the conf has no xhigh level, so
+            max sends it. No price. -->
+        <model id="qwen4" endpoint="local" name="qwen4-35b-a3b-ud-q4_k_xl" tier="balanced" context-window="131072"
+                max-output="16000">
+            <reasoning level="none">{"reasoning_effort":"off"}</reasoning>
+            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="medium">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
+        </model>
+        <!-- The same model at about 4 bits for a Mac with 32 GB of memory, whole on its GPU (Metal, in the CPU helper):
+            the catalog's qwen4-35b-a3b-ud-iq4_nl, 65536 tokens of context (plans/Qwen4-Metal.md). -->
+        <model id="qwen4-iq4" endpoint="local" name="qwen4-35b-a3b-ud-iq4_nl" tier="balanced" context-window="65536"
+                max-output="8000">
+            <reasoning level="none">{"reasoning_effort":"off"}</reasoning>
+            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="medium">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
+        </model>
+        <!-- The same Qwen4 on a remote helper on this machine: moqui-ml-helper serve listening on 127.0.0.1:8090 and
+            offering qwen4-35b-a3b-ud-q4_k_xl, an endpoint of the chat-completions protocol (docs/interfaces/Ml-Helper.md,
+            "A server on a remote helper", with the helper's settings and the eval's command); the live agent evals'
+            llm-profile qwen4-remote, skipped while nothing answers there. The helper gives the model its catalog
+            levels' reasoning_effort for each of OpenAI's efforts, so the levels here are those efforts (OpenAI's
+            names), max xhigh; prompt-cache-key sends each conversation's id, which keeps its cache on the helper. A
+            helper started with keys takes one: moqui_conf__llm_facade__endpoint__LOCAL_REMOTE__api_key in
+            runtime/.env. -->
+        <endpoint id="local-remote" protocol="chat-completions" url="http://127.0.0.1:8090" api-key=""/>
+        <model id="qwen4-remote" endpoint="local-remote" name="qwen4-35b-a3b-ud-q4_k_xl" tier="balanced"
+                context-window="131072" max-output="16000" prompt-cache-key="true">
+            <reasoning level="none">{"reasoning_effort":"none"}</reasoning>
+            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="medium">{"reasoning_effort":"medium"}</reasoning>
+            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
+        </model>
         <!-- Example settings for Qwen in LM Studio, with the content of calls kept for testing:
         <model id="default" endpoint="default" name="qwen3.8-27b-imatrix-nvfp4-mtp" tier="balanced" context-window="32768"
                 max-output="6144" prompt-variant="small" result-cap-chars="4000" list-limit="10" reasoning-replay="none"

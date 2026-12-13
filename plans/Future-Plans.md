@@ -410,7 +410,8 @@ From [Machine-Learning](archive/Machine-Learning.md), built through M11 on 2026-
 speech worker, Assist in calls, transcripts, speech on the desktop and Android, small chat models and the gateway's
 chat for them. The Burn engine's own plan, [ML-Burn-Engine](ML-Burn-Engine.md), stays open (Burn's main on the
 branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved here on 2026-12-09:
-- **A 30B class model for Assist** (D26, [§2.11](archive/Machine-Learning.md#211-chat-models)). Assist's main model
+- **A 30B class model for Assist** (D26, [§2.11](archive/Machine-Learning.md#211-chat-models); since 2026-12-11
+  Qwen4-35B-A3B on one GPU and the CPU, [Qwen4-Local](Qwen4-Local.md)). Assist's main model
   stays on an endpoint until one is measured against llama.cpp as §2.11's small models were. It needs a
   mixture-of-experts architecture in `weights/hf.rs` and `ml/lib/transformer.js` (Qwen3-30B-A3B is `qwen3moe`), and
   either a GPU of 24 GB or more (this machine's RTX 5070 Ti has 16) or a model split across devices (below).
@@ -481,8 +482,9 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
 - **A2A server**: OIDC JWT authentication, and with it `openIdConnect` on the card (large: `a2a/mod.rs`,
   `a2a/card.rs`, the JWKS code of `moqui-host/src/sso.rs`); tenants in the HTTP+JSON paths (medium, `a2a/`).
 - **MCP server**: OAuth 2.1 with Moqui as the authorization server, protected resource metadata and JWT validation
-  (large: `mcp/mod.rs`, new host routes); `subscriptions/listen` and `listChanged`, resources and prompts, progress
-  notifications, SSE answers (medium each, `mcp/server.rs`); the legacy `initialize` protocol (2025-11-25 and earlier)
+  (large: `mcp/mod.rs`, new host routes); `subscriptions/listen` and `listChanged`, progress notifications, SSE answers
+  (medium each, `mcp/server.rs`; resources, prompts and MCP Apps are built,
+  [MCP-Resources-Prompts-Apps](archive/MCP-Resources-Prompts-Apps.md)); the legacy `initialize` protocol (2025-11-25 and earlier)
   for older clients (medium); an approval path for a client that cannot show a URL elicitation, which today cannot have
   a write approved (needs a design, `mcp/tools.rs`).
 - **Remote clients**: a long remote A2A task as a `RemoteTask` pause resumed by the remote's push, where a delegation
@@ -560,6 +562,27 @@ archived plan:
 - **Peek and the palette's walk** (from [MR-Upgrade-Framework](archive/MR-Upgrade-Framework.md), F5): the terminal has
   no peek pane, and its palette's provider rows start no record walk (`[`/`]`); its walk starts from a list's row open
   only. The browser has both.
+- **Row actions in a tree view** (from Marble's MR Upgrade round 3, mr-marble `plan/impl-r3-catalog.md`): the terminal's
+  `view-tree` draws a row's field cells but not its row actions (a dialog button in a row) and no drag move, so Marble's
+  category tree offers Move in its list view (`v`) there. Draw a tree row's actions as a list row's are, on F10 and the
+  row's keys.
+
+## Screens and services for applications
+
+From Marble's MR Upgrade round 3 (mr-marble `plan/MR-Upgrade.md` §11, `plan/impl-r3-reports.md`):
+
+- **Wiki members and restricted pages.** `WikiServices` has move, restore and search but no service for a space's members
+  or a page's restriction, so Marble's wiki screens offer neither: writing `WikiSpaceUser` and `WikiPageUser` from a
+  screen would bypass the rules BOSS keeps in `ironstone.commons.KnowledgeServices` (a space keeps an administrator,
+  restricting a page adds its restricter). Framework services equivalent to its `store#`/`remove#SpaceMember`,
+  `set#PageRestriction` and `store#`/`remove#PageMember`, each checking `get#WikiPageAccess` `canAdmin`, would serve both
+  apps.
+- **Record panels from a screen's `context` line.** mr-boss adds its Chatter and RecordFiles panels to eleven of Marble's
+  record screens with one `screen-extend` each, anchored on an element of the screen, because a `widgets-extend` anchors
+  only by name or id, the `context` element has neither, and nothing on the server reads a screen's context record (a
+  renamed anchor drops the box silently; mr-boss `MarbleRecordPanels` checks the eleven). A panel element that takes the
+  screen's context record, placed by an app root's provider, or a `screen-extend` that targets screens by their context,
+  would make it one declaration.
 
 ## Component JavaScript libraries
 Built ([JS-Build](archive/JS-Build.md#component-javascript-libraries-in-dev-aide-built-2026-11-23); guide [Build-Test](../docs/Build-Test.md#add-a-component-library)). Next: removing a library (`add-js` adds and `update-js --component` changes a pin, but taking one out of `js-build.json`, its pin and lock, its outputs and its `.gitignore` lines is by hand), and client libraries in the desktop shell's bundled screens (`precompiled_qvue` registers no library list, so a bundled `.qvue` that declares one does not load it).

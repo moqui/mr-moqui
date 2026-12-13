@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- ui://moqui/record-card: the page the screen tool stands on, as the model read it (the screen as text, ai-opt-out
+     fields already masked), with Open in Moqui. Read only: a press stays in the screen tool and its approvals. The
+     server puts the scripts in at the marker (mcp/apps.rs): bridge.js and record-card.js. -->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moqui page</title>
+<style>
+    :root { --fg: #1f2328; --muted: #656d76; --bg: #ffffff; --panel: #f6f8fa; --line: #d0d7de; --accent: #0969da;
+        --bad: #cf222e; }
+    [data-theme="dark"] { --fg: #e6edf3; --muted: #8d96a0; --bg: #0d1117; --panel: #161b22; --line: #30363d;
+        --accent: #4493f8; --bad: #f85149; }
+    html, body { margin: 0; background: var(--bg); color: var(--fg);
+        font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { padding: 12px 14px; }
+    header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+    header h1 { font-size: 15px; font-weight: 600; margin: 0; flex: 1; min-width: 0; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap; }
+    .path { color: var(--muted); font-size: 12px; margin: -4px 0 8px; overflow: hidden; text-overflow: ellipsis;
+        white-space: nowrap; }
+    button { font: inherit; font-size: 12px; color: var(--accent); background: transparent;
+        border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; cursor: pointer; white-space: nowrap; }
+    button:disabled { opacity: .5; cursor: default; }
+    pre { margin: 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+        font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; overflow: auto;
+        max-height: 460px; }
+    .outcome { font-size: 12px; margin: 6px 0 0; color: var(--muted); }
+    .outcome.error { color: var(--bad); }
+    .empty { color: var(--muted); padding: 24px 0; text-align: center; }
+    [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+    <header>
+        <h1 id="title">Moqui</h1>
+        <button type="button" id="open" title="Open this page in Moqui" disabled>Open in Moqui</button>
+    </header>
+    <div class="path" id="path"></div>
+    <pre id="screen" hidden></pre>
+    <p class="outcome" id="outcome" hidden></p>
+    <p class="empty" id="empty">Nothing to show yet.</p>
+</main>
+<!--moqui:scripts-->
+</body>
+</html>

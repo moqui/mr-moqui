@@ -136,3 +136,99 @@ fn qwen3_1_7b_answers_title_and_summarize_through_their_bindings() {
         "{summary}"
     );
 }
+
+/// Opt-in (plans/Qwen4-Local.md §5): Qwen4-35B-A3B on the built-in engine answers through a binding as the server runs
+/// it: the framework's catalog entry, `ml/qwen4.js` over `ec.ml.Qwen4`, admitted as a model that places itself, on
+/// `cuda:0` (and a second GPU where there is one), its files in the main checkout's
+/// `runtime/models/qwen4-35b-a3b-ud-q4_k_xl/UD-Q4_K_XL` (the store may be a link to a directory holding that folder;
+/// the files resolve inside it, so hard links rather than links to them).
+/// `cargo test -p moqui-llm --release --features ml,moqui-ml/cuda --lib local::engine::real_chat::qwen4 -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore = "needs runtime/models/qwen4-35b-a3b-ud-q4_k_xl and a CUDA build with GPUs (opt-in, release)"]
+fn qwen4_answers_through_its_binding() {
+    let runtime = runtime_with_models();
+    assert!(
+        runtime.join("models/qwen4-35b-a3b-ud-q4_k_xl").exists(),
+        "runtime/models/qwen4-35b-a3b-ud-q4_k_xl"
+    );
+    let conf = r#"<moqui-conf><llm-facade>
+            <endpoint id="local" protocol="local" local="true"/>
+            <model id="large" endpoint="local" name="qwen4-35b-a3b-ud-q4_k_xl" context-window="131072"/>
+            <bind feature="title" model="large" reasoning="none"/>
+        </llm-facade></moqui-conf>"#;
+    let ctx = ExecutionContextFactory::test_context_with_components(
+        conf,
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+        Vec::new(),
+    );
+    let facade = moqui_core::testing::open();
+    facade.assume_db_tables();
+    ctx.factory().set_entity(facade.clone());
+    let settings = MlSettings::read(&runtime, |name| {
+        match name {
+            "models-location" => "models",
+            "download" => "never",
+            "device" => "cuda:0",
+            "max-concurrent" => "1",
+            "idle-unload-minutes" => "5",
+            _ => "",
+        }
+        .to_string()
+    });
+    let scratch = std::env::temp_dir().join(format!("moqui-llm-real-qwen4-{}", std::process::id()));
+    let sources = Sources::new(&moqui_core::context::framework_dir(), &[], scratch);
+    let fetch: Arc<dyn Fetch + Send + Sync> = Arc::new(NoFetch);
+    let engine = BuiltIn::new(
+        &settings,
+        sources,
+        move |_| fetch,
+        Some(crate::local::remote::in_process::in_process(EngineHooks::default())),
+    );
+    assert!(
+        crate::local::set_engine(Box::new(engine)).is_ok(),
+        "another engine is registered in this process: run this test alone"
+    );
+
+    let llm = crate::facade(ctx.factory());
+    let target = llm.resolve_feature(&facade, "title").expect("the title binding");
+    let started = Instant::now();
+    let context = crate::provider::reported::read_local(&target.model).expect("the context reported");
+    println!(
+        "reported context in {:?}: {} ({})",
+        started.elapsed(),
+        context.tokens,
+        context.source
+    );
+    assert_eq!(context.tokens, 131072, "the catalog's max_tokens");
+
+    let conversation = "User: Our team keeps missing the Thursday deploy because the staging database runs out of \
+        disk during the migration tests.\nAssistant: Move the migration tests to a fresh database each run and add a \
+        disk alarm at 80 percent.";
+    let request = ModelRequest {
+        system: vec![
+            "Write a short title (at most 6 words) for this conversation. Answer with the title only.".to_string(),
+        ],
+        history: vec![Message::user(conversation)],
+        max_output: Some(32),
+        ..ModelRequest::default()
+    };
+    let started = Instant::now();
+    let reply = provider::call(&target, &request, &mut CallOptions::new(CallSource::Test));
+    println!(
+        "title in {:?}: {:?} ({:?}, {:?})",
+        started.elapsed(),
+        reply.text,
+        reply.finish,
+        reply.usage
+    );
+    let title = reply.text.trim().to_lowercase();
+    assert!(!title.is_empty() && title.split_whitespace().count() <= 10, "{title}");
+    assert!(
+        ["deploy", "database", "disk", "migration", "staging"]
+            .iter()
+            .any(|word| title.contains(word)),
+        "an off-topic title: {title}"
+    );
+}

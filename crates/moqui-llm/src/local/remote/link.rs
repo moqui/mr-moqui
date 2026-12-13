@@ -26,7 +26,9 @@ use std::time::{Duration, Instant};
 use moqui_helper::process::{Ended, Framing, Handshake, HangPolicy, Layer, Link, NoAnswerCount, SendError};
 use moqui_lib::sync::lock;
 use moqui_ml_proto::frame::{write_frame, Frame, FrameDecoder};
-use moqui_ml_proto::message::{discard, read_hello, refusal, Body, Configure, Envelope, Hello, LogLevel, Status};
+use moqui_ml_proto::message::{
+    discard, read_hello, refusal, says_ready_status, Body, Configure, Envelope, Hello, LogLevel, Status,
+};
 
 use super::{HEARTBEAT, HEARTBEATS_MISSED};
 
@@ -44,7 +46,7 @@ pub(super) fn build_difference(hello: &Hello, version: &str, revision: &str) -> 
     Some(format!(
         "the ML helper is of another build than this server: the helper {} (revision {theirs}), the server {version} \
          (revision {revision}). It is used, since its protocol agrees, but it runs its own build's engine: build it \
-         with the server (./moq build, with --ml-helper cuda or vulkan for a GPU helper; cargo build -p \
+         with the server (./moq build, with --ml-helper cuda for the CUDA helper; cargo build -p \
          moqui-ml-helper for a development build), or install the one built with this server beside it",
         hello.version
     ))
@@ -121,6 +123,9 @@ struct State {
     beat_at: Option<Instant>,
     /// The last status and when it came.
     status: Option<(Instant, Status)>,
+    /// The status a helper of [`moqui_ml_proto::READY_STATUS`] says unasked once its engine is ready, until the
+    /// handshake takes it.
+    ready_status: Option<Status>,
     /// When a message that changes what is loaded (an open, a close, an unload) was last sent: a status from before it
     /// is not fresh.
     changed_at: Option<Instant>,
@@ -141,6 +146,17 @@ pub(super) struct Wire {
 }
 
 impl Wire {
+    /// The configure it sends its helper.
+    #[cfg(test)]
+    pub(super) fn configure(&self) -> &Configure {
+        &self.configure
+    }
+
+    /// The files locations its helper was configured with.
+    pub(super) fn configure_files_locations(&self) -> &[std::path::PathBuf] {
+        &self.configure.files_locations
+    }
+
     pub(super) fn new(program: &str, configure: Configure, hello_wait: Duration) -> Arc<Wire> {
         Arc::new(Wire {
             link: Link::new(format!("ML helper ({program})")),
@@ -329,6 +345,41 @@ impl Wire {
         });
     }
 
+    /// The status the helper says once its engine is ready, waited for until `until` and while the
+    /// helper runs; `None` when it did not come.
+    fn ready_status(&self, until: Instant) -> Option<Status> {
+        let mut state = lock(&self.state);
+        loop {
+            if let Some(status) = state.ready_status.take() {
+                return Some(status);
+            }
+            if self.link.is_stopping() {
+                return None;
+            }
+            if self.link.is_ended() {
+                tracing::warn!(
+                    "{}: the ML helper ended after its configure, before it said it was ready{}",
+                    self.link.label(),
+                    tail(&self.link.log_tail())
+                );
+                return None;
+            }
+            if Instant::now() >= until {
+                tracing::warn!(
+                    "{}: the ML helper did not say it was ready after its configure in {} s; it is killed",
+                    self.link.label(),
+                    self.hello_wait.as_secs()
+                );
+                return None;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, Duration::from_millis(50))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+    }
+
     /// No one waits for `call` any more.
     pub(super) fn forget(&self, call: u64) {
         lock(&self.state).pending.remove(&call);
@@ -352,6 +403,11 @@ impl Wire {
         let mut state = lock(&self.state);
         if let Body::Status(status) = &message.body {
             state.status = Some((Instant::now(), status.clone()));
+            if message.call.is_none() && !state.ready {
+                // the helper's engine is ready (READY_STATUS), for the handshake waiting on it
+                state.ready_status = Some(status.clone());
+                self.changed.notify_all();
+            }
             if message.call.is_some() && state.heartbeat.is_some_and(|(call, _)| Some(call) == message.call) {
                 state.heartbeat = None;
                 return;
@@ -385,6 +441,16 @@ impl Wire {
                     let _ = self.send_ready(&Envelope::on_session(None, session, Body::Close), None);
                 }
             }
+        }
+    }
+}
+
+/// `hello`'s devices with what the helper's ready `status` says of each that its hello did not: an integrated GPU's probe
+/// against the CPU (plans/Candle-Vulkan.md VK4), which `ml@device` `auto` takes it by.
+pub(super) fn take_weighed(hello: &mut Hello, status: &Status) {
+    for device in &mut hello.devices {
+        if let Some(said) = status.devices.iter().find(|said| said.kind == device.kind) {
+            device.beats_cpu = said.beats_cpu;
         }
     }
 }
@@ -424,6 +490,7 @@ impl Layer for Wire {
         state.broken = None;
         state.heartbeat = None;
         state.beat_at = None;
+        state.ready_status = None;
         drop(state);
         self.watchdog.reset();
     }
@@ -490,7 +557,7 @@ impl Layer for Wire {
                     .0;
             }
         };
-        let (hello, agreed) = match read_hello(&frame) {
+        let (mut hello, agreed) = match read_hello(&frame) {
             Ok(agreed) => agreed,
             Err(error) => {
                 let reason = format!(
@@ -508,6 +575,13 @@ impl Layer for Wire {
                 .is_err()
         {
             return Handshake::NoAnswer;
+        }
+        if says_ready_status(agreed) {
+            // its engine started (an integrated GPU's probe with it): its devices as auto weighs them
+            match self.ready_status(Instant::now() + self.hello_wait) {
+                Some(status) => take_weighed(&mut hello, &status),
+                None => return Handshake::NoAnswer,
+            }
         }
         let devices: Vec<String> = hello.devices.iter().map(|device| device.kind.name()).collect();
         tracing::info!(

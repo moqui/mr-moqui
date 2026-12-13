@@ -38,6 +38,9 @@ along with this software (see the LICENSE.md file). If not, see
             frame's navigations on this site's sandbox (SEC-AI-81). Where the browser does not enforce webrtc 'block', a
             component could still send what it read out by WebRTC. chatUserId is the service user that is the agent's
             member in chat rooms (a ChatRoomMember with role CmrAgent and the agentRef handle#ChatMessage).
+            remoteEndpointId makes that member a remote one (AgentRemoteEndpoint, docs/ai/Assist.md "Remote members"):
+            a message for it wakes the outside agent at the endpoint (the agentRef RemoteAgentServices.deliver#ChatTurn),
+            which reads the room and replies over MCP as the chat user.
             constitutionDomains is a comma list of the kinds of work it does (dev, sales): its prompt gets the
             Constitution's application notes for them (docs/ai/Constitution.md), and none when empty. A system
             agent (isSystem) ships in seed data.</description>
@@ -49,6 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="roleGroupId" type="id"/>
         <field name="runAsUserId" type="id"/>
         <field name="chatUserId" type="id"/>
+        <field name="remoteEndpointId" type="id"/>
         <field name="featureId" type="id"/>
         <field name="tier" type="text-short"/>
         <field name="reasoningLevel" type="text-short"/>
@@ -85,6 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="runAsUserId" related="userId"/></relationship>
         <relationship type="one-nofk" title="Chat" related="moqui.security.UserAccount" short-alias="chatUser">
             <key-map field-name="chatUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentRemoteEndpoint" short-alias="remoteEndpoint"/>
         <relationship type="many" related="moqui.agent.AgentToolPolicy" short-alias="toolPolicies">
             <key-map field-name="agentId"/></relationship>
     </entity>
@@ -127,6 +132,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="previewMode" type="text-short"/>
         <field name="lockVersion" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+        <field name="uiResourceUri" type="text-medium"><description>The MCP Apps panel a client that renders apps shows
+            beside the tool's answer: ui://moqui/report-chart (docs/ai/MCP.md, Apps); empty for none</description></field>
         <relationship type="one" title="AgentClassification" related="moqui.basic.Enumeration" short-alias="classification">
             <key-map field-name="classificationEnumId"/></relationship>
     </entity>
@@ -173,6 +180,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="surfaceEnumId" type="id"/>
         <field name="chatRoomId" type="id"/>
         <field name="threadRootEventSeq" type="number-integer"/>
+        <!-- an MCP call made in a remote member's turn (AgentRemoteTurn): its approval is a card in the turn's room -->
+        <field name="remoteTurnId" type="id"/>
         <field name="title" type="text-medium"/>
         <field name="summary" type="text-long"/>
         <field name="searchText" type="text-fts"/>
@@ -788,6 +797,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="url" type="text-medium"/>
         <field name="token" type="text-medium" encrypt="true"/>
         <field name="authenticationJson" type="text-long" encrypt="true"/>
+        <!-- the wake of a remote member's turn (no task): the turn it carries -->
+        <field name="remoteTurnId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <index name="AGENT_PUSH_RUN"><index-field name="runId"/></index>
@@ -828,6 +839,52 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="allowPrivateNetwork" type="text-indicator"/>
         <field name="timeoutSeconds" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+    </entity>
+
+    <entity entity-name="AgentRemoteEndpoint" package="moqui.agent" use="configuration" cache="true">
+        <description>Where a remote member of chat rooms is woken (docs/ai/Assist.md "Remote members"): an outside agent,
+            an agent's chatUserId whose AgentDefinition names this row in remoteEndpointId, is posted each message it would
+            answer and replies over the MCP server. kindEnumId ArekWebhook posts an A2A push shaped JSON body to url with
+            the token as X-A2A-Notification-Token; ArekRoutine posts {"text": ...} to a Claude Code routine's fire URL with
+            the token as its Bearer credential. url is admin configuration only, https and a public address as an A2A push
+            URL is; the token is encrypted and never shown back.</description>
+        <field name="endpointId" type="id" is-pk="true"/>
+        <field name="kindEnumId" type="id"/>
+        <field name="url" type="text-medium"/>
+        <field name="token" type="text-medium" encrypt="true"/>
+        <field name="description" type="text-long"/>
+        <field name="disabled" type="text-indicator"/>
+        <field name="allowWrites" type="text-indicator"><description>Y: the remote member may ask for writes over MCP
+            (chat_post, screen saves, exposed writes), each a card in the turn's room that a moderator decides; empty or
+            N: over MCP it reads and replies only (docs/ai/MCP.md "Remote chat members")</description></field>
+        <relationship type="one" title="AgentRemoteEndpointKind" related="moqui.basic.Enumeration" short-alias="kind">
+            <key-map field-name="kindEnumId"/></relationship>
+    </entity>
+
+    <entity entity-name="AgentRemoteTurn" package="moqui.agent" use="transactional" cache="never">
+        <description>A remote member's turn: the message that woke it (the room, the message and its thread root, who sent
+            it) and the token it was given, kept as its SHA-256 hash. Over MCP the member replies in the turn
+            (chat_reply, at most mcp@turn-replies times, which closes it) and its writes carry the token, so their
+            approval is a card in the room. It ends at expireDate (mcp@turn-minutes after it began) or closedDate (its
+            last reply, or its wake failed for good).</description>
+        <field name="turnId" type="id" is-pk="true"/>
+        <field name="agentId" type="id"/>
+        <field name="chatRoomId" type="id"/>
+        <field name="eventSeq" type="number-integer"/>
+        <field name="threadRootEventSeq" type="number-integer"/>
+        <field name="senderUserId" type="id"/>
+        <field name="tokenHash" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="repliedCount" type="number-integer"/>
+        <field name="closedDate" type="date-time"/>
+        <!-- the sender's later messages in the thread that came while the turn was unanswered, eventSeqs comma
+            separated: they woke nothing, and the member reads them in the room -->
+        <field name="foldedEventSeqs" type="text-medium"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="chatRoom"/>
+        <index name="AGENT_RTURN_TOKEN" unique="true"><index-field name="tokenHash"/></index>
+        <index name="AGENT_RTURN_ROOM"><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
     </entity>
 
     <entity entity-name="AgentRemoteTask" package="moqui.agent" use="transactional" cache="never">
@@ -957,6 +1014,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="threadRootEventSeq" type="number-integer"><description>The room thread the answer goes to (a mention's)</description></field>
         <field name="narrated" type="text-indicator"><description>Its run's first line went to the room</description></field>
         <field name="outcome" type="text-medium"><description>One line of what the run found, given to later requests</description></field>
+        <field name="lastCallDate" type="date-time"><description>An MCP client's hold (agentRunId mcp:...): its last call,
+            let go after calls/presenter@mcp-hold-minutes with none</description></field>
         <field name="requestDate" type="date-time"/>
         <field name="startDate" type="date-time"/>
         <field name="endDate" type="date-time"/>
@@ -991,6 +1050,65 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="expireDate" type="date-time"/>
         <relationship type="one" related="moqui.agent.AgentMcpServer" short-alias="server"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+    </entity>
+
+    <!-- ========== The MCP server's OAuth 2.1 authorization server (docs/ai/MCP.md "OAuth") ========== -->
+
+    <entity entity-name="AgentMcpOAuthClient" package="moqui.agent" use="transactional" cache="never">
+        <description>An OAuth client of the MCP server: one a client registered (RFC 7591, POST /oauth/mcp/register), or
+            the cached Client ID Metadata Document of one whose client_id is an https URL (clientIdUrl, fetched again
+            after a day). Public clients only: no secret. One with no grant is removed a day after it was made or last
+            used (clean#McpOAuth).</description>
+        <field name="clientId" type="id" is-pk="true"/>
+        <field name="clientName" type="text-medium"><description>As the client gave it, cut to 100 characters; not
+            verified for a registered client</description></field>
+        <field name="redirectUrisJson" type="text-very-long"><description>A JSON array of the exact redirect URIs</description></field>
+        <field name="clientIdUrl" type="text-long"><description>The https URL a metadata document client is known
+            by: its client_id</description></field>
+        <field name="clientKeyHash" type="text-medium"><description>The SHA-256 (hex) of cimd: and the clientIdUrl, or
+            of dcr: and the clientId: one row per client, unique where the URL itself is too long to index</description></field>
+        <field name="metadataJson" type="text-very-long"><description>The metadata document as fetched</description></field>
+        <field name="metadataFetched" type="date-time"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="lastUsedDate" type="date-time"/>
+        <field name="registeredByAddress" type="text-medium"/>
+        <index name="AGT_MCP_OAC_KEY" unique="true"><index-field name="clientKeyHash"/></index>
+    </entity>
+
+    <entity entity-name="AgentMcpOAuthGrant" package="moqui.agent" use="transactional" cache="never">
+        <description>A user's consent to an OAuth client of the MCP server (GET /oauth/mcp/authorize): its single-use code
+            (stored hashed, PKCE S256 codeChallenge, redirectUri and resource), then the refresh token (hashed, rotated on
+            each use; it names its grant, so any but the current one presented revokes the grant) and the current access
+            token, a UserLoginKey of the user with scope mcp (loginKey, its hash; each such key's description names its
+            grant, mcp-grant:grantId). Revoking it (revokedDate) ends both.</description>
+        <field name="grantId" type="id" is-pk="true"><description>Random, as a refresh token begins with it</description></field>
+        <field name="clientId" type="id"/>
+        <field name="userId" type="id"/>
+        <field name="accessLevelEnumId" type="id"><description>AgoaRead (no tool that may change data is listed or
+            runs) or AgoaAsk (writes wait for the user's approval, as any MCP write)</description></field>
+        <field name="scopeText" type="text-long"/>
+        <field name="codeHash" type="text-medium"/>
+        <field name="codeChallenge" type="text-medium"><description>S256: base64url of the SHA-256 of the client's
+            verifier</description></field>
+        <field name="redirectUri" type="text-long"/>
+        <field name="resource" type="text-long"><description>The resource (RFC 8707) the client named, the MCP
+            endpoint's URL, or empty</description></field>
+        <field name="codeExpireDate" type="date-time"/>
+        <field name="codeUsedDate" type="date-time"/>
+        <field name="loginKey" type="text-medium"><description>The hash of the current access token's UserLoginKey</description></field>
+        <field name="refreshHash" type="text-medium"/>
+        <field name="refreshExpireDate" type="date-time"><description>Set once, when the code is exchanged: the
+            grant's hard end (oauth-refresh-days)</description></field>
+        <field name="approvedDate" type="date-time"/>
+        <field name="lastUsedDate" type="date-time"/>
+        <field name="revokedDate" type="date-time"/>
+        <relationship type="one" related="moqui.agent.AgentMcpOAuthClient" short-alias="client"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one" title="AccessLevel" related="moqui.basic.Enumeration" short-alias="accessLevel">
+            <key-map field-name="accessLevelEnumId"/></relationship>
+        <index name="AGT_MCP_OAG_CODE"><index-field name="codeHash"/></index>
+        <index name="AGT_MCP_OAG_KEY"><index-field name="loginKey"/></index>
+        <index name="AGT_MCP_OAG_REFR"><index-field name="refreshHash"/></index>
     </entity>
 
     <!-- ========== Audit ========== -->

@@ -476,6 +476,10 @@ test("an agent's room card: any member decides an approval, only the requester a
     assert.equal(forBob.askedBy, "Asked by Ann");
     assert.deepEqual(forBob.rows, [{ label: "Status", current: "Approved", proposed: "Held" }]);
     assert.ok(chat.assistCard(approval, "ann").canViewRun);
+    assert.equal(forBob.moderatorsDecide, "", "a chat agent's card is any member's to decide");
+    const outside = event({ assist: Object.assign({}, approval.assist, { moderatorsDecide: true }) });
+    assert.equal(chat.assistCard(outside, "bob").moderatorsDecide, "A moderator of the room decides this",
+        "a remote member's card says who decides it");
     const decided = event({ assist: Object.assign({}, approval.assist, { state: "executed", decidedBy: { userId: "bob", name: "Bob" } }) });
     const shown = chat.assistCard(decided, "ann");
     assert.ok(!shown.canDecide && !shown.pending);

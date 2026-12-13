@@ -539,6 +539,50 @@ fn an_eeca_condition_checks_only_its_first_child() {
     assert!(found.is_some(), "the rule did not run");
 }
 
+/// A refusal a rule's actions throw reaches the caller as thrown, its kind with it; any other failure names the rule.
+#[test]
+fn an_eeca_refusal_is_returned_as_thrown_and_a_fault_names_the_rule() {
+    let facade = crate::testing::open_with(
+        &crate::testing::framework_dir(),
+        crate::testing::Options {
+            entity_eca: true,
+            data_feed: false,
+            tape: None,
+        },
+    );
+    crate::entity::load_feed::add_eca_rules(
+        &facade,
+        r#"<eecas>
+                <eeca id="TestRefuses" entity="moqui.test.TestEntity" on-create="true" run-before="true">
+                    <actions><script>
+                        if (testId === "T1") throw Object.assign(new Error("HOURS_NEGATIVE: No negative hours"), {moquiRefusal: true})
+                        throw new Error("a broken rule")
+                    </script></actions>
+                </eeca>
+            </eecas>"#,
+    )
+    .unwrap();
+    let context = ExecutionContextFactory::test_context();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let write = |test_id: &str| {
+        let mut row = facade.make_value("moqui.test.TestEntity").unwrap();
+        row.set("testId", Value::string(test_id));
+        crate::context::Error::from(row.create(&facade).expect_err("the rule throws"))
+    };
+    let refusal = write("T1");
+    assert!(
+        refusal.message().contains("HOURS_NEGATIVE: No negative hours"),
+        "{refusal}"
+    );
+    assert!(!refusal.message().contains("TestRefuses"), "{refusal}");
+    assert_eq!(refusal.kind(), crate::context::ErrorKind::Conflict);
+    let fault = write("T2");
+    assert!(fault.message().contains("TestRefuses"), "{fault}");
+    assert!(fault.message().contains("a broken rule"), "{fault}");
+    assert_eq!(fault.kind(), crate::context::ErrorKind::General);
+}
+
 #[test]
 fn everyone_is_in_all_users_without_a_lookup() {
     let (facade, context, _runtime) = boot_security();

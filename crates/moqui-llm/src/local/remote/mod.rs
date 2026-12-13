@@ -18,16 +18,18 @@
 //! runs the engine in `moqui-ml-helper`, over moqui-ml-proto's frames, supervised as the media helper is
 //! (moqui-helper's [`Supervisor`]). The server links no candle or Burn.
 //!
-//! - **Which helper** (`ml@helper`, [`choose`]): `auto` takes a GPU helper (`moqui-ml-helper-cuda`, then
-//!   `moqui-ml-helper-vulkan` for a discrete GPU; with `ml@engine` `candle` or `burn` only one of that engine) when one
-//!   is installed (beside the server's binary, else on the `PATH`) and its hello reports a working GPU of its kind,
-//!   else `moqui-ml-helper`; a name is
-//!   looked for in the same places, a path used as it is. The choice is made once for the engine (a conf change makes
+//! - **Which helper** (`ml@helper`, [`choose`]): `auto` takes the CUDA helper (`moqui-ml-helper-cuda`; with
+//!   `ml@engine` `candle` or `burn` only one of that engine) when it is installed (beside the server's binary, else on
+//!   the `PATH`) and its hello reports a working CUDA GPU, else `moqui-ml-helper`, the default helper (Metal on macOS,
+//!   candle's Vulkan where it was built with `glslc`); a name is looked for in the same places, a path used as it is. The choice is made once for the engine (a conf change makes
 //!   another engine), on a thread of its own, so its probes (a GPU driver starting) hold up nothing but the opens that
 //!   wait for it, each no longer than its own wait.
 //! - **Started at need.** The helper starts at the first open (not at boot), and its hello is agreed (a helper of
 //!   another protocol version is refused with [`moqui_ml_proto::message::refusal`], said in the log, and not used),
 //!   then configured: the engine's settings, the directories it may reach (its sandbox) and the spill directory.
+//!   What it may read is fixed at its configure (Landlock only tightens), so a change of the catalog models' own files
+//!   locations ([`RemoteEngine::set_files_locations`]) stops the helper that runs, said in the log, and the next open
+//!   starts one configured with them.
 //!   `ml@helper-idle-exit-minutes` after the last session is let go and the last call answered it is stopped, giving
 //!   its memory back, and started again at the next need; a status, a fit or an unload asked meanwhile holds the stop
 //!   off while it waits but does not start the idle time again. A program that is not found is not started again by
@@ -62,7 +64,7 @@ use moqui_ml_proto::types::{
 };
 use serde_json::Value as Json;
 
-pub use choose::{built_helper, choose, probe, Chosen, CPU_HELPER, CUDA_HELPER, VULKAN_HELPER};
+pub use choose::{built_helper, choose, installed, probe, Chosen, CPU_HELPER, CUDA_HELPER};
 use link::{NotReady, Reply, Unready, Wire};
 
 /// How long a helper has to say hello (a GPU's driver starting, its probe's kernels compiled).
@@ -82,6 +84,9 @@ const GIVE_UP_POLL: Duration = Duration::from_millis(25);
 /// What a call waits past its own deadline for the helper's answer (its interrupt, its stop's grace) before it is
 /// answered without it.
 const ANSWER_SLACK: Duration = Duration::from_secs(30);
+/// How seldom the helper is started again for a files location it was not given as it started (left out then, passing
+/// its check now): a restart ends every session it holds.
+const TAKE_BACK_EVERY: Duration = Duration::from_secs(60);
 /// How long a helper program that was not found is answered as missing before an open looks for it again.
 pub const MISSING_RECHECK: Duration = Duration::from_secs(60);
 
@@ -98,6 +103,11 @@ pub struct HelperConf {
     pub script_roots: Vec<PathBuf>,
     /// The directory samples past a frame's payload limit cross through (the runtime's `tmp/ml-helper`).
     pub spill: PathBuf,
+    /// The catalog models' own files locations, resolved, which the helper reads ([`RemoteEngine::set_files_locations`]
+    /// changes them).
+    pub files_locations: Vec<PathBuf>,
+    /// The runtime directory, which a files location is checked to be out of again as a helper starts.
+    pub runtime: PathBuf,
 }
 
 /// The bounds of one open: how long it may wait in the helper's queue, when it gives up, the conversation it is for
@@ -153,6 +163,12 @@ struct Inner {
     stopping: AtomicBool,
     /// The program was not found: why, and when, until an open looks for it again ([`MISSING_RECHECK`]).
     missing: Mutex<Option<(String, Instant)>>,
+    /// How long a helper has for its hello, and again for its ready status ([`HELLO_WAIT`]; a test's shorter).
+    hello_wait: Duration,
+    /// The catalog models' own files locations the next helper is configured with.
+    files_locations: Mutex<Vec<PathBuf>>,
+    /// When the helper was last started again for each files location it had not been given ([`TAKE_BACK_EVERY`]).
+    taken_back: Mutex<std::collections::HashMap<PathBuf, Instant>>,
 }
 
 /// Where the choice of the program is.
@@ -213,19 +229,39 @@ impl Inner {
 impl RemoteEngine {
     /// The engine of `config`, in the helper `conf` names, started at the first open.
     pub fn new(config: EngineConfig, conf: HelperConf) -> RemoteEngine {
-        RemoteEngine::start(config, conf, None, Arc::new(choose))
+        RemoteEngine::start(config, conf, None, Arc::new(choose), HELLO_WAIT)
     }
 
     /// The engine in the helper `spawn` starts (a test's, or a program found by the caller).
     pub fn with_spawn(config: EngineConfig, conf: HelperConf, spawn: Arc<dyn Spawn>) -> RemoteEngine {
-        RemoteEngine::start(config, conf, Some(spawn), Arc::new(choose))
+        RemoteEngine::start(config, conf, Some(spawn), Arc::new(choose), HELLO_WAIT)
     }
 
-    fn start(config: EngineConfig, conf: HelperConf, spawn: Option<Arc<dyn Spawn>>, chooser: Chooser) -> RemoteEngine {
+    /// [`RemoteEngine::with_spawn`] waiting `hello_wait` for the helper's hello and its ready status (a test's).
+    #[cfg(test)]
+    fn with_spawn_waiting(
+        config: EngineConfig,
+        conf: HelperConf,
+        spawn: Arc<dyn Spawn>,
+        hello_wait: Duration,
+    ) -> RemoteEngine {
+        RemoteEngine::start(config, conf, Some(spawn), Arc::new(choose), hello_wait)
+    }
+
+    fn start(
+        config: EngineConfig,
+        conf: HelperConf,
+        spawn: Option<Arc<dyn Spawn>>,
+        chooser: Chooser,
+        hello_wait: Duration,
+    ) -> RemoteEngine {
         let idle_exit = conf.idle_exit;
+        let files_locations = Mutex::new(conf.files_locations.clone());
         let inner = Arc::new(Inner {
             config,
             conf,
+            files_locations,
+            taken_back: Mutex::new(std::collections::HashMap::new()),
             spawn,
             chooser,
             choice: Mutex::new(Choice::NotYet),
@@ -236,6 +272,7 @@ impl RemoteEngine {
             idle_since: Mutex::new(Instant::now()),
             stopping: AtomicBool::new(false),
             missing: Mutex::new(None),
+            hello_wait,
         });
         if let Some(idle) = idle_exit {
             idle_in_background(&inner, idle);
@@ -324,6 +361,72 @@ impl RemoteEngine {
                 Unready::ForNow => ErrorKind::Closed(not_ready.why),
             })
         })?;
+        // a files location left out as the helper started (refused then, a link changed): taken back once it passes
+        // again, by starting the helper again; else the open is refused saying why, not left to the sandbox's denial
+        let wire = match self.reads_files_of(&wire, spec) {
+            Ok(()) => wire,
+            Err(Ok(why)) => return Err(fail(ErrorKind::Config(why))),
+            Err(Err(location)) => {
+                // the helper this open saw is started again, at most once a [`TAKE_BACK_EVERY`] for a location, so a
+                // location that flaps does not end every other model's sessions again and again; one another open
+                // started again meanwhile is not damped: it is waited for and checked again
+                let taken = {
+                    let mut run = lock(&self.inner.run);
+                    if run.as_ref().is_some_and(|running| Arc::ptr_eq(&running.wire, &wire)) {
+                        let recent = lock(&self.inner.taken_back)
+                            .get(&location)
+                            .is_some_and(|at| at.elapsed() < TAKE_BACK_EVERY);
+                        if recent {
+                            return Err(fail(ErrorKind::Config(format!(
+                                "model {} is in the files location {}, which the ML helper was not given as it \
+                                 started; it was started again for it less than {} s ago, so it is not again yet",
+                                spec.id,
+                                location.display(),
+                                TAKE_BACK_EVERY.as_secs()
+                            ))));
+                        }
+                        run.take()
+                    } else {
+                        None
+                    }
+                };
+                let restarted = taken.is_some();
+                if let Some(run) = taken {
+                    tracing::info!(
+                        "the ML helper starts again to read the files location of {}, which it was not given as it \
+                         started: its sessions end, as at any restart",
+                        spec.id
+                    );
+                    stop_run(run);
+                }
+                let wire = self.ready(start_wait, bounds.give_up).map_err(|not_ready| {
+                    fail(match not_ready.kind {
+                        Unready::NotFound | Unready::Unusable => ErrorKind::Config(not_ready.why),
+                        Unready::ForNow => ErrorKind::Closed(not_ready.why),
+                    })
+                })?;
+                if restarted {
+                    let mut taken_back = lock(&self.inner.taken_back);
+                    taken_back.retain(|_, at| at.elapsed() < TAKE_BACK_EVERY);
+                    taken_back.insert(location, Instant::now());
+                }
+                if let Err(why) = self.reads_files_of(&wire, spec) {
+                    return Err(fail(ErrorKind::Config(why.unwrap_or_else(|_| {
+                        format!(
+                            "the ML helper started again was not given the files location of {}",
+                            spec.id
+                        )
+                    }))));
+                }
+                wire
+            }
+        };
+        if let Some(why) = wire
+            .hello()
+            .and_then(|hello| stale_for_files(&hello, wire.configure_files_locations(), spec))
+        {
+            return Err(fail(ErrorKind::Config(why)));
+        }
         let call = wire.next_call();
         let open = Envelope::of_call(
             call,
@@ -413,6 +516,7 @@ impl RemoteEngine {
                 free: memory.available_bytes,
                 total: memory.total_bytes,
                 note: None,
+                plan: None,
             };
         }
         let hello = self.hello();
@@ -432,6 +536,7 @@ impl RemoteEngine {
                 free: memory.available_bytes,
                 total: memory.total_bytes,
                 note: None,
+                plan: None,
             },
         }
     }
@@ -514,6 +619,67 @@ impl RemoteEngine {
         let run = lock(&self.inner.run).take();
         if let Some(run) = run {
             stop_run(run);
+        }
+    }
+
+    /// The catalog models' own files locations a helper is configured with to read.
+    pub fn files_locations(&self) -> Vec<PathBuf> {
+        lock(&self.inner.files_locations).clone()
+    }
+
+    /// Sets the catalog models' own files locations (resolved) the helper reads. Its sandbox is fixed at its configure,
+    /// so when they change the helper that runs is taken off (the next open starts one configured with them) and
+    /// stopped when the answer is dropped (its sessions and calls in flight end, as at any restart): a caller holding
+    /// a lock drops it after, so the stop's grace does not hold the lock.
+    pub fn set_files_locations(&self, locations: Vec<PathBuf>) -> FilesChange {
+        {
+            let mut held = lock(&self.inner.files_locations);
+            if *held == locations {
+                return FilesChange {
+                    changed: false,
+                    run: None,
+                };
+            }
+            *held = locations;
+        }
+        FilesChange {
+            changed: true,
+            run: lock(&self.inner.run).take(),
+        }
+    }
+
+    /// Whether the helper of `wire` reads the files location `spec` is in, when it is in one: `Ok` when it does (or
+    /// the spec is in none); `Err(Err(location))` when the location, left out as that helper started, passes its check
+    /// now (the helper is to start again with it); `Err(Ok(why))` when it is still refused.
+    fn reads_files_of(&self, wire: &Wire, spec: &ModelSpec) -> Result<(), Result<String, PathBuf>> {
+        let wanted = lock(&self.inner.files_locations)
+            .iter()
+            .find(|location| spec.dir.starts_with(location))
+            .cloned();
+        let Some(location) = wanted else {
+            return Ok(());
+        };
+        if wire.configure_files_locations().contains(&location) {
+            return Ok(());
+        }
+        let again = super::models::check_files_location(
+            &location.to_string_lossy(),
+            &self.inner.conf.runtime,
+            &self.inner.config.models_location,
+        );
+        match again {
+            Ok(real) if real == location => Err(Err(location)),
+            Ok(real) => Err(Ok(format!(
+                "model {} is in the files location {}, which resolves to {} now, not what was checked: the ML helper \
+                 was not given it",
+                spec.id,
+                location.display(),
+                real.display()
+            ))),
+            Err(why) => Err(Ok(format!(
+                "model {} is in a files location the ML helper was not given: {why}",
+                spec.id
+            ))),
         }
     }
 
@@ -685,9 +851,14 @@ impl RemoteEngine {
                 .is_absolute()
                 .then(|| inner.config.models_location.join(".kernels")),
             spill: Some(inner.conf.spill.clone()),
+            files_locations: checked_again(
+                &lock(&inner.files_locations),
+                &inner.conf.runtime,
+                &inner.config.models_location,
+            ),
         };
         let program = spawn.program();
-        let wire = Wire::new(&program, configure, HELLO_WAIT);
+        let wire = Wire::new(&program, configure, inner.hello_wait);
         let supervisor = Supervisor::start(
             Arc::clone(wire.link()),
             Arc::clone(&wire) as Arc<dyn moqui_helper::process::Layer>,
@@ -698,6 +869,78 @@ impl RemoteEngine {
         tracing::info!("starting the ML helper {program}");
         Run { supervisor, wire }
     }
+}
+
+/// What [`RemoteEngine::set_files_locations`] did: whether the locations changed, and the helper it took off, stopped
+/// when this is dropped.
+#[must_use = "dropping it stops the helper taken off"]
+pub struct FilesChange {
+    changed: bool,
+    run: Option<Run>,
+}
+
+impl FilesChange {
+    /// Whether the locations changed.
+    pub fn changed(&self) -> bool {
+        self.changed
+    }
+}
+
+impl Drop for FilesChange {
+    fn drop(&mut self) {
+        if let Some(run) = self.run.take() {
+            tracing::info!(
+                "the ML helper is stopped and starts again at the next use: a model's files location changed, and it \
+                 reads only the directories it was given when it started; its sessions end, as at any restart"
+            );
+            stop_run(run);
+        }
+    }
+}
+
+/// Why a helper that said `hello`, configured to read `configured`, cannot open `spec`: one of an older build ignores
+/// the files locations, so a model kept in one would not open, or not say why. `None` when it can.
+fn stale_for_files(hello: &Hello, configured: &[PathBuf], spec: &ModelSpec) -> Option<String> {
+    if moqui_ml_proto::message::reads_files_locations(hello) {
+        return None;
+    }
+    let location = configured.iter().find(|location| spec.dir.starts_with(location))?;
+    Some(format!(
+        "the ML helper (version {}, revision {}) is of an older build that does not read a model's own files location, \
+         and {} is in {}: build it again with this server (./moq build)",
+        hello.version,
+        hello.revision.as_deref().unwrap_or("unknown"),
+        spec.id,
+        location.display()
+    ))
+}
+
+/// `locations` checked again as a helper starts ([`super::models::check_files_location`]): one refused now, or whose
+/// resolved path is no longer the one checked (a link changed), is left out and said in the log.
+fn checked_again(locations: &[PathBuf], runtime: &std::path::Path, models: &std::path::Path) -> Vec<PathBuf> {
+    locations
+        .iter()
+        .filter(|location| {
+            let again = super::models::check_files_location(&location.to_string_lossy(), runtime, models);
+            match again {
+                Ok(real) if real == **location => true,
+                Ok(real) => {
+                    tracing::error!(
+                        "the files location {} resolves to {} now, not what was checked, so the ML helper is not given \
+                         it",
+                        location.display(),
+                        real.display()
+                    );
+                    false
+                }
+                Err(why) => {
+                    tracing::error!("the ML helper is not given a files location: {why}");
+                    false
+                }
+            }
+        })
+        .cloned()
+        .collect()
 }
 
 /// Chooses the program on a thread of its own, which says it to the opens waiting: [`Choice::Choosing`] meanwhile, or
@@ -842,27 +1085,31 @@ pub fn held_on(config: &EngineConfig, asked: Option<TensorEngine>, kind: DeviceK
 }
 
 /// The GPU of `hello` a session on `kind` loads on (its model asking `asked`): the one named, or for `auto` the first
-/// GPU there whose session engine runs it ([`engine_on`]: with `ml@engine` `auto` every GPU the helper opened; with
-/// `candle` not Vulkan) and that is not integrated (the helper's `auto` takes an integrated GPU only by name, as it can
-/// be slower than the CPU); none for the CPU or a GPU the hello does not name.
+/// GPU there whose session engine runs it ([`engine_on`]) as the helper's `auto` takes it (its hello lists CUDA's GPUs,
+/// then Vulkan's, discrete first, then Metal's): an integrated one only when it won its probe against the CPU
+/// (`DeviceInfo::beats_cpu`, plans/Candle-Vulkan.md VK4), as it can be slower than the CPU; none for the CPU or a GPU
+/// the hello does not name.
 fn gpu_of<'h>(
     hello: &'h Hello,
     config: &EngineConfig,
     asked: Option<TensorEngine>,
     kind: DeviceKind,
 ) -> Option<&'h DeviceInfo> {
-    let runs = |info: &&DeviceInfo| {
-        info.kind
-            .known()
-            .is_some_and(|known| runs_gpu(engine_on(config, asked, known, Some(hello)), known))
+    let built = BuiltWith::from_names(&hello.built_with);
+    // the GPU's kind and the engine its session runs on, where that engine runs it
+    let on = |info: &DeviceInfo| {
+        let known = info.kind.known()?;
+        let engine = engine_on(config, asked, known, Some(hello));
+        runs_gpu(engine, known, &built).then_some((known, engine))
     };
+    let runs = |info: &&DeviceInfo| on(info).is_some();
     match kind {
         DeviceKind::Cpu => None,
         DeviceKind::Auto => hello
             .devices
             .iter()
-            .filter(|info| info.integrated != Some(true))
-            .find(runs),
+            .filter(runs)
+            .find(|info| info.integrated != Some(true) || info.beats_cpu == Some(true)),
         kind => hello
             .devices
             .iter()
@@ -908,6 +1155,7 @@ fn fit_on_gpu(
         free: gpu.free_bytes,
         total: gpu.total_bytes,
         note: (engine == TensorEngine::Burn).then(|| burn_gpu_note(gpu.free_bytes.is_some())),
+        plan: None,
     }
 }
 
@@ -931,7 +1179,7 @@ pub fn gpu_need(engine: TensorEngine, spec: &ModelSpec, gpu: &DeviceInfo) -> Nee
     }
     let on = LoadOn {
         held: HeldOn::Gpu,
-        class: device_class(engine.name(), kind),
+        class: device_class(engine.name(), kind, gpu.integrated == Some(true)),
         bf16: gpu.bf16.unwrap_or(true),
     };
     let quantize = spec.settings.get("quantize").is_some_and(Json::is_string);
@@ -946,7 +1194,10 @@ pub fn gpu_need_of(
     engine: TensorEngine,
     gpu: &DeviceInfo,
 ) -> Need {
-    let class = gpu.kind.known().and_then(|kind| device_class(engine.name(), kind));
+    let class = gpu
+        .kind
+        .known()
+        .and_then(|kind| device_class(engine.name(), kind, gpu.integrated == Some(true)));
     store.need_on(
         entry,
         LoadOn {
@@ -1001,17 +1252,38 @@ pub fn hardware_of(hello: Option<&Hello>) -> Hardware {
                 free_bytes: device.free_bytes,
                 used: true,
                 source: "metal".to_string(),
+                pci: None,
             })
     });
     let mut found = hardware::detect_with(&built, || metal);
     for gpu in &mut found.gpus {
+        // an NVIDIA card through CUDA, or through candle's Vulkan (the hello names it as nvidia-smi does)
+        let through_vulkan = hello.is_some_and(|hello| {
+            hello
+                .devices
+                .iter()
+                .any(|device| matches!(device.kind.known(), Some(DeviceKind::Vulkan(_))) && device.name == gpu.name)
+        });
         gpu.used = match gpu.vendor {
-            GpuVendor::Nvidia => kinds.iter().any(|kind| matches!(kind, DeviceKind::Cuda(_))),
+            GpuVendor::Nvidia => through_vulkan || kinds.iter().any(|kind| matches!(kind, DeviceKind::Cuda(_))),
             GpuVendor::Apple => kinds.iter().any(|kind| matches!(kind, DeviceKind::Metal(_))),
             _ => kinds.iter().any(|kind| matches!(kind, DeviceKind::Vulkan(_))),
         };
     }
     found
+}
+
+/// `hello`'s GPUs that are not discrete with their probe against the CPU as the record in `kernel_cache` keeps it for
+/// the helper's revision (plans/Candle-Vulkan.md VK4): for a reader that did not configure the helper and so got no
+/// ready status (`moqui models`), so it takes the GPU `auto` takes. A GPU the record has no such probe of is left as
+/// not weighed.
+pub fn take_recorded_probes(hello: &mut Hello, kernel_cache: &std::path::Path) {
+    let revision = hello.revision.clone().unwrap_or_else(|| "unknown".to_string());
+    for device in &mut hello.devices {
+        if device.integrated == Some(true) && device.beats_cpu.is_none() {
+            device.beats_cpu = moqui_ml_meta::device_probe::recorded_win(kernel_cache, &device.name, &revision);
+        }
+    }
 }
 
 /// A session in the helper, as a caller holds it: its calls, and its close when it is let go.

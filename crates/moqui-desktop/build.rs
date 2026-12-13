@@ -94,6 +94,8 @@ fn main() {
         "packages_addresses",
         "speech_transcribe",
         "speech_speak",
+        "speech_speak_stream",
+        "speech_speak_stop",
         "speech_models",
         "viewer_state",
         "viewer_sign_in",

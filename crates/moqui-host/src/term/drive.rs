@@ -407,8 +407,9 @@ impl Drop for WaitSlot {
 }
 
 /// `wait#TerminalSession`: until the session's status is one of `status`, its screen matches `pattern`, its shell
-/// marks a `prompt`, its output is quiet for `quietMs`, or it `ended`; at most `timeoutSeconds` (300). Answers what
-/// matched (`matched`, empty on a timeout) and the screen's last lines.
+/// marks a `prompt` (since the wait began, or since a program's last input), its output is quiet for `quietMs`, or it
+/// `ended`; at most `timeoutSeconds` (300). Answers what matched (`matched`, empty on a timeout) and the screen's last
+/// lines.
 pub fn wait_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     let (_registry, session) = match caller_and_target(parameters, false) {
         Ok(found) => found,
@@ -463,9 +464,10 @@ pub(crate) fn matched(
     if until.statuses.iter().any(|wanted| wanted == status) {
         return Some("status");
     }
+    // a prompt after the wait began, or after the last input a program sent (a quick command ends before its wait)
     if until.prompt
         && session
-            .events_after(from_event)
+            .events_after(from_event.min(session.sent_after()))
             .iter()
             .any(|event| event.kind == "prompt")
     {

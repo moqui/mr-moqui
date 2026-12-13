@@ -21,6 +21,7 @@ fn cpu_only() -> BuiltWith {
         cpu: true,
         metal: false,
         cuda: false,
+        vulkan: false,
         accelerate: false,
         burn: false,
         burn_cuda: false,
@@ -39,6 +40,7 @@ fn a_metal_device_passed_in_is_the_apple_gpu() {
         free_bytes: Some(1 << 29),
         used: true,
         source: "metal".to_string(),
+        pci: None,
     };
     let built = BuiltWith {
         metal: true,
@@ -100,6 +102,12 @@ fn nvidia_smi_rows_and_the_hints() {
     assert_eq!(gpus[0].name, "NVIDIA GeForce RTX 4090");
     assert_eq!(gpus[0].total_bytes, Some(24564 * 1024 * 1024));
     assert_eq!(gpus[1].free_bytes, Some(15000 * 1024 * 1024));
+    assert_eq!(gpus[0].pci, None);
+    let with_bus = parse_nvidia_smi("NVIDIA GeForce RTX 5070 Ti, 16303, 15800, 00000000:01:00.0\n", true);
+    assert_eq!(with_bus[0].pci.as_deref(), Some("0000:01:00.0"));
+    assert_eq!(super::pci_address("0000:11:00.0").as_deref(), Some("0000:11:00.0"));
+    assert_eq!(super::pci_address("0000:0D:1F.7").as_deref(), Some("0000:0d:1f.7"));
+    assert_eq!(super::pci_address("card1"), None);
     let cpu_only = cpu_only();
     let mut all = gpus.clone();
     all.push(Gpu {
@@ -109,6 +117,7 @@ fn nvidia_smi_rows_and_the_hints() {
         free_bytes: None,
         used: false,
         source: "sysfs".to_string(),
+        pci: None,
     });
     let lines = hints(&all, &cpu_only);
     assert_eq!(lines.len(), 3, "{lines:?}");
@@ -131,6 +140,19 @@ fn nvidia_smi_rows_and_the_hints() {
         lines[2].starts_with("AMD GPU (card1): usable by the burn engine's Vulkan (ml@engine burn; ml@device auto"),
         "{lines:?}"
     );
+    // a build with candle's Vulkan names it for every GPU CUDA does not take
+    let candle_vulkan = BuiltWith {
+        vulkan: true,
+        ..cpu_only
+    };
+    let lines = hints(&all, &candle_vulkan);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines.iter().all(|line| line.ends_with(CANDLE_VULKAN_HINT)), "{lines:?}");
+    let both = BuiltWith {
+        cuda: true,
+        ..candle_vulkan
+    };
+    assert_eq!(hints(&all, &both), [format!("AMD GPU (card1): {CANDLE_VULKAN_HINT}")]);
 }
 
 #[test]

@@ -364,7 +364,7 @@ fn a_message_is_stored_once_per_account_with_files_rules_and_ecas() {
     }
     assert_eq!(
         field(
-            &one(&facade, "moqui.basic.email.EmailRule", "emailRuleId", &rule),
+            &one(&facade, "moqui.basic.email.EmailRuleUse", "emailRuleId", &rule),
             "matchedCount"
         ),
         "2"

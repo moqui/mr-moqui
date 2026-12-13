@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="edit" text="${shortName}" parameter-map="{artifact: id}" link-type="anchor"/></default-field></field>
             <field name="package"><default-field title="Package"><display/></default-field></field>
             <field name="kind"><default-field title="Kind"><display/></default-field></field>
-            <field name="component"><default-field title="Component"><display text="${component}${upstream ? '' : ' · site'}"/></default-field></field>
+            <field name="component"><default-field title="Component"><display text="${component}${developed ? ' · developed here' : upstream ? '' : ' · site'}"/></default-field></field>
             <field name="extensions"><default-field title="Extensions"><display text="${extensions || ''}"/></default-field></field>
             <field name="open"><default-field title="File">
                 <link url="${url || ''}" url-type="plain" text="${(relativePath || path || '').split('/').slice(-2).join('/')}:${line}" link-type="anchor" condition="url"/>

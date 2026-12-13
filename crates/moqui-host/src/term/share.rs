@@ -27,7 +27,7 @@ use moqui_lib::object::{to_plain_string, Value};
 
 use super::access::{COMMAND_PERMISSION, HOST_PERMISSION};
 use super::registry::Registry;
-use super::services::{answer, factory, refuse, text, username, Out};
+use super::services::{answer, factory, refuse, text, user_id_of, username, Out};
 use super::session::{Kind, Session};
 
 const ENTITY: &str = "moqui.terminal.TerminalSessionShare";
@@ -38,28 +38,15 @@ pub(super) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::R
     Ok(())
 }
 
-/// The account id of `username`, read with authorization off.
-fn user_id_of(facade: &EntityFacade, username: &str) -> Option<String> {
-    facade
-        .find("moqui.security.UserAccount")
-        .ok()?
-        .eq("username", Value::string(username))
-        .disable_authz()
-        .one()
-        .ok()??
-        .get("userId")
-        .map(to_plain_string)
-}
-
-/// Close the open rows of session `id`, of `username` alone when given.
-fn close_rows(facade: &EntityFacade, id: &str, username: Option<&str>) -> Result<(), moqui_core::context::Error> {
+/// Close the open rows of session `id`, of the account `user_id` alone when given.
+fn close_rows(facade: &EntityFacade, id: &str, user_id: Option<&str>) -> Result<(), moqui_core::context::Error> {
     let mut find = facade
         .find(ENTITY)?
         .eq("terminalSessionId", Value::string(id))
         .eq("thruDate", Value::Null)
         .disable_authz();
-    if let Some(username) = username {
-        find = find.eq("username", Value::string(username));
+    if let Some(user_id) = user_id {
+        find = find.eq("userId", Value::string(user_id));
     }
     for mut row in find.list()?.values().iter().cloned() {
         row.set("thruDate", moqui_core::user::now_value());
@@ -108,16 +95,41 @@ pub fn share_terminal_session(parameters: &BTreeMap<String, Value>, facade: &Ent
             );
         }
     }
+    // one row a session and user, by the user's id (plans/Data-Model-Review.md, fault S1): shared again, it is changed
     let written = (|| -> Result<(), moqui_core::context::Error> {
         let _authz = ExecutionContext::with_current(|ec| ec.disable_authz());
-        close_rows(facade, &session.id, Some(&with))?;
-        let mut row = facade.make_value(ENTITY)?;
-        row.set("terminalSessionId", Value::string(&session.id));
-        row.set("username", Value::string(&with));
+        let existing = facade
+            .find(ENTITY)?
+            .eq("terminalSessionId", Value::string(&session.id))
+            .eq("userId", Value::string(&user_id))
+            .disable_authz()
+            .one()?;
+        let creating = existing.is_none();
+        let mut row = match existing {
+            Some(row) => row,
+            None => {
+                let mut row = facade.make_value(ENTITY)?;
+                row.set("terminalSessionId", Value::string(&session.id));
+                row.set("userId", Value::string(&user_id));
+                row
+            }
+        };
         row.set("fromDate", moqui_core::user::now_value());
-        row.set("sharedByUsername", Value::string(&owner));
+        row.set("thruDate", Value::Null);
+        row.set(
+            "sharedByUserId",
+            moqui_core::user::current_user_id()
+                .ok()
+                .flatten()
+                .map(Value::string)
+                .unwrap_or(Value::Null),
+        );
         row.set("writeAllowed", Value::string(if write { "Y" } else { "N" }));
-        row.create(facade)?;
+        if creating {
+            row.create(facade)?;
+        } else {
+            row.update(facade)?;
+        }
         Ok(())
     })();
     if let Err(err) = written {
@@ -140,7 +152,9 @@ pub fn revoke_terminal_session_share(parameters: &BTreeMap<String, Value>, facad
     };
     let with = text(parameters, "username");
     let _authz = ExecutionContext::with_current(|ec| ec.disable_authz());
-    close_rows(facade, &session.id, Some(&with))?;
+    if let Some(user_id) = user_id_of(facade, &with) {
+        close_rows(facade, &session.id, Some(&user_id))?;
+    }
     if session.unshare(&with) {
         tracing::info!("terminal session {} of {owner}: {with}'s share revoked", session.id);
     }
@@ -179,16 +193,22 @@ pub(crate) fn reload(factory: Weak<ExecutionContextFactory>, session: std::sync:
                 .eq("thruDate", Value::Null)
                 .disable_authz()
                 .list()?;
-            Ok(rows
+            // the running session holds its shares by username: each row's account's username now
+            let rows: Vec<(String, bool)> = rows
                 .values()
                 .iter()
                 .map(|row| {
-                    let with = row.get("username").map(to_plain_string).unwrap_or_default();
                     (
-                        with,
+                        row.get("userId").map(to_plain_string).unwrap_or_default(),
                         row.get("writeAllowed").map(to_plain_string).as_deref() == Some("Y"),
                     )
                 })
+                .collect();
+            let ids: Vec<String> = rows.iter().map(|(id, _)| id.clone()).collect();
+            let names = super::services::usernames_of(&facade, &ids);
+            Ok(rows
+                .into_iter()
+                .map(|(id, write)| (names.get(&id).cloned().unwrap_or_default(), write))
                 .collect::<Vec<_>>())
         })
         .await;

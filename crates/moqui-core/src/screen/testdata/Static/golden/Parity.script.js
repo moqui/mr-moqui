@@ -52,6 +52,7 @@ return function render(_ctx, _cache) {
       href: (_ctx.$scope['mqDisable_4ce04899c696a45']!==false)?undefined:(_ctx.$mq.url('/Parity/viewProduct',{},null)),
       disable: _ctx.$scope['mqDisable_4ce04899c696a45']!==false,
       class: "m-link-text",
+      "data-browser-navigation": "",
       "aria-disabled": _ctx.$scope['mqDisable_4ce04899c696a45']!==false,
       tabindex: (_ctx.$scope['mqDisable_4ce04899c696a45']!==false)?-1:undefined,
       onClick: $event => ((_ctx.$scope['mqDisable_4ce04899c696a45']!==false) && $event.preventDefault())
@@ -85,6 +86,7 @@ return function render(_ctx, _cache) {
                       href: (_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false)?undefined:(_ctx.$mq.url('/Parity/viewProduct',{},null)),
                       disable: _ctx.$scope['mqDisable_d14bcc72f43629e9']!==false,
                       class: "m-link-text",
+                      "data-browser-navigation": "",
                       "aria-disabled": _ctx.$scope['mqDisable_d14bcc72f43629e9']!==false,
                       tabindex: (_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false)?-1:undefined,
                       onClick: $event => ((_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false) && $event.preventDefault())
