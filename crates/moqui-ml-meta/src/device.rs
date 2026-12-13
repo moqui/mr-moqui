@@ -27,11 +27,10 @@ pub enum DeviceKind {
     Cpu,
     Metal(usize),
     Cuda(usize),
-    /// A Vulkan GPU: candle's (discrete GPUs numbered first, then integrated ones), or Burn's in a burn-vulkan build.
+    /// A Vulkan GPU (discrete GPUs numbered first, then integrated ones).
     Vulkan(usize),
-    /// The best device the engine has: on candle CUDA if built and present, then Metal, then a discrete Vulkan GPU, then
-    /// an integrated one that won its probe against the CPU, then the CPU; on Burn CUDA, then Vulkan's discrete GPU,
-    /// then Flex.
+    /// The best device the engine has: CUDA if built and present, then Metal, then a discrete Vulkan GPU, then an
+    /// integrated one that won its probe against the CPU, then the CPU.
     Auto,
 }
 
@@ -72,26 +71,6 @@ impl DeviceKind {
         }
     }
 
-    /// A model's device as its row names it (plans/archive/ML-Helper.md H7): a name [`DeviceKind::parse`] reads, or one
-    /// of Burn's named with its engine as the catalog's device classes are (`burn-cpu`, also `flex`: Burn's CPU;
-    /// `burn-cuda`, `burn-metal`, with an ordinal as `cuda:1`), which asks for the `burn` engine (the second value).
-    pub fn parse_with_engine(text: &str) -> Result<(Self, Option<&'static str>), DeviceError> {
-        let trimmed = text.trim();
-        let lower = trimmed.to_ascii_lowercase();
-        if lower == "flex" {
-            return Ok((DeviceKind::Cpu, Some("burn")));
-        }
-        if let Some(rest) = lower.strip_prefix("burn-") {
-            return match DeviceKind::parse(rest)? {
-                DeviceKind::Auto => Err(DeviceError(format!(
-                    "unknown device '{trimmed}': burn-cpu, burn-cuda, burn-metal or vulkan"
-                ))),
-                kind => Ok((kind, Some("burn"))),
-            };
-        }
-        DeviceKind::parse(trimmed).map(|kind| (kind, None))
-    }
-
     /// The name [`DeviceKind::parse`] reads back: `cpu`, `metal:0`, `cuda:1`, `vulkan:0`, `auto`.
     pub fn name(self) -> String {
         match self {
@@ -118,7 +97,7 @@ impl<'de> Deserialize<'de> for DeviceKind {
     }
 }
 
-/// What a binary was built with: the CPU always, and each optional backend of each engine.
+/// What a binary was built with: the CPU always, and each optional backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuiltWith {
     pub cpu: bool,
@@ -127,16 +106,10 @@ pub struct BuiltWith {
     /// candle's Vulkan (plans/Candle-Vulkan.md).
     pub vulkan: bool,
     pub accelerate: bool,
-    /// Burn, on Flex.
-    pub burn: bool,
-    pub burn_cuda: bool,
-    pub burn_vulkan: bool,
-    pub burn_metal: bool,
 }
 
 impl BuiltWith {
-    /// The names of what is built in, in a fixed order (`cpu`, `metal`, `cuda`, `vulkan`, `accelerate`, `burn`,
-    /// `burn-cuda`, `burn-vulkan`, `burn-metal`).
+    /// The names of what is built in, in a fixed order (`cpu`, `metal`, `cuda`, `vulkan`, `accelerate`).
     pub fn names(&self) -> Vec<&'static str> {
         let all = [
             ("cpu", self.cpu),
@@ -144,19 +117,8 @@ impl BuiltWith {
             ("cuda", self.cuda),
             ("vulkan", self.vulkan),
             ("accelerate", self.accelerate),
-            ("burn", self.burn),
-            ("burn-cuda", self.burn_cuda),
-            ("burn-vulkan", self.burn_vulkan),
-            ("burn-metal", self.burn_metal),
         ];
         all.iter().filter(|(_, on)| *on).map(|(name, _)| *name).collect()
-    }
-
-    /// Whether candle's Vulkan is the build's Vulkan: built, and Burn's not. In a build with both (no package has
-    /// them; plans/Candle-Vulkan.md V6 drops Burn's from the packages) Vulkan stays Burn's, as its hello lists Burn's
-    /// GPUs and numbering, and candle's is refused.
-    pub fn candle_vulkan(&self) -> bool {
-        self.vulkan && !self.burn_vulkan
     }
 
     /// The flags of `names` as [`BuiltWith::names`] gives them (a helper's hello); a name not known is left out.
@@ -168,10 +130,6 @@ impl BuiltWith {
             cuda: has("cuda"),
             vulkan: has("vulkan"),
             accelerate: has("accelerate"),
-            burn: has("burn"),
-            burn_cuda: has("burn-cuda"),
-            burn_vulkan: has("burn-vulkan"),
-            burn_metal: has("burn-metal"),
         }
     }
 }

@@ -15,7 +15,7 @@
 //! What the built-in machine learning engine knows of its models and the machine, without the engine itself
 //! (plans/archive/ML-Helper.md §2.1, H-3): the server reads these when the engine runs in a helper process, and
 //! `moqui-ml` re-exports them at their old paths (`moqui_ml::catalog`, `moqui_ml::store`, `moqui_ml::hardware`, and
-//! `moqui_ml::device`'s [`device::DeviceKind`] and [`device::BuiltWith`]). No candle and no Burn: what needs a device
+//! `moqui_ml::device`'s [`device::DeviceKind`] and [`device::BuiltWith`]). No candle: what needs a device
 //! opened (where a model's weights are held on it, the Metal GPU's working set) stays in `moqui-ml`.
 //!
 //! - [`catalog`]: a component's `ml/catalog.json`, the models its scripts run and their files at pinned revisions

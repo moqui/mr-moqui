@@ -524,11 +524,6 @@ check "build names an older GPU helper and how to rebuild it" 0 \
     'target/release/moqui-ml-helper-cuda is older than target/release/moqui .*\(./moq build --ml-helper cuda\) or remove it' -- \
     env MOQ_ML_HELPER= "$M" build
 check "the older GPU helper is kept" 0 '' -- test -f "$R/target/release/moqui-ml-helper-cuda"
-printf '#!/bin/sh\n' >"$R/target/release/moqui-ml-helper-vulkan"
-check "build names Burn's old Vulkan helper as no longer used" 0 \
-    'target/release/moqui-ml-helper-vulkan \(Burn.s Vulkan helper\) is no longer used' -- env MOQ_ML_HELPER= "$M" build
-check "the old Vulkan helper is kept" 0 '' -- test -f "$R/target/release/moqui-ml-helper-vulkan"
-rm -f "$R/target/release/moqui-ml-helper-vulkan"
 lacks "a dry run names no helper" 'is older than' -- mlh "$M" build
 rm -f "$R/target/release/moqui-ml-helper-cuda"
 # run, test and the rest build the CPU helper with moqui (not with --nobuild or MOQ_ML_HELPER=0)

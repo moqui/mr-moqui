@@ -6,7 +6,7 @@ written (2026-12-09): The user's decisions of 2026-12-09 (H1 to H6), from four i
 learning](../Future-Plans.md#machine-learning) looked at again: the built-in engine leaves the server for separate helper
 binaries, the live speech path runs on a GPU with the 1.7B variants, a cheaper end to a live turn's speech to text, and
 the gateway's cache key for built-in chat. What came before is [Machine-Learning](Machine-Learning.md)
-(archived; the engine, its models and its users, M0b to M11) and [ML-Burn-Engine](../ML-Burn-Engine.md) (open; the engine
+(archived; the engine, its models and its users, M0b to M11) and [ML-Burn-Engine](ML-Burn-Engine.md) (open; the engine
 on Burn). Desktop and Android keep the engine in their own process (`moqui_client::speech`); this plan is the server's.
 
 ## 1. What is there

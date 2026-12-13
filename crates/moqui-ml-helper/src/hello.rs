@@ -12,16 +12,15 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the helper says of itself in its hello (plans/archive/ML-Helper.md §2.1): its versions, the engine its GPU runs
-//! on, what it was built with, the host's memory and the devices it computes on, the CPU first. A GPU is in the list
-//! only when this build has its backend and the device opened and ran its probe, so the server's `ml@helper` `auto`
-//! takes a GPU helper only where its GPU works; each GPU's name and memory are the hardware report's (nvidia-smi,
-//! sysfs, Metal).
+//! What the helper says of itself in its hello (plans/archive/ML-Helper.md §2.1): its versions, its tensor engine
+//! (candle), what it was built with, the host's memory and the devices it computes on, the CPU first. A GPU is in the
+//! list only when this build has its backend and the device opened and ran its probe, so the server's `ml@helper`
+//! `auto` takes a GPU helper only where its GPU works; each GPU's name and memory are the hardware report's
+//! (nvidia-smi, sysfs, Metal).
 
-use moqui_ml::device::{self, DeviceKind, Engine};
+use moqui_ml::device::{self, DeviceKind};
 use moqui_ml::hardware::{self, Gpu, GpuVendor, Hardware};
 use moqui_ml_proto::message::{DeviceInfo, Hello};
-use moqui_ml_proto::types::TensorEngine;
 
 /// The most GPUs of one kind looked for.
 const MAX_GPUS: usize = 8;
@@ -43,7 +42,7 @@ pub fn set_own_env() {
 /// which opens no GPU and runs no `nvidia-smi`).
 pub fn hello(version: &str, devices: Option<Vec<DeviceInfo>>) -> Hello {
     let built = device::built_with();
-    let mut hello = Hello::new(version, gpu_engine(&built));
+    let mut hello = Hello::new(version);
     hello.built_with = built.names().iter().map(|name| (*name).to_string()).collect();
     match devices {
         Some(devices) => {
@@ -57,17 +56,6 @@ pub fn hello(version: &str, devices: Option<Vec<DeviceInfo>>) -> Hello {
         }
     }
     hello
-}
-
-/// The engine this build's GPU runs on: Burn's in a build with a Burn GPU backend and not candle's CUDA, Metal or
-/// Vulkan (a `burn-vulkan` build), else candle's.
-fn gpu_engine(built: &device::BuiltWith) -> TensorEngine {
-    let burn_gpu = built.burn_cuda || built.burn_vulkan || built.burn_metal;
-    if burn_gpu && !built.cuda && !built.metal && !built.candle_vulkan() {
-        TensorEngine::Burn
-    } else {
-        TensorEngine::Candle
-    }
 }
 
 /// `devices` with the probe against the CPU of a GPU that is not discrete (`integrated`, plans/Candle-Vulkan.md VK4),
@@ -93,25 +81,20 @@ pub fn devices(found: &Hardware) -> Vec<DeviceInfo> {
         beats_cpu: None,
     }];
     let built = device::built_with();
-    let engine = match gpu_engine(&built) {
-        TensorEngine::Candle => Engine::Candle,
-        TensorEngine::Burn => Engine::Burn,
-    };
     let nvidia: Vec<&Gpu> = found
         .gpus
         .iter()
         .filter(|gpu| gpu.vendor == GpuVendor::Nvidia)
         .collect();
-    if built.cuda || built.burn_cuda {
-        let engine = if built.cuda { Engine::Candle } else { Engine::Burn };
+    if built.cuda {
         for ordinal in 0..nvidia.len().clamp(1, MAX_GPUS) {
-            if let Some(info) = opened(engine, DeviceKind::Cuda(ordinal), nvidia.get(ordinal).copied()) {
+            if let Some(info) = opened(DeviceKind::Cuda(ordinal), nvidia.get(ordinal).copied()) {
                 devices.push(info);
             }
         }
     }
-    if built.candle_vulkan() {
-        // candle's Vulkan GPUs by its ordinals, but NVIDIA's where CUDA has them (one GPU, one entry); each sized from
+    if built.vulkan {
+        // the Vulkan GPUs by candle's ordinals, but NVIDIA's where CUDA has them (one GPU, one entry); each sized from
         // the hardware report's GPU at the same PCI address (else of the same name), else from what Vulkan says, and
         // named by Vulkan where the report has only sysfs' label
         for gpu in device::vulkan_gpus().into_iter().take(MAX_GPUS) {
@@ -125,29 +108,14 @@ pub fn devices(found: &Hardware) -> Vec<DeviceInfo> {
                 continue;
             }
             let report = vulkan_report(&gpu, vendor, &found.gpus);
-            if let Some(info) = opened(Engine::Candle, DeviceKind::Vulkan(gpu.ordinal), Some(&report)) {
+            if let Some(info) = opened(DeviceKind::Vulkan(gpu.ordinal), Some(&report)) {
                 devices.push(info);
             }
         }
     }
-    if built.burn_vulkan {
-        // the discrete GPUs by ordinal, as Burn's Vulkan numbers them (an integrated one is vulkan:0 where there is none)
-        let others: Vec<&Gpu> = found
-            .gpus
-            .iter()
-            .filter(|gpu| !matches!(gpu.vendor, GpuVendor::Apple))
-            .collect();
-        for ordinal in 0..others.len().clamp(1, MAX_GPUS) {
-            match opened(Engine::Burn, DeviceKind::Vulkan(ordinal), others.get(ordinal).copied()) {
-                Some(info) => devices.push(info),
-                None => break,
-            }
-        }
-    }
-    if built.metal || built.burn_metal {
+    if built.metal {
         let apple = found.gpus.iter().find(|gpu| gpu.vendor == GpuVendor::Apple);
-        let engine = if built.metal { Engine::Candle } else { engine };
-        if let Some(info) = opened(engine, DeviceKind::Metal(0), apple) {
+        if let Some(info) = opened(DeviceKind::Metal(0), apple) {
             devices.push(info);
         }
     }
@@ -181,12 +149,11 @@ fn vulkan_report(gpu: &device::VulkanGpu, vendor: GpuVendor, found: &[Gpu]) -> G
     }
 }
 
-/// The device `kind` of `engine` when it opens (and runs its probe), named from the hardware report's `gpu` and sized
-/// as admission measures it (plans/archive/ML-Helper.md H-6): candle's CUDA and Metal by their own reading, Burn's GPUs
-/// and candle's Vulkan from the report's, which is the base of their estimate from now on
-/// (`device::set_reported_memory`).
-fn opened(engine: Engine, kind: DeviceKind, gpu: Option<&Gpu>) -> Option<DeviceInfo> {
-    match device::device(engine, kind) {
+/// The device `kind` when it opens (and runs its probe), named from the hardware report's `gpu` and sized as admission
+/// measures it (plans/archive/ML-Helper.md H-6): CUDA and Metal by their own reading, Vulkan from the report's, which
+/// is the base of its estimate from now on (`device::set_reported_memory`).
+fn opened(kind: DeviceKind, gpu: Option<&Gpu>) -> Option<DeviceInfo> {
+    match device::device(kind) {
         Ok(device) => {
             let (total, free) = (gpu.and_then(|gpu| gpu.total_bytes), gpu.and_then(|gpu| gpu.free_bytes));
             device::set_reported_memory(&device, total, free);

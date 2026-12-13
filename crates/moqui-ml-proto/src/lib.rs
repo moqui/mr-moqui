@@ -41,16 +41,12 @@ pub use message::{read_message, write_message, Body, Envelope, Hello};
 /// The exit code of a helper whose protocol versions do not meet the server's (every helper protocol's).
 pub use moqui_helper::proto::EXIT_VERSION;
 
-/// The protocol versions this side speaks, `(lowest, highest)`. Version 2 (plans/archive/ML-Helper.md H7) runs each
-/// session on its device's engine when the configure says `per_device` ([`PER_DEVICE`]); a helper of version 1 runs
-/// every session on the configure's engine, as the server then takes it to. Version 3 reads the configure's
+/// The protocol versions this side speaks, `(lowest, highest)`. Version 2 (plans/archive/ML-Helper.md H7) ran each
+/// session on its device's engine when the configure said `per_device`, which no server says since there is one
+/// engine (plans/archive/ML-Burn-Engine.md). Version 3 reads the configure's
 /// `files_locations` ([`FILES_LOCATIONS`]); a helper before it cannot read a model kept in one. Version 4 says its
 /// status once its engine is ready after the configure ([`READY_STATUS`]), with an integrated GPU's probe.
 pub const PROTOCOL: (u32, u32) = (1, 4);
-
-/// The first protocol version whose helper runs each session on its device's engine (`ml@engine` `auto`,
-/// [`message::runs_per_device`]).
-pub const PER_DEVICE: u32 = 2;
 
 /// The first protocol version whose helper reads the configure's `files_locations`, the catalog models' own files
 /// locations ([`message::reads_files_locations`]).

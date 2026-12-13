@@ -477,18 +477,16 @@ pub(crate) fn too_large(id: &str, device: DeviceKind, report: &ml::FitReport) ->
 }
 
 /// A family's variants in the order a session tries them, each with the device it opens on: with a GPU, the variants
-/// meant for a GPU, those for a GPU alone first, on it; then the variants meant for a CPU on the CPU (every variant when
-/// none is, so a family always has one there). A variant whose `keeps_up_on` leaves out a device's class (its engine
-/// there, `engine_of`, and its kind) is passed over on it (plans/archive/ML-Helper.md H3, H7: Qwen3-TTS does not keep
-/// up on Burn's Vulkan). When that leaves the family nothing (`ml@engine` `burn` on a Burn Vulkan helper, whose CPU is
-/// Flex), the variants for a GPU alone are passed over and the rest kept in their order (the smaller on the GPU, then
-/// on the CPU, as before `keeps_up_on`), said once in the log. `integrated` says the GPU is an integrated one (its
-/// hello's `integrated`), whose class on candle is `vulkan-integrated`.
+/// meant for a GPU, those for a GPU alone first, on it; then the variants meant for a CPU on the CPU (every variant
+/// when none is, so a family always has one there). A variant whose `keeps_up_on` leaves out a device's class is passed
+/// over on it (plans/archive/ML-Helper.md H3, H7). When that leaves the family nothing, the variants for a GPU alone
+/// are passed over and the rest kept in their order (the smaller on the GPU, then on the CPU, as before `keeps_up_on`),
+/// said once in the log. `integrated` says the GPU is an integrated one (its hello's `integrated`), whose class is
+/// `vulkan-integrated`.
 pub fn family_order<'a>(
     members: &[&'a CatalogEntry],
     gpu: Option<DeviceKind>,
     integrated: bool,
-    engine_of: &dyn Fn(DeviceKind) -> ml::TensorEngine,
 ) -> Vec<(&'a CatalogEntry, DeviceKind)> {
     let mut order = Vec::new();
     if let Some(gpu) = gpu {
@@ -503,13 +501,7 @@ pub fn family_order<'a>(
         cpu
     };
     order.extend(cpu.into_iter().map(|m| (*m, DeviceKind::Cpu)));
-    let class = |device: DeviceKind| {
-        device_class(
-            engine_of(device).name(),
-            device,
-            integrated && device != DeviceKind::Cpu,
-        )
-    };
+    let class = |device: DeviceKind| device_class(device, integrated && device != DeviceKind::Cpu);
     let kept: Vec<(&CatalogEntry, DeviceKind)> = order
         .iter()
         .filter(|(entry, device)| entry.keeps_up_on(class(*device)))
@@ -526,8 +518,7 @@ pub fn family_order<'a>(
     said_once(&format!("keeps-up {family} {}", classes.join(",")), || {
         tracing::warn!(
             "no variant of the model family {family} keeps up live on {} here; its variants for a GPU alone are passed \
-             over, and the rest tried (ml@engine auto runs a CPU session on candle's CPU at q8_0, which keeps up; said \
-             once)",
+             over, and the rest tried (said once)",
             classes.join(" or ")
         );
     });
@@ -554,18 +545,17 @@ fn said_once(key: &str, log: impl FnOnce()) {
 pub fn family_choice<'a>(
     members: &[&'a CatalogEntry],
     store: &Store,
-    engine_of: &dyn Fn(DeviceKind) -> ml::TensorEngine,
     gpu: Option<&moqui_ml_proto::message::DeviceInfo>,
 ) -> Option<(&'a CatalogEntry, DeviceKind)> {
     let kind = gpu.and_then(|gpu| gpu.kind.known());
     let integrated = gpu.is_some_and(|gpu| gpu.integrated == Some(true));
-    family_order(members, kind, integrated, engine_of)
+    family_order(members, kind, integrated)
         .into_iter()
         .find(|(entry, device)| {
             store.status(entry) == Status::Present
                 && match gpu.filter(|_| *device != DeviceKind::Cpu) {
                     Some(gpu) => {
-                        let need = super::remote::gpu_need_of(store, entry, engine_of(*device), gpu);
+                        let need = super::remote::gpu_need_of(store, entry, gpu);
                         !gpu.total_bytes.is_some_and(|total| need.total() > total)
                     }
                     None => true,
@@ -768,7 +758,6 @@ impl BuiltIn {
             return 1;
         };
         let by_compute = moqui_ml_meta::hardware::legs_per_gpu(total);
-        let engine_of = |kind: DeviceKind| self.engine.engine_on(None, kind);
         let (mut weights, mut working) = (0u64, 0u64);
         for mode in [Mode::Stt, Mode::Tts] {
             let family = self
@@ -779,16 +768,13 @@ impl BuiltIn {
                 .find_map(|m| m.family.as_deref());
             let Some(family) = family else { continue };
             let members = self.catalog.family(family);
-            // the family's first choice here; one that keeps to the CPU (Qwen3-TTS on Burn's Vulkan,
-            // plans/archive/ML-Helper.md H7) serves one leg in real time, as a CPU helper does
+            // the family's first choice here; one that keeps to the CPU (plans/archive/ML-Helper.md H7) serves one leg
+            // in real time, as a CPU helper does
             let integrated = gpu.integrated == Some(true);
-            match family_order(&members, gpu.kind.known(), integrated, &engine_of)
-                .into_iter()
-                .next()
-            {
+            match family_order(&members, gpu.kind.known(), integrated).into_iter().next() {
                 Some((_, DeviceKind::Cpu)) => return 1,
-                Some((entry, device)) => {
-                    let need = super::remote::gpu_need_of(&self.store, entry, engine_of(device), gpu);
+                Some((entry, _)) => {
+                    let need = super::remote::gpu_need_of(&self.store, entry, gpu);
                     weights = weights.saturating_add(need.weights_bytes);
                     working = working.saturating_add(need.working_bytes);
                 }
@@ -802,10 +788,7 @@ impl BuiltIn {
                 .is_some_and(|on| on.kind.known() == gpu.kind.known())
         });
         if let Some(spec) = chat {
-            let engine = self
-                .engine
-                .engine_on(spec.engine, gpu.kind.known().unwrap_or(DeviceKind::Auto));
-            let need = super::remote::gpu_need(engine, &spec, gpu);
+            let need = super::remote::gpu_need(&spec, gpu);
             weights = weights.saturating_add(need.weights_bytes);
             working = working.saturating_add(need.working_bytes);
         }
@@ -928,13 +911,9 @@ impl BuiltIn {
     /// What model `name` needs in memory here: a catalog model's files as they are in the store (their catalog sizes
     /// for those not fetched), a model added by hand's files, each at the dtype and on the device its row names.
     pub fn need_of(&self, name: &str) -> Option<Need> {
-        need_for(
-            &self.store,
-            &self.catalog,
-            name,
-            self.row(name).as_ref(),
-            &|device, asked| self.engine.held_on(device, asked),
-        )
+        need_for(&self.store, &self.catalog, name, self.row(name).as_ref(), &|device| {
+            self.engine.held_on(device)
+        })
     }
 
     /// The fit mark of model `name` on this machine now (§2.1.4's admission check), when its need is known.
@@ -1047,10 +1026,9 @@ impl BuiltIn {
         ))
     }
 
-    /// Where the weights are held on `device` (`None`: the engine's own), its row asking for the engine `asked`, as the
-    /// helper's devices are.
-    fn held_on_for(&self, device: Option<DeviceKind>, asked: Option<ml::TensorEngine>) -> HeldOn {
-        self.engine.held_on(device, asked)
+    /// Where the weights are held on `device` (`None`: the engine's own), as the helper's devices are.
+    fn held_on_for(&self, device: Option<DeviceKind>) -> HeldOn {
+        self.engine.held_on(device)
     }
 
     /// What a session of `model` in `mode` runs: its catalog entry checked for the mode and its files, with its row's
@@ -1104,7 +1082,7 @@ impl BuiltIn {
             script,
             self.lib_roots.clone(),
             own.as_ref(),
-            &|device, asked| self.held_on_for(device, asked),
+            &|device| self.held_on_for(device),
         )
     }
 
@@ -1148,12 +1126,12 @@ impl BuiltIn {
             .inspect_hand_model(Path::new(location))
             .map_err(|error| LocalError::NotDownloaded(format!("{what}: {error}")))?;
         let (script, script_sha256) = self.hand_script(&what, row, &found.dir)?;
-        let (device, engine) = row_device(row).map_err(|why| LocalError::Failed(format!("{what}: {why}")))?;
+        let device = device_of(row).map_err(|why| LocalError::Failed(format!("{what}: {why}")))?;
         let settings = merged_settings(&Json::Object(serde_json::Map::new()), row);
         let need = need_of_files_with(
             &dense_loads(&found.weights),
             row.dtype.as_deref(),
-            self.held_on_for(device, engine),
+            self.held_on_for(device),
             quantizes(&settings),
             working_bytes(row, &found.weights),
         )
@@ -1172,7 +1150,6 @@ impl BuiltIn {
             need,
             dtype: row.dtype.clone(),
             device,
-            engine,
             lib_roots: self.lib_roots.clone(),
         })
     }
@@ -1409,8 +1386,7 @@ impl BuiltIn {
             .and_then(|_| self.engine.gpu(None));
         let gpu = gpu_info.as_ref().and_then(|info| info.kind.known());
         let integrated = gpu_info.as_ref().is_some_and(|info| info.integrated == Some(true));
-        let engine_of = |kind: DeviceKind| self.engine.engine_on(None, kind);
-        let plan = family_plan(&family_order(&members, gpu, integrated, &engine_of), |entry| {
+        let plan = family_plan(&family_order(&members, gpu, integrated), |entry| {
             self.row(&entry.id).and_then(|row| device_of(&row).ok().flatten())
         });
         let stopping = || self.stopping.load(Ordering::SeqCst);
@@ -2037,14 +2013,11 @@ pub fn need_for(
     catalog: &Catalog,
     name: &str,
     row: Option<&LocalModelRow>,
-    held_on: &dyn Fn(Option<DeviceKind>, Option<ml::TensorEngine>) -> HeldOn,
+    held_on: &dyn Fn(Option<DeviceKind>) -> HeldOn,
 ) -> Option<Need> {
-    let held_on_row = |row: &LocalModelRow| {
-        let (device, engine) = row_device(row).unwrap_or_default();
-        held_on(device, engine)
-    };
+    let held_on_row = |row: &LocalModelRow| held_on(device_of(row).unwrap_or_default());
     if let Some(entry) = catalog.get(name) {
-        let mut need = store.need(entry, held_on(None, None));
+        let mut need = store.need(entry, held_on(None));
         if let Some(row) = row.filter(|row| !row.is_hand() && (row.dtype.is_some() || row.device.is_some())) {
             let present = weight_files(store, entry, true);
             let dtype = row.dtype.as_deref().or(entry.dtype.as_deref());
@@ -2115,12 +2088,6 @@ fn hand_key(row: &LocalModelRow) -> String {
 
 /// The device a row names, `None` for the engine's.
 pub(crate) fn device_of(row: &LocalModelRow) -> Result<Option<DeviceKind>, String> {
-    row_device(row).map(|(device, _)| device)
-}
-
-/// A row's device and the engine it asks for (`burn-cpu`: Burn's Flex; plans/archive/ML-Helper.md H7), as
-/// `moqui_ml_proto::types::parse_device` reads them.
-pub(crate) fn row_device(row: &LocalModelRow) -> Result<(Option<DeviceKind>, Option<ml::TensorEngine>), String> {
     row.own_settings().device()
 }
 

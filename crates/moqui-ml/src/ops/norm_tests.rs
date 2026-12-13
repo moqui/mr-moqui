@@ -12,8 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The norms against PyTorch's `F.rms_norm`, `F.layer_norm` and `F.group_norm` (testdata/gen/ops.py); within 1e-5
-//! (2e-3 on Burn's CUDA, `testdata::device_tolerance`).
+//! The norms against PyTorch's `F.rms_norm`, `F.layer_norm` and `F.group_norm` (testdata/gen/ops.py); within 1e-5.
 
 use super::*;
 use crate::testdata::{assert_close, half_dtype, tensor};

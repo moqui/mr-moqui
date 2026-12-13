@@ -23,10 +23,8 @@
 //!   in), Apple's GPU otherwise on Apple silicon, NVIDIA cards by `nvidia-smi` when it is on the `PATH`, and the DRM
 //!   cards of `/sys/class/drm` on Linux (AMD's VRAM from amdgpu).
 //! - What this binary was built with, and the hints: an NVIDIA card on a build without CUDA would be used by a CUDA
-//!   build (or is usable by candle's Vulkan in a vulkan build, or by the burn engine in a burn-cuda or burn-vulkan
-//!   build); an AMD or Intel GPU is used by candle's Vulkan in a vulkan build (`ml@device` `auto` takes a discrete one,
-//!   and an integrated one that beat the CPU in its probe) or by Burn's Vulkan in a burn-vulkan build, a discrete one by
-//!   `auto` and an integrated one by `ml@device vulkan`.
+//!   build (or is usable by candle's Vulkan in a vulkan build); an AMD or Intel GPU is used by candle's Vulkan in a
+//!   vulkan build (`ml@device` `auto` takes a discrete one, and an integrated one that beat the CPU in its probe).
 //!
 //! Nothing here fails: a reading the platform does not give is `None` or left out.
 
@@ -54,8 +52,7 @@ pub struct Hardware {
     pub cpu: Cpu,
     pub memory: Memory,
     pub gpus: Vec<Gpu>,
-    /// What this binary was built with: `cpu`, `metal`, `cuda`, `vulkan`, `accelerate`, `burn`, `burn-cuda`,
-    /// `burn-vulkan`, `burn-metal`.
+    /// What this binary was built with: `cpu`, `metal`, `cuda`, `vulkan`, `accelerate`.
     pub built_with: Vec<String>,
     /// Lines for the page: a GPU a build of another kind would use, one the engine never uses.
     pub hints: Vec<String>,
@@ -211,8 +208,7 @@ pub fn simd_features() -> Vec<String> {
 fn gpus(built: &BuiltWith, metal: impl FnOnce() -> Option<Gpu>) -> Vec<Gpu> {
     let mut gpus = Vec::new();
     apple_gpu(metal, &mut gpus);
-    // `used` is candle's, the default engine's: a CUDA card in a cuda build. What the burn engine could open (its
-    // CUDA, or Vulkan's discrete GPUs) depends on ml@engine and ml@device, which the hints say.
+    // `used`: a CUDA card in a cuda build. What Vulkan could open depends on ml@device, which the hints say.
     let nvidia = nvidia_smi(built.cuda);
     let have_nvidia = !nvidia.is_empty();
     gpus.extend(nvidia);
@@ -312,21 +308,12 @@ pub fn hints(gpus: &[Gpu], built: &BuiltWith) -> Vec<String> {
     let mut hints = Vec::new();
     for gpu in gpus {
         match gpu.vendor {
-            GpuVendor::Nvidia if !built.cuda && built.candle_vulkan() => {
+            GpuVendor::Nvidia if !built.cuda && built.vulkan => {
                 hints.push(format!("{}: {CANDLE_VULKAN_HINT}", gpu.name));
             }
-            GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Other if built.candle_vulkan() => {
+            GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Other if built.vulkan => {
                 hints.push(format!("{}: {CANDLE_VULKAN_HINT}", gpu.name));
             }
-            GpuVendor::Nvidia if !built.cuda && (built.burn_cuda || built.burn_vulkan) => hints.push(format!(
-                "{}: usable by the burn engine (ml@engine burn, ml@device {})",
-                gpu.name,
-                if built.burn_cuda {
-                    "cuda or auto"
-                } else {
-                    "vulkan or auto"
-                }
-            )),
             GpuVendor::Nvidia if !built.cuda => hints.push(format!(
                 "{}: this build does not use NVIDIA GPUs; a CUDA build would use it",
                 gpu.name
@@ -335,14 +322,9 @@ pub fn hints(gpus: &[Gpu], built: &BuiltWith) -> Vec<String> {
                 "{}: this build computes on the CPU; a metal build would use the GPU",
                 gpu.name
             )),
-            GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Other if built.burn_vulkan => hints.push(format!(
-                "{}: usable by the burn engine's Vulkan (ml@engine burn; ml@device auto takes a discrete GPU, vulkan \
-                 an integrated one where there is none)",
-                gpu.name
-            )),
             GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Other => hints.push(format!(
                 "{}: not used; the engine computes on NVIDIA (CUDA) and Apple (Metal) GPUs only, and on others through \
-                 Vulkan (a vulkan or burn-vulkan build)",
+                 Vulkan (a vulkan build)",
                 gpu.name
             )),
             _ => {}

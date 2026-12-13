@@ -22,17 +22,11 @@ macro_rules! over_dims {
         $(
             #[inline]
             pub fn $name<I: Dims>(&self, dims: I) -> Result<Tensor> {
-                match self {
-                    #[cfg(any(feature = "cuda", feature = "metal"))]
-                    Tensor::Candle(t) if $crate::tensor::gpu_lacks(&[t]) => {
-                        $crate::tensor::on_candle_host(&[self], |h| h[0].$name(dims))
-                    }
-                    Tensor::Candle(t) => Ok(Tensor::Candle(t.$name(dims)?)),
-                    #[cfg(feature = "burn")]
-                    Tensor::Burn(t) if t.is_empty() => $crate::tensor::on_host(&[self], |h| h[0].$name(dims)),
-                    #[cfg(feature = "burn")]
-                    Tensor::Burn(t) => Ok(Tensor::Burn(t.$name(dims)?)),
+                #[cfg(any(feature = "cuda", feature = "metal"))]
+                if $crate::tensor::gpu_lacks(&[&self.0]) {
+                    return $crate::tensor::on_candle_host(&[self], |h| h[0].$name(dims));
                 }
+                Ok(Tensor(self.0.$name(dims)?))
             }
         )*
     };

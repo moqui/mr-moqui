@@ -67,12 +67,10 @@ fn settings_read_their_defaults_paths_and_bad_values() {
     );
     assert_eq!(defaults.idle_unload_minutes, 30);
     assert_eq!(defaults.device, DeviceKind::Auto);
-    assert_eq!(defaults.engine, moqui_ml_proto::types::TensorEngine::Candle);
-    assert!(
-        defaults.per_device,
-        "ml@engine auto: each session on its device's engine"
+    assert_eq!(
+        defaults.engine_config().engine,
+        moqui_ml_proto::types::EngineName::Candle
     );
-    assert!(defaults.engine_config().per_device);
     assert_eq!(defaults.isolation, Isolation::InProcess);
     // the helper (plans/archive/ML-Helper.md §2.1): auto, stopped 30 minutes after its last session and call
     assert_eq!(defaults.helper, "auto");
@@ -92,7 +90,6 @@ fn settings_read_their_defaults_paths_and_bad_values() {
             "max-concurrent" => "0",
             "max-memory-mb" => "8192",
             "idle-unload-minutes" => "lots",
-            "engine" => "Burn",
             "device" => "metal",
             "isolation" => "elsewhere",
             "helper" => "/opt/moqui/moqui-ml-helper-cuda",
@@ -108,25 +105,6 @@ fn settings_read_their_defaults_paths_and_bad_values() {
     assert_eq!((set.threads, set.max_concurrent, set.max_memory_mb), (6, 1, 8192));
     assert_eq!(set.idle_unload_minutes, 30, "a value that does not read is its default");
     assert_eq!(set.device, DeviceKind::Metal(0));
-    assert_eq!(set.engine, moqui_ml_proto::types::TensorEngine::Burn);
-    assert_eq!(set.engine_config().engine, moqui_ml_proto::types::TensorEngine::Burn);
-    assert!(
-        !set.per_device && !set.engine_config().per_device,
-        "burn named: every session on it"
-    );
-    let unknown = MlSettings::read(runtime, |name| {
-        if name == "engine" {
-            "tensorflow".into()
-        } else {
-            String::new()
-        }
-    });
-    assert_eq!(
-        unknown.engine,
-        moqui_ml_proto::types::TensorEngine::Candle,
-        "an engine that does not read is auto"
-    );
-    assert!(unknown.per_device);
     assert_eq!(set.isolation, Isolation::InProcess);
     assert_eq!(set.helper, "/opt/moqui/moqui-ml-helper-cuda");
     assert_eq!(set.helper_idle_exit(), None, "0: the helper never exits idle");

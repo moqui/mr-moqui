@@ -13,21 +13,21 @@
  */
 
 //! What a model needs in memory (plans/archive/Machine-Learning.md §2.1.4, admission; §2.1.1, Precision): its weights
-//! at the dtype they run in, plus the working memory its catalog entry gives. On a CPU (candle's or Burn's) floating
-//! point weights are held at f32, so a bf16 checkpoint takes twice its file's size; a GGUF's quantized tensors stay as
-//! they are. With `quantize` on candle's CPU, the only place a load quantizes, the figure follows what the framework's
-//! scripts hold: a linear weight at q8_0 (1.0625 bytes a weight), a token or codec table (`embed_tokens`,
-//! `…_embedding`, `…_embedding.<n>`, which `nn.Embedding(…, {hold: 'file'})` holds) at the file's dtype, a table that is
-//! also the output head (an `embed_tokens` with no `lm_head` beside it) at both, and the rest at the load's. A catalog
-//! file's `only` counts the tensors under it and its `quantize: false` counts it dense, as its script loads it. A
-//! safetensors file's header gives each tensor's dtype and shape, so the figure is measured once the files are there
-//! (a tensor no script reads is counted too, and a script that holds its tensors otherwise is not seen); before a
-//! download it is the files' sizes, and marked as an estimate.
+//! at the dtype they run in, plus the working memory its catalog entry gives. On the CPU floating point weights are
+//! held at f32, so a bf16 checkpoint takes twice its file's size; a GGUF's quantized tensors stay as they are. With
+//! `quantize` on the CPU, the only place a load quantizes, the figure follows what the framework's scripts hold: a
+//! linear weight at q8_0 (1.0625 bytes a weight), a token or codec table (`embed_tokens`, `…_embedding`,
+//! `…_embedding.<n>`, which `nn.Embedding(…, {hold: 'file'})` holds) at the file's dtype, a table that is also the
+//! output head (an `embed_tokens` with no `lm_head` beside it) at both, and the rest at the load's. A catalog file's
+//! `only` counts the tensors under it and its `quantize: false` counts it dense, as its script loads it. A safetensors
+//! file's header gives each tensor's dtype and shape, so the figure is measured once the files are there (a tensor no
+//! script reads is counted too, and a script that holds its tensors otherwise is not seen); before a download it is the
+//! files' sizes, and marked as an estimate.
 //!
 //! On a GPU (plans/archive/ML-Helper.md H-6) a file counts at the dtype its script loads it at there ([`LoadOn`]): the
-//! model's dtype through the file's rules (`FileLoad::dtype_for`: Qwen3-TTS's f16 at f32, and with none asked f32 on
-//! Burn's CUDA), else the file's own, or f32 for a bf16 file on a GPU that does not compute in bf16 (NVIDIA's Vulkan).
-//! A GGUF counts at its size, which is what candle's CUDA holds; Burn dequantizes one at load, which this does not see.
+//! model's dtype through the file's rules (`FileLoad::dtype_for`: Qwen3-TTS's f16 at f32), else the file's own, or f32
+//! for a bf16 file on a GPU that does not compute in bf16 (NVIDIA's Vulkan). A GGUF counts at its size, which is what
+//! candle's CUDA holds.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -44,9 +44,7 @@ use crate::catalog::{extension, CatalogEntry, FileLoad};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HeldOn {
-    /// candle's CPU: floating point at f32, and with `quantize` linear weights at 8 bits.
-    CandleCpu,
-    /// Another engine's CPU (Burn's Flex): floating point at f32, every weight dense.
+    /// The CPU: floating point at f32, and with `quantize` linear weights at 8 bits.
     Cpu,
     /// A GPU: floating point at the dtype asked, or the file's own.
     Gpu,
@@ -62,13 +60,12 @@ pub struct LoadOn<'a> {
 }
 
 impl From<HeldOn> for LoadOn<'static> {
-    /// A CPU's class is its engine's; a GPU's is not known, and taken to compute in bf16.
+    /// A CPU's class is `cpu`; a GPU's is not known, and taken to compute in bf16.
     fn from(held: HeldOn) -> LoadOn<'static> {
         LoadOn {
             held,
             class: match held {
-                HeldOn::CandleCpu => Some("cpu"),
-                HeldOn::Cpu => Some("burn-cpu"),
+                HeldOn::Cpu => Some("cpu"),
                 HeldOn::Gpu => None,
             },
             bf16: true,
@@ -76,20 +73,15 @@ impl From<HeldOn> for LoadOn<'static> {
     }
 }
 
-/// The device class of `kind` on `engine` (`candle` or `burn`) for the files' dtype rules and the entries'
-/// `keeps_up_on`: `cpu`, `cuda`, `metal`, `vulkan`, `vulkan-integrated` (candle's Vulkan on an `integrated` GPU, or any
-/// one not discrete), `burn-cpu`, `burn-cuda`, `burn-vulkan` or `burn-metal`; `None` for `auto` (not opened yet).
-pub fn device_class(engine: &str, kind: crate::device::DeviceKind, integrated: bool) -> Option<&'static str> {
+/// The device class of `kind` for the files' dtype rules and the entries' `keeps_up_on`: `cpu`, `cuda`, `metal`,
+/// `vulkan` or `vulkan-integrated` (Vulkan on an `integrated` GPU, or any one not discrete); `None` for `auto` (not
+/// opened yet).
+pub fn device_class(kind: crate::device::DeviceKind, integrated: bool) -> Option<&'static str> {
     use crate::device::DeviceKind;
-    let burn = engine == "burn";
     Some(match kind {
-        DeviceKind::Cpu if burn => "burn-cpu",
         DeviceKind::Cpu => "cpu",
-        DeviceKind::Cuda(_) if burn => "burn-cuda",
         DeviceKind::Cuda(_) => "cuda",
-        DeviceKind::Metal(_) if burn => "burn-metal",
         DeviceKind::Metal(_) => "metal",
-        DeviceKind::Vulkan(_) if burn => "burn-vulkan",
         DeviceKind::Vulkan(_) if integrated => "vulkan-integrated",
         DeviceKind::Vulkan(_) => "vulkan",
         DeviceKind::Auto => return None,
@@ -97,7 +89,7 @@ pub fn device_class(engine: &str, kind: crate::device::DeviceKind, integrated: b
 }
 
 impl HeldOn {
-    /// The CPU, dense, or a GPU.
+    /// The CPU or a GPU.
     pub fn of_cpu(cpu: bool) -> HeldOn {
         if cpu {
             HeldOn::Cpu
@@ -112,7 +104,7 @@ impl HeldOn {
 
     /// Whether a load's `quantize` quantizes here (weights::load quantizes on candle's CPU only).
     pub fn quantizes(self) -> bool {
-        self == HeldOn::CandleCpu
+        self == HeldOn::Cpu
     }
 }
 

@@ -103,7 +103,6 @@ fn spec(scratch: &Scratch, id: &str, mode: Mode, script: &str, need_mb: u64) -> 
         },
         dtype: None,
         device: None,
-        engine: None,
         lib_roots: Vec::new(),
     }
 }
@@ -1284,22 +1283,13 @@ function embed(model, texts) { return texts.map(() => new Float32Array(3)); }
 ;({load, embed})
 ";
 
-/// plans/archive/ML-Helper.md H7: with `ml@engine` `auto` (`per_device`) a CPU session runs on candle's CPU, quantizing
-/// at q8_0, whatever `engine` says; a model asking for Burn's CPU (its row's `burn-cpu`) runs on Flex, which does not
-/// quantize, and the two never share a session or a load.
+/// A CPU session runs on candle's CPU, its devices of the engine `candle`, and a load there quantizes at q8_0.
 #[test]
-fn a_cpu_session_runs_on_candle_whatever_the_engine_unless_its_model_asks_for_flex() {
+fn a_cpu_session_runs_on_candle_and_quantizes() {
     use crate::tensor::{Device as TensorDevice, Tensor};
     let scratch = Scratch::new("session-engine");
     let log = Log::default();
-    let engine = Engine::new(
-        EngineConfig {
-            engine: crate::tensor::Engine::Burn,
-            per_device: true,
-            ..config()
-        },
-        log.hooks(None),
-    );
+    let engine = Engine::new(config(), log.hooks(None));
     let mut model = spec(&scratch, "where", Mode::Embed, WHERE, 1);
     let weights: Vec<f32> = (0..4 * 32).map(|i| (i % 7) as f32 / 7.0).collect();
     crate::tensor::save_safetensors(
@@ -1320,42 +1310,6 @@ fn a_cpu_session_runs_on_candle_whatever_the_engine_unless_its_model_asks_for_fl
         "{:?}",
         log.lines()
     );
-    let flex = ModelSpec {
-        engine: Some(crate::tensor::Engine::Burn),
-        ..model.clone()
-    };
-    if cfg!(feature = "burn") {
-        let burn = engine.open(&flex, "b", serde_json::json!({})).expect("opens on Flex");
-        embed(&burn, &["x"]).expect("embeds");
-        assert!(
-            log.lines()
-                .iter()
-                .any(|line| line.ends_with("on burn cpu quantize null")),
-            "{:?}",
-            log.lines()
-        );
-        assert_eq!(
-            engine.loaded()[0].busy + engine.loaded()[0].idle,
-            2,
-            "two sessions, not one shared"
-        );
-    } else {
-        let error = engine
-            .open(&flex, "b", serde_json::json!({}))
-            .expect_err("no burn here");
-        assert!(matches!(error.kind, ErrorKind::Config(_)), "{error}");
-    }
-    // ml@engine burn (not auto): the CPU is Flex
-    let fixed = Engine::new(
-        EngineConfig {
-            engine: crate::tensor::Engine::Burn,
-            per_device: false,
-            ..config()
-        },
-        log.hooks(None),
-    );
-    let opened = fixed.open(&model, "c", serde_json::json!({}));
-    assert_eq!(opened.is_ok(), cfg!(feature = "burn"));
 }
 
 /// A model whose script steps its calls together (`start`, `step`): a step of 20 ms gives each job a token, and a job

@@ -12,8 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Softmax and log-softmax against PyTorch on logits up to about 150 (testdata/gen/ops.py); within 1e-6 absolute
-//! (2e-3 on Burn's CUDA, `testdata::device_tolerance`).
+//! Softmax and log-softmax against PyTorch on logits up to about 150 (testdata/gen/ops.py); within 1e-6 absolute.
 
 use super::*;
 use crate::testdata::{assert_close, half_dtype, tensor};

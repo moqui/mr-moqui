@@ -660,10 +660,8 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
     let first_ms = first_at.duration_since(said).as_millis();
     let mark = |met: bool| if met { "met" } else { "missed" };
     println!(
-        "M6 acceptance: the voice agent on local:, ml@engine {}, ml@device {:?} ({device}), ml@threads {}",
-        settings.engine_name(),
-        settings.device,
-        settings.threads
+        "M6 acceptance: the voice agent on local:, ml@device {:?} ({device}), ml@threads {}",
+        settings.device, settings.threads
     );
     println!("  heard ({spoken_ms} ms of speech, {} turns): {text:?}", turns.len());
     println!(
@@ -1242,10 +1240,8 @@ fn acceptance_assist_in_a_call() {
         .map(|(_, frame)| frame["text"].as_str().unwrap_or_default().to_string())
         .collect();
     println!(
-        "M7 acceptance: Assist in a call, ml@engine {}, ml@device {:?} ({device}), ml@threads {}",
-        settings.engine_name(),
-        settings.device,
-        settings.threads
+        "M7 acceptance: Assist in a call, ml@device {:?} ({device}), ml@threads {}",
+        settings.device, settings.threads
     );
     println!("  said {asked:?} and {aside:?}; the person's captions: {person_lines:?}");
     for (at, leg, text) in &heard_now {

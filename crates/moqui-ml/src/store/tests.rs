@@ -13,18 +13,17 @@
  */
 
 use super::need::{held_on, held_on_device, HeldOn};
-use crate::device::{DeviceKind, Engine};
+use crate::device::DeviceKind;
 use crate::tensor::Device;
 
-/// Only candle's CPU quantizes; Burn's CPU (or a build without Burn, which then runs on the CPU) holds f32.
+/// The CPU holds the weights quantized where a load asks it.
 #[test]
 fn which_cpu_holds_the_weights() {
-    assert_eq!(held_on(Engine::Candle, DeviceKind::Cpu), HeldOn::CandleCpu);
-    assert_eq!(held_on(Engine::Burn, DeviceKind::Cpu), HeldOn::Cpu);
-    assert_eq!(held_on_device(&Device::Cpu), HeldOn::CandleCpu);
-    assert!(held_on(Engine::Candle, DeviceKind::Cpu).quantizes());
-    // a GPU this build has not is not opened: candle's CPU then holds them, as a session runs there
+    assert_eq!(held_on(DeviceKind::Cpu), HeldOn::Cpu);
+    assert_eq!(held_on_device(&Device::Cpu), HeldOn::Cpu);
+    assert!(held_on(DeviceKind::Cpu).quantizes());
+    // a GPU this build has not is not opened: the CPU then holds them, as a session runs there
     if !crate::device::built_with().cuda {
-        assert_eq!(held_on(Engine::Candle, DeviceKind::Cuda(0)), HeldOn::CandleCpu);
+        assert_eq!(held_on(DeviceKind::Cuda(0)), HeldOn::Cpu);
     }
 }

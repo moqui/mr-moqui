@@ -238,40 +238,21 @@ pub struct OnGpu {
 
 // ---- The engine (moqui_ml::session::Engine) ----
 
-/// `ml@engine`: the tensor engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TensorEngine {
-    #[default]
-    Candle,
-    Burn,
-}
-
 moqui_helper::open_enum! {
-    /// A tensor engine as a helper names it in its hello: one this side does not know is kept as `Other`.
+    /// A tensor engine, as a helper names its own in its hello and the configure names the one asked for: candle, the
+    /// only one there is (a second, Burn's, was removed: plans/archive/ML-Burn-Engine.md). One this side does not know
+    /// is kept as `Other`.
+    #[derive(Default)]
     EngineName {
+        #[default]
         Candle = "candle",
-        Burn = "burn",
     }
 }
 
 impl EngineName {
-    /// The engine, when it is one this side runs.
-    pub fn known(&self) -> Option<TensorEngine> {
-        match self {
-            EngineName::Candle => Some(TensorEngine::Candle),
-            EngineName::Burn => Some(TensorEngine::Burn),
-            EngineName::Other(_) => None,
-        }
-    }
-}
-
-impl From<TensorEngine> for EngineName {
-    fn from(engine: TensorEngine) -> Self {
-        match engine {
-            TensorEngine::Candle => EngineName::Candle,
-            TensorEngine::Burn => EngineName::Burn,
-        }
+    /// Whether this side runs the engine.
+    pub fn known(&self) -> bool {
+        !matches!(self, EngineName::Other(_))
     }
 }
 
@@ -343,89 +324,6 @@ pub enum Isolation {
     Worker,
 }
 
-impl TensorEngine {
-    /// `candle` or `burn`, as `ml@engine` writes it.
-    pub fn name(self) -> &'static str {
-        match self {
-            TensorEngine::Candle => "candle",
-            TensorEngine::Burn => "burn",
-        }
-    }
-
-    /// `ml@engine`'s value (any case, trimmed).
-    pub fn parse(text: &str) -> Result<TensorEngine, String> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "candle" => Ok(TensorEngine::Candle),
-            "burn" => Ok(TensorEngine::Burn),
-            other => Err(format!("unknown engine '{other}': candle or burn")),
-        }
-    }
-}
-
-impl std::fmt::Display for TensorEngine {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-/// Which tensor engine a session runs on (`ml@engine`, plans/archive/ML-Helper.md H7): with `per_device` (`auto`, the
-/// conf's default) each session on the engine its device needs: the CPU on candle's (where q8_0's quantizing loads are)
-/// in any build; CUDA and Metal on the engine this build runs them on (candle's, or Burn's in a build with Burn's
-/// alone; `engine` where it has both); Vulkan on candle's where candle's is the build's Vulkan
-/// ([`BuiltWith::candle_vulkan`](moqui_ml_meta::device::BuiltWith::candle_vulkan)), else Burn's; else
-/// (`candle`, `burn`) every session on `engine`, Burn's CPU being Flex. A model's own engine (`asked`: its row's
-/// `burn-cpu`) comes first. `auto` is resolved to a device first; here it answers `engine`.
-pub fn session_engine(
-    engine: TensorEngine,
-    per_device: bool,
-    asked: Option<TensorEngine>,
-    kind: DeviceKind,
-    built: &moqui_ml_meta::device::BuiltWith,
-) -> TensorEngine {
-    if let Some(asked) = asked {
-        return asked;
-    }
-    if !per_device {
-        return engine;
-    }
-    let either = |candle: bool, burn: bool| match (candle, burn) {
-        (true, false) => TensorEngine::Candle,
-        (false, true) => TensorEngine::Burn,
-        _ => engine,
-    };
-    match kind {
-        DeviceKind::Cpu => TensorEngine::Candle,
-        DeviceKind::Vulkan(_) if built.candle_vulkan() => TensorEngine::Candle,
-        DeviceKind::Vulkan(_) => TensorEngine::Burn,
-        DeviceKind::Cuda(_) => either(built.cuda, built.burn_cuda),
-        DeviceKind::Metal(_) => either(built.metal, built.burn_metal),
-        DeviceKind::Auto => engine,
-    }
-}
-
-/// Whether `engine` runs the GPU `kind` at all in a helper `built` so: candle runs Vulkan only where its `vulkan` is
-/// the build's Vulkan (a burn-vulkan helper's Vulkan GPUs are Burn's alone); never for the CPU or `auto`.
-pub fn runs_gpu(engine: TensorEngine, kind: DeviceKind, built: &moqui_ml_meta::device::BuiltWith) -> bool {
-    match (engine, kind) {
-        (_, DeviceKind::Cpu | DeviceKind::Auto) => false,
-        (TensorEngine::Candle, DeviceKind::Vulkan(_)) => built.candle_vulkan(),
-        _ => true,
-    }
-}
-
-/// A model's device as its `LlmLocalModel` row names it: a device name ([`DeviceKind::parse`]), or one of Burn's named
-/// with its engine as the catalog's device classes are (`burn-cpu`, also `flex`: Burn's CPU; `burn-cuda`, `burn-metal`,
-/// with an ordinal as `cuda:1`), which asks for that engine whatever `ml@engine` says (plans/archive/ML-Helper.md H7).
-///
-/// # Errors
-///
-/// A name that does not read.
-pub fn parse_device(text: &str) -> Result<(DeviceKind, Option<TensorEngine>), String> {
-    let (kind, engine) = DeviceKind::parse_with_engine(text).map_err(|error| error.to_string())?;
-    let engine = engine.map(TensorEngine::parse).transpose()?;
-    Ok((kind, engine))
-}
-
 /// The engine's settings (`moqui_ml::session::EngineConfig`); its defaults are the engine's (a moqui-ml wire test
 /// holds them the same).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -438,11 +336,10 @@ pub struct EngineConfig {
     pub max_concurrent: usize,
     pub max_memory_mb: u64,
     pub idle_unload_minutes: u64,
-    pub engine: TensorEngine,
-    /// `ml@engine` `auto`: each session on its device's engine ([`session_engine`]); absent (a server from before it)
-    /// is every session on `engine`.
+    /// The tensor engine, always candle: a helper before Burn's removal reads it, and finds no `per_device` (each
+    /// session on one engine).
     #[serde(default)]
-    pub per_device: bool,
+    pub engine: EngineName,
     pub device: DeviceKind,
     pub isolation: Isolation,
     pub queue_depth: usize,
@@ -466,8 +363,7 @@ impl Default for EngineConfig {
             max_concurrent: 4,
             max_memory_mb: 0,
             idle_unload_minutes: 15,
-            engine: TensorEngine::Candle,
-            per_device: false,
+            engine: EngineName::Candle,
             device: DeviceKind::Auto,
             isolation: Isolation::InProcess,
             queue_depth: 32,
@@ -497,10 +393,6 @@ pub struct ModelSpec {
     pub need: Need,
     pub dtype: Option<String>,
     pub device: Option<DeviceKind>,
-    /// The engine its row asks for ([`parse_device`]'s `burn-cpu`); absent is its device's ([`session_engine`]), and
-    /// from a server before it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<TensorEngine>,
     pub lib_roots: Vec<PathBuf>,
 }
 
@@ -530,7 +422,6 @@ impl ModelSpec {
             need: store.need(entry, on),
             dtype: entry.dtype.clone(),
             device: None,
-            engine: None,
             lib_roots: Vec::new(),
         })
     }
@@ -538,7 +429,7 @@ impl ModelSpec {
     /// What a session of catalog model `entry` in `store` runs, by `script` (its `script` location resolved) with the
     /// script libraries `lib_roots`, and `own`'s settings over the entry's when it has some: its settings merged over
     /// the entry's, its device and dtype, and the need measured again from the files where it names either. Its
-    /// weights are held where `held_on` says for a device (`None`: the engine's own) and an engine asked. The server
+    /// weights are held where `held_on` says for a device (`None`: the engine's own). The server
     /// builds a spec so from an `LlmLocalModel` row, the standalone helper from its settings file.
     ///
     /// # Errors
@@ -550,16 +441,16 @@ impl ModelSpec {
         script: PathBuf,
         lib_roots: Vec<PathBuf>,
         own: Option<&OwnSettings>,
-        held_on: &dyn Fn(Option<DeviceKind>, Option<TensorEngine>) -> HeldOn,
+        held_on: &dyn Fn(Option<DeviceKind>) -> HeldOn,
     ) -> Result<ModelSpec, String> {
         let mut spec =
-            ModelSpec::from_catalog(entry, store, script, held_on(None, None)).map_err(|error| error.to_string())?;
+            ModelSpec::from_catalog(entry, store, script, held_on(None)).map_err(|error| error.to_string())?;
         spec.lib_roots = lib_roots;
         let Some(own) = own else {
             return Ok(spec);
         };
         spec.settings = own.merged(&spec.settings);
-        (spec.device, spec.engine) = own.device()?;
+        spec.device = own.device()?;
         if own.dtype.is_some() {
             spec.dtype.clone_from(&own.dtype);
         }
@@ -570,7 +461,7 @@ impl ModelSpec {
             spec.need = need_of_files_with(
                 &weights,
                 spec.dtype.as_deref(),
-                held_on(spec.device, spec.engine),
+                held_on(spec.device),
                 quantizes(&spec.settings),
                 spec.need.working_bytes,
             )
@@ -588,7 +479,7 @@ pub struct OwnSettings {
     pub settings: Option<Value>,
     /// The script's `max_tokens`.
     pub context_length: Option<u32>,
-    /// A device name as `ml@device` and a row give it ([`parse_device`]: `cuda:1`, `burn-cpu`).
+    /// A device name as `ml@device` and a row give it ([`DeviceKind::parse`]: `cuda:1`).
     pub device: Option<String>,
     pub dtype: Option<String>,
 }
@@ -611,17 +502,17 @@ impl OwnSettings {
         Value::Object(settings)
     }
 
-    /// The device it names and the engine that asks for, `None` for none.
+    /// The device it names, `None` for none.
     ///
     /// # Errors
     ///
     /// A device that does not read.
-    pub fn device(&self) -> Result<(Option<DeviceKind>, Option<TensorEngine>), String> {
+    pub fn device(&self) -> Result<Option<DeviceKind>, String> {
         let Some(text) = self.device.as_deref() else {
-            return Ok((None, None));
+            return Ok(None);
         };
-        parse_device(text)
-            .map(|(device, engine)| (Some(device), engine))
+        DeviceKind::parse(text)
+            .map(Some)
             .map_err(|error| format!("its device {text:?}: {error}"))
     }
 }
@@ -660,7 +551,7 @@ pub enum Fit {
 
 /// How a model would fit now and where (`moqui_ml::session::FitReport`): the GPU it would load on (none for the CPU),
 /// its need there at the dtype it loads at, and that memory's free and total bytes; and what those figures do not see
-/// ([`burn_gpu_note`]), absent from a helper before it.
+/// (`note`: none since Burn's GPUs, whose free memory was an estimate), absent from a helper before it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FitReport {
     pub fit: Fit,
@@ -726,21 +617,6 @@ pub struct PlanReport {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
-}
-
-/// What a fit on one of Burn's GPUs does not see (its runtime says nothing of the device's free memory): with `known`,
-/// the free memory is an estimate, the system's figure when the helper started less what this helper reserved since,
-/// blind to other processes' use since; without, nothing is known and admission does not check the GPU's memory.
-pub fn burn_gpu_note(known: bool) -> String {
-    if known {
-        "an estimate: what the system reported free when the ML helper started, less what it has reserved since; \
-         other programs' use of the GPU since then is not seen"
-            .to_string()
-    } else {
-        "the GPU's free memory is not known (the system reported none when the ML helper started), so its memory is \
-         not checked before a load"
-            .to_string()
-    }
 }
 
 /// A model with sessions.

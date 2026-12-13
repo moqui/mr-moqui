@@ -575,12 +575,12 @@ impl DeviceSpeech {
     /// How the engine runs `entry`: its script in the framework's `ml/`, its files in the store.
     fn spec(&self, entry: &CatalogEntry, engine: &Engine) -> Result<ModelSpec, String> {
         let script = script_of(&self.scripts, &entry.script)?;
-        let on = held_on(engine.config().engine, engine.config().device);
+        let on = held_on(engine.config().device);
         let mut spec = ModelSpec::from_catalog(entry, &self.store, script, on).map_err(|error| error.to_string())?;
         spec.lib_roots = vec![self.scripts.clone()];
         // a model that keeps up only on some devices (the catalog's keeps_up_on: Qwen3-TTS on the CPU on a Mac, at q8_0)
         // runs on the CPU where `auto` would pick a GPU it does not keep up on, as a family binding on a server does
-        if engine.config().device == DeviceKind::Auto && !entry.keeps_up_on(auto_class(engine.config().engine)) {
+        if engine.config().device == DeviceKind::Auto && !entry.keeps_up_on(auto_class()) {
             spec.device = Some(DeviceKind::Cpu);
         }
         Ok(spec)
@@ -1039,10 +1039,9 @@ fn said(error: &SessionError) -> String {
     error.to_string()
 }
 
-/// The device class (as the catalog's `keeps_up_on` names them) of what `auto` opens on `engine`, `None` when it opens
-/// nothing.
-fn auto_class(engine: moqui_ml::device::Engine) -> Option<&'static str> {
-    let device = moqui_ml::device::device(engine, DeviceKind::Auto).ok()?;
+/// The device class (as the catalog's `keeps_up_on` names them) of what `auto` opens, `None` when it opens nothing.
+fn auto_class() -> Option<&'static str> {
+    let device = moqui_ml::device::device(DeviceKind::Auto).ok()?;
     let kind = if device.is_cuda() {
         DeviceKind::Cuda(0)
     } else if device.is_metal() {
@@ -1052,12 +1051,7 @@ fn auto_class(engine: moqui_ml::device::Engine) -> Option<&'static str> {
     } else {
         DeviceKind::Cpu
     };
-    let name = if engine == moqui_ml::device::Engine::Burn {
-        "burn"
-    } else {
-        "candle"
-    };
-    moqui_ml::store::need::device_class(name, kind, moqui_ml::device::is_integrated_gpu(&device))
+    moqui_ml::store::need::device_class(kind, moqui_ml::device::is_integrated_gpu(&device))
 }
 
 /// `millis` of work per millisecond of audio: the real-time factor, under 1 when it keeps up.
