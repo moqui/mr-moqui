@@ -98,7 +98,7 @@ impl PlacementConfig {
 }
 
 /// The body among a model's `files` (relative to `dir`): its `body` setting's, else the first shard's.
-fn body_of(dir: &Path, files: &[String], settings: &Value) -> Option<PathBuf> {
+pub(crate) fn body_of(dir: &Path, files: &[String], settings: &Value) -> Option<PathBuf> {
     let named = settings.get("body").and_then(Value::as_str);
     let found = match named {
         Some(name) => files

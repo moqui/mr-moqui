@@ -57,6 +57,30 @@ fn engram() -> PathBuf {
     shard(&quant(), 2)
 }
 
+/// A figure of this process's `/proc/self/status` in GiB (`VmRSS:`, `RssAnon:`, `RssFile:`): mapped CPU experts are
+/// file pages, copied ones anonymous memory.
+#[allow(dead_code)]
+fn status_gib(key: &str) -> f64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with(key))
+                .and_then(|l| l.split_whitespace().nth(1).and_then(|kb| kb.parse::<f64>().ok()))
+        })
+        .map_or(0.0, |kb| kb / (1u64 << 20) as f64)
+}
+
+#[allow(dead_code)]
+fn rss() -> String {
+    format!(
+        "RSS {:.2} GiB (anonymous {:.2}, file {:.2})",
+        status_gib("VmRSS:"),
+        status_gib("RssAnon:"),
+        status_gib("RssFile:")
+    )
+}
+
 #[allow(dead_code)]
 fn env(k: &str, d: usize) -> usize {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
@@ -118,6 +142,7 @@ fn placed(cpu_layers: usize, mtp: bool) -> Placement {
         mtp: mtp || std::env::var_os("MOQUI_QWEN4_MTP").is_some(),
         kv_cache: kv_cache_from_env(),
         qsa: std::env::var_os("MOQUI_QWEN4_DENSE").is_none(),
+        map_weights: true,
     }
 }
 
@@ -212,6 +237,19 @@ fn reads_the_files_and_the_engram() {
             *types.entry(format!("{:?}", info.ggml_dtype)).or_insert(0) += 1;
         }
         println!("{quant}: {} tensors {types:?}", content.tensor_infos.len());
+        // the store's lean reader of the tensor table (what admission counts mapped) agrees with candle's sizes
+        use candle_core::quantized::GgmlDType;
+        let quantized: u64 = content
+            .tensor_infos
+            .values()
+            .filter(|i| !matches!(i.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16))
+            .map(|i| (i.shape.elem_count() / i.ggml_dtype.block_size() * i.ggml_dtype.type_size()) as u64)
+            .sum();
+        assert_eq!(
+            moqui_ml::store::gguf::quantized_bytes(&path),
+            Some(quantized),
+            "{quant}"
+        );
         hashes.push(hash(&content));
     }
     assert_eq!(hashes[0], hashes[1]);
@@ -546,7 +584,14 @@ fn agrees_on_gpu() {
 fn decode_on_gpu() {
     let placement = placed(ONE_GPU_CPU_LAYERS, false);
     let device = placement.device.clone();
+    let loading = std::time::Instant::now();
     let model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    println!(
+        "load {:.2}s, {:.2} GiB mapped; {}",
+        loading.elapsed().as_secs_f32(),
+        model.mapped_bytes as f64 / (1u64 << 30) as f64,
+        rss()
+    );
     if std::env::var_os("MOQUI_QWEN4_COLD_ENGRAM").is_some() {
         // The engram out of the page cache, as on a machine whose RAM went to other things.
         let code = format!(
@@ -581,7 +626,14 @@ fn decode_on_gpu() {
         );
     }
     let mut state = model.state(4096).unwrap();
+    let first = std::time::Instant::now();
     let mut logits = model.forward(references()[1].prompt, &mut state).unwrap();
+    println!(
+        "the code prompt ({} tokens) {:.2}s; {}",
+        references()[1].prompt.len(),
+        first.elapsed().as_secs_f32(),
+        rss()
+    );
     let argmax = |l: &[f32]| {
         l.iter()
             .enumerate()
@@ -598,7 +650,11 @@ fn decode_on_gpu() {
         logits = model.forward(&[argmax(&logits)], &mut state).unwrap();
     }
     let decode = started.elapsed().as_secs_f32();
-    println!("decode {n} tokens {decode:.2}s ({:.1} tok/s)", n as f32 / decode);
+    println!(
+        "decode {n} tokens {decode:.2}s ({:.1} tok/s); {}",
+        n as f32 / decode,
+        rss()
+    );
     if on_vulkan() {
         println!(
             "Vulkan fallbacks since the load: {:?}",
@@ -898,7 +954,7 @@ fn default_placement_on_gpu() {
     let device = gpu();
     let free = || free_gib(&device);
     let before = free();
-    let (model, plan) = Qwen4::load_with(&body(), &engram(), &config).unwrap();
+    let (model, plan) = Qwen4::load_with(&body(), &engram(), &config, true).unwrap();
     println!("plan: {}", plan.describe());
     let loaded = free();
     let prompt: Vec<u32> = references()
@@ -1751,6 +1807,9 @@ fn chat_on_gpu() {
         device: None,
         lib_roots: vec![ml_dir],
     };
+    // the mapped bytes admission reads the host's memory with: once loaded, what the model says its plan mapped
+    let mapped = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let seen = std::sync::Arc::clone(&mapped);
     let engine = Engine::new(
         EngineConfig {
             max_concurrent: 1,
@@ -1758,7 +1817,13 @@ fn chat_on_gpu() {
             call_timeout: Duration::from_secs(600),
             ..EngineConfig::default()
         },
-        EngineHooks::default(),
+        EngineHooks {
+            memory: std::sync::Arc::new(move |bytes| {
+                seen.store(bytes, std::sync::atomic::Ordering::SeqCst);
+                moqui_ml::hardware::memory_less_mapped(bytes)
+            }),
+            ..EngineHooks::default()
+        },
     );
     let started = Instant::now();
     let session = engine.open(&spec, "test", json!({})).expect("open");
@@ -1766,6 +1831,25 @@ fn chat_on_gpu() {
         panic!("info")
     };
     println!("loaded in {:?}: {info}", started.elapsed());
+    let _ = engine.host_memory();
+    let held = mapped.load(std::sync::atomic::Ordering::SeqCst);
+    println!(
+        "mapped, as admission counts it: {:.2} GiB",
+        held as f64 / (1u64 << 30) as f64
+    );
+    // experts the plan left in RAM are counted held (mapped from the body); a plan with none there maps nothing
+    let plan = info["plan"].as_str().unwrap_or("");
+    let in_ram = plan.contains(" layers on the CPU") && !plan.contains("(0 layers on the CPU");
+    if cfg!(unix) {
+        if in_ram {
+            assert!(
+                held > 1 << 30,
+                "the experts left in RAM are counted held: {held}; {plan}"
+            );
+        } else {
+            assert_eq!(held, 0, "{plan}");
+        }
+    }
     assert_eq!(info["context"], context);
     assert_eq!(info["tool_format"], "qwen_xml");
 

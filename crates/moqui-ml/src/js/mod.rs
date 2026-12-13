@@ -86,6 +86,8 @@ pub struct MlEnv {
     /// Directories `ec.ml.require(name)` loads shared libraries from (a component's `ml/`), the first that has the
     /// file winning.
     pub lib_roots: Vec<PathBuf>,
+    /// Its engine's `ml@map-weights`: a GGUF's CPU tensors mapped from the file rather than copied.
+    pub map_weights: bool,
 }
 
 /// Where `ec.logger` writes.
@@ -99,6 +101,7 @@ impl MlEnv {
             device,
             logger: Arc::new(|_, _| {}),
             lib_roots: Vec::new(),
+            map_weights: true,
         }
     }
 }

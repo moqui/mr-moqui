@@ -434,7 +434,9 @@ fn server_sources() -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
 /// `// SAFETY:` comment just above it: detaching the process and the systemd clock (`libc` calls), `moqui test`'s
 /// effective uid, the root key's page locked out of swap (`mlock`, Linux), the embedded Postgres handle's one drop, the
 /// MySQL driver's connection, a leaked box its streaming
-/// result borrows and that only `Drop` frees, and the operator socket's inherited descriptor (sealed start); and the
+/// result borrows and that only `Drop` frees, the operator socket's inherited descriptor (sealed start), and the ML
+/// engine's read-only map of a GGUF file (moqui-ml `weights/gguf.rs`, sound while the file is not written in place,
+/// which the model store never does); and the
 /// vault crate's browser module (`wasm.rs`, built only to wasm32, not into the server), the pointers its worker passes. Everywhere else the compiler bounds-checks every buffer and string (1.4.1)
 /// and ownership frees each allocation once with no reference left to it (1.4.3), and a new `unsafe` fails this test
 /// until it is reviewed and listed. It does not prove the listed sites right, nor cover the dependencies' unsafe code or
@@ -449,6 +451,7 @@ fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
         ("crates/moqui-host/src/operator/socket.rs", 1),
         ("crates/moqui-host/src/systemd_notify.rs", 1),
         ("crates/moqui-host/src/test_cmd/interrupt.rs", 1),
+        ("crates/moqui-ml/src/weights/gguf.rs", 1),
         ("crates/moqui-vault/src/wasm.rs", 5),
     ]
     .into_iter()

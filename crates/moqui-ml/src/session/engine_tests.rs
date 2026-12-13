@@ -35,9 +35,10 @@ fn engine_on(host_available: u64, gpu_free: &Arc<AtomicU64>) -> Engine {
         ..EngineConfig::default()
     };
     let hooks = EngineHooks {
-        memory: Arc::new(move || Memory {
+        // as /proc/meminfo's MemAvailable reads with no cgroup limit: mapped pages are counted free there
+        memory: Arc::new(move |mapped| Memory {
             total_bytes: Some(64 * GIB),
-            available_bytes: Some(host_available),
+            available_bytes: Some(host_available.saturating_sub(mapped)),
         }),
         device_memory: Arc::new(move |_| {
             Some(Memory {
@@ -63,6 +64,7 @@ fn on_gpu(gpu: &str, weights: u64, working: u64) -> Placement {
             working_bytes: working,
             exact: true,
         },
+        mapped: 0,
     }
 }
 
@@ -70,6 +72,7 @@ fn on_cpu(weights: u64, working: u64) -> Placement {
     Placement {
         gpu: None,
         need: need(weights, working),
+        mapped: 0,
     }
 }
 
@@ -95,6 +98,7 @@ fn slot(id: u64, model: &str, gpu: Option<&str>, need: Need, loading: bool) -> S
         charged,
         gpu: gpu.map(str::to_string),
         gpu_charged: if gpu.is_some() { need.total() } else { 0 },
+        mapped: 0,
         control: Arc::new(Control::new(Duration::from_millis(10))),
         tx: None,
         affinities: VecDeque::new(),
@@ -262,7 +266,7 @@ fn idle_sessions_are_unloaded_only_when_that_makes_room() {
             ..EngineConfig::default()
         },
         EngineHooks {
-            memory: Arc::new(|| Memory {
+            memory: Arc::new(|_| Memory {
                 total_bytes: Some(64 * GIB),
                 available_bytes: Some(60 * GIB),
             }),
@@ -283,6 +287,53 @@ fn idle_sessions_are_unloaded_only_when_that_makes_room() {
     assert!(st.slots.is_empty(), "unloaded for the 3 GiB that fits without it");
 }
 
+/// A loaded model's weights mapped from its file are the page cache's, which the system counts available: admission
+/// takes them out of its free figure (each set of weights once), as it would the process's own memory, so a load does
+/// not push them out; unloaded, they are free again.
+#[test]
+fn mapped_weights_of_loaded_models_are_not_free() {
+    let engine = engine_with(10 * GIB);
+    let device = any_device();
+    let mut st = engine.inner.lock();
+    for id in [1, 2] {
+        let mut chat = slot(id, "chat", None, need(4 * GIB, GIB), false);
+        chat.mapped = 4 * GIB;
+        chat.busy = true;
+        st.slots.push(chat);
+    }
+    assert_eq!(st.mapped_held(), 4 * GIB, "one set of weights");
+    let refused = engine
+        .inner
+        .admit(&mut st, &on_cpu(5 * GIB, 2 * GIB), &device, "other")
+        .expect_err("7 GiB past the 6 left once the mapped 4 are taken out");
+    assert_eq!(refused.available, Some(6 * GIB));
+    assert!(engine
+        .inner
+        .admit(&mut st, &on_cpu(4 * GIB, 2 * GIB), &device, "other")
+        .is_ok());
+    // idle, the mapped model is unloaded for room: its pages count free once (in the system's 10), not twice, and its
+    // working memory (the process's own) is freed besides
+    st.slots.clear();
+    let mut idle = slot(3, "chat", None, need(4 * GIB, GIB), false);
+    idle.mapped = 4 * GIB;
+    st.slots.push(idle);
+    assert!(engine
+        .inner
+        .admit(&mut st, &on_cpu(10 * GIB, 2 * GIB), &device, "other")
+        .is_err());
+    let charged = engine
+        .inner
+        .admit(&mut st, &on_cpu(10 * GIB, GIB), &device, "other")
+        .expect("fits once the idle model is unloaded");
+    assert_eq!(charged.0, 11 * GIB);
+    assert!(st.slots.is_empty());
+    // a load under way is charged whole, not as mapped
+    let mut loading = slot(4, "chat", None, need(4 * GIB, GIB), true);
+    loading.mapped = 4 * GIB;
+    st.slots.push(loading);
+    assert_eq!(st.mapped_held(), 0);
+}
+
 /// `ml@max-memory-mb` bounds the host: a GPU session's weights are the GPU's and do not count against it.
 #[test]
 fn the_memory_cap_counts_the_hosts_part_alone() {
@@ -296,7 +347,7 @@ fn the_memory_cap_counts_the_hosts_part_alone() {
             ..EngineConfig::default()
         },
         EngineHooks {
-            memory: Arc::new(|| Memory {
+            memory: Arc::new(|_| Memory {
                 total_bytes: Some(64 * GIB),
                 available_bytes: Some(60 * GIB),
             }),

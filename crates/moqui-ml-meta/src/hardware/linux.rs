@@ -54,22 +54,77 @@ pub(crate) fn parse_cpuinfo(text: &str) -> (Option<String>, Option<usize>) {
     (model.or(fallback), physical)
 }
 
-pub(super) fn memory() -> Memory {
-    let mut memory = fs::read_to_string("/proc/meminfo")
+pub(super) fn memory(mapped: u64) -> Memory {
+    let meminfo = fs::read_to_string("/proc/meminfo")
         .map(|text| parse_meminfo(&text))
         .unwrap_or_default();
-    // Under a cgroup v2 limit the limit is what this process can have.
     let cgroup = Path::new("/sys/fs/cgroup");
     let max = read_u64(&cgroup.join("memory.max"));
     let current = read_u64(&cgroup.join("memory.current"));
+    // only read under a limit, where it matters
+    let resident = if mapped > 0 && max.is_some() {
+        fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|text| rss_file(&text))
+    } else {
+        None
+    };
+    with_cgroup(
+        meminfo,
+        Mapped {
+            bytes: mapped,
+            resident,
+        },
+        max,
+        current,
+    )
+}
+
+/// The mapped file pages a caller holds (a loaded model's weights) and how many of all this process's file pages are
+/// resident (`RssFile`, which the binary's own text and libraries overstate a little).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Mapped {
+    pub bytes: u64,
+    pub resident: Option<u64>,
+}
+
+/// `meminfo`'s figures less the `mapped` pages a loaded model holds, and under a cgroup v2 limit (`max`, with `current`
+/// in use) the limit's room where it is smaller. `MemAvailable` counts the mapped pages free whether they are resident
+/// (reclaimable page cache) or not (to be read at their first use), so all of them come out of it. The cgroup's
+/// `current` counts the resident ones already, its page cache included, so only the part not resident (faulted in
+/// later, at a model's first call or an expert's first route, or reclaimed since) comes out of its room; with no
+/// resident figure, all of it.
+///
+/// Right after a fetch, the pages the store wrote are page cache charged to the cgroup, counted in `current` and, until
+/// the model faults them in, in the mapped bytes not resident too: counted twice for a while, which errs on the side of
+/// refusing.
+pub(crate) fn with_cgroup(meminfo: Memory, mapped: Mapped, max: Option<u64>, current: Option<u64>) -> Memory {
+    let mut memory = Memory {
+        total_bytes: meminfo.total_bytes,
+        available_bytes: meminfo.available_bytes.map(|a| a.saturating_sub(mapped.bytes)),
+    };
+    // Under a cgroup v2 limit the limit is what this process can have.
     if let Some(max) = max {
         memory.total_bytes = Some(memory.total_bytes.map_or(max, |total| total.min(max)));
         if let Some(current) = current {
-            let left = max.saturating_sub(current);
+            let resident = mapped.resident.map_or(0, |r| r.min(mapped.bytes));
+            let left = max.saturating_sub(current).saturating_sub(mapped.bytes - resident);
             memory.available_bytes = Some(memory.available_bytes.map_or(left, |available| available.min(left)));
         }
     }
     memory
+}
+
+/// `RssFile` of a `/proc/<pid>/status`, in bytes.
+pub(crate) fn rss_file(text: &str) -> Option<u64> {
+    let line = text.lines().find(|line| line.starts_with("RssFile:"))?;
+    let kb: u64 = line["RssFile:".len()..]
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()?;
+    kb.checked_mul(1024)
 }
 
 /// `MemTotal` and `MemAvailable`, in kB in the file.

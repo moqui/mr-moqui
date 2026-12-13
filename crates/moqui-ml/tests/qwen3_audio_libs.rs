@@ -65,6 +65,7 @@ fn runtime(root: &Path, device: Device) -> Js_ {
         device,
         logger: Arc::new(|_, _| {}),
         lib_roots: vec![framework_ml()],
+        map_weights: true,
     };
     install(&mut context, env).expect("ec.ml installs");
     Js_ {

@@ -529,10 +529,14 @@ impl DeviceSpeech {
         let session = opened.map_err(|error| said(&error))?;
         let pending = session.send(request);
         let mut result = None;
+        // once the caller says stop, the chunks the model made before the stop reached it are dropped, not given
+        let mut stopped = false;
         for event in pending {
             match event {
+                Event::Chunk(_) if stopped => {}
                 Event::Chunk(chunk) => {
                     if !on_chunk(chunk) {
+                        stopped = true;
                         session.stop();
                     }
                 }

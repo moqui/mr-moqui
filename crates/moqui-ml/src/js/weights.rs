@@ -308,6 +308,7 @@ fn load(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
         root: ml.env.root.clone(),
         quantize,
         only,
+        map_weights: ml.env.map_weights,
     };
     let sd = weights::load(&files, &options)?;
     ml.hold(&sd);
