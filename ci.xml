@@ -66,7 +66,10 @@ along with this software (see the LICENSE.md file). If not, see
         </job>
     </pipeline>
 
-    <!-- A tag: the release's archive, kept as an artifact of the run -->
+    <!-- A tag: the release's archive and the ML helper's download (moqui-ml-helper-<version>-linux-<arch>-vulkan.tar.gz
+         and its .sha256), kept as artifacts of the run. The helper must have candle's Vulkan (./moq archive refuses it
+         without), which the image's glslc gives it (Debian 13's, GLSLC in podman/Containerfile.build: all but the bf16
+         cooperative-matrix variant; docs/Build-Test.md, The ML helpers). -->
     <pipeline name="release" on="tag" tags="v*">
         <env name="CARGO_BUILD_JOBS" value="4"/>
         <job name="archive" image="moqui-build" pool="linux" timeout-minutes="180">
@@ -77,9 +80,10 @@ along with this software (see the LICENSE.md file). If not, see
             <step name="Prepare offline sources" run="mkdir -p target/release-source &amp;&amp; ./moq source-archive target/source.tar.gz &amp;&amp; cp target/source.tar.gz target/release-source/mr-moqui-source.tar.gz"/>
             <step run="./moq build-js"/>
             <step run="./moq build --release"/>
-            <step run="mkdir -p dist &amp;&amp; ./moq archive dist/mr-moqui.zip"/>
+            <step run="mkdir -p dist &amp;&amp; ./moq archive --ml-helper-downloads dist/mr-moqui.zip"/>
             <artifact name="mr-moqui-source" path="target/release-source/*.tar.gz" retention-days="365"/>
             <artifact name="mr-moqui" path="dist/*.zip" retention-days="365"/>
+            <artifact name="moqui-ml-helper" path="dist/moqui-ml-helper-*" retention-days="365"/>
         </job>
         <job name="offline-source" image="moqui-build" pool="linux-offline" needs="archive" timeout-minutes="360">
             <cache key="release-source-${hash:.git/HEAD}" path="target/release-source"/>

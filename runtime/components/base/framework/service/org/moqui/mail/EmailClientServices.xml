@@ -674,6 +674,9 @@ along with this software (see the LICENSE.md file). If not, see
                         .condition('parentFolderId', 'not-equals', null).updateAll({parentFolderId: null})
                 ec.entity.find('moqui.basic.email.EmailFolder').condition('emailAccountId', emailAccountId).deleteAll()
                 ec.entity.find('moqui.basic.email.EmailIdentity').condition('emailAccountId', emailAccountId).deleteAll()
+                const ruleIds = Array.from(ec.entity.find('moqui.basic.email.EmailRule').condition('emailAccountId', emailAccountId)
+                        .selectField('emailRuleId').list()).map((row) => row.emailRuleId)
+                if (ruleIds.length) ec.entity.find('moqui.basic.email.EmailRuleUse').condition('emailRuleId', 'in', ruleIds).deleteAll()
                 ec.entity.find('moqui.basic.email.EmailRule').condition('emailAccountId', emailAccountId).deleteAll()
                 ec.entity.find('moqui.basic.email.EmailOutOfOffice').condition('emailAccountId', emailAccountId).deleteAll()
                 ec.entity.find('moqui.basic.email.EmailOutOfOfficeSent').condition('emailAccountId', emailAccountId).deleteAll()
@@ -4427,13 +4430,18 @@ along with this software (see the LICENSE.md file). If not, see
             if (managed.length) reach.push(cf.makeCondition('emailAccountId', 'in', managed))
             let find = ec.entity.find('moqui.basic.email.EmailRule').condition(cf.makeCondition(reach, 'or'))
             const parse = (text) => { try { const list = JSON.parse(text || '[]'); return Array.isArray(list) ? list : [] } catch (err) { return [] } }
-            for (const row of find.orderBy('sequenceNum').orderBy('emailRuleId').list()) {
+            const rules = Array.from(find.orderBy('sequenceNum').orderBy('emailRuleId').list())
+            const uses = {}
+            if (rules.length) for (const use of ec.entity.find('moqui.basic.email.EmailRuleUse')
+                    .condition('emailRuleId', 'in', rules.map((row) => row.emailRuleId)).list()) uses[use.emailRuleId] = use
+            for (const row of rules) {
                 if (emailAccountId && row.emailAccountId && row.emailAccountId !== emailAccountId) continue
                 ruleList.push({emailRuleId: row.emailRuleId, ruleName: row.ruleName ?? null, emailAccountId: row.emailAccountId ?? null,
                     accountName: row.emailAccountId ? (names[row.emailAccountId] ?? null) : null, ownerUserId: row.ownerUserId ?? null,
                     isOwner: row.ownerUserId === ec.user.userId, sequenceNum: row.sequenceNum ?? null, enabled: row.enabled !== 'N',
                     matchAllEnumId: row.matchAllEnumId || 'ErmAll', stopProcessing: row.stopProcessing === 'Y',
-                    matchedCount: row.matchedCount ?? 0, conditionList: parse(row.conditionsJson), actionList: parse(row.actionsJson)})
+                    matchedCount: Number(uses[row.emailRuleId]?.matchedCount ?? 0), conditionList: parse(row.conditionsJson),
+                    actionList: parse(row.actionsJson)})
             }
         ]]></script></actions>
     </service>
@@ -4476,7 +4484,7 @@ along with this software (see the LICENSE.md file). If not, see
             row.setSequencedIdPrimary()
             row.setFields({ownerUserId: ec.user.userId, emailAccountId: emailAccountId || null, ruleName: String(ruleName).trim(),
                 sequenceNum: sequenceNum, enabled: enabled === 'N' || enabled === false ? 'N' : 'Y', matchAllEnumId: matchAllEnumId,
-                conditionsJson: normal.conditionsJson, actionsJson: normal.actionsJson, matchedCount: 0,
+                conditionsJson: normal.conditionsJson, actionsJson: normal.actionsJson,
                 stopProcessing: stopProcessing === 'Y' || stopProcessing === true ? 'Y' : 'N'}, false, null, null)
             row.create()
             emailRuleId = row.emailRuleId
@@ -4535,6 +4543,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.message.hasError()) return
             if (check.rule == null) { ec.message.addError(`Email rule ${emailRuleId} not found`); return }
             if (!check.canChange) { ec.message.addError(`You may not delete email rule ${emailRuleId}`); return }
+            ec.entity.find('moqui.basic.email.EmailRuleUse').condition('emailRuleId', emailRuleId).deleteAll()
             ec.entity.find('moqui.basic.email.EmailRule').condition('emailRuleId', emailRuleId).deleteAll()
         ]]></script></actions>
     </service>
@@ -4910,11 +4919,16 @@ along with this software (see the LICENSE.md file). If not, see
                     snippet: message.snippet ?? null, emailRuleIdList: hitRules.filter((ruleId) => ruleId != null)})
             }
             if (dryRun) return
+            // the counts apart from the rules (EmailRuleUse), each under a lock of its rule's row, so two runs at once
+            // count both (plans/Data-Model-Review.md, fault T7)
             for (const ruleId of Object.keys(matched)) {
-                const row = ec.entity.find('moqui.basic.email.EmailRule').condition('emailRuleId', ruleId).one()
-                if (row == null) continue
-                row.set('matchedCount', Number(row.matchedCount || 0) + matched[ruleId])
-                row.update()
+                const rule = ec.entity.find('moqui.basic.email.EmailRule').condition('emailRuleId', ruleId).forUpdate(true).one()
+                if (rule == null) continue
+                const use = ec.entity.find('moqui.basic.email.EmailRuleUse').condition('emailRuleId', ruleId).forUpdate(true).one()
+                const next = ec.entity.makeValue('moqui.basic.email.EmailRuleUse')
+                next.setFields({emailRuleId: ruleId, matchedCount: Number(use?.matchedCount || 0) + matched[ruleId],
+                    lastMatchedDate: ec.user.nowTimestamp}, true, null, null)
+                next.createOrUpdate()
             }
             const push = (changeType, set, more) => {
                 if (!set.size || !account.emailServerId) return

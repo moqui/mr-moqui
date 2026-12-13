@@ -143,16 +143,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="serviceTiersJson" type="text-very-long"/>
     </extend-entity>
 
-    <extend-entity entity-name="TerminalSession" package="moqui.terminal">
-        <field name="conversationId" type="id"/>
-        <field name="clientTerminalId" type="id"/>
-        <field name="label" type="text-long"/>
-        <field name="stopOnSettle" type="text-indicator"/>
-        <field name="workRootId" type="id"/>
-        <field name="providerInstanceId" type="id"/>
-        <field name="historyLocation" type="text-medium"/>
-    </extend-entity>
-
     <extend-entity entity-name="WebPushSubscription" package="moqui.security.user">
         <field name="purposeEnumId" type="id"/>
         <field name="activityRef" type="text-medium"/>

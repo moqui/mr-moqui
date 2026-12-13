@@ -1185,45 +1185,77 @@ ml_helper_glslc_candidate() {
     command -v glslc 2>/dev/null
 }
 
-# Whether the glslc $1 compiles what candle's Vulkan shaders need: a compute shader with GL_EXT_bfloat16 (shaderc
-# 2026.1, glslang 16, or newer; Debian 13's 2025.2 has not), compiled from its standard input.
-ml_helper_glslc_new_enough() {
-    printf '#version 450\n#extension GL_EXT_bfloat16 : require\nlayout(local_size_x = 1) in;\nvoid main() {}\n' |
+# Whether the glslc $1 compiles a compute shader, from its standard input: what candle's Vulkan shaders need of it.
+ml_helper_glslc_compiles() {
+    printf '#version 450\nlayout(local_size_x = 1) in;\nvoid main() {}\n' |
         "$1" -fshader-stage=compute - -o - >/dev/null 2>&1
 }
 
+# The optional GLSL extensions of candle's Vulkan shaders that the glslc $1 lacks, each with the shader variants
+# candle-vulkan-kernels' build leaves out without it (its OPTIONAL_EXTENSIONS), one a line as "<extension>|<variants>":
+# GL_EXT_bfloat16 (shaderc 2026.1, glslang 16, or newer; Debian 13's 2025.2 has not) for the bf16 product on
+# cooperative matrices, which the backend then runs on its other kernels.
+ml_helper_glslc_missing() {
+    printf '#version 450\n#extension GL_EXT_bfloat16 : require\nlayout(local_size_x = 1) in;\nvoid main() {}\n' |
+        "$1" -fshader-stage=compute - -o - >/dev/null 2>&1 || echo 'GL_EXT_bfloat16|matmul_cm_bf16'
+}
+
 # glslc, the GLSL to SPIR-V compiler candle's Vulkan shaders are compiled with when the helper builds
-# (plans/Candle-Vulkan.md VK2): the candidate (ml_helper_glslc_candidate) when it runs and is new enough for the
-# shaders (ml_helper_glslc_new_enough). Nothing else: one that does not run, or is too old, is none
-# (ml_helper_glslc_warning says which).
+# (plans/Candle-Vulkan.md VK2): the candidate (ml_helper_glslc_candidate) when it runs and compiles a compute shader
+# (ml_helper_glslc_compiles). Nothing else: one that does not run, or does not compile, is none (ml_helper_glslc_warning
+# says which). One without an optional extension still builds Vulkan, less the variants that need it
+# (ml_helper_glslc_partial says which).
 ml_helper_find_glslc() {
     local found
     found=$(ml_helper_glslc_candidate) || return 1
     "$found" --version >/dev/null 2>&1 || return 1
-    ml_helper_glslc_new_enough "$found" || return 1
+    ml_helper_glslc_compiles "$found" || return 1
     printf '%s\n' "$found"
 }
 
-# The warning of a build without glslc: why (none, GLSLC naming one that does not run, or one too old, with its
-# version), that the default helper is built without candle's Vulkan, and how to install one.
-ml_helper_glslc_warning() {
-    local found why
+# A warning when the glslc $1 lacks an optional extension of the shaders: which, and the variants candle's build leaves
+# out without it (it says so too, as a cargo warning), which the Vulkan backend runs on its other kernels.
+ml_helper_glslc_partial() {
+    local line ext variants
+    while IFS= read -r line; do
+        ext=${line%%|*}
+        variants=${line#*|}
+        warn "$1 ($("$1" --version 2>/dev/null | head -n 1)) has no $ext: candle's Vulkan is built without its $variants shader variant, whose products run on the backend's other kernels; a newer glslc (shaderc 2026.1, glslang 16) builds it"
+    done < <(ml_helper_glslc_missing "$1")
+}
+
+# Why there is no glslc for the helper's build: none, GLSLC naming one that does not run, or one that does not compile a
+# compute shader (with its version).
+ml_helper_glslc_why() {
+    local found
     if ! found=$(ml_helper_glslc_candidate); then
-        why="no glslc here"
+        echo "no glslc here"
     elif ! "$found" --version >/dev/null 2>&1; then
-        why="GLSLC is set to $found, which does not run"
+        echo "GLSLC is set to $found, which does not run"
     else
-        why="$found ($("$found" --version 2>/dev/null | head -n 1)) is too old for candle's Vulkan shaders, which need GL_EXT_bfloat16"
+        echo "$found ($("$found" --version 2>/dev/null | head -n 1)) does not compile a compute shader"
     fi
-    warn "$why: the ML helper is built without candle's Vulkan, so it computes on the CPU; the rest of the build goes on.
+}
+
+# How to install a glslc, on each system: the lines after a warning or refusal without one.
+ml_helper_glslc_hint() {
+    cat <<'EOF'
   glslc compiles candle's Vulkan shaders when the helper builds (docs/Build-Test.md, The ML helpers).
-  To use a GPU through Vulkan, install one with GL_EXT_bfloat16 (shaderc 2026.1, glslang 16, or newer) and build again:
-    Ubuntu 26.04:      sudo apt install glslc (Debian 13's is too old: the LunarG Vulkan SDK, or set GLSLC)
+  To use a GPU through Vulkan, install one and build again (shaderc 2026.1, glslang 16, or newer builds every variant):
+    Debian, Ubuntu:    sudo apt install glslc
     Fedora:            sudo dnf install glslc
     Arch:              sudo pacman -S shaderc
     openSUSE:          sudo zypper install shaderc
     Windows:           the LunarG Vulkan SDK (winget install KhronosGroup.VulkanSDK), which carries glslc
-    elsewhere:         set GLSLC to the compiler's path"
+    elsewhere:         set GLSLC to the compiler's path
+EOF
+}
+
+# The warning of a build without glslc: why (ml_helper_glslc_why), that the default helper is built without candle's
+# Vulkan, and how to install one (ml_helper_glslc_hint).
+ml_helper_glslc_warning() {
+    warn "$(ml_helper_glslc_why): the ML helper is built without candle's Vulkan, so it computes on the CPU; the rest of the build goes on.
+$(ml_helper_glslc_hint)"
 }
 
 # Whether the ML helper $1 says it was built with candle's Vulkan (its --version names what it was built with).
@@ -1318,7 +1350,8 @@ ml_helper_cuda_check() {
 # Build the default helper for the package $1 with the profile of its moqui, in the workspace's target directory, so
 # it lands beside moqui at target/<package>/moqui-ml-helper: with candle's Vulkan (--features vulkan, GLSLC naming the
 # glslc found) where glslc is found and the system is not macOS, else without it after a warning, the build going on
-# (plans/Candle-Vulkan.md VK2, VK3): a glslc too old for the shaders is none, checked before cargo runs; then $2... are
+# (plans/Candle-Vulkan.md VK2, VK3): a glslc that does not compile a compute shader is none, checked before cargo runs,
+# and one without an optional extension is said (ml_helper_glslc_partial); then $2... are
 # the cargo arguments of ./moq build, of which only those ml_helper_cargo_args keeps go to it. A failure stops the
 # build.
 build_ml_helper() {
@@ -1329,6 +1362,7 @@ build_ml_helper() {
     while IFS= read -r arg; do args+=("$arg"); done < <(ml_helper_cargo_args "$@")
     if ml_helper_vulkan_system; then
         glslc=$(ml_helper_find_glslc) || ml_helper_glslc_warning
+        [ -z "$glslc" ] || ml_helper_glslc_partial "$glslc"
     fi
     local -a vulkan
     vulkan=()

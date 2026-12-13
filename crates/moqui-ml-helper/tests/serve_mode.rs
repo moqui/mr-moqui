@@ -451,14 +451,21 @@ fn the_binary_writes_out_its_scripts_lists_its_catalog_and_pulls_only_catalog_mo
     let models = dir.join("models");
     let blocked = dir.join("not-a-directory");
     std::fs::write(&blocked, "").unwrap();
+    // the user's cache is in the home on macOS, whatever XDG_CACHE_HOME says
+    let home = dir.join("home");
+    let cache = if cfg!(target_os = "macos") {
+        home.join("Library/Caches")
+    } else {
+        dir.join("cache")
+    };
     // a cache of the test's own, then one that cannot be made
-    for (cache, place) in [
-        (dir.join("cache"), dir.join("cache/moqui-ml-helper")),
-        (blocked, models.join(".scripts")),
+    for (cache_home, home, place) in [
+        (dir.join("cache"), home, cache.join("moqui-ml-helper")),
+        (blocked.clone(), blocked, models.join(".scripts")),
     ] {
         let output = helper()
-            .env("XDG_CACHE_HOME", &cache)
-            .env("HOME", dir.join("home"))
+            .env("XDG_CACHE_HOME", &cache_home)
+            .env("HOME", &home)
             .args(["serve", "--listen", "127.0.0.1:0", "--models"])
             .arg(&models)
             .output()

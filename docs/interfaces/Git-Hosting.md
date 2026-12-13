@@ -890,19 +890,6 @@ authorization disabled):
   most 1 MiB, 30 minutes for the whole command (each read at most 120 seconds), and at most 64 KiB of its stderr kept.
   Refused in sim mode.
 
-**The older push mirror.** A repository with a `pushMirrorRemoteId` is pushed to another server (GitHub, GitLab, another Moqui) after each push,
-fetch, import or write, by the framework's post-receive rule (`push#GitMirror`; Push Mirror Now on the repository's
-screen). The `SystemMessageRemote` holds where and how: `sendUrl` the SSH URL (`git@github.com:owner/repo.git` or
-`ssh://git@host:port/owner/repo.git`), `privateKey` and `publicKey` (a deploy key with write access), and
-`sshHostKeyFingerprint` to pin the host key, else it is trusted on first use (`runtime/conf/ssh_known_hosts`), as the
-backup's SFTP mirror does. `pushMirrorRefs` names the refs as `from:to` pairs (`master:mirror` pushes master to the
-mirror's `mirror` branch; `refs/tags/*:refs/tags/*`), every branch and tag when empty. Each is forced to the local one,
-and nothing is deleted. The rule runs the push async, outside the change's events, so a slow or unreachable mirror
-holds up no other rule; pushes of one repository take turns, and each sends the refs as they are when it runs.
-`lastPushMirrorDate` and `lastPushMirrorError` are on the row (a failure does not fail the `GitUpdate`); the next
-change, or Push Mirror Now, pushes again. A push ends as git's does: it waits for the mirror's `git-receive-pack` to
-end, so the mirror's own post-receive hooks finish.
-
 ### Fetching refs
 
 `GitServices.fetch#GitRefs` (`repositoryId*`, `remoteUrl*`, `username`, `password`, `refMap*`: remote ref → local

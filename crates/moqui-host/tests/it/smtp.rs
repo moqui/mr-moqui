@@ -358,7 +358,7 @@ fn the_smtp_listener_stores_gateway_mail_for_hosted_and_shared_accounts() {
     assert_eq!(ecas().len(), 2);
     assert_eq!(
         field(
-            &rows("moqui.basic.email.EmailRule", &[("emailRuleId", &rule)])[0],
+            &rows("moqui.basic.email.EmailRuleUse", &[("emailRuleId", &rule)])[0],
             "matchedCount"
         ),
         "2"

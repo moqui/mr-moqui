@@ -57,6 +57,122 @@ fn audit_stack_without_an_entered_context_is_empty_not_null() {
     }
 }
 
+/// An audit row as (field, operation, old, new, changeId, changedDate).
+type AuditRow = (String, String, Option<String>, Option<String>, String, String);
+
+/// The audit rows of `user_id`'s account.
+fn account_audits(facade: &EntityFacade, user_id: &str) -> Vec<AuditRow> {
+    let text = |row: &crate::entity::EntityValue, name: &str| {
+        row.get(name)
+            .filter(|v| !v.is_null())
+            .map(moqui_lib::object::to_plain_string)
+    };
+    facade
+        .find("moqui.entity.EntityAuditLog")
+        .unwrap()
+        .eq("changedEntityName", Value::string("moqui.security.UserAccount"))
+        .eq("pkPrimaryValue", Value::string(user_id))
+        .order_by("auditHistorySeqId", false)
+        .list()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                text(row, "changedFieldName").unwrap_or_default(),
+                text(row, "changeOperation").unwrap_or_default(),
+                text(row, "oldValueText"),
+                text(row, "newValueText"),
+                text(row, "changeId").unwrap_or_default(),
+                text(row, "changedDate").unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+fn make_account(facade: &EntityFacade, user_id: &str, username: &str) {
+    let mut user = facade.make_value("moqui.security.UserAccount").unwrap();
+    user.set("userId", Value::string(user_id));
+    user.set("username", Value::string(username));
+    user.set("ipAllowed", Value::string("10.0.0.0/8"));
+    user.create(facade).unwrap();
+}
+
+/// A delete logs each audited field's stored value as the old one, the rows of one write share a change id and a
+/// date, and each row says its operation (plans/Data-Model-Review.md F6, fault S8).
+#[test]
+fn a_delete_is_audited_and_the_rows_of_one_write_share_a_change() {
+    let facade = audit_facade();
+    make_account(&facade, "AUDIT_DEL", "dora");
+    let mut user = facade.make_value("moqui.security.UserAccount").unwrap();
+    user.set("userId", Value::string("AUDIT_DEL"));
+    user.set("username", Value::string("dora2"));
+    user.set("ipAllowed", Value::string("10.1.0.0/16"));
+    user.update(&facade).unwrap();
+    // deleted by its key alone: the stored values are read for the log
+    let mut key = facade.make_value("moqui.security.UserAccount").unwrap();
+    key.set("userId", Value::string("AUDIT_DEL"));
+    key.delete(&facade).unwrap();
+    let audits = account_audits(&facade, "AUDIT_DEL");
+    let of = |operation: &str| audits.iter().filter(|row| row.1 == operation).collect::<Vec<_>>();
+    let (created, updated, deleted) = (of("create"), of("update"), of("delete"));
+    assert_eq!(created.len(), 2, "{audits:?}");
+    assert_eq!(updated.len(), 2, "{audits:?}");
+    for rows in [&created, &updated, &deleted] {
+        assert!(!rows[0].4.is_empty(), "{audits:?}");
+        assert!(
+            rows.iter().all(|row| row.4 == rows[0].4 && row.5 == rows[0].5),
+            "{audits:?}"
+        );
+    }
+    assert_ne!(created[0].4, updated[0].4);
+    // the first row of a change, whose id is the change's, holds its value as any other (not sealed as an encrypted
+    // field's copy is)
+    assert!(
+        created
+            .iter()
+            .any(|row| row.0 == "username" && row.3.as_deref() == Some("dora")),
+        "{audits:?}"
+    );
+    let username = deleted
+        .iter()
+        .find(|row| row.0 == "username")
+        .expect("the username's delete row");
+    assert_eq!(username.2.as_deref(), Some("dora2"));
+    assert_eq!(username.3, None);
+    assert!(deleted
+        .iter()
+        .any(|row| row.0 == "ipAllowed" && row.2.as_deref() == Some("10.1.0.0/16")));
+    // a field with no value is not logged
+    assert!(!deleted.iter().any(|row| row.0 == "terminateDate"), "{audits:?}");
+}
+
+/// A bulk delete logs each row it deletes, as a delete of each would.
+#[test]
+fn a_bulk_delete_is_audited_row_by_row() {
+    let facade = audit_facade();
+    make_account(&facade, "AUDIT_BULK1", "erin");
+    make_account(&facade, "AUDIT_BULK2", "finn");
+    let deleted = facade
+        .find("moqui.security.UserAccount")
+        .unwrap()
+        .condition(Condition::is_in(
+            "userId",
+            vec![Value::string("AUDIT_BULK1"), Value::string("AUDIT_BULK2")],
+        ))
+        .delete_all()
+        .unwrap();
+    assert_eq!(deleted, 2);
+    for (user_id, username) in [("AUDIT_BULK1", "erin"), ("AUDIT_BULK2", "finn")] {
+        let audits = account_audits(&facade, user_id);
+        assert!(
+            audits
+                .iter()
+                .any(|row| row.0 == "username" && row.1 == "delete" && row.2.as_deref() == Some(username)),
+            "{audits:?}"
+        );
+    }
+}
+
 /// A create-or-update that creates the row audits it once it has inserted (the insert does nothing when another
 /// transaction made the row first, and is then not audited as a create), and one that updates it audits the update.
 #[test]
