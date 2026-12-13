@@ -203,7 +203,25 @@ impl ModelSizes {
                 .map(u64::from)
                 .ok_or_else(|| Error::format(body, format!("no {key}")))
         };
-        let layers = (meta("block_count")? - meta("nextn_predict_layers").unwrap_or(0)) as usize;
+        // The header's counts are a downloaded file's: a layer count past the tensors it has, or a product of its sizes
+        // that overflows, is a broken file, refused rather than wrapped.
+        let too_big = |what: &str| Error::format(body, format!("{what} overflows"));
+        let layers = meta("block_count")?
+            .checked_sub(meta("nextn_predict_layers").unwrap_or(0))
+            .ok_or_else(|| Error::format(body, "more next-token layers than blocks"))?;
+        if layers > content.tensor_infos.len() as u64 {
+            return Err(Error::format(
+                body,
+                format!("{layers} blocks but {} tensors", content.tensor_infos.len()),
+            ));
+        }
+        let layers = layers as usize;
+        let product = |what: &str, factors: &[u64]| -> Result<u64> {
+            factors
+                .iter()
+                .try_fold(1u64, |a, &b| a.checked_mul(b))
+                .ok_or_else(|| too_big(what))
+        };
         let mut sizes = ModelSizes {
             dense: 0,
             experts: vec![0; layers],
@@ -291,7 +309,9 @@ impl ModelSizes {
         };
         let (kv_heads, head) = (meta("attention.head_count_kv")?, meta("attention.key_length")?);
         let (v_heads, state) = (meta("ssm.time_step_rank")?, meta("ssm.state_size")?);
-        let channels = 2 * meta("ssm.group_count")? * state + v_heads * state;
+        let channels = product("ssm.group_count", &[2, meta("ssm.group_count")?, state])?
+            .checked_add(product("ssm.time_step_rank", &[v_heads, state])?)
+            .ok_or_else(|| too_big("the recurrent channels"))?;
         let index_dim = meta("attention.indexer.key_length").unwrap_or(0);
         let compress: Vec<u64> = content
             .metadata
@@ -299,21 +319,35 @@ impl ModelSizes {
             .and_then(|v| v.to_vec().ok())
             .map(|v| v.iter().map(|r| r.to_i32().map_or(0, |r| r.max(0) as u64)).collect())
             .unwrap_or_default();
+        let layer_state = product("the recurrent state", &[v_heads, state, state])?
+            .checked_add(product("the recurrent channels", &[3, channels])?)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| too_big("the recurrent state"))?;
+        let kv_per_token = product("the attention cache", &[2, kv_heads, head, 4])?;
+        let index_per_token = product("the indexer's keys", &[index_dim, 4])?;
         for l in 0..layers {
             if recurrent(l) {
-                sizes.layer_state[l] = (v_heads * state * state + 3 * channels) * 4;
+                sizes.layer_state[l] = layer_state;
             } else {
-                sizes.layer_kv_per_token[l] = 2 * kv_heads * head * 4;
+                sizes.layer_kv_per_token[l] = kv_per_token;
                 if let Some(&block) = compress.get(l).filter(|&&b| b > 0) {
-                    sizes.layer_index_per_token[l] = index_dim * 4 / block;
+                    sizes.layer_index_per_token[l] = index_per_token / block;
                 }
             }
         }
-        sizes.kv_per_token = sizes.layer_kv_per_token.iter().sum();
+        sizes.kv_per_token = sizes
+            .layer_kv_per_token
+            .iter()
+            .try_fold(0u64, |a, &b| a.checked_add(b))
+            .ok_or_else(|| too_big("the attention cache"))?;
         if meta("nextn_predict_layers").unwrap_or(0) > 0 {
-            sizes.mtp_kv_per_token = 2 * kv_heads * head * 4;
+            sizes.mtp_kv_per_token = kv_per_token;
         }
-        sizes.state = sizes.layer_state.iter().sum();
+        sizes.state = sizes
+            .layer_state
+            .iter()
+            .try_fold(0u64, |a, &b| a.checked_add(b))
+            .ok_or_else(|| too_big("the recurrent state"))?;
         Ok(sizes)
     }
 }
