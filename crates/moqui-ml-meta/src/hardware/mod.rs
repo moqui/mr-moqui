@@ -152,12 +152,28 @@ pub fn cpu() -> Cpu {
 
 /// Total and available memory now: cheap enough for each admission check.
 pub fn memory() -> Memory {
+    memory_less_mapped(0)
+}
+
+/// [`memory`], with `mapped` bytes of file pages the caller holds mapped (a model's weights mapped from their file)
+/// taken out: all of them from Linux's `MemAvailable`, which counts them free resident or not, and from a cgroup v2
+/// limit's room the part not resident (`linux::with_cgroup`; `memory.current` counts the resident pages already).
+/// macOS's figure (free, inactive and speculative pages) is not reduced: it leaves out the active file pages a loaded
+/// model reads, but there is no cheap figure of this process's resident pages to tell the pages not read yet (a model
+/// loaded and not called, experts not yet routed), which look free there until they are read.
+pub fn memory_less_mapped(mapped: u64) -> Memory {
     #[cfg(target_os = "macos")]
-    let memory = macos::memory();
+    let memory = {
+        let _ = mapped;
+        macos::memory()
+    };
     #[cfg(target_os = "linux")]
-    let memory = linux::memory();
+    let memory = linux::memory(mapped);
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let memory = Memory::default();
+    let memory = {
+        let _ = mapped;
+        Memory::default()
+    };
     memory
 }
 

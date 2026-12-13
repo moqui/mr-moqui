@@ -351,7 +351,12 @@ are shared on purpose:
   never wrapped. moqui-host's server threads run only under the threaded executor, which never drains there, and are
   left unmarked.
 - **`unsafe`.** Add none. Every existing `unsafe` block has a `// SAFETY:` comment and every `unsafe fn` a `# Safety`
-  doc (`clippy::undocumented_unsafe_blocks`).
+  doc (`clippy::undocumented_unsafe_blocks`). An exception is one with no safe way to do the work at all, agreed with
+  the user, kept to one small site with its `// SAFETY:` comment, and added to the reviewed sites: the list in
+  `moqui-host`'s `the_server_has_unsafe_code_only_at_the_listed_reviewed_sites` and the proof of ASVS 1.4.1 and 1.4.3
+  (`docs/security/proofs/V1-Encoding-and-Sanitization.md`). The ML helper's map of a GGUF file (`moqui-ml`
+  `weights/gguf.rs`, a file mapped is `unsafe` in Rust) is one such: mapping is the whole point, and its condition (the
+  file not written in place) is the store's to keep.
 - **`#[must_use]`** on a function when dropping its result is a bug, such as a guard or a computed "changed" flag. The
   builders have it (`entity/find.rs`).
 - **Errors.** `Option` when there is nothing to say, `Result` when the caller needs to know why, a panic only for bugs.

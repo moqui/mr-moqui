@@ -25,6 +25,7 @@
 //! max-concurrent = 4                # session threads, or "auto" (from the device)
 //! max-memory-mb = 0                 # what loaded models may hold in the host's memory; 0 is no limit but the free
 //! idle-unload-minutes = 30
+//! map-weights = true                # a GGUF's CPU tensors mapped from the file (ml@map-weights); false on a network fs
 //! listen = "127.0.0.1:8090"         # serve's --listen
 //! keys = "keys.txt"                 # serve's --keys
 //! tls-cert = "cert.pem"             # serve's --tls-cert and --tls-key
@@ -122,6 +123,7 @@ struct File {
     max_concurrent: Option<Count>,
     max_memory_mb: Option<u64>,
     idle_unload_minutes: Option<u64>,
+    map_weights: Option<bool>,
     listen: Option<String>,
     keys: Option<PathBuf>,
     tls_cert: Option<PathBuf>,
@@ -263,6 +265,7 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
         max_memory_mb,
         idle_unload_minutes: file.idle_unload_minutes.unwrap_or(DEFAULT_IDLE_UNLOAD_MINUTES),
         device,
+        map_weights: file.map_weights.unwrap_or(true),
         ..EngineConfig::default()
     };
     let mut models: Vec<Model> = Vec::new();

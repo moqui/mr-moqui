@@ -1385,10 +1385,12 @@
         installed (beside the server's binary, else on the PATH) and reports a working CUDA GPU, else moqui-ml-helper
         (the CPU, Metal on a Mac, candle's Vulkan where it was built with glslc); any other value is a program's name on
         the PATH or a path. helper-idle-exit-minutes is how long the helper runs with no session open and no call before
-        it is stopped, giving its memory back (0: never); it starts again at the next use. -->
+        it is stopped, giving its memory back (0: never); it starts again at the next use. map-weights maps a GGUF's
+        tensors held on the CPU from their file rather than copying them (Unix; docs/ai/Built-In-Models.md): false where
+        the model files are on a network filesystem, where a map may fault when the server goes away. -->
     <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
             max-memory-mb="0" idle-unload-minutes="30" device="auto" isolation="in-process"
-            helper="auto" helper-idle-exit-minutes="30"/>
+            helper="auto" helper-idle-exit-minutes="30" map-weights="true"/>
 
     <!-- Media processing (plans/archive/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md): video and audio probed,
         thumbnailed and transcoded by the media helper, `moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg

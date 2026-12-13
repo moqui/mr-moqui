@@ -79,6 +79,7 @@ fn config() -> EngineConfig {
         load_timeout: Duration::from_secs(600),
         stop_grace: Duration::from_nanos(2_000_000_123),
         heap_floor_mb: 256,
+        map_weights: false,
     }
 }
 

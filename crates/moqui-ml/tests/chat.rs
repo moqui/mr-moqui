@@ -1179,11 +1179,17 @@ fn real_spec(dir: &Path, file: &str, settings: Value) -> ModelSpec {
 
 /// The resident memory of this process, in MiB (Linux), else 0.
 fn resident_mib() -> f64 {
+    status_mib("VmRSS:")
+}
+
+/// A figure of this process's `/proc/self/status` in MiB (`VmRSS:`, `RssAnon:`, `RssFile:`): a mapped GGUF's blocks
+/// are file pages, a copy of them anonymous memory.
+fn status_mib(key: &str) -> f64 {
     std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|s| {
             s.lines()
-                .find(|l| l.starts_with("VmRSS:"))
+                .find(|l| l.starts_with(key))
                 .and_then(|l| l.split_whitespace().nth(1).and_then(|kb| kb.parse::<f64>().ok()))
         })
         .map_or(0.0, |kb| kb / 1024.0)
@@ -1385,7 +1391,10 @@ fn timings_of_the_real_ggufs() {
         .and_then(|d| DeviceKind::parse(&d).ok())
         .unwrap_or(DeviceKind::Cpu);
     let prompt = "The quick brown fox jumps over the lazy dog. ".repeat(50);
-    println!("model | device | load s | first token ms (500-token prompt) | prefill tok/s | decode tok/s | RSS MiB");
+    println!(
+        "model | device | load s | first call ms | first token ms (500-token prompt) | prefill tok/s | decode tok/s | \
+         RSS MiB (anonymous, file)"
+    );
     for entry in list.split(',').map(str::trim).filter(|e| !e.is_empty()) {
         let Some((dir, file)) = entry.split_once('/') else {
             continue;
@@ -1404,12 +1413,14 @@ fn timings_of_the_real_ggufs() {
             panic!("info")
         };
         let load_s = loaded.elapsed().as_secs_f64();
-        // a warm-up, then the measured call
-        let _ = generate(
+        // a warm-up, whose first token is the first call's after the load (weights read at their first use), then
+        // the measured call
+        let (_, warm) = generate(
             &session,
             json!([user("Hi")]),
             json!({"temperature": 0, "max_tokens": 4}),
         );
+        let first_call_ms = warm["timings"]["first_token_ms"].as_f64().unwrap_or(0.0);
         common::print_vulkan_fallbacks("warm-up", device);
         common::print_vulkan_profile("warm-up", device);
         let (_, result) = generate(
@@ -1427,11 +1438,13 @@ fn timings_of_the_real_ggufs() {
         let prefill_ms = t["prefill_ms"].as_f64().unwrap().max(1.0);
         let decode_ms = t["decode_ms"].as_f64().unwrap().max(1.0);
         println!(
-            "{entry} | {device:?} | {load_s:.1} | {:.0} | {:.1} | {:.1} | {:.0}",
+            "{entry} | {device:?} | {load_s:.2} | {first_call_ms:.0} | {:.0} | {:.1} | {:.1} | {:.0} ({:.0}, {:.0})",
             t["first_token_ms"].as_f64().unwrap_or(0.0),
             input / prefill_ms * 1000.0,
             (output - 1.0).max(1.0) / decode_ms * 1000.0,
-            resident_mib()
+            resident_mib(),
+            status_mib("RssAnon:"),
+            status_mib("RssFile:")
         );
         // As llama-bench measures (pp512, tg128), best of three: a prompt of about 500 tokens alone (one token out,
         // each round's text new to the cache), and 128 tokens decoded after a short prompt. With

@@ -17,6 +17,13 @@
 //! f16 and bf16 tensors are dense, at the load's dtype. The reader is candle's (a candle escape,
 //! plans/archive/ML-Burn-Engine.md §2, Weights): its tensors are made on candle and kept as facade tensors. A llama,
 //! Qwen2 or Qwen3 file's tensors are then named as transformers names them (hf.rs).
+//!
+//! On the CPU the file is mapped, not read ([`map_file`], plans/Candle-Upstream.md B): a quantized tensor borrows its
+//! blocks from the map, so they are the file's pages in the page cache, read at their first use, rather than a second
+//! copy in the process's own memory. A GPU's tensors are read from the file and uploaded, so no map holds their pages
+//! in the process once they are there. Mapping is off with `ml@map-weights` false ([`LoadOptions::map_weights`], each
+//! engine's) and on a system other than Unix (on Windows a mapped file cannot be replaced or removed, which the store
+//! does to a loaded model's files), and a file that cannot be mapped (a filesystem that refuses it) is read instead.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -24,8 +31,10 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 
-use candle_core::quantized::gguf_file::{Content, Value};
-use candle_core::quantized::GgmlDType;
+use memmap2::Mmap;
+
+use candle_core::quantized::gguf_file::{Content, TensorInfo, Value};
+use candle_core::quantized::{GgmlDType, QTensor};
 
 use crate::tensor::{DType, Tensor};
 
@@ -37,15 +46,14 @@ type Metadata = BTreeMap<String, Value>;
 
 /// Reads every tensor and the metadata of one GGUF file; the dtype is the one dense tensors were loaded at.
 pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<GgufRead> {
-    let mut file = File::open(path).map_err(|e| Error::io(path, e))?;
-    let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
+    let device = options.device.as_candle().unwrap_or(&candle_core::Device::Cpu);
+    let (content, mut source) = Source::open(path, device, options.map_weights)?;
     // What quantized tensors dequantize to (in StateDict::get).
     let dtype = options.dtype.unwrap_or(DType::F32);
     let mut tensors = BTreeMap::new();
-    let device = options.device.as_candle().unwrap_or(&candle_core::Device::Cpu);
     for (name, info) in &content.tensor_infos {
         let fail = |e: candle_core::Error| Error::format(path, format!("tensor '{name}': {e}"));
-        let q = info.read(&mut file, content.tensor_data_offset, device).map_err(fail)?;
+        let q = source.read(info, content.tensor_data_offset, device).map_err(fail)?;
         let file_dtype = match q.dtype() {
             GgmlDType::F32 => Some(DType::F32),
             GgmlDType::F16 => Some(DType::F16),
@@ -78,6 +86,75 @@ pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<GgufRead> {
         dtype,
         aliases,
     })
+}
+
+/// Whether a load on the CPU maps its GGUF: its engine's `ml@map-weights` (`on`), on Unix alone.
+pub(crate) fn maps(on: bool) -> bool {
+    cfg!(unix) && on
+}
+
+/// `file` mapped for its CPU tensors (`path` names it in the log), or `None` when mapping is off ([`maps`]) or the file
+/// does not map (a filesystem that refuses it; logged): the caller reads it instead. Mapping the file whose header was
+/// read, not its path again, keeps the header and the blocks one file's when another is renamed over it meanwhile.
+pub(crate) fn map_for_cpu(path: &Path, file: &File, on: bool) -> Option<Arc<Mmap>> {
+    if !maps(on) {
+        return None;
+    }
+    match map_file(file) {
+        Ok(map) => Some(map),
+        Err(error) => {
+            tracing::warn!(
+                "{} does not map ({error}); its tensors are read instead",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+/// The bytes of the quantized tensors of the GGUF at `path`: what a load on the CPU leaves mapped ([`map_for_cpu`]),
+/// while its f32, f16 and bf16 tensors are dequantized into the process's own memory. Read from its tensor table with
+/// the metadata passed over (moqui-ml-meta's reader). `None` when the header does not read.
+pub(crate) fn quantized_bytes(path: &Path) -> Option<u64> {
+    moqui_ml_meta::store::gguf::quantized_bytes(path)
+}
+
+/// `file` mapped read-only, whole: [`Content::tensor_mapped`] and [`TensorInfo::read_mapped`] lend a CPU tensor its
+/// blocks from the map, which the tensor keeps alive.
+pub(crate) fn map_file(file: &File) -> std::io::Result<Arc<Mmap>> {
+    // SAFETY: a mapped file must not be truncated or written in place while a tensor from it lives (a page past a
+    // truncated end faults with SIGBUS). The store never does: a download is written beside the file and renamed into
+    // place, Verify and Remove unlink, and a map keeps the old file through both (moqui-ml-meta's store). A model added
+    // from disk is the admin's own file, as a database's files are; overwritten in place while loaded, it can take the
+    // process down, which on a server is the helper's alone (docs/ai/Built-In-Models.md, The store).
+    unsafe { memmap2::MmapOptions::new().map(file) }.map(Arc::new)
+}
+
+/// Where a GGUF file's tensors are read from: its map for tensors on the CPU, which borrow their blocks from it, or the
+/// file for a GPU's, read and uploaded (read through a map, their pages would stay mapped in the process).
+enum Source {
+    Mapped(Arc<Mmap>),
+    Read(File),
+}
+
+impl Source {
+    /// The file at `path` and its header, then mapped when `device` is the CPU and mapping is on ([`map_for_cpu`]).
+    fn open(path: &Path, device: &candle_core::Device, map_weights: bool) -> Result<(Content, Source)> {
+        let mut file = File::open(path).map_err(|e| Error::io(path, e))?;
+        let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
+        if let Some(map) = device.is_cpu().then(|| map_for_cpu(path, &file, map_weights)).flatten() {
+            return Ok((content, Source::Mapped(map)));
+        }
+        Ok((content, Source::Read(file)))
+    }
+
+    /// The tensor `info` (its data at `offset` in the file) on `device`: borrowed from the map on the CPU.
+    fn read(&mut self, info: &TensorInfo, offset: u64, device: &candle_core::Device) -> candle_core::Result<QTensor> {
+        match self {
+            Source::Mapped(map) => info.read_mapped(map, offset, device),
+            Source::Read(file) => info.read(file, offset, device),
+        }
+    }
 }
 
 /// What [`read`] gives: the tensors (by transformers' names for a known architecture), the metadata, the dtype dense
