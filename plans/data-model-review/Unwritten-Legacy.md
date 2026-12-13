@@ -1,34 +1,40 @@
-# Legacy entities that nothing writes
+# Legacy candidates and their disposition
 
-The list decision R2 of [Data-Model-Review](../Data-Model-Review.md) asks for: every legacy entity the eleven domain
-reads found with no writer, gathered from section 5 of each domain file, where the evidence is. A read searched for
-the entity's name as a word in the services, scripts, screens, templates, data files, tests and Rust sources of the
-framework and the components, and in Moqui Java's services. A screen that reaches an entity through an automatic form
-by relationship, with no name in its source, would not be found by that search. A Java deployment may hold rows in
-any of these; under decision Q5 the ETL leaves them behind and the migration guide says so.
+This is the R2 inventory for [Data-Model-Review](../Data-Model-Review.md). The groups describe how the
+December 12 searches found candidates. Domain §5 records the evidence. Before retiring a definition check
+the merged model, reverse relationships, automatic forms, masters, data documents, exports, extension code,
+seeds and tests. A name search cannot exclude those uses.
 
-Nothing here is commented out yet. Decided on 2026-12-12 (R2, R13, R25 of the plan): groups A and B are commented
-out, except `PayrollAdjCalcParameter`, which stays with the legacy pay calculation; group C is decided entity by
-entity (below); group D stays; of group E, `WorkRequirementFulfillment` and `GlAccountTypePartyDefault` are retired
-and the two tracking entities stay; of group F, the legacy pay calculation stays whole until the new payroll has a
-real localization.
+| Group | Disposition for the clean target |
+|---|---|
+| A and B | Retire 52 of 54. Keep `FacilityGroupMember` and `PayrollAdjCalcParameter`. |
+| C | Retire 16. Keep seven. Mark the dependent fields below deprecated. |
+| D | Preserve all 19 uses, including the note conversion under Q3. |
+| E | Keep two tracking writers. Retire the duplicate fulfillment write. B2 already retired the unused ledger default. |
+| F | Keep payroll intact. Finish the dimension conversion before removing its fallback. |
 
-## A. The first pass's candidates, all confirmed (20)
+For each retirement remove dependent references and check loading and rendering of affected consumers. Account
+for every source table in the snapshot manifest, including empty and deliberately excluded tables. Report excluded
+counts and keys, examples of dependent references and any site-specific migration needed. Isolate failures
+and dependent rows, continue independent work and reconcile before cutover. Keep the Java snapshot available
+for recovery (F5, F10). For retained fields marked `deprecated="true"`, verify legacy access, full backup
+and restore, default hiding in data tools and lint rejection of new references (F3).
 
-Decided under Q5: commented out in their files.
+## A. First-pass candidates (20)
+
+Retire 19. The facility group membership exception is included here in its original group.
 
 | Domain | Entities | Goes with it |
 |---|---|---|
 | Party | `AgreementItemEmployment`, `AgreementItemGeo` | |
 | Accounting | `BillingAccountTerm`, `BitcoinWallet`, `PayPalAccount` | |
-| Order | `FacilityGroupMember`, `OrderServiceJobRun`, `ReturnSystemMessage`, `ShipmentSystemMessage` | `Facility`'s `groups` relationship |
+| Order | `FacilityGroupMember`, `OrderServiceJobRun`, `ReturnSystemMessage`, `ShipmentSystemMessage` | Keep `FacilityGroupMember` and `Facility.groups` with the group (see C). |
 | Product | `ProductClassContent`, `ProductClassDimension`, `ProductClassFeature`, `ProductClassFeatureGroup`, `ProductClassUomDimension`, `ProductParameterOption`, `ProductParameterProduct`, `ProductWorkEffort`, `AssetPaymentMethod` | |
 | Framework | `UomGroupMember`, `EntitySyncRemove` | The view `UomAndGroup`, itself named nowhere; the `UomGroup` enumeration type in its seed data |
 
 ## B. Named nowhere but in entity definitions (34)
 
-No service, script, screen, data file, test or Rust source names them, here or in Moqui Java's services. Proposed:
-commented out with group A.
+Retire 33. Keep `PayrollAdjCalcParameter` with the legacy payroll service under R13.
 
 | Domain | Entities | Note |
 |---|---|---|
@@ -67,12 +73,12 @@ Commenting one out means removing that mention too.
 | Fields marked deprecated with them | `billingAccountId` on `Payment`, `Invoice` and `OrderPart`; `OrderItem.productParameterSetId` |
 | Stay (7) | `OrderItemParty`, `OrderItemFormResponse`, `FacilityGroup`, `FacilityGroupParty`, `AssetIssuanceParty`, `WorkTypeGlOverride`, `UomDimTypeGroupMember` |
 
-`FacilityGroupMember`, in group A, stays with `FacilityGroup` and `FacilityGroupParty` (decided the same day), so a
-group can have members; under Q1 it takes the natural key `[facilityId, facilityGroupId]`. Group A is then 19.
+`FacilityGroupMember` in A takes `facilityGroupMemberId` per period. Index the facility and group for membership
+lookups. Preserve dated source rows and the group and party links.
 
 ## D. Read by code, written by nothing in the tree (19)
 
-Each is a place data or a customer fills: a setting the code honors when a row is there. Proposed: all stay.
+Keep these uses. Preserve the periods of `EmplPositionClassParty` and `WorkEffortContactMech` under K1.
 
 | Domain | Entities | Read by |
 |---|---|---|
@@ -80,20 +86,20 @@ Each is a place data or a customer fills: a setting the code honors when a row i
 | Order | `OrderPartTerm`, `ShipmentContactMech`, `FacilityGlAppl`, `SalesForecastDetail` | Order clone, map places, budgets, forecasts (the last one's writer was not looked for) |
 | Work | `WorkEffortContactMech` | One read and the `WorkEffort` master |
 | People | `EmplPositionClassParty`, `PayrollAdjCalcService`, `WorkTypeRiskClass`, `EmploymentLeave` | Time entry's position classes; the legacy pay calculation; leave history |
-| Marketing | `MarketingCampaignNote` | `get#Campaign`; it leaves under Q3 in any case |
+| Marketing | `MarketingCampaignNote` | Convert to a communication event under Q3 and update `get#Campaign`. |
 | Framework | `ScreenPathAlias`, `SubscreensDefault`, `ScreenThemeIcon`, `DbFormFieldEntOpts`, `DbFormFieldEntOptsCond`, `DbFormFieldEntOptsOrder`, `FormConfigUserGroup`, `EmailTemplateAttachment` | The screen and form engine, the mail sender |
 
-## E. Written, read by nothing (4)
+## E. Originally written without a business reader (4)
 
-| Entity | Written by | Proposal in its file |
+| Entity | Evidence | Disposition under R25 |
 |---|---|---|
-| `TrackingCodeVisit`, `TrackingCodeOrder` | The new tracking code (`MarketingTracking.js:713`, `MarketingAttribution.js:245`) | Stop the writes; the new events are the record |
-| `WorkRequirementFulfillment` | `SupplyPlanning.js:1645-1646` | It repeats `RequirementSupply` |
-| `GlAccountTypePartyDefault` | The posting defaults screen | Wire it into the lookups or comment it out (fault B2) |
+| `TrackingCodeVisit`, `TrackingCodeOrder` | `MarketingTracking.js:713`, `MarketingAttribution.js:245` | Retain both writes with the new tracking events. |
+| `WorkRequirementFulfillment` | `product/SupplyPlanning.js:1640–1657`, `test/product/SupplyPlanning.spec.js:380–409` | Remove duplicate write and expectation. Assert the production link on `RequirementSupply`. Reconcile any source-only links. |
+| `GlAccountTypePartyDefault` | `mr-mantle/entity/ledger/ConfigEntities.xml:250–266` | Already commented out (B2). Check source exclusions. |
 
 ## F. Whole areas
 
-| Area | Entities | Question |
+| Area | Entities | Disposition |
 |---|---|---|
-| The legacy pay calculation (R13) | `PayrollAdjustment` and its detail, exempt and status entities, `PayrollAdjCalcService`, `PayrollAllowance`, `PayrollStdDeduction`, `PayrollGarnishMinWage`, `Employee` and others: 14 in all, `hr/PayrollServices.xml`, no screen, one unscheduled job | It holds the product's only real tax tables; the new payroll has a demonstration localization. History only, the record until a real localization exists, or out |
-| Product dimensions | `ProductDimension`, `ProductDimensionType` ("to be deprecated by ProductUomDimension") | Carrier rating reads these while the catalog writes `ProductUomDimension` (fault B4). Proposed: the readers moved, the ETL converting, these two commented out |
+| Legacy pay calculation (R13) | The 14 entities including `PayrollAdjCalcParameter`, `PayrollAdjCalcService`, adjustments, allowances, deductions and `Employee`, with `hr/PayrollServices.xml` | Keep the service, tables and tax data until the new payroll has a real localization. |
+| Product dimensions (#43) | `ProductDimension`, `ProductDimensionType` | B4 moved weight reads to `ProductWeights.js` with a fallback. Convert to `ProductUomDimension`, resolve conflicts, move Marble and demo data, then remove the fallback and old definitions. |

@@ -1,9 +1,25 @@
 # Mechanical changes
 
-Generated on 2026-12-12 from the entity definitions, for decision Q9 of [Data-Model-Review](../Data-Model-Review.md)
-and its D2 and D3: the changes that need no judgment, by domain. Only new entities and fields the port added to a
-legacy entity (marked +) are listed; a legacy field keeps its name. The domain reads do not repeat these. The
-lint (F1) replaces this file once it exists.
+The December 12 scan listed candidates for Q9, D2 and D3 of [Data-Model-Review](../Data-Model-Review.md).
+The counts below describe that scan. A + marks a field the port added to a legacy entity. Existing Java field
+names stay. Apply the domain decisions first, including moves, conversions, retirements and fixes already made.
+
+For F1, regenerate against each merged component set. Identify findings by rule, entity and field. Record the
+old and new owner, type, storage name, conversion and any justified exception. Compare results before and after
+each change. Remove a finding only after checking consumers, including extension definitions, views, indexes,
+seed data, import maps, form bindings and serialized field names. Map public parameters explicitly.
+
+Use that baseline to reject new violations of proven rules during cleanup. Report heuristic findings for
+review. Preserve existing references to deprecated fields and block new ones. The inventory below uses the
+old owners. Apply the campaign preparation's digest and file renames on `CampaignSendPreparation`, and
+keep `LlmUsageDaily.source` in its existing key. Distinguish a business revision from `lastUpdatedStamp`.
+Check declared creation stamps on inserts only, including trusted imports with unavailable history.
+
+- Check the unit and time zone of numeric instants. Verify UTC round trips, boundary dates and nulls. Keep a
+  business day distinct from an instant. Use `expireDate` for expiration.
+- For a polarity change map true, false and unset, including defaults and query predicates.
+- For ids preserve business uniqueness and lookup indexes. Verify the target and key order. Use a logical
+  relationship (`one-nofk` where appropriate) across database groups and reconcile the references during import.
 
 ## `*At` to `*Date` (93)
 
@@ -73,8 +89,8 @@ A field of remarks on a row. A note entity's own text (`noteText` of a `*Note`) 
 
 ## A file's SHA-256 to `contentHash` (5)
 
-Added by hand on 2026-12-12 with the content hash (12, #53): the hash of a stored file under another name, which the
-list above does not find. Each value is already `ec.resource.digest` of the file.
+These five were added by hand for #53. Verify the algorithm, representation and exact stored bytes before
+carrying a value over. Keep a business action's link to the retained version. A hash alone cannot retrieve it.
 
 | Domain | Entity and field, with the new name or type |
 |---|---|
@@ -84,7 +100,8 @@ list above does not find. Each value is already `ec.resource.digest` of the file
 
 `GitRunArtifact.sha256`, `MapPackage.sha256` and `GeoDataImport.checksum` are in their domain files. Two need judgment:
 `PublicThemeReleaseFile.digest` is the hash of a file's text, or of a binary file's bytes or base64 text by the
-release's age; `ProductReviewImage.digest` is the hash of the base64 text and the image's public address.
+release's age. `ProductReviewImage.digest` covers base64 text and serves in the public address. Preserve lookup
+compatibility and compute the bytes' hash separately. Keep rendered HTML hashes distinct as well.
 
 ## The `Flag` and `Indicator` suffixes (15)
 
@@ -117,8 +134,10 @@ A field named `*Json` that is not `text-very-long`.
 
 ## Lists of ids in `text-medium` (22)
 
-Cut at 255 characters today. A join entity where the ids are records (the domain read says which); `text-long` at
-least.
+The original scan found columns limited to 255 characters on some databases. S4 has since widened the two
+`BusinessDataset` fields. Where these select records, use the domain's join rows with ordering and uniqueness as required. Reserve
+wider text for a documented opaque value or snapshot. Check for source truncation before conversion and report
+unresolved ids. A wider column cannot recover a truncated list.
 
 | Domain | Entity and field, with the new name or type |
 |---|---|

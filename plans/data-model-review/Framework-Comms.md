@@ -10,34 +10,35 @@ root. An entity's definition is named as file and line (`VoiceEntities.xml:812`)
 
 ## 1. Summary
 
-- Everything here is new: no migration cost. The 15 Java entities of `moqui.a2a` and `moqui.llm` were replaced by
-  `moqui.agent` and have no migration decision ([section 7](#7-the-migration-map)).
+- Account for the 15 replaced Java agent entities. Convert authored skills and lessons and report the
+  exclusions under #52 ([migration map](#7-the-migration-map)).
 - **Q6 confirmed and wider:** of agent-code's 56 entities 7 have code and 49 leave; of its 105 extension fields 82
   have no code. Nine fields of `AgentApproval` in the framework are ahead of their code too (2.4, 2.5).
 - **Q8:** the two locks (and a third, `LocationShareOwner`) are rows a transaction locks, with no holder or expiry;
   the three day counts and `VoicemailPinFailure` fit one counter if it has a window start, a block, a decrement and
   a clean-up; `VoiceAuthFailure` is a block list and stays; five queues take four renames (3.7).
-- **Q1:** `PhoneNumberUser` and `AgentPresenterDirector` take the natural key, one writer each; `LocationTrailPoint`
+- **Q1:** `PhoneNumberUser` and `AgentPresenterDirector` take period ids. `LocationTrailPoint`
   keeps its key, as a time series written by upsert (2.1, 2.2).
 - **Largest work:** key names (2.9): agent, llm and maps use bare names (`runId`, `clientId`, `shareId`) where chat
   and calls name every key for its entity; running state off cached, `configuration` and guarded rows
   (`AgentTrigger`, `MeshRadio`, `MapLayer`, six more: 2.5).
-- **A class the plan lacks:** 14 tables hold only a server's or a cluster's running state (2.6).
+- Classify the 14 server and cluster state tables under R19 (§2.6).
 
 ## 2. Keys
 
 ### 2.1 Dated associations (Q1)
 
-| Entity | Key now | Natural key | Exception? | Evidence |
+| Entity | Source key | Business match | Target or treatment | Evidence |
 |---|---|---|---|---|
-| `PhoneNumberUser` (`VoiceEntities.xml:112`) | `[phoneNumber, userId, fromDate]` | `[phoneNumber, userId]` | No. Every reader takes the grant in effect now: `service/org/moqui/call/Voice.js:184`, `Sms.js:135`; the admin list shows all rows (`Voice.js:1486`). Tests create rows with a `fromDate` (`crates/moqui-channels/src/tests.rs:380`, `:1520`) but none makes two periods for one pair. | A second row is made by a grant after a revoke: `grantCallerId` creates with `fromDate` now when no grant is in effect (`Voice.js:1499-1502`); `revokeCallerId` sets `thruDate` (`Voice.js:1511-1515`). |
-| `AgentPresenterDirector` (`AgentEntities.xml:989`) | `[presenterSessionId, userId, fromDate]` | `[presenterSessionId, userId]` | No. The one reader asks for a row with no `thruDate` (`crates/moqui-host/src/presenter/direct.rs:110-118`). A session lasts one call. | A host naming a director again after a revoke creates a second row (`direct.rs:216-222`); the revoke sets `thruDate` (`direct.rs:238-247`). |
+| `PhoneNumberUser` (`VoiceEntities.xml:112`) | `[phoneNumber, userId, fromDate]` | `[phoneNumber, userId]` | `phoneNumberUserId` | A second row is made by a grant after a revoke: `grantCallerId` creates with `fromDate` now when no grant is in effect (`Voice.js:1499-1502`); `revokeCallerId` sets `thruDate` (`Voice.js:1511-1515`). |
+| `AgentPresenterDirector` (`AgentEntities.xml:989`) | `[presenterSessionId, userId, fromDate]` | `[presenterSessionId, userId]` | `agentPresenterDirectorId`. Index the live grant lookup (`crates/moqui-host/src/presenter/direct.rs:110–118`). | A host naming a director again after a revoke creates a second row (`direct.rs:216-222`); the revoke sets `thruDate` (`direct.rs:238-247`). |
 
-Services that will update where they create today: `grantCallerId` (`Voice.js:1492`) and `grant#PresenterDirector`
-(`direct.rs:216`): set `fromDate` to now, clear `thruDate`, and for the director set `grantedByUserId` again.
+Use a separate period for every renewed caller-id grant (`Voice.js:1492`). Preserve an active phone/user
+lookup and serialize concurrent grants. For a director, lock the presentation, end a grant by id and create
+another on regrant. Keep each grantor and interval. Verify grant, revocation and regrant within one session.
 `PhoneNumberUser` has no "who granted" field; add `grantedByUserId` with the change.
 
-Already in the form Q1 chose, and confirmed working: `ChatRoomMember [chatRoomId, chatActorId]` with `joinedDate` and
+`ChatRoomMember [chatRoomId, chatActorId]` supports one current membership with `joinedDate` and
 `leftDate` as fields. A member who comes back is the same row with `leftDate` cleared and `joinedDate` set again
 (`service/org/moqui/chat/ChatServices.xml:2163`, `ChatInvites.js:365`, `XmppFederation.js:201`). The earlier period is
 not lost: each join and leave is a `CetMembership` event of the room's timeline (`ChatEntities.xml:209`, the
@@ -61,10 +62,10 @@ Dated rows that already have a sequenced id and need nothing: `ChatRoomBridge` (
 
 | Entity | Key | One row per value a rule? | Proposal |
 |---|---|---|---|
-| `LlmUsageDaily` (`LlmEntities.xml:296`) | `[userId, usageDate, modelId, source]` | A roll-up: `rollup_day` deletes the day's rows and inserts them again from `LlmCall` (`crates/moqui-llm/src/usage.rs:551-590`), grouped by user, model and source (`:562-576`), a call with no user under `_NA_` (`:76`). Nothing refers to a row. It will gain a dimension: `LlmCall` already has `clientId`, `endpointId` and `featureId` (`LlmEntities.xml:227`), and a client's daily limit reads `LlmCall` itself because the roll-up has no client (`usage.rs:1194`, `:1282`). | `llmUsageDailyId`, sequenced; the four dimensions as fields with a non-unique index `[usageDate, userId]`. Free, since each run makes the rows again. |
-| `AgentHarnessUsageDaily` (agent-code) | `[usageDate, hostInstanceId, driverEnumId, model, accountKey]` | No code. | Out with Q6 (2.4); when built, a sequenced id as above. |
+| `LlmUsageDaily` | `[userId, usageDate, modelId, source]` | `usage.rs:560–605,1024–1036` rebuilds the day and sums a user's date range. | Keep the composite primary key and date index. Check duplicate rollup and range totals. |
+| `AgentHarnessUsageDaily` (agent-code) | `[usageDate, hostInstanceId, driverEnumId, model, accountKey]` | No code. | Out with Q6 (2.4); when built, review its grouping independently. |
 | `SmsSendCount`, `ChatBridgeMediaDay`, `MapProviderDayCount` | `[key, day]` | Yes: the row is the count of one key on one day, and it is the row the limit locks. | [3.7](#37-queues-locks-counters-tokens-consent-m7-m8-m9). |
-| `AgentToolPolicy` (`AgentEntities.xml:97`) | `[agentId, sequenceNum]` | The order is in the key: rules are read in sequence, the first match deciding. Moving a rule is a delete and a create; nothing refers to a row. 7 seed rows. | `agentToolPolicyId`, `sequenceNum` a field. Low cost now, and a rule table is where a dimension arrives (a surface, a user group). |
+| `AgentToolPolicy` | `[agentId, sequenceNum]` | Evaluation depends on rule order. | Give each rule a sequenced id and preserve unique `(agentId, sequenceNum)`. Reorder atomically and check the winning rule before and after a swap. |
 | `AgentUserWithhold` (`AgentEntities.xml:705`) | `[userId, withholdTypeEnumId, withholdId]` | Yes: a set of things a user turned off. | Keep. |
 | `LlmModelCapability [modelId, capability]`, `LlmLocalModelSpeed [localModelId, device]`, `AgentSkillPin [agentId, skillName]`, `AgentMcpServerTool [mcpServerId, toolName]`, `IvrOption [ivrMenuId, digits]`, `CallerListEntry [callerListId, phoneNumber]`, `RingGroupMember`, `CallQueueAgent`, `MapProfileLayer`, `OvertureRegionTheme` | owner and a code or member | Yes for each: one verdict per capability, one option per key press, one entry per number or prefix. | Keep. `CallerListEntry.phoneNumber` holds a prefix pattern (`+1555*`) as well as a number: rename `numberPattern`, since `phoneNumber` elsewhere is `PhoneNumber`'s key. How `store#IvrMenu` rewrites options whose digits change was not checked. |
 | `SipDeviceVerifier [sipDeviceId, algorithm, realm]` (`VoiceEntities.xml:352`) | | Yes, and the protocol's: one HA1 per algorithm and realm (RFC 7616). | Keep. |
@@ -337,7 +338,7 @@ contributor's consent, not as a decision of its own.
 | `AgentMessage`, `AgentInput` | `clientMessageId`, `text-medium` | unique `[userId, clientMessageId]` on each | The index. Safe. |
 | `AgentCodeCommand` | `commandId`, the primary key | the key | A second create fails (`crates/moqui-code/src/command/mod.rs:355`); the stored receipt is answered (`:210`). Safe. The id is the client's and the key is global, so one user's `commandId` is taken for every user; what the code answers a second user with the same id was not checked. If ids are not globally unique by the wire format's promise, the key is `[userId, commandId]`. |
 | `ChatEvent` | `clientRef`, `text-medium` | `CHAT_EVENT_CLIENT_REF [chatRoomId, senderUserId, clientRef]`, not unique | The room's row lock taken before the find (`service/org/moqui/chat/ChatServices.xml:2895-2897`). Safe. The field is also rewritten (a mesh short form replaced by the full one, `:2903-2905`), so a unique index would not hold: leave. |
-| `CallSession` | `idempotencyKey`, `text-medium` | `CALL_SESSION_IDEM [startedByUserId, idempotencyKey]`, not unique | A find, then a create, with no lock (`service/org/moqui/call/Calls.js:1092-1099`, `:2596-2598`). **Can race**: two starts with one key at once make two calls. Make the index unique. |
+| `CallSession` | `idempotencyKey`, `text-medium` | `CALL_SESSION_IDEM [startedByUserId, idempotencyKey]` | T8 made the index unique. Preserve one call on concurrent starts. |
 | `ChatBridgeDelivery` | `idempotencyKey`, `text-medium` | unique on `[chatRoomId, eventSeq, chatRoomBridgeId]` | The key is sent to the network with every attempt; the row is unique by event and mapping. A different meaning of the same name: this one is ours to the provider. |
 | `ChatBridgeInbound` | `transactionId` in the key | the key | 2.8. |
 | `ChatToDevice` | `txnId`, `text-medium` | `CHAT_TODEV_TXN`, not unique | Not checked. |
@@ -358,8 +359,8 @@ receipt.
 | `PushOutbox` (`ChatEntities.xml:1026`) | `attemptCount` | `nextAttemptDate` | none | `leaseOwner`, `leaseExpiresDate` | `lastErrorText`, `reasonCode` | Row read `for_update`, checked and leased in one new transaction, by one function for this and `ChatPushJob` (`crates/moqui-core/src/service/chat_push.rs:507-522`); result by compare on `attemptCount` (`:1675-1681`). | `leaseExpiresDate`, `lastErrorText` |
 | `ChatPushJob` (`:1008`) | `attemptCount` | none: taken as soon as its lease is free | none | `leaseOwner`, `leaseExpiresDate` | `lastErrorText` | The same function. | the same two |
 | `ChatBridgeDelivery` (`:929`) | `attemptCount` (and `providerContentTries` for a clean-up of its own) | `nextAttemptDate` | `lastAttemptDate` | `leaseOwner`, `leaseExpiresDate` | `lastErrorText`, `reasonCode` | The same (`chat_bridge.rs:1547-1578`); the comment at `:1547` says why a compare-and-set by `update_all` is not enough. | the same two |
-| `AgentPushDelivery` (`AgentEntities.xml:807`) | `attemptCount` | `nextAttemptDate` | none | none: the claim is a compare-and-set by `update_all` that moves `nextAttemptDate` on (`crates/moqui-llm/src/a2a/push.rs:1027-1039`) | `lastError`, `lastStatus` (an HTTP status) | As said; the same form as `AgentCodeEffect`'s, with the same doubt. | none for the set; the key is 2.9 |
-| `AgentCodeEffect` | `attemptCount` | `nextAttemptDate` | none | `leaseOwner`, `leaseExpireDate` | `lastErrorText` | Compare-and-set on status and lease by `update_all` (`crates/moqui-code/src/effect.rs:160-175`). The bridge's claim says of that form "an entity update_all reads and then writes by key, so two members could both claim" (`chat_bridge.rs:1547-1548`): to be checked and filed for this queue and the one above. | `lastErrorText` |
+| `AgentPushDelivery` (`AgentEntities.xml:807`) | `attemptCount` | `nextAttemptDate` | none | retry time | `lastError`, `lastStatus` | T9 changed the claim to a locked read and check in its own transaction (`crates/moqui-llm/src/a2a/push.rs`). | Keep that guard. |
+| `AgentCodeEffect` | `attemptCount` | `nextAttemptDate` | none | `leaseOwner`, `leaseExpireDate` | `lastErrorText` | Same T9 fix in `crates/moqui-code/src/effect.rs`. | `lastErrorText` |
 | `ChatScheduledMessage` (`ChatScheduleEntities.xml:26`) | `attemptCount` | `sendDate` (the schedule, not a retry) | none | `leaseDeviceId`, `leaseExpiresDate`: a user's device holding an encrypted draft, not a node | `failText`, `reasonCode` | Not read. | `leaseExpiresDate`; `failText` to `lastError`. `leaseDeviceId` stays: the owner is a device. |
 | `ChatBridgeInbound` (`:884`) | none | none | none | none | in `outcomesJson` | A stored batch with a status; no retry of its own. | none: not a retried queue |
 | `ChatMessageReminder` (`ChatScheduleEntities.xml:91`) | none | `remindDate` | | none | `reasonCode` | A timer. | none |
@@ -371,6 +372,10 @@ receipt.
 `XmppPushRegistration`. One rename, `lastError`, for all. `errorText` on a finished run row (`AgentRun`, `LlmCall`,
 `AgentScore`, `CallFileTranscript`, `CallRecordingExport`) is a result, not a retry's last error: it stays.
 `lastAttemptDate` is missing on four of the five queues; add it with the rename so the lint has one set.
+
+Keep T9's transactional claims. Distinguish ownership of a lease from an external attempt. Check the
+attempt id when recording completion. Exercise an expired worker returning late after another claim and
+a lost response after handoff. Reconcile an uncertain outcome before retrying externally.
 
 None of these could be a `ServiceOutbox` row: each is claimed by a specialised sender with its own order (per device,
 per mapping with `dependsOnDeliveryId`, per thread) and its own rate limit.
@@ -489,9 +494,7 @@ campaign, and the hook covers the campaign. `SmsOptOut` stays, with its key.
 `keptByUserId`) and in `recordingScope` and `policyRevision`.
 Proposed: one `CallNoticeConsent` (a notice a leg got and its answer) with `noticeKindEnumId` (recording, transcript)
 and the subject fields nullable, and one history. The next notice (captions kept, an assistant listening) is then a
-value, not a third pair. The history entity is the same idea as Q1's "earlier periods in the audit log", done as rows
-because it must be deleted with its recording: keep it as rows. **The user decides**; cost is two service files and
-their specs.
+value. Keep history as rows so it can be removed with the recording. Preserve the call notice decision (M8).
 
 **Working hours (M9).** `CommsSchedule` (`VoiceEntities.xml:395`: `name`, `timeZone`, `ownerUserId`) with
 `CommsScheduleRule [commsScheduleId, ruleSeqId]` (`:412`: `ruleTypeEnumId`, `dayOfWeek` 1 to 7, `fromTime` and
@@ -611,7 +614,7 @@ counts, `ChatRoomBridge.digestCount`. Recomputed by a job: `LlmUsageDaily` (2.3)
 | `AgentTrigger.breakerState` (`closed`, `open`) | `text-short` | The state of a circuit breaker | A code the code owns; moves to the state extension as `breakerStateCode`, or a flag `breakerOpen` with `breakerOpenedDate`. |
 | `MapOverlay.tilesStatus` | `text-short` (pending, running, ready, failed, cancelled) | A lifecycle | `statusId` on `MapOverlayTiles` (2.5). |
 | `AgentRemoteTask.remoteState` | `text-short` | The remote agent's own A2A state | The protocol's value: keep, as `remoteStateCode`. |
-| `LlmCall.source`, `LlmUsageDaily.source`, `LlmQuotaReservation.source`, `LlmQuota.scope` | `text-short` | One closed set (agent, gateway, api, probe, embed, test), named two ways | One name, `callSourceCode`, on the three; `LlmQuota.scope` is the same set and takes the same name. |
+| `LlmCall.source`, `LlmQuotaReservation.source`, `LlmQuota.scope` | `text-short` | One closed set (agent, gateway, api, probe, embed, test), named two ways | Use `callSourceCode` on these three. Keep `LlmUsageDaily.source` in its composite key and verify the rollup uses the same codes. |
 | `LlmModel.tier`, `AgentDefinition.tier`, `AgentRun.tier`; `LlmModel.toolMode`, `promptVariant`, `reasoningReplay`, `intentPrefilter`; `LlmLocalModel.mode`, `device`, `dtype`; `LlmEndpoint.protocol`; `LlmFeatureBinding.reasoningLevel`; `LlmQuota.period` | `text-short` | Closed sets the engine switches on, set by an administrator in a form | A user sees and picks them, so by the plan's test they are enumerations; they are also read on the hot path of every call from cached rows, where an enumeration costs nothing. Proposed: enumerations for `tier`, `protocol`, `mode` and `period` (shown in lists and filtered on), `*Code` for the rest. **For the user**: the plan's rule gives two answers here. |
 | `AgentMessage.role`, `AgentArtifact.artifactKind`, `AgentSkill.skillKind`, `provenance`, `AgentSkillUse.outcome`, `AgentApproval.targetKind`, `decisionChannel`, `AgentSuggestedPrompt.sendMode`, `AgentToolExposure.previewMode`, `AgentRun.narrowScope`, `constitutionSource` | `text-short` | Codes the runtime owns | `*Code` where the name is bare (`roleCode` is odd for A2A's `role`: leave `role`, the protocol's). |
 | `CallSession.encryptionMode`, `CallRecordingConsent.recordingScope`, `CallRecordingExport.exportKind`, `CallRecordingTrack.source`, `SipRegistration.transport`, `MeshRadio.connectionKind`, `MeshAdminConfirm.kind` and `outcome`, `CallHandlingRule.scheduleWhen`, `SipDevice.deviceProfile` | `text-short` | Codes | `*Code`. `CallRecordingTrack.source` and `MeshAdminConfirm.kind` are the two bare words to rename first. |
@@ -659,27 +662,34 @@ counts, `ChatRoomBridge.digestCount`. Recomputed by a job: `LlmUsageDaily` (2.3)
 
 ## 7. The migration map
 
-Nothing in this read changes a legacy entity. The one migration question in the domain is older than the read: Moqui
-Java's 15 agent entities are gone from the model, and [Moqui-Java-Migration](../../docs/dev/Moqui-Java-Migration.md)
-does not name them. **The user decides** whether their rows are converted or left behind; they are operational
-history (conversations, calls, tasks), with one exception that is authored content: `LlmSkill` and `LlmLesson`.
+The [migration guide](../../docs/dev/Moqui-Java-Migration.md) omits the 15 Java agent entities. Under #52
+convert authored `LlmSkill` and `LlmLesson` content, reconciling file-backed skills by identity and content.
+Report the remaining source counts as excluded. The table shows the corresponding MR concepts for reference.
 
 | Java entity and key | MR entity and key | How a row would map |
 |---|---|---|
-| `moqui.a2a.A2AContext [contextId]`, `moqui.llm.LlmConversation [conversationId]` | `AgentConversation [conversationId]` | One to one by id; two Java sources, so ids can collide: prefix or keep a map. Proposed: left behind. |
-| `moqui.a2a.A2ATask [taskId]` | `AgentRun [runId]` | `taskId` is the run id. Proposed: left behind. |
+| `moqui.a2a.A2AContext [contextId]`, `moqui.llm.LlmConversation [conversationId]` | `AgentConversation [conversationId]` | One to one by id; two Java sources, so ids can collide: prefix or keep a map. Exclude. |
+| `moqui.a2a.A2ATask [taskId]` | `AgentRun [runId]` | `taskId` is the run id. Exclude. |
 | `moqui.a2a.A2ATaskStatus [taskStatusId]`, `A2ATaskEvent [taskEventId]` | `AgentRunEvent [runId, eventSeq]` | Rows numbered per task by date. Left behind. |
 | `moqui.a2a.A2AMessage [a2aMessageId]`, `moqui.llm.LlmMessage [messageId]` | `AgentMessage [messageId]` | With `messageSeq` assigned per conversation. Left behind. |
 | `moqui.a2a.A2AMessagePart [a2aMessageId, messagePartSeqId]` | `AgentMessagePart [messageId, partSeq]` | A padded id to an integer. Left behind. |
 | `moqui.a2a.A2AArtifact [taskId, artifactId]`, `A2AArtifactPart [taskId, artifactId, artifactPartSeqId]` | `AgentArtifact [artifactId]`, `AgentArtifactPart [artifactId, partSeq]` | The task leaves the key; `artifactId` was unique only within a task, so new ids. Left behind. |
 | `moqui.a2a.A2APushConfig [configId]` | `AgentPushConfig [pushConfigId]` | A client's callback registration: dies with its task. Left behind. |
-| `moqui.llm.LlmCallLog [callId]` | `LlmCall [callId]` | One to one; cost history. Left behind, or converted if usage reports must span the cutover. |
+| `moqui.llm.LlmCallLog [callId]` | `LlmCall [callId]` | One to one; cost history. Exclude under #52 and document the reporting boundary. |
 | `moqui.llm.LlmSkill [skillId]`, `LlmSkillUse [skillUseId]` | `AgentSkill [skillId]`, `AgentSkillUse [skillUseId]` | A user-authored skill is content: convert `LlmSkill` rows that have no source file; uses left behind. |
 | `moqui.llm.LlmLesson [lessonId]` | `AgentLesson [lessonId]` | Convert: reviewed lessons are content. |
 
 If the key renames of 2.9 are made, the right column changes name and nothing else.
 
+Keep `LlmUsageDaily.source` in the existing composite key. Map its values explicitly if other source codes
+change names. For any supplied MR extensions or seed rules, map the full agent and sequence to the new
+rule id. Preserve which rule and position governed a historical decision. Map each presenter grant by
+session, user and start. Do not invent Java source rows for MR-only definitions.
+
 ## 8. Size of the work
+
+Re-estimate run cleanup, usage rollups, policy reordering and retry claims.
+The original file counts below measure references and include paths already fixed where noted.
 
 Counted as files that name the field or entity as a word in `crates/` and `runtime/components/base` and `addon`
 (definitions, tests and specs included, documents left out); a name shared with another domain counts its uses too.
@@ -688,15 +698,16 @@ Counted as files that name the field or entity as a word in `crates/` and `runti
 |---|---|---|
 | agent-code definitions out (2.4) | 49 entities, 82 fields | 2 definition files, the guard list (`mesh_admin.rs`, 4 names) and its test, `command/thread.rs:259`; 13 enumeration and status types in `agent-code/data/AgentCodeTypeData.xml` to sort into kept and not |
 | `AgentApproval`'s nine fields out | 1 | 1 definition; 1 comment |
-| Dated keys (2.1) | 2 | `PhoneNumberUser` 16 files, `AgentPresenterDirector` 7; two writers change |
-| Roll-up and policy keys (2.3) | `LlmUsageDaily`, `AgentToolPolicy` | 10 files; `AgentToolPolicy` 25 code, 7 data, 7 test |
+| Run key graph | Parent, citations and children | Keep external `runId` parameters separate from stored names. Convert `ConversationServices.xml:60–101` and the child predicates in `crates/moqui-llm/src/retention.rs:310–317,386–395` together. Verify purge by run. |
+| Dated keys (2.1) | 2 | `PhoneNumberUser` 16 files, `AgentPresenterDirector` 7. Convert both and exercise revoke and regrant. |
+| Usage and policy keys (2.3) | `LlmUsageDaily`, `AgentToolPolicy` | Retain the rollup key. Reorder policy rules across 25 code, 7 data and 7 test files. |
 | State extensions (2.5) | `AgentTriggerState`, `MeshRadioState`, `MapLayerSource`, `MapOverlayTiles`, and six small ones (`SmsSpamRule`, `RingGroup`, `CallQueue`, `SipDevice`, `VoiceTrunk`, `AgentScorerAttach`) | `breakerState` 5 files, `lastFailureText` 4; `MeshRadio` 36 code and 13 test; `MapLayer` 17 code and 44 test; `MapOverlay` 6 and 10 |
 | `AgentCodeThread` (2.5, if decided) | 1 new, 16 fields moved | `shell.rs`, `command/thread.rs`, 1 spec |
 | Key names (2.9) | about 20 in `moqui.agent`, 13 in `moqui.llm`, 27 in `moqui.maps` | The largest: `runId` 169 files, `messageId` 108, `datasetId` 115, `modelId` 103, `endpointId` 81, `clientId` 73, `shareId` 60, `profileId` 58, `adapterKey` 54, `approvalId` 52, `artifactId` 47, `layerId` 38, `deliveryId` 32, `callId` 26, `providerId` 23, `handoffId` 20, `importId` 17, `themeId` 16, `grantId` 13 (each count includes other domains' entities of the same name) |
 | Queue field set (3.7) | 6 | `leaseExpiresDate` 11 files, `lastErrorText` 56, `failText` 6, `nextTryDate` 5 |
 | Locks (3.7) | 3 | `CallLimitLock` 2, `LlmQuotaLock` 4 (two of them the lists in `moqui-entity`), `LocationShareOwner` 4 |
 | Counters (3.7) | 4 entities and two column sets | `SmsSendCount` 9, `ChatBridgeMediaDay` 2, `MapProviderDayCount` 4, `VoicemailPinFailure` 4, `pinBlockedUntil` 2 |
-| Consent pair merge (3.7, if decided) | 4 to 2 | `CallRecordings.js`, `CallCaptions.js`, 4 files each for the history entities |
+| Consent pair merge (3.7, #19) | 4 to 2 | `CallRecordings.js`, `CallCaptions.js`, 4 files each for the history entities |
 | Operation keys (3.6) | `CallSession` | `idempotencyKey` 58 files (most are other entities'); one index |
 | Lifecycles (6.5) | 7 `statusEnumId` to `statusId` in chat | Not counted: each needs its seed enumerations turned into status items |
 | `ChatEventRecord` (6.3) | 1 new | `chat/ChatServices.xml` |
