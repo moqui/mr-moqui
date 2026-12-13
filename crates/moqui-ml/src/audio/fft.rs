@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The real FFT (plans/Machine-Learning.md §2.1.1, Audio analysis), on realfft and rustfft, in f64 inside. A thread
-//! keeps its planner, so a plan for a length is made once per thread. `torch.fft.rfft` and `irfft` over the last dim are
-//! the tensor forms, with numpy's and PyTorch's default ("backward") scaling: none forward, `1/n` back.
+//! The real FFT (plans/archive/Machine-Learning.md §2.1.1, Audio analysis), on realfft and rustfft, in f64 inside. A
+//! thread keeps its planner, so a plan for a length is made once per thread. `torch.fft.rfft` and `irfft` over the last
+//! dim are the tensor forms, with numpy's and PyTorch's default ("backward") scaling: none forward, `1/n` back.
 
 use std::cell::RefCell;
 

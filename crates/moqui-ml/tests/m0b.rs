@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! M0b's measurements of the Qwen3 defaults (plans/Machine-Learning.md §3 M0b, §2.1.1, §2.3, §2.7): timings, not
-//! checks, so every test is ignored. One model per process, so that `/usr/bin/time -l` on the test binary gives that
-//! model's peak memory:
+//! M0b's measurements of the Qwen3 defaults (plans/archive/Machine-Learning.md §3 M0b, §2.1.1, §2.3, §2.7): timings,
+//! not checks, so every test is ignored. One model per process, so that `/usr/bin/time -l` on the test binary gives
+//! that model's peak memory:
 //!
 //! ```text
 //! cargo test -p moqui-ml --release --test m0b [--features accelerate|metal] -- --ignored --nocapture --exact embed
@@ -22,7 +22,8 @@
 //!
 //! `MOQUI_ML_TEST_ENGINE` (`candle`, `burn`), `MOQUI_ML_TEST_DEVICE` (`cpu`, `metal`, and on Burn `vulkan`, `cuda`),
 //! `MOQUI_M0B_DTYPE` (`f32`; on a GPU another is the checkpoint's own, `bf16` here, or `f16` asked for) and
-//! `MOQUI_ML_BENCH_THREADS` (the compute pool; 0 is `ml@threads`' default) choose where it runs. Each test prints
+//! `MOQUI_ML_BENCH_THREADS` (the compute pool; 0 is `ml@threads`' default) choose where it runs, and
+//! `MOQUI_M0B_QUANTIZE` (`q8_0`) how its linear weights multiply. Each test prints
 //! `M0B {...}`, one JSON line of its numbers.
 //!
 //! - `embed`, `rerank`, `asr`, `tts`: load (cold: the first in the process; warm: a second session while the first
@@ -34,8 +35,13 @@
 //! - `sessions`: `MOQUI_M0B_MODEL` opened `MOQUI_M0B_SESSIONS` times, the resident memory after each open and
 //!   `MOQUI_M0B_CALLS` calls on each, then `MOQUI_M0B_LATE` sessions opened after the calls (the weights shared,
 //!   §2.1.4, also once the collector has freed the first sessions' state dicts).
-//! - `legs`: `MOQUI_M0B_LEGS` agent legs in one process, each a Qwen3-ASR stream of a 5.5 s turn fed in real time and a
+//! - `legs`: `MOQUI_M0B_LEGS` agent legs in one process, each a Qwen3-ASR stream of a 9.7 s turn fed in real time and a
 //!   Qwen3-TTS voice speaking at the same time (§2.7's concurrency target).
+//!
+//! The speech models are `MOQUI_ML_ASR_MODEL` and `MOQUI_ML_TTS_MODEL` (a directory of `runtime/models`, as the real
+//! tests take them: `qwen3-asr-1.7b`, `qwen3-tts-1.7b-customvoice`; plans/archive/ML-Helper.md H-7), else the 0.6B
+//! ones, found in the nearest `runtime/models` above this crate (a worktree's tests find the main checkout's). On CUDA
+//! the reports add the GPU memory this process holds (`nvidia-smi`) after the first load and at the end.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -62,10 +68,47 @@ fn ml_dir() -> PathBuf {
     crate_dir().join("../../runtime/components/base/framework/ml")
 }
 
+/// `runtime/models/<id>` in this checkout or a directory above it (a worktree under the main checkout).
 fn models(id: &str) -> PathBuf {
-    let dir = crate_dir().join("../../runtime/models").join(id);
-    assert!(dir.join("model.safetensors").is_file(), "needs runtime/models/{id}");
-    dir
+    let rel = format!("runtime/models/{id}");
+    let dir = crate_dir()
+        .ancestors()
+        .map(|dir| dir.join(&rel))
+        .find(|dir| dir.join("config.json").is_file());
+    dir.unwrap_or_else(|| panic!("needs {rel}"))
+}
+
+/// The speech to text model: `MOQUI_ML_ASR_MODEL`, else the 0.6B.
+fn asr_model() -> String {
+    std::env::var("MOQUI_ML_ASR_MODEL")
+        .ok()
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "qwen3-asr-0.6b".to_string())
+}
+
+/// The text to speech model: `MOQUI_ML_TTS_MODEL`, else the 0.6B.
+fn tts_model() -> String {
+    std::env::var("MOQUI_ML_TTS_MODEL")
+        .ok()
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "qwen3-tts-0.6b-customvoice".to_string())
+}
+
+/// The GPU memory this process holds now, in MiB (`nvidia-smi`'s compute apps); `None` off CUDA or without it.
+fn gpu_mb() -> Option<f64> {
+    let device = std::env::var("MOQUI_ML_TEST_DEVICE").unwrap_or_default();
+    if !device.starts_with("cuda") {
+        return None;
+    }
+    let out = std::process::Command::new("nvidia-smi")
+        .args(["--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"])
+        .output()
+        .ok()?;
+    let pid = std::process::id().to_string();
+    String::from_utf8_lossy(&out.stdout).lines().find_map(|line| {
+        let (p, mb) = line.split_once(',')?;
+        (p.trim() == pid).then(|| mb.trim().parse().ok()).flatten()
+    })
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -78,6 +121,16 @@ fn scratch(name: &str) -> PathBuf {
 /// The device, the settings that give the dtype, and a label: `cpu f32`, `cpu+accelerate f32`, `metal f32`, `metal
 /// bf16`; on Burn `burn flex f32`, `burn metal bf16`, ….
 fn target() -> (DeviceKind, Value, String) {
+    let (device, mut settings, mut label) = target_dtype();
+    // MOQUI_M0B_QUANTIZE (`q8_0`): ec.ml.load's quantize, the linear weights at 8 bits (candle's CPU)
+    if let Ok(q) = std::env::var("MOQUI_M0B_QUANTIZE") {
+        settings["quantize"] = json!(q);
+        label = format!("{label} {q}");
+    }
+    (device, settings, label)
+}
+
+fn target_dtype() -> (DeviceKind, Value, String) {
     let device = std::env::var("MOQUI_ML_TEST_DEVICE").unwrap_or_else(|_| "cpu".into());
     let dtype = std::env::var("MOQUI_M0B_DTYPE").unwrap_or_else(|_| "f32".into());
     let burn = common::test_engine() == moqui_ml::device::Engine::Burn;
@@ -237,7 +290,20 @@ return out
 fn files(id: &str) -> Vec<&'static str> {
     match id {
         "qwen3-embedding-0.6b" | "qwen3-reranker-0.6b" => vec!["config.json", "tokenizer.json", "model.safetensors"],
-        "qwen3-asr-0.6b" => vec![
+        // a sharded checkpoint (Qwen3-ASR-1.7B)
+        asr if asr.starts_with("qwen3-asr") && models(asr).join("model.safetensors.index.json").is_file() => vec![
+            "config.json",
+            "generation_config.json",
+            "model-00001-of-00002.safetensors",
+            "model-00002-of-00002.safetensors",
+            "model.safetensors.index.json",
+            "vocab.json",
+            "merges.txt",
+            "tokenizer_config.json",
+            "preprocessor_config.json",
+            "chat_template.json",
+        ],
+        asr if asr.starts_with("qwen3-asr") => vec![
             "config.json",
             "generation_config.json",
             "model.safetensors",
@@ -270,8 +336,8 @@ fn settings(id: &str, dtype: &Value) -> Value {
                                          query", "max_tokens": 8192, "batch_tokens": 4096})
         }
         "qwen3-reranker-0.6b" => json!({"max_tokens": 8192, "batch_tokens": 4096}),
-        "qwen3-asr-0.6b" => json!({"max_new_tokens": 512, "max_chunk_seconds": 30, "context": "", "partial_ms": 1000,
-                                   "stream_max_seconds": 15}),
+        asr if asr.starts_with("qwen3-asr") => json!({"max_new_tokens": 512, "max_chunk_seconds": 30, "context": "",
+                                   "partial_ms": 1000, "stream_max_seconds": 15}),
         _ => json!({"voice": "ryan", "language": "auto", "push_frames": 4}),
     };
     if let (Some(s), Some(d)) = (s.as_object_mut(), dtype.as_object()) {
@@ -292,6 +358,7 @@ fn spec(id: &str, mode: Mode, script: PathBuf, settings: Value, working_mb: u64)
         dir: models(id),
         files: files(id).into_iter().map(String::from).collect(),
         file_sha256: Vec::new(),
+        file_loads: Vec::new(),
         need: Need {
             weights_bytes: 1 << 20,
             working_bytes: working_mb << 20,
@@ -299,6 +366,7 @@ fn spec(id: &str, mode: Mode, script: PathBuf, settings: Value, working_mb: u64)
         },
         dtype: None,
         device: None,
+        engine: None,
         lib_roots: vec![ml_dir()],
     }
 }
@@ -411,31 +479,19 @@ fn audio(path: &Path) -> Vec<f32> {
     moqui_audio::decode::decode_f32(&bytes, 16000, 600).expect("decodes")
 }
 
-/// The fox recording: target/ml-ref/audio/fox16k.wav, or where the reference's audio is not made, its Ogg Opus copy
-/// committed in testdata (the same speech at 16 kbit/s).
-fn fox() -> Vec<f32> {
-    let wav = crate_dir().join("../../target/ml-ref/audio/fox16k.wav");
-    if wav.is_file() {
-        audio(&wav)
-    } else {
-        audio(&crate_dir().join("testdata/fox16k.opus"))
-    }
+/// The reading: testdata/audio/fogg16k.wav, a public domain recording of a sentence (9.7 s; testdata/audio/NOTICE).
+fn fogg() -> Vec<f32> {
+    audio(&crate_dir().join("testdata/audio/fogg16k.wav"))
 }
 
-/// About a minute of speech: fox16k.wav and tts_ryan.wav (resampled) by turns, half a second of silence between (the
-/// fox alone where tts_ryan.wav is not made).
+/// About a minute of speech: fogg16k.wav and tts_ryan.wav (resampled) by turns, half a second of silence between.
 fn minute() -> Vec<f32> {
-    let fox = fox();
-    let ryan_path = crate_dir().join("../../target/ml-ref/audio/tts_ryan.wav");
-    let ryan = if ryan_path.is_file() {
-        audio(&ryan_path)
-    } else {
-        fox.clone()
-    };
+    let fogg = fogg();
+    let ryan = audio(&crate_dir().join("testdata/audio/tts_ryan.wav"));
     let mut pcm = Vec::new();
     let mut turn = 0;
     while pcm.len() < 60 * 16000 {
-        pcm.extend_from_slice(if turn % 2 == 0 { &fox } else { &ryan });
+        pcm.extend_from_slice(if turn % 2 == 0 { &fogg } else { &ryan });
         pcm.extend(std::iter::repeat_n(0.0, 8000));
         turn += 1;
     }
@@ -730,7 +786,7 @@ fn rerank() {
 #[ignore = "M0b timing: needs runtime/models/qwen3-asr-0.6b"]
 fn asr() {
     count_calls();
-    let id = "qwen3-asr-0.6b";
+    let id = &asr_model();
     let (device, dtype, label) = target();
     let dir = scratch("asr");
     let log = Log::default();
@@ -748,6 +804,7 @@ fn asr() {
         json!({}),
     );
     let rss_loaded = rss_mb();
+    let gpu_loaded = gpu_mb();
     let (steps_session, warm) = open(
         &engine,
         &spec(
@@ -759,17 +816,17 @@ fn asr() {
         ),
         json!({}),
     );
-    let fox = fox();
-    let fox_s = fox.len() as f64 / 16000.0;
-    transcribe(&session, &fox[..16000]);
+    let fogg = fogg();
+    let fogg_s = fogg.len() as f64 / 16000.0;
+    transcribe(&session, &fogg[..16000]);
     let mut walls = Vec::new();
     let mut text = String::new();
     for _ in 0..3 {
         let started = Instant::now();
-        text = transcribe(&session, &fox).full_text();
+        text = transcribe(&session, &fogg).full_text();
         walls.push(started.elapsed().as_secs_f64());
     }
-    let fox_rtf = median(walls) / fox_s;
+    let fogg_rtf = median(walls) / fogg_s;
     let (outside, calls) = overhead(&log.last());
     let long = minute();
     let long_s = long.len() as f64 / 16000.0;
@@ -777,14 +834,14 @@ fn asr() {
     let long_text = transcribe(&session, &long).full_text();
     let long_rtf = started.elapsed().as_secs_f64() / long_s;
     println!(
-        "  fox: {text:?}\n  minute: {} words",
+        "  fogg: {text:?}\n  minute: {} words",
         long_text.split_whitespace().count()
     );
-    let (partials, _, finish_fast, _) = stream(&session, &fox, false);
-    let (paced_partials, lag, final_ms, paced_text) = stream(&session, &fox, true);
+    let (partials, _, finish_fast, _) = stream(&session, &fogg, false);
+    let (paced_partials, lag, final_ms, paced_text) = stream(&session, &fogg, true);
     println!("  paced stream: {paced_text:?}");
     // the decode steps: each forward's entry after the prefill's
-    transcribe(&steps_session, &fox);
+    transcribe(&steps_session, &fogg);
     let st = log.last();
     let entries = st["steps"].as_array().cloned().unwrap_or_default();
     let (mut step_calls, mut step_native, mut step_wall) = (0.0, 0.0, 0.0);
@@ -802,7 +859,7 @@ fn asr() {
         &spec(id, Mode::Stt, wrapper(&dir, "qwen3_asr.js", Wrap::Peak), s, 2048),
         json!({}),
     );
-    transcribe(&peak_session, &fox);
+    transcribe(&peak_session, &fogg);
     let p = log.last();
     let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
     let max = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
@@ -810,8 +867,9 @@ fn asr() {
     report(
         id,
         &label,
-        json!({"rss_loaded_mb": rss_loaded, "rss_end_mb": rss_end, "load_cold_s": cold, "load_warm_s": warm, "fox_s": fox_s, "fox_rtf": fox_rtf, "minute_s": long_s,
-               "minute_rtf": long_rtf, "calls_per_fox": calls, "outside_native": outside,
+        json!({"rss_loaded_mb": rss_loaded, "rss_end_mb": rss_end, "gpu_loaded_mb": gpu_loaded, "gpu_end_mb": gpu_mb(),
+               "load_cold_s": cold, "load_warm_s": warm, "fogg_s": fogg_s, "fogg_rtf": fogg_rtf, "minute_s": long_s,
+               "minute_rtf": long_rtf, "calls_per_fogg": calls, "outside_native": outside,
                "stream_partials": partials.len(), "partial_mean_ms": mean(&partials), "partial_max_ms": max(&partials),
                "finish_ms": finish_fast, "paced_partial_mean_ms": mean(&paced_partials),
                "paced_partial_max_ms": max(&paced_partials), "paced_max_lag_ms": lag, "turn_final_ms": final_ms,
@@ -827,7 +885,7 @@ fn asr() {
 #[ignore = "M0b timing: needs runtime/models/qwen3-tts-0.6b-customvoice"]
 fn tts() {
     count_calls();
-    let id = "qwen3-tts-0.6b-customvoice";
+    let id = &tts_model();
     let (device, dtype, label) = target();
     let dir = scratch("tts");
     let log = Log::default();
@@ -845,6 +903,7 @@ fn tts() {
         json!({"seed": 7}),
     );
     let rss_loaded = rss_mb();
+    let gpu_loaded = gpu_mb();
     let (peak_session, warm) = open(
         &engine,
         &spec(id, Mode::Tts, wrapper(&dir, "qwen3_tts.js", Wrap::Peak), s, 2048),
@@ -865,8 +924,9 @@ fn tts() {
     report(
         id,
         &label,
-        json!({"rss_loaded_mb": rss_loaded, "rss_end_mb": rss_end, "load_cold_s": cold, "load_warm_s": warm,
-               "short_speech_s": short_s, "short_rtf": short_wall / short_s, "short_first_audio_ms": short_first * 1000.0,
+        json!({"rss_loaded_mb": rss_loaded, "rss_end_mb": rss_end, "gpu_loaded_mb": gpu_loaded, "gpu_end_mb": gpu_mb(),
+               "load_cold_s": cold, "load_warm_s": warm, "short_speech_s": short_s, "short_rtf": short_wall / short_s,
+               "short_first_audio_ms": short_first * 1000.0,
                "short_script_first_audio_ms": short_m["result"]["first_audio_ms"],
                "long_speech_s": long_s, "long_rtf": long_wall / long_s, "long_first_audio_ms": long_first * 1000.0,
                "frames": frames, "prefill_ms": ms("prefill_ms"), "talker_ms_per_frame": ms("talker_ms") / frames,
@@ -883,7 +943,7 @@ fn tts() {
 #[test]
 #[ignore = "M0b timing: needs runtime/models/qwen3-asr-0.6b"]
 fn scope() {
-    let id = "qwen3-asr-0.6b";
+    let id = &asr_model();
     let (device, dtype, label) = target();
     let no_scope = std::env::var("MOQUI_M0B_NOSCOPE").is_ok_and(|v| v == "1");
     let dir = scratch("scope");
@@ -901,11 +961,11 @@ fn scope() {
         ),
         json!({}),
     );
-    // MOQUI_M0B_MINUTE=1: the minute of speech (two pieces of up to 35 s) in place of the 5.5 s clip
-    let fox = if std::env::var("MOQUI_M0B_MINUTE").is_ok_and(|v| v == "1") {
+    // MOQUI_M0B_MINUTE=1: the minute of speech (two pieces of up to 35 s) in place of the 9.7 s clip
+    let fogg = if std::env::var("MOQUI_M0B_MINUTE").is_ok_and(|v| v == "1") {
         minute()
     } else {
-        fox()
+        fogg()
     };
     let rss_loaded = rss_mb();
     let mut rss = Vec::new();
@@ -913,7 +973,7 @@ fn scope() {
     let mut peaks = Vec::new();
     let mut after = Vec::new();
     for _ in 0..5 {
-        transcribe(&session, &fox);
+        transcribe(&session, &fogg);
         let m = log.last();
         peaks.push(m["peak"].as_f64().unwrap_or(0.0) / 1048576.0);
         after.push(m["bytes"].as_f64().unwrap_or(0.0) / 1048576.0);
@@ -924,7 +984,7 @@ fn scope() {
         &label,
         json!({"scope": !no_scope, "rounds": 5, "seconds": started.elapsed().as_secs_f64(), "peak_live_mb": peaks,
                "live_after_mb": after,
-               "audio_s": fox.len() as f64 / 16000.0, "rss_loaded_mb": rss_loaded, "rss_after_mb": rss}),
+               "audio_s": fogg.len() as f64 / 16000.0, "rss_loaded_mb": rss_loaded, "rss_after_mb": rss}),
     );
     drop(session);
     engine.shutdown();
@@ -943,28 +1003,29 @@ fn legs() {
     let dir = scratch("legs");
     let log = Log::default();
     let engine = engine(&log, device, 2 * legs + 1);
+    let (asr_id, tts_id) = (asr_model(), tts_model());
     let asr = spec(
-        "qwen3-asr-0.6b",
+        &asr_id,
         Mode::Stt,
         ml_dir().join("qwen3_asr.js"),
-        settings("qwen3-asr-0.6b", &dtype),
+        settings(&asr_id, &dtype),
         768,
     );
     let tts = spec(
-        "qwen3-tts-0.6b-customvoice",
+        &tts_id,
         Mode::Tts,
         ml_dir().join("qwen3_tts.js"),
-        settings("qwen3-tts-0.6b-customvoice", &dtype),
+        settings(&tts_id, &dtype),
         768,
     );
     let _ = dir;
-    let fox = fox();
+    let fogg = fogg();
     let mut sessions = Vec::new();
     for _ in 0..legs {
         let a = engine.open(&asr, "m0b", json!({})).expect("asr");
         let t = engine.open(&tts, "m0b", json!({"seed": 7})).expect("tts");
         // warm each once, alone
-        transcribe(&a, &fox[..16000]);
+        transcribe(&a, &fogg[..16000]);
         speak(&t, "Hello.");
         sessions.push((a, t));
     }
@@ -972,12 +1033,12 @@ fn legs() {
         let handles: Vec<_> = sessions
             .iter()
             .map(|(a, t)| {
-                let fox = &fox;
+                let fogg = &fogg;
                 let hear = scope.spawn(move || {
                     let mut finals = Vec::new();
                     let mut lags = Vec::new();
                     for _ in 0..2 {
-                        let (_, lag, final_ms, _) = stream(a, fox, true);
+                        let (_, lag, final_ms, _) = stream(a, fogg, true);
                         finals.push(final_ms);
                         lags.push(lag);
                     }
@@ -1005,7 +1066,11 @@ fn legs() {
             })
             .collect()
     });
-    report("legs", &label, json!({"legs": legs, "each": results}));
+    report(
+        "legs",
+        &label,
+        json!({"legs": legs, "asr": asr_id, "tts": tts_id, "gpu_end_mb": gpu_mb(), "each": results}),
+    );
     drop(sessions);
     engine.shutdown();
 }
@@ -1031,7 +1096,7 @@ fn sessions() {
     let (mode, script) = match id.as_str() {
         "qwen3-embedding-0.6b" => (Mode::Embed, "qwen3_embed.js"),
         "qwen3-reranker-0.6b" => (Mode::Classify, "qwen3_rerank.js"),
-        "qwen3-asr-0.6b" => (Mode::Stt, "qwen3_asr.js"),
+        asr if asr.starts_with("qwen3-asr") => (Mode::Stt, "qwen3_asr.js"),
         _ => (Mode::Tts, "qwen3_tts.js"),
     };
     let log = Log::default();
@@ -1069,7 +1134,7 @@ fn sessions() {
         println!("  open {i}: {:?}", started.elapsed());
         rss.push(rss_mb());
     }
-    let fox = fox();
+    let fogg = fogg();
     let calls: usize = std::env::var("MOQUI_M0B_CALLS")
         .ok()
         .and_then(|n| n.parse().ok())
@@ -1085,7 +1150,7 @@ fn sessions() {
             );
         }
         Mode::Stt => {
-            transcribe(s, &fox);
+            transcribe(s, &fogg);
         }
         _ => {
             speak(s, SAY_SHORT);

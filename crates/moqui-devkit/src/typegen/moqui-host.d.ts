@@ -984,6 +984,10 @@ interface MoquiUserFacade {
     getLocale(): string;
     readonly timeZone: string;
     getTimeZone(): string;
+    /** The system's default locale, `instance@default-locale` as read at start: for a person who has chosen none and whose browser names none, and for work with no person. */
+    readonly defaultLocale: string;
+    /** The system's default time zone, `instance@default-time-zone` as read at start: for a person who has chosen none, and the server's own (a job's cron). */
+    readonly defaultTimeZone: string;
     /** The signed-in `UserAccount` without its credential columns. */
     readonly userAccount: MoquiMap | null;
     /** The effective time when one is set, else now. */
@@ -998,6 +1002,9 @@ interface MoquiUserFacade {
     /** The id of the `UserLoginKey` this request's user signed in with, with `loginKeyKind` (its stored hash, as the device list names a device; never the key itself); null for any other login. For this request only. */
     readonly loginKeyId: string | null;
     getLoginKeyId(): string | null;
+    /** The agent this execution context works for: the `AgentDefinition` of the run (an MCP or A2A call, a drawer, chat or job run) whose tool called the service or rendered the screen, and the run's async work; null for a person's own request. */
+    readonly agentId: string | null;
+    getAgentId(): string | null;
     /** The `moqui.server.Visit` id of this session, null outside one. */
     readonly visitId: string | null;
     getVisitId(): string | null;
@@ -1188,6 +1195,10 @@ interface MoquiScreenRenderOptions {
     baseLinkUrl?: string;
     lastStandalone?: string;
     parameters?: MoquiMap;
+    /** Under the read fence, every writing transition held: nothing the render runs may write or reach outside. */
+    fenced?: boolean;
+    /** A path whose target is a transition answers 404 and runs nothing. */
+    screensOnly?: boolean;
 }
 
 interface MoquiScreenRenderBuilder {
@@ -1262,6 +1273,10 @@ interface MoquiScreenFacade {
         marked: boolean; eligible: boolean; fullCheck: boolean; reasons: string[];
         violations: { kind: string; element: string; detail: string }[] };
     render(options: MoquiScreenRenderOptions): { status: number; contentType: string; text: string; bytes: Uint8Array };
+    /** What a path of screen names reaches under the root screen (the webroot's when empty, ""), or null when it does not resolve. */
+    pathTarget(rootScreen: string, path: string): "screen" | "transition" | "file" | null;
+    /** The location of the screen a path of screen names names under the root screen (the webroot's when empty, ""; its last name's, not a default subscreen, through a no-sub-path wrapper), or null when it does not resolve (logged) or ends in a transition, a file or an extra path. May evaluate a conditional-default; runs no actions. */
+    pathLocation(rootScreen: string, path: string): string | null;
     makeRender(): MoquiScreenRenderBuilder;
     /** Java's ScreenTest: renders whose errors are collected instead of thrown. */
     makeTest(): MoquiScreenTest;
@@ -1520,7 +1535,8 @@ interface MoquiServerEc {
         /** An HTTP client: `ec.service.rest().method("POST").uri(url).jsonObject(body).call()`. */
         rest(): MoquiRestClient;
         /** Epoch millis of the next time a Quartz cron expression (seconds first) is due after the moment, or null when never. */
-        nextCronExecution(cron: string, after?: TimestampInput | null): number | null;
+        /** The next time the cron is due after `after` (now for null), read in `timeZone` (an IANA name), else the server's (`instance@default-time-zone`). */
+        nextCronExecution(cron: string, after?: TimestampInput | null, timeZone?: string | null): number | null;
         /** English text; the locale and short format are not used. */
         getCronDescription(cron: string, locale?: unknown, shortFormat?: boolean): string;
         isLastRunBeforeLastSchedule(cron: string, lastRun?: TimestampInput | null, description?: string | null, now?: TimestampInput | null): boolean;
@@ -1833,6 +1849,8 @@ interface MoquiScreenRenderer {
     getScreenUrlInstance(): MoquiScreenUrl;
     getCurrentScreenUrl(): MoquiScreenUrl;
     isAnchorLink(element: MoquiElement, url: MoquiScreenUrl): boolean;
+    /** The `?v=` of a static file of this site at a path (`/js/WebrootVue.qvt.js`): the first 16 hex digits of its SHA-256, kept per file while its size and time hold; empty for a path that is not one. */
+    assetVersion(path: string): string;
     getCurrentThemeId(): string;
     getThemeIconClass(text: string): string | null;
     getThemeValues(resourceTypeEnumId: string): string[];
@@ -2260,6 +2278,8 @@ interface MoquiMlStateDict {
     readonly format: "safetensors" | "gguf" | "tensors";
     readonly dtype: string;
     readonly device: string;
+    /** The quantization the load makes of its linear weights (`q8_0` on candle's CPU); `null` elsewhere. */
+    readonly quantize: "q8_0" | null;
     get(name: string): MoquiTensor;
     has(name: string): boolean;
     is_quantized(name: string): boolean;
@@ -2269,6 +2289,8 @@ interface MoquiMlStateDict {
     /** safetensors' `__metadata__`, or a GGUF's keys; one key's value when named. */
     meta(): Record<string, unknown>;
     meta(key: string): unknown;
+    /** The `config.json` (transformers' names) a llama, Qwen2 or Qwen3 GGUF's metadata stands for; else null. */
+    config(): Record<string, unknown> | null;
 }
 
 interface MoquiMlTokenizer {
@@ -2278,6 +2300,8 @@ interface MoquiMlTokenizer {
     decode(ids: MoquiMlNumberList, options?: { skip_special_tokens?: boolean }): string;
     token_to_id(token: string): number | null;
     id_to_token(id: number): string | null;
+    /** The text of every added token, special or not, by id: what an encode turns into those tokens anywhere. */
+    readonly added_tokens: string[];
 }
 
 interface MoquiMlKVCache {
@@ -2285,9 +2309,14 @@ interface MoquiMlKVCache {
     readonly v: MoquiTensor | null;
     readonly length: number;
     readonly max_len: number;
+    /** The positions the buffers have room for. */
+    readonly capacity: number;
+    /** The bytes of the key and value buffers. */
+    readonly bytes: number;
     /** Appends along the cache's dim; the keys and values of every position so far. */
     append(k: MoquiTensor, v: MoquiTensor): [MoquiTensor, MoquiTensor];
-    truncate(length: number): void;
+    /** `in_place`: append into the same buffers (no view past `length` is held). */
+    truncate(length: number, options?: { in_place?: boolean }): void;
     reset(): void;
     clone(): MoquiMlKVCache;
 }
@@ -2296,8 +2325,12 @@ interface MoquiMlSampleOptions {
     temperature?: number;
     top_k?: number;
     top_p?: number;
+    /** Drop a token under `min_p` times the most probable one's probability (after top_p). */
+    min_p?: number;
     repetition_penalty?: number;
-    /** The tokens so far, for the repetition penalty: one list, or one per row. */
+    /** vLLM's: subtracted from the logit of each token in `history`. */
+    presence_penalty?: number;
+    /** The tokens so far, for the repetition and presence penalties: one list, or one per row. */
     history?: MoquiMlNumberList | MoquiMlNumberList[];
     seed?: number;
 }
@@ -2306,11 +2339,105 @@ interface MoquiMlSampler {
     sample(logits: MoquiTensor, options?: MoquiMlSampleOptions): number | number[];
 }
 
+/** Output held to a JSON schema, or to a tool call, by a mask on a step's logits. */
+interface MoquiMlGrammar {
+    /** Whether the value is complete (only whitespace may follow). */
+    readonly done: boolean;
+    /** The logits `(..., vocab)` with every token the grammar does not allow next at minus infinity. */
+    mask(logits: MoquiTensor): MoquiTensor;
+    /** Takes a token as the next output; false, the state unchanged, when it is not allowed. */
+    accept(id: number): boolean;
+    accept_text(text: string): boolean;
+    reset(): void;
+}
+
+/** Qwen4, whole in Rust (`ml/qwen4.js`): placed by its own plan over the GPUs and the RAM. */
+interface MoquiMlQwen4 {
+    /** What its plan put where. */
+    readonly plan: string;
+    /** The tokens its attention cache is sized for. */
+    readonly context_length: number;
+    /** The contexts its plan left room for on the device. */
+    readonly contexts: number;
+    /** Whether it has its multi-token prediction block. */
+    readonly mtp: boolean;
+    /** A value of the body's GGUF metadata. */
+    meta(key: string): unknown;
+    /** The body's tokenizer. */
+    tokenizer(): MoquiMlTokenizer;
+    /** A context for the context length, its caches allocated now. */
+    context(options?: { seed?: number }): MoquiMlQwen4Context;
+    /**
+     * A step of each of several contexts (their own caches), the model run once over all: each one's tokens. A context
+     * with a prompt queued runs a piece of it and gives none.
+     */
+    step(
+        contexts: MoquiMlQwen4Context[],
+        options?: (MoquiMlSampleOptions & { drafts?: number }) | (MoquiMlSampleOptions & { drafts?: number })[],
+    ): number[][];
+}
+
+/** A sequence of a Qwen4 model: the tokens run, and the one decided after them. */
+interface MoquiMlQwen4Context {
+    /** The tokens run. */
+    readonly tokens: number[];
+    /** The token decided and not yet run, or null. */
+    readonly pending: number | null;
+    readonly length: number;
+    readonly max_len: number;
+    /** The block's drafting so far. */
+    readonly stats: { steps: number; drafted: number; accepted: number };
+    /** The queued prompt's tokens not run yet. */
+    readonly queued: number;
+    /** Runs tokens after the context's (what is queued first). */
+    prefill(ids: ArrayLike<number>): void;
+    /** Queues tokens after the context's: a prompt its steps run a piece at a time. */
+    queue(ids: ArrayLike<number>): void;
+    /** Drops the queued tokens (a call stopped in its prompt). */
+    drop_queued(): void;
+    /** Decides the next tokens: one, or the kept drafts and the token after them. */
+    step(options?: MoquiMlSampleOptions & { drafts?: number }): number[];
+    /** The next token's logits `(vocab,)`, for a caller choosing it. */
+    logits(): MoquiTensor;
+    /** The caller's choice of the next token, after `logits()`. */
+    accept(id: number): void;
+    drop_pending(): void;
+    reseed(seed: number): void;
+    /** This context as it stands, sharing its caches: only one of them goes on. */
+    snapshot(): MoquiMlQwen4Context;
+    /** This context copied to host memory; `sharing`, one parked with it, lends its copy of the caches where it can. */
+    park(sharing?: MoquiMlQwen4Parked): MoquiMlQwen4Parked;
+}
+
+/** A Qwen4 context parked in host memory. */
+interface MoquiMlQwen4Parked {
+    readonly tokens: number[];
+    readonly pending: number | null;
+    readonly length: number;
+    /** Host bytes of its own: its states, pending pairs and logits. */
+    readonly bytes: number;
+    /** Host bytes of its caches' copy, which another parked with it may share. */
+    readonly cache_bytes: number;
+    shares_caches(other: MoquiMlQwen4Parked): boolean;
+    /** The context back on the device, in `slot`'s caches (it shares them as a snapshot does). */
+    resume(slot: MoquiMlQwen4Context): MoquiMlQwen4Context;
+}
+
+interface MoquiMlGrammarTool {
+    name: string;
+    parameters?: Record<string, unknown> | null;
+}
+
 /** A layer of `ec.ml.nn`. */
 interface MoquiMlModule {
     readonly weight: MoquiTensor | null;
     readonly bias: MoquiTensor | null;
     forward(x: MoquiTensor): MoquiTensor;
+}
+
+interface MoquiMlLinear extends MoquiMlModule {
+    /** The Linear of only the outputs `ids` (a vocabulary's few rows of an output head); a quantized weight's rows as they are. */
+    rows(ids: MoquiMlNumberList): MoquiMlLinear;
 }
 
 interface MoquiMlLSTM {
@@ -2364,11 +2491,12 @@ interface MoquiMlModuleClass<O, M = MoquiMlModule> {
 }
 
 interface MoquiMlNN {
-    Linear: MoquiMlModuleClass<{}>;
+    Linear: MoquiMlModuleClass<{}, MoquiMlLinear>;
     Conv1d: MoquiMlModuleClass<MoquiMlConvOptions>;
     Conv2d: MoquiMlModuleClass<MoquiMlConvOptions>;
     ConvTranspose1d: MoquiMlModuleClass<MoquiMlConvOptions>;
-    Embedding: MoquiMlModuleClass<{}>;
+    /** `hold: 'file'`: a quantizing load's table at the file's dtype, its rows given at the load's. A quantized table (a GGUF's) stays quantized, its rows dequantized as looked up. */
+    Embedding: MoquiMlModuleClass<{ hold?: "file" | "load" }>;
     LayerNorm: MoquiMlModuleClass<{ eps?: number }>;
     RMSNorm: MoquiMlModuleClass<{ eps?: number }>;
     GroupNorm: MoquiMlModuleClass<{ num_groups: number; eps?: number }>;
@@ -2492,7 +2620,7 @@ interface MoquiMl {
     devices(): { name: string; kind: string; default: boolean; compiles: boolean; [key: string]: unknown }[];
     // weights
     /** Safetensors (one, several, or `model.safetensors.index.json`) or one GGUF, under the model's directory; loaded once per process. */
-    load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean }): MoquiMlStateDict;
+    load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean; quantize?: "q8_0"; only?: string }): MoquiMlStateDict;
     /** A state dict of tensors (tests, derived weights). */
     state_dict(tensors: Record<string, MoquiTensor>): MoquiMlStateDict;
     /** A shared library of the model scripts (`lib/transformer.js`): its value, run once per runtime. */
@@ -2503,7 +2631,35 @@ interface MoquiMl {
         new (dim?: number, max_len?: number): MoquiMlKVCache;
     };
     Sampler: { new (seed?: number): MoquiMlSampler };
+    Grammar: {
+        new (
+            tokenizer: MoquiMlTokenizer,
+            spec:
+                | { schema: Record<string, unknown> | boolean }
+                | { tools: (MoquiMlGrammarTool | { type?: string; function: MoquiMlGrammarTool })[]; name_key?: string; args_key?: string },
+        ): MoquiMlGrammar;
+    };
     sample(logits: MoquiTensor, options?: MoquiMlSampleOptions): number | number[];
+    Qwen4: {
+        new (
+            body: string,
+            engram: string,
+            options?: {
+                device?: string;
+                second_device?: string;
+                context?: number;
+                contexts?: number;
+                kv_cache?: "auto" | "f32" | "f16" | "fp8";
+                mtp?: boolean;
+                prefill_chunk?: number;
+                cpu_expert_layers?: number;
+                engram_cache_mb?: number;
+                reserve_mb?: number;
+                reserve_others_mb?: number;
+                decode_threads?: number;
+            },
+        ): MoquiMlQwen4;
+    };
     chat_template(template: string, messages: Record<string, unknown>[], options?: { tools?: unknown[]; add_generation_prompt?: boolean; [extra: string]: unknown }): string;
     // tokens
     tokenizer(source: string | MoquiMlStateDict): MoquiMlTokenizer;

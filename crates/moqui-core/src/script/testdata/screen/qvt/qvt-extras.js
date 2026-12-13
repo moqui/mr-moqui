@@ -9,6 +9,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Selectable] 
             "headerStyle": "",
             "orderBy": "case-insensitive",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("ID"),
             "find": () => {
@@ -29,7 +31,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Selectable] 
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         },
             "summary": () => {  let $t = ""; sri.pushContext(); try {  $t += $v.valueText({"name":"text-find","attrs":{},"parent":{"name":"header-field","attrs":{"show-order-by":"case-insensitive"},"parent":{"name":"field","attrs":{"name":"id"},"parent":{"name":"form-list","attrs":{"name":"Selectable"}}}}}); } finally { sri.popContext(); } return $t.trim(); },
             "cell": ($m) => {
@@ -46,6 +48,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Selectable] 
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": true,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("Title"),
             "find": null,
@@ -70,6 +74,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Selectable] 
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": ["first"],
             "submit": false,
             "title": () => ec.l10n.localize("Note"),
             "find": null,
@@ -124,7 +130,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -132,7 +138,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.formClose({"name":"form-single","attrs":{"name":"UpdateSelected","transition":"save"}}, $form);
     }
 } finally {
@@ -159,7 +165,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- END   form-single[@name=UpdateSele
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         }}
     ],
     "allFields": [
@@ -187,6 +193,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Everyone] --
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": true,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("Title"),
             "find": null,
@@ -211,6 +219,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Everyone] --
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": true,
             "title": () => ec.l10n.localize("Save All"),
             "find": null,
@@ -293,7 +303,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -301,15 +311,15 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
-        $v.fieldBox(null, "", false);
+        $v.fieldBoxClose();
+        $v.fieldBox(null, "", false, null, true);
         sri.pushContext();
         try {
             $v.displayEntity({"name":"display-entity","attrs":{"entity-name":"moqui.basic.Enumeration","text":"${description}","default-text":"nobody"},"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"who"},"parent":{"name":"form-single","attrs":{"name":"Choices","map":"fv"}}}}});
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox({"name":"visible-when","attrs":{"field":"pick","value":"B,C"}}, "", false);
         sri.pushContext();
         try {
@@ -317,7 +327,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox({"name":"visible-when","attrs":{"field":"pick","operator":"not-empty"}}, "", false);
         sri.pushContext();
         try {
@@ -325,15 +335,15 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
-        $v.fieldBox(null, "", false);
+        $v.fieldBoxClose();
+        $v.fieldBox(null, "", false, null, true);
         sri.pushContext();
         try {
             $v.display({"name":"display","attrs":{"dynamic-transition":"treeItems"},"children":[{"name":"depends-on","attrs":{"field":"pick","parameter":"p"}}],"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"watch"},"parent":{"name":"form-single","attrs":{"name":"Choices","map":"fv"}}}}});
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -341,7 +351,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -349,7 +359,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.formClose({"name":"form-single","attrs":{"name":"Choices","map":"fv","transition":"save"}}, $form);
     }
 } finally {
@@ -361,7 +371,7 @@ sri.renderSection("Rows");
 {
     const $type = "default" || "default";
     sri.write("<m-container-box" + $v.A({id: null, type: $type, title: ec.resource.expand("Closed", ""),
-        ":initial-open": "" === "closed" ? "false" : null}) + ">");
+        ":initial-open": "" === "closed" ? "false" : null, "memory-key": null}) + ">");
 }
 sri.write("<template v-slot:header>");
 sri.write("</template>");

@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         <subscreens-item name="Artifacts" menu-title="Artifacts" menu-index="11" location="component://dev-aide/screen/DevAide/Artifacts.xml"/>
         <subscreens-item name="Tasks" menu-title="Tasks" menu-index="12" location="component://dev-aide/screen/DevAide/Tasks.xml"/>
         <subscreens-item name="Settings" menu-title="Settings" menu-index="13" location="component://dev-aide/screen/DevAide/Settings.xml"/>
-        <subscreens-item name="Book" menu-title="Book" menu-index="14" location="component://dev-aide/screen/DevAide/Book.xml"/>
+        <subscreens-item name="Book" menu-title="Book##Hemp" menu-index="14" location="component://dev-aide/screen/DevAide/Book.xml"/>
     </subscreens>
     <shell-providers>
         <palette-action label="Dev AIDE Workspace" icon="sym_o_code" screen="dev/Workspace" sequence="70"/>

@@ -65,7 +65,7 @@ fn list_repositories(
         .map(|root| {
             let mut row = json!({
                 "rootId": root.id, "label": root.label, "kind": root.kind, "upstream": root.upstream,
-                "path": root.path.display().to_string(),
+                "developed": root.developed, "path": root.path.display().to_string(),
                 "components": root.components.iter().map(|component| component.name.as_str()).collect::<Vec<_>>().join(", "),
             });
             if root.kind == RootKind::Git && git_available {

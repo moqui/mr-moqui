@@ -452,6 +452,19 @@ impl Session {
                 }
                 self.assist_call("settings:post:name:", "settings", "post", params);
             }
+            PromptThen::AssistTurns => {
+                let mut params = BTreeMap::from([
+                    ("kind".to_string(), "turns".to_string()),
+                    ("value".to_string(), text.trim().to_string()),
+                    ("surface".to_string(), "tui".to_string()),
+                ]);
+                if let Some(agent_id) = self.settings_overlay().map(|settings| settings.agent_id.clone()) {
+                    if !agent_id.is_empty() {
+                        params.insert("agentId".to_string(), agent_id);
+                    }
+                }
+                self.assist_call("settings:post:turns:", "settings", "post", params);
+            }
             PromptThen::AssistConfirm | PromptThen::SaveFind(_) => {}
         }
     }
@@ -484,6 +497,16 @@ impl Session {
         self.overlays.pop();
         // General's name row: Enter or Space edits it in a prompt over the overlay
         if matches!(press.key, Key::Enter | Key::Char(' ')) {
+            if let Some(turns) = settings.turns_at() {
+                let default = settings.turns.map_or(0, |(_, default)| default);
+                self.overlays.push(Overlay::AssistSettings(Box::new(settings)));
+                self.overlays.push(Overlay::Prompt(Prompt {
+                    title: format!("Turns allowed (empty: the default, {default})"),
+                    text: turns,
+                    then: PromptThen::AssistTurns,
+                }));
+                return;
+            }
             if let Some(name) = settings.name_at() {
                 let default = settings
                     .name
@@ -686,7 +709,7 @@ impl Session {
         if text.is_empty() {
             return;
         }
-        let max = self.assist.bootstrap.as_ref().map_or(16000, |boot| boot.max_chars);
+        let max = self.assist.bootstrap.as_ref().map_or(64000, |boot| boot.max_chars);
         if text.chars().count() > max {
             self.assist.composer = text.to_string();
             self.set_message(format!("A message holds at most {max} characters."), true);

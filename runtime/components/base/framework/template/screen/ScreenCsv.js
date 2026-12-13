@@ -19,6 +19,8 @@
 // pattern, where FreeMarker failed on a date it could not treat as text. A label is not written: the FreeMarker
 // macro wrote its text with no line break after it, so the header row of the list ran on from the label.
 // Fields that never write data have no header, and conditional empty cells keep their place in the row.
+// The response starts with a UTF-8 BOM (U+FEFF), which the renderer writes as it opens the output
+// (screen/sri/mod.rs start_output): Chinese Windows Excel opens a UTF-8 file with no BOM as the system code page.
 (function (T, S) {
     "use strict";
 

@@ -710,6 +710,7 @@ fn transcribe_caption_audio(
         timeout: Some(std::time::Duration::from_secs(seconds)),
         // a chunk is at most calls/captions@chunk-seconds (1 to 30)
         max_seconds: Some(caption_chunk_seconds() + 1),
+        progress: None,
     };
     match crate::llm_hooks::transcribe(&factory, &request) {
         Ok(text) => Ok(BTreeMap::from([("text".to_string(), Value::string(text))])),

@@ -10,9 +10,12 @@
 // Compose draft left by browser Back to another document (ComposeBack), on chat.walk.a's mail account.
 // Mesh's settings and admin screens (MeshWalk) on the radio, address and follow of test/acceptance/MeshWalkFixtures.
 // The Assist presenter in a call (PresenterFlow) on the presenter profile of test/acceptance/PresenterWalkFixtures: the
-// server turns the presenter on, with a browser worker of its own as a child.
+// server turns the presenter on, with a browser worker of its own as a child. A call recording exported as one video by
+// the real media helper and played in Chromium (RecordingExportWalk) on the recording of
+// test/acceptance/RecordingExportFixtures.
 suite(["CallFlow", "CallGuestFlow", "MeetingBoards", "ChatLabels", "EncryptedCallFlow", "EncryptedChatFlow", "PhoneChat", "PhoneReactions", "ChatDetails", "ChatDesktop",
-    "ChatPalette", "ChatSendLater", "ChatInvites", "ChatPhoneNumbers", "ChatSpam", "ComposeBack", "PresenterFlow", "MeshWalk", "CallDirect", "CallNetwork"], {
-    server: { components: ["basic-comms"], specs: ["CallClientFixtures", "CryptoClientFixtures", "ChatWalkFixtures", "PresenterWalkFixtures", "MeshWalkFixtures"],
+    "ChatPalette", "ChatSendLater", "ChatInvites", "ChatPhoneNumbers", "ChatSpam", "ComposeBack", "PresenterFlow", "MeshWalk", "RecordingExportWalk", "CallDirect", "CallNetwork"], {
+    server: { components: ["basic-comms"], specs: ["CallClientFixtures", "CryptoClientFixtures", "ChatWalkFixtures", "PresenterWalkFixtures", "MeshWalkFixtures",
+        "RecordingExportFixtures"],
         properties: { moqui_conf__calls__presenter__enabled: "true" } },
 })

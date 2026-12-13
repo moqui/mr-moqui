@@ -427,5 +427,5 @@ fn a_local_node_federates_through_its_edge_node_and_its_stanzas_wait_while_it_is
     remote.stop();
     drop(edge);
     drop(local);
-    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    moqui_lib::test_budget::assert_within(started);
 }

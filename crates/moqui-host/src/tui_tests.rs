@@ -88,27 +88,67 @@ fn a_navigation_attachment_keeps_the_screen_and_saves_the_original_bytes() {
     assert_eq!(session.model(), &model);
 }
 
+/// A quick create kind that needs a record is kept, marked, for the session to offer only on a screen with a record
+/// (round 2: the terminal sends the screen's context record, as the browser's + does).
 #[test]
-fn context_free_quick_create_leaves_out_record_required_actions() {
+fn quick_create_keeps_record_required_kinds_marked() {
     let data = serde_json::json!({"apps": [{"title": "Commons", "path": "/qapps/Commons", "providers": {
         "quickCreate": [
             {"label": "Task", "url": "/qapps/Commons/QuickCreate?kind=task", "requiresRecord": false},
             {"label": "Activity", "url": "/qapps/Commons/QuickCreate?kind=activity", "requiresRecord": true},
             {"label": "Note", "url": "/qapps/Commons/QuickCreate?kind=note"}
+        ],
+        "paletteActions": [{"label": "Find", "url": "/qapps/Commons/Find", "requiresRecord": true}]
+    }}]});
+    let mut shell = ShellInfo::default();
+    shell_values(&data, &mut shell);
+    let choices: Vec<(&str, bool)> = shell
+        .quick_create
+        .iter()
+        .map(|action| (action.label.as_str(), action.requires_record))
+        .collect();
+    assert_eq!(choices, [("Task", false), ("Activity", true), ("Note", false)]);
+    assert!(
+        !shell.actions[0].requires_record,
+        "only a quick create kind needs a record"
+    );
+}
+
+/// F4: the go-to chords of the apps' keymaps (`g o`) with their app and scope; a key of another form, or with no screen
+/// and no action, is the browser's alone.
+#[test]
+fn the_shell_data_brings_the_apps_go_to_chords() {
+    let data = serde_json::json!({"apps": [{"name": "marble", "title": "Marble", "path": "/qapps/marble", "providers": {
+        "keymaps": [
+            {"scope": "", "keys": [
+                {"keys": "g o", "label": "Orders", "url": "/qapps/marble/Order/FindOrder"},
+                {"keys": "ctrl+k", "label": "Search", "action": "palette"},
+                {"keys": "c", "label": "Create", "action": "quickCreate"},
+                {"keys": "g x", "label": "Nothing"}
+            ]},
+            {"scope": "marble", "keys": [{"keys": "G P", "label": "Search", "action": "palette"}]}
         ]
     }}]});
     let mut shell = ShellInfo::default();
     shell_values(&data, &mut shell);
-    let choices: Vec<(&str, &str)> = shell
-        .quick_create
+    let keys: Vec<(char, &str, &str, &str, &str)> = shell
+        .keymap
         .iter()
-        .map(|action| (action.label.as_str(), action.url.as_str()))
+        .map(|key| {
+            (
+                key.key,
+                key.label.as_str(),
+                key.url.as_str(),
+                key.app.as_str(),
+                key.scope.as_str(),
+            )
+        })
         .collect();
     assert_eq!(
-        choices,
+        keys,
         [
-            ("Task", "/qapps/Commons/QuickCreate?kind=task"),
-            ("Note", "/qapps/Commons/QuickCreate?kind=note")
+            ('o', "Orders", "/qapps/marble/Order/FindOrder", "marble", ""),
+            ('p', "Search", "", "marble", "marble")
         ]
     );
 }
@@ -121,6 +161,12 @@ fn a_redirect_location_keeps_what_follows_its_host() {
     );
     assert_eq!(local_path("https://erp.example.com"), "/");
     assert_eq!(local_path("/qapps/Order"), "/qapps/Order");
+    // followed, the browser shell's address is the screen under /apps (a record link's resolver answers one)
+    assert_eq!(
+        redirect_path("/qapps/marble/HumanRes?id=1"),
+        "/apps/marble/HumanRes?id=1"
+    );
+    assert_eq!(redirect_path("/apps/marble/Order"), "/apps/marble/Order");
 }
 
 #[test]
@@ -139,6 +185,19 @@ fn a_relative_url_drops_the_last_segment_before_dot_dot() {
         "/apps/gallery/detail"
     );
     assert_eq!(resolve_url("/apps/gallery/List", "./Detail"), "/apps/gallery/Detail");
+}
+
+#[test]
+fn a_failed_request_shows_its_message_without_the_script_location() {
+    let thrown = "Error: Picklist not found\n    at requirePicklists (component://app/Picklists.js:56:73)\n    at <eval>";
+    assert_eq!(
+        link_error(Error::new(thrown)),
+        LinkError::Remote("Error: Picklist not found".into())
+    );
+    assert_eq!(
+        link_error(Error::of_kind(ErrorKind::AuthenticationRequired, thrown)),
+        LinkError::Auth("Authentication required".into())
+    );
 }
 
 #[test]

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// Qwen3-ASR's audio encoder (plans/Machine-Learning.md §2.1.3 Shared libraries, §2.3; docs/dev/JS-ML.md): the
+// Qwen3-ASR's audio encoder (plans/archive/Machine-Learning.md §2.1.3 Shared libraries, §2.3; docs/dev/JS-ML.md): the
 // "audio tower" from Whisper's 128 log-mel features to the embeddings the language model takes in place of its
 // <|audio_pad|> tokens, ported from the reference's Qwen3ASRAudioEncoder (qwen_asr, modeling_qwen3_asr.py).
 //

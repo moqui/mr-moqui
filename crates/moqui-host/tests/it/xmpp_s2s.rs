@@ -49,8 +49,9 @@ use rustls::sign::CertifiedKey;
 use rustls::RootCertStore;
 use tokio::sync::mpsc;
 
-/// How long a stanza may take to come back.
-const WAIT: Duration = Duration::from_secs(10);
+/// How long a stanza may take to come back: a bound, not a pause (each wait ends when it comes), long enough for the
+/// federation's two servers in one process under a whole `cargo test --workspace`, where 10 seconds was not.
+const WAIT: Duration = Duration::from_secs(30);
 
 /// Ann, a user of the host, and her JMP number (J3), its gateway the remote: `+15550100002`, its texts through an
 /// `sms-jmp` bridge.
@@ -621,7 +622,7 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
 
     remote.stop();
     drop(gate);
-    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    moqui_lib::test_budget::assert_within(started);
 }
 
 /// The first conversations of several users with other servers at once, on a node where nothing has made the federation

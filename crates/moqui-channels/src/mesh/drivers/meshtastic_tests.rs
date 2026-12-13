@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Meshtastic driver's own rules: where the helper is found and its arguments, presets and regions by name,
-//! channels by name or index, the reasons a failed delivery is final. The radio's work is in ../tests/meshtastic.rs.
+//! The Meshtastic driver's own rules: the helper's arguments, presets and regions by name, channels by name or index,
+//! the reasons a failed delivery is final. The radio's work is in ../tests/meshtastic.rs; where the helper is found is
+//! moqui-helper's lookup, tested there.
 
 use moqui_mesh::helper::proto::Channel;
 
@@ -48,31 +49,6 @@ fn the_helper_is_started_with_the_radios_link_and_a_tcp_host_by_the_address_chec
     let refused = helper_args(&row(Some(Reach::Tcp("8.8.8.8".into(), 4403))));
     assert!(matches!(refused, Err(error) if error.starts_with("publicHost")));
     assert!(matches!(helper_args(&row(None)), Err(error) if error.starts_with("noConnection")));
-}
-
-#[test]
-fn the_helper_is_looked_for_beside_the_server_then_on_the_path_and_a_configured_one_used_as_it_is() {
-    let dir = std::env::temp_dir().join(format!("moqui-helper-lookup-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join(format!("moqui{}", std::env::consts::EXE_SUFFIX));
-    std::fs::write(&exe, b"").unwrap();
-    // not beside the server: the name alone, which the spawn finds on the PATH
-    assert_eq!(helper_program("", Some(&exe)), HELPER_COMMAND);
-    assert_eq!(helper_program(HELPER_COMMAND, None), HELPER_COMMAND);
-    // beside the server: that one, for the default and for an empty setting
-    let beside = dir.join(format!("{HELPER_COMMAND}{}", std::env::consts::EXE_SUFFIX));
-    std::fs::write(&beside, b"#!/bin/sh\n").unwrap();
-    let found = beside.to_string_lossy().into_owned();
-    assert_eq!(helper_program(HELPER_COMMAND, Some(&exe)), found);
-    assert_eq!(helper_program("  ", Some(&exe)), found);
-    // a configured program is used as it is, whether one is beside the server or not
-    assert_eq!(
-        helper_program("/opt/helper/mr-gpl-helper", Some(&exe)),
-        "/opt/helper/mr-gpl-helper"
-    );
-    assert_eq!(helper_program(" other-helper ", Some(&exe)), "other-helper");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

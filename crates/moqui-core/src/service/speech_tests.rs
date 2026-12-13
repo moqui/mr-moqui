@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Text to speech's own parts in the framework (plans/Machine-Learning.md §2.6): the stream a screen's transition
-//! answers, the statuses of its refusals, the formats and the prompt cache's key. The calls through a bound model are
-//! moqui-llm's tests (`speak_tests.rs`), where the hook is linked.
+//! Text to speech's own parts in the framework (plans/archive/Machine-Learning.md §2.6): the stream a screen's
+//! transition answers, the statuses of its refusals, the formats and the prompt cache's key. The calls through a bound
+//! model are moqui-llm's tests (`speak_tests.rs`), where the hook is linked.
 
 use super::*;
 use crate::resource::source::ByteSource;

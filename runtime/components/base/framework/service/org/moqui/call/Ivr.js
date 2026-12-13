@@ -10,10 +10,11 @@
 // its schedule goes to its closed target. A call goes through at most MAX_MENUS menus, so a loop of menus ends.
 //
 // Menus, options and their prompts are kept by voice admins (VoiceAdmin). A prompt is audio the admin uploads (WAV or
-// Ogg Opus, made Ogg Opus by convert#GreetingAudio as a voicemail greeting is); without one the engine plays a tone
-// pattern. Moqui ships no recorded speech and calls no text to speech.
+// Ogg Opus, or with a media helper any audio file; made Ogg Opus by convert#GreetingAudio as a voicemail greeting is);
+// without one the engine plays a tone pattern. Moqui ships no recorded speech and calls no text to speech.
 
 const CALLS = 'component://framework/service/org/moqui/call/Calls.js'
+const VOICEMAIL = 'component://framework/service/org/moqui/call/Voicemail.js'
 const CALL_HANDLING = 'component://framework/service/org/moqui/call/CallHandling.js'
 const QUEUES = 'component://framework/service/org/moqui/call/CallQueues.js'
 const VOICE = 'component://framework/service/org/moqui/call/Voice.js'
@@ -59,6 +60,9 @@ function handling(op, parameters) {
 }
 function queues(op, parameters) {
   return ec.resource.script(QUEUES).execute(op, parameters) || {}
+}
+function voicemail(op, parameters) {
+  return ec.resource.script(VOICEMAIL).execute(op, parameters) || {}
 }
 function voice(op, parameters) {
   return ec.resource.script(VOICE).execute(op, parameters) || {}
@@ -414,36 +418,33 @@ function deleteLocation(location) {
 
 /**
  * Internal (the admin's prompt and hold music uploads, here and in CallQueues.js): an uploaded WAV (16-bit PCM) or Ogg
- * Opus file stored under PROMPT_ROOT/folder as Ogg Opus (convert#GreetingAudio, in a build with phone calls; else kept as
- * uploaded). Answers location, or a refusal (badAudio).
+ * Opus file, or with a media helper any audio file (Voicemail.js anyAudio), stored under PROMPT_ROOT/folder as Ogg Opus
+ * (convert#GreetingAudio, in a build with phone calls, any other audio through the helper with its loudness made even;
+ * else a WAV or Ogg Opus kept as uploaded). Answers location, or a refusal (badAudio, mediaFailed).
  */
 function storePromptFile(p) {
   const file = p.file
   if (!file) return refuse('noFile', 'No file uploaded')
   const size = Number(file.getSize() || 0)
-  if (!size || size > MAX_PROMPT_BYTES) return refuse('badAudio', 'A prompt is a WAV or Ogg Opus file of at most 10 MB')
-  const kind = audioKind(String(file.getString('ISO-8859-1') || '').slice(0, 96))
-  if (!kind) return refuse('badAudio', 'A prompt is a WAV or Ogg Opus file of at most 10 MB')
+  const kind = size && size <= MAX_PROMPT_BYTES ? audioKind(String(file.getString('ISO-8859-1') || '').slice(0, 96)) : null
+  const any = !kind && !!voicemail('audioUploads', {}).anyAudio
+  if (!size || size > MAX_PROMPT_BYTES || (!kind && !any)) {
+    return refuse('badAudio', any ? 'A prompt is an audio file of at most 10 MB' : 'A prompt is a WAV or Ogg Opus file of at most 10 MB')
+  }
   const folder = String(p.folder || 'misc').replace(/[^A-Za-z0-9_/-]/g, '_')
   const stamp = String(nowMs())
-  const upload = `${PROMPT_ROOT}/${folder}/upload-${stamp}.${kind}`
+  const own = /\.([A-Za-z0-9]{1,8})$/.exec(String(file.getName() || ''))
+  const upload = `${PROMPT_ROOT}/${folder}/upload-${stamp}.${kind || (own ? own[1].toLowerCase() : 'audio')}`
   file.write(upload)
   const target = `${PROMPT_ROOT}/${folder}/prompt-${stamp}.ogg`
-  let converted = null
-  ec.message.pushErrors()
-  try {
-    const out = ec.service.sync().name('org.moqui.call.VoicemailServices.convert#GreetingAudio')
-      .parameters({ sourceLocation: upload, targetLocation: target }).requireNewTransaction(true).disableAuthz().call() || {}
-    if (!ec.message.hasError()) converted = out
-  } catch (err) {
-    ec.logger.info(`Prompt ${upload} kept as uploaded: ${err && err.message ? err.message : err}`)
-  } finally {
-    ec.message.clearErrors()
-    ec.message.popErrors()
-  }
-  if (converted && converted.reasonCode) {
+  // in this transaction, which holds the upload (Voicemail.js convertUpload)
+  const conversion = voicemail('convertUpload', { source: upload, target })
+  if (conversion.failed) return { reasonCode: 'badAudio' }
+  const converted = conversion.converted || null
+  const refused = voicemail('conversionRefusal', { converted, kind, anyAudio: any, what: 'A prompt' })
+  if (refused.reasonCode) {
     deleteLocation(upload)
-    return refuse('badAudio', 'That audio could not be read: ' + (converted.errorText || converted.reasonCode))
+    return refused
   }
   if (converted) deleteLocation(upload)
   return { location: converted ? target : upload, durationMs: converted ? converted.durationMs || null : null }

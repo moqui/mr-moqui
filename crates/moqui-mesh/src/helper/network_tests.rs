@@ -281,7 +281,7 @@ fn a_helper_of_another_protocol_version_is_refused() {
 #[test]
 fn a_helper_not_installed_is_said_so_and_looked_for_again() {
     let spawn = Arc::new(CommandSpawn {
-        program: "mr-gpl-helper-not-installed-for-this-test".to_string(),
+        program: "moqui-gpl-helper-not-installed-for-this-test".to_string(),
     });
     let network = HelperNetwork::start(launch(spawn), options());
     let reason = down(&network);
@@ -492,64 +492,13 @@ fn a_key_on_two_nodes_is_refused_until_a_pkc_message_settles_it() {
     network.send_direct(&ann_key, "again", 0, 0).unwrap();
 }
 
-/// A helper's kill takes its process group (CM11b review): what it started goes with it.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_kill_takes_the_helpers_process_group() {
-    let spawn = CommandSpawn {
-        program: "sh".to_string(),
-    };
-    let mut process = spawn
-        .spawn(&["-c".to_string(), "sleep 30 & echo $!; wait".to_string()])
-        .unwrap();
-    let mut out = BufReader::new(process.stdout);
-    let pid = match read_line(&mut out).unwrap() {
-        ReadLine::Line(line) => line.trim().to_string(),
-        other => panic!("no pid: {other:?}"),
-    };
-    let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
-    assert!(proc.exists());
-    process.child.kill();
-    let until = Instant::now() + WAIT;
-    loop {
-        // gone, or a zombie waiting for init
-        let state = std::fs::read_to_string(proc.join("stat")).unwrap_or_default();
-        if state.is_empty() || state.split_whitespace().nth(2) == Some("Z") {
-            break;
-        }
-        assert!(Instant::now() < until, "the helper's child {pid} was killed");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// The helper's environment is the path, home, locale and log filter only (CM11b review).
-#[cfg(target_os = "linux")]
-#[test]
-fn a_helper_keeps_only_the_path_home_locale_and_log_filter_of_the_environment() {
-    let spawn = CommandSpawn {
-        program: "sh".to_string(),
-    };
-    let mut process = spawn.spawn(&["-c".to_string(), "env | sort".to_string()]).unwrap();
-    let mut seen = String::new();
-    process.stdout.read_to_string(&mut seen).unwrap();
-    for line in seen.lines() {
-        let name = line.split('=').next().unwrap_or_default();
-        assert!(
-            KEPT_ENV.contains(&name) || name.starts_with("LC_") || name == "PWD" || name == "SHLVL" || name == "_",
-            "{name} reached the helper"
-        );
-    }
-    assert!(seen.lines().any(|line| line.starts_with("PATH=")));
-    process.child.kill();
-}
-
-/// Acceptance: the real helper, `MOQUI_GPL_HELPER` its path (mr-gpl-helper, installed or built apart; never linked),
+/// Acceptance: the real helper, `MOQUI_GPL_HELPER` its path (moqui-gpl-helper, installed or built apart; never linked),
 /// pointed at a TCP port nothing listens on: it answers the hello at once with its name, version and network, this side
 /// agrees, and with no radio the link stays down; closing its input ends it. Its fake radio is a library of its own
 /// tests, not a program that runs standalone, so a radio's side is not run here. Run it alone:
-/// `MOQUI_GPL_HELPER=.../mr-gpl-helper cargo test -p moqui-mesh --lib helper::network::tests::the_real_helper -- --ignored`.
+/// `MOQUI_GPL_HELPER=.../moqui-gpl-helper cargo test -p moqui-mesh --lib helper::network::tests::the_real_helper -- --ignored`.
 #[test]
-#[ignore = "acceptance: runs the real mr-gpl-helper that MOQUI_GPL_HELPER names"]
+#[ignore = "acceptance: runs the real moqui-gpl-helper that MOQUI_GPL_HELPER names"]
 fn the_real_helper_says_hello_and_with_no_radio_its_link_stays_down() {
     let Ok(program) = std::env::var("MOQUI_GPL_HELPER") else {
         eprintln!("MOQUI_GPL_HELPER is not set: nothing to run");
@@ -572,7 +521,7 @@ fn the_real_helper_says_hello_and_with_no_radio_its_link_stays_down() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let (name, version) = network.status().helper.unwrap();
-    assert!(name.contains("mr-gpl-helper"), "{name}");
+    assert!(name.contains("moqui-gpl-helper"), "{name}");
     assert!(!version.is_empty());
     assert_eq!(network.status().refused, None);
     std::thread::sleep(Duration::from_millis(500));

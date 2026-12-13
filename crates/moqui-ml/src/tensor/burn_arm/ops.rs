@@ -215,8 +215,17 @@ impl BurnTensor {
         Ok((self.broadcast_as(to.clone())?, rhs.broadcast_as(to)?))
     }
 
-    /// `indexes`'s values all in `0..size`, read to the host: Burn reads past a dim where candle refuses.
+    /// `indexes`'s values all in `0..size`: Burn reads past a dim where candle refuses. Taken without a read when
+    /// their known range is inside (made from host data or an `argmax`, BE8); else, or when that range (a view's may be
+    /// wider than its own values) is not, read to the host for the exact answer.
     fn check_indexes(indexes: &BurnTensor, size: usize, op: &'static str) -> Result<()> {
+        if let Some((lo, hi)) = indexes.range() {
+            if lo >= 0 && (hi as u64) < size as u64 {
+                return Ok(());
+            }
+        }
+        #[cfg(test)]
+        INDEX_READS.with(|n| n.set(n.get() + 1));
         let values = indexes
             .to_candle_cpu()?
             .flatten_all()?
@@ -689,7 +698,7 @@ impl BurnTensor {
         };
         let mut dims = self.dims.clone();
         dims[dim] = 1;
-        BurnTensor::wrap(out, dims)
+        Ok(BurnTensor::wrap(out, dims)?.with_range(0, self.dims[dim] as i64 - 1))
     }
 
     pub fn max_keepdim<I: Dim>(&self, dim: I) -> Result<BurnTensor> {
@@ -1305,7 +1314,12 @@ impl BurnTensor {
             }
             (false, false) => {
                 let to = int_dtype(dtype, "to_dtype")?;
-                run("to_dtype", || Dispatch::int_cast(t, to))?
+                let cast = self.like(run("to_dtype", || Dispatch::int_cast(t, to))?)?;
+                // a cast that holds every value keeps them, so their range (an argmax made i64 by a script)
+                return Ok(match self.range() {
+                    Some((lo, hi)) if holds(dtype, lo) && holds(dtype, hi) => cast.with_range(lo, hi),
+                    _ => cast,
+                });
             }
         };
         self.like(out)
@@ -1512,12 +1526,32 @@ impl BurnTensor {
         self.same_dtype(v, "attention")?;
         self.float_only("attention")?;
         let dims = vec![self.dims[0], self.dims[1], self.dims[2], v.dims[3]];
+        // On a CubeCL GPU Burn takes its separate kernels (the whole score matrix; QK^T made in the input's dtype,
+        // then scaled) with an explicit scale, and on CUDA and Vulkan always when built without autotune, as they are
+        // alone (plans/ML-Burn-Engine.md BE4; a build with Metal's autotune too still takes them, by the scale given
+        // here). There the queries are scaled first and the scale given as 1: the same product, its scores smaller
+        // by the scale (sqrt(head_dim) by default), so a half precision QK^T is less likely to overflow. Elsewhere
+        // (Burn's Metal) the flash kernels, taken with the default scale, are kept only where its accelerated one can
+        // launch: with one length of queries or keys four times the other it needs an f16 instruction CubeCL 0.11.4
+        // lacks on CUDA (the values matmul's k of 32 after a score tile of 8 by 32, or 8 after 32 by 8: "No tile
+        // size is available"), where autotune still picked it (from a decode's fourth key) and Burn passed the launch
+        // error on rather than falling back; on Metal a precaution, not seen there.
+        let (sq, skv) = (self.dims[2], k.dims[2]);
+        let device = self.device();
+        let separate = !self.is_cpu()
+            && (scale.is_some() || device.is_cuda() || device.is_vulkan() || skv >= 4 * sq || sq >= 4 * skv);
+        let (q, scale) = if separate {
+            let s = scale.unwrap_or_else(|| 1.0 / (self.dims[3] as f64).sqrt());
+            (self.mul_scalar(s)?, Some(1.0))
+        } else {
+            (self.clone(), scale)
+        };
         let options = burn_std::AttentionModuleOptions {
             scale,
             softcap: None,
             is_causal: causal,
         };
-        let (q, k, v) = (self.inner(), k.inner(), v.inner());
+        let (q, k, v) = (q.inner(), k.inner(), v.inner());
         let t = run("attention", || {
             <Dispatch as ModuleOps<Dispatch>>::attention(q, k, v, None, None, options)
         })?;
@@ -1591,4 +1625,22 @@ impl BurnTensor {
         })?;
         BurnTensor::wrap_shaped(t)
     }
+}
+
+/// Whether an int `dtype` holds `v`.
+fn holds(dtype: DType, v: i64) -> bool {
+    match dtype {
+        DType::U8 => (0..=i64::from(u8::MAX)).contains(&v),
+        DType::U32 => (0..=i64::from(u32::MAX)).contains(&v),
+        DType::I16 => (i64::from(i16::MIN)..=i64::from(i16::MAX)).contains(&v),
+        DType::I32 => (i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&v),
+        DType::I64 => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The index checks that read their indexes back to the host, on this thread (the tests' count).
+    pub(super) static INDEX_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::note_refusal;
+use super::{note_refusal, Refusal};
 
 /// SEC-TLS-17: a refused ingest key counts as a failed sign-in of its client, so a flood of made-up keys bans it as
-/// wrong passwords do; no key, a busy receiver and a rate limit do not count.
+/// wrong passwords do; no key, a busy receiver, load shedding and a rate limit do not count.
 #[test]
 fn a_refused_ingest_key_is_a_failed_sign_in_of_its_client() {
     let guard = crate::guard::tests::guard(
@@ -25,13 +25,14 @@ fn a_refused_ingest_key_is_a_failed_sign_in_of_its_client() {
         "",
     );
     let client: std::net::IpAddr = "203.0.113.5".parse().unwrap();
-    let invalid = (401, "ingest key is invalid".to_string());
+    let invalid = Refusal::new(401, "ingest key is invalid");
     for refusal in [
-        (401, "an ingest key is required".to_string()),
-        (503, "telemetry receiver is busy".to_string()),
-        (429, "ingest key rate limit exceeded".to_string()),
+        Refusal::new(401, "an ingest key is required"),
+        Refusal::retryable(503, "telemetry receiver is busy", 5),
+        Refusal::shed(5),
+        Refusal::retryable(429, "ingest key rate limit exceeded", 5),
     ] {
-        let given = refusal.1 != "an ingest key is required";
+        let given = refusal.message != "an ingest key is required";
         for _ in 0..5 {
             note_refusal(&guard, client, given, &refusal);
         }
@@ -135,8 +136,58 @@ fn a_receiver_with_no_store_answers_503() {
         })
     };
     let refused = super::enqueue(factory, "test", |_| decoded()).unwrap_err();
-    assert_eq!(refused.0, 503);
-    assert!(refused.1.contains("search is not installed"), "{}", refused.1);
+    assert_eq!(refused.status, 503);
+    assert!(refused.message.contains("search is not installed"), "{}", refused.message);
     moqui_core::telemetry::for_factory(factory).set_exporter(std::sync::Arc::new(Kept));
     assert!(super::enqueue(factory, "test", |_| decoded()).is_ok());
+}
+
+/// A key in the active shed set is rejected immediately before taking a concurrency permit or calling the database,
+/// returning 503 with `Retry-After` and `X-Moqui-Overload: load-shed`, while other keys continue.
+#[test]
+fn receiver_sheds_surging_key_before_permit_and_sets_retry_after() {
+    let context = moqui_core::context::ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><telemetry enabled="true">
+            <receiver enabled="true" shed-mode="enforce" shed-cpu-trip="0.85" shed-cpu-release="0.65" shed-retry-after="7"/>
+        </telemetry></moqui-conf>"#,
+    );
+    let factory = context.factory();
+    let shed = super::receiver_shed(factory);
+    let hash = super::token_hash("tok_surger");
+    shed.remember_hint(hash, "key_surger");
+    let now = std::time::Instant::now();
+    for _ in 0..100 {
+        shed.shedder.check(&"key_surger".to_string(), 4096);
+    }
+    for _ in 0..5 {
+        shed.shedder.check(&"key_steady".to_string(), 256);
+    }
+    // Sustained high CPU trips the shedder on the biggest/surging key.
+    for step in 1..=6 {
+        super::tick(factory, now + std::time::Duration::from_secs(step), Some(0.95));
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let Err(err) = runtime.block_on(super::authorize(factory, "tok_surger".to_string(), 4096)) else {
+        panic!("surger should be shed before permit or auth");
+    };
+    assert_eq!(err.status, 503);
+    assert_eq!(err.retry_after, Some(7));
+    assert!(err.load_shed);
+
+    let response = super::refused(err);
+    assert_eq!(response.status(), axum::http::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response.headers().get(axum::http::header::RETRY_AFTER).unwrap(),
+        "7"
+    );
+    assert_eq!(
+        response.headers().get(crate::shed::OVERLOAD_HEADER).unwrap(),
+        crate::shed::OVERLOAD_VALUE
+    );
+
+    let metrics = super::metrics_values(factory);
+    assert!(metrics.iter().any(|(name, value)| *name == "receiver_shed" && *value == 1));
+    assert!(metrics
+        .iter()
+        .any(|(name, value)| *name == "receiver_shed_active_actors" && *value == 1));
 }

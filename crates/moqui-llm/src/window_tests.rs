@@ -142,6 +142,15 @@ fn digests_come_first_and_keep_the_last_two_completed_turns_and_the_newest_messa
         results[9].text.ends_with("--- ok") && results[9].text.len() > 3000,
         "the last two completed turns stay whole"
     );
+    // the reasoning bound to the history before it: the first turn's call, before the first digest, keeps its own;
+    // every later one, after a message the compaction changed, is no longer replayed (Claude would refuse it, 400)
+    let replays: Vec<bool> = after
+        .iter()
+        .filter(|message| message.role == Role::Assistant && !message.tool_calls.is_empty())
+        .map(|message| message.replay.is_some())
+        .collect();
+    assert!(replays[0], "the reasoning before the first change is kept");
+    assert!(replays[1..].iter().all(|kept| !kept), "{replays:?}");
     // a second compaction digests nothing it already did, and the messages are the same bytes
     let again = compact(&mut history, &budget, false, &mut no_summary);
     assert!(!again.changed());

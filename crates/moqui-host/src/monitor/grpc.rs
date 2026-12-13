@@ -130,9 +130,15 @@ where
             }
             if receiver::receiver_enabled(&factory) {
                 let token = token(&tonic::metadata::MetadataMap::from_headers(request.headers().clone()));
+                let declared_bytes = request
+                    .headers()
+                    .get("content-length")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.trim().parse::<u64>().ok())
+                    .unwrap_or(0);
                 let caller = request.extensions().get::<crate::grpc_listen::Caller>().cloned();
                 let token_given = !token.is_empty();
-                match receiver::authorize(&factory, token).await {
+                match receiver::authorize(&factory, token, declared_bytes).await {
                     Ok(authorized) => {
                         request.extensions_mut().insert(Arc::new(authorized));
                     }
@@ -173,9 +179,12 @@ impl Otlp {
         let message = request.into_inner();
         let username = authorized.username.clone();
         receiver::run_as(&self.factory, username, move |factory, ec| {
-            let json = to_json(&message).map_err(|error| (400, format!("OTLP normalization failed: {error}")))?;
+            let json = to_json(&message)
+                .map_err(|error| Refusal::new(400, format!("OTLP normalization failed: {error}")))?;
             let answer = receiver::enqueue(factory, &authorized.source, |decoder| {
-                Ok(decoder.decode_value(signal, &json, &authorized.key, &authorized.source))
+                let decoded = decoder.decode_value(signal, &json, &authorized.key, &authorized.source);
+                receiver::record_bytes(factory, &authorized.key, (decoded.documents.len() as u64) * 256);
+                Ok(decoded)
             })?;
             receiver::touch_key(factory, ec, &authorized.key);
             Ok(answer)
@@ -194,16 +203,28 @@ fn token(metadata: &tonic::metadata::MetadataMap) -> String {
         .to_owned()
 }
 
-/// The gRPC status for an HTTP receiver refusal.
-pub(crate) fn status((code, message): Refusal) -> Status {
-    match code {
-        401 => Status::unauthenticated(message),
-        413 | 429 => Status::resource_exhausted(message),
-        503 => Status::unavailable(message),
-        400 | 415 => Status::invalid_argument(message),
-        404 => Status::unimplemented(message),
-        _ => Status::internal(message),
+/// The gRPC status for an HTTP receiver refusal, carrying `retry-after` and `x-moqui-overload` metadata when set.
+pub(crate) fn status(refusal: Refusal) -> Status {
+    let mut out = match refusal.status {
+        401 => Status::unauthenticated(refusal.message),
+        413 | 429 => Status::resource_exhausted(refusal.message),
+        503 => Status::unavailable(refusal.message),
+        400 | 415 => Status::invalid_argument(refusal.message),
+        404 => Status::unimplemented(refusal.message),
+        _ => Status::internal(refusal.message),
+    };
+    if let Some(seconds) = refusal.retry_after {
+        if let Ok(value) = seconds.to_string().parse() {
+            out.metadata_mut().insert("retry-after", value);
+        }
     }
+    if refusal.load_shed {
+        out.metadata_mut().insert(
+            crate::shed::OVERLOAD_HEADER,
+            tonic::metadata::MetadataValue::from_static(crate::shed::OVERLOAD_VALUE),
+        );
+    }
+    out
 }
 
 fn rejected(count: u64) -> i64 {

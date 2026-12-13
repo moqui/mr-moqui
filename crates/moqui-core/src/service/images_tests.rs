@@ -111,25 +111,34 @@ fn every_listed_format_writes() {
         .contains("No writer for: wbmp"));
 }
 
-/// The original is written as `outputImageFormat` when that format can be written, and in the input's otherwise.
+/// The original is written as `outputImageFormat` when that format can be written, and in the input's otherwise, under
+/// that format's extension.
 #[test]
 fn the_original_is_written_as_the_output_format_when_it_can_be() {
     let dir = std::env::temp_dir().join(format!("moqui-image-original-{}", std::process::id()));
     let facade = crate::testing::open();
     let ctx = crate::context::ExecutionContextFactory::test_context();
     let _entered = ctx.enter();
-    let convert = |output_format: &str, name: &str| {
+    let convert = |output_format: &str, name: &str, written: &str| {
         let location = format!("file:{}", dir.join(name).display());
         let mut parameters = BTreeMap::new();
         parameters.insert("inputImageStream".to_string(), Value::Bytes(png_with_alpha()));
         parameters.insert("outputImageFormat".to_string(), Value::string(output_format));
         parameters.insert("outputResourceReferenceOriginal".to_string(), Value::string(&location));
         let out = convert_image(&parameters, &facade).unwrap();
-        assert_eq!(out.get("contentLocationOriginal"), Some(&Value::String(location)));
-        ::image::guess_format(&std::fs::read(dir.join(name)).unwrap()).unwrap()
+        let written_location = format!("file:{}", dir.join(written).display());
+        assert_eq!(
+            out.get("contentLocationOriginal"),
+            Some(&Value::String(written_location))
+        );
+        ::image::guess_format(&std::fs::read(dir.join(written)).unwrap()).unwrap()
     };
-    assert_eq!(convert("jpg", "a_Original.jpg"), ImageFormat::Jpeg);
-    assert_eq!(convert("wbmp", "b_Original.wbmp"), ImageFormat::Png, "no wbmp writer");
+    assert_eq!(convert("jpg", "a_Original.jpg", "a_Original.jpg"), ImageFormat::Jpeg);
+    assert_eq!(
+        convert("wbmp", "b_Original.wbmp", "b_Original.png"),
+        ImageFormat::Png,
+        "no wbmp writer: the input's format, under its name"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -365,6 +374,12 @@ fn a_rich_text_jpeg_is_stored_upright_without_its_exif() {
     // the planted metadata is read from the upload
     assert_eq!(decode_with_metadata(&jpeg).unwrap().orientation, Orientation::Rotate90);
     assert!(exif_of(&jpeg).is_some_and(|block| contains(&block, GPS_MARKER)));
+    // every read turns it upright: convert#Image, write#Image and the thumbnails as well as rich text
+    assert_turned_upright(&jpeg);
+    assert_eq!(
+        decode_limited(&jpeg).map(|image| (image.width(), image.height())),
+        Some((20, 40))
+    );
 
     let (ext, stored) = rich_text_image_bytes(&jpeg).unwrap();
     assert_eq!(ext, "jpg");
@@ -465,7 +480,7 @@ fn webp_chunks(bytes: &[u8]) -> (Vec<String>, Option<u8>) {
 }
 
 /// A webp's `EXIF` and `XMP ` chunks are gone and its `VP8X` flags for them cleared (SEC-CLI-96); the image data is
-/// kept, so it decodes to the same pixels.
+/// kept, so it decodes to the same pixels. One its EXIF turns is drawn again upright, with neither.
 #[test]
 fn a_rich_text_webp_is_stored_without_its_exif_and_xmp_chunks() {
     let plain = encode(&halves(), "webp").unwrap();
@@ -477,21 +492,24 @@ fn a_rich_text_webp_is_stored_without_its_exif_and_xmp_chunks() {
     };
     // VP8X: the EXIF and XMP flags, three reserved bytes, the canvas less one a side in 24 bits
     let vp8x = [0x08 | 0x04, 0, 0, 0, 39, 0, 0, 19, 0, 0];
-    // an odd-sized EXIF chunk, so its pad byte is read too
-    let mut exif = exif_block(6);
-    if exif.len().is_multiple_of(2) {
-        exif.push(0);
-    }
-    let xmp = [b"<x:xmpmeta>".as_slice(), TEXT_MARKER, b"</x:xmpmeta>"].concat();
-    let chunks = [
-        chunk(b"VP8X", &vp8x),
-        plain[12..].to_vec(),
-        chunk(b"EXIF", &exif),
-        chunk(b"XMP ", &xmp),
-    ]
-    .concat();
-    let size = u32::try_from(chunks.len() + 4).unwrap().to_le_bytes();
-    let webp = [b"RIFF".as_slice(), size.as_slice(), b"WEBP", &chunks].concat();
+    let webp_with = |orientation: u16| {
+        // an odd-sized EXIF chunk, so its pad byte is read too
+        let mut exif = exif_block(orientation);
+        if exif.len().is_multiple_of(2) {
+            exif.push(0);
+        }
+        let xmp = [b"<x:xmpmeta>".as_slice(), TEXT_MARKER, b"</x:xmpmeta>"].concat();
+        let chunks = [
+            chunk(b"VP8X", &vp8x),
+            plain[12..].to_vec(),
+            chunk(b"EXIF", &exif),
+            chunk(b"XMP ", &xmp),
+        ]
+        .concat();
+        let size = u32::try_from(chunks.len() + 4).unwrap().to_le_bytes();
+        [b"RIFF".as_slice(), size.as_slice(), b"WEBP", &chunks].concat()
+    };
+    let webp = webp_with(1);
     assert_eq!(webp_chunks(&webp).0, ["VP8X", "VP8L", "EXIF", "XMP "]);
     assert!(exif_of(&webp).is_some_and(|block| contains(&block, GPS_MARKER)));
     let original = decode(&webp).unwrap().0.to_rgba8();
@@ -510,6 +528,23 @@ fn a_rich_text_webp_is_stored_without_its_exif_and_xmp_chunks() {
     }
     assert_eq!(exif_of(&stored), None);
     assert_eq!(decode(&stored).unwrap().0.to_rgba8(), original);
+
+    // turned by its EXIF: stored upright, a lossless webp of the pixels, with no EXIF or XMP
+    let turned = webp_with(6);
+    assert_eq!(
+        decode_with_metadata(&turned).unwrap().orientation,
+        Orientation::Rotate90
+    );
+    let (ext, stored) = rich_text_image_bytes(&turned).unwrap();
+    assert_eq!(ext, "webp");
+    assert!(!webp_chunks(&stored)
+        .0
+        .iter()
+        .any(|kind| kind == "EXIF" || kind == "XMP "));
+    for marker in [GPS_MARKER, TEXT_MARKER] {
+        assert!(!contains(&stored, marker), "{}", String::from_utf8_lossy(marker));
+    }
+    assert_turned_upright(&stored);
 }
 
 /// A context on a database of its own, with `conf`, and a user account for each of `users`.

@@ -114,7 +114,38 @@ fn append_bytes_are_the_new_buffers_at_a_capacity_boundary() {
     }
     assert_eq!(c.append_bytes(one.dims(), 1, f32), 2 * 512 * 8 * 4);
     c.truncate(10);
-    assert_eq!(c.append_bytes(one.dims(), 1, f32), 2 * 512 * 8 * 4);
+    // new buffers after a truncate, of the first length again (twice the 11 positions is under it), not doubled
+    assert_eq!(c.append_bytes(one.dims(), 1, f32), 2 * 256 * 8 * 4);
+}
+
+/// A chat whose every turn truncates to the turn before's prompt (as Qwen3's template renders an earlier reply without
+/// the generation prompt's empty think block) keeps buffers near the conversation's length: 10 turns of a 300-token
+/// prompt and a 200-token reply, each turn cut back to where the last reply began.
+#[test]
+fn a_truncate_every_turn_keeps_the_capacity_near_what_is_held() {
+    let max_len = 8192;
+    let mut cache = KVCache::new(2, max_len);
+    let mut most_held = 0;
+    for turn in 0..10 {
+        // the new turn: cut back 200 (the last reply, rendered otherwise), then the prompt's new 300 in one prefill
+        if turn > 0 {
+            cache.truncate(cache.len() - 200);
+        }
+        cache.append(&step(300, turn as f32), &step(300, turn as f32)).unwrap();
+        for _ in 0..200 {
+            cache.append(&step(1, 0.5), &step(1, 0.5)).unwrap();
+        }
+        most_held = most_held.max(cache.len());
+        assert!(
+            cache.capacity() <= 2 * cache.len() + 256,
+            "turn {turn}: capacity {} for {} held",
+            cache.capacity(),
+            cache.len()
+        );
+        assert_eq!(cache.bytes(), 2 * cache.capacity() * 2 * 4 * 4);
+    }
+    assert_eq!(most_held, 300 * 10 + 200);
+    assert!(cache.capacity() < max_len, "capacity {} of {max_len}", cache.capacity());
 }
 
 /// Keys of another shape are refused with the positions held kept, not lost to a buffer dropped mid-append.
@@ -129,4 +160,18 @@ fn a_refused_append_keeps_the_positions_held() {
     let (k, _) = cache.append(&step(1, 8.0), &step(1, 8.0)).unwrap();
     let firsts: Vec<f32> = k.narrow(3, 0, 1).unwrap().flatten_all().unwrap().to_vec1().unwrap();
     assert_eq!(firsts, [7.0, 8.0, 7.0, 8.0]);
+}
+
+/// A truncate in place appends into the same buffers: the capacity stays and the kept rows are as they were.
+#[test]
+fn a_truncate_in_place_keeps_the_buffers() {
+    let mut cache = KVCache::new(2, 1000);
+    cache.append(&step(300, 1.0), &step(300, 1.0)).unwrap();
+    let capacity = cache.capacity();
+    cache.truncate_in_place(2);
+    assert_eq!(cache.append_bytes(&[1, 2, 1, 4], 1, DType::F32), 0, "no new buffers");
+    let (k, _) = cache.append(&step(1, 4.0), &step(1, 4.0)).unwrap();
+    let values: Vec<f32> = k.i_col().flatten_all().unwrap().to_vec1().unwrap();
+    assert_eq!(values, vec![1.0, 1.0, 4.0]);
+    assert_eq!(cache.capacity(), capacity);
 }

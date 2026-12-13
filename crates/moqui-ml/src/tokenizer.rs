@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Tokenizers (plans/Machine-Learning.md §2.1.1; §2.1.2, Tokens): Hugging Face's `tokenizers` with fancy-regex, from
+//! Tokenizers (plans/archive/Machine-Learning.md §2.1.1; §2.1.2, Tokens): Hugging Face's `tokenizers` with fancy-regex,
+//! from
 //!
 //! - a `tokenizer.json`;
 //! - a `vocab.json`, `merges.txt` and `tokenizer_config.json`, as Qwen3-ASR and Qwen3-TTS ship with no
@@ -44,11 +45,18 @@ use crate::error::{Error, Result};
 pub const QWEN2_SPLIT: &str =
     r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
+/// Qwen3.5's split (llama.cpp's `qwen35`, and Qwen4's `qwen4`): Qwen2's, with a letter's combining marks part of its
+/// word.
+pub const QWEN35_SPLIT: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
 /// Llama 3's split (llama.cpp's `llama-bpe`): as Qwen2's with digits in runs of up to three.
 pub const LLAMA3_SPLIT: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
 /// GPT-2's own split, which tokenizers' byte level applies with `use_regex`.
 pub const GPT2_SPLIT: &str = r"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+";
+
+/// Each token's bytes by id (`None` for a special token), shared ([`Tokenizer::token_bytes`]).
+pub type TokenBytes = std::sync::Arc<[Option<Box<[u8]>>]>;
 
 /// How a byte-level BPE tokenizer is put together: what its source's `tokenizer.json` has.
 #[derive(Debug, Clone)]
@@ -71,6 +79,17 @@ impl BpePipeline {
             split: QWEN2_SPLIT,
             nfc: true,
             ignore_merges: false,
+            bos: None,
+            eos: None,
+        }
+    }
+
+    /// Qwen3.5's (`qwen35`), and with `ignore_merges` Qwen4's (`qwen4`, as llama.cpp reads it).
+    pub fn qwen35(ignore_merges: bool) -> Self {
+        BpePipeline {
+            split: QWEN35_SPLIT,
+            nfc: true,
+            ignore_merges,
             bos: None,
             eos: None,
         }
@@ -166,6 +185,10 @@ pub struct Tokenizer {
     inner: tokenizers::Tokenizer,
     /// A copy that matches no special token in the text (Hugging Face's `split_special_tokens`), made at its first use.
     literal: OnceLock<tokenizers::Tokenizer>,
+    /// Each token's bytes, made at the first use ([`Tokenizer::token_bytes`]).
+    bytes: OnceLock<TokenBytes>,
+    /// The vocabulary as a grammar's mask walks it, made at the first use ([`Tokenizer::grammar_vocab`]).
+    vocab: OnceLock<std::sync::Arc<crate::grammar::Vocab>>,
 }
 
 fn tok_err(what: &str, e: impl std::fmt::Display) -> Error {
@@ -177,6 +200,8 @@ impl Tokenizer {
         Tokenizer {
             inner,
             literal: OnceLock::new(),
+            bytes: OnceLock::new(),
+            vocab: OnceLock::new(),
         }
     }
 
@@ -317,7 +342,8 @@ impl Tokenizer {
     }
 
     /// From a GGUF's own vocabulary (`tokenizer.ggml.*`): its `gpt2` model, byte-level BPE, with the split its
-    /// `tokenizer.ggml.pre` names (`qwen2`, `llama-bpe`, or GPT-2's own). SentencePiece's `llama` model is not read yet.
+    /// `tokenizer.ggml.pre` names (`qwen2`, `qwen35`, `qwen4`, `llama-bpe`, or GPT-2's own). SentencePiece's `llama`
+    /// model is not read yet.
     pub fn from_gguf(meta: &BTreeMap<String, Value>) -> Result<Self> {
         let model = meta
             .get("tokenizer.ggml.model")
@@ -372,6 +398,8 @@ impl Tokenizer {
             .map(String::as_str);
         let base = match pre {
             Some("qwen2") => BpePipeline::qwen2(),
+            Some("qwen35") => BpePipeline::qwen35(false),
+            Some("qwen4") => BpePipeline::qwen35(true),
             Some("llama-bpe") | Some("llama3") => BpePipeline::llama3(),
             Some("gpt2") | Some("default") | None => BpePipeline::gpt2(),
             Some(other) => {
@@ -439,10 +467,89 @@ impl Tokenizer {
         self.inner.get_vocab_size(true)
     }
 
+    /// The text of every added token, special or not (a GGUF's control and user-defined tokens: `<|im_end|>`,
+    /// `<tool_call>`, `<think>`), by id: the texts an encode turns into those tokens wherever they occur, so a chat
+    /// script makes them ordinary text in untrusted messages.
+    pub fn added_tokens(&self) -> Vec<String> {
+        let mut added: Vec<(u32, String)> = self
+            .inner
+            .get_added_tokens_decoder()
+            .into_iter()
+            .map(|(id, token)| (id, token.content))
+            .collect();
+        added.sort();
+        added.into_iter().map(|(_, text)| text).collect()
+    }
+
+    /// The vocabulary as a grammar's mask walks it (crate::grammar), made once, at the first call.
+    pub fn grammar_vocab(&self) -> std::sync::Arc<crate::grammar::Vocab> {
+        std::sync::Arc::clone(
+            self.vocab
+                .get_or_init(|| std::sync::Arc::new(crate::grammar::Vocab::new(self.token_bytes()))),
+        )
+    }
+
+    /// Each token's bytes by id, as it adds to a decoded text: a byte-level BPE token's own bytes (part of a UTF-8
+    /// character for some), an added token's text; `None` for a special token (`<|im_end|>`) and an id with no token.
+    /// What a grammar masks by (crate::grammar). Made once, at the first call.
+    pub fn token_bytes(&self) -> TokenBytes {
+        let made = self.bytes.get_or_init(|| {
+            let byte_level = matches!(self.inner.get_decoder(), Some(DecoderWrapper::ByteLevel(_)));
+            let unicode_to_byte = byte_level_inverse();
+            let added = self.inner.get_added_tokens_decoder();
+            let size = self.inner.get_vocab_size(true);
+            let mut out: Vec<Option<Box<[u8]>>> = Vec::with_capacity(size);
+            for id in 0..size {
+                let id = id as u32;
+                if let Some(token) = added.get(&id) {
+                    out.push((!token.special).then(|| token.content.as_bytes().into()));
+                    continue;
+                }
+                let Some(token) = self.inner.id_to_token(id) else {
+                    out.push(None);
+                    continue;
+                };
+                if byte_level {
+                    let bytes: Option<Vec<u8>> = token.chars().map(|c| unicode_to_byte.get(&c).copied()).collect();
+                    out.push(bytes.map(Vec::into_boxed_slice));
+                } else {
+                    out.push(
+                        self.inner
+                            .decode(&[id], false)
+                            .ok()
+                            .map(|t| t.into_bytes().into_boxed_slice()),
+                    );
+                }
+            }
+            out.into()
+        });
+        std::sync::Arc::clone(made)
+    }
+
     /// The tokenizer underneath, for what this API does not cover (offsets, batches).
     pub fn inner(&self) -> &tokenizers::Tokenizer {
         &self.inner
     }
+}
+
+/// GPT-2's byte-level alphabet backwards: the character each byte is written as in a byte-level BPE vocabulary, to the
+/// byte (printable ASCII and Latin-1 as themselves, the rest from U+0100 on, in byte order).
+fn byte_level_inverse() -> std::collections::HashMap<char, u8> {
+    let mut map = std::collections::HashMap::with_capacity(256);
+    let mut next = 0u32;
+    for b in 0u32..=255 {
+        let printable = (33..=126).contains(&b) || (161..=172).contains(&b) || (174..=255).contains(&b);
+        let c = if printable {
+            b
+        } else {
+            next += 1;
+            255 + next
+        };
+        if let Some(c) = char::from_u32(c) {
+            map.insert(c, b as u8);
+        }
+    }
+    map
 }
 
 /// The merges of a `merges.txt`: one `a b` pair a line, after an optional `#version` line.

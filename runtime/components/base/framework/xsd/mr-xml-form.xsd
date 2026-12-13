@@ -466,7 +466,14 @@ along with this software (see the LICENSE.md file). If not, see
                 is only one page? Defaults to true.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="focus-field" type="xs:string">
-            <xs:annotation><xs:documentation>The name of the field to focus on in the first row when the form is rendered.</xs:documentation></xs:annotation>
+            <xs:annotation><xs:documentation>The name of the field to focus on in the first row that takes input in it when the
+                form is rendered: a first-row or second-row with a transition of its own (transition-first-row,
+                transition-second-row), else the first data row, else a last-row with its transition (the add row of an entry
+                list). A field that only shows a value (a display) in a row does not count. A first, second or last row with a
+                transition puts the cursor back in this field after its own save is answered with the screen, or in its first
+                field when it has none of this name, so the next line is typed at once. The browser focuses the control; the
+                terminal draws those rows as forms after the list and focuses the add row's field, or the list for a data row
+                (its rows are edited in their own scope). See docs/ui/Qvt-Client.md and docs/ui/TUI.md, Keys.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="row-open-field" type="xs:string">
             <xs:annotation><xs:documentation>The name of the field whose link opens a row, where a row has no single
@@ -475,8 +482,8 @@ along with this software (see the LICENSE.md file). If not, see
                 other link of the row; without it the row opens its first link to another screen. The link may post
                 (a hidden-form-link to a transition that reads a notification and redirects to its record): Enter posts
                 it, after its confirmation, and goes where it answers; when the field has none on a row (a condition
-                fails) the row opens as without the attribute. The browser does not open rows by a link, so it ignores this.
-                See docs/ui/TUI.md, Keys.</xs:documentation></xs:annotation>
+                fails) the row opens as without the attribute. The browser's row keys open the same link with Enter on a
+                focused row. See docs/ui/TUI.md, Keys, and docs/ui/Qvt-Client.md, Keys.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="skip-start" type="boolean" default="false"/>
         <xs:attribute name="skip-end" type="boolean" default="false"/>
@@ -786,6 +793,16 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="entity-name" type="xs:string"/>
         <xs:attribute name="entity-key-name" type="xs:string"/>
         <xs:attribute name="entity-use-cache" default="true" type="boolean"/>
+        <xs:attribute name="shortcut" type="xs:string"><xs:annotation><xs:documentation>
+            The key of this action (h, H for Shift+h): one character, typed with no Ctrl or Alt, that presses it from anywhere
+            on the screen, or in the dialog it is in, while focus is not in a text field. The browser client shows it in the
+            button and in its ? list, and clicks the element; the terminal shows it on the key line (h=Hold), in F1 and beside
+            the label in F10's list, and follows the link; plain html sets it as the accesskey. On an item of a button-menu it
+            picks the item while the menu is open. It never takes a key the client keeps (the terminal's single keys of either
+            scheme such as j k e f s v o n, the digits, ? and g, the browser's c, and [ and ]): such a key does nothing and
+            moqui lint --screens reports it. It is left out in a form-list row, where every row would have it. Fixed text, no
+            ${}. Use the same letter for the same action on every screen (docs/ui/TUI.md, Keys).
+        </xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
 
     <xs:element name="image" substitutionGroup="StandaloneFields"><xs:complexType>
@@ -985,6 +1002,18 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:enumeration value="right"/>
             </xs:restriction></xs:simpleType>
         </xs:attribute>
+        <xs:attribute name="priority" type="xs:positiveInteger"><xs:annotation><xs:documentation>
+            For form-list only: how long the browser client keeps this field's column as the list narrows (columns chosen
+            by width, docs/ui/Qvt-Client.md "Lists by width"). 1 is kept longest and never left out; the column of the
+            largest number goes first, and of one number the rightmost first, until the rest fit the list's width; as it
+            widens they come back; a column the list is filtered by stays. A column of several fields takes the smallest
+            of theirs. With none the column's own kind decides: the first column 1; a column of links, buttons, inputs,
+            numbers or statuses 2, and the first column of text that wraps 2; else by its width on one line, an id, a date
+            or a short text 3, a text up to 20rem 4, a longer text 5. The columns are those the list
+            draws, the user's choice (select-columns) applied first, so width leaves out only of what the user chose. The
+            list's header then has a +n control that shows the columns left out. Plain html and the terminal show every
+            column (the terminal scrolls a wide list sideways).
+        </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="aggregate">
             <xs:annotation><xs:documentation>
                 For form-list only. Use to combine rows during render with summary fields (where this is a function), or in
@@ -1399,6 +1428,10 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="icon" type="xs:string"><xs:annotation><xs:documentation>
             An icon before the text: a Material Icons name (check, arrow_forward) or, with a space or an fa prefix (fa fa-check),
             CSS classes for an 'i' element.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="shortcut" type="xs:string"><xs:annotation><xs:documentation>
+            The key that presses this button, as on link: one character, from anywhere on the screen or in the dialog the form
+            is in, while focus is not in a text field. Left out in a form-list row.
+        </xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="text-line" substitutionGroup="SubFields"><xs:complexType>
         <xs:sequence>

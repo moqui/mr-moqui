@@ -44,17 +44,15 @@ use moqui_core::entity::EntityValue;
 const SERVICES: &str = "org.moqui.git.GitCiServices";
 const RUN_URL: &str = "https://ci.example.com/{repositoryPath}/runs/{runNum}/jobs/{jobRunId}";
 
-/// The framework's rules as a server has them: its gitECA rules but the report definitions' pull (a test factory has no report services) and the
-/// push mirror (an async call, and a test factory's service pool does not run).
+/// The framework's rules as a server has them: its gitECA rules but the report definitions' pull (a test factory has no report
+/// services).
 fn framework_rules(fixture: &Fixture) {
     let mut xml =
         std::fs::read_to_string(moqui_core::context::framework_dir().join("service/Git.gitecas.xml")).unwrap();
-    for rule in ["FrameworkPullDefinitionGitSyncs", "FrameworkPushMirror"] {
-        let id = xml.find(&format!(r#"id="{rule}""#)).unwrap();
-        let start = xml[..id].rfind("<giteca ").unwrap();
-        let end = id + xml[id..].find("</giteca>").unwrap() + "</giteca>".len();
-        xml.replace_range(start..end, "");
-    }
+    let id = xml.find(r#"id="FrameworkPullDefinitionGitSyncs""#).unwrap();
+    let start = xml[..id].rfind("<giteca ").unwrap();
+    let end = id + xml[id..].find("</giteca>").unwrap() + "</giteca>".len();
+    xml.replace_range(start..end, "");
     assert!(
         xml.contains("org.moqui.git.GitCiServices.queue#PushRuns"),
         "the pipelines rule is there"

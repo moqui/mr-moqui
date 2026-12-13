@@ -615,6 +615,49 @@ fn the_users_name_for_assist_is_set_in_settings_and_shown_in_the_pane() {
     assert!(text.contains("Pip · New conversation"), "{text}");
 }
 
+/// General's turns row (`general.turns`): Enter edits it in a prompt, and the number is posted as `settings` kind
+/// `turns`; the row shows the agent's when the user has none.
+#[test]
+fn the_users_turns_are_set_in_settings() {
+    let (mut view, link, _) = asked("");
+    let turned = |value: Option<u64>| {
+        let mut answer = settings_named(None);
+        answer["general"]["turns"] =
+            json!({"value": value, "default": 100, "choices": [25, 50, 100, 200, 400], "ceiling": 400});
+        answer
+    };
+    link.answer_json("/assist/settings", BTreeMap::new(), turned(None));
+    let posted = params(&[
+        ("kind", "turns"),
+        ("value", "200"),
+        ("agentId", "assist"),
+        ("surface", "tui"),
+    ]);
+    link.answer_json("/assist/settings", posted.clone(), turned(Some(200)));
+    press(&mut view, Key::F(10));
+    press(&mut view, Key::Char('s'));
+    press(&mut view, Key::BackTab);
+    press(&mut view, Key::Down);
+    let text = view.screen_text(100, 40);
+    assert!(text.contains("> [.] Turns allowed: 100 (the default)"), "{text}");
+    assert!(text.contains("Enter=Edit the turns"), "{text}");
+    // the lists read again after the post, as the server has them
+    link.answer_json(
+        "/assist/settings",
+        params(&[("agentId", "assist"), ("surface", "tui")]),
+        turned(Some(200)),
+    );
+    press(&mut view, Key::Enter);
+    assert!(view
+        .screen_text(100, 40)
+        .contains("Turns allowed (empty: the default, 100)"));
+    typed(&mut view, "200");
+    press(&mut view, Key::Enter);
+    let calls = assist_calls(&link, "settings");
+    assert!(calls.contains(&posted), "{calls:?}");
+    assert!(view.screen_text(100, 40).contains("Turns allowed: 200"));
+}
+
 /// Quick toggles of several rows each go to the server at once, none replacing another that waits.
 #[test]
 fn quick_settings_toggles_all_post() {

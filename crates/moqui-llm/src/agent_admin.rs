@@ -86,7 +86,10 @@ type Out = Result<BTreeMap<String, Value>, Error>;
 /// # Errors
 ///
 /// A read failed.
-pub(crate) fn untrusted_sources(facade: &EntityFacade, agent: &moqui_core::entity::EntityValue) -> Result<Vec<String>, Error> {
+pub(crate) fn untrusted_sources(
+    facade: &EntityFacade,
+    agent: &moqui_core::entity::EntityValue,
+) -> Result<Vec<String>, Error> {
     let agent_id = text_of(agent, "agentId").unwrap_or_default();
     let flag = |field: &str| text_of(agent, field).as_deref() == Some("Y");
     let mut sources = Vec::new();
@@ -105,7 +108,8 @@ pub(crate) fn untrusted_sources(facade: &EntityFacade, agent: &moqui_core::entit
     ] {
         let rows = facade.find(entity)?.disable_authz().list()?;
         let names_it = rows.values().iter().any(|row| {
-            text_of(row, "allowedAgents").is_some_and(|names| list_of(&names).iter().any(|name| *name == "*" || *name == agent_id))
+            text_of(row, "allowedAgents")
+                .is_some_and(|names| list_of(&names).iter().any(|name| *name == "*" || *name == agent_id))
         });
         if names_it {
             sources.push(what.to_string());
@@ -169,9 +173,19 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
     if text.is_empty() {
         return Ok(None);
     }
+    // a number as typed (3600), else as the user's locale writes it (3,600), which is how the agent form shows one
+    let localized = |text: &str| match moqui_core::l10n::parse_number(text) {
+        Some(moqui_lib::object::Value::Decimal(number)) => Some(number),
+        _ => None,
+    };
     let positive = |text: &str| {
         text.parse::<u64>()
             .ok()
+            .or_else(|| {
+                localized(text)
+                    .filter(|number| number.fract().is_zero())
+                    .and_then(|number| number.to_string().parse::<u64>().ok())
+            })
             .filter(|n| *n > 0)
             .map(|n| n.to_string())
             .ok_or_else(|| format!("{field} is a whole number above 0, not {text}"))
@@ -241,11 +255,18 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
             positive(text)?
         }
         "maxCost" | "sessionMaxCost" | "sessionCapMaxCost" => {
-            let cost: f64 = text.parse().map_err(|_| format!("{field} is an amount, not {text}"))?;
+            // as typed when it reads as is, else the locale's number as plain text
+            let plain = match text.parse::<f64>() {
+                Ok(_) => text.to_string(),
+                Err(_) => localized(text)
+                    .map(|number| number.normalize().to_string())
+                    .ok_or_else(|| format!("{field} is an amount, not {text}"))?,
+            };
+            let cost: f64 = plain.parse().map_err(|_| format!("{field} is an amount, not {text}"))?;
             if !cost.is_finite() || cost <= 0.0 {
                 return Err(format!("{field} is an amount above 0, not {text}"));
             }
-            text.to_string()
+            plain
         }
         "localOnly" | "exposeA2a" | "exposeMcp" | "disabled" => flag(text)?,
         "startPath" => {
@@ -431,7 +452,11 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
             }
         }
     }
-    for worker in text_of(&row, "allowedWorkers").as_deref().map(list_of).unwrap_or_default() {
+    for worker in text_of(&row, "allowedWorkers")
+        .as_deref()
+        .map(list_of)
+        .unwrap_or_default()
+    {
         if worker == agent_id {
             problems.push("allowedWorkers: an agent is not its own worker".to_string());
         } else if facade

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// Qwen3-Embedding, mode `embed` (plans/Machine-Learning.md §2.3, §2.5): `embed(model, texts, {kind})`, one unit
+// Qwen3-Embedding, mode `embed` (plans/archive/Machine-Learning.md §2.3, §2.5): `embed(model, texts, {kind})`, one unit
 // vector per text, as sentence-transformers gives for this model (its modules.json: the transformer, last-token
 // pooling, normalize).
 //

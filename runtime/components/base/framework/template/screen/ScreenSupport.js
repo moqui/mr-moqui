@@ -770,6 +770,13 @@
         return childrenNamed(form, "field").filter((field) => !listFieldHiddenWidget(field)).map((field) => [field]);
     };
 
+    // Whether a field's row widgets (default-field, conditional-field; or the sub-node named) take input: a form-list's focus-field
+    // goes to the first row that draws it so (plans/archive/MR-Upgrade-Framework.md, Round 2).
+    const INPUT_WIDGETS = ["text-line", "lookup", "scan-input", "text-area", "drop-down", "check", "radio", "date-time", "date-find", "date-period",
+        "time-range", "range-find", "text-find", "password", "file"];
+    const takesInput = (field, tag) => (tag ? [child(field, tag)] : [child(field, "default-field")].concat(childrenNamed(field, "conditional-field")))
+        .some((sub) => !!sub && sub.children.some((widget) => INPUT_WIDGETS.includes(widget.name)));
+
     // The sub-node that gives a list field its header: header-field, else default-field, else the first conditional-field.
     const headerSub = (field) => child(field, "header-field") || child(field, "default-field") || childrenNamed(field, "conditional-field")[0];
 
@@ -861,9 +868,29 @@ return $out;
 
     const noops = (names) => T.noops(names);
 
+    // The key of a screen action (shortcut on a link, a container-dialog, a dynamic-dialog or a submit; docs/ui/TUI.md,
+    // Keys): one character that is not a space, as moqui_lib::shortcut::parse reads it, else "". The text is fixed: a key
+    // that changed with the data could not be learned.
+    const shortcutOf = (node) => {
+        const chars = Array.from(String(attr(node, "shortcut") || "").trim());
+        return chars.length === 1 && !/[\s\x00-\x1f\x7f-\x9f]/.test(chars[0]) ? chars[0] : "";
+    };
+    // The keys of a status-bar's buttons (its shortcuts attribute, "OrderApproved:a, OrderCompleted:F"): {statusId: key}, each
+    // key read as shortcutOf reads one, the text fixed as there; moqui_lib::shortcut::pairs reads it for the lint.
+    const statusShortcutsOf = (node) => {
+        const out = {};
+        String(attr(node, "shortcuts") || "").split(",").forEach((pair) => {
+            const at = pair.indexOf(":");
+            if (at <= 0) return;
+            const chars = Array.from(pair.slice(at + 1).trim());
+            if (chars.length === 1 && !/[\s\x00-\x1f\x7f-\x9f]/.test(chars[0])) out[pair.slice(0, at).trim()] = chars[0];
+        });
+        return out;
+    };
+
     return {
         beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
-        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops
+        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };
 })

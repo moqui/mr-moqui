@@ -49,6 +49,9 @@ The URL and the token are settings only. A request never names them.
 The media node holds the worker's audio and keeps at most 3 frames (60 ms) queued in the call. A worker `clear` event
 drops all held and queued audio (barge-in).
 
+The call's captions never transcribe an agent's leg. A `say`'s text is the leg's caption when the say's first audio
+plays on the leg's played clock ([WebRTC, Captions](WebRTC.md#captions)); a say cleared before it plays has none.
+
 ## Events
 
 `eventList` names the events that go to `eventService`, in order, as `{callSessionId, callLegId, event}`. The default
@@ -69,14 +72,15 @@ when it stops.
 ## The built-in worker
 
 `calls/agent@url` `local:` runs the worker in the media node's process (`crates/moqui-host/src/rtc/worker/`,
-plans/Machine-Learning.md §2.7), over a pair of channels instead of a socket, with no token. It needs two models
+plans/archive/Machine-Learning.md §2.7), over a pair of channels instead of a socket, with no token. It needs two models
 bound in the LLM facade ([Built-in models](../ai/Built-In-Models.md#the-built-in-speech-worker)): `speak`, and with
 `hear` `turns` also `transcribe-live` (else `transcribe`), in the media node's own facade (an edge node's own
 bindings, not its local node's). A session whose models are not bound answers `session.error` (`notConfigured`), and
 the leg ends with `workerRefused`; so does one past `calls/agent@local-legs` (`busy`), and one whose principal's quota
 is spent (`quotaExceeded`).
 
-**Metering.** `join#AgentLeg` names the leg's principal to the media node: the agent user, else the call's host. Its
+**Metering.** `join#AgentLeg` names the leg's principal to the media node: its `principalUserId` when given (Assist in
+calls names the host who turned it on), else the agent user, else the call's host. Its
 `api` quota is checked when the session starts and before each say (`say.error` `quotaExceeded`) and each turn
 (`ignored` `failed`, `error` `quotaExceeded`), and each sentence spoken and each turn heard is kept as an `LlmCall`
 (`clientId` `call-agent:<callSessionId>`, its use estimated, no price on the built-in engine). A turn the session's end
@@ -127,8 +131,31 @@ bridge moves to the leg's played clock for the room's events.
 | `say.error` | `id`, `error`, `message`: a sentence was not spoken; the rest of the say is not, and no `say.done` follows |
 
 The session's end (`session.end`, the leg leaving, the call ending) cancels the model calls at their next step. On a
-CPU, Qwen3-TTS-0.6B speaks slower than real time, so a long say stalls as it plays; a GPU keeps up for about one leg
+CPU, Qwen3-TTS-0.6B speaks slower than real time; the built-in worker then holds a say's first sentence back at its
+start until enough is made for the rest of the say to play without a gap (its measured speed against the say's
+estimated length, at most its bound of audio ahead, so a very long say may still pause between sentences), and later
+sentences follow on. `say.first_audio`'s `latency_ms` grows by that lead. A barge or a clear drops what is held. A GPU keeps up with no lead: an RTX 5070 Ti (CUDA, bf16) for two legs, Apple's M1 Pro for about one
 ([Built-in models, Performance](../ai/Built-In-Models.md#performance)).
+
+## Assist in calls
+
+Assist's voice in a call is an agent leg of this kind ([Assist, Assist in calls](../ai/Assist.md#assist-in-calls),
+plans/archive/Machine-Learning.md §2.8). `start#CallAssist` joins Assist's chat user (`_AGENT_ASSIST_`) with
+`sessionOptions` `{hear: "barge"}`, so the worker hears the call only for barge-in while the captions hear each leg,
+no `eventList`, and the host as `principalUserId`. A director's request is answered by their own Assist's run, whose
+text is sent to the leg as `say`s a sentence or two at a time as the model writes it, plain: Markdown's marks are taken
+off. One run's says go to the leg at a time: a second director's wait until the first run is done or waits on its
+director. The name said alone is answered with a `say` of "Yes?" in the same order: said next when no answer is in the
+middle of being said (before a run that has not begun, or while a run waits on its director), and skipped while one is,
+so it never comes between an answer's sentences. `say` ids:
+
+| Say | Id |
+| --- | --- |
+| A run's answer | `<runId>-<n>`, `n` counting from 1 in the run |
+| "Yes?" to the name alone | `<millis>-name`, the server's clock in milliseconds |
+
+When the leg leaves the call, however it does, Assist is off in the call (`note#AssistLeft`). `calls/agent@url` must
+be set (`local:` for the built-in worker); an external worker gets the same messages.
 
 ## In the browser
 

@@ -17,9 +17,9 @@
 //! A user may name the system agent `assist` ("Pip"): the preference `ASSIST_NAME`. The name is what the drawer and the
 //! terminal show and what the prompt of the user's drawer and terminal runs calls the agent ([`assistant_name`]); chat
 //! keeps the shared name, since there the agent is one chat user every member sees. It is also the wake word of voice
-//! (plans/Machine-Learning.md §2.8 Assist in calls, §2.10 local listening): [`addressed`] tells whether heard text
-//! begins with the name and gives the request after it. Once a user has a name only that name wakes their assistant;
-//! with none, "Assist" does ([`wake_name`]).
+//! (plans/archive/Machine-Learning.md §2.8 Assist in calls, §2.10 local listening): [`addressed`] tells whether heard
+//! text begins with the name and gives the request after it. Once a user has a name only that name wakes their
+//! assistant; with none, "Assist" does ([`wake_name`]).
 
 use crate::prompt::Surface;
 

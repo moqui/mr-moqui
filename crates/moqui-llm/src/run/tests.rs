@@ -602,7 +602,7 @@ fn an_interactive_run_pauses_at_its_budget_and_a_background_one_fails() {
         .one()
         .unwrap()
         .unwrap();
-    assert!(text_of(&question, "questionText").unwrap().contains("steps"));
+    assert!(text_of(&question, "questionText").unwrap().contains("limit of 1 turns"));
     assert!(types(&stored(&bed, &started.run_id)).contains(&"question.asked"));
     assert!(
         text_of(&run_row(&bed, &started.run_id), "leaseOwner").is_none(),
@@ -623,6 +623,94 @@ fn an_interactive_run_pauses_at_its_budget_and_a_background_one_fails() {
         text_of(&run_row(&bed, &job.run_id), "errorCode").as_deref(),
         Some("budget_exhausted")
     );
+}
+
+/// A standard model's tool calls follow the run's step cap: two calls in the first step reach a cap of two, so the drawer
+/// run asks to go on before its next step, and Continue raises the steps (and so the calls) it may take.
+#[test]
+fn a_standard_models_tool_calls_follow_the_turns_and_pause_with_continue() {
+    let bed = bed("turns");
+    let _entered = bed.ctx.enter();
+    fake::script(
+        &bed.endpoint,
+        vec![
+            tools(vec![
+                tool("t1", "test_read", json!({"key": "one"})),
+                tool("t2", "test_read", json!({"key": "two"})),
+            ]),
+            fake::Reply::text("Both read."),
+        ],
+    );
+    let started = start_run(
+        &bed.factory,
+        &StartRequest {
+            surface: Surface::Drawer,
+            limits: RunLimits {
+                max_steps: Some(2),
+                ..RunLimits::default()
+            },
+            ..request("Read two keys")
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::InputRequired
+    );
+    let run = load_run(&bed.facade, &started.run_id).unwrap().unwrap();
+    assert_eq!(run.pause_kind, Some(PauseKind::Budget));
+    assert_eq!(run.step_count, 1, "paused at its tool calls, not its steps");
+    let question = bed
+        .facade
+        .find(QUESTION)
+        .unwrap()
+        .eq("questionId", Value::string(run.pause_ref.clone().unwrap()))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(text_of(&question, "questionText").unwrap().contains("limit of 2 turns"));
+
+    submit_input(&bed.factory, &started.run_id, USER, "answer", "continue", None).unwrap();
+    assert_eq!(
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
+    // Continue adds the run's base turns (the conf's 100; the 2 asked for was a lowering of it)
+    assert_eq!(int_of(&run_row(&bed, &started.run_id), "maxSteps"), Some(102));
+}
+
+/// The user's Turns allowed replaces the agent's (or the conf's) step cap on the drawer, up to `limits@user-max-steps`;
+/// a job run keeps the conf's.
+#[test]
+fn the_users_turns_set_a_drawer_runs_steps_up_to_the_ceiling() {
+    let bed = bed_with("user-turns", "", r#"<limits user-max-steps="300"/>"#);
+    let _entered = bed.ctx.enter();
+    let set = |turns: &str| {
+        let mut row = bed.facade.make_value("moqui.security.UserPreference").unwrap();
+        row.set("userId", Value::string(USER));
+        row.set("preferenceKey", Value::string(crate::turns::PREFERENCE));
+        row.set("preferenceValue", Value::string(turns));
+        row.create_or_update(&bed.facade).unwrap();
+    };
+    let steps_of = |surface| {
+        fake::script(&bed.endpoint, vec![fake::Reply::text("Done.")]);
+        let started = start_run(
+            &bed.factory,
+            &StartRequest {
+                surface,
+                ..request("Hello")
+            },
+        )
+        .unwrap();
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
+        int_of(&run_row(&bed, &started.run_id), "maxSteps")
+    };
+    assert_eq!(steps_of(Surface::Drawer), Some(100), "the conf's");
+    set("250");
+    assert_eq!(steps_of(Surface::Drawer), Some(250));
+    assert_eq!(steps_of(Surface::Job), Some(100), "only the user's own surfaces");
+    set("1000");
+    assert_eq!(steps_of(Surface::Drawer), Some(300), "lowered to the ceiling");
 }
 
 #[test]

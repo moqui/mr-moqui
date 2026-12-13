@@ -32,6 +32,9 @@ fn each_field_is_stored_as_the_runtime_reads_it() {
     assert_eq!(ok("canvasDialects", "openui"), Some("openui".to_string()));
     assert_eq!(ok("maxSteps", "12"), Some("12".to_string()));
     assert_eq!(ok("maxCost", "2.50"), Some("2.50".to_string()));
+    // a number as the agent form shows it, grouped in the user's locale, is read back as the number
+    assert_eq!(ok("maxRunSeconds", "3,600"), Some("3600".to_string()));
+    assert_eq!(ok("maxCost", "1,250.50"), Some("1250.5".to_string()));
     assert_eq!(ok("startPath", "/apps/dev"), Some("/apps/dev".to_string()));
     assert_eq!(
         ok("instructionsLocation", "component://dev-aide/prompt/dev.md"),
@@ -111,22 +114,42 @@ fn an_agent_that_reads_what_others_wrote_is_named_with_why_and_a_plain_one_is_no
         row.create(&facade).unwrap();
         row
     };
-    let plain = make("moqui.agent.AgentDefinition", &[("agentId", "UT_PLAIN"), ("canvasDialects", "vue-sfc")]);
+    let plain = make(
+        "moqui.agent.AgentDefinition",
+        &[("agentId", "UT_PLAIN"), ("canvasDialects", "vue-sfc")],
+    );
     assert!(super::untrusted_sources(&facade, &plain).unwrap().is_empty());
     let member = make(
         "moqui.agent.AgentDefinition",
-        &[("agentId", "UT_MEMBER"), ("chatUserId", "EX_JOHN_DOE"), ("exposeMcp", "Y")],
+        &[
+            ("agentId", "UT_MEMBER"),
+            ("chatUserId", "EX_JOHN_DOE"),
+            ("exposeMcp", "Y"),
+        ],
     );
     let sources = super::untrusted_sources(&facade, &member).unwrap();
     assert_eq!(sources, vec!["it answers MCP clients", "it is a chat member"]);
-    make("moqui.agent.AgentRemoteA2a", &[("remoteId", "UT_REMOTE"), ("allowedAgents", "OTHER, UT_PLAIN")]);
+    make(
+        "moqui.agent.AgentRemoteA2a",
+        &[("remoteId", "UT_REMOTE"), ("allowedAgents", "OTHER, UT_PLAIN")],
+    );
     make(
         "moqui.agent.AgentTrigger",
-        &[("triggerId", "UT_TRIG"), ("agentId", "UT_PLAIN"), ("triggerTypeEnumId", "AgttDocument")],
+        &[
+            ("triggerId", "UT_TRIG"),
+            ("agentId", "UT_PLAIN"),
+            ("triggerTypeEnumId", "AgttDocument"),
+        ],
     );
     let sources = super::untrusted_sources(&facade, &plain).unwrap();
-    assert_eq!(sources, vec!["it delegates to remote A2A agents", "a document trigger starts it"]);
-    make("moqui.agent.AgentMcpServer", &[("mcpServerId", "UT_MCP"), ("allowedAgents", "*")]);
+    assert_eq!(
+        sources,
+        vec!["it delegates to remote A2A agents", "a document trigger starts it"]
+    );
+    make(
+        "moqui.agent.AgentMcpServer",
+        &[("mcpServerId", "UT_MCP"), ("allowedAgents", "*")],
+    );
     assert!(super::untrusted_sources(&facade, &member)
         .unwrap()
         .contains(&"it calls remote MCP servers".to_string()));

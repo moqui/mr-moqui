@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A pre-norm decoder layer in one call (plans/Machine-Learning.md §2.1.3, "When a script is too slow"; §2.1.1, the
-//! fused blocks; `ec.ml.nn.DecoderLayer`): the block of Llama-like decoders (Qwen2, Qwen3, Llama, Mistral without
+//! A pre-norm decoder layer in one call (plans/archive/Machine-Learning.md §2.1.3, "When a script is too slow"; §2.1.1,
+//! the fused blocks; `ec.ml.nn.DecoderLayer`): the block of Llama-like decoders (Qwen2, Qwen3, Llama, Mistral without
 //! sliding windows), general in its sizes and parts, never a model.
 //!
 //! `h + attn(rms_norm(h))`, then `a + mlp(rms_norm(a))`, where `attn` is the query, key and value projections (with

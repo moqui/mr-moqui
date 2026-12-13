@@ -6,4 +6,6 @@
 # Marketing apps merged, with the user's agreement: 47.1 s measured, rounded up. A review of regression vs acceptance follows.
 # Nov 26, 2026: raised with the user's agreement (the measured share, rounded up) for the Maps build (plans/archive/Maps.md P0 to P4,
 # O1, O2) with the merged upstream work of the same days: client 52.9 s measured, set to 53.
-client = 53
+# Dec 10, 2026: raised with the user's agreement to the measured 72.6 s on release (rounded up), after the MR Upgrade's
+# rounds 2 and 3 (plans/archive/MR-Upgrade-Framework.md); 69.0 s of it was measured on master before them.
+client = 73

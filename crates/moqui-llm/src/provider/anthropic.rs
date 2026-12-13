@@ -36,7 +36,7 @@ use crate::usage::Usage;
 pub struct AnthropicMessages;
 
 /// The output limit when neither the request nor the model gives one: the API requires one.
-const DEFAULT_MAX_TOKENS: u32 = 16_000;
+const DEFAULT_MAX_TOKENS: u32 = crate::tokens::DEFAULT_MAX_OUTPUT;
 
 const API_VERSION: &str = "2023-06-01";
 

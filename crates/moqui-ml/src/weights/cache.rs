@@ -12,15 +12,15 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The process-wide weight cache (plans/Machine-Learning.md §2.1.2, Weights; §2.1.4, "Weights are shared"). A load is
-//! keyed by its files' canonical paths and identities (size, modified time and a SHA-256 of the header) with the dtype
-//! it resolves to and the device. [`Verify::Sha256`] is a check on top, not another identity: the whole file's hash
-//! (remembered by path, size and modified time, so a hit does not read the file again) is recorded on the load, and a
-//! load whose recorded hash differs is read again. The cache holds each load weakly: every session that loaded
-//! the same files shares one copy, and the copy is freed when the last one lets go. A tensor taken from a load does
-//! not hold it, so a session's runtime holds every load its script made until it is dropped (`Ml::hold` in src/js):
-//! the copy lives while any session of it is loaded, busy or idle (`ml@idle-unload-minutes`), whatever the script
-//! kept, and goes with the last.
+//! The process-wide weight cache (plans/archive/Machine-Learning.md §2.1.2, Weights; §2.1.4, "Weights are shared"). A
+//! load is keyed by its files' canonical paths and identities (size, modified time and a SHA-256 of the header) with
+//! the dtype it resolves to, the device, the quantization it makes and the prefix it keeps to. [`Verify::Sha256`] is a
+//! check on top, not another identity: the whole file's hash (remembered by path, size and modified time, so a hit does
+//! not read the file again) is recorded on the load, and a load whose recorded hash differs is read again. The cache
+//! holds each load weakly: every session that loaded the same files shares one copy, and the copy is freed when the
+//! last one lets go. A tensor taken from a load does not hold it, so a session's runtime holds every load its script
+//! made until it is dropped (`Ml::hold` in src/js): the copy lives while any session of it is loaded, busy or idle
+//! (`ml@idle-unload-minutes`), whatever the script kept, and goes with the last.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -59,6 +59,9 @@ struct Key {
     files: Vec<FileId>,
     dtype: &'static str,
     device: String,
+    /// A quantizing load holds its linear weights only quantized, so it is not shared with a dense one.
+    quantize: Option<&'static str>,
+    only: Option<String>,
 }
 
 type Slot = Arc<Mutex<Weak<Loaded>>>;
@@ -179,6 +182,8 @@ fn key(files: &[PathBuf], options: &LoadOptions) -> Result<Key> {
         files: ids,
         dtype,
         device: device_key(&options.device),
+        quantize: options.quantize.map(super::Quantize::as_str),
+        only: options.only.clone(),
     })
 }
 

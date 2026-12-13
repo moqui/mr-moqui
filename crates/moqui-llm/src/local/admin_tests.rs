@@ -378,7 +378,7 @@ fn a_model_added_from_disk_is_held_to_the_roots_and_its_script_runs_only_while_c
         &settings,
         Sources::new(&dir.join("fw"), &[], dir.join("tmp")),
         |_| std::sync::Arc::new(crate::local::models::HttpFetch::default()),
-        EngineHooks::default(),
+        Some(crate::local::remote::in_process::in_process(EngineHooks::default())),
     )
     .with_rows(std::sync::Arc::new(move |name| {
         rows::read(&facade, name).ok().flatten()
@@ -477,6 +477,89 @@ fn a_model_added_from_disk_is_held_to_the_roots_and_its_script_runs_only_while_c
     );
     assert!(local_model(&bed.facade, "tiny").is_none() && llm_model(&bed.facade, "tiny").is_none());
     assert!(bed.dir.join("roots/tiny/model.safetensors").is_file());
+}
+
+/// A catalog model's files location: ML_MODEL_ADMIN's to set, checked (a directory there is, outside the system's
+/// trees), kept resolved and shown on the page as where its files are read from; cleared, the store again.
+#[cfg(feature = "ml")]
+#[test]
+fn a_catalog_models_files_location_is_set_checked_shown_and_cleared() {
+    let bed = bed("files-location");
+    let _entered = bed.ctx.enter();
+    users(&bed);
+    const ID: &str = "qwen3-embedding-0.6b";
+    crate::local::models::allow_test_root(&bed.dir);
+    let own = bed.dir.join("outside/qwen3-embedding");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(bed.dir.join("models/qwen3-reranker-0.6b")).unwrap();
+    let models = bed.dir.join("models").display().to_string();
+    let other = bed.dir.join("models/qwen3-reranker-0.6b").display().to_string();
+    let own_text = own.display().to_string();
+    login(VIEWER);
+    let (_, refused) = call(
+        store_local_model_files_location,
+        &bed.facade,
+        &[("localModelId", ID), ("filesLocation", &own_text)],
+    );
+    assert!(refused.contains("ML_MODEL_ADMIN"), "{refused}");
+    assert!(local_model(&bed.facade, ID).is_none());
+
+    login(ADMIN);
+    // named as resolved (macOS's /etc is /private/etc)
+    let etc = format!("system's {}", std::fs::canonicalize("/etc").unwrap().display());
+    for (id, location, why) in [
+        (ID, "relative/dir", "not an absolute path"),
+        (ID, "/etc", etc.as_str()),
+        (ID, "/usr", "system's /usr"),
+        (ID, models.as_str(), "models location"),
+        (ID, other.as_str(), "another model's"),
+        (ID, "/", "whole file system"),
+        ("no-such-model", own_text.as_str(), "in no model catalog"),
+    ] {
+        let (_, refused) = call(
+            store_local_model_files_location,
+            &bed.facade,
+            &[("localModelId", id), ("filesLocation", location)],
+        );
+        assert!(refused.contains(why), "{location}: {refused}");
+    }
+    assert!(local_model(&bed.facade, ID).is_none(), "nothing kept from a refusal");
+    let (out, errors) = call(
+        store_local_model_files_location,
+        &bed.facade,
+        &[("localModelId", ID), ("filesLocation", &format!("{own_text}/"))],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    assert_eq!(out_text(&out, "filesLocation"), own_text, "resolved");
+    assert_eq!(
+        local_model(&bed.facade, ID).unwrap().files_location.as_deref(),
+        Some(own_text.as_str())
+    );
+    let files_text = |bed: &Bed| {
+        let (page, _) = call(get_built_in_models, &bed.facade, &[]);
+        let Some(Value::List(catalog)) = page.get("catalogList").cloned() else {
+            panic!("no catalogList");
+        };
+        catalog
+            .iter()
+            .find_map(|entry| match entry {
+                Value::Map(fields) if fields.get("localModelId").map(to_plain_string).as_deref() == Some(ID) => {
+                    fields.get("filesText").map(to_plain_string)
+                }
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(files_text(&bed), format!("{own_text} (its own location)"));
+    let (out, errors) = call(
+        store_local_model_files_location,
+        &bed.facade,
+        &[("localModelId", ID), ("filesLocation", "")],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    assert_eq!(out_text(&out, "filesLocation"), "");
+    assert_eq!(local_model(&bed.facade, ID).unwrap().files_location, None);
+    assert!(files_text(&bed).ends_with("(the store)"), "{}", files_text(&bed));
 }
 
 #[test]
@@ -624,8 +707,15 @@ fn try_answers_each_mode_on_the_fake_engine() {
         &input("Hi"),
         &within,
     )
-    .unwrap_err();
-    assert!(chat.message().contains("not built yet"), "{chat}");
+    .unwrap();
+    assert_eq!(chat.reply.as_deref(), Some("Fake local reply to: Hi"));
+    assert_eq!(chat.unit, "tokens/s");
+    assert!(chat.rate > 0.0 && chat.first_token_ms.is_some(), "{chat:?}");
+    assert!(
+        chat.summary.contains("tokens/s") && chat.summary.ends_with("Fake local reply to: Hi"),
+        "{}",
+        chat.summary
+    );
     let empty = try_model(
         &FakeEngine,
         &ModelConf::new("e", "local", "fake:embed"),
@@ -772,4 +862,52 @@ fn remove_takes_only_files_no_other_model_uses_and_nothing_still_referred_to() {
     let (_, refused) = remove("ref-b");
     assert!(refused.contains("gateway alias my-alias"), "{refused}");
     assert!(local_model(&bed.facade, "ref-a").is_some() && local_model(&bed.facade, "ref-b").is_some());
+
+    // a catalog variant's files go, saying what still uses it: a binding of its family opens another variant
+    write(&bed.dir.join("models/qwen3-asr-0.6b/config.json"), b"{}");
+    row(
+        &bed.facade,
+        "moqui.llm.LlmModel",
+        &[
+            ("modelId", "stt-family"),
+            ("endpointId", "local"),
+            ("providerModel", "qwen3-asr"),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.llm.LlmFeatureBinding",
+        &[("featureId", "transcribe"), ("modelId", "stt-family")],
+    );
+    let (removed, errors) = remove("qwen3-asr-0.6b");
+    assert!(errors.is_empty(), "{errors}");
+    let text = out_text(&removed, "removedText");
+    assert!(
+        text.contains("feature transcribe uses its family qwen3-asr, which opens another of its variants"),
+        "{text}"
+    );
+    assert!(!bed.dir.join("models/qwen3-asr-0.6b").exists());
+}
+
+/// A model's device is any name `ml@device` takes, Burn's Vulkan with its ordinal included, or one of Burn's named with
+/// its engine (plans/archive/ML-Helper.md H7).
+#[test]
+fn a_models_device_is_any_name_ml_device_takes() {
+    for device in [
+        "cpu",
+        "metal",
+        "metal:1",
+        "cuda",
+        "cuda:1",
+        "vulkan",
+        "vulkan:1",
+        "auto",
+        "burn-cpu",
+        "burn-cuda:1",
+    ] {
+        assert!(valid_device(device), "{device}");
+    }
+    for device in ["", "opencl", "vulkan:x", "cuda:-1", "rocm:0"] {
+        assert!(!valid_device(device), "{device}");
+    }
 }

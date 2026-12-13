@@ -52,4 +52,11 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Sms.js').execute('sendMessage', context))</script></actions>
     </service>
+    <service verb="check" noun="SystemSender" allow-remote="false">
+        <description>Whether the system can text: its number (VoicePolicy.smsSystemNumber) is set and has a messaging bridge that
+            is on. The account screens offer a sign-in code by text only then. A component with its own send#SmsMessage answers
+            this one too. Nothing is sent or asked of the provider.</description>
+        <out-parameters><parameter name="available" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Sms.js').execute('systemSender', context))</script></actions>
+    </service>
 </services>

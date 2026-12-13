@@ -932,6 +932,18 @@ impl Telemetry {
         let _ = (name, seconds, attributes);
     }
 
+    /// A size in bytes on a histogram with byte boundaries from 1 MiB to 1 GiB (`moqui.script.heap_peak`).
+    pub fn record_bytes(&self, name: &str, bytes: u64, attributes: Document) {
+        #[cfg(feature = "telemetry")]
+        if self.shared.config.enabled && !is_suppressed() {
+            if let Some(sdk) = &self.sdk {
+                sdk.record_bytes(name, bytes, attributes);
+                return;
+            }
+        }
+        let _ = (name, bytes, attributes);
+    }
+
     pub fn add_counter(&self, name: &str, value: u64, attributes: Document) {
         #[cfg(feature = "telemetry")]
         if self.shared.config.enabled && !is_suppressed() {
@@ -1031,6 +1043,15 @@ impl Telemetry {
     /// Whether telemetry is enabled and not shut down, so received records can be queued.
     pub fn accepting(&self) -> bool {
         self.shared.config.enabled && !self.shared.stopped.load(Ordering::Acquire)
+    }
+
+    /// Share of the ordinary telemetry queue currently occupied (`0.0..=1.0`, the larger of records and bytes),
+    /// lock-free, for adaptive load shedding at the OTLP receiver.
+    pub fn queue_load(&self) -> f64 {
+        let (ordinary_records, ordinary_bytes) = self.shared.config.capacity.ordinary();
+        let records = self.shared.queued_records.load(Ordering::Relaxed) as f64 / ordinary_records.max(1) as f64;
+        let bytes = self.shared.queued_bytes.load(Ordering::Relaxed) as f64 / ordinary_bytes.max(1) as f64;
+        records.max(bytes).clamp(0.0, 1.0)
     }
 
     /// The SDK's instruments as Prometheus text (exposition format 0.0.4), cumulative since start, then the metrics

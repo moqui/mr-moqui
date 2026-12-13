@@ -12,18 +12,23 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// A decoder-only transformer with settings (plans/Machine-Learning.md §2.1.3, "Shared libraries"): Qwen3 first, and
-// Llama-like models (Qwen2, Llama, Mistral) by the same settings. A model script requires it,
+// A decoder-only transformer with settings (plans/archive/Machine-Learning.md §2.1.3, "Shared libraries"): Qwen3 first,
+// and Llama-like models (Qwen2, Llama, Mistral) by the same settings. A model script requires it,
 // `const T = ec.ml.require('lib/transformer.js')`, and calls:
 //
 // - `config(json, overrides)`: the settings from a checkpoint's `config.json` (Hugging Face's names, transformers v4's
-//   `rope_theta` and `rope_scaling` or v5's `rope_parameters`), with the script's overrides on top. Sliding-window
-//   attention and rope scaling other than linear are refused rather than run wrong. `prefix` (the weight names'
+//   `rope_theta` and `rope_scaling` or v5's `rope_parameters`), or a GGUF's (`sd.config()`, the same names from its
+//   metadata), with the script's overrides on top. Sliding-window attention and rope scaling other than linear and
+//   Llama 3's are refused rather than run wrong. `prefix` (the weight names'
 //   prefix), `embed` (the token embeddings' name under it, `embed_tokens`; `null` for a model fed only embeddings),
 //   `attention_chunk` and `fused` come only from the overrides.
 // - `load(sd, settings)`: the layers from a state dict, by the checkpoint's own weight names, with or without the
-//   `model.` prefix (Qwen3-Embedding has none, Qwen3-Reranker and the causal LMs have it). The output head is
-//   `lm_head.weight`, or the token embeddings when `tie_word_embeddings`; `null` when neither is there.
+//   `model.` prefix (Qwen3-Embedding has none, Qwen3-Reranker and the causal LMs have it). The output head is an
+//   `nn.Linear` of `lm_head.weight`, or of the token embeddings when `tie_word_embeddings`; `null` when neither is there.
+//   A quantizing load (`quantize`) holds the head at 8 bits and the token embeddings at the file's dtype; a GGUF's
+//   quantized head and embeddings stay as its publisher quantized them (the embeddings' rows dequantized as looked
+//   up, the head's rows for `vocab_rows` copied quantized), and its `rope_freqs.weight` (Llama 3's scaling as
+//   llama.cpp writes it) divides the rotary frequencies.
 // - `pad(rows, {pad_id, side})`: token id rows (`Int32Array`s) as one `(batch, seq)` uint32 id tensor and its uint32
 //   attention mask (1 for a token, 0 for padding), left or right padded.
 // - `forward(model, ids, {inputs_embeds, attention_mask, positions, cache, logits_at, vocab_rows, hidden})`: a prefill
@@ -42,10 +47,10 @@
 // layer's intermediates at a time; a caller wraps each call in a scope of its own. A long prefill attends in chunks of
 // `attention_chunk` queries, so the attention scores stay `(batch, heads, chunk, keys)`.
 //
-// A layer is one `ec.ml.nn.DecoderLayer` call (plans/Machine-Learning.md §2.1.3, "When a script is too slow"): the same
-// operations in the same order as `layer_forward` below, without the thirty-odd calls and their tensors crossing into
-// the script. `fused: false` in the overrides (a model's `transformer` setting, which the framework's scripts pass on)
-// runs each layer as those separate calls instead, for comparison.
+// A layer is one `ec.ml.nn.DecoderLayer` call (plans/archive/Machine-Learning.md §2.1.3, "When a script is too slow"):
+// the same operations in the same order as `layer_forward` below, without the thirty-odd calls and their tensors
+// crossing into the script. `fused: false` in the overrides (a model's `transformer` setting, which the framework's
+// scripts pass on) runs each layer as those separate calls instead, for comparison.
 //
 // The wiring follows the Hugging Face transformers Qwen3 model (Qwen3DecoderLayer): pre-norm residual blocks of
 // RMSNorm, attention (grouped-query heads, RMSNorm on each head's queries and keys when the checkpoint has
@@ -79,10 +84,18 @@ function config(json, overrides) {
     let scaling = c.rope_scaling || null
     if (!scaling && params.rope_type && params.rope_type !== "default") scaling = params
     let rope_factor = 1
+    let rope_llama3 = null
     if (scaling) {
         const kind = scaling.rope_type || scaling.type
         if (kind === "linear") rope_factor = scaling.factor || 1
-        else if (kind !== "default") throw new Error(`transformer.config: rope scaling '${kind}' is not supported`)
+        else if (kind === "llama3") {
+            rope_llama3 = {
+                factor: num(scaling.factor, 8),
+                low: num(scaling.low_freq_factor, 1),
+                high: num(scaling.high_freq_factor, 4),
+                original: num(scaling.original_max_position_embeddings, 8192)
+            }
+        } else if (kind !== "default") throw new Error(`transformer.config: rope scaling '${kind}' is not supported`)
     }
     const act = c.hidden_act || "silu"
     if (act !== "silu") throw new Error(`transformer.config: activation '${act}' is not supported (silu)`)
@@ -96,6 +109,7 @@ function config(json, overrides) {
         rms_norm_eps: num(c.rms_norm_eps, 1e-6),
         rope_theta: theta,
         rope_factor,
+        rope_llama3,
         tie_word_embeddings: !!c.tie_word_embeddings,
         vocab_size: c.vocab_size,
         prefix: o.prefix,
@@ -112,7 +126,9 @@ function load(sd, settings) {
     const prefix = s.prefix !== undefined && s.prefix !== null ? s.prefix : sd.has("model.embed_tokens.weight") ? "model." : ""
     const nn = ec.ml.nn
     const eps = {eps: s.rms_norm_eps}
-    const embed = s.embed === null ? null : nn.Embedding(sd, prefix + (s.embed || "embed_tokens"))
+    const embed_name = prefix + (s.embed || "embed_tokens")
+    // the table at the file's dtype in a quantizing load (bf16, half of f32's bytes), its rows given at the load's
+    const embed = s.embed === null ? null : nn.Embedding(sd, embed_name, {hold: "file"})
     const layers = []
     for (let i = 0; i < s.num_hidden_layers; i++) {
         const p = `${prefix}layers.${i}.`
@@ -142,21 +158,45 @@ function load(sd, settings) {
         })
     }
     const norm = nn.RMSNorm(sd, prefix + "norm", eps)
+    // The output head: lm_head, or the token embeddings when tied, multiplied quantized when held so (a GGUF's, or a
+    // quantizing load's), its rows for `vocab_rows` by Linear.rows.
     let lm_head = null
-    if (sd.has("lm_head.weight")) lm_head = sd.get("lm_head.weight")
-    else if (embed && (s.tie_word_embeddings || !s.vocab_size)) lm_head = embed.weight
-    // The rotary frequencies as transformers makes them, in f32: 1 / theta^(2i / head_dim).
+    if (sd.has("lm_head.weight")) lm_head = nn.Linear(sd, "lm_head")
+    else if (embed && (s.tie_word_embeddings || !s.vocab_size)) lm_head = nn.Linear(sd, embed_name)
+    // The rotary frequencies as transformers makes them, in f32: 1 / theta^(2i / head_dim); Llama 3's scaling as
+    // transformers' _compute_llama3_parameters, or a GGUF's own factors (rope_freqs.weight) as llama.cpp divides by them.
     const inv_freq = ec.ml.keep(
         ec.ml.scope(() => {
             const exps = ec.ml.arange(0, s.head_dim, 2, {dtype: "float32"}).div(s.head_dim)
-            return ec.ml
+            let f = ec.ml
                 .full([s.head_dim / 2], s.rope_theta)
                 .pow(exps)
                 .reciprocal()
                 .div(s.rope_factor)
+            if (s.rope_llama3) f = ec.ml.tensor(llama3_frequencies(f.to_array(), s.rope_llama3))
+            else if (sd.has("rope_freqs.weight")) f = f.div(sd.get("rope_freqs.weight").float())
+            return f
         })
     )
     return {settings: s, embed, layers, norm, lm_head, inv_freq}
+}
+
+// Llama 3's rotary scaling of `inv` (a Float32Array) as transformers computes it.
+function llama3_frequencies(inv, r) {
+    const low_wavelen = r.original / r.low
+    const high_wavelen = r.original / r.high
+    const out = new Float32Array(inv.length)
+    for (let i = 0; i < inv.length; i++) {
+        const f = inv[i]
+        const wavelen = (2 * Math.PI) / f
+        if (wavelen < high_wavelen) out[i] = f
+        else if (wavelen > low_wavelen) out[i] = f / r.factor
+        else {
+            const smooth = (r.original / wavelen - r.low) / (r.high - r.low)
+            out[i] = (1 - smooth) * (f / r.factor) + smooth * f
+        }
+    }
+    return out
 }
 
 // Rows of token ids as one id tensor and its mask, padded on `side` with `pad_id`.
@@ -197,9 +237,8 @@ function pick(hidden, at) {
 // Logits of `x (…, hidden)`: every token's, or only the token ids in `rows`.
 function logits(model, x, rows) {
     if (!model.lm_head) throw new Error("transformer.logits: the checkpoint has no output head")
-    let w = model.lm_head
-    if (rows) w = w.index_select(0, ec.ml.tensor(Uint32Array.from(rows)))
-    return ec.ml.F.linear(x, w)
+    const head = rows ? model.lm_head.rows(rows) : model.lm_head
+    return head.forward(x)
 }
 
 function new_cache(model, max_len) {

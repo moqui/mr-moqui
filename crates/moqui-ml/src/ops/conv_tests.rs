@@ -4,7 +4,7 @@
 use crate::tensor::{DType, Device, Tensor};
 
 use super::*;
-use crate::testdata::on_test_device;
+use crate::testdata::{on_test_device, test_device, tf32_atol};
 
 /// `conv1d_blocked` on the test device, read back to candle's CPU.
 fn ours(x: &Tensor, w: &Tensor, p: usize, s: usize, d: usize, g: usize, block: usize) -> Tensor {
@@ -56,7 +56,8 @@ fn a_dense_convolution_is_candles() {
         let ours = ours(&x, &w, p, 1, d, 1, block);
         let theirs = x.conv1d(&w, p, 1, d, 1).unwrap();
         let diff = max_diff(&ours, &theirs);
-        assert!(diff < 1e-5, "b {b} in {ci} out {co} l {l} k {k} p {p} d {d}: {diff}");
+        let tol = tf32_atol(1e-5, &test_device());
+        assert!(diff < tol, "b {b} in {ci} out {co} l {l} k {k} p {p} d {d}: {diff}");
     }
 }
 

@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What this crate's tests share (plans/Machine-Learning.md §2.1.1): a tone, the best correlation of two signals, and a
-//! WAV file built by hand.
+//! What this crate's tests share (plans/archive/Machine-Learning.md §2.1.1): a tone, the best correlation of two
+//! signals, and a WAV file built by hand.
 
 /// A tone at `hz`, `amplitude` peak, `n` samples at `rate`.
 pub(crate) fn tone(hz: f64, amplitude: f64, rate: u32, n: usize) -> Vec<i16> {

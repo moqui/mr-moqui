@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Settings, Phone (plans/archive/Comms-Framework.md §5.5, V2), the component Phone.xml serves in the qvue render mode. My numbers;
     then Voicemail: the greeting (Record with the microphone through MediaRecorder, then the browser decodes what it recorded
-    and sends it as a 48 kHz mono WAV, which the server keeps as Ogg Opus; or Upload a WAV or Ogg Opus file; Play; Use the
+    and sends it as a 48 kHz mono WAV, which the server keeps as Ogg Opus; or Upload a WAV or Ogg Opus file, any audio file with a media helper; Play; Use the
     default), the PIN (set or change, remove) with how to reach the box by phone, the email notice (the audio and the
     transcript in it each off unless turned on, with the warning that mail cannot be recalled), and the rings before
     voicemail. -->
@@ -42,10 +42,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-btn v-if="!recording" unelevated no-caps color="primary" icon="sym_o_mic" :label="t('Record')" :disable="busy" @click="startRecording"></q-btn>
                 <q-btn v-else unelevated no-caps color="negative" icon="sym_o_stop" :label="t('Stop') + ' (' + recordSeconds + ' s)'" @click="stopRecording"></q-btn>
                 <q-btn flat no-caps icon="sym_o_upload" :label="t('Upload a file')" :disable="busy || recording" @click="$refs.file.click()"></q-btn>
-                <input ref="file" type="file" accept=".wav,.ogg,.opus,audio/wav,audio/ogg" style="display:none" @change="fileChosen">
+                <input ref="file" type="file" :accept="anyAudio ? 'audio/*,.wav,.ogg,.opus,.mp3,.m4a,.aac,.flac,.amr' : '.wav,.ogg,.opus,audio/wav,audio/ogg'" style="display:none" @change="fileChosen">
                 <q-btn v-if="box.hasGreeting" flat no-caps icon="sym_o_delete" :label="t('Use the default greeting')" :disable="busy" @click="deleteGreeting"></q-btn>
             </div>
-            <div class="text-caption m-muted q-mt-xs">{{t('A WAV or Ogg Opus file of up to a minute.')}}</div>
+            <!-- with a media helper any audio file is taken (plans/archive/Media.md §2.5 "Phone audio") -->
+            <div class="text-caption m-muted q-mt-xs">{{anyAudio ? t('Any audio file of up to 10 MB; the first minute is kept, its loudness evened.') : t('A WAV or Ogg Opus file of up to a minute.')}}</div>
             <q-input v-if="!box.hasGreeting" v-model="form.greetingText" class="q-mt-sm" dense outlined autogrow type="textarea" maxlength="900"
                 :label="t('Or your greeting as text, spoken by the server')" style="max-width:600px"></q-input>
             <q-btn v-if="!box.hasGreeting" class="q-mt-xs" flat no-caps icon="sym_o_record_voice_over" :label="t('Save the text')" :disable="busy" @click="saveSettings"></q-btn>
@@ -107,7 +108,7 @@ module.exports = {
     name: 'PhoneSettings',
     data() {
         return { loaded: false, box: {}, myNumbers: [], accessNumbers: [], ringSeconds: 45, ringSecondsEach: 6, maxRings: 10,
-            pinMinDigits: 6, transcribeOn: false, phoneSupported: true, form: { notifyEmail: '', attachAudio: false, attachTranscript: false, rings: '', greetingText: '' },
+            pinMinDigits: 6, transcribeOn: false, phoneSupported: true, anyAudio: false, form: { notifyEmail: '', attachAudio: false, attachTranscript: false, rings: '', greetingText: '' },
             pin: '', recording: false, recordSeconds: 0, busy: false, stamp: Date.now() };
     },
     computed: {
@@ -148,6 +149,7 @@ module.exports = {
                 this.transcribeOn = !!json.transcribeOn;
                 this.pinMinDigits = json.pinMinDigits || 6;
                 this.phoneSupported = !!json.phoneSupported;
+                this.anyAudio = !!json.anyAudio;
                 this.loaded = true;
             }, () => { this.loaded = true; });
         },

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Mel filter banks and spectrograms (plans/Machine-Learning.md §2.1.1; §2.1.2, `audio.mel_filterbank`,
+//! Mel filter banks and spectrograms (plans/archive/Machine-Learning.md §2.1.1; §2.1.2, `audio.mel_filterbank`,
 //! `audio.mel_spectrogram`): torchaudio's `melscale_fbanks` and `MelSpectrogram`, with the HTK and Slaney scales and
 //! Slaney's area norm (librosa's defaults are the Slaney scale and norm), and the log-mel features of Whisper's feature
 //! extractor, which Qwen3-ASR uses (its `preprocessor_config.json`: 128 mels, `n_fft` 400, hop 160 at 16 kHz).

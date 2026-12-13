@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The MCP server's OAuth clients and the grants users gave them (docs/ai/MCP.md "OAuth"), with Revoke for a grant and
+    Delete for a client (and its grants). No code or token is shown: they are kept only as hashes. A user ends their own
+    grants from their devices. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="MCP OAuth" default-menu-index="15">
+
+    <transition name="revokeGrant"><service-call name="org.moqui.agent.McpOAuthServices.revoke#McpOAuthGrant"/>
+        <default-response url="."/></transition>
+    <transition name="deleteClient"><service-call name="org.moqui.agent.McpOAuthServices.delete#McpOAuthClient"/>
+        <default-response url="."/></transition>
+
+    <widgets>
+        <label text="Grants" type="h5"/>
+        <form-list name="GrantList" list="grantList" skip-form="true" header-dialog="true">
+            <entity-find entity-name="moqui.agent.AgentMcpOAuthGrant" list="grantList">
+                <search-form-inputs default-order-by="-approvedDate"/>
+                <select-field field-name="grantId,clientId,userId,accessLevelEnumId,approvedDate,lastUsedDate,refreshExpireDate,revokedDate"/></entity-find>
+            <field name="grantId"><header-field title="Grant"/><default-field><display/></default-field></field>
+            <field name="clientId"><header-field title="Client"><text-find size="10" hide-options="true"/></header-field><default-field>
+                <display-entity entity-name="moqui.agent.AgentMcpOAuthClient" key-field-name="clientId" text="${clientName || clientId}"/></default-field></field>
+            <field name="userId"><header-field title="User"><text-find size="8" hide-options="true"/></header-field><default-field>
+                <display-entity entity-name="moqui.security.UserAccount" key-field-name="userId" text="${username ?? userId}"/></default-field></field>
+            <field name="accessLevelEnumId"><header-field title="Access"/><default-field>
+                <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId"/></default-field></field>
+            <field name="approvedDate"><header-field title="Approved" show-order-by="true"/><default-field><display/></default-field></field>
+            <field name="lastUsedDate"><header-field title="Last Used" show-order-by="true"/><default-field><display/></default-field></field>
+            <field name="refreshExpireDate"><header-field title="Ends"/><default-field><display/></default-field></field>
+            <field name="revokedDate"><header-field title="Revoked"/><default-field><display/></default-field></field>
+            <field name="revoke"><header-field title=" "/><default-field>
+                <link condition="!revokedDate" url="revokeGrant" text="Revoke" link-type="hidden-form"
+                        confirmation="Revoke this grant? The client's access and refresh tokens stop at once.">
+                    <parameter name="grantId"/></link></default-field></field>
+            <field name="findButton"><header-field title="Find"><submit/></header-field><default-field><display text=" "/></default-field></field>
+        </form-list>
+
+        <label text="Clients" type="h5"/>
+        <form-list name="ClientList" list="clientList" skip-form="true" header-dialog="true">
+            <entity-find entity-name="moqui.agent.AgentMcpOAuthClient" list="clientList">
+                <search-form-inputs default-order-by="-createdDate"/>
+                <select-field field-name="clientId,clientName,clientIdUrl,redirectUrisJson,createdDate,lastUsedDate,registeredByAddress"/></entity-find>
+            <field name="clientId"><header-field title="Client"/><default-field><display/></default-field></field>
+            <field name="clientName"><header-field title="Name"><text-find size="10" hide-options="true"/></header-field><default-field><display/></default-field></field>
+            <field name="clientIdUrl"><header-field title="Metadata Document"/><default-field><display/></default-field></field>
+            <field name="redirectUrisJson"><header-field title="Redirect URIs"/><default-field><display/></default-field></field>
+            <field name="createdDate"><header-field title="Created" show-order-by="true"/><default-field><display/></default-field></field>
+            <field name="lastUsedDate"><header-field title="Last Used" show-order-by="true"/><default-field><display/></default-field></field>
+            <field name="registeredByAddress"><header-field title="Registered From"/><default-field><display/></default-field></field>
+            <field name="delete"><header-field title=" "/><default-field>
+                <link url="deleteClient" text="Delete" link-type="hidden-form"
+                        confirmation="Delete this client and revoke every grant its users gave it?">
+                    <parameter name="clientId"/></link></default-field></field>
+            <field name="findButton"><header-field title="Find"><submit/></header-field><default-field><display text=" "/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

@@ -269,29 +269,45 @@ impl Session {
                 Some(done) if self.index.forms.get(&done.form).is_some_and(|form| !form.writes) => String::new(),
                 _ => "Saved".to_string(),
             });
+        // The dialog the form was in, and whether it stays open (`keep-open`, plans/archive/MR-Upgrade-Framework.md F7) with the
+        // names of the fields that keep what the user typed (`keep-values`).
+        let dialog = submitted
+            .as_ref()
+            .and_then(|done| self.index.forms.get(&done.form))
+            .and_then(|form| {
+                self.index.order.iter().find_map(|item| match &item.scope {
+                    Scope::Dialog(id) if form.fields.contains(&item.node) => Some(id.clone()),
+                    _ => None,
+                })
+            });
+        let keep = dialog
+            .as_ref()
+            .and_then(|id| self.index.keep_open.get(id).map(|names| (id.clone(), names.clone())));
         if let Some(done) = &submitted {
-            self.edits.drop_keys(&done.keys);
+            let kept = keep
+                .as_ref()
+                .map(|(_, names)| self.kept_keys(&done.form, names))
+                .unwrap_or_default();
+            let dropped: Vec<String> = done.keys.iter().filter(|key| !kept.contains(key)).cloned().collect();
+            self.edits.drop_keys(&dropped);
+            for key in &dropped {
+                self.cursors.remove(key);
+                self.field_edits.remove(key);
+            }
             self.edits.clear_marks();
-            if !done.background_hide_id.is_empty() {
+            if !done.background_hide_id.is_empty() && keep.as_ref().is_none_or(|(id, _)| id != &done.background_hide_id)
+            {
                 let hide = done.background_hide_id.clone();
                 self.overlays
                     .retain(|overlay| overlay != &Overlay::Dialog(hide.clone()));
             }
         }
         // A saved row's editor, and a row action's selection, are done with. So is the dialog the form was in: in the
-        // browser the screen comes again and its dialogs are closed.
+        // browser the screen comes again and its dialogs are closed. A keep-open dialog stays, its form started again.
         self.overlays.retain(|overlay| !matches!(overlay, Overlay::Row(..)));
-        if let Some(done) = &submitted {
-            let dialog = self.index.forms.get(&done.form).and_then(|form| {
-                self.index.order.iter().find_map(|item| match &item.scope {
-                    Scope::Dialog(id) if form.fields.contains(&item.node) => Some(id.clone()),
-                    _ => None,
-                })
-            });
-            if let Some(dialog) = dialog {
-                self.overlays
-                    .retain(|overlay| overlay != &Overlay::Dialog(dialog.clone()));
-            }
+        if let Some(dialog) = dialog.as_ref().filter(|_| keep.is_none()) {
+            self.overlays
+                .retain(|overlay| overlay != &Overlay::Dialog(dialog.clone()));
         }
         if let Some(list) = submitted
             .as_ref()
@@ -313,19 +329,60 @@ impl Session {
             // A form whose background-reload-id names a dynamic container on screen: that container loads again,
             // and the rest of the screen, with its edits, stays.
             _ if !reload_id.is_empty() && self.reload_container(&reload_id) => {}
-            _ if !outcome.screen_url.is_empty() => {
+            // A keep-open dialog stays on this screen: the screen again, so its list shows what was saved.
+            _ if keep.is_none() && !outcome.screen_url.is_empty() => {
                 let mut location = Location::of_url(&outcome.screen_url);
                 location.parameters.extend(outcome.parameters.clone());
+                self.focus_after_submit(submitted.as_ref(), &location.path);
                 self.request_level(&location.path, location.parameters, Intent::Navigate { history: true });
             }
             // Staying here: the screen again, so it shows what was saved, as the web client does.
-            _ => self.reload(),
+            _ => {
+                if keep.is_none() {
+                    let path = self.path().to_string();
+                    self.focus_after_submit(submitted.as_ref(), &path);
+                }
+                self.reload();
+            }
+        }
+        // A keep-open dynamic dialog asks for its body again (its form as new, focused when it comes).
+        if let Some((id, _)) = &keep {
+            self.open_dynamic(id);
         }
         self.rebuild_focus();
+        // the first field of the dialog kept open (its focus-field first), for the next entry
+        if keep.is_some() {
+            let form = submitted.as_ref().map(|done| done.form.clone());
+            self.focus_first_field_in_scope(form.as_deref());
+        }
         if !text.is_empty() {
             self.set_message(text.clone(), false);
             self.after_level = Some(text);
         }
+    }
+
+    /// A form submitted whose answer is `path`: when that is this screen and the form has a `focus-field`, the cursor
+    /// goes back to that field when the screen arrives (the entry row, plans/archive/MR-Upgrade-Framework.md); else nothing.
+    fn focus_after_submit(&mut self, submitted: Option<&Submitted>, path: &str) {
+        let terminal_path = super::shell::terminal_url(path);
+        let here = path == self.path() || terminal_path == self.path();
+        self.focus_after = submitted
+            .and_then(|done| self.index.forms.get(&done.form))
+            .filter(|form| here && !form.focus_field.is_empty())
+            .map(|form| (self.path().to_string(), form.focus_field.clone()));
+    }
+
+    /// The edit keys of the fields of a form whose names are among `names` (a keep-open dialog's `keep-values`).
+    fn kept_keys(&self, form: &str, names: &[String]) -> Vec<String> {
+        let Some(form) = self.index.forms.get(form) else {
+            return Vec::new();
+        };
+        form.fields
+            .iter()
+            .filter_map(|id| self.index.fields.get(id))
+            .filter(|field| names.contains(&field.name))
+            .flat_map(forms::field_keys)
+            .collect()
     }
 
     pub(super) fn reset_form(&mut self, key: &str) {
@@ -409,9 +466,34 @@ impl Session {
                 }
             }
         } else if !value.is_empty() && !combo && !multiple && !known {
-            self.edits.set(field, String::new());
+            // a value the options do not hold goes: an edit after an edit, else where the screen starts (a start load
+            // leaves the screen unchanged)
+            if self.edits.is_dirty(field) {
+                self.edits.set(field, String::new());
+            } else {
+                self.edits.set_start(field, String::new());
+            }
+        }
+        // A drop-down left with no value takes the first choice where the browser's does (forms::takes_first): a value
+        // the screen starts with when the user has not touched it, else an edit as the choice that emptied it was.
+        let first = (!search && self.buffer(field).is_empty())
+            .then(|| {
+                self.field_widget(field)
+                    .and_then(|widget| forms::takes_first(widget, &choices))
+            })
+            .flatten();
+        if let Some(kept) = self.start_loads.get_mut(field) {
+            kept.clone_from(&choices);
         }
         self.index.set_choices(field, choices);
+        if let Some(first) = first {
+            if self.edits.is_dirty(field) {
+                self.edits.set(field, first);
+            } else {
+                self.edits.set_start(field, first);
+            }
+            self.after_edit(field);
+        }
         if let Some(Overlay::DropDown(drop)) = self.overlays.last_mut() {
             if drop.field == field {
                 drop.at = drop.at.min(self.index.choices(field).len().saturating_sub(1));

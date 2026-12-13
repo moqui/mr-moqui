@@ -45,7 +45,7 @@ hmac = { workspace = true }
 # SCRAM-SHA-256 verifiers of app passwords for XMPP (service/user_keys.rs, plans/archive/Comms-Framework.md §4.3).
 pbkdf2 = { workspace = true }
 base64 = { workspace = true }
-argon2 = { workspace = true }
+argon2 = { workspace = true, features = ["alloc", "getrandom", "password-hash"] }
 sha1 = { workspace = true }
 oxc_parser = { workspace = true }
 oxc_allocator = { workspace = true }
@@ -62,6 +62,9 @@ ironcalc = { workspace = true, optional = true }
 calamine = { workspace = true, optional = true }
 zip = { workspace = true }
 image = { workspace = true, optional = true }
+heifer = { workspace = true, optional = true }
+heifer-isobmff = { workspace = true, optional = true }
+moxcms = { workspace = true, optional = true }
 # ec.resource.readSqlite (script/host/sqlite.rs): reads an uploaded SQLite file. hooks for the query deadline, limits for
 # the size of a value.
 rusqlite = { workspace = true, optional = true, features = ["hooks", "limits"] }
@@ -70,7 +73,7 @@ pulldown-cmark = { workspace = true }
 flate2 = { workspace = true }
 tar = { workspace = true }
 # Web Push (the web-push feature).
-p256 = { workspace = true, optional = true, features = ["ecdh"] }
+p256 = { workspace = true, optional = true, features = ["ecdsa", "pkcs8", "pem", "std", "ecdh"] }
 hkdf = { workspace = true, optional = true }
 aes-gcm = { workspace = true, optional = true }
 
@@ -90,7 +93,7 @@ rustix = { workspace = true, features = ["mm"] }
 telemetry = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-proto", "dep:prost"]
 # The generated OTLP gRPC services, for the host's receiver.
 grpc = ["telemetry", "opentelemetry-proto/gen-tonic"]
-default = ["http", "cluster-tls", "image", "xlsx", "web-push", "backup-s3", "sqlite"]
+default = ["http", "cluster-tls", "image", "heic", "xlsx", "web-push", "backup-s3", "sqlite"]
 # remote-rest services, http resource locations, and the OpenSearch backend (blocking reqwest).
 http = ["moqui-lib/http", "moqui-lib/sigv4"]
 # The S3 transport and the age encryption of the embedded database backup mirror (service/backup_store.rs).
@@ -101,6 +104,8 @@ web-push = ["http", "dep:p256", "dep:hkdf", "dep:aes-gcm"]
 cluster-tls = ["dep:rcgen"]
 # org.moqui.impl.ImageServices (convert#Image) and elFinder thumbnails.
 image = ["dep:image"]
+# HEIC and HEIF read, never written, by the image module (service/images_heic.rs, plans/archive/Media.md §2.1).
+heic = ["image", "dep:heifer", "dep:heifer-isobmff", "dep:moxcms"]
 # The xlsx render mode, org.moqui.resource.SpreadsheetServices and moqui_core::workbook: calamine reads, the IronCalc
 # engine writes and calculates (plans/archive/IronCalc-DB.md).
 xlsx = ["dep:ironcalc", "dep:calamine"]

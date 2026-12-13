@@ -7,7 +7,7 @@
 
 mod cef_impl;
 // MR Moqui patch: the application's own screen picker (patches/README.md)
-pub use cef_impl::client::grant_next_desktop_capture;
+pub use cef_impl::client::{grant_next_desktop_capture, requesting_origin};
 mod devtools;
 mod dialog;
 /// The `Last Version` breadcrumb in the root cache path, and what a rollback to an older CEF

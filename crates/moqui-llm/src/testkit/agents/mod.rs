@@ -53,6 +53,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
+use crate::conf::ReasoningLevel;
 use crate::prompt::{build_tail, Surface, TailSpec};
 use crate::provider::fake;
 use crate::run::{self, in_tx, quietly, RunState, StartRequest};
@@ -92,12 +93,18 @@ pub struct EvalOptions {
     pub task_filter: Option<String>,
     /// Where the transcripts go: `<dir>/<spec>/<task>-<n>.jsonl`.
     pub out_dir: PathBuf,
+    /// The reasoning level of every agent run, over the agent's own (`--reasoning`); a live run's only.
+    pub reasoning: Option<ReasoningLevel>,
 }
 
 impl EvalOptions {
-    /// The profile's name in reports and the baseline's file name: the model id, or the replay's ([`replay_label`]).
+    /// The profile's name in reports and the baseline's file name: the model id, or the replay's ([`replay_label`]),
+    /// with `-<level>` when `--reasoning` set one, so each level has its own baseline.
     pub fn profile_label(&self) -> String {
-        self.mode.label()
+        match self.reasoning {
+            Some(level) => format!("{}-{}", self.mode.label(), level.as_str()),
+            None => self.mode.label(),
+        }
     }
 }
 
@@ -197,6 +204,7 @@ fn run_spec(
             spec: file.name.clone(),
             task: "(every task)".to_string(),
             slug: "load".to_string(),
+            role: String::new(),
             run: 1,
             outcome: TaskOutcome::Failed(vec![reason]),
             metrics: TaskMetrics::default(),
@@ -238,6 +246,9 @@ fn run_spec(
             let reasoning = profile::feature_reasoning(factory, &feature);
             rows.bind(factory, &feature, &target.model_id, reasoning.as_str())?;
             rows.lift_quota(factory)?;
+            if let Some(level) = options.reasoning {
+                rows.agent_reasoning(factory, &plan.spec.agent, level)?;
+            }
         }
         if let Err(error) = spec::phase(None, "setup") {
             fail_all(format!("the spec's setup failed: {error}"), on_result);
@@ -257,6 +268,7 @@ fn run_spec(
                 spec: file.name.clone(),
                 task: task.name.clone(),
                 slug: task.slug.clone(),
+                role: task.role.clone(),
                 run,
                 outcome: TaskOutcome::Passed,
                 metrics: TaskMetrics::default(),
@@ -705,6 +717,7 @@ impl TaskJob<'_> {
             metrics.prompt_tokens += spent.input;
             metrics.cached_tokens += spent.cached;
             metrics.completion_tokens += spent.output;
+            metrics.cost += turn.cost;
         }
         metrics
     }

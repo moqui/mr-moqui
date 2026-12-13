@@ -172,6 +172,8 @@ pub struct ShellInfo {
     pub quick_create: Vec<ShellAction>,
     /// The palette's actions.
     pub actions: Vec<ShellAction>,
+    /// The apps' `keymap` keys the terminal takes: the go-to chords (`g o`), in the order of the shell data.
+    pub keymap: Vec<ShellKey>,
     /// The tray's screens, each a label and a url: Today, Chat, Notifications.
     pub tray: Vec<(String, String)>,
     /// The badge counts: `today`, `chat`, `notifications`.
@@ -191,6 +193,116 @@ pub struct ShellAction {
     pub url: String,
     /// The app it comes from.
     pub app: String,
+    /// A quick create kind offered only while the screen shown has a record (`requiresRecord`).
+    pub requires_record: bool,
+}
+
+/// A chip of the title line: what a `shell-indicator` provider answers for the user (the browser's app bar chips,
+/// `/shellIndicators`), as the organization Marble works in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Indicator {
+    pub key: String,
+    pub label: String,
+    /// The longer text: the message line says it when the chip is followed, and the palette lists it.
+    pub title: String,
+    /// The screen the chip opens (`/qapps/...`), or empty.
+    pub url: String,
+}
+
+/// The chips of a `/shellIndicators` answer, and the topic prefixes of the pushes on which they are asked again.
+pub fn indicators_of(value: &serde_json::Value) -> (Vec<Indicator>, Vec<String>) {
+    let text = |item: &serde_json::Value, name: &str| {
+        item.get(name)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let chips = value
+        .get("indicators")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| !text(item, "key").is_empty() && !text(item, "label").is_empty())
+                .map(|item| Indicator {
+                    key: text(item, "key"),
+                    label: text(item, "label"),
+                    title: text(item, "title"),
+                    url: text(item, "url"),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let prefixes = value
+        .get("refreshOn")
+        .and_then(serde_json::Value::as_array)
+        .map(|rules| {
+            rules
+                .iter()
+                .map(|rule| text(rule, "topicPrefix"))
+                .filter(|prefix| !prefix.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    (chips, prefixes)
+}
+
+/// A go-to chord of an app's `keymap` (`<key keys="g o" label="Orders" screen="..."/>`): the key after `g`, and the
+/// screen it opens or the shell action it runs (docs/ui/TUI.md, Keys).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShellKey {
+    /// The key after `g`.
+    pub key: char,
+    pub label: String,
+    /// The screen's link (`/qapps/...`), or empty for an action.
+    pub url: String,
+    /// `palette` or `quickCreate` when there is no url.
+    pub action: String,
+    /// The app's name (`/qapps/<name>`) and its keymap's scope: a key of a scope other than `global` (or empty) acts
+    /// only while its app, or the app of the scope's name, is the current one.
+    pub app: String,
+    pub scope: String,
+}
+
+impl ShellKey {
+    /// The chord's key after `g`: a keymap's `keys` of two steps, `g` and one character, read as the browser's keymap
+    /// reads it (a letter in either case is the letter, `shift+p` is `P`). Any other keys (`ctrl+k`, a single letter, a
+    /// chord of another prefix) are the browser's alone.
+    pub fn chord_key(keys: &str) -> Option<char> {
+        let mut steps = keys.split_whitespace();
+        let (Some(first), Some(second), None) = (steps.next(), steps.next(), steps.next()) else {
+            return None;
+        };
+        if !first.eq_ignore_ascii_case("g") {
+            return None;
+        }
+        let (shift, second) = match second.split_once('+') {
+            Some((modifier, key)) if modifier.eq_ignore_ascii_case("shift") && !key.is_empty() => (true, key),
+            Some(_) if second != "+" => return None,
+            _ => (false, second),
+        };
+        let mut chars = second.chars();
+        let key = chars.next()?;
+        if chars.next().is_some() || key.is_whitespace() || key.is_control() {
+            return None;
+        }
+        Some(if shift {
+            key.to_ascii_uppercase()
+        } else {
+            key.to_ascii_lowercase()
+        })
+    }
+
+    /// Whether it acts while `app` (the first name under `/apps`) is the current app.
+    pub fn applies_in(&self, app: &str) -> bool {
+        self.is_global() || (!app.is_empty() && (self.app == app || self.scope == app))
+    }
+
+    /// A global key, which acts in every app: an app's own key of the same chord comes first.
+    pub fn is_global(&self) -> bool {
+        self.scope.is_empty() || self.scope == "global"
+    }
 }
 
 /// The counts of a `shellCounts` answer, or of the shell data's `counts`: each number by its name.
@@ -619,13 +731,15 @@ impl FakeLink {
         self.answers().shell = shell;
     }
 
-    /// Answer `Json` calls to `url` with `value`: for these `parameters`, or for any with an empty map.
+    /// Answer `Json` calls to `url` with `value`: for these `parameters`, or for any with an empty map. A later answer
+    /// for the same parameters takes the earlier one's place.
     pub fn answer_json(&self, url: &str, parameters: BTreeMap<String, String>, value: serde_json::Value) {
-        self.answers()
-            .json
-            .entry(url.to_string())
-            .or_default()
-            .push((parameters, value));
+        let mut answers = self.answers();
+        let list = answers.json.entry(url.to_string()).or_default();
+        match list.iter_mut().find(|(asked, _)| *asked == parameters) {
+            Some(found) => found.1 = value,
+            None => list.push((parameters, value)),
+        }
     }
 
     pub fn answer_raw(&self, url: &str, body: RawBody) {

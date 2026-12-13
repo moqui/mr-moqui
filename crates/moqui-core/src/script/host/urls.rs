@@ -38,6 +38,7 @@ pub(super) static SRI_URLS: &[Method] = &[
         make_url_by_type
     ),
     method!("sri", "isAnchorLink", [OptNode, Host], is_anchor_link),
+    method!("sri", "assetVersion", [Text], asset_version),
     method!("sri", "activeInCurrentMenu", [], Keep, active_in_current_menu),
 ];
 
@@ -99,6 +100,12 @@ fn with_render<T>(body: impl FnOnce(&RenderState) -> Result<T, crate::context::E
 fn build_url(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let path = call.text_or_empty(0);
     with_render(|state| urls::build_url(state, &path)).map(wrap)
+}
+
+/// `sri.assetVersion(path)`: the `?v=` of a static file of this site, empty for a path that is not one.
+fn asset_version(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let path = call.text_or_empty(0);
+    Ok(with_render(|state| urls::asset_version(state, &path))?.into())
 }
 
 fn build_url_from_target(call: &mut Call<'_>) -> Result<Ret, HostError> {

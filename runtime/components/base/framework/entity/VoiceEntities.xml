@@ -606,7 +606,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="IvrMenu" package="moqui.call" use="configuration" cache="never">
         <description>An auto attendant menu: a number routed to it (PhoneNumber PnrIvr), an option or a queue's fallback plays
             its prompt (promptLocation, Ogg Opus the admin uploaded under dbresource://moqui/call/prompt/; else promptText,
-            spoken by the model bound to speak and cached, plans/Machine-Learning.md §2.6; else a tone pattern) and takes the caller's key (maxDigits 1), or up to maxDigits keys ended by # (an extension). No key in
+            spoken by the model bound to speak and cached, plans/archive/Machine-Learning.md §2.6; else a tone pattern) and takes the caller's key (maxDigits 1), or up to maxDigits keys ended by # (an extension). No key in
             timeoutSeconds plays it again, up to maxRetries times, then the timeout target runs; a key no option has runs the
             invalid target (without one it counts as a retry). Outside its schedule (commsScheduleId) the closed target runs
             instead. Each target is a CallTarget (CtgUser, CtgGroup, CtgQueue, CtgMenu, CtgVoicemail, CtgNumber, CtgRepeat,
@@ -826,8 +826,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Texts sent a day, for the limits (VoicePolicy smsMaxPerUserPerDay, smsMaxPerDay, smsSystemMaxPerDay):
             counterKey is user:(userId), all (the users' texts in all), system (the sends with no user, counted apart, so
             users' texts cannot use up the budget of sign-in codes) or promo:(phoneNumber) (the promotional texts of one of
-            our numbers, smsMaxPromotionalPerNumber); dayDate the day in UTC (yyyy-MM-dd).</description>
-        <field name="counterKey" type="id" is-pk="true"/>
+            our numbers, smsMaxPromotionalPerNumber) or room:(chatRoomId) (a room's texts to its text members); dayDate the
+            day in UTC (yyyy-MM-dd). counterKey is id-long: a prefix and a 40-character id do not fit an id
+            (plans/Data-Model-Review.md, fault B13).</description>
+        <field name="counterKey" type="id-long" is-pk="true"/>
         <field name="dayDate" type="text-short" is-pk="true"/>
         <field name="sentCount" type="number-integer"/>
         <field name="lastSentDate" type="date-time"/>

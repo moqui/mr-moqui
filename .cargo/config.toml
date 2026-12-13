@@ -40,14 +40,15 @@ split-debuginfo = "unpacked"
 opt-level = 3
 debug = "line-tables-only"
 
-# The machine learning engine's own STFT, mel and sampling loops (plans/Machine-Learning.md §2.1, Build profile): at
-# level 0 they would be far too slow for the regression budget, so this one workspace crate builds optimized too.
+# The machine learning engine's own STFT, mel and sampling loops (plans/archive/Machine-Learning.md §2.1, Build
+# profile): at level 0 they would be far too slow for the regression budget, so this one workspace crate builds
+# optimized too.
 [profile.dev.package.moqui-ml]
 opt-level = 3
 
 # candle's matrix multiply (gemm and pulp, through moqui-ml): their debug assertions make it about 8x slower in dev and
-# test builds than in release (plans/Machine-Learning.md §2.1, M0b), so ML timings and the opt-in model tests would
-# measure the assertions, not the engine.
+# test builds than in release (plans/archive/Machine-Learning.md §2.1, M0b), so ML timings and the opt-in model tests
+# would measure the assertions, not the engine.
 [profile.dev.package.gemm]
 debug-assertions = false
 [profile.dev.package.gemm-common]

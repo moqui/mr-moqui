@@ -24,6 +24,11 @@ use super::{DType, Device, Error, Result, Tensor, WithDType};
 macro_rules! read {
     ($self:ident, $name:ident) => {
         match $self {
+            // read from a host copy where candle's GPU would launch a kernel it lacks (an i32 copy, an empty tensor)
+            #[cfg(any(feature = "cuda", feature = "metal"))]
+            Tensor::Candle(t) if $crate::tensor::gpu_lacks(&[t]) => {
+                Ok(t.to_device(&candle_core::Device::Cpu)?.$name::<T>()?)
+            }
             Tensor::Candle(t) => Ok(t.$name::<T>()?),
             #[cfg(feature = "burn")]
             Tensor::Burn(t) => Ok(t.to_candle_cpu()?.$name::<T>()?),
@@ -36,6 +41,16 @@ impl Tensor {
     #[inline]
     pub fn to_dtype(&self, dtype: DType) -> Result<Tensor> {
         match self {
+            // candle's CUDA and Metal cast from or to i32 and i16 on the host (no kernel of either)
+            #[cfg(any(feature = "cuda", feature = "metal"))]
+            Tensor::Candle(t)
+                if super::gpu_lacks(&[t])
+                    || (super::lacks_kernels(t.device())
+                        && matches!(dtype, DType::I32 | DType::I16)
+                        && dtype != self.dtype()) =>
+            {
+                super::on_candle_host(&[self], |h| h[0].to_dtype(dtype))
+            }
             Tensor::Candle(t) => Ok(Tensor::Candle(t.to_dtype(dtype.to_candle())?)),
             #[cfg(feature = "burn")]
             Tensor::Burn(t) if t.is_empty() => super::on_host(&[self], |h| h[0].to_dtype(dtype)),
@@ -49,7 +64,7 @@ impl Tensor {
     pub fn to_device(&self, device: &Device) -> Result<Tensor> {
         match (self, device) {
             (Tensor::Candle(t), Device::Cpu) => Ok(Tensor::Candle(t.to_device(&candle_core::Device::Cpu)?)),
-            (Tensor::Candle(t), Device::Candle(gpu)) => Ok(Tensor::Candle(t.to_device(gpu.as_candle())?)),
+            (Tensor::Candle(t), Device::Candle(gpu)) => Ok(Tensor::Candle(super::candle_onto(t, gpu.as_candle())?)),
             #[cfg(feature = "burn")]
             (Tensor::Burn(t), Device::Burn(d)) => Ok(Tensor::Burn(t.to_device(d)?)),
             #[cfg(feature = "burn")]

@@ -164,14 +164,17 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
         .map(|(agent, _)| agent.agent_id.clone());
     let conf = llm.conf();
     let transcribe = registry.bindings.contains_key("transcribe") && registry.resolve_feature("transcribe").is_ok();
+    let speak = registry.bindings.contains_key(crate::speak::FEATURE)
+        && registry.resolve_feature(crate::speak::FEATURE).is_ok();
     let username = moqui_core::user::current_username().ok().flatten();
-    let locale = moqui_core::user::locale().ok().flatten();
+    // the user's choice, else the browser's, else the server's (instance@default-locale), as every screen
+    let locale = Some(moqui_core::l10n::locale());
     Ok(json!({
         "user": {
             "userId": caller.user_id,
             "username": username,
             "locale": locale,
-            "timeZone": moqui_core::user::time_zone().ok().flatten(),
+            "timeZone": moqui_core::l10n::time_zone().iana_name().unwrap_or("UTC"),
             "weekStart": super::state::week_start(locale.as_deref().unwrap_or_default()),
         },
         "agents": agent_list,
@@ -188,13 +191,15 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             // dictation through the model bound to transcribe; else the browser's speech API only when the admin allows it
             "transcribe": transcribe,
             "browserDictation": !transcribe && conf.assist.browser_dictation,
+            // reading answers aloud through the model bound to speak (POST speak)
+            "speak": speak,
             "textActions": registry.resolve(&crate::registry::Want {
                 feature: Some("text-action"),
                 tier: Some(crate::conf::Tier::Fast),
                 ..crate::registry::Want::default()
             }).is_ok(),
             // what a Translate may target, the user's language first (the text action proposal's select)
-            "languages": languages(moqui_core::user::locale().ok().flatten().as_deref()),
+            "languages": languages(Some(&moqui_core::l10n::locale())),
             "saveSkill": caller.has_permission(crate::skills::learn::AUTHOR_PERMISSION),
             "memory": true,
             "admin": caller.has_permission("AgentAdmin"),
@@ -206,7 +211,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "maxFormValues": super::state::MAX_FORM_VALUES,
             "maxValueChars": super::state::MAX_VALUE_CHARS,
             "approvalTtlMinutes": conf.limits.approval_ttl_minutes,
-            "maxSteps": conf.limits.max_steps,
+            // the user's Turns allowed, else the conf's (an agent may set its own)
+            "maxSteps": crate::turns::user_turns(&caller.user_id, &conf.limits).unwrap_or(conf.limits.max_steps),
             "maxRunSeconds": conf.limits.max_run_seconds,
             "maxAttachmentBytes": conf.assist.max_attachment_bytes,
             "maxAttachments": conf.assist.max_attachments,
@@ -873,7 +879,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "queued": queued,
         },
         "canvas": super::canvas::conversation_canvas(caller, &conversation_id),
-        "context": context_meter(caller, &run_ids),
+        "context": context_meter(caller, &run_ids, text_of(&row, "agentId").as_deref()),
         "memory": memory_gate(caller, &conversation_id),
         "follow": {
             "clientId": follow_client,
@@ -884,9 +890,11 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
 }
 
 /// The context meter (plan 4.11): the tokens of the conversation's last model call (its prompt and its reply) against
-/// the window of its model: `{usedTokens, windowTokens, budgetTokens, percent, compactAt, modelId, estimated}`, or null
-/// before any call. A read that fails is logged and gives null.
-fn context_meter(caller: &Caller, run_ids: &[Value]) -> Json {
+/// the window of its model: `{usedTokens, windowTokens, budgetTokens, percent, compactAt, modelId, estimated,
+/// agentWindowTokens, short}`, or null before any call. `agentWindowTokens` is the window the conversation's agent needs
+/// (its `minContextWindow`), assumed when the model gives none; `short` is true when the model's own window is less. A
+/// read that fails is logged and gives null.
+fn context_meter(caller: &Caller, run_ids: &[Value], agent_id: Option<&str>) -> Json {
     if run_ids.is_empty() {
         return Json::Null;
     }
@@ -926,7 +934,14 @@ fn context_meter(caller: &Caller, run_ids: &[Value]) -> Json {
         .and_then(|id| registry.models.get(id))
         .map(|model| model.conf.clone());
     let model = model.unwrap_or_else(|| crate::conf::ModelConf::new("", "", ""));
-    let window = crate::tokens::Window::for_model(&model, None, false);
+    let agent_window = agent_id
+        .and_then(|id| {
+            quietly(|| crate::run::AgentDef::load(&caller.facade, id))
+                .ok()
+                .flatten()
+        })
+        .and_then(|agent| agent.min_context_window);
+    let window = crate::tokens::Window::for_agent(&model, None, false, agent_window);
     let percent = (used * 100).checked_div(window.budget).unwrap_or(0).min(999);
     json!({
         "usedTokens": used,
@@ -936,6 +951,8 @@ fn context_meter(caller: &Caller, run_ids: &[Value]) -> Json {
         "compactAt": window.high,
         "modelId": model_id,
         "estimated": text_of(call, "usageEstimated").as_deref() == Some("Y"),
+        "agentWindowTokens": agent_window,
+        "short": agent_window.is_some_and(|needed| window.context < needed),
     })
 }
 

@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `F.interpolate` (plans/Machine-Learning.md §2.1.2) over `(n, c, *spatial)`: `nearest` with PyTorch's source index
-//! (`floor(i * scale)`, the scale `1 / scale_factor` when one is given and `in / out` otherwise), and `linear`,
+//! `F.interpolate` (plans/archive/Machine-Learning.md §2.1.2) over `(n, c, *spatial)`: `nearest` with PyTorch's source
+//! index (`floor(i * scale)`, the scale `1 / scale_factor` when one is given and `in / out` otherwise), and `linear`,
 //! `bilinear` and `trilinear` as one separable linear pass per spatial dim, with or without `align_corners`. Each pass is
 //! an `index_select` and weights worked out here, so any number of spatial dims works the same way.
 

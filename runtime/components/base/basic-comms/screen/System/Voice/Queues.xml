@@ -53,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response url="."/>
     </transition>
-    <!-- the position prompt as text, spoken by the model bound to speak when there is no upload (plans/Machine-Learning.md §2.6) -->
+    <!-- the position prompt as text, spoken by the model bound to speak when there is no upload (plans/archive/Machine-Learning.md §2.6) -->
     <transition name="speakPositionPrompt">
         <service-call name="org.moqui.call.CallQueueServices.store#CallQueueAudio" in-map="{callQueueId:callQueueId, kind:'position', promptText:promptText || ''}"/>
         <default-response url="."/>
@@ -65,6 +65,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <actions><script><![CDATA[
         const L = (text) => ec.l10n.localize(text)
+        // which files an audio upload takes, for its help (plans/archive/Media.md §2.5 "Phone audio")
+        anyAudio = !!ec.service.sync().name('org.moqui.call.VoicemailServices.get#AudioUploadRule').disableAuthz().call()?.anyAudio
         const call = (name, parameters) => ec.service.sync().name(name).parameters(parameters || {}).requireNewTransaction(true).disableAuthz().call() || {}
         const enums = (enumTypeId) => Array.from(ec.entity.find('moqui.basic.Enumeration').condition('enumTypeId', enumTypeId).orderBy('sequenceNum')
             .disableAuthz().list()).map((e) => ({key: e.enumId, text: L(e.description)}))
@@ -146,7 +148,8 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                     <container-dialog id="AudioDialog_${callQueueId}" button-text="Audio" icon="sym_o_music_note" width="520" title="Hold music and position prompt of ${name}">
-                        <label type="p" text="Upload hold music you may use (WAV or Ogg Opus, at most a minute, looped), and a prompt played before the caller's place in the queue. Without them callers hear a tone pattern; Moqui ships no music or recorded speech." style="m-muted"/>
+                        <label type="p" text="Upload hold music you may use (WAV or Ogg Opus, at most a minute, looped), and a prompt played before the caller's place in the queue. Without them callers hear a tone pattern; Moqui ships no music or recorded speech." style="m-muted" condition="!anyAudio"/>
+                        <label type="p" text="Upload hold music you may use (any audio file of up to 10 MB; the first minute is kept, looped, its loudness evened), and a prompt played before the caller's place in the queue. Without them callers hear a tone pattern; Moqui ships no music or recorded speech." style="m-muted" condition="anyAudio"/>
                         <form-single name="UploadAudio" transition="uploadAudio">
                             <field name="callQueueId" from="callQueueId"><default-field><hidden/></default-field></field>
                             <field name="kind"><default-field title="Which"><drop-down><option key="music" text="Hold music"/><option key="position" text="Position prompt"/></drop-down></default-field></field>

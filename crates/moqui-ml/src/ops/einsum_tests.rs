@@ -17,7 +17,7 @@
 use crate::tensor::Tensor;
 
 use super::*;
-use crate::testdata::test_device;
+use crate::testdata::{test_device, tf32_atol};
 
 fn close(a: &Tensor, b: &Tensor) {
     let d = a
@@ -29,7 +29,7 @@ fn close(a: &Tensor, b: &Tensor) {
         .unwrap()
         .to_scalar::<f32>()
         .unwrap();
-    assert!(d < 1e-5, "differ by {d}");
+    assert!(d < tf32_atol(1e-5, &a.device()), "differ by {d}");
 }
 
 #[test]

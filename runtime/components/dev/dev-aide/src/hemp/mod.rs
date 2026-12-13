@@ -92,6 +92,8 @@ pub(crate) struct Set {
     pub dir: String,
     /// A site component (D17).
     pub site: bool,
+    /// The instance's own work: a site component, or one in a root developed here (not upstream).
+    pub own: bool,
     /// Its files are in the server's artifact index: a loaded component of a root that is no worktree.
     pub indexed: bool,
     /// It has a `hemp/` directory.
@@ -126,7 +128,8 @@ impl Set {
     }
 }
 
-/// Every component that has a `hemp/` set, and every site component (where a set may be started), in the roots'
+/// Every component that has a `hemp/` set, and every site component or one developed here (where a set may be
+/// started), in the roots'
 /// order: each loaded component, and in a plain root with no loaded component (an unloaded checkout, a test fixture)
 /// the root itself or a directory of it that holds `hemp/`, named for its directory.
 pub(crate) fn sets(context: &Context) -> Vec<Set> {
@@ -146,11 +149,12 @@ pub(crate) fn sets(context: &Context) -> Vec<Set> {
                 root_path: root.path.clone(),
                 dir: component.path.clone(),
                 site: component.site,
+                own: component.site || root.developed,
                 indexed: root.worktree_of.is_none(),
                 has_hemp: false,
             };
             set.has_hemp = set.hemp_dir().is_dir();
-            if set.has_hemp || set.site {
+            if set.has_hemp || set.own {
                 found.push(set);
             }
         }
@@ -167,6 +171,7 @@ fn unloaded_sets(root: &Root) -> Vec<Set> {
         root_path: root.path.clone(),
         dir,
         site: false,
+        own: root.developed,
         indexed: false,
         has_hemp: true,
     };
@@ -249,6 +254,7 @@ pub(crate) fn find_set(context: &Context, component: &str, root_id: &str) -> Res
                 root_path: root.path.clone(),
                 dir: loaded.path.clone(),
                 site: loaded.site,
+                own: loaded.site || root.developed,
                 indexed: root.worktree_of.is_none(),
                 has_hemp: false,
             };

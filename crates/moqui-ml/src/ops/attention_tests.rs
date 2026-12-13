@@ -18,7 +18,7 @@
 use crate::tensor::{DType, Device, Tensor};
 
 use super::*;
-use crate::testdata::{assert_close, on_test_device, tensor, test_device};
+use crate::testdata::{assert_close, half_dtype, on_test_device, tensor, test_device};
 
 fn t(name: &str) -> Tensor {
     tensor("ops", name)
@@ -108,10 +108,11 @@ fn takes_three_dims_and_half_precision() {
     let v = t("sdpa_v").squeeze(0).unwrap();
     let out = scaled_dot_product_attention(&q, &k, &v, &SdpaOptions::default()).unwrap();
     assert_close(&out, &t("sdpa_plain").squeeze(0).unwrap(), 1e-5, 1e-5, "3-d");
-    let bf = |x: &Tensor| x.to_dtype(DType::BF16).unwrap();
-    let out = scaled_dot_product_attention(&bf(&q), &bf(&k), &bf(&v), &SdpaOptions::default()).unwrap();
-    assert_eq!(out.dtype(), DType::BF16);
-    assert_close(&out, &t("sdpa_plain").squeeze(0).unwrap(), 3e-2, 3e-2, "bf16");
+    let half = half_dtype(&q.device());
+    let h = |x: &Tensor| x.to_dtype(half).unwrap();
+    let out = scaled_dot_product_attention(&h(&q), &h(&k), &h(&v), &SdpaOptions::default()).unwrap();
+    assert_eq!(out.dtype(), half);
+    assert_close(&out, &t("sdpa_plain").squeeze(0).unwrap(), 3e-2, 3e-2, "half precision");
 }
 
 #[test]
@@ -195,6 +196,52 @@ fn a_left_padded_batch_stays_finite_through_two_layers() {
 
 fn random(shape: &[usize], seed: u64) -> Tensor {
     crate::ops::randn(shape, &mut crate::ops::Sampler::new(seed), DType::F32, &Device::Cpu).unwrap()
+}
+
+/// A decode's steps: one query against a growing number of keys, past four times the queries, and eight queries against
+/// a few keys, on the test device as on candle's CPU. On Burn's CUDA, the flash kernel autotune picked on the first
+/// steps could not launch on the later ones.
+#[test]
+fn a_decodes_growing_keys_match_the_cpu_at_every_step() {
+    let q = random(&[1, 2, 1, 16], 4);
+    let k_all = random(&[1, 2, 9, 16], 5);
+    let v_all = random(&[1, 2, 9, 16], 6);
+    let q_d = on_test_device(&q);
+    for n in 1..=9 {
+        let (k, v) = (k_all.narrow(2, 0, n).unwrap(), v_all.narrow(2, 0, n).unwrap());
+        let (k_d, v_d) = (on_test_device(&k), on_test_device(&v));
+        for causal in [Causal::None, Causal::BottomRight] {
+            let opts = SdpaOptions {
+                causal,
+                ..Default::default()
+            };
+            let expected = scaled_dot_product_attention(&q, &k, &v, &opts).unwrap();
+            let got = scaled_dot_product_attention(&q_d, &k_d, &v_d, &opts).unwrap();
+            assert_close(
+                &got,
+                &on_test_device(&expected),
+                1e-5,
+                1e-5,
+                &format!("{n} keys, {causal:?}"),
+            );
+        }
+    }
+    // eight queries against fewer keys than a quarter of them, and then more (no causal mask: each query sees them all)
+    let q = random(&[1, 2, 8, 16], 7);
+    let q_d = on_test_device(&q);
+    for n in 1..=3 {
+        let (k, v) = (k_all.narrow(2, 0, n).unwrap(), v_all.narrow(2, 0, n).unwrap());
+        let opts = SdpaOptions::default();
+        let expected = scaled_dot_product_attention(&q, &k, &v, &opts).unwrap();
+        let got = scaled_dot_product_attention(&q_d, &on_test_device(&k), &on_test_device(&v), &opts).unwrap();
+        assert_close(
+            &got,
+            &on_test_device(&expected),
+            1e-5,
+            1e-5,
+            &format!("8 queries, {n} keys"),
+        );
+    }
 }
 
 /// On candle's CPU the direct path against the general one; on another device, the device's attention against the

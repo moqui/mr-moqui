@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Rotary position embeddings (plans/Machine-Learning.md §2.1.1; §2.1.2, `F.rope`, ours): the rotation styles in use,
-//! on candle-nn's fused kernels.
+//! Rotary position embeddings (plans/archive/Machine-Learning.md §2.1.1; §2.1.2, `F.rope`, ours): the rotation styles
+//! in use, on candle-nn's fused kernels.
 //!
 //! - [`RopeStyle::Half`]: GPT-NeoX's, the pairs `(x[i], x[i + d/2])`, which Hugging Face's `rotate_half` gives and
 //!   Qwen3 and Llama use there.

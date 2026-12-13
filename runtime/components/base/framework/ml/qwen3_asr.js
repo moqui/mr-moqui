@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// Qwen3-ASR, mode `stt` (plans/Machine-Learning.md §2.1.3, §2.6; D32: it serves both `transcribe` and
+// Qwen3-ASR, mode `stt` (plans/archive/Machine-Learning.md §2.1.3, §2.6; D32: it serves both `transcribe` and
 // `transcribe-live`), ported from the reference's inference (qwen_asr: Qwen3ASRModel.transcribe and its utils).
 //
 // - The prompt is the checkpoint's chat template with a system turn of the `context` setting (empty by default) and
@@ -60,6 +60,8 @@
 //   where the reference decodes them to text and its prompt is tokenized again.
 // - A partial waits for at least as much new audio as the last one took to compute, so pushes never back up behind a
 //   slow device.
+// - A push of no audio asks for the partial now, whatever came since the last one (the speech worker's, when its
+//   speaker pauses): `finish` with no audio after it then gives that text without computing it again.
 // - Past `stream_max_seconds` (15 s, at least 2 s) the audio before the quietest 100 ms of the window's last 10 s is
 //   transcribed as a final segment, by itself, and dropped, so a stream holds at most that much audio; a partial of what
 //   is left follows at once. The committed text can differ from what the partials showed for that audio (it is
@@ -68,7 +70,9 @@
 //
 // Settings (the catalog's `settings`): `max_new_tokens` (512, the reference's), `max_chunk_seconds` (30), `context`
 // (""), `partial_ms` (1000), `stream_max_seconds` (15), `dtype` (the weights' dtype for ec.ml.load; none: f32 on a
-// CPU), `transformer` (overrides of the text model's config).
+// CPU), `quantize` (ec.ml.load's: `q8_0` multiplies the linear weights at 8 bits on candle's CPU, twice as fast with
+// the same transcripts, plans/archive/Machine-Learning.md D35; the catalog sets it), `transformer` (overrides of the
+// text model's config).
 (() => {
     const ml = ec.ml
     const T = ml.require("lib/transformer.js")
@@ -410,11 +414,21 @@
         return {forced: language_name(o.language), context: model.context}
     }
 
+    /** ec.ml.load's options from the settings: the dtype and the quantization asked for. */
+    function load_options(c) {
+        const o = {}
+        if (c.dtype) o.dtype = c.dtype
+        if (c.quantize) o.quantize = c.quantize
+        return o
+    }
+
     function load(weights, conf) {
         const c = conf || {}
         const json = ml.read_json(file(weights, "config.json"))
         const thinker = json.thinker_config || json
-        const sd = ml.load(file(weights, "model.safetensors"), c.dtype ? {dtype: c.dtype} : {})
+        // one file (0.6B), or an index and its shards beside it (1.7B)
+        const index = weights.files["model.safetensors.index.json"]
+        const sd = ml.load(index || file(weights, "model.safetensors"), load_options(c))
         const encoder = AE.load(sd, json)
         const text_sd = sd.has("thinker.model.embed_tokens.weight") ? sd.prefix("thinker.") : sd
         const tf = T.load(text_sd, T.config(thinker.text_config || thinker, c.transformer))
@@ -439,7 +453,7 @@
             eos,
             audio_pad: given(thinker.audio_token_id) ? thinker.audio_token_id : id("<|audio_pad|>"),
             device: tf.norm.weight.device,
-            dtype: tf.embed.weight.dtype,
+            dtype: tf.norm.weight.dtype,
             max_new_tokens: setting("max_new_tokens", 512),
             max_chunk: at_least(setting("max_chunk_seconds", 30)),
             context: String(setting("context", "")),
@@ -533,7 +547,9 @@
 
         return {
             push(pcm) {
-                append(pcm)
+                // a push of no audio asks for the text now (the speaker paused), so a finish with nothing new reuses it
+                const now = pcm.length === 0
+                if (!now) append(pcm)
                 let changed = false
                 while (s.len > model.stream_max) {
                     commit()
@@ -541,7 +557,7 @@
                 }
                 // at least partial_ms of new audio, and as much as the last partial took to compute
                 const wanted = Math.max(model.partial, Math.round((s.took * RATE) / 1000))
-                if (s.len >= MIN_SAMPLES && (changed || s.since >= wanted)) {
+                if (s.len >= MIN_SAMPLES && (changed || s.since >= wanted || (now && s.since > 0))) {
                     s.current = current()
                     changed = true
                 }

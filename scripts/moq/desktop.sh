@@ -82,13 +82,14 @@ need_cef_build_tools() {
 }
 
 task_desktop() {
-    local command=dev release=
+    local command=dev release= no_gpl_helper=
     local -a cargo_args
     cargo_args=()
     while [ $# -gt 0 ]; do
         case $1 in
             dev | build) command=$1 ;;
             --release) release=1 ;;
+            --no-gpl-helper) no_gpl_helper=0 ;;
             --)
                 shift
                 cargo_args+=("$@")
@@ -124,7 +125,21 @@ task_desktop() {
         stage_client_shell "$ROOT/target/desktop-shell"
         stage_desktop_sidecar "$ROOT/target/desktop-bin"
         stage_desktop_notices "$app/Cargo.lock" "$ROOT/target/desktop-notices"
-        tauri_args+=(--config '{"bundle":{"resources":{"../../target/desktop-runtime/":"runtime/","../../target/desktop-shell/":"shell-assets/","../../target/desktop-notices/":"notices/"},"externalBin":["../../target/desktop-bin/moqui"]}}')
+        # the GPL helper beside the sidecar, where the server looks for it, built as a package's (its media subcommand
+        # too), with its source offer in the notices; unless --no-gpl-helper or MOQ_PACKAGE_GPL_HELPER=0
+        # (plans/archive/Media.md D30)
+        local external='"../../target/desktop-bin/moqui"'
+        # the built-in engine's CPU helper (Metal on a Mac) beside the app's executable and the sidecar, where the node
+        # in either looks for it (plans/archive/ML-Helper.md H-5)
+        stage_desktop_ml_helper "$ROOT/target/desktop-bin"
+        external="$external,\"../../target/desktop-bin/moqui-ml-helper\""
+        if gpl_helper_packaged release "$no_gpl_helper"; then
+            stage_desktop_gpl_helper "$ROOT/target/desktop-bin" "$ROOT/target/desktop-notices"
+            external="$external,\"../../target/desktop-bin/moqui-gpl-helper\""
+        else
+            run_cmd rm -f "$ROOT/target/desktop-bin"/moqui-gpl-helper-* "$ROOT/target/desktop-notices/moqui-gpl-helper-SOURCE-OFFER.txt"
+        fi
+        tauri_args+=(--config '{"bundle":{"resources":{"../../target/desktop-runtime/":"runtime/","../../target/desktop-shell/":"shell-assets/","../../target/desktop-notices/":"notices/"},"externalBin":['"$external"']}}')
         local updater
         updater=$(desktop_updater_config) || exit 1
         [ -z "$updater" ] || tauri_args+=(--config "$updater")
@@ -157,6 +172,11 @@ task_desktop() {
     fi
     if [ "$command" = dev ] && [ "$(uname -s)" = Linux ]; then
         desktop_dev_sandbox "$app" "$release" ${cargo_args[@]+"${cargo_args[@]}"}
+    fi
+    if [ "$command" = dev ] && [ "${MOQ_ML_HELPER:-}" != 0 ]; then
+        # the CPU ML helper beside the dev app's executable (target/debug, or target/release with --release), where its
+        # node looks for it to run local models: a cargo no-op when it is fresh (MOQ_ML_HELPER=0 skips it)
+        build_ml_helper "$([ -n "$release" ] && echo release || echo debug)" ${cargo_args[@]+"${cargo_args[@]}"}
     fi
     (cd "$app" && tauri_cli "$command" ${tauri_args[@]+"${tauri_args[@]}"} -- ${cargo_args[@]+"${cargo_args[@]}"}) \
         || die "cargo tauri $command failed"
@@ -290,7 +310,7 @@ ANDROID_AVD_DEFAULT=moqui-36
 ANDROID_AVD_API=36
 
 task_android() {
-    local command= release= window= phone=
+    local command= release= window= phone= nospeech=
     local -a tauri_args
     tauri_args=()
     while [ $# -gt 0 ]; do
@@ -298,6 +318,8 @@ task_android() {
             --release) release=1 ;;
             --window) window=1 ;;
             --phone) phone=1 ;;
+            --speech) ;; # the default since D40
+            --no-speech) nospeech=1 ;;
             --)
                 shift
                 tauri_args+=("$@")
@@ -321,6 +343,7 @@ task_android() {
     case $command in emulator | init) [ -z "$release" ] || warn "--release is ignored for $command" ;; esac
     [ "$command" = emulator ] || [ -z "$window" ] || warn "--window is ignored for $command"
     case $command in emulator | init) [ -z "$phone" ] || warn "--phone is ignored for $command" ;; esac
+    case $command in emulator | init) [ -z "$nospeech" ] || warn "--no-speech is ignored for $command" ;; esac
     # The SDK, the JDK, and for a build the NDK and its compilers; the emulator needs only the SDK.
     local ANDROID_ENV_NO_NDK=
     [ "$command" != emulator ] || ANDROID_ENV_NO_NDK=1
@@ -384,6 +407,12 @@ task_android() {
         info "The phone APK: $MOQUI_ANDROID_APP_ID (\"$MOQUI_ANDROID_APP_LABEL\"), with the SIM texts and the phone app"
         # cargo tauri android dev starts the Tauri identifier's package (org.moqui.mobile), not this one
         [ "$command" != dev ] || warn "dev starts org.moqui.mobile: for the phone APK use build, then adb install"
+    fi
+    if [ -n "$nospeech" ] && [ "$command" != init ]; then
+        # Dictation and reading aloud on the phone (plans/archive/Machine-Learning.md §2.10, M9) are the app's default
+        # feature (D40); this leaves the built-in engine out (the app has no other default feature)
+        tauri_args+=(--no-default-features)
+        info "Without speech on the device (the shell uses the server's)"
     fi
     [ -n "$phone" ] || [ "$command" = init ] || android_without_phone "$app"
     if [ "$command" = build ] && [ -n "$release" ]; then
@@ -704,20 +733,59 @@ stage_desktop_notices() {
 # The moqui binary a bundled desktop app runs as its sidecar node (crates/moqui-desktop/src/node/sidecar.rs), in $1 as
 # moqui-<host triple>, the name bundle.externalBin looks for; the bundle puts it beside the app's executable as moqui,
 # and the .deb installs it as /usr/bin/moqui.
-# It is the Maximal package's binary, the package the app links, built first so it is not stale.
+# It is the Maximal package's binary, the package the app links, built first so it is not stale, with the CPU ML helper
+# beside it (stage_desktop_ml_helper).
 stage_desktop_sidecar() {
     local stage=$1 bin triple
-    bin=$(moqui_binary release) || exit 1
+    bin=$(ML_HELPER_NEEDED=1 moqui_binary release) || exit 1
     triple=$(rustc -vV | sed -n 's/^host: //p')
     [ -n "$triple" ] || die "could not get the host target triple from rustc -vV"
     run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
     run_cmd cp "$bin" "$stage/moqui-$triple" || die "could not stage $(rel "$bin") for the bundle"
 }
 
+# The ML helper (the Maximal package's CPU helper, built with the sidecar by stage_desktop_sidecar; Metal and Accelerate
+# on macOS) in $1 as moqui-ml-helper-<host triple> (.exe on Windows), the name bundle.externalBin looks for, so the
+# bundle puts it beside the app's executable and the sidecar moqui: the node in either runs the built-in engine in it,
+# found beside its executable.
+stage_desktop_ml_helper() {
+    local stage=$1 helper triple
+    helper=$(ml_helper_beside "$(binary_path release)") || exit 1
+    triple=$(rustc -vV | sed -n 's/^host: //p')
+    [ -n "$triple" ] || die "could not get the host target triple from rustc -vV"
+    run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
+    run_cmd cp "$helper" "$stage/$(desktop_ml_helper_name "$triple")" || die "could not stage $(rel "$helper") for the bundle"
+}
+
+# The helper's name in the bundle's staging for the target triple $1: moqui-ml-helper-<triple>, .exe for Windows.
+desktop_ml_helper_name() {
+    case $1 in
+        *-windows-*) printf 'moqui-ml-helper-%s.exe\n' "$1" ;;
+        *) printf 'moqui-ml-helper-%s\n' "$1" ;;
+    esac
+}
+
+# The GPL helper (the Maximal package's, built by gpl_helper_for_package) in $1 as moqui-gpl-helper-<host triple>,
+# the name bundle.externalBin looks for, so the bundle puts it beside the sidecar moqui, which looks for it there; its source
+# offer (GPL-3.0 §6) in the notices $2.
+stage_desktop_gpl_helper() {
+    local stage=$1 notices=$2 helper triple suffix=''
+    helper=$(gpl_helper_for_package release) || exit 1
+    triple=$(rustc -vV | sed -n 's/^host: //p')
+    [ -n "$triple" ] || die "could not get the host target triple from rustc -vV"
+    ! moq_on_windows || suffix=.exe
+    run_cmd mkdir -p "$stage" "$notices" || die "could not create $(rel "$stage")"
+    run_cmd cp "$helper" "$stage/moqui-gpl-helper-$triple$suffix" || die "could not stage $(rel "$helper") for the bundle"
+    dry_run || gpl_helper_source_offer "$notices/moqui-gpl-helper-SOURCE-OFFER.txt" "$helper" ||
+        die "could not write the GPL helper's source offer"
+}
+
 # The client's shell, in $1, in the layout moqui_client::assets reads (crates/moqui-client/src/assets.rs): the shell's
 # page and scripts as shell/, and the webroot's client and the libraries the shell loads as webroot/js, webroot/css and
-# webroot/libs/<id>. Both apps carry it: a desktop bundle in its resources (target/desktop-shell), the mobile app
-# embedded as its Tauri assets (target/mobile-shell, its frontendDist).
+# webroot/libs/<id>; and the framework's model scripts with their catalog as ml/, which speech on the device runs
+# (moqui_client::speech, plans/archive/Machine-Learning.md §2.10): versioned with the app, only the weights are
+# downloaded. Both apps carry it: a desktop bundle in its resources (target/desktop-shell), the mobile app embedded as
+# its Tauri assets (target/mobile-shell, its frontendDist).
 stage_client_shell() {
     ensure_js
     js_report_fonts || return 1
@@ -734,6 +802,8 @@ stage_client_shell() {
         run_cmd rsync -a --delete --delete-excluded --exclude '.DS_Store' --exclude '/vault/' "$webroot/$lib/" "$stage/webroot/$lib/" \
             || die "could not stage webroot/$lib"
     done
+    run_cmd rsync -a --delete --exclude '.DS_Store' "$ROOT/runtime/$BASE_SET/framework/ml/" "$stage/ml/" \
+        || die "could not stage the framework's model scripts"
     local part files
     while IFS= read -r lib; do
         case $lib in '' | '#'*) continue ;; esac
@@ -776,8 +846,8 @@ stage_desktop_runtime() {
             --exclude '/*/*/plan/' --exclude '/*/*/plans/')
         if [ -d "$RUNTIME_DIR/$name" ]; then
             # never the GPL helper (docs/Build-Test.md, The GPL helper), should a copy be put in the runtime
-            run_cmd rsync -a --delete --exclude .git --exclude target --exclude '.DS_Store' --exclude mr-gpl-helper \
-                --exclude mr-gpl-helper.exe ${no_tests[@]+"${no_tests[@]}"} \
+            run_cmd rsync -a --delete --exclude .git --exclude target --exclude '.DS_Store' --exclude moqui-gpl-helper \
+                --exclude moqui-gpl-helper.exe ${no_tests[@]+"${no_tests[@]}"} \
                 "$RUNTIME_DIR/$name/" "$stage/$name/" || die "could not stage runtime/$name"
         else
             run_cmd rm -rf -- "${stage:?}/$name"
@@ -913,7 +983,9 @@ on Chromium (CEF). The node runs in the app's own process, or as the moqui binar
 configurations 1 and 2). With MOQUI_DESKTOP_NODE=client, or the tray's client item, there is no node:
 the app is a client of a remote server, with its bundled shell in crates/moqui-desktop/shell
 (configuration 3), whose files build stages in the bundle too. dev's sidecar is target/release/moqui, else target/debug/moqui (./moq build);
-build puts the Maximal binary in the bundle. It first writes target/moqui-app, the crate that links
+build puts the Maximal binary in the bundle, with the built-in engine's CPU helper, moqui-ml-helper
+(Metal on a Mac), beside it and the app, and the GPL helper, moqui-gpl-helper, beside it; dev builds that helper beside the dev app in target/debug
+(target/release with --release), unless MOQ_ML_HELPER=0. It first writes target/moqui-app, the crate that links
 the framework and the component crates, which the app depends on. It needs the Tauri CLI of the same
 version, from cargo:
 
@@ -940,6 +1012,9 @@ and the app has no updates:
 
 Options:
       --release        Optimized (build always is)
+      --no-gpl-helper  build: leave out the GPL helper, which the bundle otherwise carries beside the
+                       sidecar (target/release/moqui-gpl-helper, built with its media subcommand) with
+                       its source offer in the notices; also MOQ_PACKAGE_GPL_HELPER=0
 EOF
 }
 
@@ -970,6 +1045,11 @@ so it installs beside the default APK, whose id (MOQUI_ANDROID_DEFAULT_APP_ID, d
 org.moqui.mobile) it looks for. A release makes both: build --release, then build --release
 --phone. Native push needs the phone APK's id in google-services.json too.
 
+Speech on the device is in every build (cargo feature speech, the app's default; plans/archive/Machine-Learning.md
+§2.10, D40): dictation and reading aloud by the built-in engine on the CPU while the app is in front,
+its models downloaded as the person allows. --no-speech leaves it out (about 20 MB less in the APK);
+the shell then uses the server's speech.
+
 A release build is signed with the upload key from these variables, else it is unsigned (with a
 warning: an unsigned APK does not install, and Play takes only a signed AAB):
 
@@ -997,6 +1077,7 @@ against on its first build. See crates/moqui-mobile/README.md.
 Options:
       --release        Optimized, for dev and build
       --phone          dev and build: the phone APK (the SIM texts and the default phone app)
+      --speech         dev and build: speech on the device (dictation and reading aloud, off by default)
       --window         emulator: show the emulator's window
 EOF
 }

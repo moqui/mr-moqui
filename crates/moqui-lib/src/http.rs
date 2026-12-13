@@ -909,6 +909,20 @@ fn redirect_policy(max: usize, any_host: bool, guard: AddressGuard) -> reqwest::
 }
 
 /// `scheme://host/path` with no user, password, or query, for messages and logs.
+/// Whether a request's error is one its receiver never got: the connection could not be made (or the request could not
+/// be built), so sending it again cannot do its work twice. A timeout or a connection lost after the request went out is
+/// not: the receiver may have acted on it.
+pub fn never_sent(error: &Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if let Some(http) = cause.downcast_ref::<reqwest::Error>() {
+            return http.is_connect() || http.is_builder();
+        }
+        source = cause.source();
+    }
+    false
+}
+
 pub fn redacted(url: &str) -> String {
     match reqwest::Url::parse(url) {
         Ok(parsed) => {

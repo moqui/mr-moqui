@@ -819,3 +819,83 @@ fn unknown_ci_tokens_count_toward_their_own_ban() {
     guard.record(client, Event::CiTokenFailure);
     assert_eq!(status(&guard, "203.0.113.60", "GET", "/"), 403, "banned at four");
 }
+
+#[test]
+fn load_shedding_enforces_503_with_headers_exempts_probes_and_never_bans() {
+    let guard = guard(
+        r#"<web-protection enabled="true">
+            <load-shedding mode="enforce" cpu-trip="0.85" cpu-release="0.65" cpu-alpha="1.0"
+                queue-wait-trip-ms="2000" queue-wait-release-ms="500" step-seconds="7" retry-after="9"/>
+            <ban name="abuse" events="rate-limited,denied" threshold="2" seconds="60" duration="300"/>
+            <client-rule name="loopback" action="exempt" cidr="127.0.0.0/8,::1"/>
+        </web-protection>"#,
+        "",
+    );
+    let surger = ip("203.0.113.71");
+    let steady = ip("203.0.113.72");
+    let loopback = ip("127.0.0.1");
+    let headers = HeaderMap::new();
+    for _ in 0..50 {
+        assert!(guard.check_load(surger, "", "/apps", &headers).is_ok());
+    }
+    for _ in 0..5 {
+        assert!(guard.check_load(steady, "", "/apps", &headers).is_ok());
+    }
+    guard.tick_shedder(std::time::Instant::now(), Some(0.95));
+
+    // Surger is shed with 503 + Retry-After + X-Moqui-Overload, while steady passes.
+    let Err(refused) = guard.check_load(surger, "", "/apps", &headers) else {
+        panic!("surger should be shed");
+    };
+    assert_eq!(refused.response.status(), 503);
+    assert_eq!(
+        refused.response.headers().get(axum::http::header::RETRY_AFTER).unwrap(),
+        "9"
+    );
+    assert_eq!(
+        refused
+            .response
+            .headers()
+            .get(crate::shed::OVERLOAD_HEADER)
+            .unwrap(),
+        crate::shed::OVERLOAD_VALUE
+    );
+    assert!(guard.check_load(steady, "", "/apps", &headers).is_ok());
+
+    // Probes, OTLP ingest routes (shed by IngestKey) and exempt loopback clients are never shed here.
+    for path in ["/health", "/metrics", "/v1/traces", "/v1/recovery"] {
+        assert!(guard.check_load(surger, "", path, &headers).is_ok(), "{path}");
+    }
+    assert!(guard.check_load(loopback, "", "/apps", &headers).is_ok());
+
+    // Repeated load shedding never triggers a ban.
+    for _ in 0..5 {
+        assert!(guard.check_load(surger, "", "/apps", &headers).is_err());
+    }
+    assert_eq!(status(&guard, "203.0.113.71", "GET", "/apps"), 200);
+
+    // Shadow mode notes the decision without refusing.
+    let shadow = guard_conf(
+        r#"<web-protection enabled="true">
+            <load-shedding mode="shadow" cpu-trip="0.85" cpu-release="0.65" cpu-alpha="1.0"/>
+        </web-protection>"#,
+        "",
+    );
+    guard.replace_conf(shadow);
+    guard.tick_shedder(std::time::Instant::now() + std::time::Duration::from_secs(1), Some(0.95));
+    let note = guard
+        .check_load(surger, "", "/apps", &headers)
+        .ok()
+        .flatten()
+        .expect("shadow mode annotates shed decision without refusing");
+    assert!(note.cpu_ewma >= 0.85);
+}
+
+fn guard_conf(protection: &str, proxies: &str) -> GuardConf {
+    let addressing = Arc::new(moqui_core::web::address::ClientAddressing::new(
+        "",
+        moqui_core::web::address::parse_cidrs(proxies, "test"),
+    ));
+    let node = moqui_lib::node::MNode::parse_shared("web-protection", protection).unwrap();
+    GuardConf::from_node(Some(&node), addressing)
+}

@@ -101,7 +101,8 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="presenterRequestId"/>
-            <parameter name="statusId"/>
+            <parameter name="statusId"><description>The status at queueing (AgpqQueued): the queue moves once the call
+                commits, so this never says it started</description></parameter>
             <parameter name="reasonCode"/>
         </out-parameters>
     </service>

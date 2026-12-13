@@ -538,11 +538,11 @@ fn a_helper_not_installed_says_so_on_its_row_and_the_other_radios_go_on() {
         radio_rows(&bed.facade, "MTB2", "MTR2", "/dev/another");
     }
     let missing = MeshAdapter::manual_of(driver(Arc::new(CommandSpawn {
-        program: "mr-gpl-helper-not-installed-for-this-test".to_string(),
+        program: "moqui-gpl-helper-not-installed-for-this-test".to_string(),
     })));
     bed.open(&missing, "MTB2");
     let error = bed.until("MTR2", "lastErrorText", |text| !text.is_empty());
-    assert!(error.starts_with("needs mr-gpl-helper installed"), "{error}");
+    assert!(error.starts_with("needs moqui-gpl-helper installed"), "{error}");
     assert_eq!(bed.field(RADIO, "meshRadioId", "MTR2", "helperFound"), "N");
     assert_eq!(bed.field(RADIO, "meshRadioId", "MTR2", "statusId"), "MrsNotConnected");
     // the first radio goes on

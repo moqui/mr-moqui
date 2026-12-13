@@ -81,7 +81,8 @@
             return '"' + text.replace(/"/g, '""') + '"';
         };
         const fields = report.fields(frame);
-        return [fields.map((field) => cell(field.name)).join(","), ...report.rows(frame).map((row) => row.map((value, at) => cell(value, fields[at])).join(","))].join("\r\n");
+        // U+FEFF first: Chinese Windows Excel opens a UTF-8 file with no BOM as the system code page.
+        return "\uFEFF" + [fields.map((field) => cell(field.name)).join(","), ...report.rows(frame).map((row) => row.map((value, at) => cell(value, fields[at])).join(","))].join("\r\n");
     };
     report.color = (at) => {
         const names = ["primary", "positive", "warning", "info", "negative", "secondary", "accent"];

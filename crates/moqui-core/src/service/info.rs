@@ -62,7 +62,7 @@ pub fn seca_rule_texts(service: &str) -> Vec<String> {
 }
 
 /// `ScheduledJobRunner.isLastRunBeforeLastSchedule`: true with no last run, or when the latest time `cron` came due,
-/// in the machine time zone, is after `last_run_millis`. A schedule with nothing before now is not due. Equal times
+/// in the server zone (`instance@default-time-zone`), is after `last_run_millis`. A schedule with nothing before now is not due. Equal times
 /// are not due; the job runner's own skip still runs a job whose last run is that occurrence.
 ///
 /// # Errors
@@ -117,18 +117,32 @@ pub fn cron_description(cron: &str) -> Result<String, crate::context::Error> {
 }
 
 /// The first time a Quartz cron expression (seconds field first) is due strictly after `after_millis`, as epoch
-/// millis, as Quartz's `CronExpression.getNextValidTimeAfter` in the machine's time zone. `None` when it is never due
+/// millis, as Quartz's `CronExpression.getNextValidTimeAfter` in the server zone (`instance@default-time-zone`). `None` when it is never due
 /// again.
 ///
 /// # Errors
 ///
 /// Returns an error when the cron expression does not parse.
 pub fn next_cron_execution(cron: &str, after_millis: i64) -> Result<Option<i64>, crate::context::Error> {
+    next_cron_execution_in(cron, after_millis, super::jobs::job_time_zone())
+}
+
+/// [`next_cron_execution`] with the expression read in `zone`: a person's or an event's schedule, whose hours are that
+/// zone's, where a job's are the server's.
+///
+/// # Errors
+///
+/// Returns an error when the cron expression does not parse.
+pub fn next_cron_execution_in(
+    cron: &str,
+    after_millis: i64,
+    zone: jiff::tz::TimeZone,
+) -> Result<Option<i64>, crate::context::Error> {
     let cron = super::schedule::parse_cron(cron)?;
     let Ok(after) = jiff::Timestamp::from_millisecond(after_millis) else {
         return Ok(None);
     };
-    let zoned = after.to_zoned_datetime(super::jobs::job_time_zone());
+    let zoned = after.to_zoned_datetime(zone);
     Ok(cron.next_after(&zoned).map(|next| next.timestamp().as_millisecond()))
 }
 
@@ -577,5 +591,20 @@ mod tests {
         };
         assert!(due("America/Denver"));
         assert!(!due("UTC"));
+        // a job's cron is read in the server zone instance@default-time-zone names, not the machine's
+        let in_server_zone = || super::is_last_run_before_last_schedule("0 0 6 * * ?", Some(last), Some(now)).unwrap();
+        assert!(crate::l10n::with_server_time_zone("America/Denver", in_server_zone));
+        assert!(!crate::l10n::with_server_time_zone("UTC", in_server_zone));
+        let next = crate::l10n::with_server_time_zone("America/Denver", || {
+            super::next_cron_execution("0 0 6 * * ?", now).unwrap()
+        });
+        assert_eq!(
+            next,
+            Some(
+                jiff::Timestamp::from_str("2026-10-20T12:00:00Z")
+                    .unwrap()
+                    .as_millisecond()
+            )
+        );
     }
 }

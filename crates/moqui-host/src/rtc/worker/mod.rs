@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The built-in speech worker (plans/Machine-Learning.md §2.7, docs/interfaces/Call-Agent.md "The built-in worker"):
+//! The built-in speech worker (plans/archive/Machine-Learning.md §2.7, docs/interfaces/Call-Agent.md "The built-in
+//! worker"):
 //! `calls/agent@url` `local:` runs the agent bridge's worker in this process, over a pair of channels
 //! ([`super::transport::pair`]) with the same messages and events as an external `ws://` worker, so the apps' agent
 //! services do not change.
@@ -53,7 +54,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use moqui_core::context::ExecutionContextFactory;
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::llm_hooks::SpeechError;
 use moqui_lib::sync::lock;
 use moqui_llm::provider::CancelToken;
@@ -73,12 +74,19 @@ pub(crate) const SCHEME: &str = "local:";
 pub(crate) const MAX_TURN: Duration = Duration::from_secs(30);
 /// The audio pushed to speech to text at a time: 100 ms at 16 kHz.
 const PUSH_SAMPLES: usize = IN_RATE as usize / 10;
+/// A quiet this long in a turn has the stream work out its text ([`HearCmd::Partial`]), so the turn's end, a
+/// [`super::voice::PAUSE`] after the speech, finds it done; the quiet after it is held back, pushed only when the
+/// speaker goes on.
+const FLUSH_AFTER: Duration = Duration::from_millis(200);
 /// How long the session waits for `session.start`.
 const START_WAIT: Duration = Duration::from_secs(10);
 /// How long one wait for the bridge's next message is (the bridge sends a frame every 20 ms).
 const RECV_WAIT: Duration = Duration::from_secs(1);
 /// `calls/agent@local-legs` when it does not read.
 const DEFAULT_LEGS: usize = 1;
+
+/// The feature the call agent chats on (Assist in calls), whose model `auto` legs count when it shares the GPU.
+const AGENT_CHAT_FEATURE: &str = "assist";
 /// The most audio a say sends ahead of what has played.
 pub(crate) const MAX_AHEAD: Duration = Duration::from_secs(10);
 /// A frame of the worker's audio: 20 ms at 24 kHz.
@@ -230,19 +238,44 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
-    /// The node's: `calls/agent@local-legs` (1 when it does not read), shared by every `local:` leg of the process.
-    pub(crate) fn of_node(property: &dyn Fn(&str) -> String) -> Limits {
+    /// The node's: `calls/agent@local-legs` (1 when it does not read), shared by every `local:` leg of the process;
+    /// `auto` with the call agent's chat model on the built-in engine, `chat` (asked only for `auto`).
+    pub(crate) fn of_node(property: &dyn Fn(&str) -> String, chat: &dyn Fn() -> Option<String>) -> Limits {
         static RUNNING: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
-        let legs = property("calls/agent@local-legs")
-            .trim()
-            .parse()
-            .unwrap_or(DEFAULT_LEGS);
+        let legs = match property("calls/agent@local-legs").trim() {
+            "auto" => auto_legs(chat().as_deref()),
+            text => text.parse().unwrap_or(DEFAULT_LEGS),
+        };
         Limits {
             legs,
             running: Arc::clone(RUNNING.get_or_init(|| Arc::new(AtomicUsize::new(0)))),
             ahead: MAX_AHEAD,
         }
     }
+}
+
+/// `calls/agent@local-legs` `auto`: what the built-in engine's helper's GPU serves (plans/archive/ML-Helper.md H-6),
+/// with the agent's `chat` model when it is on that GPU; 1 on a CPU.
+#[cfg(feature = "ml")]
+fn auto_legs(chat: Option<&str>) -> usize {
+    moqui_llm::local::engine::auto_legs(chat)
+}
+
+/// `calls/agent@local-legs` `auto` in a build without the built-in engine: the default.
+#[cfg(not(feature = "ml"))]
+fn auto_legs(_chat: Option<&str>) -> usize {
+    DEFAULT_LEGS
+}
+
+/// The call agent's chat model on the built-in engine, its name there: Assist's (`assist`; docs/interfaces/Call-Agent.md,
+/// Assist in calls) when it resolves to a local model.
+fn agent_chat(factory: &Arc<ExecutionContextFactory>) -> Option<String> {
+    let resolving = Arc::clone(factory);
+    let model = factory.service_pools().call(move || {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        Ok(moqui_llm::speech::local_model_of(&resolving, AGENT_CHAT_FEATURE))
+    });
+    model.ok().flatten()
 }
 
 /// One of a node's sessions, given back when dropped.
@@ -279,6 +312,9 @@ pub(crate) fn open(
     leg: &Leg,
 ) -> Result<ChannelTransport, &'static str> {
     let defaults = url_options(url)?;
+    let limits = Limits::of_node(&moqui_core::context::conf_env::setting_or_property, &|| {
+        agent_chat(factory)
+    });
     let factory = Arc::clone(factory);
     let leg = leg.clone();
     spawn(
@@ -292,7 +328,7 @@ pub(crate) fn open(
             };
             Ok(Arc::new(bound.with_meter(Arc::new(meter))) as Arc<dyn Voices>)
         }),
-        Limits::of_node(&moqui_core::context::conf_env::setting_or_property),
+        limits,
     )
 }
 
@@ -461,6 +497,11 @@ struct Turn {
     announced: bool,
     /// Its audio not yet pushed, at 16 kHz in -1..1.
     pending: Vec<f32>,
+    /// The quiet heard since the stream was asked for its text at a pause ([`FLUSH_AFTER`]): pushed only if the
+    /// speaker goes on, so the text worked out then is the turn's.
+    held: Vec<f32>,
+    /// The stream was asked for its text at this pause.
+    flushed: bool,
 }
 
 /// The session's hearing: the gate and the turn, on the session's thread.
@@ -495,6 +536,8 @@ impl Listener {
                     start_ms: at_ms,
                     announced: false,
                     pending: std::mem::take(&mut self.lead),
+                    held: Vec::new(),
+                    flushed: false,
                 });
             }
             Step::Open => {}
@@ -503,8 +546,17 @@ impl Listener {
             return;
         };
         if self.hearing.is_some() {
-            turn.pending
-                .extend(pcm.iter().map(|sample| f32::from(*sample) / 32_768.0));
+            let samples = pcm.iter().map(|sample| f32::from(*sample) / 32_768.0);
+            if turn.flushed && self.gate.quiet() > 0 {
+                turn.held.extend(samples);
+            } else {
+                if turn.flushed {
+                    // the speaker went on: the quiet held back is part of the turn after all
+                    turn.flushed = false;
+                    turn.pending.append(&mut turn.held);
+                }
+                turn.pending.extend(samples);
+            }
         }
         if !turn.announced && u128::from(frames_ms(self.gate.speech())) >= MIN_SPEECH.as_millis() {
             turn.announced = true;
@@ -519,6 +571,19 @@ impl Listener {
         if turn.announced && turn.pending.len() >= PUSH_SAMPLES {
             if let Some(hearing) = &self.hearing {
                 let _ = hearing.send(HearCmd::Push(std::mem::take(&mut turn.pending)));
+            }
+        }
+        if turn.announced
+            && !turn.flushed
+            && !self.gate.paused()
+            && u128::from(frames_ms(self.gate.quiet())) >= FLUSH_AFTER.as_millis()
+        {
+            turn.flushed = true;
+            if let Some(hearing) = &self.hearing {
+                if !turn.pending.is_empty() {
+                    let _ = hearing.send(HearCmd::Push(std::mem::take(&mut turn.pending)));
+                }
+                let _ = hearing.send(HearCmd::Partial);
             }
         }
         if !self.gate.paused() && u128::from(frames_ms(self.gate.frames())) < MAX_TURN.as_millis() {

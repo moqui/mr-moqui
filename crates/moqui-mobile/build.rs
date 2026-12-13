@@ -66,6 +66,9 @@ const COMMANDS: &[&str] = &[
     "packages_delete",
     "packages_status",
     "packages_addresses",
+    "speech_transcribe",
+    "speech_speak",
+    "speech_models",
     "scheme_fetch",
     "client_show_shell",
     "open_in_shell",
@@ -76,6 +79,8 @@ const COMMANDS: &[&str] = &[
     "push_check_fix",
     "push_test",
     "open_external",
+    "share_text",
+    "open_link_settings",
     "call_state",
     "call_take_answer",
     "call_audio",
@@ -129,8 +134,9 @@ fn main() {
     let staged = Path::new("../../target/mobile-shell");
     println!("cargo:rerun-if-changed=../../target/mobile-shell");
     println!("cargo:rerun-if-env-changed=MOQUI_CLIENT_CONF");
-    // the web hosts whose links the build opens (src/links.rs takes them with option_env!)
+    // the web hosts and optional custom schemes whose links the build opens (src/links.rs takes them with option_env!)
     println!("cargo:rerun-if-env-changed=MOQUI_ANDROID_LINK_HOSTS");
+    println!("cargo:rerun-if-env-changed=MOQUI_ANDROID_LINK_SCHEMES");
     let conf = std::env::var("MOQUI_CLIENT_CONF")
         .ok()
         .filter(|path| !path.trim().is_empty());

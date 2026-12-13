@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `moqui models` (plans/Machine-Learning.md §2.3, §2.4) over the repository's runtime, reading only: the hardware
-//! report, the catalog list (no file is hashed or fetched), and a model that is in no catalog. The store's fetch and
-//! verify are moqui-ml's tests; the engine behind the local endpoint is moqui-llm's and the host's `ml_engine`.
+//! `moqui models` (plans/archive/Machine-Learning.md §2.3, §2.4) over the repository's runtime, reading only: the
+//! hardware report, the catalog list (no file is hashed or fetched), and a model that is in no catalog. The store's
+//! fetch and verify are moqui-ml's tests; the engine behind the local endpoint is moqui-llm's and the host's
+//! `ml_engine`.
 
 #![cfg(any(feature = "maximal", feature = "enterprise", feature = "ml"))]
 

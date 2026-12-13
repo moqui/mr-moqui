@@ -480,6 +480,14 @@ fn check(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade) -> Resul
     let setting = |name: &str, default: u64| i64::try_from(super::setting_number(name, default)).unwrap_or(i64::MAX);
     for session in rows.values() {
         let id = text(session, "presenterSessionId");
+        // an MCP client's hold with no call for mcp-hold-minutes lets the queue go on
+        if let Err(err) = super::control::let_go_lapsed(factory, facade, &id) {
+            tracing::error!("Assist presenter {id}: its lapsed MCP holds were not let go: {err}");
+        }
+        // a request whose run ended unseen does not hold the queue
+        if let Err(err) = super::services::settle_orphaned(factory, facade, &id) {
+            tracing::error!("Assist presenter {id}: its orphaned requests were not settled: {err}");
+        }
         let call = one(
             facade,
             "moqui.call.CallSession",

@@ -1223,9 +1223,9 @@ async fn call_service(
     })
 }
 
-/// The recorded audio of a notice, 48 kHz mono, when its property names a WAV file, else its text spoken
-/// (`prompt-text`, [`prompt::text_audio`]); one that does not read or speak is logged and the notice plays its tones
-/// only.
+/// The recorded audio of a notice, 48 kHz mono, when its property names a WAV file, else its text localized
+/// ([`prompt::notice_text`]) and spoken (`prompt-text`, [`prompt::text_audio`]); one that does not read or speak is
+/// logged and the notice plays its tones only.
 async fn notice_audio(factory: &Arc<ExecutionContextFactory>, notice: prompt::Notice) -> Option<Vec<i16>> {
     let property = notice.audio_property();
     let location = moqui_core::context::conf_env::setting_or_property(property);
@@ -1235,10 +1235,11 @@ async fn notice_audio(factory: &Arc<ExecutionContextFactory>, notice: prompt::No
             return None;
         }
         let factory = Arc::clone(factory);
-        return tokio::task::spawn_blocking(move || prompt::text_audio(&factory, &text, 60, None, "prompt:notice"))
-            .await
-            .ok()
-            .flatten();
+        let spoken = tokio::task::spawn_blocking(move || {
+            let text = prompt::notice_text(&factory, &text);
+            prompt::text_audio(&factory, &text, 60, None, "prompt:notice")
+        });
+        return spoken.await.ok().flatten();
     }
     let factory = Arc::clone(factory);
     let read = tokio::task::spawn_blocking(move || {

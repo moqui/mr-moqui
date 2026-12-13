@@ -18,7 +18,7 @@
 //! ([`crate::LlmFacade::complete`]: provider structured output when the model allows it, else the schema in the
 //! instructions, checked and asked again once) on the model of its feature (`summarize`, `classify`, `extract`, …, else
 //! `assist`), with the caller's text wrapped as untrusted. A classification whose model is on the built-in engine (the
-//! `local` protocol; plans/Machine-Learning.md §2.5, D29) is no completion: the caller's labels go to
+//! `local` protocol; plans/archive/Machine-Learning.md §2.5, D29) is no completion: the caller's labels go to
 //! [`crate::local::LocalEngine::classify`], and the output has the shape a chat model's has (`label`, or `labels` with
 //! `multiple`), so callers do not change. That is `classify`, and a component's task whose schema has the same shape
 //! (a `label` enum, or a `labels` array of an enum), whose prompt is then the text classified. The framework's types are `summarize`, `classify`, `extract`,
@@ -374,7 +374,8 @@ pub fn run_task(
     } else {
         task.feature.clone()
     };
-    // a classification on the built-in engine is the engine's classify, not a completion
+    // a classification on the built-in engine is the engine's classify, not a completion (unless the model there is a
+    // chat model, which completes as an endpoint's does)
     let target = match (model, bound) {
         (Some(model), _) => llm
             .resolve(
@@ -388,7 +389,15 @@ pub fn run_task(
         (None, Some(bound)) => bound.ok(),
         (None, None) => None,
     };
-    if let Some(target) = target.filter(crate::local::is_local) {
+    let engine_classifies = |target: &crate::registry::Target| {
+        crate::local::is_local(target)
+            && crate::local::engine_for(&target.model)
+                .ok()
+                .and_then(|engine| engine.mode(&target.model))
+                .as_deref()
+                != Some("chat")
+    };
+    if let Some(target) = target.filter(engine_classifies) {
         if let Some(asked) = local_classify_input(&task, input, &prepared) {
             let output = classify_local(&llm, facade, &target, &asked, allow_in_transaction)?;
             return Ok(TaskOutput {
@@ -532,9 +541,10 @@ fn classify_local(
     record.usage_estimated = true;
     record.usage.input = (asked.text.chars().count() as u64).div_ceil(4).max(1);
     let started = std::time::Instant::now();
+    let opened = crate::local::Opened::default();
     let answered = crate::provider::outside_transaction(Some(facade), &target.model.id, |ends| {
         let limit = std::time::Instant::now() + crate::COMPLETE_TIMEOUT;
-        let call = crate::local::Call::new(Some(ends.map_or(limit, |ends| ends.min(limit))), None);
+        let call = crate::local::Call::new(Some(ends.map_or(limit, |ends| ends.min(limit))), None).noting(&opened);
         let engine = crate::local::engine_for(&target.model)?;
         crate::local::with_permit(&call, || {
             engine.classify(
@@ -547,6 +557,7 @@ fn classify_local(
             )
         })
     })?;
+    record.opened(&opened);
     record.duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
     let output = answered.as_ref().map(|classified| classified_output(asked, classified));
     match &output {

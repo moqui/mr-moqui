@@ -103,6 +103,7 @@ fn build() -> BTreeMap<&'static str, RustServiceFn> {
         super::sip_credential::register(&mut map),
         super::speech::register(&mut map),
         super::chat_link::register(&mut map),
+        super::chat_rendition::register(&mut map),
         super::chat_bridge::register(&mut map),
         super::chat_command::register(&mut map),
         super::mesh_admin::register(&mut map),

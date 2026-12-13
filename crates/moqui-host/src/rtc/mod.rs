@@ -64,7 +64,8 @@ mod tcp;
 pub(crate) mod transport;
 pub(crate) mod turn;
 pub(crate) mod voice;
-// the built-in speech worker of `calls/agent@url` `local:` (plans/Machine-Learning.md §2.7), on the llm facade's speech
+// the built-in speech worker of `calls/agent@url` `local:` (plans/archive/Machine-Learning.md §2.7), on the llm
+// facade's speech
 #[cfg(feature = "llm")]
 pub(crate) mod worker;
 #[cfg(not(feature = "llm"))]

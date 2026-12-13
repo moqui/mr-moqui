@@ -204,8 +204,10 @@ fn prefill_and_steps(l: &DecoderLayer, what: &str) {
     let want = steps(&Device::Cpu, l.head_dim, |h, cache, step| {
         reference(l, h, Some(cache), step)
     });
+    // the steps' results are read back to candle's CPU: widened for the device they were computed on
+    let (atol, rtol) = crate::testdata::tf32_tolerance(1e-4, 1e-4, &device);
     for (i, (g, w)) in got.iter().zip(&want).enumerate() {
-        assert_close(g, w, 1e-4, 1e-4, &format!("{what}: call {i}"));
+        assert_close(g, w, atol as f32, rtol as f32, &format!("{what}: call {i}"));
     }
 }
 
@@ -247,7 +249,8 @@ fn without_a_cache_or_mask_and_with_full_width_angles() {
         ..step
     };
     let got = here.forward(&h_d, None, &step_d).unwrap();
-    assert_close(&got, &want, 1e-4, 1e-4, "no cache");
+    let (atol, rtol) = crate::testdata::tf32_tolerance(1e-4, 1e-4, &device);
+    assert_close(&got, &want, atol as f32, rtol as f32, "no cache");
     // Hugging Face's full width: each half of the angles repeated
     let full_cos = Tensor::cat(&[&cos, &cos], 2).unwrap();
     let full_sin = Tensor::cat(&[&sin, &sin], 2).unwrap();

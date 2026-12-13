@@ -12,12 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The built-in engine behind the `local` protocol (plans/Machine-Learning.md §2.2, §2.1.3, §2.6, D12): a model on an
-//! endpoint of protocol `local` is answered in this process, by the [`LocalEngine`] registered with [`set_engine`],
-//! through the facade's bindings like any other model (quotas and the `LlmCall` log apply, with no price).
+//! The built-in engine behind the `local` protocol (plans/archive/Machine-Learning.md §2.2, §2.1.3, §2.6, D12): a model
+//! on an endpoint of protocol `local` is answered in this process, by the [`LocalEngine`] registered with
+//! [`set_engine`], through the facade's bindings like any other model (quotas and the `LlmCall` log apply, with no
+//! price).
 //!
 //! [`LocalEngine`] is the mode contract of §2.1.3 as Rust calls: `embed`, `classify`, `transcribe` (whole, or a stream
-//! of pushes and a finish), `speak` with 24 kHz frames that a callback can stop, `voices`, and `status`. The engine is
+//! of pushes and a finish), `speak` with 24 kHz frames that a callback can stop, `voices`, `chat` with its text as it
+//! is made (§2.11: the `local` protocol's chat, [`chat`], reads its tool calls), `context`, and `status`. The engine is
 //! registered once per process ([`set_engine`]): under the `ml` feature, `engine` registers moqui-ml's when the server
 //! starts, on the catalogs, store and settings of `models` (`ml` in the conf). With none registered, and always without
 //! the `ml` feature, a model on the local endpoint answers [`LocalError::NotBuiltIn`]. [`readiness`] names, under
@@ -42,12 +44,15 @@
 //! model's settings ([`rows`], `LlmLocalModel`), tries a model and binds it to a feature.
 
 pub mod admin;
+pub mod chat;
 #[cfg(feature = "ml")]
 pub mod engine;
 pub mod fake;
 #[cfg(feature = "ml")]
 pub mod models;
 pub mod readiness;
+#[cfg(feature = "ml")]
+pub mod remote;
 pub mod rows;
 
 #[cfg(test)]
@@ -73,17 +78,52 @@ pub const MAX_AUDIO_SECONDS: u32 = 30 * 60;
 /// The longest recording decoded when the caller names no limit: `voicemail@max-seconds`' own upper bound.
 pub const DEFAULT_AUDIO_SECONDS: u32 = 600;
 
-/// The bounds of one engine call: when it must end, and a token the caller cancels it by.
+/// The bounds of one engine call: when it must end, and a token the caller cancels it by; and where the engine says
+/// what model it opened ([`Opened`]), for the call's `LlmCall` row.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Call<'a> {
     pub deadline: Option<Instant>,
     pub cancel: Option<&'a CancelToken>,
+    pub opened: Option<&'a Opened>,
+}
+
+/// The model an engine call opened its session of: a family's variant (plans/archive/ML-Helper.md H-6), told back so
+/// that the call's `LlmCall` row names the model that answered it, not the family.
+#[derive(Debug, Default)]
+pub struct Opened(Mutex<Option<String>>);
+
+impl Opened {
+    /// The model the call opened, the last when it opened more than one; `None` before one opened.
+    pub fn model(&self) -> Option<String> {
+        lock(&self.0).clone()
+    }
 }
 
 impl<'a> Call<'a> {
     /// A call that ends by `deadline` (when there is one) or when `cancel` is set.
     pub fn new(deadline: Option<Instant>, cancel: Option<&'a CancelToken>) -> Self {
-        Self { deadline, cancel }
+        Self {
+            deadline,
+            cancel,
+            opened: None,
+        }
+    }
+
+    /// The same call, the model it opens told to `opened`.
+    #[must_use]
+    pub fn noting(self, opened: &'a Opened) -> Self {
+        Self {
+            opened: Some(opened),
+            ..self
+        }
+    }
+
+    /// Tells the caller the call opened a session of `model` (the built-in engine's).
+    #[cfg(feature = "ml")]
+    pub(crate) fn note_opened(&self, model: &str) {
+        if let Some(opened) = self.opened {
+            *lock(&opened.0) = Some(model.to_string());
+        }
     }
 
     /// A call that ends `timeout` from now.
@@ -181,6 +221,16 @@ pub trait TranscribeStream: Send {
     /// The engine's error, or `call`'s bound; the stream is not usable after one.
     fn push(&mut self, pcm16k: &[f32], call: &Call<'_>) -> Result<Option<String>, LocalError>;
 
+    /// The text of the audio pushed so far, worked out now: the speaker has paused, so a `finish` with no more audio
+    /// has nothing left to do. By default a push of no audio, which a model script takes as this.
+    ///
+    /// # Errors
+    ///
+    /// As [`TranscribeStream::push`].
+    fn partial(&mut self, call: &Call<'_>) -> Result<Option<String>, LocalError> {
+        self.push(&[], call)
+    }
+
     /// The end of the audio: the final transcript.
     ///
     /// # Errors
@@ -206,6 +256,35 @@ pub struct Voice {
     pub id: String,
     pub name: String,
     pub language: Option<String>,
+}
+
+/// A chat request to a model on the engine (plans/archive/Machine-Learning.md §2.11): the messages as Hugging Face's
+/// chat messages (`role`, `content`, an assistant's `tool_calls`, a tool result's `tool_call_id`), and the options a
+/// chat script takes (`max_tokens`, `enable_thinking`, `tools`, `schema`, `cache`, the sampling settings).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChatRequest {
+    pub messages: Json,
+    pub options: Json,
+    /// The session this conversation last used is taken first, where its key/value cache is kept.
+    pub affinity: Option<String>,
+    /// The key of the engine's fair share (the user), when the call is made off the user's thread.
+    pub caller: Option<String>,
+}
+
+/// What a chat model answered: its text (tool calls in it as the model wrote them), why it ended (`stop`, `length`,
+/// `context_overflow`) and the tokens of the prompt, of those its kept cache already had, of the reply and of its
+/// reasoning (part of the reply); `estimated` when the script did not report them (a call interrupted after its caller
+/// stopped it) and they were counted from the text.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChatReply {
+    pub text: String,
+    pub finish: String,
+    pub input: u64,
+    pub cached: u64,
+    pub output: u64,
+    pub reasoning: u64,
+    pub estimated: bool,
+    pub first_token_ms: Option<u64>,
 }
 
 /// Whether a model can take a call here: the engine knows it, its files are here, and it is in memory now.
@@ -278,7 +357,7 @@ impl std::fmt::Display for LocalError {
     }
 }
 
-/// The built-in engine: the mode contract of a model script (plans/Machine-Learning.md §2.1.3) as Rust calls. `model` is
+/// The built-in engine: the mode contract of a model script (plans/archive/Machine-Learning.md §2.1.3) as Rust calls. `model` is
 /// the model on the local endpoint: its `name` is the installed model's id, its `api_config` the model's settings (a text
 /// to speech model's voice, an embedder's dimensions). A model without a mode answers [`LocalError::Invalid`]. Every
 /// call but `status` has its [`Call`], whose bounds the engine checks between its steps.
@@ -369,6 +448,54 @@ pub trait LocalEngine: Send + Sync {
         on_frame: &mut dyn FnMut(&[f32], &[Timing]) -> bool,
         call: &Call<'_>,
     ) -> Result<(), LocalError>;
+
+    /// A chat model's reply to `request`: `on_text` gets each new piece of text as it is made and returns false to
+    /// stop, which ends the call with `Ok` (finish `stop`).
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says; [`LocalError::Invalid`] from an engine with no chat.
+    fn chat(
+        &self,
+        model: &ModelConf,
+        _request: &ChatRequest,
+        _on_text: &mut dyn FnMut(&str) -> bool,
+        _call: &Call<'_>,
+    ) -> Result<ChatReply, LocalError> {
+        Err(LocalError::Invalid(format!(
+            "model {} cannot chat on this engine",
+            model.id
+        )))
+    }
+
+    /// How chat model `model` writes tool calls here (`hermes`: `<tool_call>` tags; `llama3`: a JSON reply), as its
+    /// script's `info(model).tool_format` says, known before its reply streams; `None` when the engine cannot tell.
+    /// May load the model (on the session `request`'s affinity would take).
+    fn tool_format(&self, _model: &ModelConf, _request: &ChatRequest, _call: &Call<'_>) -> Option<String> {
+        None
+    }
+
+    /// The mode of `model` here (`embed`, `classify`, `stt`, `tts`, `vad`, `chat`), when the engine knows it.
+    fn mode(&self, _model: &ModelConf) -> Option<String> {
+        None
+    }
+
+    /// The context a chat model runs with here (its settings' `contextLength`, else its file's context length), as an
+    /// endpoint server reports its own; `None` when the engine cannot tell. May load the model.
+    fn context(&self, _model: &ModelConf, _call: &Call<'_>) -> Option<u64> {
+        None
+    }
+
+    /// The context of chat model `model` when the engine already knows it (a call told it), without loading the model.
+    fn known_context(&self, _model: &ModelConf) -> Option<u64> {
+        None
+    }
+
+    /// The model `name` resolved to when a session of it last opened: a family's variant (plans/archive/ML-Helper.md
+    /// §2.2, H-6); `None` for a model's own id or a name no session has opened.
+    fn resolved(&self, _name: &str) -> Option<String> {
+        None
+    }
 }
 
 static ENGINE: OnceLock<Box<dyn LocalEngine>> = OnceLock::new();

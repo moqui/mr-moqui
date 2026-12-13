@@ -211,7 +211,11 @@ also opened and listed by its conversation:
 A host session runs as the server's OS user (`terminal@run-as="server"`, the default). On a shared Linux dev server,
 `run-as="person"` runs each user's as their own OS account (plans/archive/Terminal-Fancy2.md §4.6): an administrator with
 `TERMINAL_HOST` maps users to accounts on System › Terminal Sessions › Accounts, and a user with none is refused host
-sessions (`noOsAccount`). The program has that account's `HOME`, `USER`, `LOGNAME`, `SHELL` and a plain `PATH`, its login
+sessions (`noOsAccount`). The mapping is the user account's, by its id: a username changed later keeps it, and an
+account given a username another had does not get that one's OS account. Shares and recordings are kept by the account's
+id too. A database made before this (Dec 2026) has these tables keyed by the username, which the table check does
+not change: drop `terminal_os_account` and `terminal_session_share` and start the server, which makes them again, and
+name the OS accounts again. The program has that account's `HOME`, `USER`, `LOGNAME`, `SHELL` and a plain `PATH`, its login
 shell (for the shell profile, the account's own), and starts in the profile's directory or the account's home;
 nothing of the server's own environment. The server starts it through `sudo -n -- <moqui> term-exec --run-as
 <account>` (`terminal@run-as-sudo`); as root, `term-exec` allows only the accounts `/etc/moqui/run-as.conf` names
@@ -256,7 +260,8 @@ apps session cannot be driven.
   (scope visible, scrollback or last, as text or escape sequences); `send#TerminalInput` (text as typed, a line end
   is Enter, several lines one paste to a program that asked for bracketed paste; then named keys such as `Enter`,
   `Up`, `C-c`, `M-x`, in the program's cursor mode; at most 64 KiB); `wait#TerminalSession` (until a status, a pattern
-  on the screen, a prompt mark, quiet output or the end; 300 s at most, 4 at once for a user); `find#TerminalEvents`
+  on the screen, a prompt mark since the wait began or since the last input a program sent, so a quick command
+  that ended before its wait still counts, quiet output or the end; 300 s at most, 4 at once for a user); `find#TerminalEvents`
   (the last 256 events: title, directory, status, prompt, a command's end with its status, bell, notification,
   attach, detach, end). The checks are an attach's (above), and input from a program never renews your HTTP session.
   Over REST they are `/rest/s1/moqui/terminal` (`key-scope="terminal"`, so a key made for the terminal alone opens
@@ -271,6 +276,9 @@ apps session cannot be driven.
 - **An agent** drives them with the dev tools' `terminal` tool ([Assist](../ai/Assist.md#development-tools)): its first
   read of or keystroke into a session in a run is an approval that names the session, after which the run reads and
   types there until it ends; ending a session asks every time. What a screen shows reaches the model as untrusted data.
+  It may ask to open a shell (a host profile, in a Dev AIDE root): the card's Approve opens it from your page, as New
+  does here, so the checks below are yours, and the run then drives it with no second approval. The session is in
+  your list like any other.
 
 ## Who may open what, and from where
 

@@ -495,3 +495,103 @@ fn a_queued_call_keeps_its_narrowing_and_refuses_one_that_does_not_read() {
         assert!(super::QueuedCall::parse(malformed).is_err(), "{malformed}");
     }
 }
+
+/// A job run's script heap peak: `moqui.script.heap_peak` by the job's name (a queued call by its prefix alone), and the
+/// run's JSON line for `MOQUI_SCRIPT_STATS_FILE`.
+#[test]
+fn a_job_run_records_its_script_heap_peak() {
+    let path = std::env::temp_dir().join(format!("moqui-svc-heap-peak-{}.xml", std::process::id()));
+    std::fs::write(
+        &path,
+        r#"<services><service verb="hold" noun="Values"><actions><script><![CDATA[
+            const held = []; for (let i = 0; i < 20000; i++) held.push({ i, text: 'x' + i })
+        ]]></script></actions></service></services>"#,
+    )
+    .unwrap();
+    let ctx = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let failures = crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    #[cfg(feature = "telemetry")]
+    let (telemetry, peaks) = {
+        type Peaks = std::sync::Mutex<Vec<(String, f64)>>;
+        #[derive(Default)]
+        struct Seen(Peaks);
+        impl crate::telemetry::Exporter for Seen {
+            fn export(
+                &self,
+                index: &str,
+                documents: Vec<crate::entity::document::Document>,
+            ) -> Result<usize, moqui_lib::error::Error> {
+                for document in documents.iter().filter(|_| index == "otel_metrics") {
+                    if document.get("name").and_then(Value::as_str) == Some("moqui.script.heap_peak") {
+                        let job = match document.get("attributes") {
+                            Some(Value::Map(attributes)) => attributes.get("moqui.job.name").map(to_plain_string),
+                            _ => None,
+                        };
+                        let job = job.unwrap_or_default();
+                        let max = document
+                            .get("max")
+                            .map(to_plain_string)
+                            .and_then(|max| max.parse().ok())
+                            .unwrap_or(0.0);
+                        self.0.lock().unwrap().push((job, max));
+                    }
+                }
+                Ok(documents.len())
+            }
+        }
+        let telemetry = crate::telemetry::for_factory(ctx.factory());
+        let peaks = Arc::new(Seen::default());
+        telemetry.set_exporter(peaks.clone());
+        (telemetry, peaks)
+    };
+    let queued = format!("{}HEAP", super::QUEUE_PREFIX);
+    for (job, run_id) in [("HeapPeakJob", "R-HEAP"), (queued.as_str(), "R-HEAP-QUEUED")] {
+        let mut run = claimed(&ctx, &facade, job, run_id);
+        run.service_name = "hold#Values".to_string();
+        super::run_job(run);
+        assert_eq!(text(&one(&facade, JOB_RUN, "jobRunId", run_id), "hasError"), "N");
+    }
+    #[cfg(feature = "telemetry")]
+    {
+        telemetry.flush();
+        let mut seen = peaks.0.lock().unwrap().clone();
+        seen.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            seen.iter().map(|(job, _)| job.as_str()).collect::<Vec<_>>(),
+            ["ASYNC_QUEUE", "HeapPeakJob"],
+            "{seen:?}"
+        );
+        assert!(seen.iter().all(|(_, max)| *max > 1024.0 * 1024.0), "{seen:?}");
+        telemetry.shutdown();
+    }
+    let line = super::heap_peak_line(
+        "HeapPeakJob",
+        "R-HEAP",
+        "success",
+        Duration::from_millis(1250),
+        Some(4096),
+    );
+    let lines = std::env::temp_dir().join(format!("moqui-heap-peak-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&lines);
+    super::append_stats_line(&lines, &line);
+    super::append_stats_line(
+        &lines,
+        &super::heap_peak_line("Other", "R-2", "error", Duration::ZERO, None),
+    );
+    let written = std::fs::read_to_string(&lines).unwrap();
+    let _ = std::fs::remove_file(&lines);
+    let parsed: Vec<serde_json::Value> = written
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        parsed[0],
+        serde_json::json!({"job": "HeapPeakJob", "runId": "R-HEAP", "outcome": "success", "ms": 1250, "heapPeak": 4096})
+    );
+    assert_eq!(parsed[1]["heapPeak"], serde_json::Value::Null);
+}

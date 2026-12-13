@@ -52,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
             default 2), maxDigits (1 to 10; more than 1 is an extension ended by #), the invalid, timeout and closed targets
             (invalidTypeEnumId and invalidId ...; targets are CallTarget enums (CtgUser, CtgGroup, CtgQueue, CtgMenu, CtgVoicemail, CtgNumber, CtgRepeat, CtgEnd) with their id; a number under the deployment's fraud policy) and
             commsScheduleId (outside it the closed target runs); promptText, the prompt as text, spoken by the model bound
-            to speak when there is no uploaded prompt (plans/Machine-Learning.md §2.6).</description>
+            to speak when there is no uploaded prompt (plans/archive/Machine-Learning.md §2.6).</description>
         <in-parameters>
             <parameter name="ivrMenuId"/>
             <parameter name="name"/>
@@ -117,7 +117,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="store" noun="IvrPrompt">
         <description>A menu's prompt (digits empty) or an option's: an uploaded WAV (16-bit PCM) or Ogg Opus file of at
-            most 10 MB and a minute, kept as Ogg Opus (convert#GreetingAudio); remove true takes it away (the tones play instead).
+            most 10 MB and a minute, or with a media helper any audio file (converted by it, its loudness made even), kept
+            as Ogg Opus (convert#GreetingAudio); remove true takes it away (the tones play instead).
             promptText with no file sets the prompt as text (at most 4000 characters; empty clears it), spoken by the model
             bound to speak and cached when there is no uploaded prompt; one that cannot be spoken plays the tones.</description>
         <in-parameters>

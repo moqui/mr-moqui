@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The compute threads (plans/Machine-Learning.md §2.1.4, "Two thread counts"): candle's matmul (gemm) and the
+//! The compute threads (plans/archive/Machine-Learning.md §2.1.4, "Two thread counts"): candle's matmul (gemm) and the
 //! tokenizers compute on rayon's global pool, which `ml@threads` sizes once per process, before anything computes; the
 //! default ([`default_threads`]) matches candle's own split of a matmul and leaves at least two logical cores for
 //! requests and calls' media threads. The pool's threads, and the session threads, run at a low priority where that can

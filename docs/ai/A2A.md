@@ -156,7 +156,9 @@ returned. As the 1.0 schema and its reference sender have it, a notification is 
 notifications. A push URL is absolute http(s) with no user info or fragment, https unless `push allow-http`, and never
 an internal address (written out, or resolved: the client checks the address it connects to) and no redirect is
 followed; `push allow-hosts` lifts the https and address checks for the hosts it names (a loopback receiver in a test).
-The outbox (`AgentPushDelivery`) is drained by a thread per node every second. It follows only the configs with new
+The outbox (`AgentPushDelivery`) is drained by a thread per node every second, while the A2A server or the MCP server
+is on; a remote chat member's wake goes through it too, as a config of no task with one notification ([Assist, Remote
+members](Assist.md#remote-members)). It follows only the configs with new
 events (each config's last projected event is kept; a round reads the configs made since the last one), sends only the
 head notification of each config that has one due, and sends with four threads, at most two at once to one host, a
 3 second connect timeout and a 20 second budget per round, so a slow or dead receiver holds up only its own configs. A

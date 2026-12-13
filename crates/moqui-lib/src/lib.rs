@@ -60,12 +60,14 @@ pub mod resource;
 pub mod s3;
 pub mod safe_html;
 pub mod shared_runtime;
+pub mod shortcut;
 pub mod signer;
 #[cfg(feature = "sigv4")]
 pub mod sigv4;
 pub mod source_guard;
 pub mod string;
 pub mod sync;
+pub mod test_budget;
 #[cfg(feature = "pin")]
 pub mod tls_pin;
 pub mod vfs;

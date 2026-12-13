@@ -14,10 +14,12 @@
 
 //! `ec.l10n`: localized messages and formatting in the session locale and time zone.
 //!
-//! The formatters are in `moqui_lib::format`. The locale is the session locale, else `en_US`.
+//! The formatters are in `moqui_lib::format`. The locale is the session locale, else the request's
+//! `Accept-Language`, else the locale `instance@default-locale` names at start (MoquiDefaultConf's `en_US`).
 //! The time zone is the session time zone (the user's `UserAccount.timeZone`), else the server's: the zone
 //! `instance@default-time-zone` names at start (MoquiDefaultConf's `UTC`), as Java's `TimeZone.setDefault` makes it the JVM
-//! default that `ec.user.getTimeZone()` falls back to.
+//! default that `ec.user.getTimeZone()` falls back to. Those two attributes are the system's defaults: work with no person
+//! (a job, its cron, a semaphore, a day of usage) is in the server's zone and locale, never the machine's.
 //!
 //! Timestamp text without an offset is read in the session time zone wherever text becomes a timestamp, as Java's
 //! `ec.l10n.parseTimestamp` does for a parameter, a field set from text, a data file and a data check:
@@ -38,16 +40,75 @@ const LOCALIZED_MESSAGE: &str = "moqui.basic.LocalizedMessage";
 const MAX_ORIGINAL: usize = 255;
 const DEFAULT_LOCALE: &str = "en_US";
 
-/// The session locale such as `en_US`, else the request's `Accept-Language`, else `en_US` (Java's `UserFacade.getLocale`
-/// falls back to the request locale the same way).
+/// The session locale such as `en_US`, else the request's `Accept-Language`, else the server's ([`server_locale`]).
+/// Java's `UserFacade.getLocale` takes the request locale before its own fallback the same way; the server locale is
+/// what `instance@default-locale` named at start.
 pub fn locale() -> String {
     crate::user::locale()
         .ok()
         .flatten()
         .filter(|text| !text.is_empty())
         .or_else(crate::web::request_locale)
-        .map(|text| text.replace('-', "_"))
+        .unwrap_or_else(server_locale)
+        .replace('-', "_")
+}
+
+/// The server's locale once [`init_server_locale`] has read it.
+static SERVER_LOCALE: RwLock<Option<String>> = RwLock::new(None);
+
+#[cfg(test)]
+thread_local! {
+    /// A server locale this test holds, over the process's, so a `zh` here stays on this thread.
+    static HELD_SERVER_LOCALE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `name` as a stored locale: trimmed, with `-` written as `_` (`zh-CN` is `zh_CN`). Empty after trimming is none.
+fn locale_name(name: &str) -> Option<String> {
+    let name = name.trim().replace('-', "_");
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+/// The start, which keeps the locale the conf's `instance` `default-locale` names (`name`), `en_US` from
+/// MoquiDefaultConf unless the runtime names another. An empty name leaves the locale as it was. A hyphen becomes
+/// an underscore (`zh-CN` is stored as `zh_CN`).
+pub fn init_server_locale(name: &str) {
+    let Some(name) = locale_name(name) else {
+        return;
+    };
+    *write(&SERVER_LOCALE) = Some(name.clone());
+    tracing::info!("Default locale {name}");
+}
+
+/// The locale a session with no user locale and no `Accept-Language` is in: what `instance@default-locale` named at
+/// start, else `en_US`. A unit test with no start has `en_US`, MoquiDefaultConf's default.
+pub fn server_locale() -> String {
+    #[cfg(test)]
+    if let Some(held) = HELD_SERVER_LOCALE.with(|held| held.borrow().clone()) {
+        return held;
+    }
+    read(&SERVER_LOCALE)
+        .clone()
+        .filter(|text| !text.is_empty())
         .unwrap_or_else(|| DEFAULT_LOCALE.to_string())
+}
+
+/// Run `body` with [`server_locale`] answering `name` on this thread. An empty name holds nothing, so the process
+/// locale, else `en_US`, answers. Tests use it so one thread's deployment locale stays off the others.
+#[cfg(test)]
+pub(crate) fn with_server_locale<T>(name: &str, body: impl FnOnce() -> T) -> T {
+    struct Restore(Option<String>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HELD_SERVER_LOCALE.with(|held| *held.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = HELD_SERVER_LOCALE.with(|held| std::mem::replace(&mut *held.borrow_mut(), locale_name(name)));
+    let _restore = Restore(previous);
+    body()
 }
 
 thread_local! {
@@ -108,18 +169,39 @@ pub fn init_server_time_zone(name: &str) {
     }
 }
 
-/// The zone a session with no user zone is in: what `instance@default-time-zone` named at start, else the machine's (the JVM
-/// default with no property), else UTC. A unit test with no start has UTC, MoquiDefaultConf's default, so it reads the
-/// same on any machine.
+/// The zone a session with no user zone is in, and the server's own (a job and its cron, a semaphore's time stamp): what
+/// `instance@default-time-zone` named at start, else UTC, MoquiDefaultConf's default. The machine's zone is not used, so
+/// a server reads the same on any machine.
 pub fn server_time_zone() -> TimeZone {
-    let named = read(&SERVER_TIME_ZONE).clone();
-    named.unwrap_or_else(|| {
-        if cfg!(test) {
-            TimeZone::UTC
-        } else {
-            TimeZone::try_system().unwrap_or(TimeZone::UTC)
+    #[cfg(test)]
+    if let Some(held) = HELD_SERVER_ZONE.with(|held| held.borrow().clone()) {
+        return held;
+    }
+    read(&SERVER_TIME_ZONE).clone().unwrap_or(TimeZone::UTC)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A server zone this test holds, over the process's, so one test's deployment zone stays on its thread.
+    static HELD_SERVER_ZONE: std::cell::RefCell<Option<TimeZone>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `body` with [`server_time_zone`] answering `name` (an IANA name) on this thread, for tests.
+///
+/// # Panics
+///
+/// When `name` is not a known zone.
+#[cfg(test)]
+pub(crate) fn with_server_time_zone<T>(name: &str, body: impl FnOnce() -> T) -> T {
+    struct Restore(Option<TimeZone>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HELD_SERVER_ZONE.with(|held| *held.borrow_mut() = self.0.take());
         }
-    })
+    }
+    let zone = TimeZone::get(name).expect("a known zone");
+    let _restore = Restore(HELD_SERVER_ZONE.with(|held| held.borrow_mut().replace(zone)));
+    body()
 }
 
 /// The server zone's name for `ec.user.timeZone` with no user zone: the IANA name, else `UTC`.
@@ -249,8 +331,9 @@ fn clear_after_message_write(cache: &moqui_lib::cache::MCache<String, Value>) ->
 
 /// The message, and whether it is safe to cache (false when there was no entity facade).
 fn lookup(original: &str, locale: &str) -> (String, bool) {
+    // With no facade, or a lookup that fails, the words still show without a `##` suffix.
     let Some(facade) = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten() else {
-        return (original.to_string(), false);
+        return (without_suffix(original).to_string(), false);
     };
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     // A lookup that fails (no database yet, a lost connection) is not a missing message: the result is not cached.
@@ -279,19 +362,30 @@ fn lookup(original: &str, locale: &str) -> (String, bool) {
         return (kept_placeholders(original, found), true);
     }
     if failed.get() {
-        return (original.to_string(), false);
+        return (without_suffix(original).to_string(), false);
     }
     // Words that precede a `##` suffix are the message when the full text has no row.
-    let close_curly = original.rfind('}');
-    if let Some(hash) = original
-        .rfind("##")
-        .filter(|hash| *hash > 0 && close_curly.is_none_or(|close| *hash > close))
-    {
-        let base = &original[..hash];
+    let base = without_suffix(original);
+    if base.len() < original.len() {
         let text = chain(base).map_or_else(|| base.to_string(), |found| kept_placeholders(base, found));
         return (text, !failed.get());
     }
     (original.to_string(), !failed.get())
+}
+
+/// `original` without the `##` suffix that tells two uses of the same words apart (`Book##Hemp` is `Book`), as
+/// [`localize`] shows it when no row matches; a `##` before the last `}` (a number pattern in a placeholder) or at the
+/// start is not a suffix. For text that is not localized for a session, such as an index kept for every user.
+#[must_use]
+pub fn without_suffix(original: &str) -> &str {
+    let close_curly = original.rfind('}');
+    match original
+        .rfind("##")
+        .filter(|hash| *hash > 0 && close_curly.is_none_or(|close| *hash > close))
+    {
+        Some(hash) => &original[..hash],
+        None => original,
+    }
 }
 
 /// The `${}` expressions of a template, as written, outside a `\${` escape.
@@ -390,22 +484,34 @@ pub fn epoch_millis_text(text: &str) -> Option<i64> {
         .filter(|millis| (1_000_000_000_000..4_102_444_800_000).contains(millis))
 }
 
-/// `ec.l10n.format`: a value as text. A string is itself. Dates use the zone, numbers use the
-/// pattern or the default of grouping with up to twelve fraction digits, and a map or list is JSON.
+/// `ec.l10n.format`: a value as text. A string is itself. Dates use the zone and the session locale,
+/// numbers use the pattern or the default of grouping with up to twelve fraction digits, and a map or list is JSON.
 ///
 /// # Errors
 ///
 /// Returns an error for a pattern that is not supported.
 pub fn format_value(value: &Value, pattern: Option<&str>) -> Result<String, Error> {
-    let locale = locale();
+    format_value_in(value, pattern, None)
+}
+
+/// [`format_value`] in the locale given (`en_US`, `zh_CN`), else the session's. A hyphen is stored as an underscore.
+/// A language of `zh` prints `1月` and `周一` and counts week fields from Monday.
+///
+/// # Errors
+///
+/// Returns an error for a pattern that is not supported.
+pub fn format_value_in(value: &Value, pattern: Option<&str>, in_locale: Option<&str>) -> Result<String, Error> {
+    let locale = in_locale
+        .filter(|text| !text.trim().is_empty())
+        .map_or_else(locale, |text| text.trim().replace('-', "_"));
     let pattern = pattern.filter(|text| !text.is_empty());
     Ok(match value {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
         Value::Bool(flag) => flag.to_string(),
-        Value::Timestamp(stamp) => format::format_timestamp(*stamp, pattern, &time_zone())?,
-        Value::Date(date) => format::format_date(*date, pattern)?,
-        Value::Time(time) => format::format_time(*time, pattern)?,
+        Value::Timestamp(stamp) => format::format_timestamp(*stamp, pattern, &time_zone(), &locale)?,
+        Value::Date(date) => format::format_date(*date, pattern, &locale)?,
+        Value::Time(time) => format::format_time(*time, pattern, &locale)?,
         Value::F64(number) => format::format_float(*number, pattern, &locale)?,
         Value::I32(_) | Value::I64(_) | Value::Decimal(_) => {
             let number = decimal_of(value).unwrap_or_default();

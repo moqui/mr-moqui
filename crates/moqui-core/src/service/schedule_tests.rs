@@ -1512,6 +1512,11 @@ fn a_queued_call_with_a_kept_run_row_is_removed_with_its_runs() {
     run.set("jobName", Value::string("ASYNC_QUEUE_KEPT"));
     run.set("hasError", Value::string("Y"));
     run.create(&facade).unwrap();
+    // the lock row of the run that ran it: it refers to the run and the job, so it must go first
+    let mut lock = facade.make_value("moqui.service.job.ServiceJobRunLock").unwrap();
+    lock.set("jobName", Value::string("ASYNC_QUEUE_KEPT"));
+    lock.set("jobRunId", Value::string("KEPT_RUN_1"));
+    lock.create(&facade).unwrap();
     super::super::jobs::delete_queued(&facade, "ASYNC_QUEUE_KEPT");
     let job = facade
         .find("moqui.service.job.ServiceJob")
@@ -1530,6 +1535,13 @@ fn a_queued_call_with_a_kept_run_row_is_removed_with_its_runs() {
         .count()
         .unwrap();
     assert_eq!(runs, 0);
+    let locks = facade
+        .find("moqui.service.job.ServiceJobRunLock")
+        .unwrap()
+        .eq("jobName", Value::string("ASYNC_QUEUE_KEPT"))
+        .count()
+        .unwrap();
+    assert_eq!(locks, 0, "the lock row goes with the queued call");
 }
 
 /// A queued call is one call: once it has run, its job row and its run row are gone, after a success and after an

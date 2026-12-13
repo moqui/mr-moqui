@@ -13,10 +13,11 @@
  */
 
 //! Streaming sample rate conversion between the codecs' rates and the mixer's (plans/archive/Comms-Framework.md §5.2): 8 kHz
-//! G.711 and 16 kHz G.722 to and from 48 kHz, and any other pair of rates (plans/Machine-Learning.md §2.1.1: a speech
-//! model's 16 kHz in and 24 kHz out, a 44.1 kHz upload). A polyphase FIR: a Kaiser-windowed sinc low-pass at the lower
-//! rate's band edge, run as `up` phases and kept every `down`th output, each phase scaled to unity gain at DC. In house
-//! rather than `rubato`, whose general (and asynchronous) resamplers bring seven crates for what fixed ratios need.
+//! G.711 and 16 kHz G.722 to and from 48 kHz, and any other pair of rates (plans/archive/Machine-Learning.md §2.1.1: a
+//! speech model's 16 kHz in and 24 kHz out, a 44.1 kHz upload). A polyphase FIR: a Kaiser-windowed sinc low-pass at the
+//! lower rate's band edge, run as `up` phases and kept every `down`th output, each phase scaled to unity gain at DC. In
+//! house rather than `rubato`, whose general (and asynchronous) resamplers bring seven crates for what fixed ratios
+//! need.
 //!
 //! The filter spans at least [`ZERO_CROSSINGS`] zero crossings of the sinc, and never fewer than 288 taps at the
 //! up-sampled rate: for the codecs' ratios that is 288 taps at the higher rate (6 ms; a 3 ms delay), about 70 dB down in

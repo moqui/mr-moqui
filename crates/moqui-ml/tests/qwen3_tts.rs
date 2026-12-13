@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `qwen3_tts.js` in the framework's `ml/` (plans/Machine-Learning.md §2.1.3, §2.6; D32), run through the session
-//! engine as the server runs it.
+//! `qwen3_tts.js` in the framework's `ml/` (plans/archive/Machine-Learning.md §2.1.3, §2.6; D32), run through the
+//! session engine as the server runs it.
 //!
 //! - The regression tests build a tiny Qwen3-TTS (talker, code predictor and 12 Hz codec with the checkpoint's own
 //!   tensor names and small shapes, four codebooks of 16 codes) with seeded random weights, set so that the end of
@@ -33,7 +33,9 @@ use std::time::{Duration, Instant};
 mod common;
 
 use moqui_ml::device::DeviceKind;
-use moqui_ml::session::{Chunk, Engine, EngineConfig, EngineHooks, Event, Mode, ModelSpec, Request, Response, Session};
+use moqui_ml::session::{
+    Chunk, Engine, EngineConfig, EngineHooks, Event, Mode, ModelSpec, Pcm, Request, Response, Session,
+};
 use moqui_ml::store::need::Need;
 use moqui_ml::tensor::{Device, Tensor};
 use serde_json::{json, Value};
@@ -379,6 +381,7 @@ fn spec(id: &str, script: PathBuf, dir: &Path, settings: Value, working_mb: u64)
         dir: dir.to_path_buf(),
         files: FILES.iter().map(|f| (*f).to_string()).collect(),
         file_sha256: Vec::new(),
+        file_loads: Vec::new(),
         need: Need {
             weights_bytes: 1 << 20,
             working_bytes: working_mb << 20,
@@ -386,6 +389,7 @@ fn spec(id: &str, script: PathBuf, dir: &Path, settings: Value, working_mb: u64)
         },
         dtype: None,
         device: None,
+        engine: None,
         lib_roots: vec![ml_dir()],
     }
 }
@@ -526,19 +530,15 @@ fn the_tiny_model_lists_its_voices_and_speaks_frames_of_a_hop() {
             "{err}"
         );
     }
+    // a code with a region (a page's locale) is the model's language; one the model does not speak, or an inherited
+    // property, is told from the text (auto) rather than refused
     drop(session);
-    let session = engine
-        .open(&base, "test", json!({"language": "constructor"}))
-        .expect("opens");
-    let err = session
-        .call(Request::Speak {
-            text: "x".to_string(),
-            voice: None,
-            rate: None,
-        })
-        .expect_err("not a language");
-    assert!(err.to_string().contains("no language 'constructor'"), "{err}");
-    drop(session);
+    for language in ["en-US", "EN", "ar", "constructor", "__proto__"] {
+        let spoken = engine
+            .open(&base, "test", json!({"seed": 3, "max_frames": 2, "language": language}))
+            .expect("opens");
+        assert_eq!(speak(&spoken, "Hello", None).0.len(), 2, "{language}");
+    }
     let session = engine
         .open(&base, "test", json!({"max_text_tokens": 3}))
         .expect("opens");
@@ -654,6 +654,36 @@ fn a_seed_gives_the_same_speech() {
         speak(&session, "Hello there", None).0
     };
     assert_eq!(greedy(1), greedy(2));
+}
+
+/// Asked for f16, the script loads at f32 (BE6: the code predictor's logits overflow at f16), and says so.
+#[test]
+fn f16_is_loaded_at_f32() {
+    let (_dir, model) = tiny("f16", false);
+    let log = Log::default();
+    let engine = engine(&log, common::tiny_device());
+    let run = |settings: Value| {
+        let base = spec("tiny-tts", ml_dir().join("qwen3_tts.js"), &model, settings, 64);
+        let session = engine
+            .open(
+                &base,
+                "test",
+                json!({"max_frames": 6, "do_sample": false, "subtalker_dosample": false}),
+            )
+            .expect("opens");
+        let (frames, _) = speak(&session, "Hello there", None);
+        frames.into_iter().flat_map(|(pcm, _)| pcm).collect::<Vec<f32>>()
+    };
+    let f32 = run(json!({"dtype": "float32"}));
+    assert_eq!(run(json!({"dtype": "f16"})), f32);
+    assert!(
+        log.0
+            .lock()
+            .expect("log")
+            .iter()
+            .any(|l| l.contains("dtype f16 gives NaN in the code predictor; loading at float32")),
+        "the warning"
+    );
 }
 
 #[test]
@@ -787,19 +817,40 @@ fn models(id: &str) -> PathBuf {
     }
 }
 
-fn real(dir: &Path, settings: Value) -> ModelSpec {
-    spec(
-        "qwen3-tts-0.6b-customvoice",
-        probe(dir),
-        &models("qwen3-tts-0.6b-customvoice"),
-        settings,
-        2048,
-    )
+/// The real model the opt-in tests run: `MOQUI_ML_TTS_MODEL` (a directory of runtime/models, such as
+/// qwen3-tts-1.7b-customvoice), else qwen3-tts-0.6b-customvoice.
+fn real_model() -> String {
+    std::env::var("MOQUI_ML_TTS_MODEL")
+        .ok()
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "qwen3-tts-0.6b-customvoice".to_string())
 }
 
+fn real(dir: &Path, settings: Value) -> ModelSpec {
+    let model = real_model();
+    spec(&model, probe(dir), &models(&model), settings, 2048)
+}
+
+/// The real devices of the build but f16: Qwen3-TTS's code predictor gives NaN or infinite logits at f16 (on candle's
+/// CUDA and Burn's Vulkan alike; plans/ML-Burn-Engine.md BE6), so the script loads at f32 when f16 is asked for, and an
+/// f16 device would only repeat the f32 one. On Burn's CUDA the checkpoint's bf16 loads at f32 as well (BE7).
+fn tts_devices() -> Vec<common::RealDevice> {
+    common::real_devices()
+        .into_iter()
+        .filter(|d| d.settings["dtype"] != "f16" && d.name != "burn cuda bf16")
+        .collect()
+}
+
+/// The real model's reference (testdata/gen/qwen3_tts.py): tts.json for the 0.6B, tts-<model>.json else.
 fn reference() -> Value {
-    let path = crate_dir().join("testdata/qwen3_audio/tts.json");
-    serde_json::from_str(&std::fs::read_to_string(path).expect("tts.json")).expect("JSON")
+    let model = real_model();
+    let name = if model == "qwen3-tts-0.6b-customvoice" {
+        "tts.json".to_string()
+    } else {
+        format!("tts-{model}.json")
+    };
+    let path = crate_dir().join("testdata/qwen3_audio").join(&name);
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{name}: {e}"))).expect("JSON")
 }
 
 fn ints(v: &Value) -> Vec<i64> {
@@ -829,7 +880,7 @@ fn the_real_model_computes_the_references_logits_and_greedy_codes() {
         kind: device,
         settings,
         strict,
-    } in common::real_devices()
+    } in tts_devices()
     {
         let dir = scratch("real-equivalence");
         let log = Log::default();
@@ -893,6 +944,7 @@ fn the_real_model_computes_the_references_logits_and_greedy_codes() {
             want.len(),
             want.len() * 16
         );
+        common::print_vulkan_fallbacks(&name, device);
         // f32 (the CPU, candle's or Burn's Flex, and a GPU but CUDA's TF32) to the reference's tolerance, half
         // precision looser
         if strict {
@@ -901,9 +953,11 @@ fn the_real_model_computes_the_references_logits_and_greedy_codes() {
             assert!(same >= 8, "{name}: greedy frames equal: {same}");
         } else {
             // bf16's drift is the checkpoint's on either engine (on the M1 Pro, 2026-12-07: candle's Metal 368/384,
-            // Burn's Metal 363/384, both greedy past 3 frames)
+            // Burn's Metal 363/384, both greedy past 3 frames; on the RTX 5070 Ti, 2026-12-09: candle's CUDA 355/384,
+            // which still speaks the sentence in its usual length; 2026-12-12: candle's CUDA 361/384, candle's Vulkan
+            // 366/384, the RADV iGPU 360/384)
             assert!(
-                agree * 100 >= total * 94,
+                agree * 100 >= total * 92,
                 "{name}: teacher-forced top-1 {agree}/{total}"
             );
         }
@@ -938,13 +992,19 @@ fn write_wav(path: &Path, pcm: &[f32], rate: u32) {
 #[ignore = "needs runtime/models/qwen3-tts-0.6b-customvoice"]
 fn the_real_model_speaks_a_sentence_in_real_time_or_not() {
     let text = "Hello, this is the built-in voice of the server. Your meeting starts in five minutes.";
+    // the sampling's seed: 7, or MOQUI_ML_TEST_SEED to see whether a length is the seed's or the device's
+    let seed: u64 = std::env::var("MOQUI_ML_TEST_SEED")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(7);
     let out = crate_dir().join("../../target/qwen3_tts");
+    let hearer = Hearer::open();
     for common::RealDevice {
         name,
         kind: device,
         settings,
-        ..
-    } in common::real_devices()
+        strict,
+    } in tts_devices()
     {
         for (lead, push) in [(4, 4), (2, 4), (1, 4)] {
             let dir = scratch("real-speak");
@@ -955,7 +1015,7 @@ fn the_real_model_speaks_a_sentence_in_real_time_or_not() {
             settings["first_push_frames"] = json!(lead);
             let model = real(&dir, settings);
             let started = Instant::now();
-            let session = engine.open(&model, "test", json!({"seed": 7})).expect("opens");
+            let session = engine.open(&model, "test", json!({"seed": seed})).expect("opens");
             let loaded = started.elapsed();
             let started = Instant::now();
             let mut pending = session.send(Request::Speak {
@@ -999,11 +1059,120 @@ fn the_real_model_speaks_a_sentence_in_real_time_or_not() {
                 r["codec_ms"],
                 file.display()
             );
+            common::print_vulkan_fallbacks(&name, device);
+            // the words, heard by Qwen3-ASR, once per device (the pushes do not change the speech)
+            let heard = (lead == 4).then(|| hearer.as_ref().map(|h| h.hear(&file))).flatten();
+            match &heard {
+                Some(heard) => println!("  heard: {heard:?}, WER {:.3}", wer(heard, text)),
+                None if lead == 4 => println!("  not heard: runtime/models/qwen3-asr-0.6b is not here"),
+                None => {}
+            }
             assert_eq!(r["reason"], "end", "the end of speech came");
-            assert!((3.0..=8.0).contains(&seconds), "{seconds} s of speech");
-            assert!(rms > 0.01, "RMS {rms}");
+            // f32 to the sentence's usual length; bf16's sampling drifts from f32's at once (its greedy codes part
+            // from the reference's in the first frames), and some seeds speak it with longer pauses on any device
+            // (2026-12-12, seeds 7 to 14 on the RTX 5070 Ti: candle's CUDA 13.4 s at seed 9 and 10.0 at 13, candle's
+            // Vulkan 9.8 at seed 7, all the words heard), so it is held to a wider range and to its words
+            let range = if strict { 3.0..=8.0 } else { 2.5..=12.0 };
+            assert!(range.contains(&seconds), "{name}: {seconds} s of speech");
+            assert!(rms > 0.01, "{name}: RMS {rms}");
+            if let Some(heard) = &heard {
+                assert!(wer(heard, text) <= 0.2, "{name}: heard {heard:?}");
+            }
             drop(session);
             engine.shutdown();
         }
     }
+}
+
+/// Qwen3-ASR 0.6B on the CPU (at the catalog's q8_0), to hear what the real model spoke; none without its files.
+struct Hearer {
+    engine: Engine,
+    session: Session,
+}
+
+impl Hearer {
+    fn open() -> Option<Hearer> {
+        let id = "qwen3-asr-0.6b";
+        let dir = asr_model_dir(id)?;
+        let engine = engine(&Log::default(), DeviceKind::Cpu);
+        let mut model = spec(
+            id,
+            ml_dir().join("qwen3_asr.js"),
+            &dir,
+            json!({"quantize": "q8_0"}),
+            1024,
+        );
+        model.mode = Mode::Stt;
+        model.files = [
+            "config.json",
+            "generation_config.json",
+            "model.safetensors",
+            "vocab.json",
+            "merges.txt",
+            "tokenizer_config.json",
+            "preprocessor_config.json",
+            "chat_template.json",
+        ]
+        .map(String::from)
+        .to_vec();
+        let session = engine.open(&model, "hear", json!({})).expect("Qwen3-ASR opens");
+        Some(Hearer { engine, session })
+    }
+
+    /// The words of a WAV file, in English.
+    fn hear(&self, wav: &Path) -> String {
+        let bytes = std::fs::read(wav).expect("the wav");
+        let pcm = moqui_audio::decode::decode_f32(&bytes, 16000, 600).expect("decodes");
+        match self.session.call(Request::Transcribe {
+            pcm: Pcm::F32(pcm),
+            language: Some("en".to_string()),
+            timestamps: false,
+        }) {
+            Ok(Response::Transcript(t)) => t.text.unwrap_or_default(),
+            other => panic!("not a transcript: {other:?}"),
+        }
+    }
+}
+
+impl Drop for Hearer {
+    fn drop(&mut self) {
+        self.engine.shutdown();
+    }
+}
+
+/// `runtime/models/<id>` in this checkout or a directory above it, when its weights are there.
+fn asr_model_dir(id: &str) -> Option<PathBuf> {
+    crate_dir()
+        .ancestors()
+        .map(|dir| dir.join("runtime/models").join(id))
+        .find(|dir| dir.join("model.safetensors").is_file())
+}
+
+/// Lower case words, punctuation dropped (a colon or an apostrophe inside a word kept).
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split_whitespace()
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_alphanumeric() || *c == ':' || *c == '\'')
+                .collect::<String>()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// The word error rate of `got` against `want`.
+fn wer(got: &str, want: &str) -> f64 {
+    let (a, b) = (words(got), words(want));
+    let mut row: Vec<usize> = (0..=a.len()).collect();
+    for (j, wb) in b.iter().enumerate() {
+        let mut prev = row[0];
+        row[0] = j + 1;
+        for (i, wa) in a.iter().enumerate() {
+            let cur = row[i + 1];
+            row[i + 1] = (prev + usize::from(wa != wb)).min(row[i] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[a.len()] as f64 / b.len().max(1) as f64
 }

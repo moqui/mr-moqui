@@ -43,6 +43,7 @@ pub mod reload;
 pub mod schema;
 pub mod screen_lint;
 pub mod service;
+mod shortcut_lint;
 pub mod testkit;
 pub mod typegen;
 #[cfg(feature = "watch")]

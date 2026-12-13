@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Batch norm at inference and weight norm folded into a weight (plans/Machine-Learning.md §2.1.2): `F.batch_norm`
-//! with the running statistics (FastConformer's convolution module), and `torch.nn.utils.weight_norm`'s
+//! Batch norm at inference and weight norm folded into a weight (plans/archive/Machine-Learning.md §2.1.2):
+//! `F.batch_norm` with the running statistics (FastConformer's convolution module), and `torch.nn.utils.weight_norm`'s
 //! `g * v / ||v||`, computed once when a module is made from `weight_g` and `weight_v` (audio codecs).
 
 use crate::tensor::{DType, Tensor};

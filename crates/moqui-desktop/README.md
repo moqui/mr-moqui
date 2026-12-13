@@ -158,6 +158,11 @@ device key the host keeps. The full description is [docs/ui/Desktop-Client.md](.
   screens only, with its device memory keys in the OS key store (`keystore.rs`); a window's session locks when it closes
   and, on macOS, when the screen locks or the computer sleeps (`client/screen_lock.rs`)
   ([Vaults](../../docs/security/Vaults.md#the-desktop-and-mobile-apps)).
+- **Speech:** dictation and reading aloud on this computer with no node (the `speech` feature, in the default build;
+  `moqui_client_tauri::speech`): the framework's model scripts staged with the shell (`shell-assets/ml/`), the models
+  in the node's own store (`runtime/models/`, shared with the node's mode), downloaded from the account menu's Speech on this computer, the engine shut
+  down at Quit; the shell's `moqui.speech` uses it first, then the server's gateway, then the browser's where the server
+  allows it ([Desktop-Client](../../docs/ui/Desktop-Client.md#speech-on-this-computer)).
 - **Crypto and calls:** the shell owns the account's chat crypto device and its calls; an app window makes no device
   (`elsewhere`) and opens encrypted rooms and calls in the shell (`open_in_shell`).
 
@@ -262,7 +267,12 @@ The acceptance walk `acceptance/tools-walk.mjs` drives a running `./moq desktop 
   the window opens the attach wizard (`/qapps/system/EdgeNode/Pair`) once, kept by a marker file; the wizard can be
   left.
 - **macOS:** `Info.plist` has the microphone and camera prompts, and `entitlements.plist` the entitlements calls need
-  under the hardened runtime.
+  under the hardened runtime. The app asks macOS for the camera and microphone from its own process before a page has
+  them (the runtime patch's `media_access.rs`). macOS charges a process's devices to the app responsible for it: a dev
+  run that a terminal or another app's shell starts gets that app's answer (silently refused where it has the
+  microphone off), so for the camera and microphone launch the dev bundle by itself:
+  `open -n --env MOQUI_DESKTOP_NODE=client target/debug/bundle/macos/MR-Moqui.app` (its own prompt, once per build,
+  the dev bundle being signed ad hoc).
 
 ## Backups, restore and sleep
 

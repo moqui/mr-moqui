@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The crate's error (plans/Machine-Learning.md §2.1.2, rule 6): an operation's error names the operation, the shapes
-//! and the dtypes of its operands, so the `ec.ml` bindings can raise it as a JavaScript exception that says what went
-//! wrong without a stack trace into the engine.
+//! The crate's error (plans/archive/Machine-Learning.md §2.1.2, rule 6): an operation's error names the operation, the
+//! shapes and the dtypes of its operands, so the `ec.ml` bindings can raise it as a JavaScript exception that says what
+//! went wrong without a stack trace into the engine.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -112,6 +112,13 @@ impl std::error::Error for Error {
             Error::Io { source, .. } => Some(source),
             _ => None,
         }
+    }
+}
+
+/// A device name that does not parse (moqui-ml-meta's `DeviceKind::parse`) is a device error, shown as before.
+impl From<moqui_ml_meta::device::DeviceError> for Error {
+    fn from(error: moqui_ml_meta::device::DeviceError) -> Self {
+        Error::Device(error.0)
     }
 }
 

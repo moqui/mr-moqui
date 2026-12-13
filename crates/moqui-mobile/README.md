@@ -21,7 +21,9 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   own mesh radio over USB (usb-serial-for-android) and Bluetooth LE, its device I/O in Kotlin and its codec in Rust
   (`radio.rs` and the Kotlin `MeshRadio`, `MeshRules`; [Mobile-Client](../../docs/ui/Mobile-Client.md#the-mesh-radio)),
   and the phone APK's plugins seen from the app (`sim.rs`: their host, the `sim_*` commands' work, their pushes and
-  the `/sim` link; `screening.rs`: the phone's copy of the Blocked list; [The phone APK](#the-phone-apk)).
+  the `/sim` link; `screening.rs`: the phone's copy of the Blocked list; [The phone APK](#the-phone-apk)), and
+  dictation and reading aloud on the phone in a build with the `speech` feature (`speech.rs`; [Speech on this
+  device](#speech-on-this-device)).
   The rest is shared with the desktop
   app: [moqui-client](../moqui-client/README.md) and [moqui-client-tauri](../moqui-client-tauri/README.md).
 - **The shell** is the desktop's (`crates/moqui-desktop/shell`), staged by `./moq android` into
@@ -101,17 +103,24 @@ Do not change the Tauri `identifier`: the Kotlin package and the Rust glue use `
 
 ### Links to the app
 
-A build with `MOQUI_ANDROID_LINK_HOSTS` (for example `example.com,www.example.com`) takes web links to those hosts:
+A build with `MOQUI_ANDROID_LINK_HOSTS` (for example `example.com,www.example.com`), `MOQUI_ANDROID_LINK_SCHEMES`
+(for example `myapp`), or both, takes links to those hosts and with those schemes:
 
-- Android offers the app for an http or https link to one of them ("Open with").
-- A shared text's first link to one of the hosts opens as that link; any other shared text goes to the shell's Share to
+- Android offers the app for an http or https link to one of the hosts, and for a link with one of the schemes ("Open
+  with").
+- A shared text's first such link opens as that link; any other shared text goes to the shell's Share to
   ([Share and autofill](#share-and-autofill)).
 - The link goes to the server page, not to the browser. The page takes it with `moquiDesktop.links.on(fn)`: `fn`
   gets each link's URL, also the links that came before the page loaded (at most 4 are kept).
-- The page opens the link itself. The app checks only the scheme (http or https), the host (exactly one of the list),
-  the port and that the link has no user or password.
+- The page opens the link itself. For a web link the app checks only the scheme (http or https), the host (exactly
+  one of the list), the port and that the link has no user or password; for a custom scheme, that it is one of the
+  list. Any app can claim a custom scheme, so the page treats the link as untrusted input.
+- `moquiDesktop.openExternal(url)` never opens a link back in the app: when the app takes the URL, the user's
+  default handler opens it if that is another app, or else a chooser without the app.
+- Either variable checks its names at build time: a scheme is 2 to 32 letters, digits, `+`, `.` or `-`, starts with a
+  letter, and is not http, https, file, content, javascript, data, intent, about, blob or `org.moqui.mobile`.
 
-Without the variable, the app has no such filter and takes no web link.
+Without these variables, the app has no such filter and takes no web or custom-scheme link.
 
 ### Share and autofill
 
@@ -158,11 +167,23 @@ It uses the "Another app" variables (`MOQUI_ANDROID_APP_ID`, `MOQUI_ANDROID_APP_
 so it installs beside a Play copy of the default APK, whose id (`MOQUI_ANDROID_DEFAULT_APP_ID`, default
 `org.moqui.mobile`) it looks for. Native push needs a client for `org.moqui.phone` in `google-services.json` too.
 
+## Speech on this device
+
+Dictation and reading aloud on the phone by the built-in engine (moqui-ml, with its script engine), on the CPU while
+the app is in front: the `speech` feature, **on by default** (about 20 MB in the APK;
+[Machine-Learning](../../plans/archive/Machine-Learning.md) §2.10, D40). How it works is
+[Mobile-Client](../../docs/ui/Mobile-Client.md#speech-on-this-device), with what it adds to the APK.
+
+```sh
+./moq android build --no-speech               # without it (dev --no-speech likewise; --release too)
+```
+
 ## Test
 
 ```sh
 ./moq test-clients mobile     # the host logic, on the desktop (cd crates/moqui-mobile && cargo test), then the
-                              # phone APK's with its plugin crates (cargo test --workspace --features moqui-mobile/phone)
+                              # phone APK's with its plugin crates and speech on the device (cargo test --workspace
+                              # --features moqui-mobile/phone,moqui-mobile/speech)
 scripts/check-android.sh      # clippy for aarch64-linux-android and x86_64-linux-android
 scripts/android-smoke.sh      # on the emulator, when asked: the shell's ready line, a forged notification tap
                               # refused, the frame check, a relaunch

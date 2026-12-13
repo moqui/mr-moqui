@@ -467,6 +467,23 @@ fn browser_only_parts_and_bare_expansions_in_tui_texts_are_listed() {
     let report = lint_screens(std::slice::from_ref(&dir)).unwrap();
     assert_eq!(report.files[0].tui_missing.len(), 1);
     std::fs::remove_dir_all(dir).unwrap();
+    // a file of screen parts under template/ (a section-include's target): its browser-only parts are on the worklist too
+    let dir = std::env::temp_dir().join(format!("moqui-screen-lint-{}-template", std::process::id()));
+    std::fs::create_dir_all(dir.join("template/order")).unwrap();
+    std::fs::write(
+        dir.join("template/order/Parts.xml"),
+        r#"<screen><widgets><section name="Chart"><widgets>
+            <render-mode><text type="qvt"><![CDATA[<m-chart/>]]></text></render-mode>
+        </widgets></section></widgets></screen>"#,
+    )
+    .unwrap();
+    let report = lint_screens(std::slice::from_ref(&dir)).unwrap();
+    assert_eq!(report.files.len(), 1);
+    assert_eq!(report.files[0].tui_missing.len(), 1, "{:?}", report.files[0]);
+    assert!(report
+        .render()
+        .contains("TUI worklist: 1 browser-only part(s) in 1 screen(s)"));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -543,4 +560,37 @@ fn a_deep_block_is_narrowed_within_a_budget() {
     assert!(!file.generated_errors.is_empty(), "{:?}", file.unchecked);
     // unbounded, each level was checked again (250 levels of a 200 KB script took minutes)
     assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+}
+
+/// A field's `priority` (columns chosen by width) is a form-list field's only, and a positive integer: one on a form-single field,
+/// and one that is not a positive integer, are listed with the attributes the XSD does not define; a valid one is not.
+#[test]
+fn a_field_priority_is_a_form_list_fields_positive_integer() {
+    let text = r#"<screen><widgets>
+    <form-list name="L" list="l"><field name="a" priority="2"><default-field><display/></default-field></field>
+        <field name="b" priority="0"><default-field><display/></default-field></field>
+        <field name="c" priority="high"><default-field><display/></default-field></field></form-list>
+    <form-single name="S"><field name="d" priority="3"><default-field><display/></default-field></field></form-single>
+</widgets></screen>"#;
+    let file = super::lint_screen_text(std::path::Path::new("Priorities.xml"), text)
+        .unwrap()
+        .unwrap();
+    let mine: Vec<&(u32, String)> = file
+        .unknown_attributes
+        .iter()
+        .filter(|(_, detail)| detail.contains("priority"))
+        .collect();
+    assert_eq!(
+        mine,
+        [
+            &(3, "<field> priority 0 is not a positive integer".to_string()),
+            &(4, "<field> priority high is not a positive integer".to_string()),
+            &(
+                5,
+                "<field> priority is a form-list field's only, not a form-single's".to_string()
+            ),
+        ],
+        "{:?}",
+        file.unknown_attributes
+    );
 }

@@ -1,0 +1,13 @@
+<screen require-authentication="false">
+    <parameter name="orderId"/>
+    <parameter name="peek"/>
+    <transition name="update"><default-response type="none"/></transition>
+    <widgets>
+        <label text="compact: ${peek}"/>
+        <link url="update" text="Save"/>
+        <link url="." text="Again"/>
+        <form-single name="Note" transition="update">
+            <field name="note"><default-field><text-line/></default-field></field>
+        </form-single>
+    </widgets>
+</screen>

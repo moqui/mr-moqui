@@ -23,7 +23,7 @@ app (through moqui-client) all link it.
   on a stream or one whole frame per Bluetooth notification (`Framing::Datagram`, which the connection's session then
   takes frame by frame).
 - `src/helper/proto.rs` (feature `helper-proto`, serde and serde_json only): the JSON lines to a helper process that
-  drives a radio mr-moqui cannot link (a radio running Meshtastic, through mr-gpl-helper), which the helper links too
+  drives a radio mr-moqui cannot link (a radio running Meshtastic, through moqui-gpl-helper), which the helper links too
   ([Mesh-Helper](../../docs/interfaces/Mesh-Helper.md)).
 - `src/fake` (feature `fake`): a fake companion radio on TCP and a small mesh of them, with scripted contacts,
   acknowledgements (delayed or lost), waiting messages, channels, adverts with positions and key export.

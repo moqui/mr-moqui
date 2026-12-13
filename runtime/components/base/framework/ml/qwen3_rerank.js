@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// Qwen3-Reranker as a classifier, mode `classify` (plans/Machine-Learning.md §2.3, §2.5; D31):
+// Qwen3-Reranker as a classifier, mode `classify` (plans/archive/Machine-Learning.md §2.3, §2.5; D31):
 // `classify(model, text, {labels, schema, instruction, task})` gives `{label, scores}`, each score the reranker's
 // probability of "yes" for one question about the text.
 //

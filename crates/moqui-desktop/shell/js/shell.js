@@ -240,6 +240,9 @@
             config.qvt = { build: "runtime", handles: ["static-template"] };
             moqui.config = config;
             qvt.config = config;
+            // what the server offers of its speech (its gateway's, and whether the browser's API may stand in), after this
+            // computer's own models (js/WebrootSpeech.js)
+            if (moqui.speech) moqui.speech.configure(config.server && config.server.features && config.server.features.speech);
             nameBundled(config);
             moqui.setNumberSeparators(config.locale);
             // no apps (a server that did not answer them) is an empty list, not a shell that does not open

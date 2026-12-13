@@ -1828,10 +1828,9 @@ const OUTBOUND_CHECK: &str = r#"<services>
 </services>"#;
 
 /// `git-server` `outbound-check-service`: a repository the application holds (one it hides from all but its owners)
-/// has no webhook delivery queued and its push mirror does not push, its refusal recorded as the mirror's error; one
-/// it allows sends as usual.
+/// has no webhook delivery queued; one it allows sends as usual. Its push mirrors' check is `mirror_tests`'.
 #[test]
-fn the_outbound_check_holds_a_hidden_repositorys_webhooks_and_push_mirror() {
+fn the_outbound_check_holds_a_hidden_repositorys_webhooks() {
     let fixture = fixture_with(
         "hosting-outbound",
         moqui_core::context::framework_dir(),
@@ -1891,29 +1890,4 @@ fn the_outbound_check_holds_a_hidden_repositorys_webhooks_and_push_mirror() {
     };
     assert_eq!(queued("kept-hidden"), "0");
     assert_eq!(queued("shown"), "1");
-
-    {
-        let _entered = fixture.context.enter();
-        let _authz = fixture.context.disable_authz();
-        fixture
-            .entity
-            .find("moqui.resource.GitRepository")
-            .unwrap()
-            .eq("repositoryId", s("kept-hidden"))
-            .update_all([("pushMirrorRemoteId".to_string(), s("NoSuchRemote"))])
-            .unwrap();
-    }
-    let (_, errors) = call(
-        &fixture,
-        WRITER,
-        "org.moqui.git.GitServices.push#GitMirror",
-        &[("repositoryId", s("kept-hidden"))],
-    );
-    assert!(errors.contains("hidden by its owner (push-mirror )"), "{errors}");
-    let repository = row(&fixture, "moqui.resource.GitRepository", "repositoryId", "kept-hidden");
-    assert!(
-        field(&repository, "lastPushMirrorError").starts_with("not pushed: hidden by its owner"),
-        "{}",
-        field(&repository, "lastPushMirrorError")
-    );
 }

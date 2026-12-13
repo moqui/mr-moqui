@@ -27,8 +27,9 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-/// The build's link hosts, as the Android build has them (build.rs makes cargo build again when they change).
+/// The build's link hosts and optional custom URI schemes (build.rs makes cargo build again when they change).
 const LINK_HOSTS: Option<&str> = option_env!("MOQUI_ANDROID_LINK_HOSTS");
+const LINK_SCHEMES: Option<&str> = option_env!("MOQUI_ANDROID_LINK_SCHEMES");
 
 /// The most links kept for the page.
 pub(crate) const KEPT_MAX: usize = 4;
@@ -72,25 +73,67 @@ pub(crate) fn build_hosts() -> Vec<String> {
     hosts_of(LINK_HOSTS.unwrap_or(""))
 }
 
-/// Whether `url` is a link to one of `hosts` the page may take.
-pub(crate) fn is_page_link(url: &tauri::Url, hosts: &[String]) -> bool {
-    matches!(url.scheme(), "https" | "http")
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.port().is_none()
-        && url.as_str().len() <= LINK_MAX
-        && url
-            .host_str()
-            .is_some_and(|host| hosts.iter().any(|h| h.eq_ignore_ascii_case(host)))
+/// Custom URI schemes of a `MOQUI_ANDROID_LINK_SCHEMES` value: comma-separated, lower case; reserved or invalid schemes
+/// are left out.
+pub(crate) fn schemes_of(given: &str) -> Vec<String> {
+    const RESERVED: &[&str] = &[
+        "http",
+        "https",
+        "file",
+        "content",
+        "javascript",
+        "data",
+        "intent",
+        "about",
+        "blob",
+        "org.moqui.mobile",
+    ];
+    let mut schemes: Vec<String> = Vec::new();
+    for scheme in given.split(',').map(|s| s.trim().to_ascii_lowercase()) {
+        if is_scheme_name(&scheme) && !RESERVED.contains(&scheme.as_str()) && !schemes.contains(&scheme) {
+            schemes.push(scheme);
+        }
+    }
+    schemes
+}
+
+fn is_scheme_name(scheme: &str) -> bool {
+    let bytes = scheme.as_bytes();
+    (2..=32).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'+' | b'.' | b'-'))
+}
+
+/// The build's custom URI schemes.
+pub(crate) fn build_schemes() -> Vec<String> {
+    schemes_of(LINK_SCHEMES.unwrap_or(""))
+}
+
+/// Whether `url` is a link to one of `hosts` or `schemes` the page may take.
+pub(crate) fn is_page_link(url: &tauri::Url, hosts: &[String], schemes: &[String]) -> bool {
+    if url.as_str().len() > LINK_MAX {
+        return false;
+    }
+    if matches!(url.scheme(), "https" | "http") {
+        return url.username().is_empty()
+            && url.password().is_none()
+            && url.port().is_none()
+            && url
+                .host_str()
+                .is_some_and(|host| hosts.iter().any(|h| h.eq_ignore_ascii_case(host)));
+    }
+    schemes.iter().any(|s| s.eq_ignore_ascii_case(url.scheme())) && url.as_str().len() > url.scheme().len() + 1
 }
 
 /// Keeps `url` for the page, when it is a link of the build's; whether it was kept.
 pub(crate) fn opened(url: &tauri::Url) -> bool {
-    keep(url, &build_hosts())
+    keep(url, &build_hosts(), &build_schemes())
 }
 
-pub(crate) fn keep(url: &tauri::Url, hosts: &[String]) -> bool {
-    if !is_page_link(url, hosts) {
+pub(crate) fn keep(url: &tauri::Url, hosts: &[String], schemes: &[String]) -> bool {
+    if !is_page_link(url, hosts, schemes) {
         return false;
     }
     let mut kept = moqui_lib::sync::lock(&KEPT);

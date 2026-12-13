@@ -88,6 +88,7 @@ fn request(timeout: Duration) -> SpeechRequest<'static> {
         feature: "transcribe-live",
         timeout: Some(timeout),
         max_seconds: None,
+        progress: None,
     }
 }
 

@@ -14,7 +14,7 @@
 
 //! The facade's Burn arm (plans/ML-Burn-Engine.md §2, phase B2): a tensor of Burn's dispatch backend
 //! (`burn_dispatch::DispatchTensor`) worked by its op traits on run-time shapes, as the Burn spike's `Dyn` was
-//! (plans/Machine-Learning.md §8), with candle's semantics on top.
+//! (plans/archive/Machine-Learning.md §8), with candle's semantics on top.
 //!
 //! - **Kinds and dtypes.** A tensor is of Burn's float or int kind, by its dtype; the facade's dtypes are candle's, so a
 //!   comparison gives `u8` (Burn's bool is turned into `u8` at once, as candle's comparisons give), an `argmax` `u32`,
@@ -44,13 +44,16 @@ mod ops;
 /// `Tensor` stays small), the facade's dims (`[]` for Burn's `[1]` of a rank 0 tensor) and dtype, and its storage as
 /// the memory accounting sees it (`ec.ml`'s, D25): Burn shows no storage of its own, so a tensor made by an operation
 /// has one of its own, sized by its elements, and a view (a reshape, a narrow, a transpose, a broadcast) shares the
-/// one it was made from.
+/// one it was made from. An int tensor whose values are known without reading it (made from host data, an `argmax`,
+/// or a view or a move of one) carries their least and greatest, so an index is checked without a read back from the
+/// GPU (ML-Burn-Engine BE8).
 #[derive(Clone)]
 pub struct BurnTensor {
     t: Arc<DispatchTensor>,
     dims: Vec<usize>,
     dtype: DType,
     storage: Arc<Storage>,
+    range: Option<(i64, i64)>,
 }
 
 /// A storage's identity (its address) and bytes.
@@ -219,17 +222,32 @@ impl BurnTensor {
             dims,
             dtype,
             storage: Arc::new(Storage { bytes }),
+            range: None,
         })
     }
 
-    /// A view of this tensor's storage: `t` in `dims`, the storage shared.
+    /// A view of this tensor's storage: `t` in `dims`, the storage shared (and the values, so their range too).
     pub(super) fn view(&self, t: DispatchTensor, dims: Vec<usize>) -> BurnTensor {
         BurnTensor {
             t: Arc::new(t),
             dims,
             dtype: self.dtype,
             storage: Arc::clone(&self.storage),
+            range: self.range,
         }
+    }
+
+    /// The same tensor known to hold int values in `lo..=hi`.
+    pub(super) fn with_range(mut self, lo: i64, hi: i64) -> BurnTensor {
+        if !self.is_float() {
+            self.range = Some((lo, hi));
+        }
+        self
+    }
+
+    /// The least and greatest of an int tensor's values, when they are known without reading it.
+    pub(super) fn range(&self) -> Option<(i64, i64)> {
+        self.range
     }
 
     /// The storage's address (one for every view of it, while it lives) and bytes, for the memory accounting.
@@ -330,6 +348,7 @@ impl BurnTensor {
                 data.len()
             )));
         }
+        let range = int_range(data, dtype);
         let data = TensorData::from_bytes_vec(data.to_vec(), burn_shape(dims), burn_dtype(dtype, "from_raw_buffer")?);
         let d = device.dispatch();
         let t = if dtype.is_float() {
@@ -337,7 +356,11 @@ impl BurnTensor {
         } else {
             run("from_raw_buffer", || Dispatch::int_from_data(data, d))?
         };
-        BurnTensor::wrap(t, dims.to_vec())
+        let made = BurnTensor::wrap(t, dims.to_vec())?;
+        Ok(match range {
+            Some((lo, hi)) => made.with_range(lo, hi),
+            None => made,
+        })
     }
 
     /// The candle CPU tensor `c` as a tensor on `device` (host data in).
@@ -402,7 +425,9 @@ impl BurnTensor {
             })?
         }
         .map_err(|e| Error::msg(format!("to_device: burn failed: {e:?}")))?;
-        BurnTensor::wrap(moved, self.dims.clone())
+        let mut out = BurnTensor::wrap(moved, self.dims.clone())?;
+        out.range = self.range;
+        Ok(out)
     }
 
     /// Burn's bool dtype on the tensor's device, for a comparison's result before it becomes `u8`.
@@ -457,6 +482,18 @@ impl BurnDevice {
         self.runtime() == Some(Runtime::Metal)
     }
 
+    /// Whether the device is an integrated GPU (wgpu's, opened as one: `vulkan:0` on a machine with no discrete GPU).
+    pub fn is_integrated_gpu(&self) -> bool {
+        match self.dispatch() {
+            #[cfg(any(feature = "burn-vulkan", feature = "burn-metal"))]
+            DispatchDevice::Cube(burn_dispatch::devices::CubeDevice::Wgpu(w)) => {
+                matches!(w.kind, burn_dispatch::devices::WgpuDeviceKind::IntegratedGpu(_))
+            }
+            #[allow(unreachable_patterns)]
+            _ => false,
+        }
+    }
+
     /// The CubeCL runtime of a GPU device. Vulkan and Metal are both wgpu's, told apart by the graphics API the device
     /// is pinned to (`Device::vulkan`, `Device::metal`).
     fn runtime(&self) -> Option<Runtime> {
@@ -480,15 +517,22 @@ impl BurnDevice {
         }
     }
 
-    /// Whether the device computes in `dtype`.
+    /// Whether the device computes in `dtype`. Vulkan does not compute in f64, though the device may say so: CubeCL
+    /// writes f64's log, sin, cos, tanh, pow and GELU as GLSL.std.450 instructions, which SPIR-V defines for 16- and
+    /// 32-bit floats only, and NVIDIA's shader compiler (driver 595) dies on them with SIGILL, taking the process with
+    /// it; exp gives f32's precision.
     pub fn supports(&self, dtype: DType) -> bool {
+        if dtype == DType::F64 && self.is_vulkan() {
+            return false;
+        }
         burn_dtype(dtype, "supports").is_ok_and(|d| self.0.supports_dtype(d))
     }
 
     /// An error naming `op` when the device does not compute in `dtype`: Burn would make the tensor anyway, its bytes
     /// read as another dtype's.
     pub(super) fn check_dtype(&self, dtype: DType, op: &str) -> Result<()> {
-        if self.0.supports_dtype(burn_dtype(dtype, op)?) {
+        burn_dtype(dtype, op)?;
+        if self.supports(dtype) {
             Ok(())
         } else {
             Err(Error::msg(format!(
@@ -502,6 +546,15 @@ impl BurnDevice {
     pub fn synchronize(&self) -> Result<()> {
         run("synchronize", || self.0.sync())?.map_err(|e| Error::msg(format!("synchronize: burn failed: {e:?}")))
     }
+
+    /// Gives the free pages of a GPU's memory pools back to the driver (CubeCL keeps them for its next allocations,
+    /// and a new thread's stream does not take another's).
+    pub fn release_memory(&self) -> Result<()> {
+        if self.is_cpu() {
+            return Ok(());
+        }
+        run("release_memory", || self.0.memory_cleanup())
+    }
 }
 
 /// The CubeCL runtimes the facade names.
@@ -514,3 +567,27 @@ enum Runtime {
 
 #[cfg(test)]
 mod tests;
+
+/// The least and greatest of int elements in their little-endian bytes (none for a float dtype or no elements).
+fn int_range(data: &[u8], dtype: DType) -> Option<(i64, i64)> {
+    let size = dtype.size_in_bytes();
+    if dtype.is_float() || data.is_empty() {
+        return None;
+    }
+    let value = |b: &[u8]| -> Option<i64> {
+        Some(match dtype {
+            DType::U8 => i64::from(b[0]),
+            DType::U32 => i64::from(u32::from_le_bytes(b.try_into().ok()?)),
+            DType::I16 => i64::from(i16::from_le_bytes(b.try_into().ok()?)),
+            DType::I32 => i64::from(i32::from_le_bytes(b.try_into().ok()?)),
+            DType::I64 => i64::from_le_bytes(b.try_into().ok()?),
+            _ => return None,
+        })
+    };
+    let mut range: Option<(i64, i64)> = None;
+    for b in data.chunks_exact(size) {
+        let v = value(b)?;
+        range = Some(range.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))));
+    }
+    range
+}

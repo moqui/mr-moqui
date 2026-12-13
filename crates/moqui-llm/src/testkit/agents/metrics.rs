@@ -45,6 +45,8 @@ pub struct TaskMetrics {
     pub wall_ms: u64,
     /// Tool results of a replay that differ from the recording's.
     pub drift: u64,
+    /// What the model calls cost at the model's prices (`LlmCall.cost`), in its currency; 0 for a model with none.
+    pub cost: f64,
 }
 
 impl TaskMetrics {
@@ -66,6 +68,7 @@ impl TaskMetrics {
         self.compactions += other.compactions;
         self.wall_ms += other.wall_ms;
         self.drift += other.drift;
+        self.cost += other.cost;
     }
 }
 
@@ -96,6 +99,8 @@ pub struct TaskResult {
     pub spec: String,
     pub task: String,
     pub slug: String,
+    /// nav, dev or analysis ([`super::spec::TaskPlan::role`]).
+    pub role: String,
     /// From 1.
     pub run: u32,
     pub outcome: TaskOutcome,
@@ -136,6 +141,8 @@ impl TaskResult {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskSummary {
+    #[serde(default)]
+    pub role: String,
     pub runs: u32,
     pub passes: u32,
     pub pass_at1: f64,
@@ -164,6 +171,24 @@ pub struct Summary {
     /// Mean tokens of a task run.
     pub tokens: u64,
     pub totals: TaskMetrics,
+    /// The tasks of each role apart (nav, dev, analysis).
+    #[serde(default)]
+    pub roles: BTreeMap<String, RoleSummary>,
+}
+
+/// The tasks of one role over a run of the harness.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleSummary {
+    pub tasks: u32,
+    /// Mean of the tasks' pass@1.
+    pub pass_at1: f64,
+    /// Share of the tasks that passed every run.
+    pub pass_all: f64,
+    /// Mean tokens of a task run.
+    pub tokens: u64,
+    /// Mean cost of a task run.
+    pub cost: f64,
 }
 
 /// The summary of the task runs (skipped and ignored ones are counted apart).
@@ -184,6 +209,7 @@ pub fn summarize(profile: &str, runs: u32, results: &[TaskResult]) -> Summary {
         }
         ran += 1;
         let task = summary.tasks.entry(result.key()).or_default();
+        task.role.clone_from(&result.role);
         task.runs += 1;
         if result.outcome == TaskOutcome::Passed {
             task.passes += 1;
@@ -215,6 +241,21 @@ pub fn summarize(profile: &str, runs: u32, results: &[TaskResult]) -> Summary {
         summary.totals.cached_tokens as f64 / summary.totals.prompt_tokens as f64
     };
     summary.tokens = summary.totals.tokens() / ran.max(1);
+    for task in summary.tasks.values() {
+        let role = summary.roles.entry(task.role.clone()).or_default();
+        role.tasks += 1;
+        role.pass_at1 += task.pass_at1;
+        role.pass_all += if task.passes == task.runs { 1.0 } else { 0.0 };
+        role.tokens += task.tokens;
+        role.cost += task.metrics.cost / f64::from(task.runs.max(1));
+    }
+    for role in summary.roles.values_mut() {
+        let count = f64::from(role.tasks.max(1));
+        role.pass_at1 /= count;
+        role.pass_all /= count;
+        role.tokens /= u64::from(role.tasks.max(1));
+        role.cost /= count;
+    }
     summary
 }
 
@@ -274,6 +315,26 @@ impl Summary {
             t.wall_ms as f64 / 1000.0,
             if t.drift > 0 { format!("; {} replay results changed", t.drift) } else { String::new() }
         ));
+        if t.cost > 0.0 {
+            text.push_str(&format!(
+                "cost: {:.2} in all, {:.3} a task run (at the model's prices)\n",
+                t.cost,
+                t.cost / (u64::from(self.tasks_run.max(1)) * runs) as f64
+            ));
+        }
+        if self.roles.len() > 1 {
+            for (name, role) in &self.roles {
+                text.push_str(&format!(
+                    "role {name}: {} tasks, pass@1 {:.2}, pass^{} {:.2}, {} tokens and {:.3} a task run\n",
+                    role.tasks,
+                    role.pass_at1,
+                    self.runs,
+                    role.pass_all,
+                    group(role.tokens),
+                    role.cost
+                ));
+            }
+        }
         text
     }
 

@@ -193,7 +193,7 @@ impl<'a> XmlEvents<'a> {
                 continue;
             }
             if parser.starts_with("<![CDATA[") {
-                return Ok(Some(XmlEvent::Text(parser.read_cdata()?.to_string())));
+                return Ok(Some(XmlEvent::Text(parser.read_cdata()?.into_owned())));
             }
             if parser.starts_with("<!") {
                 return Err(parser.declaration_error());
@@ -415,8 +415,14 @@ impl<'a> Parser<'a> {
         self.skip_past(4, "-->", "unclosed comment").map(|_| ())
     }
 
-    fn read_cdata(&mut self) -> Result<&'a str, Error> {
-        self.skip_past("<![CDATA[".len(), "]]>", "unclosed CDATA section")
+    /// A CDATA section's text, its line ends read as [`Parser::line_break`] reads them.
+    fn read_cdata(&mut self) -> Result<Cow<'a, str>, Error> {
+        let text = self.skip_past("<![CDATA[".len(), "]]>", "unclosed CDATA section")?;
+        Ok(if text.contains('\r') {
+            Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+        } else {
+            Cow::Borrowed(text)
+        })
     }
 
     fn parse_element(&mut self, root_only: bool) -> Result<MNode, Error> {
@@ -468,7 +474,7 @@ impl<'a> Parser<'a> {
             }
             if self.starts_with("<![CDATA[") {
                 let cdata = self.read_cdata()?;
-                self.add_text(&mut text, Cow::Borrowed(cdata));
+                self.add_text(&mut text, cdata);
                 continue;
             }
             if self.starts_with("<!") {
@@ -654,8 +660,24 @@ impl<'a> Parser<'a> {
                     value.get_or_insert_with(String::new).push(ch);
                     piece = self.index;
                 }
+                b'\r' => {
+                    self.line_break(value.get_or_insert_with(String::new), piece);
+                    piece = self.index;
+                }
                 _ => self.index += 1,
             }
+        }
+    }
+
+    /// XML end-of-line handling (XML 1.0 2.11): the `\r\n` or lone `\r` at the cursor is one `\n`, as Java's parsers
+    /// read it, so a file checked out with CRLF line ends gives the same values as one with LF. `out` takes the text
+    /// from `piece` to the cursor first. A `&#13;` is decoded as an entity and stays a `\r`.
+    fn line_break(&mut self, out: &mut String, piece: usize) {
+        out.push_str(&self.src[piece..self.index]);
+        out.push('\n');
+        self.index += 1;
+        if self.bytes.get(self.index) == Some(&b'\n') {
+            self.index += 1;
         }
     }
 
@@ -671,6 +693,10 @@ impl<'a> Parser<'a> {
                     decoded.push_str(&self.src[piece..self.index]);
                     let ch = self.read_entity()?;
                     text.get_or_insert_with(String::new).push(ch);
+                    piece = self.index;
+                }
+                b'\r' => {
+                    self.line_break(text.get_or_insert_with(String::new), piece);
                     piece = self.index;
                 }
                 _ => self.index += 1,

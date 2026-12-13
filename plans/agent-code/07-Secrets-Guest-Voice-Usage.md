@@ -101,7 +101,8 @@ Seed `NotificationTopic` rows in the component:
 
 - `org.moqui.call.SpeechServices.transcribe#Audio` (`crates/moqui-core/src/service/speech.rs`): speech to text
   through the LLM model bound to the `transcribe` feature on an OpenAI-compatible endpoint. Internal only.
-- The built-in engine as the `local` protocol of the LLM facade ([Machine-Learning](../Machine-Learning.md) §2.2, the
+- The built-in engine as the `local` protocol of the LLM facade ([Machine-Learning](../archive/Machine-Learning.md)
+  §2.2, the
   `ml` build feature): a model on the `local` endpoint bound to `transcribe` (or `transcribe-live`) transcribes in
   process. It replaced the `speech-local` stub; until the engine is wired in only its fake engine answers.
 
@@ -115,7 +116,7 @@ Seed `NotificationTopic` rows in the component:
 | **Apple Speech** on macOS 26+ desktop | Desktop host command `speech.start` on macOS (later). |
 | Cloud: OpenAI, xai, OpenRouter (`CloudSpeechProvider`) | `LlmEndpoint` rows bound to the new feature `code-voice` (falls back to `transcribe`). Keys through the secret picker. |
 | Mobile transcribes on the device by default | Android `SpeechRecognizer` in the Kotlin host; iOS Speech with MD7. |
-| Local models: download in **Settings > Voice > Transcription**; reuse copies from other apps' folders or the Hugging Face cache; **Use existing** path; default `handy-computer/parakeet-unified-en-0.6b-gguf` | `AgentVoiceModel` rows per host. Local engine: a model on the LLM facade's `local` endpoint, run by the built-in engine ([Machine-Learning](../Machine-Learning.md), whose default is Qwen3-ASR; open decision O10 follows its numbers). |
+| Local models: download in **Settings > Voice > Transcription**; reuse copies from other apps' folders or the Hugging Face cache; **Use existing** path; default `handy-computer/parakeet-unified-en-0.6b-gguf` | `AgentVoiceModel` rows per host. Local engine: a model on the LLM facade's `local` endpoint, run by the built-in engine ([Machine-Learning](../archive/Machine-Learning.md), whose default is Qwen3-ASR; open decision O10 follows its numbers). |
 | Model states downloadable, downloading, verifying, installed; speech states missing-model, ready, transcribing; tier cpu, accelerated | Same enums. |
 | **Advanced**: GPU/CPU (Auto retries once on CPU), unload timeout (never, immediately, min_2, min_5, min_10, min_15, hour_1), **Streaming transcription** | Same settings in `AgentCodeSetting`. |
 | Language (Auto), Translate to English, Dictionary with aliases | `UserPreference` `code.voice.*`. |

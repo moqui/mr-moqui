@@ -1,0 +1,299 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Media processing (plans/archive/Media.md §2.3; docs/interfaces/Media-Helper.md, "The server's side"): video and audio probed,
+    thumbnailed and transcoded by the media helper, moqui-gpl-helper media (a separate GPL-3.0 program that links FFmpeg,
+    never linked into moqui), from a pool of helpers (the media conf element). Implemented in moqui-host
+    (src/media/services.rs) under its media feature; without it (Lite), without a helper, or with media@enabled false,
+    every job answers reasonCode notAvailable and everything else works as it does without media.
+
+    Internal: no group is granted these services but the readiness check's; another service or a screen calls them
+    (FileServices get#Preview, the recordings, System › Monitor › Media).
+
+    The source. driveId and path name a file of a drive, and the caller's view access to it is checked first, as
+    FileServices get#Preview checks it (get#DriveAccess, view level): a file the caller cannot view, or that is not there,
+    is "File not found" (reasonCode notFound). location names a resource instead (a recording, a voicemail), taken only
+    from a caller with authorization disabled, which has checked its own access; versionName reads that version where
+    the storage keeps versions. Once a helper is free for it, every source is copied into the job's directory under that
+    helper's root, runtime/tmp/media/w<N> (the helper reads nothing outside it), at most media@max-input-mb, with the free
+    disk space checked first.
+
+    Refusals and outcomes. A request refused (no source, notFound, notAllowed, badRequest, unknownPreset) adds an error.
+    A job that could not run or failed answers reasonCode and a fixed message with no error, so a caller such as a
+    preview goes on without it: notAvailable, busy (media@queue full, or no helper free within queueWaitSeconds),
+    timeout (media@job-timeout-seconds), memory (media@memory-limit-mb), stuck (no progress for a minute), crashed,
+    badInput (not media the helper reads), unsupported (an encoder the helper lacks, a WebP picture), noSpace (too
+    little free disk space), refused (a source over media@max-input-mb, an output the helper named outside its job's
+    directory), failed. The detail is in the log and System › Monitor › Media's failures, never in the answer. An
+    output's extension and contentType are what the helper made (its answer, or the file's bytes), not what was asked.
+
+    No request names a helper path, an FFmpeg option or a filter: a preset is a built-in (web-video, web-audio, voice-ogg,
+    phone-wav, poster) or an admin's preset from the conf by its name (media/preset), with a few typed parameters. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="define" noun="MediaSource" type="interface">
+        <description>The source of a media job: a drive's file (driveId and path, the caller's view access checked), or
+            a location from a caller with authorization disabled, and the version to read.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"><description>A version of the source where its storage keeps versions; its current one when empty</description></parameter>
+            <parameter name="queueWaitSeconds" type="Integer" default="30"><description>How long the caller waits in the
+                queue for a helper, held to media@job-timeout-seconds; past it the job answers busy. A long job (a
+                variant of a large video) is run asynchronously by its caller rather than waited for.</description></parameter>
+        </in-parameters>
+    </service>
+    <service verb="define" noun="MediaParameters" type="interface">
+        <description>The typed parameters of a transcode or a variant; each left out takes the preset's own.</description>
+        <in-parameters>
+            <parameter name="preset" required="true"><description>web-video, web-audio, voice-ogg, phone-wav, poster, or an admin's preset by its name</description></parameter>
+            <parameter name="maxWidth" type="Integer"><description>The box a picture fits in, its aspect kept, never scaled up</description></parameter>
+            <parameter name="maxHeight" type="Integer"/>
+            <parameter name="videoKbps" type="Integer"/>
+            <parameter name="audioKbps" type="Integer"/>
+            <parameter name="startMs" type="Long"><description>The part kept, from startMs to endMs</description></parameter>
+            <parameter name="endMs" type="Long"/>
+            <parameter name="sampleRate" type="Integer"><description>An audio output's rate (phone-wav), 8000 to 192000</description></parameter>
+            <parameter name="loudness" type="Boolean" default="false"><description>Loudness made even (EBU R128), for phone audio</description></parameter>
+        </in-parameters>
+    </service>
+
+    <service verb="probe" noun="Media" type="rust" location="moqui_host::media::services::probe_media" transaction="ignore">
+        <description>What a file is: info is the helper's answer (container, durationMs, bitRate, streams with their
+            index, kind, codec, width, height, rotation, frameRate, sampleRate, channels, bitRate, durationMs and language,
+            tags, chapters, coverArt), with durationMs, hasVideo, hasAudio and the first video stream's width and height
+            beside it. Kept for the source's version (get#CachedProbes), so a version probed before is answered with no
+            job, and requests for one being made share its job; a file the helper cannot read (badInput) is answered so
+            again for six hours with no job. No transaction, so no connection is held while the helper works.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <out-parameters>
+            <parameter name="info" type="Map"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="hasVideo" type="Boolean"/>
+            <parameter name="hasAudio" type="Boolean"/>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <service verb="make" noun="Thumbnail" type="rust" location="moqui_host::media::services::make_thumbnail" transaction="ignore">
+        <description>A frame of a video as a picture within size by size (16 to 2048; 320 by default): at atMs, else the
+            best of its first ten seconds; JPEG, or PNG with format png (webp answers unsupported from the shipped helper,
+            whose build has no WebP encoder). Made once for the source's version and kept
+            under media@variant-location for media@variant-days (a new version gets a new one): thumbnailLocation, its
+            contentType, and made (this call made it), with width, height and atMs when it did. No transaction.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <in-parameters>
+            <parameter name="atMs" type="Long"/>
+            <parameter name="size" type="Integer" default="320"/>
+            <parameter name="format" default-value="jpeg"><description>jpeg, png or webp</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="thumbnailLocation"/>
+            <parameter name="contentType"/>
+            <parameter name="made" type="Boolean"/>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="atMs" type="Long"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <service verb="transcode" noun="Media" type="rust" location="moqui_host::media::services::transcode_media" transaction="ignore">
+        <description>A file made by a preset and stored at outputLocation (an export to someone's files, a phone prompt),
+            which only a caller with authorization disabled names, having checked where the file may go (a drive's quota,
+            its write access). web-video is WebM (VP9, Opus) and web-audio MP3, or MP4 and M4A with media@web-format mp4
+            where the helper has H.264 and AAC. Answers what was made: its contentType, bytes, durationMs, width, height,
+            container and codecs. No transaction.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <implements service="org.moqui.media.MediaServices.define#MediaParameters"/>
+        <in-parameters>
+            <parameter name="outputLocation" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outputLocation"/>
+            <parameter name="contentType"/>
+            <parameter name="bytes" type="Long"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="container"/>
+            <parameter name="videoCodec"/>
+            <parameter name="audioCodec"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="MediaVariant" type="rust" location="moqui_host::media::services::get_media_variant" transaction="ignore">
+        <description>A file derived from the source by a preset (a web-video of a .mov, a web-audio of a recording), made
+            once and kept under media@variant-location for media@variant-days, named by a hash of the source's location,
+            its version (the version name, else its size and time) and the preset with its parameters: a new version gets
+            a new variant, and requests for one being made share its job. A variant kept is answered without a helper.
+            variantLocation, its contentType, and made (this call made it), with width, height and durationMs when it
+            did. A job that failed in a way a retry would not mend (badInput, unsupported) is answered so again for six
+            hours with no job. With keptOnly no job runs: the variant kept, or reasonCode preparing (this server is
+            making it), notReady (not made, a helper there to make it), or the reason it cannot be made (notAvailable,
+            badInput, unsupported), with no error. No transaction.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <implements service="org.moqui.media.MediaServices.define#MediaParameters"/>
+        <in-parameters>
+            <parameter name="keptOnly" type="Boolean" default="false"><description>Answer what the variant is now and
+                run no job (a player's check before it starts one, and while it waits)</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="variantLocation"/>
+            <parameter name="contentType"/>
+            <parameter name="made" type="Boolean"/>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="atMs" type="Long"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="MediaPeaks" type="rust" location="moqui_host::media::services::get_media_peaks" transaction="ignore">
+        <description>A waveform of the source's audio for a player: count peaks (16 to 2000, 200 by default; held to
+            that range), each 0 to 255, evenly over the file, and durationMs. Made once for the source's version and its
+            count and kept under media@variant-location like a variant (a keyed name, .json), expired by
+            expire#MediaVariants; made is false when kept (or made by another request it waited for). The same access
+            rules as get#MediaVariant. No transaction.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <in-parameters>
+            <parameter name="count" type="Integer" default="200"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="peaks" type="List"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="made" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="MediaStatus" type="rust" location="moqui_host::media::services::get_media_status">
+        <description>What media processing says of itself, for System › Monitor › Media: status is built (the media
+            feature), enabled, state (ready, starting, unavailable, off or notBuilt), found, reason, program, the helper's
+            name and version, its FFmpeg, decoders, encoders, hardware accelerations (hwaccels) and presets, the workers
+            (readyWorkers of them), the jobs running and queued, completed and failed since the helpers started, the last
+            failures (date, kind, message; newest first), the helper's log tail, and the settings. A pool still starting is
+            waited for a few seconds.</description>
+        <out-parameters><parameter name="status" type="Map"/></out-parameters>
+    </service>
+
+    <service verb="check" noun="MediaReadiness" type="rust" location="moqui_host::media::services::check_media_readiness">
+        <description>The readiness provider media.helper (data/AdminConfigurationData.xml): with ADMIN_OVERVIEW_VIEW, one
+            check, a warning (NO_HELPER) when media@enabled is on and no media helper answers; ready when one does, when it
+            is off, or when the build has no media feature. Changes nothing.</description>
+        <in-parameters><parameter name="providerKey" required="true"/></in-parameters>
+        <out-parameters><parameter name="checks" type="List"/></out-parameters>
+    </service>
+
+    <service verb="expire" noun="MediaVariants" type="rust" location="moqui_host::media::services::expire_media_variants">
+        <description>Remove the variants and thumbnails under media@variant-location made more than media@variant-days
+            ago (made again when next asked for), their temporary names and the job directories under the helpers' roots
+            (runtime/tmp/media/w*) a crash left, a day old, and the variants' folders left empty. Only the names the media
+            jobs make are removed, and no link is followed: the helpers may write under their roots. A file that cannot
+            be removed is logged and the others go on. The expire_MediaVariants_daily ServiceJob runs it; it runs in a
+            build without the media feature too.</description>
+        <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
+    </service>
+
+    <service verb="compose" noun="Recording" type="rust" location="moqui_host::media::services::compose_recording" transaction="ignore">
+        <description>A call recording composed by the media helper (plans/archive/Media.md §2.4; Media-Helper.md, compose) and
+            stored at outputLocation; only for a caller with authorization disabled, which checked the recording's access
+            and where the file goes (CallRecordingServices run#RecordingExport). manifest is JSON: periods in order, each
+            with segments (location, kind camera, screen, audio or mix, name, participant, startOffsetMs, durationMs), and
+            people by participant (name, avatar as base64 PNG or JPEG). kind video lays each period's cameras in a grid, or
+            with layout screenLarge a screen share large and the cameras in a strip, the name under each picture and the
+            person's card (the avatar, else initials on a colour) where they have no picture, with the mix as the sound:
+            WebM (VP9, Opus) at width x height (1280 x 720), or MP4 (H.264, AAC) with format mp4 from a helper that has
+            them (else notAvailable). kind audio makes the mix alone: MP3, or M4A with mp4. The labels and cards are drawn
+            here (moqui-host src/media/cards.rs). Only people with a camera or a screen share have a tile (at most 16 a
+            period), microphones are heard in the mix; the periods go to the helper in a file of the job. The job waits
+            a minute at most for a helper (busy past it), and its time limit is three times the recording's length and
+            five minutes, at least media@job-timeout-seconds, at most a day; a longer recording is refused. The file is
+            streamed to outputLocation. The job runs on a thread of its own while this service calls
+            progressService with progressParameters and fraction every two seconds; its answer cancel true cancels the
+            job (reasonCode cancelled). No transaction. Answers as transcode#Media does.</description>
+        <in-parameters>
+            <parameter name="manifest" required="true"/>
+            <parameter name="kind" default-value="video"><description>video or audio</description></parameter>
+            <parameter name="layout" default-value="grid"><description>grid or screenLarge</description></parameter>
+            <parameter name="format" default-value="webm"><description>webm or mp4</description></parameter>
+            <parameter name="width" type="Integer" default="1280"/>
+            <parameter name="height" type="Integer" default="720"/>
+            <parameter name="outputLocation" required="true"/>
+            <parameter name="maxBytes" type="Long"><description>The room left where the file goes: a larger one is refused
+                (reasonCode refused) before it is stored</description></parameter>
+            <parameter name="progressService"/>
+            <parameter name="progressParameters" type="Map"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outputLocation"/>
+            <parameter name="contentType"/>
+            <parameter name="bytes" type="Long"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="container"/>
+            <parameter name="videoCodec"/>
+            <parameter name="audioCodec"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <service verb="remove" noun="MediaVariants" type="rust" location="moqui_host::media::services::remove_media_variants" transaction="ignore">
+        <description>Remove the variants get#MediaVariant made of a source's current version with the presets of
+            presetList (web-audio and web-video by default) and their default parameters, in either web format: a call
+            recording's playback variants, removed before its files are deleted. removedCount. Nothing to remove in a
+            build without the media feature. Only for a caller with authorization disabled (the recordings' delete).</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <in-parameters><parameter name="presetList" type="List"/></in-parameters>
+        <out-parameters>
+            <parameter name="removedCount" type="Integer"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <service verb="drain" noun="RecordingExports" type="rust" location="moqui_host::media::services::drain_recording_exports">
+        <description>Wake the call recordings' exports drain (moqui-host src/media/drain.rs), started on a thread of its
+            own when it is not running: it claims the waiting exports oldest first (CallRecordingServices
+            claim#RecordingExport, one running for each user) and runs each on a framework thread as its requester
+            (run#RecordingExport), at most media@workers at once, never on a service worker, and ends when none waits.
+            Answers at once. Only for a caller with authorization disabled (export#Recording after its commit,
+            expire#Recordings hourly).</description>
+    </service>
+
+    <service verb="get" noun="CachedProbes" type="rust" location="moqui_host::media::probe_cache::get_cached_probes" transaction="ignore">
+        <description>The probes kept of the sources of sourceList, never a job: probe#Media keeps what it finds of a source's
+            version beside its variants under media@variant-location (expired with them by expire#MediaVariants), and a
+            version probed before is answered from there. Each source is a Map of its location, versionName, size and
+            modified (milliseconds), as the resource facade's change says them (FileServices list#Folder passes its
+            rows'); probeList has for each a Map of durationMs, hasVideo, hasAudio, width and height, or null when none is
+            kept. Only for a caller with authorization disabled, which checked its access to the sources. In a build
+            without the media feature every entry is null.</description>
+        <in-parameters><parameter name="sourceList" type="List"/></in-parameters>
+        <out-parameters><parameter name="probeList" type="List"/></out-parameters>
+    </service>
+</services>

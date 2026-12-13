@@ -519,6 +519,70 @@ fn a_message_across_lines_is_one_line() {
     clear_context_stack();
 }
 
+/// A find one with the whole primary key applies the equalities its caller set on their own beside the key: an
+/// `entity-find-one`'s field-map (on the generated fast path and with an expression option) and `condition(field,
+/// value)`, so a scope check written so (an owner, a parent) refuses the row. A map's other fields (`condition({...})`,
+/// the context of an `entity-find-one` with no field-map) are left out, as Java's simple map: code passes a key map
+/// with more in it (ConfigurationConnections' `Object.assign(key, fields)` before its `one`), so a scope check is not
+/// written as a map (JS-Core-API, EntityFind).
+#[test]
+fn a_find_one_by_key_applies_the_equalities_set_on_their_own() -> Result<(), Error> {
+    clear_context_stack();
+    let facade = open_facade();
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _guard = ctx.enter();
+    let mut seed = facade.make_value("moqui.test.TestEntity").expect("make seed");
+    seed.set("testId", Value::string("A"));
+    seed.set("testMedium", Value::string("mine"));
+    seed.create(&facade).expect("create seed");
+    set_context_name("seedId", Value::string("A"))?;
+    run_actions(
+        r#"<actions>
+    <set field="useCache" from="false"/>
+    <entity-find-one entity-name="moqui.test.TestEntity" value-field="fieldMapOther">
+        <field-map field-name="testId" from="seedId"/><field-map field-name="testMedium" value="theirs"/></entity-find-one>
+    <entity-find-one entity-name="moqui.test.TestEntity" value-field="fieldMapMine">
+        <field-map field-name="testId" from="seedId"/><field-map field-name="testMedium" value="mine"/></entity-find-one>
+    <entity-find-one entity-name="moqui.test.TestEntity" value-field="slowOther" cache="useCache">
+        <field-map field-name="testId" from="seedId"/><field-map field-name="testMedium" value="theirs"/></entity-find-one>
+    <script>
+        jsMapOther = ec.entity.find("moqui.test.TestEntity").condition({testId: seedId, testMedium: "theirs"}).one()
+        jsMapMine = ec.entity.find("moqui.test.TestEntity").condition({testId: seedId, testMedium: "mine"}).one()
+        jsFieldOther = ec.entity.find("moqui.test.TestEntity").condition("testId", seedId).condition("testMedium", "theirs").one()
+        jsCachedOther = ec.entity.find("moqui.test.TestEntity").condition({testId: seedId, testMedium: "theirs"}).useCache(true).one()
+    </script>
+    <set field="testMedium" value="stale"/>
+    <set field="testId" from="seedId"/>
+    <entity-find-one entity-name="moqui.test.TestEntity" value-field="autoContext"/>
+    <entity-find-one entity-name="moqui.test.TestEntity" value-field="autoContextSlow" cache="useCache"/>
+    <script>jsContext = ec.entity.find("moqui.test.TestEntity").condition(context).one()</script>
+</actions>"#,
+    )?;
+    for refused in ["fieldMapOther", "slowOther", "jsFieldOther"] {
+        assert!(
+            eval_condition(&format!("{refused} == null"))?,
+            "{refused} found the row of another"
+        );
+    }
+    for found in [
+        "fieldMapMine",
+        "jsMapMine",
+        "jsMapOther",
+        "jsCachedOther",
+        "autoContext",
+        "autoContextSlow",
+        "jsContext",
+    ] {
+        assert!(
+            eval_condition(&format!("{found} != null"))?,
+            "{found} did not find the row"
+        );
+    }
+    clear_context_stack();
+    Ok(())
+}
+
 #[test]
 fn inline_action_finds_and_creates() -> Result<(), Error> {
     clear_context_stack();

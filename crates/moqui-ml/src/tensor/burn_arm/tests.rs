@@ -180,6 +180,83 @@ fn broadcast_broadcasts_and_plain_operations_keep_candles_check() {
     assert!(wrong.contains("invalid index 7"), "{wrong}");
 }
 
+/// The index checks that read back so far on this thread.
+fn reads() -> usize {
+    super::ops::INDEX_READS.with(|n| n.get())
+}
+
+/// An index tensor's known range spares the read back (BE8) and never changes the answer: made from host data or by
+/// an `argmax` (made i64 as scripts do) it is taken without a read; out of range, made by an operation, or a narrowed
+/// view whose range is wider than its values, the read decides as candle would.
+#[test]
+fn indexes_are_checked_by_their_known_range_or_read() {
+    let (_, b3) = both(&[1.0, 2.0, 3.0], &[3]);
+    let Tensor::Burn(host) = Tensor::new(&[0u32, 2], &burn()).unwrap() else {
+        panic!("burn")
+    };
+    assert_eq!(host.range(), Some((0, 2)));
+    let before = reads();
+    assert_eq!(
+        b3.index_select(&Tensor::Burn(host.clone()), 0)
+            .unwrap()
+            .to_vec1::<f32>()
+            .unwrap(),
+        [1.0, 3.0]
+    );
+    assert_eq!(reads(), before, "host data: no read");
+    // a negative index: refused (as index 0; candle's message names it as a usize)
+    let negative = Tensor::new(&[-1i64], &burn()).unwrap();
+    assert!(b3
+        .index_select(&negative, 0)
+        .unwrap_err()
+        .to_string()
+        .contains("invalid index 0"));
+    // made by an operation: no range, so read
+    let shifted = Tensor::new(&[0u32, 1], &burn()).unwrap().affine(1.0, 2.0).unwrap();
+    let Tensor::Burn(s) = &shifted else { panic!("burn") };
+    assert_eq!(s.range(), None);
+    assert!(b3
+        .index_select(&shifted, 0)
+        .unwrap_err()
+        .to_string()
+        .contains("invalid index 3"));
+    // an argmax's range is its dim, kept through a cast to i64 and a move, dropped by a cast that cannot hold it
+    let (_, m) = both(&[0.0, 9.0, 1.0, 7.0, 2.0, 3.0], &[2, 3]);
+    let arg = m.argmax(1).unwrap().to_dtype(DType::I64).unwrap();
+    let Tensor::Burn(a) = &arg else { panic!("burn") };
+    assert_eq!(a.range(), Some((0, 2)));
+    let Tensor::Burn(moved) = arg.to_device(&flex()).unwrap() else {
+        panic!("burn")
+    };
+    assert_eq!(moved.range(), Some((0, 2)));
+    let before = reads();
+    assert_eq!(b3.index_select(&arg, 0).unwrap().to_vec1::<f32>().unwrap(), [2.0, 1.0]);
+    assert_eq!(reads(), before, "an argmax: no read");
+    let Tensor::Burn(big) = Tensor::new(&[0i64, 300], &burn()).unwrap() else {
+        panic!("burn")
+    };
+    let Tensor::Burn(narrowed) = Tensor::Burn(big).to_dtype(DType::U8).unwrap() else {
+        panic!("burn")
+    };
+    assert_eq!(narrowed.range(), None, "300 is not a u8");
+    // an all-NaN row's argmax is still inside its dim on this device
+    let (_, nan) = both(&[f32::NAN, f32::NAN, f32::NAN], &[1, 3]);
+    let i = nan.argmax(1).unwrap();
+    assert!(i.to_vec1::<u32>().unwrap()[0] < 3);
+    assert!(b3.index_select(&i, 0).is_ok());
+    // a narrowed view keeps its base's range, wider than its own values: the read takes the index in range
+    let wide = Tensor::new(&[0u32, 7], &burn()).unwrap();
+    let first = wide.narrow(0, 0, 1).unwrap();
+    let before = reads();
+    assert_eq!(b3.index_select(&first, 0).unwrap().to_vec1::<f32>().unwrap(), [1.0]);
+    assert_eq!(reads(), before + 1, "a range out of bounds: the read decides");
+    assert!(b3
+        .index_select(&wide, 0)
+        .unwrap_err()
+        .to_string()
+        .contains("invalid index 7"));
+}
+
 #[test]
 fn two_engines_in_one_operation_are_refused_naming_both() {
     let c = Tensor::from_slice(&[1f32, 2.0], 2, &Device::Cpu).unwrap();

@@ -50,6 +50,15 @@ impl Location {
         }
     }
 
+    /// The directory the node runs on and writes in, before it is made: its data, and the built-in engine's models
+    /// (`models`, the default `ml@models-location`).
+    pub(crate) fn writable(&self) -> &Path {
+        match self {
+            Self::Existing(dir) => dir,
+            Self::Bundled { runtime, .. } => runtime,
+        }
+    }
+
     /// Make the runtime when it is bundled, and return its directory.
     ///
     /// # Errors

@@ -24,10 +24,12 @@ mod frame;
 mod keyboard;
 mod life_span;
 mod load;
+#[cfg(target_os = "macos")]
+mod media_access;
 mod permission;
 // MR Moqui patch
-pub use permission::grant_next_desktop_capture;
-pub(crate) use permission::allow_media_settings;
+pub use permission::{grant_next_desktop_capture, requesting_origin};
+pub(crate) use permission::{allow_media_settings, grant_media};
 mod process;
 
 use command::{TauriCefCommandHandler, TauriCefCommandHandlerArgs};

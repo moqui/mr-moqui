@@ -61,6 +61,7 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::chat_expiry::wake_chat_expiry",
         "moqui_core::service::chat_link::extract_link_urls",
         "moqui_core::service::chat_link::fetch_link_page",
+        "moqui_core::service::chat_rendition::make_attachment_rendition",
         "moqui_core::service::chat_push::ack_push",
         "moqui_core::service::chat_push::queue_read_clear",
         "moqui_core::service::chat_push::queue_reminder_push",

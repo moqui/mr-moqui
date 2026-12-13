@@ -1592,8 +1592,8 @@ fn the_gateway_bounds_a_call_by_its_own_timeout_and_app_passwords_need_a_client(
         (400, Some("unsupported_model")),
         "{body}"
     );
-    // the audio routes on the built-in engine (plans/Machine-Learning.md §2.6): a speech to text model reached through
-    // an alias row, given a multipart form, and a text to speech model's WAV
+    // the audio routes on the built-in engine (plans/archive/Machine-Learning.md §2.6): a speech to text model reached
+    // through an alias row, given a multipart form, and a text to speech model's WAV
     {
         let context = factory.new_context();
         let _entered = context.enter();

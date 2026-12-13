@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A session's thread and runtime (plans/Machine-Learning.md §2.1.3, §2.1.4): the runtime is made on the thread, as
-//! crates/moqui-core/src/script/standalone.rs makes one (a heap cap, a host whose `interrupt` answers the call's
-//! deadline and an unheeded stop), `ec` is installed, the model script evaluated to its object of functions and its
+//! A session's thread and runtime (plans/archive/Machine-Learning.md §2.1.3, §2.1.4): the runtime is made on the
+//! thread, as crates/moqui-core/src/script/standalone.rs makes one (a heap cap, a host whose `interrupt` answers the
+//! call's deadline and an unheeded stop), `ec` is installed, the model script evaluated to its object of functions and
+//! its
 //! `load(weights, conf)` called once. Then each message is a contract call under `catch_unwind`.
 
 use std::cell::{Cell, RefCell};
@@ -35,6 +36,7 @@ use super::convert::{
     exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_to_json, json_to_js, kind_of, string,
     texts_to_js, type_error, Scale,
 };
+use super::reply::{Reply, Sent};
 use super::{
     Chunk, Classification, ErrorKind, Event, Mode, Pcm, Request, Response, SessionError, SpeechEvent, Transcript,
 };
@@ -53,8 +55,11 @@ pub(super) struct Control {
     deadline_ms: AtomicU64,
     /// The running call's sequence number; 0 when none runs.
     current: AtomicU64,
-    /// Calls up to this sequence number are to stop.
+    /// Calls up to this sequence number are to stop (their callbacks answer `false`).
     stop_upto: AtomicU64,
+    /// Calls up to this sequence number are interrupted if they run past the grace after the latest stop (a stop, not
+    /// an ask: [`Control::ask_upto`]).
+    interrupt_upto: AtomicU64,
     /// When the latest stop was asked for.
     stop_ms: AtomicU64,
     next: AtomicU64,
@@ -63,6 +68,9 @@ pub(super) struct Control {
     dead: AtomicBool,
     /// The engine closed the session (shutdown, a load that ran out of time).
     closed: AtomicBool,
+    /// Calls stopped one by one, on a model sessions share (their stops reach no other session's calls); a call's
+    /// number goes when it is answered.
+    stopped: std::sync::Mutex<std::collections::HashSet<u64>>,
 }
 
 impl Control {
@@ -72,12 +80,29 @@ impl Control {
             deadline_ms: AtomicU64::new(NONE),
             current: AtomicU64::new(0),
             stop_upto: AtomicU64::new(0),
+            interrupt_upto: AtomicU64::new(0),
             stop_ms: AtomicU64::new(NONE),
             next: AtomicU64::new(0),
             grace,
             dead: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            stopped: std::sync::Mutex::new(std::collections::HashSet::new()),
         }
+    }
+
+    fn stopped_set(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<u64>> {
+        self.stopped.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Stops call `seq` alone (a session sharing its model): its callback answers `false` from now on, and it is not
+    /// started if it has not been. No call is interrupted: the script ends it at its next step.
+    pub(super) fn stop_one(&self, seq: u64) {
+        self.stopped_set().insert(seq);
+    }
+
+    /// Call `seq` was answered: a stop of it is no longer kept.
+    fn forget(&self, seq: u64) {
+        self.stopped_set().remove(&seq);
     }
 
     fn now_ms(&self) -> u64 {
@@ -107,6 +132,13 @@ impl Control {
     pub(super) fn stop_upto(&self, seq: u64) {
         self.stop_ms.store(self.now_ms(), Ordering::SeqCst);
         self.stop_upto.fetch_max(seq, Ordering::SeqCst);
+        self.interrupt_upto.fetch_max(seq, Ordering::SeqCst);
+    }
+
+    /// Asks the calls up to `seq` to stop, as [`Control::stop_upto`] does, but interrupts none: a script that honours
+    /// its callback's `false` ends its call itself and answers it (a chat's reply and its usage).
+    pub(super) fn ask_upto(&self, seq: u64) {
+        self.stop_upto.fetch_max(seq, Ordering::SeqCst);
     }
 
     /// Closes the session for good: the running call or load is interrupted now, and every later one refused.
@@ -127,7 +159,7 @@ impl Control {
     }
 
     fn stopped_seq(&self, seq: u64) -> bool {
-        seq != 0 && seq <= self.stop_upto.load(Ordering::SeqCst)
+        seq != 0 && (seq <= self.stop_upto.load(Ordering::SeqCst) || self.stopped_set().contains(&seq))
     }
 
     /// Whether the running call was asked to stop.
@@ -146,7 +178,9 @@ impl Control {
         }
         let grace = u64::try_from(self.grace.as_millis()).unwrap_or(0);
         let since = self.stop_ms.load(Ordering::SeqCst);
-        (self.stopped() && since != NONE && now >= since.saturating_add(grace))
+        let current = self.current.load(Ordering::SeqCst);
+        let interrupting = current != 0 && current <= self.interrupt_upto.load(Ordering::SeqCst);
+        (interrupting && since != NONE && now >= since.saturating_add(grace))
             .then_some("it was stopped and did not return")
     }
 }
@@ -167,7 +201,7 @@ pub(super) enum ToWorker {
         request: Request,
         options: serde_json::Value,
         timeout: Duration,
-        reply: Sender<Event>,
+        reply: Reply,
     },
     /// The caller let the session go: drop its stream, give the model a fresh state (`reset(model)` when the script
     /// has one, `load` again otherwise), then tell the engine through `Start::released`.
@@ -190,7 +224,13 @@ pub(super) struct Start {
     pub lib_roots: Vec<PathBuf>,
     pub device: crate::tensor::Device,
     pub heap_bytes: usize,
+    /// The working memory its admission counted (the heap past the floor), which `load` sees as
+    /// `weights.working_bytes`.
+    pub working_bytes: u64,
     pub load_timeout: Duration,
+    /// For a model sessions share, the calls its script steps together at once (`start` and `step`); 0 for one
+    /// session's calls one at a time.
+    pub batch: usize,
     pub logger: ScriptLogger,
     /// Called after a release with whether the session can serve again.
     pub released: Released,
@@ -211,12 +251,13 @@ struct Loaded {
     runtime: Runtime,
 }
 
-/// The session thread's body: start, report the load on `loaded`, then serve messages until the channel closes or the
-/// session ends (a panic, a poisoned runtime, a failed reset).
+/// The session thread's body: start, report the load on `loaded` (with the sessions a shared model holds at once,
+/// [`places_of`]), then serve messages until the channel closes or the session ends (a panic, a poisoned runtime, a
+/// failed reset).
 pub(super) fn run(
-    start: Start,
+    mut start: Start,
     control: Arc<Control>,
-    loaded: Sender<Result<(), SessionError>>,
+    loaded: Sender<Result<usize, SessionError>>,
     inbox: Receiver<ToWorker>,
 ) {
     quickjs_oxide::engine::api::core::declare_thread_stack(STACK);
@@ -229,7 +270,10 @@ pub(super) fn run(
     control.finish();
     let mut session = match made {
         Ok(Ok(session)) if !control.closed() => {
-            let _ = loaded.send(Ok(()));
+            if start.batch > 0 {
+                start.batch = places_of(&session, start.batch);
+            }
+            let _ = loaded.send(Ok(start.batch));
             session
         }
         Ok(Ok(_)) => {
@@ -250,6 +294,12 @@ pub(super) fn run(
         }
     };
     drop(loaded);
+    if start.batch > 0 {
+        let mut cx = session.context.clone();
+        if function(&mut cx, &session.script, "start").is_ok() && function(&mut cx, &session.script, "step").is_ok() {
+            return batched::run(session, &start, &control, &inbox);
+        }
+    }
     while let Ok(message) = inbox.recv() {
         match message {
             ToWorker::Release => {
@@ -279,12 +329,12 @@ pub(super) fn run(
             } => {
                 if control.closed() {
                     let closed = ErrorKind::Closed("the session was closed".to_string());
-                    let _ = reply.send(Event::Done(Err(fail(closed))));
+                    reply.done(Event::Done(Err(fail(closed))));
                     continue;
                 }
                 if control.stopped_seq(seq) {
                     let text = "it was stopped before it started".to_string();
-                    let _ = reply.send(Event::Done(Err(fail(ErrorKind::Interrupted(text)))));
+                    reply.done(Event::Done(Err(fail(ErrorKind::Interrupted(text)))));
                     continue;
                 }
                 control.start(seq, timeout);
@@ -294,7 +344,7 @@ pub(super) fn run(
                 control.finish();
                 match outcome {
                     Ok(result) => {
-                        let _ = reply.send(Event::Done(result.map_err(fail)));
+                        reply.done(Event::Done(result.map_err(fail)));
                         if control.dead() {
                             return;
                         }
@@ -303,7 +353,7 @@ pub(super) fn run(
                         let text = panic_text(&panic);
                         control.mark_dead();
                         (start.logger)(LogLevel::Error, &format!("model '{model}' ({mode}) panicked: {text}"));
-                        let _ = reply.send(Event::Done(Err(fail(ErrorKind::Panic(text)))));
+                        reply.done(Event::Done(Err(fail(ErrorKind::Panic(text)))));
                         // The runtime is poisoned: this session is over.
                         return;
                     }
@@ -312,6 +362,9 @@ pub(super) fn run(
         }
     }
 }
+
+#[path = "batched.rs"]
+mod batched;
 
 fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
     if let Some(text) = panic.downcast_ref::<&str>() {
@@ -425,6 +478,21 @@ fn call_load(
     settle(runtime, &mut cx, model).map_err(|e| ErrorKind::Load(error_text(&mut context.clone(), control, e)))
 }
 
+/// The sessions a model sessions share holds at once, as its loaded model says them (its `contexts`: Qwen4's are its
+/// plan's when its settings set none), else `asked`, what its settings said.
+fn places_of(session: &Loaded, asked: usize) -> usize {
+    let mut cx = session.context.clone();
+    get(&mut cx, &session.model, "contexts")
+        .ok()
+        .and_then(|value| match value {
+            Value::Int(n) => Some(f64::from(n)),
+            Value::Float(f) => Some(f),
+            _ => None,
+        })
+        .filter(|n| n.is_finite() && *n >= 1.0)
+        .map_or(asked, |n| n as usize)
+}
+
 /// A fresh model state for the next caller: `reset(model)` when the script has it, else `load` again (cheap by the
 /// contract: the weights are the process's already).
 fn reset(session: &mut Loaded, start: &Start, control: &Control) -> Result<(), ErrorKind> {
@@ -455,8 +523,9 @@ fn error_text(js: &mut impl Js, control: &Control, err: RuntimeError) -> String 
     }
 }
 
-/// `{dir, files: {"<relative path>": "<absolute path>"}}`: the model's directory and its files by the catalog's names,
-/// which `ec.ml.load` and `ec.ml.tokenizer` open (only inside `dir`).
+/// `{dir, files: {"<relative path>": "<absolute path>"}, working_bytes}`: the model's directory and its files by the
+/// catalog's names, which `ec.ml.load` and `ec.ml.tokenizer` open (only inside `dir`), and the working memory its
+/// admission counted (what a chat script keeps its conversations' caches within).
 fn weights_value(js: &mut impl Js, start: &Start) -> Result<Value, String> {
     let mut files = serde_json::Map::new();
     for file in &start.files {
@@ -468,6 +537,7 @@ fn weights_value(js: &mut impl Js, start: &Start) -> Result<Value, String> {
     let value = serde_json::json!({
         "dir": start.dir.display().to_string(),
         "files": files,
+        "working_bytes": start.working_bytes,
     });
     json_to_js(js, &value)
 }
@@ -533,7 +603,7 @@ fn call(
     control: &Arc<Control>,
     request: Request,
     options: &serde_json::Value,
-    reply: &Sender<Event>,
+    reply: &Reply,
 ) -> Result<Response, ErrorKind> {
     if !request.modes().contains(&start.mode) {
         return Err(ErrorKind::Contract(format!(
@@ -699,11 +769,12 @@ fn arguments(
 }
 
 /// `onFrame(pcm24k, timings)` or `onToken(token)`: each call sends a chunk on the request's channel and answers
-/// `false` (stop the loop) once the caller asked to stop or went away, or its call has returned.
+/// `false` (stop the loop) once the caller asked to stop or went away, or its call has returned. `onToken()` with no
+/// token sends nothing and answers the same (a script asking whether to go on, as one in a long prompt does).
 fn stream_callback(
     cx: &mut Context,
     request: &Request,
-    channel: &Rc<RefCell<Option<Sender<Event>>>>,
+    channel: &Rc<RefCell<Option<Reply>>>,
     control: &Arc<Control>,
     count: &Rc<Cell<usize>>,
     stopped: &Rc<Cell<bool>>,
@@ -735,15 +806,21 @@ fn stream_callback(
                     Chunk::Frame { pcm, timings }
                 } else {
                     let token = scope.arg(0);
+                    if matches!(token, Value::Undefined) {
+                        return Ok(Value::Bool(true));
+                    }
                     let token = js_to_json(scope, &token).map_err(|e| type_error(scope, &format!("onToken: {e}")))?;
                     Chunk::Token { token }
                 };
                 count.set(count.get() + 1);
-                let sent = channel
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|reply| reply.send(Event::Chunk(chunk)).is_ok());
-                if !sent {
+                // past the chunks the caller has not taken, the script waits here (reply.rs), and a stop, a close or
+                // the deadline still ends the wait
+                let reply = channel.borrow().clone();
+                let sent = reply.map_or(Sent::Gone, |reply| {
+                    reply.chunk(chunk, || control.stopped() || control.reason().is_some())
+                });
+                // a deadline or a close that ended the wait interrupts the script as it goes on
+                if sent == Sent::Gone || control.stopped() {
                     stopped.set(true);
                     return Ok(Value::Bool(false));
                 }

@@ -350,3 +350,58 @@ async fn another_users_viewer_keeps_no_session_alive() {
     let (_registry, apps, _fake) = self::session(Kind::Apps, 0, Duration::from_secs(60));
     assert!(apps.attach_as(None, 80, 24, joining("dev", true)).await.is_none());
 }
+
+/// The prompt marks it has seen.
+fn prompts(session: &super::Session) -> usize {
+    session
+        .events_after(0)
+        .iter()
+        .filter(|event| event.kind == "prompt")
+        .count()
+}
+
+async fn until_prompts(session: &super::Session, count: usize) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while prompts(session) < count {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{} prompt marks of {count}",
+            prompts(session)
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// An agent sends a quick command, then waits for the prompt: the command has ended and the shell prompted again before
+/// the wait begins, so the wait counts the marks after the input, not only those after it began.
+#[cfg(feature = "devtools")]
+#[tokio::test]
+async fn a_prompt_wait_counts_the_prompt_of_a_command_that_ended_before_it() {
+    use crate::term::drive::{matched, Until};
+    let (_registry, session, mut fake) = session(Kind::Command, 4096, Duration::from_secs(60));
+    let until = Until::parse(Vec::new(), "", true, None, false).unwrap();
+    fake.program.write_all(b"\x1b]133;A\x07$ ").await.unwrap();
+    until_prompts(&session, 1).await;
+    // at the prompt with no input since: a wait waits for the next one
+    assert_eq!(matched(&session, &until, session.last_event(), None), None);
+    session
+        .send_keys("true".to_string(), vec!["Enter".to_string()])
+        .await
+        .unwrap();
+    let mut typed = Vec::new();
+    while !typed.contains(&b'\r') {
+        let mut buf = [0u8; 64];
+        let read = tokio::time::timeout(Duration::from_secs(5), fake.program.read(&mut buf))
+            .await
+            .expect("the input reached the program")
+            .unwrap();
+        typed.extend_from_slice(&buf[..read]);
+    }
+    fake.program
+        .write_all(b"\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;A\x07$ ")
+        .await
+        .unwrap();
+    until_prompts(&session, 2).await;
+    // the wait begins now, after the command's prompt
+    assert_eq!(matched(&session, &until, session.last_event(), None), Some("prompt"));
+}

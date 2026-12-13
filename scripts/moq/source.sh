@@ -16,6 +16,11 @@ enable_offline_build() {
         [ -f "$pg.sha256" ] || die "source release has no Postgres payload for ${pg##*/}"
         (cd "$ROOT/vendor/postgres" && sha256_check "${pg##*/}.sha256") || die "Postgres checksum failed"
         export MOQUI_PG_ARCHIVE="$pg"
+        # no .git in a source release: the server, the ML helper and the GPL helper's record name the released commit
+        local revision
+        if [ -z "${MOQUI_BUILD_REVISION:-}" ] && revision=$(source_release_revision .); then
+            export MOQUI_BUILD_REVISION="$revision"
+        fi
     fi
 }
 
@@ -66,6 +71,13 @@ task_source_archive() (
         [ -e "$repo/.git" ] || continue
         source_export "$repo" "$tree/runtime/components/${repo#"$RUNTIME_DIR/components/"}"
     done
+    # The GPL helper (GPL-3.0; docs/Build-Test.md, The GPL helper): the source release is its Corresponding Source, so
+    # its clone at its revision, its crates vendored below, and the tarballs its FFmpeg is built from
+    # (plans/archive/Media.md D30).
+    local gpl
+    gpl=$(gpl_helper_dir)
+    gpl_helper_clone explicit
+    source_export "$gpl" "$tree/helpers/mr-gpl-helper"
     sync=(--sync "$ROOT/crates/moqui-client-tauri/Cargo.toml" --sync "$ROOT/crates/moqui-mobile/Cargo.toml")
     addons=()
     while IFS= read -r repo; do addons+=("$repo"); done < <(component_crate_dirs "$RUNTIME_DIR/$ADDON_SET" "$RUNTIME_DIR/$TEST_SET")
@@ -78,7 +90,23 @@ task_source_archive() (
         sync+=(--sync "$app/Cargo.toml")
     fi
     cargo vendor --locked --versioned-dirs "${sync[@]}" "$tree/vendor/cargo" >"$temp/cargo-config"
+    # The GPL helper's crates into the same directory, its mr-moqui crates patched to the tree's as ./moq build patches
+    # them, so none comes from mr-moqui's git. Not --locked: the patch rewrites the helper's lock, which is done in a
+    # copy of its manifest, so the tree keeps the helper's files as its revision has them.
+    local -a gpl_patches=()
+    local arg
+    while IFS= read -r arg; do gpl_patches+=("$arg"); done < <(gpl_helper_patches "$tree/helpers/mr-gpl-helper" "$tree/crates")
+    mkdir -p "$temp/gpl-helper"
+    cp -R "$tree/helpers/mr-gpl-helper/." "$temp/gpl-helper/"
+    (cd "$temp/gpl-helper" && cargo "${gpl_patches[@]}" vendor --versioned-dirs --no-delete "$tree/vendor/cargo" >/dev/null)
     sed 's|^directory = .*|directory = "../vendor/cargo"|' "$temp/cargo-config" >"$tree/vendor/cargo-config.toml"
+    mkdir -p "$tree/vendor/gpl-helper/ffmpeg-downloads"
+    if [ -d "$ROOT/target/gpl-helper/ffmpeg-downloads" ]; then
+        find "$ROOT/target/gpl-helper/ffmpeg-downloads" -maxdepth 1 -type f ! -name '.*' \
+            -exec cp -p {} "$tree/vendor/gpl-helper/ffmpeg-downloads/" \;
+    fi
+    bash "$(gpl_helper_ffmpeg_script "$tree/helpers/mr-gpl-helper")" --fetch --cache "$tree/vendor/gpl-helper/ffmpeg-downloads"
+    chmod 644 "$tree/vendor/gpl-helper/ffmpeg-downloads"/*
     # every component's npm projects (build/js-build.json), from the clean checkouts the tree was exported from; an
     # invalid js-build.json would leave its locks out of the archive, so it stops the archive
     local line lines project
@@ -99,11 +127,21 @@ task_source_archive() (
         cp "$payload" "$tree/vendor/postgres/"
         (cd "$tree/vendor/postgres" && sha256_line "${payload##*/}" >"${payload##*/}.sha256")
     done
-    printf 'Source archive of %s. Install the Rust toolchain in rust-toolchain.toml, its wasm32-unknown-unknown target, Node 22.13 or later with npm, and the system prerequisites in docs/Build-Test.md. Build with ./moq build --offline --release. Included revision and platform records are under vendor/.\n' "$label" >"$tree/SOURCE-RELEASE.txt"
+    cat >"$tree/SOURCE-RELEASE.txt" <<RELEASE
+Source archive of $label. Install the Rust toolchain in rust-toolchain.toml, its wasm32-unknown-unknown target,
+Node 22.13 or later with npm, and the system prerequisites in docs/Build-Test.md. Build with
+./moq build --offline --release. Included revision and platform records are under vendor/.
+
+Beside moqui the build makes the built-in engine's CPU helper, moqui-ml-helper (crates/moqui-ml-helper; --ml-helper
+cuda or vulkan builds a GPU one too, with its toolkit installed first), and the GPL helper, moqui-gpl-helper, from
+helpers/mr-gpl-helper (GPL-3.0, a separate program), with its media subcommand's FFmpeg built from the tarballs in
+vendor/gpl-helper/ffmpeg-downloads (it needs nasm, meson, cmake, ninja, pkg-config, zlib's headers and libclang:
+docs/Build-Test.md, The GPL helper). This archive is the GPL helper's Corresponding Source.
+RELEASE
     part=$(mktemp "$out.XXXXXX")
     tar --no-xattrs -C "$temp" -cf - mr-moqui | gzip -1 >"$part"
     mv -- "$part" "$out"
     du -h "$out"
 )
 
-help_source_archive() { echo 'Package the sources of a clean checkout (labelled with its tag when HEAD has one), component revisions, npm and Cargo sources, and release-platform Postgres payloads for an offline build.'; }
+help_source_archive() { echo 'Package the sources of a clean checkout (labelled with its tag when HEAD has one), component revisions, the GPL helper at its revision with the tarballs its FFmpeg is built from, npm and Cargo sources (the ML and GPL helpers'"'"' included), and release-platform Postgres payloads for an offline build.'; }

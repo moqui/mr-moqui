@@ -175,6 +175,7 @@ pub fn run() {
             // a boot waiting on the person for the node's seal ends
             app.state::<node::unlock::Unlock>().cancel();
             os::exit();
+            client::stop(app);
             let node = moqui_lib::sync::lock(&app.state::<NodeState>().node).take();
             if let Some(node) = node {
                 tracing::info!("Quitting: stopping the node");

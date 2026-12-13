@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The values that cross between a session and its model script (plans/Machine-Learning.md §2.1.2, rule 5; §2.1.3):
-//! samples and vectors as typed arrays with one copy each way, never element by element, and the rest (options,
-//! settings, messages, transcripts) as JSON-shaped values.
+//! The values that cross between a session and its model script (plans/archive/Machine-Learning.md §2.1.2, rule 5;
+//! §2.1.3): samples and vectors as typed arrays with one copy each way, never element by element, and the rest
+//! (options, settings, messages, transcripts) as JSON-shaped values.
 
 use quickjs_oxide::engine::api::core::{
     Js, JsString, NativeErrorKind, ObjectRef, PropertyKey, RuntimeError, TypedArrayKind, Value,
@@ -241,7 +241,7 @@ pub(super) fn js_array(js: &mut impl Js, value: &Value) -> Result<Vec<Value>, Te
 
 /// A JavaScript value read as JSON: `undefined`, functions and symbols are null in arrays and left out of objects; a
 /// typed array is an array of its numbers; a non-finite number is null.
-pub(super) fn js_to_json(js: &mut impl Js, value: &Value) -> Result<serde_json::Value, Text> {
+pub(crate) fn js_to_json(js: &mut impl Js, value: &Value) -> Result<serde_json::Value, Text> {
     to_json(js, value, 0)
 }
 

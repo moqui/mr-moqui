@@ -321,7 +321,10 @@ the chat rules are the web's.
   (`heartbeat#UserStatus`), and the last session to go marks the user offline. The presence of the people of the
   user's rooms comes from the `userStatus` pushes. Client state (XEP-0352): while inactive, presence waits (the latest
   per person) and chat states are dropped.
-- **Blocking** (XEP-0191): a blocked JID's messages and presence do not reach the user's XMPP sessions.
+- **Blocking** (XEP-0191): a blocked JID's messages and presence do not reach the user's XMPP sessions. The list is
+  the one chat keeps: a JID of this server's user is that person's chat block (`ChatUserBlock`, with what a block in
+  chat does), and the people blocked in chat are on it; only other servers' JIDs and domains are kept apart
+  (`XmppBlockedJid`). A change of the people blocked is pushed to the user's sessions, which read the list again.
 - **Sessions** are per node: in a cluster every node gets the chat pushes, but a stanza between two XMPP sessions
   (Jingle, a PEP notification) reaches only one on the same node.
 

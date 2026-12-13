@@ -270,6 +270,7 @@ fn result(task: &str, run: u32, passed: bool, tokens: u64) -> TaskResult {
         spec: "s".to_string(),
         task: task.to_string(),
         slug: task.to_string(),
+        role: "nav".to_string(),
         run,
         outcome: if passed {
             TaskOutcome::Passed
@@ -284,6 +285,7 @@ fn result(task: &str, run: u32, passed: bool, tokens: u64) -> TaskResult {
             completion_tokens: 0,
             held: 1,
             held_expected: Some(1),
+            cost: 0.5,
             ..TaskMetrics::default()
         },
         notes: Vec::new(),
@@ -315,6 +317,27 @@ fn the_summary_measures_pass_rates_and_flags_regressions() {
     assert!(summary
         .text("tools")
         .contains("pass@1 0.75  pass^2 0.50  1 of 2 tasks passed every run"));
+    assert!(summary.text("tools").contains("cost: 2.00 in all, 0.500 a task run"));
+
+    // the tasks of each role apart: a's two runs analysis, b's nav
+    let roles = summarize(
+        "local-qwen",
+        2,
+        &results
+            .iter()
+            .map(|result| TaskResult {
+                role: if result.task == "a" { "analysis" } else { "nav" }.to_string(),
+                ..result.clone()
+            })
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(roles.roles["analysis"].tasks, 1);
+    assert!((roles.roles["analysis"].pass_at1 - 1.0).abs() < 1e-9);
+    assert!((roles.roles["nav"].pass_at1 - 0.5).abs() < 1e-9);
+    assert!((roles.roles["nav"].cost - 0.5).abs() < 1e-9);
+    assert!(roles
+        .text("tools")
+        .contains("role analysis: 1 tasks, pass@1 1.00, pass^2 1.00"));
 
     let baseline = summary.baseline();
     assert!(

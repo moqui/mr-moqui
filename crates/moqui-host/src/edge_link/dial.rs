@@ -764,6 +764,26 @@ struct Cluster {
     next_serial: AtomicU64,
     /// The link that carries this node's work up, by its serial: one at a time.
     work: watch::Sender<Option<u64>>,
+    /// The member links' tasks still running ([`LinkTask`]), for [`Dialer::stop_and_wait`].
+    running: Arc<(Mutex<usize>, std::sync::Condvar)>,
+}
+
+/// One running member link task, counted in [`Cluster::running`] until it ends (or panics).
+struct LinkTask(Arc<(Mutex<usize>, std::sync::Condvar)>);
+
+impl LinkTask {
+    fn start(count: &Arc<(Mutex<usize>, std::sync::Condvar)>) -> Self {
+        *lock(&count.0) += 1;
+        Self(Arc::clone(count))
+    }
+}
+
+impl Drop for LinkTask {
+    fn drop(&mut self) {
+        let mut running = lock(&self.0 .0);
+        *running = running.saturating_sub(1);
+        self.0 .1.notify_all();
+    }
 }
 
 impl Cluster {
@@ -870,7 +890,12 @@ impl Cluster {
             retired: Arc::clone(&link.retired),
         };
         links.insert(key.to_string(), link);
-        self.runtime.spawn(run(Arc::clone(self), parts));
+        let running = LinkTask::start(&self.running);
+        let cluster = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let _running = running;
+            run(cluster, parts).await;
+        });
     }
 
     /// Choose the link that carries this node's work up (plans/archive/Edge-Node2.md §4.6): the one that does while it is
@@ -1087,6 +1112,7 @@ impl Dialer {
             links: Mutex::new(BTreeMap::new()),
             next_serial: AtomicU64::new(1),
             work,
+            running: Arc::new((Mutex::new(0), std::sync::Condvar::new())),
         });
         cluster.reconcile();
         Ok(Self { cluster, timeout })
@@ -1197,9 +1223,32 @@ impl Dialer {
         }
     }
 
-    /// Stop dialing and close the links.
+    /// Stop dialing and close the links. The links' tasks end soon after, not before this returns: one may still be
+    /// sending its last batch ([`Dialer::stop_and_wait`] waits for them).
     pub fn stop(&self) {
         self.cluster.stop_all();
+    }
+
+    /// Stop dialing, close the links and wait up to `within` for their tasks to end: once it gives true, nothing more
+    /// of this dialer's is read or sent (a link's work tasks, its outbox and replication sender, end with it). False
+    /// when one still runs at `within`. It blocks the calling thread: not for one of the runtime's own.
+    pub fn stop_and_wait(&self, within: Duration) -> bool {
+        self.cluster.stop_all();
+        let deadline = Instant::now() + within;
+        let (count, ended) = &*self.cluster.running;
+        let mut running = lock(count);
+        while *running > 0 {
+            let Some(left) = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+            else {
+                return false;
+            };
+            running = ended
+                .wait_timeout(running, left)
+                .map_or_else(|poisoned| poisoned.into_inner().0, |(guard, _)| guard);
+        }
+        true
     }
 
     /// Ask the edge node to revoke this node's key on an up connection, then stop. The dialer stops also when the edge

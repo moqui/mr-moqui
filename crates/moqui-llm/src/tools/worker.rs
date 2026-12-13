@@ -41,7 +41,7 @@ use moqui_core::entity::EntityFacade;
 /// The prefix of a worker tool's name.
 pub const PREFIX: &str = "agent__";
 /// The longest message a manager sends a worker.
-const MESSAGE_MAX: usize = 16_000;
+const MESSAGE_MAX: usize = 64_000;
 
 /// The worker tools of `agent_id`: one for each agent its `allowedWorkers` names that is there and not disabled (and
 /// not itself), marked with whether `policy` offers it.

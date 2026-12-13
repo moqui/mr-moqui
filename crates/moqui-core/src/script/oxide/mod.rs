@@ -32,6 +32,7 @@ mod convert;
 mod decimal;
 mod engine;
 mod errors;
+pub(crate) mod heap;
 mod host;
 mod names;
 mod resource;

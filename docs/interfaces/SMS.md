@@ -216,7 +216,13 @@ post to the room as it.
    again is a `duplicate` and does nothing; so is the same message under a new event id (`ChatEventExternal`). Its files
    (`media`) are fetched by the adapter, each on its own, within `maxInboundMediaBytes`, and kept as `ChatAttachment`
    rows of the room with no uploader (`store#BridgeMedia`): a type outside images, audio, video, vCard, plain text and
-   PDF is kept as `application/octet-stream`, so nothing from a network is served as a page. A file that cannot be
+   PDF is kept as `application/octet-stream`, so nothing from a network is served as a page. A sound or video gets its
+   media once the message is kept (`make#AttachmentMedia`, plans/archive/Media.md §2.5): AMR audio and 3GP video, which browsers
+   do not play, get a copy made by the media helper (`web-audio`, MP3; `web-video`, WebM), kept beside the file as
+   `<name>.play.<extension>` (`ChatAttachment.variantLocation`), which the room's player gets (Chat's `attachment`
+   transition with `inline`; one not made yet is asked of the job then, and the room offers the download meanwhile)
+   while a download gets the original; its bytes count against `channels@inbound-media-bytes-per-day` when that is set. Without the helper the file is served as it
+   came. A file that cannot be
    fetched is named in the message (`[A file not received: image/png]`) and the rest go on. The first text of a new
    outside number is filed on a record by the apps' `external-conversation` providers (`file#ExternalConversation`, as
    the room's first local member: IronStone files it on the one party with that number); until one filed it
@@ -344,7 +350,8 @@ applied first, as above, so an opt-out of a spammer still holds.
 `message`, `isPromotional`; `successful`, `messageId`, `errorMessage`) with `fromNumber` and `userId` added, and is
 internal (`allow-remote="false"`). From `fromNumber`, else `VoicePolicy.smsSystemNumber`, it goes straight to the
 provider (`send#BridgeDirect`: no room, no delivery row, no retry), so a sign-in code (`UserServices.send#AuthcCodeSms`)
-is seen by nobody else. The checks are `check#SmsSend`'s, with the system's own day limit (`smsSystemMaxPerDay`) when
+is seen by nobody else. `check#SystemSender` answers whether there is such a number, on a bridge that is on; the account
+screens offer a factor by text only then. The checks are `check#SmsSend`'s, with the system's own day limit (`smsSystemMaxPerDay`) when
 `userId` is empty: the people's texts do not count toward it, nor it toward theirs. A promotional text with no user
 counts for its number's day of promotional texts instead (`smsMaxPromotionalPerNumber`). A refusal or a failure is an
 error with its `reasonCode`. Marketing's texts (Mantle) go through it with `isPromotional`, sent as the system from the

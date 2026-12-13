@@ -12,16 +12,16 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `linear` (plans/Machine-Learning.md §2.1.3, "When a script is too slow"; §2.1.2, `F.linear`, `nn.Linear`):
+//! `linear` (plans/archive/Machine-Learning.md §2.1.3, "When a script is too slow"; §2.1.2, `F.linear`, `nn.Linear`):
 //! `x @ w.T + b` with PyTorch's `(out, in)` weight, and a path of its own for a few rows of f32 on the CPU.
 //!
 //! A decoder step multiplies one row (a token) by each weight. candle's matmul (gemm) runs such a `(1, k) x (k, n)`
-//! product at 23 to 43 GB/s of weights on an M1 Pro, where a dot product per weight row, the rows split over the compute
-//! pool, runs at 95 to 150 GB/s, which is near what the memory gives (tests/decoder_bench.rs): the step is bound by
-//! reading the weights, and gemm's packing and blocking only pay for many rows. So up to [`FEW_ROWS`] rows of input go
-//! by rows of the weight here, and more go to candle. [`linear_many`] runs several weights of one input (a layer's
-//! query, key and value; its gate and up projections) in one pass over the pool, without concatenating the weights,
-//! which are a shared checkpoint's.
+//! product at 23 to 43 GB/s of weights on an M1 Pro, where a dot product per weight row, the rows split over the
+//! compute pool, runs at 95 to 150 GB/s, which is near what the memory gives (tests/decoder_bench.rs): the step is
+//! bound by reading the weights, and gemm's packing and blocking only pay for many rows. So up to [`FEW_ROWS`] rows of
+//! input go by rows of the weight here, and more go to candle. [`linear_many`] runs several weights of one input (a
+//! layer's query, key and value; its gate and up projections) in one pass over the pool, without concatenating the
+//! weights, which are a shared checkpoint's.
 //!
 //! The row path takes a dense f32 weight in its own `(out, in)` layout (a checkpoint's, as loaded, is), an f32 input and
 //! any bias; anything else (half precision, a quantized weight, a GPU) goes to candle as before. The sums are in
@@ -100,6 +100,17 @@ impl Linear {
         }
     }
 
+    /// The bytes of a weight that is not a dense tensor (a block-quantized one, candle's f16 form); 0 for a dense one.
+    pub fn quantized_bytes(&self) -> usize {
+        match &self.weight {
+            LinearWeight::Dense(_) => 0,
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::Tensor(t) | QMatMul::TensorF16(t))) => {
+                t.elem_count() * t.dtype().size_in_bytes()
+            }
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::QTensor(q))) => q.storage_size_in_bytes(),
+        }
+    }
+
     /// The dense weight, when it is one.
     pub fn dense_weight(&self) -> Option<&Tensor> {
         match &self.weight {
@@ -121,10 +132,75 @@ impl Linear {
         }
     }
 
+    /// The layer of only the output features `ids` (a vocabulary's few rows of an output head): a dense weight's rows
+    /// selected, a block-quantized one's rows taken as they are (each row is whole blocks), and the bias's.
+    pub fn rows(&self, ids: &[u32]) -> Result<Linear> {
+        let op = "linear rows";
+        let (out, _) = self.features();
+        if let Some(&bad) = ids.iter().find(|&&i| i as usize >= out) {
+            return Err(Error::invalid(op, format!("row {bad} of a layer of {out} outputs")));
+        }
+        let select = |t: &Tensor| -> Result<Tensor> {
+            // the index made where the weight is (a Burn weight's device is Burn's)
+            let index = Tensor::from_slice(ids, ids.len(), &t.device()).map_err(|e| Error::op(op, &[], e))?;
+            t.index_select(&index, 0)
+                .map_err(|e| Error::op(op, &[("weight", t)], e))
+        };
+        let weight = match &self.weight {
+            LinearWeight::Dense(w) => LinearWeight::Dense(select(w)?),
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::Tensor(t))) => {
+                let t = Tensor::from_candle(t.clone()).map_err(|e| Error::op(op, &[], e))?;
+                LinearWeight::Dense(select(&t)?)
+            }
+            // candle's f16 form stays one, so it takes an input of any float dtype and gives the input's, as before
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::TensorF16(t))) => {
+                let t = Tensor::from_candle(t.clone()).map_err(|e| Error::op(op, &[], e))?;
+                let rows = select(&t)?;
+                let Some(rows) = rows.as_candle() else {
+                    return Err(Error::invalid(op, "candle's f16 weight's rows are not candle's"));
+                };
+                LinearWeight::Quantized(QuantizedWeight(QMatMul::TensorF16(rows.clone())))
+            }
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::QTensor(q))) => {
+                let q = quantized_rows(q, ids).map_err(|e| Error::op(op, &[], e))?;
+                LinearWeight::from_qmatmul(
+                    QMatMul::from_arc(std::sync::Arc::new(q)).map_err(|e| Error::op(op, &[], e))?,
+                )
+                .map_err(|e| Error::op(op, &[], e))?
+            }
+        };
+        let bias = self.bias.as_ref().map(&select).transpose()?;
+        Ok(Linear { weight, bias })
+    }
+
     /// `x @ w.T + b` over the last dim of `x`.
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
         Ok(linear_many(x, &[self])?.remove(0))
     }
+}
+
+/// Rows `ids` of a block-quantized `(out, in)` weight, their bytes copied as they are: a row of `in` features is
+/// `in / block` blocks.
+fn quantized_rows(
+    q: &candle_core::quantized::QTensor,
+    ids: &[u32],
+) -> candle_core::Result<candle_core::quantized::QTensor> {
+    let dtype = q.dtype();
+    let dims = q.shape().dims();
+    let [_, inp] = dims else {
+        candle_core::bail!("a quantized weight of {} dims, not 2", dims.len())
+    };
+    if !inp.is_multiple_of(dtype.block_size()) {
+        candle_core::bail!("{inp} features are not whole blocks of {}", dtype.block_size())
+    }
+    let row = inp / dtype.block_size() * dtype.type_size();
+    let data = q.data()?;
+    let mut bytes = Vec::with_capacity(row * ids.len());
+    for &i in ids {
+        let at = i as usize * row;
+        bytes.extend_from_slice(&data[at..at + row]);
+    }
+    candle_core::quantized::ggml_file::qtensor_from_ggml(dtype, &bytes, vec![ids.len(), *inp], &q.device())
 }
 
 /// `F.linear(x, w, b)`: `x (..., in)`, `w (out, in)`, `b (out,)`, giving `(..., out)`.
@@ -162,7 +238,19 @@ fn with_candle(x: &Tensor, l: &Linear) -> Result<Tensor> {
                     x.engine()
                 ))));
             };
-            Tensor::from_candle(q.forward(xc).map_err(|err| e(err.into()))?).map_err(e)?
+            // candle's quantized kernels read their input contiguous (a transposed one is refused) and of rank 2 or
+            // more (a vector is a row of one)
+            let vector = xc.rank() == 1;
+            let xc = if vector { xc.unsqueeze(0) } else { Ok(xc.clone()) }
+                .and_then(|x| x.contiguous())
+                .map_err(|err| e(err.into()))?;
+            let y = q.forward(&xc).map_err(|err| e(err.into()))?;
+            let y = if vector {
+                y.squeeze(0).map_err(|err| e(err.into()))?
+            } else {
+                y
+            };
+            Tensor::from_candle(y).map_err(e)?
         }
     };
     match &l.bias {

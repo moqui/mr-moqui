@@ -1,0 +1,674 @@
+# Data model review: marketing, forum, public sites, Smithy, EDI and the BOSS registries
+
+The domain read of `mantle.marketing.*`, `mantle.forum`, `mantle.public`, `mantle.smithy`, `mantle.edi` and mr-boss's
+`ironstone.admin` and `ironstone.insights` for [Data-Model-Review](../Data-Model-Review.md), in the form of
+[README](README.md). Read on 2026-12-12; nothing in the model was changed. 150 entities: marketing 49 (17 legacy, 32
+new), forum 50, public 18, Smithy 18, EDI 9, mr-boss 6; all but the 17 are new, so almost nothing here has a migration
+cost.
+
+Paths are relative to `runtime/components/addon/mr-mantle/` unless they start with `mr-boss/`. `marketing/X` is
+`service/mantle/marketing/X`, and `forum/`, `public/`, `smithy/`, `edi/`, `party/` likewise. `ContactEnt` is
+`entity/marketing/ContactEntities.xml`, `CampaignEnt` is `entity/marketing/CampaignEntities.xml`, `SegEnt` is
+`entity/marketing/LeadAndSegmentAndTrackingEntities.xml`, `MktExt` is
+`entity/marketing/AutomationAndCampaignAndContactAndTrackingExtensions.xml`, `ForumEnt`, `PublicEnt`, `SmithyEnt` and
+`EdiEnt` are the one entity file of each of those packages. Where a definition is cited without a line it is by its
+entity's name in that file.
+
+## 1. Summary
+
+- Confirmed: `ContactListParty` takes the natural key `[contactListId, partyId]`; nothing reads a past membership
+  period (history reports read `PartyConsent`). The segment question is answered in section 2: a past date does reach
+  the evaluation, from two preview screens only, and the answer is already approximate.
+- Changed: `MarketingCampaignParty` is an exception (the plan print reads it as of a date); `ContactListEmail` and
+  `TrackingCodeVisit` were misfiled as associations (a dated settings row and an event).
+- Tracking (M10) is not old against new: the new code writes both sides and nothing reads the legacy side.
+- The forum built its own mail ledger: `ForumDelivery` sends, retries, reads bounces and suppresses outside
+  `MessageDelivery`, `MessageSuppression` and `PartyConsent`. That is the largest reuse item (12 service files, 21
+  tests). `ForumJobRun` is not a duplicate of `ServiceJobRun`, and `CampaignRecipient` is not a second delivery queue.
+- Names and types: about 75 string fields in forum and public whose values exist only in code; the table is in
+  section 6. Most are lifecycles or code-owned sets typed `id` with no relationship.
+- Unused: `TrackingCodeOrderReturn` and `MarketInterest`; `MarketingCampaignNote` is read and never written.
+- Largest work: the forum delivery merge, the string-field renames (50 forum entities, 18 public), the key renames of
+  K3 (about 45 keys), `ContactListParty` (29 service files, about 10 of them writers; 53 tests).
+
+## 2. Keys
+
+### Dated associations (Q1)
+
+| Entity | Key now | Natural key | Exception | Evidence |
+|---|---|---|---|---|
+| `ContactListParty` (legacy) | `[contactListId, partyId, fromDate]` | `[contactListId, partyId]` | No | An unsubscribe changes `statusId` (audited) on the current row and does not end it (`party/ConsentServices.xml:797-803`, `:846-850`); a subscribe again moves the same row back (`marketing/MarketingAudiences.js:739-753`). A row is ended only when a member leaves a mailbox (`marketing/ContactListServices.xml:505-540`), when a status cannot move (`MarketingAudiences.js:755-770`), by a checkout's pending choice (`public/StoreTopics.js:266-275`) and by the merges. Every membership read outside the two previews below is as of now (`forum/ForumCore.js:210-224`, `forum/Forum.js:3220-3233`, `marketing/MarketingReports.js:736-738`, `marketing/MarketingDispatch.js:1261`). The history of a list (opening, grants, withdrawals, closing) is read from `PartyConsent` by `consentDate`, not from membership periods (`marketing/MarketingReports.js:660-720`). |
+| `MarketingCampaignParty` (legacy) | `[marketingCampaignId, partyId, roleTypeId, fromDate]` | `[marketingCampaignId, partyId, roleTypeId]` | **Yes**: `marketingCampaignPartyId` | `get#Campaign` takes `asOf` and answers the parties "in effect then", listing every dated row with its from and thru (`marketing/MarketingCampaigns.js:755-776`); the plan print passes it (`mr-boss/screen/Marketing/Campaigns/CampaignPlan.xml:24-27`). The campaign's organization is one of these rows (role `MarketingOrganization`) and is replaced by a successor (`MarketingCampaigns.js:402-437`), so A, B, A is two periods of one key. The same test as `SalesOpportunityParty`. The weight is one print; the user may prefer the natural key and the audit log. |
+| `MarketSegmentParty` (legacy) | `[marketSegmentId, partyId, roleTypeId]` | the same | No | Already the decided form: "a party added again after its end takes the same row with new dates, the audit log keeping the earlier ones" (`SegEnt`, `MarketSegmentParty`). Read as of `asOf` (`marketing/MarketingSegments.js:789-797`): see the next heading. |
+| `ContactListEmail` (legacy) | `[contactListId, emailTypeEnumId, fromDate]` | not an association | A dated settings row: next table | The value (`emailTemplateId`) is not in the key; `store#ContactListEmail` ends the binding in effect and starts the next (`marketing/MarketingAudiences.js:408-437`), and the list's detail shows the history (`:319-335`). |
+| `TrackingCodeVisit` (legacy) | `[trackingCodeId, visitId, fromDate]` | not an association | An event keyed by its time: next table | One row per recorded click or page visit with `fromDate` now (`marketing/MarketingTracking.js:711-718`). |
+| `MarketInterest` (legacy) | `[productCategoryId, marketSegmentId, fromDate]` | | | Unused (section 5). |
+
+Already in the decided form, unchanged: `PublicSiteParty [siteId, partyId]` (the dates are fields), `SmithyGroupParty
+[groupId, partyId]` ("A change of role updates it, and the audit log keeps the history", `SmithyEnt`),
+`SmithyRepositoryParty`, `ForumParticipant [rootCommEventId, partyId]`, `SmithyAccount [siteId, partyId]`. Under a
+sequenced id with the dates as fields: `ForumSanction`, `PublicAccessGrant`, `CampaignAssociation`, `CampaignContent`,
+`MarketingVocabulary`, `MarketingLeadRule`, `MarketingAutomationStep`.
+
+**The question the party read left open: does segment evaluation read associations as of a past date?** Yes, but only
+from two preview screens, and the answer is not exact today.
+
+- The evaluation is written for any date: `ctx.asOf` is applied to `ContactListParty` (`MarketingSegments.js:684`,
+  `:329`), `PartyClassificationAppl` (`:221`, `:734`), `PartyContactMech` through its two views (`:241`, `:249`,
+  `:744`), `SalesOpportunityParty` (`:148`, `:177`), `MarketSegmentParty` (`:793`), `MarketSegmentFilter` (`:659`),
+  `PartyDimension` (`:765`) and `UomConversion` (`:719`). The eligibility pass does the same for `ContactListParty`,
+  `PartyContactMech` and `PartyConsent` (`marketing/MarketingEligibility.js:143-161`, `:360-364`). `PartyRole` has no
+  date and `PartyRelationship` is not read.
+- Who passes a date other than now: `evaluate#Segment` and `preview#Audience` take `asOf`
+  (`marketing/SegmentServices.xml:208`, `:250`), offered as an "As of" field on two screens
+  (`mr-boss/screen/Marketing/Audiences/SegmentDetail.xml:507`, `AudiencePreview.xml:145`), and one spec passes a time
+  a minute ago (`test/marketing/Eligibility.spec.js:186`).
+- Who never does: a send's preparation and an automation's admission evaluate at now
+  (`marketing/MarketingSends.js:1021-1024`, `marketing/MarketingAutomations.js:263`, `:286`), and the result is
+  stored as `CampaignRecipient` rows ("the selection is a fact of the preparation, never a live query",
+  `CampaignEnt`). Nothing recomputes a past audience.
+- The past answer is already approximate: the membership's `statusId` is the row's current value
+  (`MarketingSegments.js:328`, `MarketingEligibility.js:143-147`), and a party's disabled or merged state
+  (`MarketingSegments.js:669-676`), its roles (`:222`) and the suppressions (`party/MessageSuppressions.js:262-274`,
+  no date) are read as they are now.
+
+So no association becomes an exception for Marketing. With one row per key the "As of" preview answers "not in
+effect" for an earlier period of an association that was ended and made again, which `MarketSegmentParty` already
+does. Proposed: keep the parameter (a future date is its use: a scheduled send), and say in the service descriptions
+that a past date reads current rows by their present dates. `SalesOpportunityParty` keeps its own exception.
+
+Services that create a second `ContactListParty` row for one natural key and will update the row instead:
+
+| Service | Path and line | When a second row is made |
+|---|---|---|
+| `set#ContactListPartySubscription` | `party/ConsentServices.xml:808`, `:842` | No current row (the earlier one was ended): a new row, accepted or unsubscribed. |
+| `file#SubscriptionRequest` | `marketing/MarketingAudiences.js:755-770` | The latest row's status cannot move to the target: every current row is ended and one created. |
+| `join#ContactList`, `add#ContactListParty`, list creation | `marketing/ContactListServices.xml:484`, `:596`, `:254` | A mailbox member who left joins again. |
+| Forum join and list import | `forum/Forum.js:3234-3247`, `forum/ForumLists.js:1116` | A category member who left joins again. |
+| Checkout's news choice | `public/StoreTopics.js:266-275` | An unsubscribed or rejected row is ended and a pending one created. |
+| Party merge | `marketing/MarketingPartyMerge.js:225-239` | The surviving party already has a row on the list: the moved row is created ended beside it. The merge then has to fold the two (keep the stronger status, as it already ranks them at `:229`). |
+| List merge | `marketing/MarketingListMerge.js:69` | Files requests on the target list through the service above. |
+
+Today several current rows for one list and party are allowed and handled (`ConsentServices.xml:775-777`, the loop at
+`:849`; `MarketingAudiences.js:757`); the natural key ends that. Callers that pass `fromDate` only as part of the key:
+`MarketingAudiences.js:740-770`, `StoreTopics.js:268`, `:307`, `end#ContactListParty`
+(`ContactListServices.xml:505-540`), and the view `InternalMailboxMember` (`entity/forum/ForumViews.xml`), which
+joins without the date.
+
+### Dated settings rows and events keyed by their time
+
+| Entity | Key now | Sequenced id | What refers to the row by its date |
+|---|---|---|---|
+| `ContactListPolicy` (new) | `[contactListId, fromDate]` | `contactListPolicyId` | The store answers `fromDate` (`MarketingAudiences.js:405`); the history list (`:304-318`). |
+| `ContactListEmail` (legacy) | `[contactListId, emailTypeEnumId, fromDate]` | `contactListEmailId` | The end action finds the binding by `fromDate` (`MarketingAudiences.js:416-424`), passed by `mr-boss/template/MarketingAudiences.xml:80`. |
+| `MarketSegmentFilter` (new) | `[marketSegmentId, fromDate]` | `marketSegmentFilterId` | The update that ends the row (`MarketingSegments.js:1231`); read at a date (`:659`); history (`:978`). |
+| `MarketingPageSpace` (new) | `[organizationPartyId, fromDate]` | `marketingPageSpaceId` | Not read (2 service files name it). |
+| `PublicSiteNavigationVersion` (new) | `[navigationId, fromDate]` | `publicSiteNavigationVersionId` | `public/SitePages.js:44` onward; not read further. |
+| `MarketingCampaignNote` (legacy) | `[marketingCampaignId, noteDate]` | leaves the model (Q3) | Read by date order only (`MarketingCampaigns.js:803-806`). |
+| `TrackingCodeVisit` (legacy) | `[trackingCodeId, visitId, fromDate]` | `trackingCodeVisitId`, if it stays (section 4) | Nothing. A collision in one millisecond is caught and dropped today (`MarketingTracking.js:712-720`). |
+
+`MarketingPolicy` already has `marketingPolicyId`; `CampaignSend` and `MarketingDecision` store both the id and
+`policyFromDate` (`MarketingSends.js:1105`, `:1251`; `marketing/MarketingApprovals.js:335`, `:398`). The date is
+redundant beside the id and goes.
+
+### A match dimension or a type in the key (K2)
+
+| Entity | Key | One row per value a rule of the business? | Proposed |
+|---|---|---|---|
+| `ForumPreference`, `ForumDeliveryPreference` | `[siteId, partyId, scopeType, scopeId]` | Yes. The scope is a pair (site, category or topic, the id `_SITE_` for the site), read narrowest first (`forum/DeliveryWorker.js:34-58`); a new scope (a tag) is a new value, not a new column. | Keep the natural key. The two entities have the same key and are read together: one entity, `ForumPreference`, with the watch and the mail fields. `scopeType` to `scopeTypeCode`. |
+| `ForumOptOut`, `ForumReplyToken`, `MarketingTrackingToken` | `[tokenHash]` | A hash as the key; `tokenHash` is the key of four entities. | A sequenced id named for the entity and a unique index on `tokenHash`, as `ContactListToken` has (`ContactEnt:394-415`). |
+| `ForumOperationReceipt` | `[siteId, actorPartyId, operationId, action]` | See M6. | With R8. |
+| `ForumImportMap`, `SmithyImportMap`, `ForumImportMapping` | `[siteId, sourceType, sourceId]`, `[siteId, repositoryId, sourceType, sourceId]`, `[importId, mappingType, sourceId]` | Yes: the key is the source item's identity, which is how a replay finds its earlier row (`ForumEnt`, `SmithyEnt` descriptions). | Keep. `sourceType`, `mappingType` to `*Code`. The two maps are one shape (section 3, M8). |
+| `ForumReaction`, `ForumPollVote`, `ForumMemberPreference`, `ForumTopicUser`, `ForumMemberState`, `ForumDigestState` | two or three ids | Yes. | Keep. |
+| `EdiControlSequence` | `[organizationPartyId, partnerPartyId, usageCode, directionEnumId, controlLevel]` | The identity of a counter. The dimensions are the envelope's, and X12 counts a group by its application codes and a set within its group, which are not in the key. | `ediControlSequenceId`, a unique index on the five. The allocation already finds the row by a map of fields under a lock (`edi/X12.js:1096-1107`), so only the create changes. One service file names it. |
+| `EdiProfileDocument`, `EdiLocation` | `[ediProfileId, transactionSetId, directionEnumId]`, `[partnerPartyId, idQualifier, idValue]` | Yes: one mapping per set and direction; a partner's code is its identity. | Keep. |
+| `EdiProfileCode` | `[ediProfileId, codeTypeEnumId, ediCode]` | Doubtful: an SAC02 code is told apart by `ediQualifier` (A or C), which is not in the key (`EdiEnt` description). | `ediProfileCodeId`, or the qualifier in the key. The lookup reads all rows of a type (`edi/X12Lib.js:80-88`); whether two rows share a code was not checked. |
+| `TrackingCodeOrder`, `TrackingCodeOrderReturn` (legacy) | `[orderId, trackingCodeTypeEnumId]`, three parts | One row per order and code type; the new `MarketingOutcomeLink` has a sequenced id and a chain. | Section 4. |
+| `SmithyAgreementSignature` | `[repositoryId, refName, listEnumId, login]` | A cache rebuilt from the file; a branch name and a login in the key (K4). | `smithyAgreementSignatureId`, an index on the four. |
+| `SmithyIssue`, `SmithyLabel`, `SmithyMilestone`, `SmithyRunApproval`, `CampaignSendPost`, `ForumPolicy [siteId, policyRevision]`, `ForumPostRevision [communicationEventId, revision]` | a parent and a number, or two ids | Yes (K6). | Keep. |
+
+Text that can change in a key (K4): `PublicSiteHost [hostname]`, `SmithyPathRedirect [siteId, oldPath]`,
+`ForumLegacyUrl [siteId, sourcePath]`, `ForumTagAlias [siteId, normalizedName]`: each a sequenced id with a unique
+index. `PublicThemeReleaseFile [releaseId, filePath]` is written once with its release and stays.
+`ForumInboundReceipt.receiptId` is `text-medium`; what it holds was not checked.
+
+### Key names shared with an unrelated entity (K3)
+
+All new entities. The key becomes the entity's name with `Id`; listed are those the appendix of the plan names as
+shared, then the rest by rule.
+
+| Shared name | Entity | New name |
+|---|---|---|
+| `deliveryId`, `outboxId` | `ForumDelivery`, `ForumOutbox` | `forumDeliveryId`, `forumOutboxId` (if they stay; M7) |
+| `requestId` | `ForumDataRequest` | `forumDataRequestId` |
+| `runId` | `ForumJobRun` (and `ForumJobItem`) | `forumJobRunId` |
+| `importId` | `ForumImportRun`, `SmithyImportRun` | `forumImportRunId`, `smithyImportRunId` |
+| `tagId` | `ForumTag` | `forumTagId` |
+| `actionId` | `ForumModerationAction` | `forumModerationActionId` |
+| `invitationId` | `PublicSiteInvitation` | `publicSiteInvitationId` |
+| `grantId`, `linkId` | `PublicAccessGrant`, `PublicDiscussionLink` | `publicAccessGrantId`, `publicDiscussionLinkId` |
+| `redirectId` | `PublicSiteRedirect`, `SmithyRedirect` | `publicSiteRedirectId`, `smithyRedirectId` |
+| `previewId`, `themeId` | `PublicThemePreview`, `PublicTheme` | `publicThemePreviewId`, `publicThemeId` |
+| `assetId` | `SmithyReleaseAsset` | `smithyReleaseAssetId` (the legacy `Asset` keeps the name) |
+| `targetId`, `providerKey` | `FlowTarget`, `AttentionProvider` (mr-boss) | `flowTargetId`, `attentionProviderKey` |
+| `datasetId` | `DatasetClass` (mr-boss) | Keep if it is the report engine's dataset key: then the entity is an extension (K5). Not checked against the framework's definition. |
+
+By the same rule, not shared today: `reviewId`, `noteId`, `draftId`, `attachmentId`, `sanctionId`, `routeId`,
+`heldId`, `ruleId`, `timerId`, `exportId`, `bookmarkId`, `pollId` with `optionId`, `cursorId` (forum);
+`navigationId`, `sitePageId`, `releaseId` (public); `groupId` (`SmithyGroup`; `TrackingCode.groupId` is a legacy
+field of another meaning); `tokenId` (`SubscriptionRequestToken`); `leadRuleId`, `leadCaptureId`, `trackingEventId`,
+`outcomeLinkId`, `automationStepId` (marketing); `entryId`, `metricId` (mr-boss).
+
+`siteId` is `PublicSite`'s key and a scope column on 89 entities; it keeps its name, as `organizationPartyId` does.
+`ContactListPolicy.publicSiteId` is the one other spelling and becomes `siteId`. The legacy
+`TrackingCodeOrder.siteId` (`text-medium`) is another thing and keeps its name.
+
+### Extensions (K5)
+
+The domain is the model's largest user of the pattern. What implies each:
+
+| Extension | Key | The general entity and the value that implies the row |
+|---|---|---|
+| `ForumCategory` | `contactListId` | A `ContactList` of type `MAILBOX` that is a category of a site (`forum/Forum.js:836`, `forum/ForumImport.js:1879`, `smithy/SmithyCore.js:597`). Its members are `ContactListParty` rows, status `CLPT_ACCEPTED` or `CLPT_PENDING`. |
+| `ForumTopic` | `rootCommEventId` | The root `CommunicationEvent` of a thread: type `Message`, status `CeReceived`, or `CeResolved` for a closed topic (`forum/Forum.js:1499-1507`, `forum/ForumModeration.js:809`). |
+| `ForumPostState` | `communicationEventId` | Every post: a `Message` event with the topic's `rootCommEventId`; a reader's receipt is a `CommunicationEventParty` row, status `CepReceived` (`forum/Forum.js:2210`). `ForumPostRevision [communicationEventId, revision]` holds each text. |
+| `ForumMailSettings`, `ForumRetentionPolicy`, `SmithySite` | `siteId` | A `PublicSite`; for `SmithySite`, one that mounts the Smithy app. |
+| `SmithyRepository`, `SmithyMergeRequest` | `repositoryId`, `mergeRequestId` | The framework's `GitRepository` and `GitMergeRequest`. |
+| `SmithyIssue` (unique `workEffortId`), `SmithyMilestone`, `SmithyLabel` | natural | A task `WorkEffort`, a `WetMilestone` work effort, a `WorkEffortCategory` of type `WcatLabel`; a release is a `WorkEffort` of type `WetRelease`. |
+| `SmithyGithubLink` | `userId` | A `UserAccount` whose sign-in proved a GitHub id. |
+| `EdiConnection` | `systemMessageRemoteId` | The framework's `SystemMessageRemote` that is an X12 trading partner. |
+| `PublicSubscriptionBinding` | `subscriptionResourceId` | A `SubscriptionResource` that grants site or category access. |
+| `ForumTrackingMode` | `partyId` | A party; one row for all sites, where every other forum row is by site. Not checked why. |
+
+Nothing here needs a new extension. `CampaignSend` (about 60 fields with its extensions) holds the draft, the
+preparation and the release on one row; its `prepared*` fields are a candidate `CampaignSendPreparation
+[campaignSendId, preparedRevision]`, which is how `CampaignSendPost` and `CampaignRecipient` are already keyed. The
+user decides; no migration cost either way.
+
+## 3. Merges
+
+### Content (M1, Q2)
+
+| Entity | Fields beyond the shared set | Decision | What refers to it |
+|---|---|---|---|
+| `CampaignAsset` (new) | none | Merges into `RecordContent` | A registered host of `MarketingCampaign`'s files (`CampaignEnt`); `CampaignContent.campaignAssetId` points at a row, so that field becomes `recordContentId`. 7 service files. |
+| `CampaignSendContent` (new) | `assetUsageEnumId`, `assetLabel`, `fromDate`, `thruDate` | Merges; the usage and label go in an extension keyed by `recordContentId`, or stay as they are | Itself a registered record type (`party/RecordLinkTypes.js:51`); the preparation copies the files it names (`MarketingSends.js`, `copyAttachments`). 6 service files. |
+| `CampaignContent` (new) | Not a file: a campaign's dated link to a blog post, site page, wiki page or asset | Stays | |
+| `ForumAttachment` (new) | `purpose`, `draftId`, `scanState`, `expiresAt`, `byteSize`, `mimeType`, `altText` | Stays | A post's file would be a `CommunicationEventContent`, but the row exists before the post (staged on a draft, `forum/Forum.js:2590` onward), is scanned, expires, and also holds avatars and repository files. |
+| `SmithyReleaseAsset` (new) | tag, kind, image name, size, hash, the pipeline run and artifact | Stays | Facts of its own; a release's file by `contentLocation`. |
+
+mr-boss's record files and the planned `RecordContent`: `RecordFilesServices` keeps a map from each record entity to
+its content entity's create service, id field and type enumeration
+(`mr-boss/service/ironstone/shared/RecordFilesServices.xml:44-70`), which is the map the party read proposes as two
+columns of `RecordLinkType`. `mr-boss/entity/RecordFilesEntities.xml` extends the framework's `ResourceTrash` with
+`attachmentRecordEntity`, `attachmentRecordId` and `attachmentRowJson`: a removed content row is kept whole as JSON
+and created again with its original key on restore (`RecordFilesServices.xml:630-637`, `:650-660`;
+`mr-boss/service/ironstone/shared/RecordTrash.js:56-58`). With one `RecordContent`: the pair is respelled
+`recordEntityName`, `recordId` (M3; `attachmentRecordId` is `id-long` where a record id is `id`), and the JSON holds
+a `RecordContent` row, so a row trashed before the merge names an entity that is gone. No production system has such
+rows; the restore need not read the old form.
+
+### Notes (M2, Q3) and the forum on `audienceEnumId` (R6)
+
+| Entity | Written by | Read by | The conversion carries |
+|---|---|---|---|
+| `MarketingCampaignNote` (legacy) | Nothing in MR Moqui (no create in any service, screen or data file) | `get#Campaign` (`MarketingCampaigns.js:803-806`) | A Comment event linked by `CommunicationEventRecord` to `mantle.marketing.campaign.MarketingCampaign` (a registered type, `party/RecordLinkTypes.js:34`); `noteDate` to `entryDate`, `noteText` to the body. The row has no user and no internal flag: no author, audience internal. |
+| `ForumReviewNote` (new) | `forum/ForumModeration.js:398` | `forum/ForumModeration.js:343` | A staff note on a review item: `staffPartyId`, `noteText`, `createdAt`. As an event it needs `ForumReviewItem` registered as a record type whose visibility is the site's staff, and audience internal. |
+| `ForumBookmark.note`, `SmithyRedirect.note`, `CampaignSend.dispatchNote` | | | Remarks on a row, not notes (`Mechanical.md`). |
+
+What the forum would need from `CommunicationEvent.audienceEnumId`:
+
+- `ForumPostState.visibility` holds two things. Five values are the post's moderation lifecycle (`pending`,
+  `approved`, `rejected`, `hidden`, `deleted`); one is an audience: `staff`, "a post of a record that only the
+  record's Owners read, checked for each reader" (`ForumEnt`, `ForumPostState.postKind`). Proposed: the lifecycle
+  becomes `ForumPostState.statusId`, and `staff` becomes the event's `audienceEnumId` internal, where "internal"
+  for a forum event means the staff of its record or site, decided by the forum's access code as now.
+- A post's normal audience is not a value of the event: it is its category's (`ForumCategory.visibility`: `public`,
+  `members`, `category`, `help`, `forum/Forum.js:924`). So a forum event has audience public or internal, and
+  "public" has to read "as its list allows". The enumeration needs no fourth value for members.
+- Every read of posts must then honor the field: `ForumPostSearch` and the receipt views
+  (`entity/forum/ForumViews.xml`) select on `ForumPostState` today. 18 service files and 17 tests name
+  `ForumPostState`.
+- `ForumReviewNote` as an event is only safe once those reads exclude internal events; until then a staff note that
+  is a `CommunicationEvent` is one missed condition away from a topic list. Proposed: convert it last, or leave it a
+  forum entity. The user decides.
+
+### References to any record (M3)
+
+| Entity | Fields now (all typed `id`) | Points at | Proposed |
+|---|---|---|---|
+| `PublicDiscussionLink` | `sourceType`, `sourceId` | `product`, `article`, `article-source`, `case`, `issue` (the task), `mergeRequest`, `release` (the work effort) (`PublicEnt` description; `forum/ForumIntegration.js:730`) | `recordEntityName`, `recordId`: each value is one entity. `article-source` and `article` are both a wiki page with different rules, so a `sourceKindCode` stays beside the pair, as the party read found for `ExternalAccessCapability`. |
+| `PublicAccessGrant` | `targetType`, `targetId`; `sourceType`, `sourceId`; a unique index on the six with `partyId` and `siteId` | Target: `site`, `category`, `article`. Source: `manual`, `subscription` (the subscription's id) | Target: `targetRecordEntityName`, `targetRecordId`. Source: `sourceKindCode` and `subscriptionId` as a typed field (a closed set of two). |
+| `PublicSubscriptionBinding` | `targetType`, `targetId` | `site`, `category`, `article` | The same pair as the grant's target. |
+| `ForumReviewItem`, `ForumModerationAction` | `targetType`, `targetId` | `post`, `mail` (a `ForumHeldMail`), `topic`, `category`, `member`, `site` (`forum/ForumModeration.js`) | `targetRecordEntityName`, `targetRecordId`; a member is a party in a site, so `targetPartyId` as a typed field. |
+| `ForumMailRoute`, `ForumHeldMail`, `ForumLegacyUrl`, `ForumImportMap`, `SmithyImportMap` | `targetType`, `targetId` | a category, an `issue`, a topic, whatever an import made | The pair for the first three; an import map's target is an importer's own reference and stays, as `*Code` and id. |
+| `ForumPreference`, `ForumDeliveryPreference`, `ForumOptOut` | `scopeType`, `scopeId` | the site, a category (`contactListId`), a topic (`rootCommEventId`) | A scope, in a key: stays a code and an id (K2). |
+| `CampaignAssociation` | `associationKindEnumId`, `sourceId` | a `ContactList`, `MarketSegment`, `ProductStorePromotion` or `FormPublication` | `recordEntityName`, `recordId` filled from the kind, so a list merge finds the row. |
+| `MarketingDecision` | `targetKindEnumId`, `targetId` | a campaign, a send, an automation, a page | The approval model's subject (M5). |
+| `MarketingLeadRule`, `MarketingLeadCapture`, `AutomationSourceEvent` | `sourceKindEnumId`, `sourceId`; `sourceKey` | a `FormPublication`, a `FormSubmission`, a registration | The pair, the kind kept. |
+| `ResourceTrash` (mr-boss extension) | `attachmentRecordEntity`, `attachmentRecordId` | the record a removed file belonged to | `recordEntityName`, `recordId` (above). |
+
+None of the forum, public or Smithy targets is a registered `RecordLinkType` except `PublicSite`, `PublicSitePage`
+and `PublicTheme`; their visibility is the forum's own access code (`forum/ForumCore.js`), by site and party, not by
+organization. The rule "the id is always the key of a registered type" would need the registry to accept a type whose
+visibility is a site's. That is a design point for the record registry, not a rename.
+
+### Policies and settings (M4)
+
+| Entity | Key now | Differs from the one form |
+|---|---|---|
+| `MarketingPolicy` | `[marketingPolicyId]`, dated per organization | In the form. `testAddresses` and `trackingDomains` are text lists of values, which is right. |
+| `ContactListPolicy` | `[contactListId, fromDate]` | The key; `changedByUserId` where the form has `createdByUserId`; no `changeReason`. |
+| `MarketSegmentFilter`, `MarketingPageSpace` | owner and `fromDate` | The key; `changedByUserId`. |
+| `ForumPolicy` | `[siteId, policyRevision]`, `config` (`text-long`), `createdAt` | A revision per site, named by `ForumCategory.policyRevision` and `PublicSite.policyRevision`: a stable key. `config` is JSON in a bounded column without the suffix: `configJson`, `text-very-long`. Whether it holds record ids was not checked (`forum/ForumCore.js:1212`, `forum/ForumModeration.js:1141`). |
+| `ForumRetentionPolicy`, `ForumMailSettings` | `[siteId]` | One undated row per site, an extension of the site. Fine as that; the audit log has its history. |
+| `SmithySite`, and the limits on `SmithyGroup`, `SmithyAccount` | `[siteId]`, with inheritance by empty field | Typed columns with stated defaults: the good form. |
+| `EdiProfile` | `[ediProfileId]` with `profileRevision` | "A partner's changed guide is a new profile (or revision)" (`EdiEnt`): versioned by a new row. Fine. |
+
+### Approvals and decisions (M5, Q4)
+
+`MarketingDecision` is the domain's one approval entity, built "on Purchasing's rules"
+(`marketing/MarketingApprovals.js:1-4`). A request and its decision are two rows of the one entity
+(`requestDecisionId`).
+
+| The one model | `MarketingDecision` today |
+|---|---|
+| Subject | `targetKindEnumId` (campaign, send, automation, page) and `targetId` |
+| Revision | `targetRevision` (integer: `campaignRevision`, `sendRevision`, `automationRevision`) and, for a page, `targetVersionName` (text). R4's one text field takes both. |
+| Policy | `marketingPolicyId` (and the redundant `policyFromDate`). The policy is not an approval policy with steps: it holds two switches, `selfApprovalAllowed` and `managerRequired`. |
+| Step | None: one decision by one holder of `MARKETING_APPROVE` in the target's organization. |
+| Outcome | `decisionEnumId` (a request, an approval, a refusal) |
+| Who, when, why | `decidedByUserId`, `decidedByPartyId`, `decisionDate`, `reason` (required for a refusal) |
+| Superseded | `supersededDate`, set on the earlier revision's rows by a material change |
+| No place in the model | `recipientCount` (a send's recipients when decided, which the self-approval rule reads), `selfApproval`. Both go in an extension keyed by the decision, unless the base model records a self-approval, which it should: three domains now have the flag. |
+
+Self-approval today: the authors of a target are its creator, whoever made the current revision's material change
+(`revisedByUserId`) and the requester; an author's decision is refused `SELF_APPROVAL` unless the organization's
+policy has `selfApprovalAllowed` and, for a send, fewer than 500 recipients; then it is recorded with `selfApproval`
+`Y` (`MarketingApprovals.js:11-15`, `:48-53`, `:99-101`). The request is read locked so two decisions decide once
+(`:13`). A release repeats the rule for dispatch (`CampaignSend.selfDispatch`, `CampaignExperiment.winnerSelfDispatch`,
+`MktExt`).
+
+Other decisions in the domain, with a proposal for each:
+
+| What | Fields | In the one model? |
+|---|---|---|
+| `ForumImportRun` | `operatorPartyId` with `operatorRevision`, `ownerPartyId` with `ownerRevision`: two parties approve one reconciliation revision | The same shape (a subject at a revision, two steps), but the approvers are a site's operator and owner, parties of a public site, not users of an organization. Stays. |
+| `SmithyGroup` | `requestedByPartyId`, `requestReason`, `decidedByPartyId`, `decidedAt`, `decisionReason`, `statusId` | A request to open a group, decided by an operator. Stays, for the same reason. |
+| `ForumDataRequest` | `decidedByPartyId`, `decidedAt`, `decisionReason` | An erasure decided by a site owner (`forum/ForumOperations.js:1003`). Stays. |
+| `ForumReviewItem` | `state`, `claimedByPartyId`, `decisionReason` | Moderation of a post, not an approval of a document. Stays. |
+| `SmithyRunApproval`, `SmithyMergeRequest.runApprovedByPartyId`, `botConfirmedByPartyId` | who allowed a pipeline run | An authorization of a run. Stays. |
+| `PublicSitePage`, `PublicSiteNavigationVersion`, `PublicSiteRedirect` | `publishedByUserId`, `publishedDate`, `changeReason` | Publication, not approval; a page's optional review is a `MarketingDecision` of the page kind. |
+
+So the one approval model takes `MarketingDecision` and nothing else here. The public side shows its limit: an
+approval whose approvers are a site's roles, not an organization's permissions, is outside it.
+
+### Operation keys (M6)
+
+| Entity | Field | Type | Unique index | How a retry is made safe | Race |
+|---|---|---|---|---|---|
+| `ForumOperationReceipt` | key `[siteId, actorPartyId, operationId, action]`, with `payloadHash`, `resultJson` | `operationId` is `id-long` | The key | A lock on the actor, then read first: the same key with another payload is refused, else the stored result is answered (`forum/ForumCore.js:548-577`); Smithy uses it too (`smithy/SmithyPipelines.js:1336-1340`) | No: serialized by the lock. |
+| `CampaignRecipient` | `executionKey` | `text-short` | Yes | A random value made at preparation, the delivery's event key (`CampaignEnt`); the hand-off reads the ledger's row for the key (`marketing/MarketingDispatch.js:712-745`) | The claim (`claimKey`, `leaseUntilDate`) and the ledger's own unique index. |
+| `MarketingLeadCapture` | `operationKey` | `text-short` | Yes, and on `[leadRuleId, sourceKindEnumId, sourceId]` | "Answers Sales' first result and never makes a second lead" (`SegEnt`) | Code path not read. |
+| `CampaignCost` | `operationKey` | `text-short` | No | Not read. | Not checked. |
+| `AutomationSourceEvent`, `AutomationEnrollment` | `sourceKey` | `text-medium` | Yes, with the automation (and party) | One event and one enrollment per source key | Code path not read. |
+| `AutomationStepExecution` | `[automationEnrollmentId, automationStepId]` | ids | Yes | One execution per step of an enrollment | Not read. |
+| `SubscriptionRequest` | `requestKey` | `text-medium` | No | "A repeat answers the first request" (`MktExt`) | Not checked: without a unique index two requests at once can both be filed. |
+| `AudienceImport` | `importKey` | `text-medium` | No (a plain index) | The same file staged again answers the same import (`ContactEnt:110-111`) | Not checked. |
+| `ForumDelivery` | `[outboxId, partyId, channel]` | ids | Yes | Read first in the fan-out (`forum/DeliveryWorker.js:423-430`) | The index refuses the second. |
+| `ForumInboundReceipt`, `ForumHeldMail` | `messageId` with `fingerprint`; `tokenHash` (unique) | text | On the token | Not read. | Not checked. |
+
+`ForumOperationReceipt` against `PostingOperation`: the same purpose (a key, a hash of the input, the stored result),
+with three differences the general record would need: the key is scoped by the actor and the action, so one member
+cannot meet or probe another's key; there is no organization, only a site; and nothing purges it (no service names it
+besides the two above). If the receipts merge (R8), the forum's key becomes one value derived from the four, and the
+general record gains a scope other than `organizationPartyId`.
+
+### Queues and deliveries (M7)
+
+**Marketing uses the ledger.** A `CampaignRecipient` is the selection of a prepared send and the claim of a
+dispatcher; the hand-off queues a `MessageDelivery` with the consent inputs and records its id
+(`marketing/MarketingDispatch.js:712-745`); attempts and receipts are the ledger's. It is not a second delivery
+queue. Its `claimKey` and `leaseUntilDate` take Q8's names (`leaseOwner`, `leaseExpireDate`).
+`MarketingLeadCapture` has the retried-row field set already (`attemptCount`, `lastAttemptDate`, `nextAttemptDate`);
+`errorText` becomes `lastError`.
+
+**The forum does not.**
+
+| | `ForumOutbox` and `ForumDelivery` | `MessageDelivery` |
+|---|---|---|
+| Unit | An outbox row per event (a post, a reminder, a digest), fanned out by a cursor over candidate sources into one delivery per member and channel (`forum/DeliveryWorker.js:398-454`) | One row per event key, recipient, channel and template |
+| Channels | `in-app`, `email`, `digest`. An in-app row is the member's notification itself (`DeliveryWorker.js:489-492`; listed at `forum/Forum.js:2811`) | email, SMS |
+| Send | `send#EmailTemplate` directly, to the account's address (`DeliveryWorker.js:648-669`) | The same service, through an attempt row |
+| Retry | `attempts`, five tries, backoff in `dueAt` (`DeliveryWorker.js:673-690`); states `pending`, `sending`, `sent`, `retry`, `failed`, `suppressed`, `uncertain` | The same lifecycle (`stateEnumId`), attempts as rows |
+| Bounces | Its own reader: a hard bounce fails the delivery, the third stops the member's mail (`forum/Forum.js:5802-5850`) | `MessageDeliveryReport`, which writes `MessageSuppression` |
+| Suppression | `ForumDeliveryPreference.suppressed` and `optOutAt`, by site, category or topic (`forum/Forum.js:2560-2581`) | `MessageSuppression` by destination; `PartyConsent` by purpose |
+| Unsubscribe | `ForumOptOut [tokenHash]`, a token per message (`DeliveryWorker.js:627-634`) | `ContactListToken` for lists |
+| Checked before a send | The member's access and preference again (`DeliveryWorker.js:478-487`), a verified address (`:597-606`) | The consent snapshot and the suppression list |
+
+Two consequences today: an address that hard-bounced on a Marketing message is still mailed by the forum, and the
+reverse; and a member's unsubscribe from forum mail leaves no `PartyConsent` row. No forum script names
+`MessageDelivery`, `MessageSuppression` or `PartyConsent` (searched `service/mantle/forum/`).
+
+Proposed: `ForumOutbox` stays (the fan-out is the forum's). The `email` and `digest` rows of `ForumDelivery` become
+`MessageDelivery` rows (event key: the outbox and the member), with the forum's message built at the attempt as
+Marketing's is (`build#CampaignDelivery`), the access recheck in that build step. The `in-app` rows stay a forum
+entity, renamed for what they are (`ForumNotification`), or become the framework's `NotificationMessage`; the
+framework read decides. Bounces come through `MessageDeliveryReport`; a hard bounce is a `MessageSuppression`. What
+the ledger lacks for this: the threading headers (a reply's `In-Reply-To` is the earlier delivery's provider id,
+`DeliveryWorker.js:494-520`), the `List-Id` headers, and a recipient who is an account with no contact mechanism
+(`toAddress` is text, so it fits). Cost: 12 service files, 21 tests. The forum's two other direct sends
+(`forum/Forum.js:5168`, `:5785`; `forum/ForumLists.js:973`) were not read.
+
+**The legacy list send.** `send#ContactListEmail` (`marketing/ContactListServices.xml:693-910`) mails each member
+through `send#EmailTemplate` outside the ledger and writes a `ContactListCommStatus` row; mr-boss's demo and one spec
+call it (`mr-boss/service/ironstone/comms/ConsentDemoServices.xml:163`, `test/marketing/ContactListSend.spec.js`).
+Section 4.
+
+### Consent and suppression (M9)
+
+| Record | State |
+|---|---|
+| `ContactListParty.statusId` | The state of one list's subscription, with a status flow. Every change through `set#ContactListPartySubscription` and `file#SubscriptionRequest` also writes `PartyConsent` (`party/ConsentServices.xml:788-815`; `MarketingAudiences.js:773-776`). In step. |
+| `SubscriptionRequest` | The evidenced path to membership; an accepted one names its `partyConsentId` (`ContactEnt:72`). Not a second consent record. |
+| `ContactListToken` | An unsubscribe link; applying it goes through the consent services (`ContactEnt:385-393`). |
+| `ForumDeliveryPreference` | Two things on one row: what a member wants (`emailMode`, `digestPeriod`, `includeOwn`), which is a preference and stays; and a stop (`suppressed`, `optOutAt`) set by an unsubscribe link or by bounces, which is consent and suppression kept outside both records. |
+| `ForumOptOut` | A token, not a record of consent; with the delivery merge its row is a token of the forum's unsubscribe page and keeps its scope. |
+
+Proposed: a stop by bounce writes `MessageSuppression`; a stop by the member writes the preference (`emailMode`
+`None`) and a `PartyConsent` withdrawal. For that `PartyConsent` needs a purpose for forum notifications and a
+scope it lacks: it has `organizationPartyId` and `contactListId` (a category fits, a category being a contact list)
+but no `siteId`. The user decides whether forum mail is under the consent ledger at all, or only under
+suppression; watching a topic is closer to a preference than to a marketing consent.
+
+### The framework's small mechanisms (M8) and other reuse (M9)
+
+| Item | Entities here | Finding |
+|---|---|---|
+| Tokens (Q8: separate entities, one set of names) | `ContactListToken`, `SubscriptionRequestToken`, `MarketingTrackingToken`, `ForumOptOut`, `ForumReplyToken`, `PublicSiteInvitation`, `ForumHeldMail.tokenHash`, `PublicThemePreview` | Hash: `tokenHash` in six, `tokenDigest` in two. Expiry: `thruDate` (2), `expireDate` (2), `expiresAt` (4). Used: `usedDate`, `redeemedAt`. Created: `createdDate`, none. Type of the hash: `id-long`, `text-medium`. One set: `tokenHash` (`text-medium`), `expireDate`, `usedDate`, `createdDate`, `revokedDate`. |
+| Runs with items | `ForumJobRun` with `ForumJobItem`; `ForumImportRun`; `SmithyImportRun`; `AudienceImport` with `AudienceImportItem` | `ForumJobRun` is not a `ServiceJobRun`: that is one execution of a job; this is a unit of work resumed over many executions, with a checkpoint and a row per finished item (`forum/Bootstrap.js:152-159`, `forum/Tracking.js:54`, `forum/ForumOperations.js:251`, `:1123-1131`). The framework's nearest are `TransferBatch` with `TransferItem` and `EtlRun`. It stays; the framework read says whether `TransferBatch` is the general form. `AudienceImport` has the same fields as `TransferBatch` (file, hash, staged, applied, purged, counts) plus its evidence: a candidate extension keyed by the batch. |
+| Import maps | `ForumImportMap`, `SmithyImportMap` | One shape (source type and id, target type and id, checksum, state, error). One entity would serve both importers; no cost, small value. The Discourse importer's entities stay in the model: they have code, the same run entity serves mailing list archives (`forum/ForumLists.js:510`, `:544`), and `ForumLegacyUrl` and `ForumPermalink` are read at run time. |
+| Leases and claims | `CampaignRecipient.claimKey`, `leaseUntilDate`; `SmithyImportRun.leaseUntil`, `waitingUntil`; `ForumReviewItem.claimedByPartyId`, `claimExpiresAt` | Q8's names. |
+| Rate counters | `ForumMemberState.dayKey`, `dailyTopics`, `dailyReplies`, `dailyCounts` (JSON by kind in `text-medium`) | The post gate's counter by member and day: a case for the one bucket counter of Q8. The rest of the row (trust, reading totals) is the member's state and stays. |
+| Redirects | `PublicSiteRedirect`, `SmithyRedirect`, `SmithyPathRedirect`, `ForumLegacyUrl`, `ForumPermalink`, and the framework's `GitRepositoryPathRedirect` | Five "an old path and where it leads" tables. `SmithyRedirect` (an old host and path of a site to a target) and `ForumLegacyUrl` overlap `PublicSiteRedirect`; whether they can be its rows was not checked in the resolvers. A candidate, not a finding. |
+| Tags | `ForumTag`, `ForumTopicTag`, `ForumTagAlias` | A site's public vocabulary: a normalized unique name per site, aliases, a description, the categories it is allowed in (`allowedCategories`, a text list of category ids). A record tag `[recordEntityName, recordId, tagId]` takes the join; the definition would need a site as its scope beside an organization, and the alias. Proposed: stays the forum's, with `allowedCategories` as a join `ForumTagCategory`; revisit if the Mantle tag gets scopes. |
+| An organization's view of an enumeration | `MarketingVocabulary` | Half fits. Two kinds bind an `Enumeration` (a list type, a tracking code type) with a label, order and dates: `OrganizationEnumeration` rows. The UTM kinds are the organization's own codes (`vocabularyCode`, `label`), no enumeration behind them (`marketing/MarketingPolicies.js:206-243`, `marketing/MarketingTracking.js:221`): they stay. |
+| Roles on a list, site or group | `ContactListParty.roleTypeId` (`ListOwner`, `ListModerator`), `PublicSiteParty.role` (`owner`, `moderator`, `member`), `ForumParticipant.role`, `SmithyGroupParty.roleEnumId` (`SmithyRole`) | Three spellings of one idea. Smithy's levels are ordered and compared, which an enumeration with a sequence serves. Proposed: `roleEnumId` for the three new ones, each with its enumeration type; the legacy `roleTypeId` stays. |
+| Polls, reactions, bookmarks, drafts | `ForumPoll` and its two, `ForumReaction`, `ForumBookmark`, `ForumDraft` | Nothing in Mantle to reuse. The framework's chat has reactions and polls of its own; not compared (the framework read's). |
+
+## 4. Parallel legacy and new models (M10)
+
+In Moqui Java none of these entities had code: no service, screen or data file under `../moqui/runtime/component`
+names `ContactListParty`, `ContactListEmail`, `ContactListCommStatus`, `MarketSegment`, `MarketInterest`,
+`MarketingCampaignNote`, `MarketingCampaignParty`, `TrackingCodeVisit` or `TrackingCodeOrder` (searched `.xml`,
+`.groovy`, `.ftl`). A Java database holds in them only what a deployment loaded itself.
+
+| Area | Legacy side | New side | Does the new side read the legacy one | Proposed state |
+|---|---|---|---|---|
+| Tracking: a visit | `TrackingCodeVisit`: written beside each event that has a local visit (`marketing/MarketingTracking.js:711-718`); read by nothing | `MarketingTrackingEvent`, which has `visitId` itself; attribution reads the events by visit (`SegEnt` comment on its indexes; `marketing/MarketingAttribution.js`) | No | History only: stop the write. Commented out unless a deployment's rows matter. |
+| Tracking: an order | `TrackingCodeOrder`: written beside a decision from a tracking event, "never billable" (`MarketingAttribution.js:241-251`); read only by its own existence check (`:244`) | `MarketingOutcomeLink`: one decision in force per order, with its basis, evidence and a correction chain | No | History only: stop the write. `TrackingCodeOrderReturn` is unused (section 5). |
+| Tracking: the link | `TrackingCode` (legacy, 10 fields added: organization, site, public code, destination, UTM) | The same entity | It is the record | Still the record. `redirectUrl`, `fromDate`, `thruDate`, `trackableLifetime` are in use; `billableLifetime`, `groupId`, `subgroupId` were not checked. |
+| A message to a list | `send#ContactListEmail` with `ContactListCommStatus` (`marketing/ContactListServices.xml:693-910`) | `CampaignSend`, `CampaignRecipient`, `MessageDelivery` | The new dispatch also writes `ContactListCommStatus` (`marketing/MarketingDispatch.js:729-736`, `:755-790`), so that an unsubscribe by Message-ID finds its list and party (`party/ConsentServices.xml:1341-1347`) | The legacy send goes, or queues deliveries. `ContactListCommStatus` is then a copy of what the delivery holds (`providerMessageId`, the consent list, the recipient and address): history only, the lookup moved to `MessageDelivery`. |
+| A segment's rule | `MarketSegmentClassification`, `MarketSegmentGeo`, `MarketSegmentDimension` (native rule rows) | `MarketSegmentFilter.filterJson` | Both are read and joined in one evaluation (`marketing/MarketingSegments.js:725-786`, `:810-826`) | Both still the record. The native rows are the typed-rows form D3 prefers. |
+| A campaign's organization | The `MarketingOrganization` row of `MarketingCampaignParty` | `MarketingCampaign.organizationPartyId`, "an audit-logged copy" kept equal by the services (`CampaignEnt`; `MarketingCampaigns.js:303`, `:414-435`) | Yes | One fact in two places. Proposed: the field is the record and the party row of that role goes; the audit log of the field has the history the row gave. |
+| A list's templates | `ContactListEmail` by type (subscribe notice, unsubscribe verify and notice, outgoing) | `ContactListPolicy.confirmEmailTemplateId`, `noticeEmailTemplateId` | The unsubscribe path reads the legacy rows (`party/ConsentServices.xml:836`, `:916`), the subscribe path the policy | Two places for a list's templates. Proposed: all on `ContactListPolicy` (it is the dated settings row), `ContactListEmail` converted and commented out. The user decides. |
+| A list's public offer | `ContactList.isPublic` | `ContactListPolicy.publicOffer` with a site and an interval; "`isPublic` alone publishes nothing" (`MktExt`) | No | The legacy field is dead for Marketing lists; whether mailboxes read it was not checked. |
+| A campaign's counts | `MarketingCampaign.convertedLeads` (typed `id`), `isActive`, `startDate` | `qualifiedLeadCount`, `numSent` with `summaryDate` | No ("not the legacy id-typed convertedLeads", `MktExt`) | The three legacy fields stay as legacy fields; not checked for readers. |
+
+## 5. Unused entities
+
+None of the first pass's 18 candidates is in this domain. Searched each entity's name as a word in every `.xml`,
+`.js`, `.qvue`, `.rs`, `.json`, `.ftl`, `.html` and `.md` file under `runtime/components` and `crates`, counted by
+kind of file.
+
+| Entity | Found | Result |
+|---|---|---|
+| `TrackingCodeOrderReturn` (legacy) | Its definition and two documents | Unused: nothing writes or reads it. |
+| `MarketInterest` (legacy) | Its definition and the list of category references the category delete checks (`service/mantle/product/CategoryTree.js:293`) | Nothing writes or reads rows. |
+| `MarketingCampaignNote` (legacy) | Read by `get#Campaign` (`MarketingCampaigns.js:803`); no create anywhere | Nothing writes it. Leaves under Q3 in any case. |
+| `TrackingCodeVisit` (legacy) | Written (`MarketingTracking.js:713`), read by nothing | Section 4. |
+| `TrackingCodeOrder` (legacy) | Written (`MarketingAttribution.js:245`), read by its own check | Section 4. |
+
+Every new entity of the domain is named in at least one service or script. The thinnest: `ForumReviewNote`,
+`ForumDigestState`, `ForumRetentionPolicy`, `ForumImportMapping`, `ForumTagAlias`, `MarketingPageSpace`,
+`EdiControlSequence`, each in one or two files, all with a writer. The mr-boss registries are written only by seed
+data (nine data files, 208 rows) and read by `mr-boss/service/ironstone/insights/Registry.js` and
+`admin/Registry.js`: registries by a code-owned name (K6), as intended.
+
+## 6. Fields
+
+### The organization (D1, Q7)
+
+| Entity | Has it | How the organization is found, and whether it holds still |
+|---|---|---|
+| `MarketingCampaign` (legacy) | `organizationPartyId`, added | It can change: a successor organization is allowed while the campaign has no costs, links, parent or children (`MarketingCampaigns.js:402-437`), audited. Empty on a legacy campaign until an administrator adopts it (`marketing/MarketingAdoption.js:131`). An exception to "never changed" that the rule should name: a plan with nothing posted. |
+| `ContactList`, `MarketSegment` (legacy) | `ownerPartyId`, audited, `_NA_` or empty when unowned | The legacy name is the column (the filters use it); changed only by adoption. A mailbox or a forum category has none. |
+| `CampaignSend`, `CampaignExperiment`, `CampaignContent`, `MarketingAutomation`, `AutomationEnrollment`, `MarketingDecision`, `MarketingPolicy`, `MarketingVocabulary`, `SubscriptionRequest`, `AudienceImport`, `MarketingLeadRule`, `MarketingLeadCapture`, `TrackingCode`, `MarketingTrackingEvent`, `MarketingTrackingToken`, `MarketingOutcomeLink` | Yes | "A send never moves between organizations" (`CampaignEnt`). |
+| `CampaignRecipient` | No | Its send's. Add: the largest table of the domain, and the one a row filter or a retention job selects. |
+| `CampaignCost`, `CampaignAssociation`, `CampaignAsset`, `CampaignSendContent`, `AutomationSourceEvent`, `AutomationStepExecution`, `MarketingAutomationStep`, `ContactListPolicy`, `ContactListToken` | No | The campaign's, the send's, the automation's or the list's. Add to `CampaignCost` (money) and `AutomationSourceEvent`; the rest are lines of a header. |
+| `PublicSite` | No | A site belongs to no organization. Its app mounts each target one: an internal organization or a product store (`PublicSiteApp.targetId`; `public/PublicApps.js:103-118`), and a site may mount several. Forum, public and Smithy rows carry `siteId` in its place. |
+| the 89 entities with `siteId` | | Set when the row is made and never changed: no script of `forum/`, `public/` or `smithy/` sets `siteId` in an update (searched for a `set` or `update` naming it). It is a scope column under D1's rule, with the site as the scope. An import fills a disabled staging site that is then made active (`ForumEnt`, `ForumImportRun`); rows are not moved between sites. |
+| `EdiInterchange`, `EdiDocument`, `EdiControlSequence` | Yes | `EdiConnection` finds it through its product store; `EdiProfile` is shared configuration. |
+| mr-boss registries | No | Configuration of the instance. |
+
+### Lists of ids in text (D2)
+
+| Field | Holds | Read how | Proposed |
+|---|---|---|---|
+| `ReportCatalogEntry.metricIds`, `MetricRegistration.datasetIds` (`text-medium`) | ids of registered metrics and of report datasets | Split for display (`mr-boss/service/ironstone/insights/Registry.js:214`, `:364`, `:504`) | Seed data read as a whole: `text-long`. A join only if a metric is to be found by its dataset. |
+| `ForumTag.allowedCategories` (`text-long`) | category ids | Not read | A join `ForumTagCategory [forumTagId, contactListId]`: record ids. |
+| `ContactListToken.unsubscribedListIds` (`text-long`) | lists this link unsubscribed, for a day (`ContactEnt:406-408`) | As a whole | Stays: a short memory of one link. A list merge does not rewrite it; a day is the limit of the harm. |
+| `ForumCategory.qualifyingSources` (`text-medium`) | codes: `manual`, `subscription` | As a whole | Stays, as codes. |
+| `PublicSiteInvitation.scopes`, `MarketingLeadRule.noteFieldNames`, `MarketingPolicy.testAddresses`, `trackingDomains`, `SmithyRepository.componentDependsOn`, the dimension lists of `MetricRegistration` | codes, names, addresses | As a whole | Stay. |
+
+### JSON holding record ids (D3)
+
+| Field | Type | Holds | Proposed |
+|---|---|---|---|
+| `CampaignSend.audienceJson` | `text-long`, audited | `{listIds, segmentIds, excludeListIds, excludeSegmentIds}`: ids of contact lists and segments (`CampaignEnt`; read at `MarketingSends.js:145`, `marketing/MarketingDispatch.js:267`) | Rows: `CampaignSendAudience [campaignSendId, recordEntityName, recordId]` with `isExcluded`, or two typed joins. The list merge does not rewrite the JSON (`marketing/MarketingListMerge.js` does not name it), so a send keeps the id of a merged list. |
+| `MarketSegmentFilter.filterJson` | `text-very-long` | A predicate tree, at most three levels and twenty conditions; a condition's value is an id for the fields of type `ids` or `id`: party classifications, role types, subscribed lists, geos (`MarketingSegments.js:205-232`, `:318`) | Stays JSON, with a version in it: the tree is bounded and typed, and three of the four id kinds are seed data. For the list ids, the store writes the lists a filter names to a small join (`MarketSegmentFilterList`), so a list merge and the migration find them. |
+| `PublicSiteNavigation.draftText`, `PublicSiteNavigationVersion.snapshotText` | `text-very-long` | Menu items as JSON: `destinationTypeEnumId`, `destinationValue` (`PublicEnt`); the value can be a page | Named `draftJson`, `snapshotJson`. The snapshot is a published copy and stays; whether a page's removal checks the menus was not read. |
+| `ForumPolicy.config`, `ForumMemberState.dailyCounts`, `ForumPostState.reactionCounts`, `SmithyImportRun.options`, `SmithyMergeRequest.agreementDetail`, `PublicThemeRelease.manifestText`, `PublicSite.theme`, `EdiDocument.documentData`, `AttentionProvider.countParameters`, `FlowTarget.parameterContract` | bounded text, no suffix | JSON | The `Json` suffix and `text-very-long`. Ids inside not checked. |
+| `CampaignSend.preparedAttachmentsJson`, `preparedVariablesJson`, `variablesJson`, `bucketCountsJson`, `AudienceImport.mappingJson`, `ForumDraft.tagsJson`, `pollJson`, `ForumOperationReceipt.resultJson` | | Copies, names, counts, a draft | Type only (`Mechanical.md`). |
+
+### Derived values on an edited row (D4)
+
+| Field | Written by | Proposed |
+|---|---|---|
+| `MarketingCampaign.numSent`, `qualifiedLeadCount`, `summaryDate` | The reporting job, whole, for open and lately closed campaigns (`marketing/MarketingReports.js:1184-1226`) | A companion `MarketingCampaignSummary [marketingCampaignId]`. The campaign's other fields are an audited plan with a revision; the job writes the row on every run. |
+| `MarketingCampaign.actualCost` | "The sum of a campaign's rows, kept by CampaignServices" (`CampaignEnt`, `CampaignCost`) | A running total in the writer's transaction: keep. |
+| `MarketingReportWatermark [watermarkKey]` | The attribution and reporting jobs (`MarketingAttribution.js:347`, `MarketingReports.js:1240`) | A job's own row, keyed by a code-owned name: keep. It is a third "job state" form beside `ForumDigestState` and the cursors on `MarketingAutomation` (`admissionCursorDate`); none is on a row a user edits except the automation's. |
+| `MarketingAutomation.admissionCursorDate` and the like | The admission job | On the automation's row beside its audited definition: a companion row, or left. Low priority. |
+| `ForumTopic.visiblePostCount`, `reactionCount`, `lastActivity`, `nextOrdinal`; `ForumPostState.reactionCount`; `ForumPoll.voterCount`, `ForumPollOption.voteCount`; `SmithyRepository.nextIssueNumber` | The writer's transaction | Keep: the row is the forum's extension, not the `CommunicationEvent` or the `WorkEffort`. This is what the extension pattern is for. |
+| `CampaignSend.eligibleCount`, `untrackedCount`, `releasedCount`; `CampaignExperiment` counts; `AudienceImport` counts | Frozen at a preparation, a release or an outcome | Keep. |
+| `SmithyRepository.componentName`, `componentVersion`, `componentDependsOn`, `componentCommitId` | Read from `component.xml` at a commit | A cache on the settings row; left. |
+
+### Lifecycle or classification: the string fields
+
+Every field below is typed `id` (or `text-short` where marked) with no relationship and no seeded values; the values
+are literals in the scripts. "Where" is where a set is checked or written; a set marked partial was collected from
+the literals found, not from one definition. Class: **L** a lifecycle (then `statusId` to a `StatusItem`), **E** a
+classification a user sees or chooses (an enumeration, `*EnumId`), **C** a closed set the code owns (`*Code`).
+
+| Entity | Field | Values | Where | Class | Proposed |
+|---|---|---|---|---|---|
+| `PublicSite` | `state` | `disabled`, `published` | `forum/Forum.js:357` | L | `statusId` |
+| | `registrationMode` | `closed`, `invitation`, `open` | `forum/Forum.js:2362` | E | `registrationModeEnumId` |
+| | `locale`, `timeZone` | a locale, a zone | | | `text-short`, as the framework's own |
+| `PublicSiteParty` | `state` | `active`, `pending`, `suspended`, `ended` | `forum/Forum.js:516`, `:3298` | L | `statusId`; `stateSetByPartyId` is then the status change's actor |
+| | `role` | `member`, `moderator`, `owner` | `forum/Forum.js:553` | E | `roleEnumId` (section 3) |
+| `PublicSiteProfile` | `discoverability` | `hidden`, `members`, `public` | partial | E | `discoverabilityEnumId` |
+| `PublicSiteApp` | `app` | `forum`, `shop`, `smithy`, `account` and the other registered apps | `public/PublicApps.js` registry | C | `appCode` |
+| `PublicSitePage` | `pageRole` | `guidelines`, `about`, `delivery`, `returns`, `privacy`, `terms` | `PublicEnt` description | E | `pageRoleEnumId` |
+| | `failureCode` (also on the navigation version and redirect) | a publication failure's code | | C | type `text-short` |
+| | `versionName`, `scheduledVersionName` | a wiki version | | | `text-short`, as `WikiPage.publishedVersionName` |
+| `PublicAccessGrant` | `targetType`, `sourceType` | section 3, M3 | | C | |
+| `PublicDiscussionLink` | `gate` | `none`, `narrow` | partial | C | `gateCode` |
+| `PublicTheme`, `PublicThemeRelease` | `engine` | not found | | C | `engineCode` |
+| `PublicThemeBinding` | `activation` | `publish`, `restore` | `PublicEnt` description | C | `activationCode` |
+| `PublicThemePreview` | `pageKind` (`text-short`) | the theme's page kinds | `public/Themes.js:33` | C | `pageKindCode` |
+| `ForumCategory` | `publicationState` | `disabled`, `published` | `forum/Forum.js:925` | L | `statusId` |
+| | `visibility` | `public`, `members`, `category`, `help` | `forum/Forum.js:924` | E | `visibilityEnumId`, as Smithy has |
+| | `mode` | `discussion`, `qa`, `list` | `forum/Forum.js:808` | E | `modeEnumId` |
+| `ForumTopic` | `kind` | `category`, `private`, `record` | `ForumEnt` description | C | `kindCode`: it selects the access rule |
+| `ForumPostState` | `visibility` | `pending`, `approved`, `rejected`, `hidden`, `deleted`; and `staff` | partial; section 3 | L, and an audience | `statusId`; `staff` to the event's audience |
+| | `postKind` | empty, `event` | `ForumEnt` description | C | `postKindCode` |
+| `ForumPostRevision`, `ForumDraft` | `sourceFormat` | `html`, `markdown` | `forum/ForumCore.js:1780` | C | `sourceFormatCode` |
+| `ForumDraft` | `mode` | `reply`, `edit`, and a new topic | `forum/Forum.js:1329`, partial | C | `draftModeCode` |
+| `ForumPreference`, `ForumTopicUser` | `watchLevel`, `watchOverride` | `Muted`, `Normal`, `Tracking`, `Watching`, `WatchingFirstPost` | `forum/Forum.js:2004` | E | `watchLevelEnumId` |
+| `ForumDeliveryPreference` | `emailMode` | `None`, `EveryPost`, `Digest` | partial | E | `emailModeEnumId` |
+| | `digestPeriod` | `daily`, `weekly` | `forum/Forum.js:2032` | E | `digestPeriodEnumId` |
+| the three preference and opt-out entities | `scopeType` | `site`, `category`, `topic` | `forum/DeliveryWorker.js:34-58` | C | `scopeTypeCode` |
+| `ForumTrackingMode` | `mode` | not collected | `forum/Tracking.js` | C | `modeCode` |
+| `ForumAttachment` | `purpose` | `post`, `avatar`, `repositoryFile` | partial | C | `purposeCode` |
+| | `scanState` | `pending`, `clean`, `quarantined` | partial | L | `statusId` |
+| `ForumReviewItem` | `state` | `pending`, `claimed`, then `approved`, `rejected`, `dismissed` | `forum/ForumModeration.js:460`, partial | L | `statusId` |
+| | `reasonFamily` | `mail-held`, `appeal` and the flag families | partial | E | `reasonEnumId` |
+| `ForumModerationAction` | `action` | `merge`, `split`, `move-posts`, `pin`, `unpin`, `list`, `unlist`, `close`, `reopen`, `archive`, `delete`, `restore` and more | `forum/ForumModeration.js:594-715` | C | `actionCode` |
+| `ForumMemberState` | `trustLevel` | `new`, `basic`, `member`, `regular` | `forum/ForumCore.js:1208` | E, ordered | `trustLevelEnumId` |
+| | `dayKey`, `lastVisitDay` | a day, typed `id` | | | `date`, named `*Day` |
+| `ForumSanction` | `kind` | `silence`, `suspend` | `forum/ForumModeration.js:946` | E | `sanctionTypeEnumId` |
+| `ForumOutbox` | `eventType` | `post`, `reminder`, `digest`, `classify` | partial | C | `eventTypeCode` |
+| | `state` | `pending`, `classify`, `prepared`, `complete` | `forum/DeliveryWorker.js:400-449`, partial | L | `statusId` |
+| `ForumDelivery` | `channel` | `in-app`, `email`, `digest` | `forum/DeliveryWorker.js:419-422` | C | with M7: the ledger's `channelEnumId` |
+| | `state` | `pending`, `sending`, `sent`, `retry`, `failed`, `suppressed`, `uncertain` | `forum/DeliveryWorker.js:456-490`, `:673-680` | L | with M7: the ledger's status |
+| | `reason` | why the member gets it (a watch, a mention, `digest`) | partial | C | `reasonCode` |
+| `ForumJobRun` | `jobType` | `bootstrap`, `tracking`, `mode-scan`, `trust`, `op-erasure`, `op-export-site`, `op-export-personal`, `op-retention` | partial | C | `jobTypeCode` |
+| | `state`; `ForumJobItem.state` | `pending`, `running`, `complete`, `failed`, `cancelled`; `complete`, `failed` | partial | L | `statusId` |
+| `ForumHeldMail` | `state` | `held`, `claimed`, `dropped` | `ForumEnt` description | L | `statusId` |
+| `ForumInboundReceipt` | `result` | `pass`, `failed`, `duplicate`, partial | | C | `resultCode` |
+| `ForumParticipant` | `role` | `owner`, `member` | partial | E | `roleEnumId` |
+| `ForumMemberPreference` | `preference` | `mute`, `block`, `none` | `forum/Forum.js:5018` | E | `preferenceEnumId` |
+| `ForumRule` | `ruleType`; `action` | `pattern`, `regex`, `link`; `block`, `approve`, `flag`, `censor` | `forum/ForumModeration.js:1339` | E | `ruleTypeEnumId`, `actionEnumId` |
+| `ForumTopicTimer` | `action`; `state` | `close`, `reopen`, `unpin`, `list`, `unlist`; `pending`, `done`, `cancelled`, `failed` | `forum/ForumModeration.js:1846` | C; L | `actionCode`; `statusId` |
+| `ForumExport` | `kind`; `state` | `site`, `personal`, `report-*`; `pending`, `complete` and more | partial | C; L | `kindCode`; `statusId` |
+| `ForumDataRequest` | `kind`; `state` | `export`, `erasure`; `requested`, `running`, decided states | `forum/ForumOperations.js:903`, `:1003` | E; L | `requestTypeEnumId`; `statusId` |
+| `ForumImportRun` | `stage` | `registered`, `staging`, `staged`, `importing`, `imported`, `reconciled`, `active`, `cancelled` | `ForumEnt` description | L | `statusId`, as `SmithyImportRun` has |
+| `ForumImportMap` | `state` | `staged`, `imported`, `changed`, `failed`, partial | | L | `statusId`, as `SmithyImportMap` has |
+| `ForumImportMapping` | `decision` | `map`, `create`, `inactive`, `grant`, `snapshot`, `deny`, `preserve`, `defer` | `ForumEnt` description | C | `decisionCode` |
+| `ForumPoll` | `resultsPolicy` | `always`, `voted`, partial | | E | `resultsPolicyEnumId` |
+| `ForumReaction` | `reactionKey` (in the key) | `like`, `thanks`, `insightful`, `agree`, `laugh` | `forum/Forum.js:3833` | C | Keep |
+| `SmithySite`, `SmithyGroup` | `outsideRunApproval` (`text-short`) | `first`, `always`, `never` | `SmithyEnt` description | E | `outsideRunApprovalEnumId`; the rest of Smithy already uses enumerations and status items |
+| `SmithySite` | `repositoryKind` (`text-short`) | `db`, `local` | the framework's `GitRepository.repositoryKind` | C | `repositoryKindCode`, with the framework's |
+| `AudienceImportItem` | `proposedAction`, `outcome`, `matchReason` (`text-short`) | `add`, `match`, `skip`, `exclude`; `staged`, `pending`, `accepted`, `existing`, `refused`, `skipped`, `failed` | `ContactEnt:178-188` | C | `proposedActionCode`, `outcomeCode`, `matchReasonCode` |
+| `AudienceImport` | `stateEnumId` | staged, applying, complete, partial, expired | `ContactEnt:158-163` | L | `statusId` |
+| `SubscriptionRequest`, `AutomationSourceEvent`, `MarketingLeadCapture` | `statusEnumId` | pending, accepted, refused; filed to processed; pending, handed off, skipped, failed (with retry) | `ContactEnt:95-98`, `SegEnt` | L | `statusId` |
+| `AutomationStepExecution`, `MarketingDecision` | `outcomeEnumId`, `decisionEnumId` | an outcome of one act | | E | Stay |
+| `EdiControlSequence`, the EDI envelopes | `controlLevel`, `usageCode`, `functionalIdCode`, `versionCode`, `ackCode` | X12's own codes | `EdiEnt` | C | Right as they are; `controlLevel` to `controlLevelCode`. EDI's lifecycles are `statusId` already. |
+| mr-boss registries | `ownerApp`, `purpose`, `aggregation`, `unitPolicy`, `resourceKind` (`text-short`); `version` | code-owned words; a descriptor's version | `mr-boss/entity/AdminEntities.xml` | C | `*Code`; `version` to `descriptorRevision`, with the plan's one name for a revision |
+
+Three notes on the table:
+
+- A forum or site member acts as a party, so the forum's actor fields are `*ByPartyId` (`deletedByPartyId`,
+  `staffPartyId`, `createdByPartyId`), not Q9's `createdByUserId`. That is right for public members and should be the
+  stated form for them; the public entities written by staff (`PublicSitePage`, the themes) use `*ByUserId`, typed
+  `id-long` where a user id is `id`.
+- The forum, public and Smithy lifecycles become status items by the dozen (about 20 status types). Their writers set
+  a literal today and check transitions in code; a `StatusItem` gives the label and the audit, and the flows can stay
+  in code until someone needs them configured.
+- 78 relationships in `ForumEnt` point at five entities (`PublicSite`, `Party`, `ContactList`, `CommunicationEvent`,
+  and the forum's own); none of the fields above has one. Most forum fields have no description, so the code is the
+  only definition of their values.
+
+## 7. The migration map
+
+| Java entity and key | MR entity and key | How a row maps |
+|---|---|---|
+| `ContactListParty [contactListId, partyId, fromDate]` | `[contactListId, partyId]` | Rows of one list and party collapse to one: the row in effect, else the latest `fromDate`; with several in effect, the strongest status in the order the party merge uses (`marketing/MarketingPartyMerge.js:229`). Earlier periods become audit rows of `fromDate`, `thruDate` and `statusId`. No `PartyConsent` row is made: a legacy member with no evidenced grant is already a bucket of its own ("needs evidence", `marketing/SegmentServices.xml:241`). |
+| `MarketingCampaignParty [marketingCampaignId, partyId, roleTypeId, fromDate]` | `[marketingCampaignPartyId]` | Id generated; fields copied. If the organization's row goes (section 4): a campaign with one effective `MarketingOrganization` row gets `organizationPartyId` from it and the row is dropped; any other campaign is left for adoption. |
+| `ContactListEmail [contactListId, emailTypeEnumId, fromDate]` | `[contactListEmailId]`, or `ContactListPolicy` | Id generated; fields copied. If the templates move to the policy: the rows in effect become fields of one policy row per list, dated the latest `fromDate`. |
+| `MarketingCampaignNote [marketingCampaignId, noteDate]` | `CommunicationEvent` with `CommunicationEventRecord [communicationEventId, mantle.marketing.campaign.MarketingCampaign, marketingCampaignId]` | A Comment event: `entryDate` the note's date, the body its text, no author, audience internal. |
+| `TrackingCodeVisit [trackingCodeId, visitId, fromDate]` | The same, or `[trackingCodeVisitId]`, or left behind | By section 4's decision. As history: copied as it is. |
+| `TrackingCodeOrder`, `TrackingCodeOrderReturn`, `MarketInterest` | Unchanged, or commented out | Copied one to one, or left behind (R2). |
+| `MarketingCampaign`, `ContactList`, `MarketSegment` and its three rule entities, `MarketSegmentParty`, `TrackingCode`, `ContactListCommStatus` | Unchanged keys | One to one; the added fields empty. `organizationPartyId` and the two `ownerPartyId` are not derived: adoption sets them (`marketing/MarketingAdoption.js`). A Java `TrackingCode` has no `publicCode`, so it has no public URL until one is stored. |
+
+Every other entity of the domain is new.
+
+## 8. Size of the work
+
+Files that name each entity (services and scripts, screens and templates, data, tests), by word match in the
+components; definitions left out. Rust names none of them outside tests.
+
+| Change | Entities | Service | Screen | Data | Test |
+|---|---|---|---|---|---|
+| Natural key | `ContactListParty` | 29 (about 10 write) | 2 | 4 | 53 |
+| Sequenced id | `MarketingCampaignParty` | 6 | 0 | 2 | 2 |
+| | `ContactListEmail`, `ContactListPolicy` | 10 | 1 | 1 | 7 |
+| | `MarketSegmentFilter`, `MarketingPageSpace`, `PublicSiteNavigationVersion` | 4 | 0 | 1 | 3 |
+| | `EdiControlSequence` | 1 | 0 | 0 | 0 |
+| Notes | `MarketingCampaignNote`, `ForumReviewNote` | 3 | 0 | 0 | 0 |
+| Content | `CampaignAsset`, `CampaignSendContent` | 13 | 0 | 0 | 1 |
+| Approval | `MarketingDecision` | 5 | 0 | 1 | 4 |
+| Deliveries | `ForumOutbox`, `ForumDelivery` | 12 | 0 | 0 | 21 |
+| | `ForumOptOut`, `ForumDeliveryPreference`, `ForumPreference` | 15 | 0 | 0 | 5 |
+| Legacy tracking and list status | `TrackingCodeVisit`, `TrackingCodeOrder`, `ContactListCommStatus` | 10 | 0 | 0 | 4 |
+| JSON to rows | `CampaignSend` (the audience) | 20 name it, 2 read the field | 6 | 2 | 26 |
+| Status and audience | `ForumPostState` | 18 | 0 | 0 | 17 |
+| | `PublicSiteParty` | 9 | 0 | 0 | 34 |
+| | `PublicSite` (`state`, `registrationMode`) | 48 name it | 3 | 1 | 78 |
+| Receipts, runs, tags | `ForumOperationReceipt`, `ForumJobRun`, `ForumJobItem`, the three tag entities | 22 | 0 | 0 | 13 |
+| Record references | `PublicAccessGrant`, `PublicDiscussionLink` | 16 | 1 | 1 | 5 |
+
+The string-field renames of section 6 and the key renames of K3 touch nearly every script of `forum/` (23 files,
+about 22,800 lines), `public/` (11) and `smithy/` (22), and their specs. They are mechanical, and the forum's scripts
+build entity and field names from literals, so a rename there is a search by string, not by reference.
+
+## 9. Corrections to the first pass
+
+- **Tracking (M10)** is not a legacy model beside a new one with separate writers. The new code writes
+  `TrackingCodeVisit` and `TrackingCodeOrder` beside its own rows and reads neither. The 21 mentions counted are
+  those writes and comments.
+- **`TrackingCodeVisit` and `ContactListEmail`** are not dated associations (appendix): an event keyed by its time,
+  and a dated settings row.
+- **`MarketSegmentParty`** already has the decided form, with the as-of gap the party read asked about; the first
+  pass did not list it because its key has no date.
+- **M7.** `CampaignRecipient` is a selection and a claim that hands off to `MessageDelivery`, not a delivery queue.
+  `ForumDelivery` is two things, a member's in-app notifications and a mail ledger of its own.
+- **M8.** `ForumJobRun` does not repeat `ServiceJobRun`; three of the domain's tokens are keyed by their hash.
+- **M9.** `MarketingVocabulary` is an organization's view of an enumeration for two of its kinds only. List
+  subscriptions already write `PartyConsent`; the forum is the sender that does not.
+- **M5.** `MarketingDecision` holds the request and the decision in one entity, with one step; the public side's
+  decisions (a group request, an import's two approvals, an erasure) have a site's roles as approvers and do not fit
+  an organization's approval model.
+- **D1.** `PublicSite` has no organization; a site's app mounts target one each. `siteId` behaves as a scope column
+  (never updated). `MarketingCampaign.organizationPartyId` can change.
+- **Legacy code.** None of the legacy marketing entities checked had a service or screen in Moqui Java; MR Moqui's
+  Marketing is their first code. "Named 217 times" for `ContactListParty` is 29 service files, about ten of which
+  write it.
+- **Names.** Twelve of the model's 23 bare `state` fields are here (ten in the forum, two in public), all typed
+  `id` with no relationship.
+
+**Decisions the plan does not list**, for the user:
+
+1. `MarketingCampaignParty`: a sequenced id (the plan print reads it as of a date), or the natural key and the audit
+   log.
+2. The "As of" field of the segment and audience previews: kept as an approximation of the past, or limited to now
+   and later.
+3. Forum mail in the ledger: the email and digest rows of `ForumDelivery` as `MessageDelivery` rows, bounces as
+   `MessageSuppression`; and whether a member's stop is a `PartyConsent` row (which then needs a site scope and a
+   purpose).
+4. `ForumPostState.visibility` split into a status and the event's audience, and whether `ForumReviewNote` becomes
+   an event at all.
+5. `ForumPreference` and `ForumDeliveryPreference` as one entity.
+6. Roles on a site, a conversation and a group: `roleEnumId` for the new entities, the legacy `roleTypeId` left.
+7. The legacy tracking rows and `ContactListCommStatus`: stop writing them; and the legacy `send#ContactListEmail`.
+8. A campaign's organization as the field alone, the `MarketingOrganization` party row gone; a list's templates on
+   `ContactListPolicy`, `ContactListEmail` gone.
+9. Whether the record registry admits types whose visibility is a site's, so the forum's and public sites' record
+   references can take the common pair.
+10. `CampaignSend`'s preparation as an entity of its own; `MarketingCampaignSummary` for the job's counts.
+11. With R2's list: `TrackingCodeOrderReturn`, `MarketInterest`, and by decision 7 `TrackingCodeVisit` and
+    `TrackingCodeOrder`.
+12. With R8: the forum's receipt needs a key scoped by actor and action and a scope that is a site.
+
+**Not checked:** the automation services (`marketing/MarketingAutomations.js`) beyond their calls to the segment
+evaluation, and the automation entities' fields past the inventory; the code paths of `MarketingLeadCapture`,
+`CampaignCost.operationKey`, `SubscriptionRequest.requestKey` and `AudienceImport.importKey`; the forum's three other
+direct sends; `ForumPolicy.config`'s content; the values of `ForumTrackingMode.mode`, `PublicTheme.engine` and the
+sets marked partial; the resolvers of the five redirect tables; `PublicSitePage` against the framework's `WikiPage`
+beyond its definition (it binds an exact page version to a site, route and publication window, and adds no content
+of its own); the Smithy scripts (its entities already use enumerations and status items, so only its definitions and
+keys were read); the EDI services beyond the control sequence and the code lookups, and `EdiInterchange` and
+`EdiDocument` against `SystemMessage` beyond their definitions (they refer to it by `systemMessageId` and repeat its
+order, shipment and invoice ids as typed fields); the screens of mr-pass and mr-marble; the `.qvue` templates; chat's
+reactions and polls against the forum's; the view entities beyond their member lists.

@@ -21,7 +21,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
@@ -1579,7 +1579,7 @@ fn discover_names_the_provider_by_domain_or_mx() {
     let plain = ok("discover#EmailServer", &[("emailAddress", text("dee@none.test"))]);
     assert_eq!(out_text(&plain, "oauthProviderEnumId"), "");
     assert_eq!(out_text(&plain, "source"), "guess");
-    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    moqui_lib::test_budget::assert_within(started);
 
     // with no network: the providers' domains and suffixes, and find#OAuthProvider by domain or host (MX only when asked)
     let providers = ok("get#OAuthProviders", &[]);

@@ -14,15 +14,19 @@
 
 use super::*;
 
+/// The names parse in moqui-ml-meta (its tests); a bad one is a device error here, said as before.
 #[test]
-fn parses_device_names() {
-    assert_eq!(DeviceKind::parse("cpu").unwrap(), DeviceKind::Cpu);
-    assert_eq!(DeviceKind::parse("CUDA:1").unwrap(), DeviceKind::Cuda(1));
-    assert_eq!(DeviceKind::parse("metal").unwrap(), DeviceKind::Metal(0));
-    assert_eq!(DeviceKind::parse("auto").unwrap(), DeviceKind::Auto);
-    assert_eq!(DeviceKind::parse("vulkan:1").unwrap(), DeviceKind::Vulkan(1));
-    assert!(DeviceKind::parse("opencl").is_err());
-    assert!(DeviceKind::parse("cuda:x").is_err());
+fn a_bad_device_name_is_a_device_error() {
+    let error: Error = DeviceKind::parse("opencl").unwrap_err().into();
+    assert!(matches!(&error, Error::Device(_)), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "device: unknown device 'opencl': cpu, metal, cuda, vulkan or auto"
+    );
+    assert_eq!(
+        DeviceKind::parse("cuda:x").unwrap_err().to_string(),
+        Error::Device("bad device ordinal in 'cuda:x'".to_string()).to_string()
+    );
 }
 
 #[test]
@@ -31,7 +35,8 @@ fn cpu_is_always_there_and_auto_finds_a_device() {
     assert_eq!(built_with().names()[0], "cpu");
     assert!(device(Engine::Candle, DeviceKind::Cpu).unwrap().is_cpu());
     let auto = device(Engine::Candle, DeviceKind::Auto).unwrap();
-    if !built_with().metal && !built_with().cuda {
+    // a GPU only where the build has one: candle's Vulkan takes a discrete GPU, or one that beat the CPU, when there is
+    if !built_with().metal && !built_with().cuda && !built_with().candle_vulkan() {
         assert!(auto.is_cpu());
     }
     assert_eq!(device_name(&Device::Cpu), "cpu");
@@ -157,4 +162,70 @@ fn two_sessions_share_one_metal_device() {
     let w = two.get("model.layers.0.weight").unwrap();
     let y = x.matmul(&w.t().unwrap()).unwrap();
     assert_eq!(y.dims(), [1, 2]);
+}
+
+fn gpu(ordinal: usize, name: &str, kind: &str) -> VulkanGpu {
+    VulkanGpu {
+        ordinal,
+        name: name.to_string(),
+        vendor_id: if kind == "discrete" { 0x10de } else { 0x1002 },
+        device_id: 0,
+        discrete: kind == "discrete",
+        integrated: kind == "integrated",
+        memory: 16 << 30,
+        pci_address: None,
+        driver: String::new(),
+    }
+}
+
+/// `auto` on candle's Vulkan (plans/Candle-Vulkan.md V6, VK4): the first discrete GPU; one that is not discrete
+/// (integrated, virtual, other) only alone and only when it won its probe; else none (the CPU).
+#[test]
+fn auto_takes_a_discrete_vulkan_gpu_then_another_that_won_its_probe() {
+    let both = [
+        gpu(0, "NVIDIA GeForce RTX 5070 Ti", "discrete"),
+        gpu(1, "NVIDIA GeForce RTX 5060 Ti", "discrete"),
+        gpu(2, "AMD Radeon Graphics (RADV RAPHAEL_MENDOCINO)", "integrated"),
+    ];
+    assert_eq!(auto_vulkan(&both, |_| true), Some(0));
+    assert_eq!(
+        auto_vulkan(&both, |_| false),
+        Some(0),
+        "the discrete GPU needs no probe"
+    );
+    for kind in ["integrated", "virtual", "other"] {
+        let alone = [gpu(0, "a GPU", kind)];
+        assert_eq!(auto_vulkan(&alone, |_| true), Some(0), "{kind}");
+        assert_eq!(auto_vulkan(&alone, |_| false), None, "{kind} lost its probe: the CPU");
+    }
+    assert_eq!(auto_vulkan(&[], |_| true), None);
+}
+
+/// The probe runs only where a GPU that is not discrete would be `auto`'s: not beside a CUDA or Metal GPU or a
+/// discrete Vulkan one; a virtual GPU is probed as an integrated one is.
+#[test]
+fn a_gpu_is_weighed_only_when_no_discrete_one_is_there() {
+    let igpu = gpu(0, "Intel(R) Graphics", "integrated");
+    assert_eq!(probed_alone(false, false, std::slice::from_ref(&igpu)), Some(0));
+    assert_eq!(
+        probed_alone(true, false, std::slice::from_ref(&igpu)),
+        None,
+        "CUDA first"
+    );
+    assert_eq!(
+        probed_alone(false, true, std::slice::from_ref(&igpu)),
+        None,
+        "Metal first"
+    );
+    let with_discrete = [
+        gpu(0, "Radeon RX 7900", "discrete"),
+        gpu(1, "Intel(R) Graphics", "integrated"),
+    ];
+    assert_eq!(probed_alone(false, false, &with_discrete), None);
+    assert_eq!(
+        probed_alone(false, false, &[gpu(0, "a virtio GPU", "virtual")]),
+        Some(0)
+    );
+    assert_eq!(probed_alone(false, false, &[]), None);
+    assert_eq!(probed_gpu_won(5), None, "not weighed");
 }

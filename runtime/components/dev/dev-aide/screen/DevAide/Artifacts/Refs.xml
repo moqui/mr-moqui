@@ -70,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container id="RefsCenter" style="m-anchor-section"><container-box><box-header title="${artifact.kind} ${artifact.shortName}"/><box-body>
                 <label type="p" text="${artifact.name}"/>
                 <label type="p" text="${artifact.summary}" condition="artifact.summary"/>
-                <label type="p" text="${artifact.component}${artifact.upstream ? ' (upstream)' : ' (site)'} · ${(artifact.relativePath || artifact.path || '')}:${artifact.line}"/>
+                <label type="p" text="${artifact.component}${artifact.developed ? ' (developed here)' : artifact.upstream ? ' (upstream)' : ' (site)'} · ${(artifact.relativePath || artifact.path || '')}:${artifact.line}"/>
                 <section name="RefsDirections" condition="['qvt','html'].includes(sri.getRenderMode())"><widgets>
                     <container style="row items-center q-gutter-x-md q-mb-sm">
                         <link url="#RefsUsedBy" url-type="plain" text="Used by (${usedBy.length})" link-type="anchor"/>

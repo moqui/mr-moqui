@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Softmax and log-softmax along a dim (plans/Machine-Learning.md §2.1.1): stable (the max is taken off first), in f32
-//! for half precision inputs and given back in the input's dtype, as `torch.softmax` does. The last dim of a contiguous
-//! tensor goes through candle-nn's fused kernel.
+//! Softmax and log-softmax along a dim (plans/archive/Machine-Learning.md §2.1.1): stable (the max is taken off first),
+//! in f32 for half precision inputs and given back in the input's dtype, as `torch.softmax` does. The last dim of a
+//! contiguous tensor goes through candle-nn's fused kernel.
 
 use crate::tensor::{self, Tensor};
 

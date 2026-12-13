@@ -336,7 +336,11 @@ impl Walk<'_> {
             let location = item.map(|item| item.location).unwrap_or_default();
             let next = self.facade.screen_def(self.factory, &location)?;
             self.info.always_use_full_path |= last_always_full(&next);
-            for parameter in &next.parameters {
+            for parameter in next
+                .parameters
+                .iter()
+                .filter(|parameter| !is_never_carried(&parameter.name))
+            {
                 self.info
                     .parameter_items
                     .entry(parameter.name.clone())
@@ -520,6 +524,15 @@ impl Walk<'_> {
     fn has_child(&self, screen: &ScreenDef, name: &str) -> bool {
         screen.has_transition(name) || self.screen_item(screen, name).is_some()
     }
+}
+
+/// A declared screen parameter that a URL built for a link, a form, a menu item or a redirect never carries: `peek`, the
+/// compact form a peek pane asks a record screen for (docs/ui/Qvt-Client.md, Peek). Carried, a form's answer inside the
+/// pane sent the whole page to the compact record, and a link out of the pane opened compact.
+const NEVER_CARRIED: [&str; 1] = ["peek"];
+
+fn is_never_carried(name: &str) -> bool {
+    NEVER_CARRIED.contains(&name)
 }
 
 fn last_always_full(screen: &ScreenDef) -> bool {

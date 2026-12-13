@@ -217,8 +217,8 @@ fn a_menu_reads_from_the_services_answer() {
     assert_eq!(menu.prompt_text, None);
 }
 
-/// A menu's prompt may be text (plans/Machine-Learning.md §2.6): it goes with the play; with no model bound to `speak`
-/// it is not spoken, and the menu plays its tones as it would with neither.
+/// A menu's prompt may be text (plans/archive/Machine-Learning.md §2.6): it goes with the play; with no model bound to
+/// `speak` it is not spoken, and the menu plays its tones as it would with neither.
 #[test]
 fn a_menu_s_text_prompt_goes_with_its_play_and_falls_back_to_the_tones() {
     let answer = serde_json::json!({"mode": "menu", "ivrMenuId": "M8", "promptText": "Press 1 for sales.",

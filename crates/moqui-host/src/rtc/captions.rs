@@ -31,6 +31,18 @@
 //! - the results go out in the order the chunks were cut (so in each speaker's order), as `rtc` frames to every leg of
 //!   the call through the driver ([`super::Command::ToRoom`]): `{rtc: 'caption', leg, participant, name, seq, text}`.
 //!
+//! **Assist in calls** (plans/archive/Machine-Learning.md §2.8). A voice agent's leg (`CltAgent`, [`super::agent`]) is
+//! never cut into chunks: its words are known, so each `say` it plays comes here as a caption of that leg's text
+//! ([`said`]), stored as the others are, when its audio starts on the leg's played clock. While Assist listens
+//! (`startCaptions` with `assist`, and the notice says so), each leg's captions are joined until a chunk that ends at
+//! a pause ([`super::voice::Chunk::ends`]; one cut at the longest length goes on), and what the leg said is handed to
+//! `hear#CallAssist` ([`Hearing`]), which decides whether it is a director's request to their assistant. A chunk whose
+//! text is empty still carries its end ([`Out::Silent`]), and so does the end with no audio the chunker gives when a
+//! cut is followed by silence; a chunk that failed lets what the leg said go, as a gap does; and what a leg said ends
+//! by time too, [`HEARD_FLUSH`] after its last caption when the leg has no chunk open or waiting. The calls to
+//! `hear#CallAssist` run one at a time, in order, on a thread of the call's own ([`Hearer`]), so a leg's name alone is
+//! decided before its next words.
+//!
 //! **Backpressure.** A full queue drops its oldest chunk, and that chunk's place in the order goes out as a gap
 //! (`{rtc: 'caption', leg, seq, gap: true}`). **Failure.** A provider error or timeout goes out once as
 //! `{rtc: 'captions', state: 'unavailable', reason, message}`; the next caption that works brings `state: 'on'` back.
@@ -39,10 +51,15 @@
 //! ([`stop`]: `state: 'off'`) or when the call's room closes.
 //!
 //! The transcriber is a trait ([`Transcriber`]): the model bound to `transcribe-live`, else to `transcribe`
-//! ([`moqui_core::llm_hooks::transcribe`]; an endpoint model or one on the built-in engine, plans/Machine-Learning.md
-//! §2.2). With
+//! ([`moqui_core::llm_hooks::transcribe`]; an endpoint model or one on the built-in engine,
+//! plans/archive/Machine-Learning.md §2.2). With
 //! `moqui_conf__calls__captions__store=true` each caption is kept as a `CallTranscript` row (`store#CallTranscript`); by default
-//! nothing is stored. Speakers are named by `get#CaptionSpeaker`. On an edge node (plans/archive/Edge-Node.md §5.4) those two
+//! nothing is stored; so they are while the call's hosts keep a transcript of it (`startCaptions` with `keep`,
+//! plans/archive/Machine-Learning.md §2.9, whose notice says who turned it on, [`notice_of`]). The service decides
+//! again for each caption whether it is the transcript's (the leg allows it now) and keeps it otherwise only when this
+//! node keeps every caption (`captionsStore`), so neither a missed `keep: false` nor `calls/captions@store` puts the
+//! words of a leg that withdrew or has not acknowledged in a transcript. Speakers are named by
+//! `get#CaptionSpeaker`. On an edge node (plans/archive/Edge-Node.md §5.4) those two
 //! run on its local node (delegated), and so does transcription (`transcribe#CaptionAudio`, [`DelegatedTranscriber`]),
 //! where the call's rows and the agent runtime's quota are.
 
@@ -62,7 +79,7 @@ use moqui_rtc::audio::FRAME_MS;
 use serde_json::{json, Value as Json};
 
 use super::media::{Kinds, TapEvent};
-use super::voice::{Chunker, SPEECH_RATE};
+use super::voice::{Chunk, Chunker, PAUSE, SPEECH_RATE};
 use super::{Command, NoticeKind};
 
 /// The feature whose model transcribes captions; unbound, the `transcribe` model does.
@@ -136,12 +153,22 @@ pub(crate) struct Job {
     pub wav: Vec<u8>,
 }
 
+/// A chunk not yet out: its leg, its number, whether it ends what the speaker said, and its state.
+struct Entry {
+    leg: Arc<str>,
+    seq: u64,
+    ends: bool,
+    slot: Slot,
+}
+
 enum Slot {
     Waiting,
     Running(Instant),
     Done(Result<String, SpeechError>),
     /// Dropped by backpressure: a gap.
     Dropped,
+    /// The end of what the leg said, with no audio ([`Pipeline::submit_end`]).
+    End,
 }
 
 /// What goes out, in order.
@@ -151,10 +178,20 @@ pub(crate) enum Out {
         leg: Arc<str>,
         seq: u64,
         text: String,
+        /// Its chunk ended at a pause: the end of what the speaker said.
+        ends: bool,
     },
     Gap {
         leg: Arc<str>,
         seq: u64,
+    },
+    /// A chunk of `leg` that gives no caption: its text was empty, or it was the end with no audio that follows a chunk
+    /// cut at the longest length, or (`failed`) the provider failed on it. Nothing goes to the legs; Assist's joining
+    /// takes its end ([`Hearing::end`]), and a failed chunk lets what the leg said go, as a gap does.
+    Silent {
+        leg: Arc<str>,
+        ends: bool,
+        failed: bool,
     },
     /// Captions work again after being unavailable.
     Available,
@@ -173,8 +210,8 @@ pub(crate) struct Pipeline {
     next_id: u64,
     next_seq: HashMap<Arc<str>, u64>,
     waiting: VecDeque<Job>,
-    /// Every chunk not yet out, by id: (leg, seq, state).
-    slots: BTreeMap<u64, (Arc<str>, u64, Slot)>,
+    /// Every chunk not yet out, by id.
+    slots: BTreeMap<u64, Entry>,
     running: usize,
     unavailable: bool,
     dropped: u64,
@@ -196,22 +233,58 @@ impl Pipeline {
         }
     }
 
-    /// A chunk of `leg` is cut: it waits for a worker. When the queue is full the oldest waiting chunk is dropped.
-    pub(crate) fn submit(&mut self, leg: &Arc<str>, wav: Vec<u8>) -> u64 {
-        let id = self.next_id;
-        self.next_id += 1;
+    /// The next number among `leg`'s captions (its chunks, or the lines an agent's leg said).
+    pub(crate) fn next_seq(&mut self, leg: &Arc<str>) -> u64 {
         let next = self.next_seq.entry(leg.clone()).or_insert(1);
         let seq = *next;
         *next += 1;
+        seq
+    }
+
+    /// The end of what `leg` said with no audio to transcribe ([`Chunk::end`]): it takes its place in the order, done,
+    /// and goes out as [`Out::Silent`] after every earlier chunk.
+    pub(crate) fn submit_end(&mut self, leg: &Arc<str>) {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.slots.insert(
+            id,
+            Entry {
+                leg: leg.clone(),
+                seq: 0,
+                ends: true,
+                slot: Slot::End,
+            },
+        );
+    }
+
+    /// Whether a chunk of `leg` waits to go out.
+    pub(crate) fn holds(&self, leg: &Arc<str>) -> bool {
+        self.slots.values().any(|entry| &entry.leg == leg)
+    }
+
+    /// A chunk of `leg` is cut (`ends`: at a pause): it waits for a worker. When the queue is full the oldest waiting
+    /// chunk is dropped.
+    pub(crate) fn submit(&mut self, leg: &Arc<str>, wav: Vec<u8>, ends: bool) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        let seq = self.next_seq(leg);
         if self.waiting.len() >= self.queue {
             if let Some(oldest) = self.waiting.pop_front() {
                 self.dropped += 1;
-                if let Some(slot) = self.slots.get_mut(&oldest.id) {
-                    slot.2 = Slot::Dropped;
+                if let Some(entry) = self.slots.get_mut(&oldest.id) {
+                    entry.slot = Slot::Dropped;
                 }
             }
         }
-        self.slots.insert(id, (leg.clone(), seq, Slot::Waiting));
+        self.slots.insert(
+            id,
+            Entry {
+                leg: leg.clone(),
+                seq,
+                ends,
+                slot: Slot::Waiting,
+            },
+        );
         self.waiting.push_back(Job {
             id,
             leg: leg.clone(),
@@ -232,8 +305,8 @@ impl Pipeline {
         let mut started = Vec::new();
         while self.running < self.workers && started.len() < limit {
             let Some(job) = self.waiting.pop_front() else { break };
-            if let Some(slot) = self.slots.get_mut(&job.id) {
-                slot.2 = Slot::Running(now + self.timeout);
+            if let Some(entry) = self.slots.get_mut(&job.id) {
+                entry.slot = Slot::Running(now + self.timeout);
             }
             self.running += 1;
             started.push(job);
@@ -243,9 +316,9 @@ impl Pipeline {
 
     /// A worker's answer. One after its chunk timed out is ignored (its worker was counted free then).
     pub(crate) fn finish(&mut self, id: u64, result: Result<String, SpeechError>) {
-        if let Some(slot) = self.slots.get_mut(&id) {
-            if matches!(slot.2, Slot::Running(_)) {
-                slot.2 = Slot::Done(result);
+        if let Some(entry) = self.slots.get_mut(&id) {
+            if matches!(entry.slot, Slot::Running(_)) {
+                entry.slot = Slot::Done(result);
                 self.running = self.running.saturating_sub(1);
             }
         }
@@ -253,10 +326,10 @@ impl Pipeline {
 
     /// Chunks past their deadline time out.
     pub(crate) fn expire(&mut self, now: Instant) {
-        for (_, _, slot) in self.slots.values_mut() {
-            if let Slot::Running(deadline) = slot {
-                if *deadline <= now {
-                    *slot = Slot::Done(Err(SpeechError::new("timeout", "the provider did not answer in time")));
+        for entry in self.slots.values_mut() {
+            if let Slot::Running(deadline) = entry.slot {
+                if deadline <= now {
+                    entry.slot = Slot::Done(Err(SpeechError::new("timeout", "the provider did not answer in time")));
                     self.running = self.running.saturating_sub(1);
                 }
             }
@@ -266,11 +339,11 @@ impl Pipeline {
     /// What can go out now: the results of the chunks from the first on, up to the first still waiting or running.
     pub(crate) fn drain(&mut self) -> Vec<Out> {
         let mut out = Vec::new();
-        while let Some(entry) = self.slots.first_entry() {
-            if matches!(entry.get().2, Slot::Waiting | Slot::Running(_)) {
+        while let Some(first) = self.slots.first_entry() {
+            if matches!(first.get().slot, Slot::Waiting | Slot::Running(_)) {
                 break;
             }
-            let (leg, seq, slot) = entry.remove();
+            let Entry { leg, seq, ends, slot } = first.remove();
             match slot {
                 Slot::Done(Ok(text)) => {
                     if self.unavailable {
@@ -279,7 +352,13 @@ impl Pipeline {
                     }
                     let text = text.trim().to_string();
                     if !text.is_empty() {
-                        out.push(Out::Caption { leg, seq, text });
+                        out.push(Out::Caption { leg, seq, text, ends });
+                    } else if ends {
+                        out.push(Out::Silent {
+                            leg,
+                            ends,
+                            failed: false,
+                        });
                     }
                 }
                 Slot::Done(Err(error)) => {
@@ -290,8 +369,18 @@ impl Pipeline {
                             message: error.message,
                         });
                     }
+                    out.push(Out::Silent {
+                        leg,
+                        ends,
+                        failed: true,
+                    });
                 }
                 Slot::Dropped => out.push(Out::Gap { leg, seq }),
+                Slot::End => out.push(Out::Silent {
+                    leg,
+                    ends,
+                    failed: false,
+                }),
                 Slot::Waiting | Slot::Running(_) => {}
             }
         }
@@ -302,8 +391,8 @@ impl Pipeline {
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
         self.slots
             .values()
-            .filter_map(|(_, _, slot)| match slot {
-                Slot::Running(deadline) => Some(*deadline),
+            .filter_map(|entry| match entry.slot {
+                Slot::Running(deadline) => Some(deadline),
                 _ => None,
             })
             .min()
@@ -321,6 +410,8 @@ impl Pipeline {
 pub(crate) struct Captioner {
     room: AudioRoom,
     chunkers: HashMap<Arc<str>, Chunker>,
+    /// Whether each leg seen is a voice agent's, whose audio is never transcribed (its words come by [`said`]).
+    agents: HashMap<Arc<str>, bool>,
     pub(crate) pipeline: Pipeline,
     max_chunk: Duration,
 }
@@ -330,24 +421,40 @@ impl Captioner {
         Captioner {
             room: AudioRoom::default(),
             chunkers: HashMap::new(),
+            agents: HashMap::new(),
             pipeline: Pipeline::new(settings),
             max_chunk: settings.max_chunk,
         }
     }
 
+    fn submit(&mut self, leg: &Arc<str>, chunk: &Chunk) {
+        if chunk.samples.is_empty() {
+            self.pipeline.submit_end(leg);
+            return;
+        }
+        self.pipeline
+            .submit(leg, wav::write(&chunk.samples, SPEECH_RATE), chunk.ends);
+    }
+
+    /// Whether `leg` is speaking now or has a chunk waiting to go out: what it said may yet go on.
+    pub(crate) fn busy(&self, leg: &Arc<str>) -> bool {
+        self.chunkers.get(leg).is_some_and(Chunker::is_open) || self.pipeline.holds(leg)
+    }
+
     /// A frame or a leave from the tap. A leg that leaves ends its chunk.
     pub(crate) fn take(&mut self, event: &TapEvent) {
         if let TapEvent::Left(leg) = event {
-            if let Some(samples) = self.chunkers.get_mut(leg).and_then(Chunker::finish) {
-                self.pipeline.submit(leg, wav::write(&samples, SPEECH_RATE));
+            if let Some(chunk) = self.chunkers.get_mut(leg).and_then(Chunker::finish) {
+                self.submit(leg, &chunk);
             }
             self.chunkers.remove(leg);
+            self.agents.remove(leg);
         }
         self.room.take(event);
     }
 
-    /// The next 20 ms of every leg: decoded, gated and chunked.
-    pub(crate) fn tick(&mut self) {
+    /// The next 20 ms of every leg: decoded, gated and chunked; a leg `agent` names (asked once a leg) is left out.
+    pub(crate) fn tick(&mut self, agent: &mut dyn FnMut(&str) -> bool) {
         self.room.tick();
         let mut legs: Vec<Arc<str>> = self.room.legs().cloned().collect();
         legs.extend(
@@ -360,13 +467,17 @@ impl Captioner {
         legs.sort();
         legs.dedup();
         for leg in legs {
+            if *self.agents.entry(leg.clone()).or_insert_with(|| agent(&leg)) {
+                continue;
+            }
             let audio = self.room.leg_audio(&leg);
             let chunker = self.chunkers.entry(leg.clone()).or_insert_with(Chunker::new);
-            if let Some(samples) = chunker.push(audio, self.max_chunk) {
-                self.pipeline.submit(&leg, wav::write(&samples, SPEECH_RATE));
-            }
-            if audio.is_none() && !chunker.is_open() {
+            let chunk = chunker.push(audio, self.max_chunk);
+            if audio.is_none() && chunker.is_idle() {
                 self.chunkers.remove(&leg);
+            }
+            if let Some(chunk) = chunk {
+                self.submit(&leg, &chunk);
             }
         }
     }
@@ -375,9 +486,79 @@ impl Captioner {
     #[cfg(test)]
     pub(crate) fn feed(&mut self, leg: &Arc<str>, pcm: Option<&[i16]>) {
         let chunker = self.chunkers.entry(leg.clone()).or_insert_with(Chunker::new);
-        if let Some(samples) = chunker.push(pcm, self.max_chunk) {
-            self.pipeline.submit(leg, wav::write(&samples, SPEECH_RATE));
+        if let Some(chunk) = chunker.push(pcm, self.max_chunk) {
+            self.submit(leg, &chunk);
         }
+    }
+}
+
+// ---------- what a leg said, for Assist ----------
+
+/// The most of one leg's speech joined while it has not paused: about two minutes of talk. Past it the leg's text is
+/// let go (a request starts with the name, so a long talk with no pause is no request).
+const MAX_HEARD_CHARS: usize = 2_000;
+/// What a leg said ends by time this long after its last caption when the leg has no chunk open or waiting: the
+/// pause, and a margin. The chunker's end after a cut ([`Chunk::end`]) comes first; this is for an end lost.
+pub(crate) const HEARD_FLUSH: Duration = PAUSE.saturating_add(Duration::from_secs(1));
+
+/// Each leg's captions joined until one ends at a pause: what the leg said, for Assist in calls (§2.8). Captions cut a
+/// chunk at the longest length even mid-sentence, so a request is the chunks up to the pause that ends it.
+#[derive(Default)]
+pub(crate) struct Hearing {
+    /// What each leg said so far, and when its last caption came.
+    legs: HashMap<Arc<str>, (String, Instant)>,
+}
+
+impl Hearing {
+    /// A caption of `leg` at `now`: what it said, joined, when this caption ends it.
+    pub(crate) fn caption(&mut self, leg: &Arc<str>, text: &str, ends: bool, now: Instant) -> Option<String> {
+        let (joined, at) = self.legs.entry(leg.clone()).or_insert_with(|| (String::new(), now));
+        *at = now;
+        if !joined.is_empty() {
+            joined.push(' ');
+        }
+        joined.push_str(text.trim());
+        if joined.chars().count() > MAX_HEARD_CHARS {
+            self.legs.remove(leg);
+            return None;
+        }
+        if !ends {
+            return None;
+        }
+        self.end(leg)
+    }
+
+    /// `leg` ended what it said with no text of its own (an empty caption, the end after a cut): what it said, joined.
+    pub(crate) fn end(&mut self, leg: &Arc<str>) -> Option<String> {
+        self.legs
+            .remove(leg)
+            .map(|(said, _)| said)
+            .filter(|said| !said.is_empty())
+    }
+
+    /// What legs said whose last caption is [`HEARD_FLUSH`] old at `now` and that are not `busy` (speaking, or with a
+    /// chunk waiting): ended by time, in leg order.
+    pub(crate) fn due(&mut self, now: Instant, busy: &dyn Fn(&Arc<str>) -> bool) -> Vec<(Arc<str>, String)> {
+        let mut due: Vec<Arc<str>> = self
+            .legs
+            .iter()
+            .filter(|(leg, (_, at))| now.saturating_duration_since(*at) >= HEARD_FLUSH && !busy(leg))
+            .map(|(leg, _)| leg.clone())
+            .collect();
+        due.sort();
+        due.into_iter()
+            .filter_map(|leg| self.end(&leg).map(|said| (leg, said)))
+            .collect()
+    }
+
+    /// A chunk of `leg` was dropped (a gap): what it said so far is not whole, so it is let go.
+    pub(crate) fn gap(&mut self, leg: &Arc<str>) {
+        self.legs.remove(leg);
+    }
+
+    /// Nobody listens: everything joined is let go.
+    pub(crate) fn clear(&mut self) {
+        self.legs.clear();
     }
 }
 
@@ -412,6 +593,25 @@ pub(crate) trait Outside {
         wanted
     }
     fn spawn(&mut self, job: Box<dyn FnOnce() + Send>);
+    /// Whether `leg` is a voice agent's (`CltAgent`), whose audio is not transcribed; asked once a leg.
+    fn agent(&mut self, _leg: &str) -> bool {
+        false
+    }
+    /// The lines voice agents' legs said since the last call ([`said`]), in order: `(leg, text)`.
+    fn said(&mut self) -> Vec<(Arc<str>, String)> {
+        Vec::new()
+    }
+    /// Whether Assist listens in the call now (§2.8).
+    fn listening(&self) -> bool {
+        false
+    }
+    /// Whether a host keeps a transcript of the call now (plans/archive/Machine-Learning.md §2.9): each caption is
+    /// stored as with `calls/captions@store`; off while a leg has not acknowledged its notice or withdrew.
+    fn keeping(&self) -> bool {
+        false
+    }
+    /// What `leg` said, its captions joined up to a pause, while Assist listens.
+    fn heard(&mut self, _leg: &str, _text: &str) {}
 }
 
 /// The caption jobs running on a node, across its calls, against a cap: a provider that hangs past the timeout keeps
@@ -448,6 +648,7 @@ pub(crate) fn run(
     let mut captioner = Captioner::new(settings);
     let (done_tx, done_rx) = mpsc::channel::<(u64, Result<String, SpeechError>)>();
     let mut speakers: HashMap<Arc<str>, Speaker> = HashMap::new();
+    let mut hearing = Hearing::default();
     let mut next_tick = Instant::now() + TICK;
     loop {
         if stop.load(Ordering::Acquire) {
@@ -466,7 +667,7 @@ pub(crate) fn run(
         }
         let now = Instant::now();
         if now >= next_tick {
-            captioner.tick();
+            captioner.tick(&mut |leg| outside.agent(leg));
             next_tick += TICK;
             // far behind (a stall): skip ahead rather than ticking in a burst
             if now.saturating_duration_since(next_tick) > Duration::from_millis(200) {
@@ -494,8 +695,35 @@ pub(crate) fn run(
                 let _ = done.send((job.id, result));
             }));
         }
+        let listening = outside.listening();
+        if !listening {
+            hearing.clear();
+        }
+        let store = settings.store || outside.keeping();
         for out in captioner.pipeline.drain() {
-            send_out(outside, &mut speakers, settings, out);
+            send_out(
+                outside,
+                &mut speakers,
+                store,
+                out,
+                listening.then_some((&mut hearing, now)),
+            );
+        }
+        if listening {
+            for (leg, said) in hearing.due(now, &|leg| captioner.busy(leg)) {
+                outside.heard(&leg, &said);
+            }
+        }
+        // a voice agent's lines: captions of its leg, never heard as requests
+        for (leg, text) in outside.said() {
+            let seq = captioner.pipeline.next_seq(&leg);
+            let line = Out::Caption {
+                leg,
+                seq,
+                text,
+                ends: true,
+            };
+            send_out(outside, &mut speakers, store, line, None);
         }
     }
     if captioner.pipeline.dropped() > 0 {
@@ -506,22 +734,42 @@ pub(crate) fn run(
     }
 }
 
-fn send_out(outside: &mut dyn Outside, speakers: &mut HashMap<Arc<str>, Speaker>, settings: &Settings, out: Out) {
+fn send_out(
+    outside: &mut dyn Outside,
+    speakers: &mut HashMap<Arc<str>, Speaker>,
+    store: bool,
+    out: Out,
+    hearing: Option<(&mut Hearing, Instant)>,
+) {
     match out {
-        Out::Caption { leg, seq, text } => {
+        Out::Caption { leg, seq, text, ends } => {
             let speaker = speakers
                 .entry(leg.clone())
                 .or_insert_with(|| outside.speaker(&leg))
                 .clone();
-            if settings.store {
+            if store {
                 outside.store(&leg, seq, &speaker, &text);
             }
             outside.send(
                 json!({"rtc": "caption", "leg": &*leg, "participant": speaker.participant,
                 "name": speaker.name, "seq": seq, "text": text}),
             );
+            if let Some(said) = hearing.and_then(|(hearing, now)| hearing.caption(&leg, &text, ends, now)) {
+                outside.heard(&leg, &said);
+            }
+        }
+        Out::Silent { leg, ends, failed } => {
+            let Some((hearing, _)) = hearing else { return };
+            if failed {
+                hearing.gap(&leg);
+            } else if let Some(said) = ends.then(|| hearing.end(&leg)).flatten() {
+                outside.heard(&leg, &said);
+            }
         }
         Out::Gap { leg, seq } => {
+            if let Some((hearing, _)) = hearing {
+                hearing.gap(&leg);
+            }
             let speaker = speakers
                 .entry(leg.clone())
                 .or_insert_with(|| outside.speaker(&leg))
@@ -540,17 +788,60 @@ fn send_out(outside: &mut dyn Outside, speakers: &mut HashMap<Arc<str>, Speaker>
 
 // ---------- on the media node ----------
 
-/// What `startCaptions` carries: who turned them on (their quota), and what the notice names.
+/// What `startCaptions` carries: who turned them on (their quota), what the notice names, whether Assist listens
+/// (§2.8), and whether a transcript is kept now (`keep`, §2.9) with what the notice says of it (`transcript`: who
+/// keeps it, whether each leg acknowledges, and whether it waits for one).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct StartOptions {
     pub user_id: Option<String>,
     pub provider_label: String,
     pub local: bool,
+    pub assist: bool,
+    pub keep: bool,
+    pub transcript: Option<Json>,
 }
 
-fn calls_running() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
-    static RUNNING: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+/// A call's captions running on this node: its stop, whether Assist listens, and the way in for what its voice agents
+/// said.
+struct Running {
+    stop: Arc<AtomicBool>,
+    listening: Arc<AtomicBool>,
+    keeping: Arc<AtomicBool>,
+    said: mpsc::Sender<(Arc<str>, String)>,
+}
+
+fn calls_running() -> &'static Mutex<HashMap<String, Running>> {
+    static RUNNING: OnceLock<Mutex<HashMap<String, Running>>> = OnceLock::new();
     RUNNING.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The way in for what voice agents said in `room`, as a running call's captions take it ([`said`]), for a test that
+/// runs the captions' loop itself.
+#[cfg(test)]
+pub(crate) fn said_in_test(room: &str) -> mpsc::Receiver<(Arc<str>, String)> {
+    let (said, receiver) = mpsc::channel();
+    lock(calls_running()).insert(
+        room.to_string(),
+        Running {
+            stop: Arc::new(AtomicBool::new(false)),
+            listening: Arc::new(AtomicBool::new(true)),
+            keeping: Arc::new(AtomicBool::new(false)),
+            said,
+        },
+    );
+    receiver
+}
+
+/// A voice agent's leg of `room` said `text` (its audio starts playing now, [`super::agent`]): a caption of that leg
+/// when the call's captions run on this node, else nothing.
+pub(crate) fn said(room: &str, leg: &str, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    if let Some(running) = lock(calls_running()).get(room) {
+        let _ = running.said.send((Arc::from(leg), text.to_string()));
+    }
 }
 
 fn to_room(room: &str, frame: Json) {
@@ -562,13 +853,21 @@ fn to_room(room: &str, frame: Json) {
     }
 }
 
-/// The notice of a call's captions: who transcribes, and with `store` that the text is kept, for how many days
-/// (`calls/captions@retention-days`, 0 for as long as the call's records are kept), so the people of the call know
-/// (SEC-COM-85).
-fn notice_of(options: &StartOptions, store: bool, property: &dyn Fn(&str) -> String) -> Json {
+/// The notice of a call's captions: who transcribes, and with `store` (or a transcript kept, `keep`) that the text is
+/// kept, for how many days (`calls/captions@retention-days`, 0 for as long as the call's records are kept), so the
+/// people of the call know (SEC-COM-85); a transcript's own notice (who keeps it, the acknowledgement) goes with it as
+/// `transcript` (plans/archive/Machine-Learning.md §2.9).
+pub(crate) fn notice_of(options: &StartOptions, store: bool, property: &dyn Fn(&str) -> String) -> Json {
     let mut notice =
         json!({"rtc": "captions", "state": "on", "provider": options.provider_label, "local": options.local});
-    if store {
+    // Assist listens to the captions: the same notice names the provider that hears what people say (§2.8)
+    if options.assist {
+        notice["assist"] = Json::Bool(true);
+    }
+    if let Some(transcript) = options.transcript.as_ref().filter(|transcript| transcript.is_object()) {
+        notice["transcript"] = transcript.clone();
+    }
+    if store || options.keep {
         notice["stored"] = Json::Bool(true);
         notice["retentionDays"] = json!(property("calls/captions@retention-days")
             .trim()
@@ -591,7 +890,9 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
     );
     // the table stays locked while the notice is sent, so a stop that follows sends its "off" after it
     let mut table = lock(calls_running());
-    if table.contains_key(room) {
+    if let Some(running) = table.get(room) {
+        running.listening.store(options.assist, Ordering::Release);
+        running.keeping.store(options.keep, Ordering::Release);
         set_notice(room, notice, true);
         return;
     }
@@ -627,7 +928,18 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
         })
     };
     let stop = Arc::new(AtomicBool::new(false));
-    table.insert(room.to_string(), Arc::clone(&stop));
+    let listening = Arc::new(AtomicBool::new(options.assist));
+    let keeping = Arc::new(AtomicBool::new(options.keep));
+    let (said_tx, said_rx) = mpsc::channel();
+    table.insert(
+        room.to_string(),
+        Running {
+            stop: Arc::clone(&stop),
+            listening: Arc::clone(&listening),
+            keeping: Arc::clone(&keeping),
+            said: said_tx,
+        },
+    );
     drop(table);
     let factory = Arc::clone(factory);
     let room_id = room.to_string();
@@ -645,6 +957,11 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
                         call,
                         owner,
                         cap,
+                        listening,
+                        keeping,
+                        every: settings.store,
+                        said: said_rx,
+                        hearer: None,
                     };
                     run(&consumer, &mut outside, &transcriber, &settings, &stop);
                     if consumer.dropped() > 0 {
@@ -654,7 +971,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
                 Err(code) => {
                     tracing::warn!("call {room_id} captions did not start: {code}");
                     let mut table = lock(calls_running());
-                    if table.get(&room_id).is_some_and(|flag| Arc::ptr_eq(flag, &stop)) {
+                    if table.get(&room_id).is_some_and(|running| Arc::ptr_eq(&running.stop, &stop)) {
                         table.remove(&room_id);
                         set_notice(
                             &room_id,
@@ -665,7 +982,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
                 }
             }
             let mut table = lock(calls_running());
-            if table.get(&room_id).is_some_and(|flag| Arc::ptr_eq(flag, &stop)) {
+            if table.get(&room_id).is_some_and(|running| Arc::ptr_eq(&running.stop, &stop)) {
                 table.remove(&room_id);
             }
         });
@@ -684,8 +1001,8 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
 /// Stops a call's captions on this node; the legs are told they are off, and later joiners get no notice. (Told here,
 /// not by the thread as it ends, so a quick start again is not undone by the old thread.)
 pub(crate) fn stop(room: &str) {
-    if let Some(flag) = lock(calls_running()).remove(room) {
-        flag.store(true, Ordering::Release);
+    if let Some(running) = lock(calls_running()).remove(room) {
+        running.stop.store(true, Ordering::Release);
     }
     set_notice(room, json!({"rtc": "captions", "state": "off"}), false);
 }
@@ -725,6 +1042,64 @@ struct NodeOutside {
     owner: moqui_core::edge::owner::Owner,
     /// The most caption jobs of all calls at once: half the service pool's workers.
     cap: usize,
+    /// Assist listens in the call (`startCaptions` with `assist`).
+    listening: Arc<AtomicBool>,
+    /// A transcript is kept now (`startCaptions` with `keep`).
+    keeping: Arc<AtomicBool>,
+    /// This node keeps every caption (`calls/captions@store`): told to `store#CallTranscript`, which keeps a caption
+    /// that is not the transcript's only then.
+    every: bool,
+    /// What the call's voice agents said ([`said`]).
+    said: mpsc::Receiver<(Arc<str>, String)>,
+    /// What legs said, to `hear#CallAssist` in order; started with the first.
+    hearer: Option<Hearer>,
+}
+
+/// What legs waiting to be heard by `hear#CallAssist` a call holds; past it one is dropped (a warning).
+const HEAR_QUEUE: usize = 16;
+
+/// `hear#CallAssist` for one call's captions, one call at a time in the order the legs said things, on a thread of
+/// its own: a leg's name alone ("Pip.") is decided before its next words, which it makes the request. It ends when the
+/// call's captions do (the sender dropped).
+struct Hearer {
+    sender: mpsc::SyncSender<(String, String)>,
+}
+
+impl Hearer {
+    fn start(factory: &Arc<ExecutionContextFactory>, room: &str, call: &str) -> Option<Hearer> {
+        let (sender, receiver) = mpsc::sync_channel::<(String, String)>(HEAR_QUEUE);
+        let factory = Arc::clone(factory);
+        let owner = moqui_core::edge::media::room_owner(room);
+        let call_id = call.to_string();
+        let spawned = std::thread::Builder::new()
+            .name("moqui-rtc-assist-hear".to_string())
+            .spawn(move || {
+                for (leg, text) in receiver {
+                    let context = factory.new_context();
+                    let _entered = context.enter();
+                    let _authz = context.disable_authz();
+                    let parameters = BTreeMap::from([
+                        ("callSessionId".to_string(), Value::string(&call_id)),
+                        ("callLegId".to_string(), Value::string(&leg)),
+                        ("text".to_string(), Value::string(&text)),
+                    ]);
+                    let heard = moqui_core::edge::owner::with(owner.clone(), || service(HEAR_SERVICE, &parameters));
+                    if let Err(error) = heard {
+                        tracing::warn!(
+                            "Assist in call {call_id}: what leg {leg} said was not heard: {}",
+                            error.message()
+                        );
+                    }
+                }
+            });
+        match spawned {
+            Ok(_) => Some(Hearer { sender }),
+            Err(error) => {
+                tracing::error!("Assist in call {call}: its hearing thread did not start: {error}");
+                None
+            }
+        }
+    }
 }
 
 /// Gives a job's place back when the job ends, or when it is dropped without running (a full pool queue).
@@ -765,6 +1140,7 @@ impl Outside for NodeOutside {
                 ("segment", Value::I64(i64::try_from(seq).unwrap_or(0))),
                 ("speaker", Value::string(speaker.name.clone().unwrap_or_default())),
                 ("text", Value::string(text)),
+                ("captionsStore", Value::Bool(self.every)),
             ],
         );
     }
@@ -780,6 +1156,45 @@ impl Outside for NodeOutside {
             job();
             Ok(())
         });
+    }
+
+    fn agent(&mut self, leg: &str) -> bool {
+        super::agent::is_running(leg)
+    }
+
+    fn said(&mut self) -> Vec<(Arc<str>, String)> {
+        self.said.try_iter().collect()
+    }
+
+    fn listening(&self) -> bool {
+        self.listening.load(Ordering::Acquire)
+    }
+
+    fn keeping(&self) -> bool {
+        self.keeping.load(Ordering::Acquire)
+    }
+
+    fn heard(&mut self, leg: &str, text: &str) {
+        if self.hearer.is_none() {
+            self.hearer = Hearer::start(&self.factory, &self.room, &self.call);
+        }
+        let Some(hearer) = &self.hearer else { return };
+        match hearer.sender.try_send((leg.to_string(), text.to_string())) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(_)) => {
+                tracing::warn!(
+                    "Assist in call {}: what leg {leg} said was dropped, {HEAR_QUEUE} wait to be heard",
+                    self.call
+                );
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                tracing::warn!(
+                    "Assist in call {}: what leg {leg} said was dropped, its hearing ended",
+                    self.call
+                );
+                self.hearer = None;
+            }
+        }
     }
 }
 
@@ -820,6 +1235,7 @@ fn service(
 const SPEAKER_SERVICE: &str = "org.moqui.call.CallCaptionServices.get#CaptionSpeaker";
 const STORE_SERVICE: &str = "org.moqui.call.CallCaptionServices.store#CallTranscript";
 const TRANSCRIBE_SERVICE: &str = "org.moqui.call.CallCaptionServices.transcribe#CaptionAudio";
+const HEAR_SERVICE: &str = "org.moqui.call.CallCaptionServices.hear#CallAssist";
 
 /// The model bound to `transcribe-live`, else to `transcribe`.
 struct LlmTranscriber {
@@ -846,6 +1262,7 @@ impl Transcriber for LlmTranscriber {
                 feature: LIVE_FEATURE,
                 timeout: Some(self.timeout),
                 max_seconds: Some(self.max_seconds),
+                progress: None,
             },
         )
     }

@@ -403,7 +403,13 @@ impl ApprovalView {
             "result": self.result,
             // a change set's card: the artifacts it changes, its files with their counts, and its editable values
             "changeSet": self.snapshot.get("changeSet").cloned().unwrap_or(Json::Null),
-            "arguments": if self.target_kind == TargetKind::File { self.args.clone() } else { Json::Null },
+            // a change set's, and a card whose Approve acts in the page first (`pageAction` in its snapshot: the drawer's
+            // moqui.assist.approvalActions, as the dev tools' terminal open), which approves with them
+            "arguments": if self.target_kind == TargetKind::File || self.snapshot["pageAction"] == json!(true) {
+                self.args.clone()
+            } else {
+                Json::Null
+            },
         })
     }
 }
@@ -537,7 +543,19 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     let mut snapshot = if request.target_kind == TargetKind::File {
         json!({"summary": what, "changes": request.changes, "changeSet": request.snapshot})
     } else {
-        json!({"summary": what, "changes": request.changes, "record": request.snapshot})
+        // `pageAction` is the card's, not the record's: its Approve acts in the page first, with the arguments
+        let mut record = request.snapshot.clone();
+        let page_action = record.as_object_mut().and_then(|record| record.remove("pageAction"));
+        let record = if record.as_object().is_some_and(serde_json::Map::is_empty) {
+            Json::Null
+        } else {
+            record
+        };
+        let mut snapshot = json!({"summary": what, "changes": request.changes, "record": record});
+        if page_action == Some(json!(true)) {
+            snapshot["pageAction"] = json!(true);
+        }
+        snapshot
     };
     if let Some(target) = &request.handoff {
         snapshot["handoff"] = serde_json::to_value(target).unwrap_or(Json::Null);
@@ -709,6 +727,34 @@ pub fn executed_in_run(ctx: &TurnContext<'_>, target_name: &str) -> bool {
             .is_empty())
     })
     .is_ok_and(|none| !none)
+}
+
+/// The arguments of the run's executed approvals of `target_name`, oldest first: what each grant was for, when the
+/// target alone does not say (the dev tools' `terminal` open, whose session is made when the user approves it). Empty
+/// with no run, and when the rows cannot be read.
+#[must_use]
+pub fn executed_args_in_run(ctx: &TurnContext<'_>, target_name: &str) -> Vec<Json> {
+    let Some(run) = ctx.run else {
+        return Vec::new();
+    };
+    let Some((_, facade)) = factory_and_facade() else {
+        return Vec::new();
+    };
+    quietly(|| -> Result<Vec<Json>, Error> {
+        Ok(facade
+            .find(APPROVAL)?
+            .eq("runId", Value::string(&run.run_id))
+            .eq("targetName", Value::string(target_name))
+            .eq("statusId", Value::string(ApprovalStatus::Executed.status_id()))
+            .order_by("approvalId", false)
+            .disable_authz()
+            .list()?
+            .values()
+            .iter()
+            .filter_map(|row| text_of(row, "argumentsJson").and_then(|text| serde_json::from_str(&text).ok()))
+            .collect())
+    })
+    .unwrap_or_default()
 }
 
 /// The newest approval of the call being made (its resume reads it).
@@ -1006,6 +1052,18 @@ pub(crate) fn lesson_gate_open(factory: &ExecutionContextFactory, facade: &Entit
             false
         }
     }
+}
+
+/// An approved write its tool will not run after all (the presenter it was for is paused, or no longer the
+/// requester's to direct): Failed with why, so the approval is never run later.
+pub fn not_run(ctx: &mut TurnContext<'_>, approval_id: &str, why: &str) {
+    settle(
+        ctx,
+        approval_id,
+        &[ApprovalStatus::Approved],
+        ApprovalStatus::Failed,
+        &json!({"notRun": why}),
+    );
 }
 
 /// Record a conflict found before an approved write ran: the record changed since the snapshot, so nothing ran.
@@ -1376,6 +1434,11 @@ fn decide_in(
     decider: &Decider,
     decision: &Decision,
 ) -> Result<Decided, DecideError> {
+    // an agent's chat user decides nothing: a remote member's write in its turn is its own run's, which a person in
+    // the room decides (crate::remote_member)
+    if crate::chat::is_chat_user(facade, &decider.user_id)? {
+        return Err(DecideError::NotFound);
+    }
     let view = match load_for_owner(facade, approval_id, &decider.user_id)? {
         Some(view) => view,
         // answered question 12: a chat run's card is decided by any human who may post in its room, never an agent; an

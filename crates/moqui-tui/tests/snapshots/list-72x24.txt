@@ -1,9 +1,7 @@
  ≡ Gallery ▸ Enumerations                                     Tue 14:32
 ────────────────────────────────────────────────────────────────────────
- Type
-   [                  ▾]
- Description
-   [______________________________]
+ Type . . . . : [                  ▾]
+ Description  : [______________________________]
  < Find >
    Identifier Description                              Code           ▸
  ──────────────────────────────────────────────────────────────────────
@@ -19,6 +17,8 @@
    ENUM_09    Enumeration 09                           CODE
    Rows 1–10 of 20 · Page 1/2
  Open detail
+
+
 ────────────────────────────────────────────────────────────────────────
  Type
  F1=Help  F4=Prompt  Backspace=Back  F5=Refresh  F9=Menu  Esc=Cancel

@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `F.conv1d` (plans/Machine-Learning.md §2.1.1, §2.1.3 "When a script is too slow"): the vocoders of the speech
-//! codecs (Qwen3-TTS's 12 Hz tokenizer, ml/lib/codec) run long 1-d convolutions at 24 kHz, where candle's CPU im2col
-//! (an element loop building `(length, in * k)`, then a matrix multiply and a transpose) costs several times the
+//! `F.conv1d` (plans/archive/Machine-Learning.md §2.1.1, §2.1.3 "When a script is too slow"): the vocoders of the
+//! speech codecs (Qwen3-TTS's 12 Hz tokenizer, ml/lib/codec) run long 1-d convolutions at 24 kHz, where candle's CPU
+//! im2col (an element loop building `(length, in * k)`, then a matrix multiply and a transpose) costs several times the
 //! multiply itself, and a depthwise convolution (`groups` = channels, ConvNeXt's) is one candle convolution, and on a
 //! GPU one dispatch, per channel. Both forms below are candle operations, so they run on every device.
 //!

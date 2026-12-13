@@ -72,6 +72,32 @@ AI tools do not sign: the person who uses them and submits the work signs, and i
 [AI/LLM Policy](../../README.md#aillm-policy)). A pull request opened by a bot or app account counts as signed only
 when the person who runs it has signed and says so on the pull request. Otherwise it is unsigned.
 
+## At a release
+
+`./moq release-audit` ([Build-Test, Before a release](../Build-Test.md#before-a-release)) checks every commit author
+of every repository, not only a pull request's: each must have a line in both lists of that repository's `AUTHORS.md`.
+Git names an author by name and address, a signature by legal name and username, so the audit joins them by the
+`## Git History Authors` section at the bottom of `AUTHORS.md`, a fenced block of lines:
+
+```text
+dej@dejc.com                       jonesde
+"willwei"                          ktdynamic
+t3code@users.noreply.github.com    bot acetousk
+noreply@anthropic.com              ai
+```
+
+An address or a quoted name, then the username, `ai` for an AI tool (its commits are its operator's), or
+`bot <username>` for a bot that person runs. A repository's own block is read first, then mr-moqui's, which holds the
+people who commit across the repositories and the AI tools. A GitHub noreply address needs no line; an author whose
+legal name matches a signature is reported for a person to confirm with a line. When you merge a first contribution
+from an address that is not there, add it in the same merge. No forge is asked: when an address cannot be placed from
+the history (the commit that added a signature names its account's address), look its commit up on the forge by hand,
+and leave a `#` comment for an author nobody can place.
+
+The report lists each author as signed, in one list only, not signed, or with no line, and each signature first
+committed by another account (expected for the lists carried over from mantle and Marble). A Board member reads it
+before voting on the release.
+
 ## Contributors from before AUTHORS.md
 
 People who committed before a repository had an `AUTHORS.md` are asked to sign it, each with a pull request that has

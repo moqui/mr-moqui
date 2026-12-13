@@ -26,7 +26,7 @@ server beside these.
 | `tui` | `application/json` | `ScreenTui.js` | The terminal's JSON node document ([TUI](../ui/TUI.md)) |
 | `html-print`, `xsl-fo` | `text/html` | `ScreenHtmlPrint.js` | The print document, which becomes a PDF. `xsl-fo` is an alias: the macros see `html-print` |
 | `text` | `text/plain` | `ScreenText.js` | Fixed-width columns |
-| `csv` | `text/csv` | `ScreenCsv.js` | A header line and a line per row for each form-list |
+| `csv` | `text/csv` | `ScreenCsv.js` | A UTF-8 BOM, then a header line and a line per row for each form-list. The renderer writes the BOM as it opens the response (`sri::start_output`), so Excel reads the file as UTF-8 and not as the system code page; a screen whose actions sent their own response gets none |
 | `xml` | `text/xml` | `ScreenXml.js` | An element per screen, an entry per form-list row |
 | `xlsx` | the spreadsheet type | `ScreenXlsx.js` | A workbook with a sheet per form-list. A binary mode (`screen-output`): the unit fills the workbook with `sri.xlsx*` calls and writes no text |
 
@@ -306,6 +306,7 @@ URLs (`host/urls.rs`):
 | `makeUrlByType(url, urlType, element, expandTransitionUrl)` | A URL by its type: `transition` or `screen` is a screen path, any other type is the expanded text as a plain URL, and `content` is an error (not supported). The parameters of `element` (a link's `parameter-map` and `parameter` children) are added. With the string `"true"` last, a transition that only names another screen becomes that screen's URL |
 | `getScreenUrlInstance()`, `getCurrentScreenUrl()` | The URL of the request |
 | `isAnchorLink(element, url)` | Whether a link is a plain anchor (a GET), not a form post. A transition with `read-only="true"` is an anchor even when it has actions |
+| `assetVersion(path)` | The `?v=` of a static file of this site at `path` (`/js/WebrootVue.qvt.js`, from the render's root screen): the first 16 hex digits of its SHA-256, read again only when its size or time changes; empty for a path that is not one (another site's, with a query, nothing there). The server keeps a URL whose `v` is this a year (`immutable`), any other `v` the day. Header.html.fancy and Footer.html.fancy put it on the page's links |
 | `activeInCurrentMenu` | A property, not a method: whether a subscreen of the screen being rendered that is in its menu is on the request's path |
 
 A URL object has `path`, `url`, `pathWithParams` and `readOnly`, and the methods of Java's `UrlInstance`: `getPath()`,
@@ -321,7 +322,7 @@ Theme, menus and the shell:
 | `getCurrentThemeId()` | The theme of the render: the user's, else one of the user's groups', else the default of the screen theme type |
 | `getThemeValues(resourceTypeEnumId, themeId)` | The theme's `ScreenThemeResource` values of a type, in sequence (`STRT_STYLESHEET`, `STRT_SCRIPT`, ...) |
 | `getThemeIconClass(text)` | The icon class of the first `ScreenThemeIcon` pattern the text matches, or null |
-| `getMenuItems(path?, includeNonMenu?)` | The permitted subscreens of a screen, in menu order. Pass true to also list non-menu screens. Each item has `hasRequiredParameters` and these properties: `name`, `title`, `url`, `disabled`, `inPath`, `image`, `imageType`, `hasParameters`, `location`, `menuIndex`, `component`, `group` (the localized `menu-group`, empty for none: the first of a run of items that share one is drawn under it as a caption) |
+| `getMenuItems(path?, includeNonMenu?)` | The permitted subscreens of a screen, in menu order. Pass true to also list non-menu screens. Each item has `hasRequiredParameters` and these properties: `name`, `title` (the localized `menu-title`, not expanded), `url`, `disabled`, `inPath`, `image`, `imageType`, `hasParameters`, `location`, `menuIndex`, `component`, `group` (the localized `menu-group`, empty for none: the first of a run of items that share one is drawn under it as a caption) |
 | `getMenuData(pathNames)` | The data of the `menuData` transition, or null after an error was sent |
 | `getExtItems(pathNames)` | The declared actions and panels of the screen at the path, or null after an error was sent |
 | `getShellData()` | The data of the `shellData` transition |

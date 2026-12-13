@@ -12,12 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The norms against PyTorch's `F.rms_norm`, `F.layer_norm` and `F.group_norm` (testdata/gen/ops.py); within 1e-5.
-
-use crate::tensor::DType;
+//! The norms against PyTorch's `F.rms_norm`, `F.layer_norm` and `F.group_norm` (testdata/gen/ops.py); within 1e-5
+//! (2e-3 on Burn's CUDA, `testdata::device_tolerance`).
 
 use super::*;
-use crate::testdata::{assert_close, tensor};
+use crate::testdata::{assert_close, half_dtype, tensor};
 
 #[test]
 fn rms_and_layer_norm_match_pytorch() {
@@ -47,9 +46,10 @@ fn rms_and_layer_norm_match_pytorch() {
         1e-5,
         "layer_norm",
     );
-    let half = rms_norm(&x.to_dtype(DType::BF16).unwrap(), Some(&w), 1e-6).unwrap();
-    assert_eq!(half.dtype(), DType::BF16);
-    assert_close(&half, &tensor("ops", "rms_norm"), 5e-2, 2e-2, "rms_norm bf16");
+    let dtype = half_dtype(&x.device());
+    let half = rms_norm(&x.to_dtype(dtype).unwrap(), Some(&w), 1e-6).unwrap();
+    assert_eq!(half.dtype(), dtype);
+    assert_close(&half, &tensor("ops", "rms_norm"), 5e-2, 2e-2, "rms_norm half precision");
 }
 
 #[test]

@@ -9,6 +9,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
             "headerStyle": "",
             "orderBy": "true",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("ID"),
             "find": () => {
@@ -29,7 +31,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         },
             "summary": () => {  let $t = ""; sri.pushContext(); try {  $t += $v.valueText({"name":"text-find","attrs":{},"parent":{"name":"header-field","attrs":{"show-order-by":"true"},"parent":{"name":"field","attrs":{"name":"id","ai-opt-out":"true"},"parent":{"name":"form-list","attrs":{"name":"Rows"}}}}}); } finally { sri.popContext(); } return $t.trim(); },
             "cell": ($m) => {
@@ -46,6 +48,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": true,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("The Title"),
             "find": null,
@@ -70,6 +74,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("Qty"),
             "find": null,
@@ -89,6 +95,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "hide": () => (hideAmt),
             "title": () => ec.l10n.localize("Amt"),
@@ -109,6 +117,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("Status"),
             "find": null,
@@ -136,6 +146,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("Open"),
             "find": null,
@@ -155,6 +167,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": true,
             "title": () => ec.l10n.localize("Do"),
             "find": null,
@@ -205,7 +219,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         }}
     ],
     "allFields": [
@@ -254,6 +268,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Cols] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("A"),
             "find": null,
@@ -273,6 +289,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Cols] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("B"),
             "find": null,
@@ -292,6 +310,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Cols] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("C"),
             "find": null,

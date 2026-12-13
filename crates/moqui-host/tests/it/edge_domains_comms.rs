@@ -293,7 +293,7 @@ fn two_pairings_xmpp_domains_share_one_pair_of_ports_and_a_port_row_goes_to_its_
         dialer.stop();
     }
     drop(edge);
-    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    moqui_lib::test_budget::assert_within(started);
 }
 
 /// The comms parts of E16's acceptance (plans/archive/Edge-Node2.md §5): two local nodes paired with one edge node, each with

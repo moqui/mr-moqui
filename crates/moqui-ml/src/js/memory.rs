@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A model script's memory (plans/Machine-Learning.md §2.1.4): `scope(fn)` frees every tensor made while `fn` runs
-//! except those it returns (in any nesting of arrays and plain objects), as TensorFlow.js's `tidy` does; the kept ones
-//! pass to the enclosing scope. `keep(x)` takes tensors out of every open scope, for state that outlives a step;
+//! A model script's memory (plans/archive/Machine-Learning.md §2.1.4): `scope(fn)` frees every tensor made while `fn`
+//! runs except those it returns (in any nesting of arrays and plain objects), as TensorFlow.js's `tidy` does; the kept
+//! ones pass to the enclosing scope. `keep(x)` takes tensors out of every open scope, for state that outlives a step;
 //! `dispose(x)` frees now; `memory()` counts the live tensors and their bytes. A freed tensor's storage goes at once
 //! (its host object's size drops to 0); a method of it throws.
 

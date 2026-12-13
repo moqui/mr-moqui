@@ -12,12 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Softmax and log-softmax against PyTorch on logits up to about 150 (testdata/gen/ops.py); within 1e-6 absolute.
-
-use crate::tensor::DType;
+//! Softmax and log-softmax against PyTorch on logits up to about 150 (testdata/gen/ops.py); within 1e-6 absolute
+//! (2e-3 on Burn's CUDA, `testdata::device_tolerance`).
 
 use super::*;
-use crate::testdata::{assert_close, tensor};
+use crate::testdata::{assert_close, half_dtype, tensor};
 
 #[test]
 fn matches_pytorch_on_large_logits() {
@@ -43,8 +42,9 @@ fn matches_pytorch_on_large_logits() {
         1e-5,
         "log_softmax",
     );
-    let half = softmax(&x.to_dtype(DType::BF16).unwrap(), -1).unwrap();
-    assert_eq!(half.dtype(), DType::BF16);
+    let dtype = half_dtype(&x.device());
+    let half = softmax(&x.to_dtype(dtype).unwrap(), -1).unwrap();
+    assert_eq!(half.dtype(), dtype);
 }
 
 #[test]

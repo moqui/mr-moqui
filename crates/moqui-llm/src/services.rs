@@ -65,6 +65,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     super::gateway::register(map)?;
     super::ai_task::register(map)?;
     super::remote::register(map)?;
+    super::remote_member::register(map)?;
     super::constitution::services::register(map)?;
     super::approval::steps::register(map)?;
     super::local::readiness::register(map)?;
@@ -725,7 +726,12 @@ fn probe_model(parameters: &Parameters, facade: &EntityFacade) -> Out {
     );
     let mut result = out([("capabilityList", Value::List(list))]);
     // the context the server runs the model with (plan AS6): a configured window larger than it overflows there
-    if let Some(reported) = super::provider::reported::read(&target.endpoint, &target.model.name) {
+    let reported = if target.endpoint.protocol == super::conf::ProtocolId::Local {
+        super::provider::reported::read_local(&target.model)
+    } else {
+        super::provider::reported::read(&target.endpoint, &target.model.name)
+    };
+    if let Some(reported) = reported {
         let configured = target.model.context_window.map(u64::from);
         let larger = configured.is_some_and(|window| window > reported.tokens);
         let what = if reported.running {
@@ -1244,9 +1250,12 @@ fn get_prompt_preview(parameters: &Parameters, facade: &EntityFacade) -> Out {
         .as_ref()
         .map(|target| Estimator::for_model(&target.model))
         .unwrap_or_default();
+    let assumed = super::int_of(&agent, "minContextWindow")
+        .filter(|tokens| *tokens > 0)
+        .and_then(|tokens| u64::try_from(tokens).ok());
     let window = match &target {
-        Some(target) => Window::for_model(&target.model, None, target.reasoning != ReasoningLevel::None),
-        None => Window::for_model(&super::conf::ModelConf::new("default", "", ""), None, false),
+        Some(target) => Window::for_agent(&target.model, None, target.reasoning != ReasoningLevel::None, assumed),
+        None => Window::for_agent(&super::conf::ModelConf::new("default", "", ""), None, false, assumed),
     };
     let preview = prompt::preview(&prefix, &tail, &estimator, &window);
     let size = |part: &prompt::PartSize| {
@@ -1787,6 +1796,37 @@ fn store_tool_exposure(parameters: &Parameters, facade: &EntityFacade) -> Out {
             }
         }
     }
+    // the row as it will be saved: a given field over the stored one (an empty one clears it)
+    let saved = |field: &str| {
+        if given(field) {
+            text(parameters, field)
+        } else {
+            existing.as_ref().and_then(|row| super::text_of(row, field))
+        }
+    };
+    // checked when the save names the panel, the class or the service, so a stale panel blocks no other edit (the list
+    // leaves one that no longer fits out)
+    let panel_checked = given("uiResourceUri") || given("classificationEnumId") || given("serviceName");
+    if let Some(uri) = saved("uiResourceUri").filter(|_| panel_checked) {
+        if !crate::mcp::apps::known(&uri) {
+            add_error(format!(
+                "{uri} is not a panel of this server ({}); clear its MCP App Panel to save",
+                crate::mcp::apps::uris().join(", ")
+            ));
+            return Ok(BTreeMap::new());
+        }
+        // a panel goes with a read, its class as the catalog takes it (the row's, else the service's): its Refresh
+        // calls the tool again
+        let class = saved("classificationEnumId")
+            .and_then(|class| Classification::parse(&class))
+            .unwrap_or_else(|| catalog::service_classification(&service));
+        if !class.is_read() {
+            add_error(format!(
+                "{uri} goes only on a tool that reads; {tool_name} is not one (clear its MCP App Panel to change it)"
+            ));
+            return Ok(BTreeMap::new());
+        }
+    }
     let version = stored_version.map_or(1, |stored| stored + 1);
     let mut row = match existing {
         Some(row) => row,
@@ -1806,6 +1846,7 @@ fn store_tool_exposure(parameters: &Parameters, facade: &EntityFacade) -> Out {
         "exposeMcp",
         "previewMode",
         "disabled",
+        "uiResourceUri",
     ] {
         if given(field) {
             row.set(field, text(parameters, field).map_or(Value::Null, Value::string));

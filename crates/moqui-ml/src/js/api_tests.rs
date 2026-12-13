@@ -269,6 +269,127 @@ fn a_runtime_holds_one_load_of_its_files_the_latest() {
     assert_eq!(old.holders(), 1);
 }
 
+/// A quantizing load in a script (D40): `sd.quantize`, a Linear held at q8_0 and its `rows`, an Embedding held at the
+/// file's bf16 giving f32 rows, and `only`.
+#[test]
+fn a_quantizing_load_holds_linears_at_8_bits_and_tables_at_the_files_dtype() {
+    use crate::tensor::{DType, Device, Tensor};
+    if !matches!(test_load().device, Device::Cpu) {
+        return; // quantize is candle's CPU's
+    }
+    let scratch = crate::store::scratch::Scratch::new("js-quantize");
+    let path = scratch.path().join("m.safetensors");
+    let lin: Vec<f32> = (0..4 * 32).map(|i| ((i * 7 % 13) as f32 - 6.0) / 6.0).collect();
+    let emb = Tensor::from_vec(
+        (0..3 * 32).map(|i| i as f32 / 4.0).collect::<Vec<f32>>(),
+        (3, 32),
+        &Device::Cpu,
+    )
+    .unwrap()
+    .to_dtype(DType::BF16)
+    .unwrap();
+    crate::tensor::save_safetensors(
+        &std::collections::HashMap::from([
+            ("lin.weight", Tensor::from_vec(lin, (4, 32), &Device::Cpu).unwrap()),
+            ("emb.weight", emb),
+            ("other.weight", Tensor::new(&[1f32], &Device::Cpu).unwrap()),
+        ]),
+        &path,
+    )
+    .unwrap();
+    let js = runtime_with(64 * 1024 * 1024, Some(scratch.path().to_path_buf()));
+    let r = js.text(
+        "const sd = ec.ml.load('m.safetensors', {quantize: 'q8_0'});
+         const lin = ec.ml.nn.Linear(sd, 'lin');
+         const x = ec.ml.ones(2, 32);
+         const all = lin.forward(x);
+         const rows = lin.rows([3, 0]).forward(x);
+         const emb = ec.ml.nn.Embedding(sd, 'emb', {hold: 'file'});
+         const e = emb.forward(ec.ml.tensor(new Uint32Array([2, 0])));
+         const dense = ec.ml.load('m.safetensors');
+         JSON.stringify([sd.quantize, dense.quantize, sd.is_quantized('lin.weight'), lin.weight,
+             rows.shape, rows.sub(ec.ml.cat([all.narrow(1, 3, 1), all.narrow(1, 0, 1)], 1)).abs().max().item() < 1e-5,
+             emb.weight.dtype, e.dtype, e.shape, e.select(0, 0).select(0, 1).item(),
+             ec.ml.load('m.safetensors', {only: 'lin.'}).keys()])",
+    );
+    assert_eq!(
+        r, r#"["q8_0",null,true,null,[2,2],true,"bfloat16","float32",[2,32],16.25,["lin.weight"]]"#,
+        "the rows taken alone are the whole product's to an ulp (macOS sums them in another order)"
+    );
+    assert!(js
+        .error("ec.ml.nn.Embedding(ec.ml.load('m.safetensors'), 'emb', {hold: 'gpu'})")
+        .contains("hold"));
+    // the rows of a quantized layer are the new layer's own: it declares their q8_0 blocks (2 rows of one block)
+    let rows = js
+        .eval("ec.ml.nn.Linear(ec.ml.load('m.safetensors', {quantize: 'q8_0'}), 'lin').rows([3, 0])")
+        .unwrap();
+    assert_eq!(
+        js.context.host_object_size(rows.as_object().unwrap()).unwrap(),
+        Some(2 * 34)
+    );
+    // get of a weight held quantized is a copy for the call, and declares its bytes
+    assert_eq!(
+        js.text(
+            "const q = ec.ml.load('m.safetensors', {quantize: 'q8_0'}); ec.ml.nn.Linear(q, 'lin');
+             const m0 = ec.ml.memory().bytes; const w = q.get('lin.weight');
+             JSON.stringify([q.is_quantized('lin.weight'), ec.ml.memory().bytes - m0])"
+        ),
+        "[true,512]"
+    );
+}
+
+/// A GGUF's quantized table, tied as an output head: the Embedding stays quantized whatever its `hold` (rows
+/// dequantized as looked up), and the head's `rows` copy its k-quant blocks as `Linear.rows` copies a q8_0 weight's.
+#[test]
+fn a_gguf_table_stays_quantized_as_an_embedding_and_a_head() {
+    use candle_core::quantized::{gguf_file, GgmlDType, QTensor};
+    if !matches!(test_load().device, crate::tensor::Device::Cpu)
+        || crate::testdata::test_engine() != crate::device::Engine::Candle
+    {
+        return; // a GGUF's quantized weights are candle's
+    }
+    let scratch = crate::store::scratch::Scratch::new("js-gguf-table");
+    let values: Vec<f32> = (0..4 * 256).map(|i| ((i * 7 % 23) as f32 - 11.0) / 11.0).collect();
+    let table = candle_core::Tensor::from_vec(values, (4, 256), &candle_core::Device::Cpu).unwrap();
+    let q = QTensor::quantize(&table, GgmlDType::Q4K).unwrap();
+    let mut file = std::fs::File::create(scratch.path().join("m.gguf")).unwrap();
+    gguf_file::write(&mut file, &[], &[("emb.weight", &q)]).unwrap();
+    drop(file);
+    let js = runtime_with(64 * 1024 * 1024, Some(scratch.path().to_path_buf()));
+    let r = js.text(
+        "const sd = ec.ml.load('m.gguf');
+         const emb = ec.ml.nn.Embedding(sd, 'emb', {hold: 'file'});
+         const plain = ec.ml.nn.Embedding(sd, 'emb');
+         const ids = ec.ml.tensor(new Uint32Array([3, 1]));
+         const e = emb.forward(ids);
+         const dense = sd.get('emb.weight').index_select(0, ids);
+         const head = ec.ml.nn.Linear(sd, 'emb');
+         const x = ec.ml.ones(1, 256);
+         const all = head.forward(x);
+         const rows = head.rows([3, 1]).forward(x);
+         JSON.stringify([sd.is_quantized('emb.weight'), emb.weight, e.shape, e.dtype,
+             e.sub(dense).abs().max().item(), plain.forward(ids).sub(e).abs().max().item(), head.weight, rows.shape,
+             rows.sub(ec.ml.cat([all.narrow(1, 3, 1), all.narrow(1, 1, 1)], 1)).abs().max().item()])",
+    );
+    assert_eq!(r, r#"[true,null,[2,256],"float32",0,0,null,[1,2],0]"#);
+}
+
+/// `Linear.rows` on the test device (Burn's too): the rows selected where the weight is, with the bias's.
+#[test]
+fn linear_rows_select_on_the_test_device() {
+    let js = js();
+    let r = js.text(
+        "const lin = ec.ml.nn.Linear(ec.ml.state_dict({weight: ec.ml.tensor([[1, 2], [3, 4], [5, 6]]),
+                                                         bias: ec.ml.tensor([0.5, 1, 1.5])}));
+         const x = ec.ml.tensor([[1, 1]]);
+         const rows = lin.rows([2, 0]);
+         JSON.stringify([rows.weight.device === lin.weight.device, rows.forward(x).flatten().tolist(),
+             lin.forward(x).flatten().tolist()])",
+    );
+    let device = test_device_name();
+    assert_eq!(r, "[true,[12.5,3.5],[3.5,8,12.5]]", "on {device}");
+}
+
 #[test]
 fn tokenizers_encode_and_decode() {
     let fx: serde_json::Value =
@@ -348,6 +469,109 @@ fn require_loads_libraries_once_from_the_lib_roots() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A pinned root named through a link: once the link points elsewhere, nothing of the root runs, even a library whose
+/// bytes there are the pinned ones, nor one a later root has (fails closed, at once).
+#[cfg(unix)]
+#[test]
+fn require_refuses_a_pinned_root_that_resolves_elsewhere_now() {
+    use sha2::Digest;
+    let dir = std::env::temp_dir().join(format!("moqui-ml-require-moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let good = "({ name: 'good' })";
+    for copy in ["first", "second", "later"] {
+        std::fs::create_dir_all(dir.join(copy).join("lib")).unwrap();
+        std::fs::write(dir.join(copy).join("lib/good.js"), good).unwrap();
+    }
+    std::fs::create_dir_all(dir.join("empty")).unwrap();
+    let link = dir.join("copy");
+    std::os::unix::fs::symlink(dir.join("first"), &link).unwrap();
+    let hex: String = sha2::Sha256::digest(good).iter().map(|b| format!("{b:02x}")).collect();
+    super::pin_libraries(
+        &link,
+        std::collections::BTreeMap::from([("lib/good.js".to_string(), hex)]),
+    )
+    .unwrap();
+    let options = quickjs_oxide::engine::api::core::RuntimeOptions::default();
+    let runtime =
+        quickjs_oxide::engine::api::core::Runtime::with_host(quickjs_oxide::engine::api::core::SystemHost, options);
+    let mut context = runtime.context();
+    let mut env = super::MlEnv::new(crate::tensor::Device::Cpu);
+    env.lib_roots = vec![link.clone()];
+    super::install(&mut context, env).unwrap();
+    let run = |context: &mut quickjs_oxide::engine::api::core::Context, source: &str| {
+        context
+            .eval(&format!("try {{ {source} }} catch (e) {{ e.message }}"))
+            .map(|v| context.print_value(&v).unwrap())
+            .unwrap()
+    };
+    assert!(run(&mut context, "ec.ml.require('lib/good.js').name").contains("good"));
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(dir.join("second"), &link).unwrap();
+    // the root is resolved at each require, before the runtime's cache: refused at once
+    let refused = run(&mut context, "ec.ml.require('lib/good.js').name");
+    assert!(refused.contains("resolves to"), "{refused}");
+    // and in a fresh runtime
+    drop(context);
+    let mut context = runtime.context();
+    let mut env = super::MlEnv::new(crate::tensor::Device::Cpu);
+    env.lib_roots = vec![link.clone(), dir.join("later")];
+    super::install(&mut context, env).unwrap();
+    let refused = run(&mut context, "ec.ml.require('lib/good.js').name");
+    assert!(refused.contains("resolves to"), "{refused}");
+    // pointed at a directory without the library, it still refuses rather than taking the later root's
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(dir.join("empty"), &link).unwrap();
+    let refused = run(&mut context, "ec.ml.require('lib/good.js').name");
+    assert!(refused.contains("resolves to"), "{refused}");
+    drop(context);
+    drop(runtime);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A pinned root (the standalone helper's carried scripts) runs a library only when its bytes are the pinned ones, and
+/// refuses a name it has no pin for; another root is not held to them.
+#[test]
+fn require_runs_a_pinned_roots_libraries_only_as_pinned() {
+    use sha2::Digest;
+    let dir = std::env::temp_dir().join(format!("moqui-ml-require-pinned-{}", std::process::id()));
+    let lib = dir.join("pinned/lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::create_dir_all(dir.join("free/lib")).unwrap();
+    let good = "({ name: 'good' })";
+    std::fs::write(lib.join("good.js"), good).unwrap();
+    std::fs::write(lib.join("changed.js"), "({ name: 'planted' })").unwrap();
+    std::fs::write(lib.join("extra.js"), "({ name: 'extra' })").unwrap();
+    std::fs::write(dir.join("free/lib/free.js"), "({ name: 'free' })").unwrap();
+    let hex = |text: &str| -> String { sha2::Sha256::digest(text).iter().map(|b| format!("{b:02x}")).collect() };
+    let pins = std::collections::BTreeMap::from([
+        ("lib/good.js".to_string(), hex(good)),
+        ("lib/changed.js".to_string(), hex("({ name: 'original' })")),
+    ]);
+    super::pin_libraries(&dir.join("pinned"), pins).unwrap();
+    let options = quickjs_oxide::engine::api::core::RuntimeOptions::default();
+    let runtime =
+        quickjs_oxide::engine::api::core::Runtime::with_host(quickjs_oxide::engine::api::core::SystemHost, options);
+    let mut context = runtime.context();
+    let mut env = super::MlEnv::new(crate::tensor::Device::Cpu);
+    env.lib_roots = vec![dir.join("pinned"), dir.join("free")];
+    super::install(&mut context, env).unwrap();
+    for (source, want) in [
+        ("ec.ml.require('lib/good.js').name", "good"),
+        ("ec.ml.require('lib/free.js').name", "free"),
+        ("ec.ml.require('lib/changed.js').name", "not the library pinned"),
+        ("ec.ml.require('lib/extra.js').name", "not one of the libraries pinned"),
+    ] {
+        let message = context
+            .eval(&format!("try {{ {source} }} catch (e) {{ e.message }}"))
+            .map(|v| context.print_value(&v).unwrap())
+            .unwrap();
+        assert!(message.contains(want), "{source}: {message}");
+    }
+    drop(context);
+    drop(runtime);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_logger_joins_its_arguments() {
     let js = js();
@@ -378,9 +602,11 @@ fn kv_cache_grows_and_truncates() {
         "const c = new ec.ml.KVCache({dim: 2, max_len: 8});
          let kv; for (let i = 0; i < 3; i++) kv = c.append(ec.ml.full([1, 2, 1, 4], i), ec.ml.full([1, 2, 1, 4], -i));
          const copy = c.clone(); c.truncate(1);
-         JSON.stringify([kv[0].shape, c.length, copy.length, copy.v.select(2, 2).sum().item(), c.max_len])",
+         JSON.stringify([kv[0].shape, c.length, copy.length, copy.v.select(2, 2).sum().item(), c.max_len,
+           copy.capacity, copy.bytes])",
     );
-    assert_eq!(r, "[[1,2,3,4],1,3,-16,8]");
+    // the buffers' room (the first length, held to the maximum) and their bytes, keys and values
+    assert_eq!(r, "[[1,2,3,4],1,3,-16,8,8,512]");
 }
 
 #[test]
@@ -453,6 +679,8 @@ fn without_a_model_directory_no_file_opens() {
     assert!(js.error("ec.ml.tokenizer('/etc')").contains("no model directory"));
 }
 
+// A symlink needs a privilege on Windows, so the test runs on Unix only.
+#[cfg(unix)]
 #[test]
 fn a_tokenizer_directory_cannot_reach_outside_by_a_symlink() {
     let root = std::env::temp_dir().join(format!("moqui-ml-tok-{}", std::process::id()));
@@ -513,7 +741,9 @@ fn an_unknown_device_is_a_catchable_error() {
     // Metal too in a burn-metal build)
     let mut names = vec!["opencl", "metal:99", "cuda:7", "vulkan:9", "cpu:x"];
     match crate::testdata::test_engine() {
-        crate::device::Engine::Candle => names.push("vulkan"),
+        // candle has a Vulkan of its own in a build with its vulkan feature
+        crate::device::Engine::Candle if !crate::device::built_with().candle_vulkan() => names.push("vulkan"),
+        crate::device::Engine::Candle => {}
         crate::device::Engine::Burn if !crate::device::built_with().burn_metal => names.push("metal"),
         crate::device::Engine::Burn => {}
     }

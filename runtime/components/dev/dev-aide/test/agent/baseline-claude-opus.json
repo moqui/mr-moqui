@@ -1,0 +1,51 @@
+{
+  "cacheHit": 0.931,
+  "invented": 0,
+  "passAt1": 0.879,
+  "profile": "claude-opus",
+  "runs": 3,
+  "tasks": {
+    "dev/a-reader-may-not-try-proposed-text": {
+      "passAt1": 1.0,
+      "tokens": 46855
+    },
+    "dev/add-a-data-statement-s-field-to-the-model-with-its-link-and-tag": {
+      "passAt1": 1.0,
+      "tokens": 260762
+    },
+    "dev/add-a-field-through-the-site-and-show-it": {
+      "passAt1": 1.0,
+      "tokens": 254239
+    },
+    "dev/add-a-list-column": {
+      "passAt1": 1.0,
+      "tokens": 154961
+    },
+    "dev/analyse-a-story-against-the-existing-system": {
+      "passAt1": 1.0,
+      "tokens": 872277
+    },
+    "dev/draft-a-screen-outline-from-gap-activities": {
+      "passAt1": 1.0,
+      "tokens": 175476
+    },
+    "dev/find-where-a-service-is-used": {
+      "passAt1": 1.0,
+      "tokens": 24301
+    },
+    "dev/fix-a-reported-bug-in-a-service": {
+      "passAt1": 1.0,
+      "tokens": 100204
+    },
+    "dev/try-a-service-as-a-proposal-defines-it": {
+      "passAt1": 0.667,
+      "tokens": 49691
+    },
+    "dev/write-a-spec-from-a-try": {
+      "passAt1": 1.0,
+      "tokens": 83266
+    }
+  },
+  "tokens": 201069,
+  "wrongCalls": 0.077
+}

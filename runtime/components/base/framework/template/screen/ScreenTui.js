@@ -102,7 +102,7 @@ const $closeChildren = () => {
 };
 // The nodes the statements of body write, as values: a container-dialog of a list row. A failure is an error node in
 // their place, and the document stays whole.
-const $captured = (body) => {
+const $captured = (body, failure) => {
     const $was = {sink: $sink, comma: $comma, depth: $stack.length};
     $sink = [];
     $comma = false;
@@ -113,7 +113,7 @@ const $captured = (body) => {
         $w("]");
         $nodes = JSON.parse($sink.join(""));
     } catch ($err) {
-        $nodes = [{t: "error", text: "A dialog of a list row did not render: " + String($err && $err.message || $err)}];
+        $nodes = [{t: "error", text: (failure || "A dialog of a list row did not render") + ": " + String($err && $err.message || $err)}];
     } finally {
         $sink = $was.sink;
         $comma = $was.comma;
@@ -121,11 +121,29 @@ const $captured = (body) => {
     }
     return $nodes;
 };
+// A field-row-big with a title: the title labels its row, so it is drawn only when a field of the row is (a row of
+// ignored or hidden fields, an address's in a form showing only a phone, draws no title of nothing).
+const $titledRow = (row, title, titleId, body) => {
+    const $nodes = $captured(body, "A field row did not render");
+    $openChildren(row);
+    const $shown = $nodes.some(($node) => !($node && $node.t === "field" && $node.w && $node.w.kind === "hidden"));
+    if ($shown && title.trim()) $emit({t: "text", id: $uid(titleId), text: title + ":"});
+    $nodes.forEach(($node) => $emit($node));
+    $closeChildren();
+};
 const $whole = (value) => {
     const n = Number(value);
     return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0;
 };
 const $uid = (id) => sri.uniqueId(String(id));
+// The key a box's open or closed state is remembered by (ScreenQvt.js screenKey): the screen rendering now, which holds the box,
+// not the leaf; a short hash of its location.
+const $screenKey = () => {
+    const $location = String((sri.getActiveScreenDef() || {}).location || "");
+    let $hash = 0x811c9dc5;
+    for (let $i = 0; $i < $location.length; $i++) $hash = Math.imul($hash ^ $location.charCodeAt($i), 0x01000193) >>> 0;
+    return $location ? "s" + $hash.toString(36) : "";
+};
 // What an icon-only link or button is called in a terminal, where an icon cannot be drawn: its tooltip, else a word for the
 // icon (fa-trash is Delete), else the icon's last name.
 const $iconLabel = (icon, tooltip) => {
@@ -188,7 +206,8 @@ const $addPart = ($parts, $start, $piece) => {
         return;
     }
     const $text = String($piece);
-    if (!$text) return;
+    // a blank text (a display text=" " between a cell's links) adds no line of its own
+    if (!$text.trim()) return;
     const $lines = $text.includes("\\n") ? $text.split("\\n").map(($line) => $line.trim()).filter(($line) => $line) : [$text];
     if (!$lines.length) return;
     // the field's text before this joins its last line, as one line of text did
@@ -370,6 +389,21 @@ $w("]");
     };
     const screenUrlExpr = `(() => { const $info = sri.getScreenUrlInfo(); const $names = $info && $info.fullPathNameList; if ($names && $names.length) return "/" + $names.join("/"); const $screen = sri.getActiveScreenDef(); return ($screen && $screen.location) || ""; })()`;
 
+    // A screen action's key (shortcut), as a property of its node: `,shortcut:"h"`, or nothing; none in a form-list, where
+    // every row (or the find) would have it.
+    const inFormList = (node) => {
+        for (let up = node.parent; up; up = up.parent) if (up.name === "form-list") return true;
+        return false;
+    };
+    const keyOfNode = (node) => (inFormList(node) ? "" : S.shortcutOf(node));
+    const shortcutProp = (node) => (keyOfNode(node) ? `,shortcut:${jsString(keyOfNode(node))}` : "");
+    // keep-open on a dialog: it stays open after a good submit, its form started again but for the keep-values fields
+    // (plans/archive/MR-Upgrade-Framework.md F7)
+    const keepProp = (node) => {
+        if (attr(node, "keep-open") !== "true") return "";
+        const names = String(attr(node, "keep-values") || "").split(",").map((name) => name.trim()).filter((name) => name);
+        return `,keepOpen:true${names.length ? `,keepValues:${JSON.stringify(names)}` : ""}`;
+    };
     const linkIdExpr = (node, inList) => {
         if (attr(node, "id")) return jsString(attr(node, "id"));
         const field = fieldNodeOf(node);
@@ -397,7 +431,7 @@ $w("]");
             const $isTransition = !!$made && $made.isTransition();
             if ($isTransition && !$made.isReadOnly()) $link.writes = true;
             ${kind ? `$link.kind = ${jsString(kind)};` : ""}
-            ${attr(node, "btn-type") ? `$link.btnType = ${jsString(attr(node, "btn-type"))};` : ""}
+            ${attr(node, "btn-type") ? `$link.btnType = ${jsString(attr(node, "btn-type"))};` : ""}${keyOfNode(node) ? `$link.shortcut = ${jsString(keyOfNode(node))};` : ""}
             ${attr(node, "icon") ? `$link.icon = String(${S.expandExpr(attr(node, "icon"))} || "");` : ""}
             ${attr(node, "badge") ? `$link.badge = String(${S.expandNoL10nExpr(attr(node, "badge"))} || "");` : ""}
             ${attr(node, "tooltip") ? `$link.tooltip = String(${S.expandExpr(attr(node, "tooltip"))} || "");` : ""}
@@ -581,7 +615,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
                 if (value === "true") return stmt;
                 return String(value).includes("${") ? `if (String(${S.expandNoL10nExpr(value)}) === "true") { ${stmt} }` : "";
             };
-            const flags = [["allow-multiple", "multiple"], ["combo-box", "combo"], ["submit-on-select", "submitOnSelect"], ["allow-empty", "allowEmpty"]]
+            const flags = [["allow-multiple", "multiple"], ["combo-box", "combo"], ["submit-on-select", "submitOnSelect"], ["allow-empty", "allowEmpty"], ["required-manual-select", "requiredManualSelect"]]
                 .map(([name, key]) => flagStmt(name, `$w.${key} = true;`))
                 .concat(flagStmt("show-not", `$w.showNot = true; $w.not = ${findValue(field, "_not", '"N"')} === "Y";`))
                 .filter((stmt) => stmt);
@@ -628,7 +662,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             // an icon button whose field says title="" has no text (not the field name), so it is labelled from its icon
             const emptyTitle = has(widget.parent, "title") && !attr(widget.parent, "title");
             const buttonText = attr(widget, "text") ? `String(${S.expandExpr(attr(widget, "text"))} || "")` : emptyTitle ? '""' : `String(${S.localizedTitle(widget.parent)} || "")`;
-            return `{kind:${jsString(widget.name)},text:${attr(widget, "icon") ? `(${buttonText}.trim() ? ${buttonText} : $iconLabel(${jsString(attr(widget, "icon"))}, ""))` : buttonText}${widget.name === "submit" && attr(widget, "confirmation") ? `,confirm:String(${titleOf(attr(widget, "confirmation"))} || "")` : ""}}`;
+            return `{kind:${jsString(widget.name)},text:${attr(widget, "icon") ? `(${buttonText}.trim() ? ${buttonText} : $iconLabel(${jsString(attr(widget, "icon"))}, ""))` : buttonText}${widget.name === "submit" && attr(widget, "confirmation") ? `,confirm:String(${titleOf(attr(widget, "confirmation"))} || "")` : ""}${widget.name === "submit" ? shortcutProp(widget) : ""}}`;
         }
         if (widget.name === "label") {
             // a label whose condition fails shows nothing
@@ -653,6 +687,8 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
         const nullable = widget.name === "editable";
         const idExpr = o.idExpr || `$uid(${jsString(fieldIdOf(field))})`;
         const nameExpr = o.nameExpr || jsString(attr(field, "name") || "field");
+        // a list row's field with no title of its own is titled as its column (the row editor's labels)
+        const titleExpr = o.listTitle && !has(sub, "title") ? fieldTitleExpr(field) : `String(${fieldTitleOf(sub)} || "")`;
         // a visible-when or require-when: the field (with a multi row's suffix), its value and an operator other than equals
         const whenObject = (rule) => {
             const operator = attr(rule, "operator");
@@ -669,7 +705,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
                 if ($found[$ri].kind === "required") $required = true;
                 else $rules.push($found[$ri]);
             }
-            const $field = {t:"field",id:${idExpr},name:${nameExpr},title:String(${fieldTitleOf(sub)} || ""),w:${nullable ? "$w" : w}};
+            const $field = {t:"field",id:${idExpr},name:${nameExpr},title:${titleExpr},w:${nullable ? "$w" : w}};
             if ($required) $field.required = true;
             if ($max > 0) $field.maxlength = $max;
             if ($rules.length) $field.rules = $rules;
@@ -764,8 +800,16 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
                         }
                     });
                 } else if (kid.name === "field-row" || kid.name === "field-row-big" || kid.name === "field-col-row") {
+                    const id = formNameOf(form) + ".l" + seq++;
+                    // a field-row-big's title is the label of its row (Edit Payment Method's card, address and phone rows,
+                    // whose fields have no titles of their own), as the browser's title column
                     const inner = walk(kid);
-                    code += `$openChildren({t:"row",id:$uid(${jsString(formNameOf(form) + ".l" + seq++)})});\n${inner}$closeChildren();\n`;
+                    if (kid.name === "field-row-big" && (attr(kid, "title") || "").trim()) {
+                        // its title only when a field of the row shows ($titledRow)
+                        code += `$titledRow({t:"row",id:$uid(${jsString(id)})}, String(${titleOf(attr(kid, "title"))} || ""), ${jsString(id + ".title")}, () => {\n${inner}});\n`;
+                    } else {
+                        code += `$openChildren({t:"row",id:$uid(${jsString(id)})});\n${inner}$closeChildren();\n`;
+                    }
                 } else if (kid.name === "field-col") {
                     const inner = walk(kid);
                     code += `$openChildren({t:"col",id:$uid(${jsString(formNameOf(form) + ".l" + seq++)}),xs:${jsString(attr(kid, "xs"))},sm:${jsString(attr(kid, "sm"))},md:${jsString(attr(kid, "md"))},lg:${jsString(attr(kid, "lg"))}});\n${inner}$closeChildren();\n`;
@@ -846,7 +890,8 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
         return {
             idExpr: `$uid(${jsString(fieldIdOf(field) + ".")} + $rowKey)`,
             nameExpr: multi ? `${jsString(name + "_")} + $index` : jsString(name),
-            suffixExpr: multi ? `"_" + $index` : ""
+            suffixExpr: multi ? `"_" + $index` : "",
+            listTitle: true
         };
     };
     // A section or section-iterate: rendered in place, or, inside a captured list row dialog, as the value of its node.
@@ -904,7 +949,7 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
                 const $made = sri.makeUrlByType(${jsString(attr(widget, "transition") || "")}, "transition", ${S.nodeLit(widget, true)}, "true");
                 let $button = String(${S.expandExpr(attr(widget, "button-text") || "")} || "");${attr(widget, "icon") ? `
                 if (!$button.trim()) $button = $iconLabel(${jsString(attr(widget, "icon"))}, "");` : ""}
-                return {t:"dynamicDialog",id:$uid(${jsString(idOf(widget) + ".")} + $rowKey),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(widget, "title") ? `String(${S.expandExpr(attr(widget, "title"))} || "") || $button` : "$button"}};
+                return {t:"dynamicDialog",id:$uid(${jsString(idOf(widget) + ".")} + $rowKey),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(widget, "title") ? `String(${S.expandExpr(attr(widget, "title"))} || "") || $button` : "$button"}${keepProp(widget)}};
             })()`;
         }
         if (list.hasForm) {
@@ -1080,7 +1125,7 @@ try {
             $hidden.push({name:String($key),value:String($value)});
         }
     }
-    ` : ""}${focusCode}$openChildren({t:"form",id:$uid(${jsString(id)}),name:${jsString(name)},kind:"single",excludeEmptyFields:${attr(node, "exclude-empty-fields") === "true"},${multipart ? "multipart:true," : ""}transitionUrl:$transitionUrl,domId:${domIdExpr(node)},writes:$formWrites,method:${transition ? "$formMethod" : '""'},hidden:$hidden,submitMessage:${attr(node, "submit-message") ? S.expandExpr(attr(node, "submit-message")) : '""'},backgroundReloadId:${exprOf(attr(node, "background-reload-id") || "")},backgroundHideId:${exprOf(attr(node, "background-hide-id") || "")}});
+    ` : ""}${focusCode}$openChildren({t:"form",id:$uid(${jsString(id)}),name:${jsString(name)},kind:"single",excludeEmptyFields:${attr(node, "exclude-empty-fields") === "true"},${multipart ? "multipart:true," : ""}transitionUrl:$transitionUrl,domId:${domIdExpr(node)},writes:$formWrites,method:${transition ? "$formMethod" : '""'},hidden:$hidden,submitMessage:${attr(node, "submit-message") ? S.expandExpr(attr(node, "submit-message")) : '""'},backgroundReloadId:${exprOf(attr(node, "background-reload-id") || "")},backgroundHideId:${exprOf(attr(node, "background-hide-id") || "")}${focus ? ",focusField:($focusName && $focusName !== \"null\" ? $focusName : \"\")" : ""}});
     ${body}$closeChildren();
 } finally {
     sri.popContext();
@@ -1096,11 +1141,21 @@ try {
             (widget.name === "display" && (attr(widget, "currency-unit-field") || /[#0]/.test(attr(widget, "format")))) ||
             (widget.name === "text-line" && attr(widget, "input-type") === "number"));
     };
+    // A list field's title, as its column's: a title the field gives, even an empty one, the header-field's, else the
+    // default-field's, else that of the part the header is drawn from (so a conditional-field with no title of its own is
+    // not labelled by the field's name when its default-field has a title: the row editor's "Type", not "Item Type Enum ID")
     const fieldTitleExpr = (field) => {
         const sub = S.headerSub(field);
+        const holder = [child(field, "header-field"), child(field, "default-field"), sub].find((part) => part?.attrs?.title !== undefined);
+        if (holder) return attr(holder, "title") ? `String(${S.localizedTitle(holder)} || "")` : '""';
         return sub ? `String(${S.localizedTitle(sub)} || "")` : jsString(attr(field, "name") || "");
     };
-    const columnChoice = (field) => `{name:${jsString(attr(field, "name") || "")},title:${fieldTitleExpr(field)}}`;
+    // a column's choice in the select-columns dialog: its title, else (a column titled "") its field's name as a title
+    const columnChoice = (field) => {
+        const name = attr(field, "name") || "";
+        const named = name.split(/(?=[A-Z])/).map((word) => (word.charAt(0).toUpperCase() + word.slice(1)).replace("Id", "ID")).join(" ");
+        return `{name:${jsString(name)},title:(${fieldTitleExpr(field)}) || String(ec.l10n.localize(${jsString(named)}) || "")}`;
+    };
     // The form-list as the host reads its hidden-parameters: its attributes and only that child.
     const listLit = (node) => {
         const hidden = child(node, "hidden-parameters");
@@ -1134,6 +1189,76 @@ try {
         }
         return code;
     };
+    // A form-list's first, second and last row with a transition of its own (an add row): a form after the list, its fields
+    // on one row under their column titles, posting to that transition with the map-*-row values, as qvt's <list>_last form.
+    // focusRow names the row the list's focus-field is in (the cursor goes there as the screen is drawn); after its own save
+    // the cursor comes back to that field, else to the row's first field (focusField of the form node).
+    const specialRowCode = (node, kind, focusRow) => {
+        const tag = kind + "-row-field";
+        const transition = attr(node, "transition-" + kind + "-row");
+        const rowFields = childrenNamed(node, "field").filter((field) => attr(field, "hide") !== "true" &&
+            (child(field, tag) || { children: [] }).children.some((widget) => !notWidget(widget)));
+        if (!transition || !rowFields.length) return "";
+        const listName = formNameOf(node);
+        const formName = (attr(node, "name") || listName) + "_" + kind;
+        const focusName = attr(node, "focus-field") || "";
+        const firstInput = rowFields.find((field) => child(field, tag).children.some((widget) => !notWidget(widget) &&
+            !["hidden", "display", "display-entity", "label", "link", "image", "submit", "reset"].includes(widget.name)));
+        const backTo = focusName && rowFields.some((field) => attr(field, "name") === focusName) ? focusName : firstInput ? attr(firstInput, "name") : "";
+        let fieldsCode = "";
+        let hiddenCode = "";
+        rowFields.forEach((field) => {
+            const sub = child(field, tag);
+            const name = attr(field, "name") || "field";
+            let own = S.setCode(sub);
+            let hidden = "";
+            sub.children.forEach((widget) => {
+                if (notWidget(widget)) return;
+                if (widget.name === "hidden") {
+                    if (!SECRET.has(name.toLowerCase())) hidden += `$hidden.push({name:${jsString(name)},value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}) || "")});\n`;
+                    return;
+                }
+                const expr = fieldObject(field, sub, widget, { idExpr: `$uid(${jsString(fieldIdOf(field) + "." + kind)})` });
+                own += expr ? `{
+    const $f = ${expr};
+    if ($f) {
+        ${has(sub, "title") ? "" : `$f.title = ${fieldTitleExpr(field)};`}
+        $emit($f);
+        if (!$focusId && $f.name === ${jsString(focusName)}) $focusId = $f.id;
+    }
+}
+` : emitWidget(field, sub, widget);
+            });
+            fieldsCode += ownContext(fieldHasSet(field), own);
+            if (hidden) hiddenCode += ownContext(fieldHasSet(field), S.setCode(sub) + hidden);
+        });
+        return `{
+    sri.pushSingleFormMapContext(${jsString(attr(node, "map-" + kind + "-row") || "")});
+    try {
+        const $made = sri.makeUrlByType(${jsString(transition)}, "transition", null, "false");
+        if ($made && !$made.getDisableLink()) {
+            const $hidden = [];
+            const $hiddenMap = Object.assign({}, $made.getParameterMap() || {}, sri.getFormHiddenParameters(${listLit(node)}) || {});
+            $hiddenMap.moquiFormName = ${jsString(attr(node, "name") || "")};
+            $hiddenMap.pageIndex = String(ec.context.get("pageIndex") || "0");
+            for (const $key of Object.keys($hiddenMap)) {
+                const $value = $hiddenMap[$key];
+                if ($value == null || $value === "" || $secret.has(String($key).toLowerCase())) continue;
+                $hidden.push({name:String($key),value:String($value)});
+            }
+            ${hiddenCode}let $focusId = "";
+            $openChildren({t:"form",id:$uid(${jsString(listName + "." + kind)}),name:${jsString(formName)},kind:"row",excludeEmptyFields:false,transitionUrl:$made.url || "",domId:(String(${exprNoL10n(attr(node, "name"))} ?? "") + $sec() + ${jsString("_" + kind)}),writes:$writes($made),method:"post",hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""${backTo ? `,focusField:${jsString(backTo)}` : ""}});
+            $openChildren({t:"row",id:$uid(${jsString(listName + "." + kind + ".row")})});
+            ${fieldsCode}$closeChildren();
+            $closeChildren();
+            ${focusRow === kind ? "if ($focusId) sri.setFocusField($focusId);\n            " : ""}}
+    } finally {
+        sri.popContext();
+    }
+}
+`;
+    };
+
     const formList = stmt((node) => {
         const name = formNameOf(node);
         const formName = attr(node, "name");
@@ -1163,6 +1288,16 @@ try {
         const hasForm = !!attr(node, "transition") && attr(node, "skip-form") !== "true";
         const multi = hasForm && attr(node, "multi") === "true";
         const list = { hasForm, multi, openField: attr(node, "row-open-field") };
+        // the focus-field's row: a first or second add row that draws it, else the list (its rows are edited in their own
+        // scope, so the cursor goes to the list), else a last add row; the add rows are forms after the list
+        const focusName = attr(node, "focus-field") || "";
+        const drawsIn = (kind) => !!attr(node, "transition-" + kind + "-row") && fields.some((field) => attr(field, "name") === focusName && S.takesInput(field, kind + "-row-field"));
+        const inRows = fields.some((field) => attr(field, "name") === focusName && S.takesInput(field));
+        const focusRow = !focusName ? "" : drawsIn("first") ? "first" : drawsIn("second") ? "second" : inRows ? "r" : drawsIn("last") ? "last" : "";
+        const focusListCode = focusRow === "r" ? `        if ($info.count > 0) sri.setFocusField($list.id);
+` : "";
+        const specialRows = ["first", "second", "last"].map((kind) => specialRowCode(node, kind, focusRow)).filter((code) => code)
+            .map((code) => code.replace(/^/gm, "        ")).join("");
         const formCode = hasForm ? `let $listForm = false;
         let $transitionUrl = "";
         let $listWrites = false;
@@ -1282,10 +1417,7 @@ try {
                 const sub = S.headerSub(field);
                 // a column of submit buttons has no title, as qvt's header and Java's leave it blank
                 if (sub && child(sub, "submit")) return '""';
-                const holder = [child(field, "header-field"), child(field, "default-field"), sub]
-                    .find((part) => part?.attrs?.title !== undefined);
-                if (holder) return attr(holder, "title") ? `String(${S.localizedTitle(holder)} || "")` : '""';
-                return sub ? `String(${S.localizedTitle(sub)} || "")` : jsString(attr(field, "name") || "");
+                return fieldTitleExpr(field);
             });
             // orderBy is the orderByField value for the column's first field with show-order-by, as the html header links send it
             const showOrderBy = (field) => {
@@ -1493,7 +1625,7 @@ try {
         ${aiOffNames(fields).length ? `if ($isAgent()) $list.aiOff = ${JSON.stringify(aiOffNames(fields))};
         ` : ""}${selection ? `${selectCondition ? "if ($selOn) " : ""}$list.rowSelection = {idField:${jsString(selectIdField)},parameter:${jsString(attr(selection, "parameter") || selectIdField)}${attr(selection, "list-mode") ? `,listMode:${jsString(attr(selection, "list-mode"))}` : ""}};
         ` : ""}${listFormBlock}${savedFindsBlock}${selectColumnsBlock}${exportsBlock}${viewsBlock}$emit($list);
-${actionDialogs ? "        " + ifSelOn(actionDialogs) : ""}    } finally {
+${focusListCode}${specialRows}${actionDialogs ? "        " + ifSelOn(actionDialogs) : ""}    } finally {
         sri.safeCloseList($info);
     }
 }
@@ -1601,12 +1733,14 @@ ${actionDialogs ? "        " + ifSelOn(actionDialogs) : ""}    } finally {
         if ($made && !$made.getDisableLink()) {
             const $title = ${title};
             const $confirm = String(${exprNoL10n(attr(node, "confirm"))}) !== "false";
+            const $barKeys = ${JSON.stringify(inFormList(node) ? {} : S.statusShortcutsOf(node))};
             for (const $tr of $bar.transitions) {
                 const $to = $tr.toStatusId == null ? "" : String($tr.toStatusId);
                 if (!$to) continue;
                 const $label = $tr.label == null || $tr.label === "" ? $to : String($tr.label);
                 const $link = {t:"link",id:$uid($barId + "." + $to),text:$label,url:$made.cloneUrlInstance().addParameter(${jsString(attr(node, "parameter-name") || "statusId")}, $to).getUrlWithParams() || "",method:"post",kind:"hidden-form-link",btnType:$tr.isNext ? "primary" : ($tr.isDanger ? "danger" : "")};
                 if ($confirm) $link.confirm = $label + ($title ? ": " + $title : "") + "?";
+                if (Object.prototype.hasOwnProperty.call($barKeys, $to)) $link.shortcut = $barKeys[$to];
                 if ($writes($made)) $link.writes = true;
                 $emit($link);
             }
@@ -1715,7 +1849,7 @@ $closeRender();
             const header = child(node, "box-header");
             const title = header ? attr(header, "title") : "";
             const body = node.children.filter((kid) => kid.name !== "box-toolbar").map((kid) => kid.source || "").join("");
-            const code = `$openChildren({t:"box",id:$uid(${jsString(idOf(node))}),title:${titleOf(title)},type:${jsString(attr(node, "type"))},initial:${jsString(attr(node, "initial"))}});
+            const code = `$openChildren({t:"box",id:$uid(${jsString(idOf(node))}),title:${titleOf(title)},type:${jsString(attr(node, "type"))},initial:${jsString(attr(node, "initial"))}${attr(node, "initial") ? ",memory:$screenKey()" : ""}});
 ${regionCode(node, child(node, "box-toolbar"), "toolbar")}${body}$closeChildren();
 `;
             // a condition is the host's, as a section's (sri.checkCondition); one that failed is an error node in the box's place
@@ -1735,12 +1869,12 @@ ${regionCode(node, child(node, "box-toolbar"), "toolbar")}${body}$closeChildren(
         "container-dialog": stmt((node, children) => {
             const button = attr(node, "button-text") || "";
             const title = attr(node, "title") || button;
-            const dialog = `$openChildren({t:"dialog",id:$uid(${idLit(node)}),title:${titleOf(title)},button:${titleOf(button)}});\n${children}$closeChildren();\n`;
+            const dialog = `$openChildren({t:"dialog",id:$uid(${idLit(node)}),title:${titleOf(title)},button:${titleOf(button)}${shortcutProp(node)}${keepProp(node)}});\n${children}$closeChildren();\n`;
             const disable = attr(node, "disable-condition");
             if (!disable) return guarded(node, dialog);
             // disable-condition: its button as a disabled link with the reason (disable-message), and no dialog
             return guarded(node, `if (${disable}) $emit({t:"link",id:$uid(${idLit(node)}),text:String(${titleOf(button || title)} || ""),url:"",kind:"anchor-button",` +
-                `disabled:true,reason:String(${titleOf(attr(node, "disable-message"))} || "")});\nelse {\n${dialog}}\n`);
+                `disabled:true,reason:String(${titleOf(attr(node, "disable-message"))} || "")${shortcutProp(node)}});\nelse {\n${dialog}}\n`);
         }),
         "container-split": stmt((node) => {
             const width = /^\d+$/.test(attr(node, "side-width")) ? `,sideWidth:${attr(node, "side-width")}` : "";
@@ -1833,7 +1967,7 @@ ${children}$closeChildren();
     const $made = sri.makeUrlByType(${jsString(attr(node, "transition") || "")}, "transition", ${S.nodeLit(node, true)}, "true");
     let $button = String(${S.expandExpr(attr(node, "button-text") || "")} || "");${attr(node, "icon") ? `
     if (!$button.trim()) $button = $iconLabel(${jsString(attr(node, "icon"))}, "");` : ""}
-    $emit({t:"dynamicDialog",id:$uid(${idLit(node)}),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(node, "title") ? `String(${S.expandExpr(attr(node, "title"))} || "") || $button` : "$button"}});
+    $emit({t:"dynamicDialog",id:$uid(${idLit(node)}),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(node, "title") ? `String(${S.expandExpr(attr(node, "title"))} || "") || $button` : "$button"}${shortcutProp(node)}${keepProp(node)}});
 }
 `)),
         "dynamic-container": stmt((node) => `{
@@ -1887,7 +2021,7 @@ ${items}$closeChildren();
             `$emit({t:"placeholder",id:$uid(${jsString(idOf(node))}),text:"include-content",url:String(${S.expandNoL10nExpr(attr(node, "location") || "")} || "")});\n`)
     };
 
-    // Elements a form, link or list macro reads for itself, and elements the terminal does not draw (context).
+    // Elements a form, link or list macro reads for itself, and elements the terminal does not draw.
     const formInternals = [
         "check", "date-find", "date-period", "time-range", "date-time", "display", "display-entity", "drop-down", "dynamic-options",
         "editable", "file", "hidden", "ignored", "lookup", "password", "radio", "range-find", "reset", "submit",
@@ -1895,8 +2029,7 @@ ${items}$closeChildren();
         "field-ref", "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service",
         "auto-widget-entity", "auto-widget-service", "exclude", "entity-find", "entity-find-one", "set",
         "hidden-parameters", "row-selection", "row-actions", "visible-when", "require-when", "editable-load", "action", "first-row",
-        "second-row", "last-row", "parameter", "dialog", "tree-node", "tree-sub-node", "view-board", "view-calendar", "view-tree",
-        "context"
+        "second-row", "last-row", "parameter", "dialog", "tree-node", "tree-sub-node", "view-board", "view-calendar", "view-tree"
     ];
     // chatter and record-files (IronStone R5), as the qvt client loads them: the subscreen the theme names
     // (STRT_CHATTER_SCREEN, STRT_RECORD_FILES_SCREEN) under the current app root, with the record, in a dynamic container,
@@ -1925,6 +2058,16 @@ ${items}$closeChildren();
 }
 `);
     const macros = Object.assign({}, T.noops(formInternals), overrides);
+    // The screen's record (the context element, as qvt's m-screen-context): not drawn; the terminal's quick create takes it,
+    // as the browser's + menu does (recordEntity, recordId, recordTitle), and offers the kinds that need a record. With no
+    // entity or id (an expression that comes to nothing) nothing is sent.
+    macros.context = stmt((node) => `{
+    const $value = (text) => (text && text !== "null" ? String(text) : "");
+    const $entity = $value(${S.expandNoL10nExpr(attr(node, "record-entity") || "")});
+    const $record = $value(${S.expandNoL10nExpr(attr(node, "record-id") || "")});
+    if ($entity && $record) $emit({t:"context",id:$uid(${jsString(idOf(node))}),entity:$entity,record:$record,title:${attr(node, "title") ? `$value(${S.expandExpr(attr(node, "title"))})` : '""'}});
+}
+`);
     macros.chatter = stmt(recordPanel("STRT_CHATTER_SCREEN"));
     macros["record-files"] = stmt(recordPanel("STRT_RECORD_FILES_SCREEN"));
     const unnamed = S.allElements.filter((name) => !macros[name]);

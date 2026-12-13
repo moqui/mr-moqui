@@ -58,6 +58,8 @@ pub struct Tab {
 pub const MEMORY: &str = "memory";
 /// The General row of the user's name for Assist (docs/ai/Assist.md "The assistant's name"), edited with Enter.
 pub const NAME: &str = "name";
+/// The General row of the user's Turns allowed (docs/ai/Assist.md "Settings"), edited with Enter.
+pub const TURNS: &str = "turns";
 
 /// One row: what it is, whether it is on, and why it cannot change when it cannot.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -83,6 +85,9 @@ pub struct Settings {
     /// The user's name for Assist (empty: none) and the name without one, from `general.name`; `None` from a server
     /// without it.
     pub name: Option<(String, String)>,
+    /// The user's Turns allowed (`None`: the agent's) and the agent's own, from `general.turns`; `None` from a server
+    /// without it.
+    pub turns: Option<(Option<u64>, u64)>,
 }
 
 fn text(value: &Value, name: &str) -> String {
@@ -147,6 +152,10 @@ impl Settings {
                 .unwrap_or_else(|| "Assist".to_string());
             (text(name, "value"), default)
         });
+        self.turns = general.get("turns").map(|turns| {
+            let value = turns.get("value").and_then(Value::as_u64).filter(|value| *value > 0);
+            (value, turns.get("default").and_then(Value::as_u64).unwrap_or(0))
+        });
         self.lists[0] = Vec::new();
         if let Some((value, default)) = &self.name {
             self.lists[0].push(Row {
@@ -157,6 +166,18 @@ impl Settings {
                     format!("Name: {value}")
                 },
                 detail: "what you call your assistant; its replies use it from the next conversation".to_string(),
+                on: true,
+                ..Row::default()
+            });
+        }
+        if let Some((value, default)) = self.turns {
+            self.lists[0].push(Row {
+                id: TURNS.to_string(),
+                label: match value {
+                    Some(value) => format!("Turns allowed: {value}"),
+                    None => format!("Turns allowed: {default} (the default)"),
+                },
+                detail: "the steps a request may take before Assist asks whether to go on".to_string(),
                 on: true,
                 ..Row::default()
             });
@@ -321,6 +342,17 @@ impl Settings {
         }
     }
 
+    /// The user's Turns allowed (empty: the agent's) when the row at is General's turns row: what Enter edits.
+    pub fn turns_at(&self) -> Option<String> {
+        let at_turns = self.tab().kind.is_empty() && self.shown().get(self.at).is_some_and(|row| row.id == TURNS);
+        at_turns.then(|| {
+            self.turns
+                .and_then(|(value, _)| value)
+                .map(|value| value.to_string())
+                .unwrap_or_default()
+        })
+    }
+
     /// The user's name for Assist when the row at is General's name row: what Enter edits.
     pub fn name_at(&self) -> Option<String> {
         let at_name = self.tab().kind.is_empty() && self.shown().get(self.at).is_some_and(|row| row.id == NAME);
@@ -334,7 +366,7 @@ impl Settings {
         let id = self
             .shown()
             .get(self.at)
-            .filter(|row| !row.locked && !(self.tab().kind.is_empty() && row.id == NAME))
+            .filter(|row| !row.locked && !(self.tab().kind.is_empty() && (row.id == NAME || row.id == TURNS)))
             .map(|row| row.id.clone())?;
         let tab = self.tab();
         let row = self.lists[self.tab].iter_mut().find(|row| row.id == id)?;

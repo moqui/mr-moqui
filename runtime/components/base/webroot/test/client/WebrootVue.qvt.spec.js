@@ -505,6 +505,7 @@ feature("a plain anchor to a screen in rendered content stays in the shell", {
                 <a id="wiki" href="/apps/marble/Wiki/wiki/EXAMPLE/Other?x=1#part">Other</a>
                 <a id="blank" href="/apps/marble/Wiki/wiki/EXAMPLE/Other" target="_blank">New tab</a>
                 <a id="standard" href="/apps/AppList" data-browser-navigation>Standard</a>
+                <a id="download" href="/apps/marble/Order/OrderDetail/downloadContent?orderContentId=1" class="m-link-text" data-browser-navigation>Download</a>
                 <a id="csv" href="/apps/gallery/List?renderMode=csv">CSV</a>
                 <a id="print" href="/apps/gallery/List?renderMode=html-print&amp;lastStandalone=true">Print</a>
                 <a id="xlsx" href="/apps/gallery/List?saveFilename=List.xlsx">Spreadsheet</a>
@@ -529,7 +530,7 @@ feature("a plain anchor to a screen in rendered content stays in the shell", {
             return { routes: routes.slice(), shellTook: window.lastDefaultPrevented }
         }, id)
         assert.deepEqual(click("wiki"), { routes: ["/qapps/marble/Wiki/wiki/EXAMPLE/Other?x=1#part"], shellTook: true })
-        for (const id of ["blank", "standard", "csv", "print", "xlsx", "file", "away", "static"]) {
+        for (const id of ["blank", "standard", "download", "csv", "print", "xlsx", "file", "away", "static"]) {
             const before = page.evaluate(() => routes.length)
             const result = click(id)
             assert.equal(result.routes.length, before, id + " is left to the browser")

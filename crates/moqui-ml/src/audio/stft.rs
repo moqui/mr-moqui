@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The short-time Fourier transform and its inverse (plans/Machine-Learning.md §2.1.1; §2.1.2, `audio.stft`,
+//! The short-time Fourier transform and its inverse (plans/archive/Machine-Learning.md §2.1.1; §2.1.2, `audio.stft`,
 //! `audio.istft`), with `torch.stft` and `torch.istft`'s meaning for a real signal: one-sided, the window (rectangular
 //! when none is given, as PyTorch's) zero-padded to `n_fft` in the middle, the signal padded by `n_fft / 2` on each
 //! side when `center`, and the spectrum as a real and an imaginary tensor `(.., n_fft/2 + 1, frames)`. Computed in f64,

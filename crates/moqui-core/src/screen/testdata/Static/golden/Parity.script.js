@@ -52,6 +52,7 @@ return function render(_ctx, _cache) {
       href: (_ctx.$scope['mqDisable_4ce04899c696a45']!==false)?undefined:(_ctx.$mq.url('/Parity/viewProduct',{},null)),
       disable: _ctx.$scope['mqDisable_4ce04899c696a45']!==false,
       class: "m-link-text",
+      "data-browser-navigation": "",
       "aria-disabled": _ctx.$scope['mqDisable_4ce04899c696a45']!==false,
       tabindex: (_ctx.$scope['mqDisable_4ce04899c696a45']!==false)?-1:undefined,
       onClick: $event => ((_ctx.$scope['mqDisable_4ce04899c696a45']!==false) && $event.preventDefault())
@@ -85,6 +86,7 @@ return function render(_ctx, _cache) {
                       href: (_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false)?undefined:(_ctx.$mq.url('/Parity/viewProduct',{},null)),
                       disable: _ctx.$scope['mqDisable_d14bcc72f43629e9']!==false,
                       class: "m-link-text",
+                      "data-browser-navigation": "",
                       "aria-disabled": _ctx.$scope['mqDisable_d14bcc72f43629e9']!==false,
                       tabindex: (_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false)?-1:undefined,
                       onClick: $event => ((_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false) && $event.preventDefault())
@@ -250,10 +252,14 @@ return function render(_ctx, _cache) {
       disable: _ctx.$scope['mqDisable_6e8ee364ab4dc5de']!==false,
       "disable-key": "mqDisable_6e8ee364ab4dc5de",
       "list-name": "itemsForEdit",
+      "column-names": [['itemId'],['name'],['go']],
       "special-rows": {first:{action:'/Parity/createItem',initial:(_ctx) => ({'itemId':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'secret':_ctx.$mq.dflt(_ctx.$scope['mqPlain_2e2888dee5ba2b1c'],_ctx.$mq.str(_ctx.$mq.dflt(_ctx.$scope['secret'],'S1')))})},last:{action:null,initial:(_ctx) => ({'name':_ctx.$mq.dflt(_ctx.$scope['mqPlain_9c6a5fdf17587e16'],_ctx.$mq.str(_ctx.$scope['name'])),'name_display':_ctx.ec.l10n.localize('the last row')})}}
     }, {
       header: _withCtx((hs) => [
-        _createElementVNode("div", { class: "th text-left" }, [
+        _createElementVNode("div", {
+          role: "columnheader",
+          class: "th text-left"
+        }, [
           _createElementVNode("div", null, [
             _createElementVNode("div", { class: "form-title" }, [
               _createElementVNode("span", {
@@ -262,7 +268,10 @@ return function render(_ctx, _cache) {
             ])
           ])
         ]),
-        _createElementVNode("div", { class: "th text-left" }, [
+        _createElementVNode("div", {
+          role: "columnheader",
+          class: "th text-left"
+        }, [
           _createElementVNode("div", null, [
             _createElementVNode("div", { class: "form-title" }, [
               _createElementVNode("span", {
@@ -271,7 +280,10 @@ return function render(_ctx, _cache) {
             ])
           ])
         ]),
-        _createElementVNode("div", { class: "th text-left" }, [
+        _createElementVNode("div", {
+          role: "columnheader",
+          class: "th text-left"
+        }, [
           _createElementVNode("div", null, [
             _createElementVNode("div", { class: "form-title" })
           ])
@@ -279,7 +291,10 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
-          class: _normalizeClass(["tr", {'text-weight-bold': _ctx._moquiRowType === 'total'}])
+          role: "row",
+          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}]),
+          tabindex: _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 0 : -1,
+          "aria-selected": _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 'true' : 'false'
         }, [
           _createVNode(_component_m_form, {
             name: 'EditList_'+_ctx.rowIndex,
@@ -289,10 +304,14 @@ return function render(_ctx, _cache) {
             "fields-initial": {'itemId':_ctx.$mq.dflt(_ctx.$scope['mqPlain_9cc8d5944959127'],_ctx.$mq.str(_ctx.$scope['itemId'])),'itemId_display':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'secret':_ctx.$mq.dflt(_ctx.$scope['mqPlain_13b48b22346ec613'],_ctx.$mq.str(_ctx.$scope['secret'])),'moquiFormName':'EditList','pageIndex':_ctx.$mq.str(_ctx.$scope['pageIndex']||0)}
           }, {
             default: _withCtx((formProps) => [
-              _createElementVNode("div", { class: "td" }, [
+              _createElementVNode("div", {
+                role: "gridcell",
+                class: "td"
+              }, [
                 _createElementVNode("div", { class: "form-group" }, [
                   _createVNode(_component_m_display, {
                     name: "itemId",
+                    class: "m-id",
                     id: 'EditList_itemId'+'_'+_ctx.rowIndex+'_display',
                     modelValue: formProps.fields.itemId,
                     "onUpdate:modelValue": $event => ((formProps.fields.itemId) = $event),
@@ -301,7 +320,10 @@ return function render(_ctx, _cache) {
                   }, null, 8, ["id", "modelValue", "onUpdate:modelValue", "display", "fields"])
                 ])
               ]),
-              _createElementVNode("div", { class: "td" }, [
+              _createElementVNode("div", {
+                role: "gridcell",
+                class: "td"
+              }, [
                 _createElementVNode("div", { class: "form-group" }, [
                   _createVNode(_component_m_text_line, {
                     id: 'EditList_name'+'_'+_ctx.rowIndex,
@@ -315,7 +337,10 @@ return function render(_ctx, _cache) {
                   }, null, 8, ["id", "label", "modelValue", "onUpdate:modelValue", "fields"])
                 ])
               ]),
-              _createElementVNode("div", { class: "td" }, [
+              _createElementVNode("div", {
+                role: "gridcell",
+                class: "td"
+              }, [
                 _createElementVNode("div", { class: "form-group" }, [
                   _createVNode(_component_q_btn, {
                     dense: "",
@@ -340,11 +365,17 @@ return function render(_ctx, _cache) {
             ]),
             _: 1
           }, 8, ["name", "id", "disable", "fields-initial"])
-        ], 2)
+        ], 10, ["tabindex", "aria-selected"])
       ]),
       row_first: _withCtx((_ctx) => [
-        _createElementVNode("div", { class: "tr first" }, [
-          _createElementVNode("div", { class: "td" }, [
+        _createElementVNode("div", {
+          role: "row",
+          class: "tr first"
+        }, [
+          _createElementVNode("div", {
+            role: "gridcell",
+            class: "td"
+          }, [
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_m_text_line, {
                 id: "EditList_first_itemId",
@@ -358,7 +389,10 @@ return function render(_ctx, _cache) {
               }, null, 8, ["label", "modelValue", "onUpdate:modelValue", "fields"])
             ])
           ]),
-          _createElementVNode("div", { class: "td" }, [
+          _createElementVNode("div", {
+            role: "gridcell",
+            class: "td"
+          }, [
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_m_text_line, {
                 id: "EditList_first_name",
@@ -372,7 +406,10 @@ return function render(_ctx, _cache) {
               }, null, 8, ["label", "modelValue", "onUpdate:modelValue", "fields"])
             ])
           ]),
-          _createElementVNode("div", { class: "td" }, [
+          _createElementVNode("div", {
+            role: "gridcell",
+            class: "td"
+          }, [
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_q_btn, {
                 dense: "",
@@ -397,9 +434,18 @@ return function render(_ctx, _cache) {
         ])
       ]),
       row_last: _withCtx((_ctx) => [
-        _createElementVNode("div", { class: "tr last" }, [
-          _createElementVNode("div", { class: "td" }),
-          _createElementVNode("div", { class: "td" }, [
+        _createElementVNode("div", {
+          role: "row",
+          class: "tr last"
+        }, [
+          _createElementVNode("div", {
+            role: "gridcell",
+            class: "td"
+          }),
+          _createElementVNode("div", {
+            role: "gridcell",
+            class: "td"
+          }, [
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_m_display, {
                 name: "name",
@@ -419,7 +465,10 @@ return function render(_ctx, _cache) {
               }, null, 8, ["value"])
             ])
           ]),
-          _createElementVNode("div", { class: "td" })
+          _createElementVNode("div", {
+            role: "gridcell",
+            class: "td"
+          })
         ])
       ]),
       _: 1
@@ -432,11 +481,15 @@ return function render(_ctx, _cache) {
       "disable-key": "mqDisable_18154e833286d13f",
       "list-name": "itemsForEdit",
       "skip-form": "",
+      "column-names": [['itemId'],['name']],
       "selection-id-field": "itemId",
       "selection-list-mode": false
     }, {
       header: _withCtx((hs) => [
-        _createElementVNode("div", { class: "th text-left" }, [
+        _createElementVNode("div", {
+          role: "columnheader",
+          class: "th text-left"
+        }, [
           _createElementVNode("div", null, [
             _createElementVNode("div", { class: "form-title" }, [
               _createElementVNode("span", {
@@ -445,7 +498,10 @@ return function render(_ctx, _cache) {
             ])
           ])
         ]),
-        _createElementVNode("div", { class: "th text-left" }, [
+        _createElementVNode("div", {
+          role: "columnheader",
+          class: "th text-left"
+        }, [
           _createElementVNode("div", null, [
             _createElementVNode("div", { class: "form-title" }, [
               _createElementVNode("span", {
@@ -457,9 +513,16 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
-          class: _normalizeClass(["tr", {'text-weight-bold': _ctx._moquiRowType === 'total'}])
+          role: "row",
+          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}]),
+          tabindex: _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 0 : -1,
+          "aria-selected": _ctx._moquiRowType === 'total' ? undefined : (_ctx.mqSel ? !!_ctx.mqSel.checkboxStates[_ctx.rowIndex] : _ctx.rowIndex === 0) ? 'true' : 'false',
+          "aria-current": _ctx._moquiRowType !== 'total' && _ctx.mqSel && _ctx.rowIndex === 0 ? 'true' : undefined
         }, [
-          _createElementVNode("div", { class: "td" }, [
+          _createElementVNode("div", {
+            role: "gridcell",
+            class: "td"
+          }, [
             (_ctx.$mq.str(_ctx.$scope['itemId']))
               ? (_openBlock(), _createBlock(_component_q_checkbox, {
                   key: 0,
@@ -470,10 +533,14 @@ return function render(_ctx, _cache) {
                 }, null, 8, ["model-value", "onUpdate:modelValue"]))
               : _createCommentVNode("", true)
           ]),
-          _createElementVNode("div", { class: "td" }, [
+          _createElementVNode("div", {
+            role: "gridcell",
+            class: "td"
+          }, [
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_m_display, {
                 name: "itemId",
+                class: "m-id",
                 id: 'PickList_itemId'+'_'+_ctx.rowIndex+'_display'
               }, {
                 default: _withCtx(() => [
@@ -490,7 +557,10 @@ return function render(_ctx, _cache) {
               }, null, 8, ["value"])
             ])
           ]),
-          _createElementVNode("div", { class: "td" }, [
+          _createElementVNode("div", {
+            role: "gridcell",
+            class: "td"
+          }, [
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_m_display, {
                 name: "name",
@@ -510,7 +580,7 @@ return function render(_ctx, _cache) {
               }, null, 8, ["value"])
             ])
           ])
-        ], 2)
+        ], 10, ["tabindex", "aria-selected", "aria-current"])
       ]),
       selection: _withCtx((mqSelSet) => [
         _createVNode(_component_q_card, { flat: "" }, {
@@ -604,10 +674,14 @@ return function render(_ctx, _cache) {
       disable: _ctx.$scope['mqDisable_2fd76e652ef1d296']!==false,
       "disable-key": "mqDisable_2fd76e652ef1d296",
       "list-name": "orderLines",
-      "skip-form": ""
+      "skip-form": "",
+      "column-names": [['orderId'],['customer']]
     }, {
       header: _withCtx((hs) => [
-        _createElementVNode("div", { class: "th text-left" }, [
+        _createElementVNode("div", {
+          role: "columnheader",
+          class: "th text-left"
+        }, [
           _createElementVNode("div", null, [
             _createElementVNode("div", { class: "form-title" }, [
               _createElementVNode("span", {
@@ -616,7 +690,10 @@ return function render(_ctx, _cache) {
             ])
           ])
         ]),
-        _createElementVNode("div", { class: "th text-left" }, [
+        _createElementVNode("div", {
+          role: "columnheader",
+          class: "th text-left"
+        }, [
           _createElementVNode("div", null, [
             _createElementVNode("div", { class: "form-title" }, [
               _createElementVNode("span", {
@@ -628,12 +705,19 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
-          class: _normalizeClass(["tr", {'text-weight-bold': _ctx._moquiRowType === 'total'}])
+          role: "row",
+          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}]),
+          tabindex: _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 0 : -1,
+          "aria-selected": _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 'true' : 'false'
         }, [
-          _createElementVNode("div", { class: "td" }, [
+          _createElementVNode("div", {
+            role: "gridcell",
+            class: "td"
+          }, [
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_m_display, {
                 name: "orderId",
+                class: "m-id",
                 id: 'OrderList_orderId'+'_'+_ctx.rowIndex+'_display'
               }, {
                 default: _withCtx(() => [
@@ -650,7 +734,10 @@ return function render(_ctx, _cache) {
               }, null, 8, ["value"])
             ])
           ]),
-          _createElementVNode("div", { class: "td" }, [
+          _createElementVNode("div", {
+            role: "gridcell",
+            class: "td"
+          }, [
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_m_display, {
                 name: "customer",
@@ -670,7 +757,7 @@ return function render(_ctx, _cache) {
               }, null, 8, ["value"])
             ])
           ])
-        ], 2)
+        ], 10, ["tabindex", "aria-selected"])
       ]),
       subhead: _withCtx(() => [
         _createElementVNode("div", { class: "col" }, [

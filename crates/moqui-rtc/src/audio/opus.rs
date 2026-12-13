@@ -13,8 +13,8 @@
  */
 
 //! Opus for the call audio core (plans/archive/Comms-Framework.md §6.4): the encoder and decoder are moqui-audio's
-//! (plans/Machine-Learning.md §2.1.1), re-exported here, and [`OpusCodec`] puts them behind the [`Codec`] trait for a
-//! SIP leg that negotiated Opus.
+//! (plans/archive/Machine-Learning.md §2.1.1), re-exported here, and [`OpusCodec`] puts them behind the [`Codec`] trait
+//! for a SIP leg that negotiated Opus.
 
 pub use moqui_audio::opus::{packet_valid, OpusDecoder, OpusEncoder, VOICE_BITRATE};
 

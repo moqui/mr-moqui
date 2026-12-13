@@ -110,6 +110,8 @@ pub const RESERVED: &[Reserved] = &[
     screen("ChatKeys"),
     screen("emailOAuth"),
     screen("sso"),
+    // the MCP server's OAuth: the consent page (a screen) and its registration and token routes
+    screen("oauth"),
     screen("rum"),
     screen("PublicShell"),
     screen("s"),
@@ -142,7 +144,16 @@ pub struct PartlyReserved {
 pub const PARTLY_RESERVED: &[PartlyReserved] = &[
     PartlyReserved {
         segment: ".well-known",
-        sub_paths: &["caldav", "carddav", "agent-card.json", "mcp.json", "ai-catalog.json", "moqui"],
+        sub_paths: &[
+            "caldav",
+            "carddav",
+            "agent-card.json",
+            "mcp.json",
+            "ai-catalog.json",
+            "oauth-protected-resource",
+            "oauth-authorization-server",
+            "moqui",
+        ],
     },
     PartlyReserved {
         segment: "ci",

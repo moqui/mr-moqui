@@ -46,7 +46,7 @@ BasicComms (`runtime/components/base/basic-comms`) is the framework's Comms app.
 - **Members.** A member adds an enabled account to a room that is not direct (`add#Member`), and a user starts a direct room with one (`create#Room`), only when the apps' `chat-target` providers do not refuse it; a refused user is answered "User X not found", as one that does not exist, and an external user reaches only the people of their own rooms. A public room's mention of a non-member asks the same hook. A provider runs as its app by the user's own grant of the app, with that grant's entity filters, never by an inheritable grant of its caller: `add#Member` and `send#Message` are XMPP client services that `ALL_USERS` may always run (`XmppSecurityData.xml`), and under that grant mr-boss's `get#CallTarget` read every organization's people and answered no one as refused (DC-UI-043, fixed in `screen/shell.rs` `run_in_app`). The account added is not asked. Calls ask the apps' `call-target` providers ([SIP](#sip)).
 - **Acting as another user.** A parameter that names another user or actor (`get#RoomAccess.userId`, `send#Message.senderUserId` and `senderActorId`, `signal#Typing.userId`, `set#UserStatus.userId`, `get#UnreadCounts.userId`) is taken only when `ec.artifactExecution.authzDisabled()` is true. `create#Room` skips the record visibility check when authorization is disabled. The root transitions (`/setUserStatus`, `/chatTyping`, `/chatUnread`), the Chat screen's bridge transitions and `/notws` call chat services with authorization disabled; each builds its parameters from named fields and passes no `userId`.
 - **Message bodies.** A body is `allow-html="safe"` and at most 65,536 characters; an encrypted room's ciphertext is at most 131,072. `clientRef` matches `^[A-Za-z0-9_.:-]{1,64}$`. The cleaner is ammonia's defaults plus three `span` attributes (`crates/moqui-lib/src/safe_html.rs`). `send#Message`, `edit#Message` and a forward's copy clean the body with `moqui_lib::safe_html::clean_chat` (`StringUtilities.cleanChatHtml`): an `img` keeps its `src` only when it is `/richTextImage/<id>`, any other image loses it, and an image with no `src` is no body. The client matches: in an encrypted room `moqui.chat.clean` (a DOMPurify hook), and for a plain room's stored body and a forward `moqui.chat.ownImages`, drop any other image source, so a message stored before shows none (SEC-COM-02, fixed). The Chat screen shows the cleaned body with `v-html`; the default `Content-Security-Policy` of a screen render has no `img-src`.
-- **Agent members.** `add#Member` and `set#MemberRole` take an `agentRef`, a service name, from a moderator or owner of the room, only when it is one of `chat@agent-entry-services` (default `org.moqui.agent.AgentServices.handle#ChatMessage`). `deliver#AgentMessage` then calls the named service for each message of the room. The BasicComms `addMembers` and `setRole` transitions pass no `agentRef`. `send#Message` queues `deliver#AgentMessage` with `ec.service.async()`: the worker makes a fresh context, signs in the user that was current when it was queued (`service/pool.rs` `internal_login_queued_user`) and runs the call with authorization disabled for its whole length. So the agent's service runs as the message's sender (no user at all for a bridge's inbound message), with `authzDisabled()` true, and the chat services it calls take `senderUserId` and `userId` from it.
+- **Agent members.** `add#Member` and `set#MemberRole` take an `agentRef`, a service name, from a moderator or owner of the room, only when it is one of `chat@agent-entry-services` (default `org.moqui.agent.AgentServices.handle#ChatMessage` and `org.moqui.agent.RemoteAgentServices.deliver#ChatTurn`, a remote member's wake: [Attack-Surface-AI](Attack-Surface-AI.md#mcp)). `deliver#AgentMessage` then calls the named service for each message of the room. The BasicComms `addMembers` and `setRole` transitions pass no `agentRef`. `send#Message` queues `deliver#AgentMessage` with `ec.service.async()`: the worker makes a fresh context, signs in the user that was current when it was queued (`service/pool.rs` `internal_login_queued_user`) and runs the call with authorization disabled for its whole length. So the agent's service runs as the message's sender (no user at all for a bridge's inbound message), with `authzDisabled()` true, and the chat services it calls take `senderUserId` and `userId` from it.
 - **Record rooms.** `ChatScreenServices.lookup#Records` passes the request's `recordEntityName` and `recordId` untouched to the apps' `record-lookup` providers and reads back what they answer; the framework does not use them as entity names. `find#RecordRoom` uses the provider's `entity` when the record is visible, else the request's own string, as the room's key, and refuses a record a provider says is not visible; with no provider answer it calls `create#Room` with the caller's string. mr-boss's provider hands the name to `ironstone.shared.ChatterServices.get#RecordInfo`, which calls `mantle.party.CommunicationServices.get#RecordLinkInfo`; that takes only a record type registered as a `mantle.party.communication.RecordLinkType` row, a fixed list Mantle and the apps seed, and answers any other entity name as not a record type (mr-mantle `party/CommunicationServices.xml:2387-2392`, [Record visibility](../../runtime/components/addon/mr-boss/docs/security/Attack-Surface-Apps-BOSS.md#row-isolation)).
 - **Files.** A member who may post uploads a file with the Chat screen's `upload` transition (`ChatScreenServices.upload#ChatFiles`, then `ChatServices.upload#Attachment` for each file in its own transaction). The file is kept at `dbresource://chat/<chatRoomId>/<chatAttachmentId>/<name>` (`chat@attachment-root` names another root). The name is the last path segment with control characters removed, at most 200 characters. The content type is the one the client declared. The service refuses a file over `chat@attachment-max-bytes` (25 MB) and a user's uploads over `chat@attachment-daily-bytes` (1 GB) in 24 hours. A file sent in chunks is at most 25 MB. A file never sent with a message is removed after 24 hours (`clean#PendingAttachments`). In an encrypted room the file is kept as `encrypted`, `application/octet-stream`. `send#Message` takes only files of that room that the sender uploaded and that no message has yet. The `attachment` transition (GET, `chatAttachmentId`) reads through `get#Attachment`: the room must be readable by the caller at the time of the read, and a file not yet sent is given only to its uploader. The file is sent as an attachment, or inline when `inline=true` and the stored type is png, jpeg, gif or webp. A file whose name has an active type is never inline.
 - **Link previews.** After a message or its edit commits, `fetch#LinkPreviews` (`authenticate="anonymous-all"`, registered on commit by `queue#LinkPreviews`) makes the server fetch up to 3 links of the body, so any user who can post makes the server send requests. The request, its address guard and its limits are a row in [Attack-Surface-Outbound.md](Attack-Surface-Outbound.md#requests-the-server-makes). No picture is fetched. A preview is cached in `ChatLinkPreview` for 24 hours (1 hour when it failed), by the SHA-256 of the URL. Previews are off when `chat@link-previews` is `false`, when the sender's preference `CHAT_LINK_PREVIEWS` is `N`, in an encrypted room, and for a bridge's external actor. No limit other than the 3 links a message bounds how often a user makes the server fetch.
@@ -140,12 +140,66 @@ as `{rtc: 'caption', leg, participant, name, seq, text}`; the text is the provid
 (`crates/moqui-host/src/rtc/captions.rs`). Caption jobs run on the service pool, at most half its workers for all calls
 of the node. The captions thread decodes every browser's Opus and has no `catch_unwind`. A stored caption is a
 `CallTranscript` row with `callSessionId` and `callLegId` and no `callRecordingId` (`store#CallTranscript`, which takes
-only a leg of that call). No service or screen reads those rows. `expire#Recordings` deletes a live caption (no recording, no voicemail) older
+only a leg of that call). Only a kept transcript's services read them, and only those tagged for it (below): a caption
+kept by `calls/captions@store` alone is read by no service. `expire#Recordings` deletes a live caption (no recording,
+no voicemail, no voice note) older
 than `calls/captions@retention-days` (30; 0 keeps them); other `CallTranscript` rows are deleted by `callRecordingId`
 (a recording's) and by `voicemailId`. The call's participants have no reader of them, and the notice does not say the
 text is kept. A reader of the entity (the database, entity
 REST for `ADMIN`) reaches them. `stop#Captions` is refused with `captionsOff` once `calls/captions@enabled` is turned
 off, so captions already on then stop only with the call.
+
+**Transcripts** ([Call recording, Transcripts](../interfaces/Call-Recording.md#transcripts),
+plans/archive/Machine-Learning.md §2.9). `start#CallTranscript` and `stop#CallTranscript` (the Calls screen's
+`startCallTranscript`, `stopCallTranscript`) are an admitted host's only, past every captions refusal (an encrypted call
+is `encrypted`); `set#RoomCallTranscript` a room's owner's or moderator's, refused for a room whose calls are encrypted.
+While one is kept the media node stores each caption, with the notice to every leg that the call's hosts keep it.
+`store#CallTranscript` holds the policy on the server for each caption: it is the transcript's (`transcriptStartedDate`)
+only while the transcript is kept and not paused and that leg was noticed, has not withdrawn (a withdrawal on another
+leg of its participant or phone number counts) and, under `calls/transcript@ack-required`, acknowledged, so neither a
+media node that missed a `keep: false` nor `calls/captions@store` puts a leg's words in a transcript against its answer.
+`ack#TranscriptNotice` and `withdraw#TranscriptConsent` are `anonymous-all`: a signed-in user's own answered leg, or a
+guest's by its page's credential (`get#GuestState`, admitted only; CallGuest's
+`ackTranscript`, `withdrawTranscript` check the link token first); anyone else gets `notFound`. `ack#LegTranscriptNotice`
+is internal (a phone's DTMF), and one 1 answers only the notice the phone heard last. The tagged rows are read only by
+`get#TranscriptDocument`, `get#TranscriptOptions` and `save#Transcript` (`CallTranscriptServices`, the Calls and
+Recordings screens' `transcriptOptions`, `saveTranscript`), for the call's hosts (admitted hosts and the call link's
+owner), during the call or after it (`get#Call`'s `transcriptSavable`, History's Transcript); a recording's
+(`transcribe#Recording`, a job of the transcripts' drain run as its requester; `claim#`, `run#RecordingTranscript`
+internal, `drain#RecordingTranscripts` only with authorization disabled) for whoever may play it; a file's
+(`transcribe#File`) for whoever may view it (`get#DriveAccess`), as a job of the files' transcripts' drain run as its
+requester (`claim#`, `run#FileTranscript` and `note#FileTranscriptProgress` internal, `drain#FileTranscripts` only with
+authorization disabled), one waiting or running for a user (`transcribeRunning`, counted under a lock on their
+account row); anyone else gets `notFound`, and a file job (`get#`, `discard#FileTranscript`, a save from it) is its
+requester's alone. A file not WAV or Ogg Opus goes to the media helper through `SpeechServices.prepare#SpeechAudio`
+(internal, `phone-wav` at 16 kHz into `runtime/tmp/speech-audio`, removed after); what speech to text reads into memory is held to
+`calls/transcript@max-file-mb` by the file's stat, its type told from its first bytes. A save writes only where the
+caller may write (`update#WikiPage`, `save#Text`, each checking it; a `saveDriveId` the caller may not write is
+`notFound` before any of its paths is probed), by default the caller's private notes space and personal drive, which
+`get#TranscriptOptions` names without making. A file's transcript document stays on its job (`CallFileTranscript`,
+never sent to the browser) until `save#Transcript` takes it (`fileTranscriptId`, the caller's own job, then deleted),
+the caller discards it, or `calls/transcript@file-job-days` after it ended (`expire#FileTranscripts`, hourly). A summary
+goes to the `summarize` binding only when asked, and to a model that is not local only after the dialog said so
+(`summaryNoticeSeen`, else `summaryNotLocal`).
+
+**Assist in calls** ([Assist](../ai/Assist.md#assist-in-calls)) listens through captions. Only an admitted host turns
+it on or off (`start#CallAssist`, `stop#CallAssist`) and switches members on (`set#CallAssistDirector`: a
+signed-in, admitted member only, never a guest or an agent); turning it on adds Assist's chat user to the call's room as
+an agent member as the host (the room's rules decide), taken out again when Assist goes off if it was not a member
+before, and its voice as an agent leg, and the captions' notice to every leg says Assist is listening (a phone hears the
+captions' notice again). Assist goes off when that leg leaves the call, however it does. The media node hands what
+each leg said to the internal `hear#CallAssist`, which starts a run only for an answered, non-agent leg of a director (a
+host, a switched-on member, or with a presenter the presenter's directors) whose words begin with their own assistant's
+name, as that director, on the chat surface in the call's room: their permissions, `AgentUse`, quota and approvals hold
+(a write waits for an approval card in the chat, decided as chat cards are). **The answer's audience is policy, not an
+oversight:** it is spoken to every leg of the call, guests, phone parties and people who joined by a link included, as
+if the director read it out themselves, since they chose to ask in front of the call and the notice has told every leg
+that Assist listens. What the director's permissions let Assist read can therefore be heard by everyone in the call; a
+director who should not share something does not ask for it there. The chat post keeps chat's rule: in a room with an
+external member the answer is said but not posted, and the run's conversation stays the director's own (its approvals
+and questions in their Assist drawer). A leg's speech recognized as a director's (the captions attribute it by leg, not
+by voice) is taken as theirs: someone speaking on a director's device is heard as that director. Assist's own leg is
+never transcribed.
 
 ## Call media
 

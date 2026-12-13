@@ -484,6 +484,7 @@ when the file loads.
 | `agent` | The agent (`AgentDefinition`); `assist` by default |
 | `surface` | `drawer` (the default), `chat`, `tui`, `job`, `a2a` or `mcp`. A headless one sends only the time in the tail |
 | `user` | The user the tasks run as; `john.doe` by default |
+| `role` | The work the tasks stand for, which the summary reports apart: `nav` (navigation and app use), `dev` (development) or `analysis` (business and data analysis); `dev` for the `dev` agent's, `nav` otherwise |
 | `tasks` | The tasks, at least one, each with its own name |
 | `timeout`, `requires` | Seconds for a task, and build features the file needs |
 | `setup()`, `cleanup()` | Around the file's tasks |
@@ -493,6 +494,7 @@ when the file loads.
 | `name` | Required. Its lower-case form, words joined by `-`, names the task's transcript and recording |
 | `start` | The page the user is on: a path, or `{ path, parameters, title }` |
 | `user` | The user this task runs as, over the spec's |
+| `role` | The task's role, over the spec's |
 | `say` | One message, or an array of messages, each a turn |
 | `turns` | `[{ say, expect }]`, with checks per turn, in place of `say` |
 | `approvals` | Scripted answers to the run's approvals, in order: `"approve"`, `{ edit: { field: value } }`, `{ reject: "feedback" }` (or `"reject"`) |

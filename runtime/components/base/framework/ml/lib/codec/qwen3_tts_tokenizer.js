@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// The decoder of Qwen3-TTS's 12 Hz speech tokenizer (plans/Machine-Learning.md §2.1.3 Shared libraries, §2.3;
+// The decoder of Qwen3-TTS's 12 Hz speech tokenizer (plans/archive/Machine-Learning.md §2.1.3 Shared libraries, §2.3;
 // docs/dev/JS-ML.md): 16 codebooks at 12.5 frames a second to a 24 kHz waveform, 1920 samples a frame, ported from the
 // reference's Qwen3TTSTokenizerV2Decoder (qwen_tts, tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py).
 //

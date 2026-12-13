@@ -23,9 +23,9 @@
 //! The request body is `{"model", "input"}` with the model's `api-config` merged onto it (`{"dimensions": 1024}` for a
 //! model that shortens its vectors); the vectors come back in the order of `index`.
 //!
-//! A model on the built-in engine (an endpoint of protocol `local`, plans/Machine-Learning.md §2.2, §2.5) is not posted
-//! to: each batch is one [`crate::local::LocalEngine::embed`] call, with the same quota, tarpit and `LlmCall` row (its
-//! use estimated from the characters, with no price).
+//! A model on the built-in engine (an endpoint of protocol `local`, plans/archive/Machine-Learning.md §2.2, §2.5) is
+//! not posted to: each batch is one [`crate::local::LocalEngine::embed`] call, with the same quota, tarpit and
+//! `LlmCall` row (its use estimated from the characters, with no price).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -347,7 +347,13 @@ impl LlmFacade {
             }
             let started = Instant::now();
             if crate::local::is_local(target) {
-                let outcome = embed_local(target, batch, &crate::local::Call::new(limits.deadline, None));
+                let opened = crate::local::Opened::default();
+                let outcome = embed_local(
+                    target,
+                    batch,
+                    &crate::local::Call::new(limits.deadline, None).noting(&opened),
+                );
+                record.opened(&opened);
                 record.duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
                 record.usage_estimated = true;
                 let outcome = match outcome {

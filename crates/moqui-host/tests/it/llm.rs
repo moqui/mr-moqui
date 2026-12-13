@@ -391,8 +391,9 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         assert_eq!(by_source("test").first().map(|(calls, _)| calls.as_str()), Some("1"));
 
         // the built-in engine's local endpoint (the framework conf's, protocol local, no url) with fake models bound
-        // through rows (plans/Machine-Learning.md §2.2, §2.6): embeddings, speech to text and classification answer in
-        // process, each call logged; a model that is not the fake is not built in (or, with the ml feature, not downloaded)
+        // through rows (plans/archive/Machine-Learning.md §2.2, §2.6): embeddings, speech to text and classification
+        // answer in process, each call logged; a model that is not the fake is not built in (or, with the ml feature,
+        // not downloaded)
         let embedder = llm.resolve_feature(&facade, "embed").unwrap();
         assert_eq!(embedder.endpoint.protocol.as_str(), "local");
         let vectors = llm
@@ -580,7 +581,11 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         ("/System/Llm/Models/ModelDetail?modelId=gate-model", "fake-1"),
         ("/System/Llm/Models/ModelDetail?modelId=default", "Capabilities"),
         ("/System/Llm/Models/EndpointDetail?endpointId=gate-fake", "Set Key"),
-        ("/System/Llm/Usage", "gate-model"),
+        // two days either side of today: the daily row is the server zone's day (UTC), John's today is US/Central's
+        (
+            "/System/Llm/Usage?usageDate_period=2r&usageDate_poffset=1",
+            "gate-model",
+        ),
         ("/System/Llm/Calls/CallList", &call_id),
         (&call_detail, "fake-1"),
         ("/System/Llm/PromptPreview", "## In the drawer"),

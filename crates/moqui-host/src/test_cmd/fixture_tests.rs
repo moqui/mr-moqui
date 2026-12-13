@@ -21,8 +21,13 @@ use super::{data_hash, keep_runtime_env, prune_snapshots, restore_runtime_env, s
 
 /// A runtime with the framework, `components/addon/plain` and the dev component `components/dev/devonly`.
 fn runtime() -> PathBuf {
+    runtime_named("key")
+}
+
+/// [`runtime`] under its own name, for a test that runs beside another.
+fn runtime_named(name: &str) -> PathBuf {
     // On the scratch volume on Windows, so the file linked below reflects the edit to the runtime.
-    let root = PathBuf::from("/tmp").join(format!("moqui-fixture-key-{}", std::process::id()));
+    let root = PathBuf::from("/tmp").join(format!("moqui-fixture-{name}-{}", std::process::id()));
     super::super::interrupt::remove_scratch(&root);
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
     std::fs::create_dir_all(root.join("conf")).unwrap();
@@ -218,4 +223,48 @@ fn a_snapshot_carries_the_loaders_runtime_env() {
     restore_runtime_env(&older, &fresh).unwrap();
     assert!(!fresh.join(".env").exists());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The sets' manifest a runtime reads from the binary (no `components/components.xml` on disk, as in a worktree runtime
+/// made of links) goes with the scratch runtime: a restored snapshot's boot mounts nothing on the scratch, and without
+/// it loaded the framework alone ("component mr-mantle is not loaded").
+#[test]
+fn the_scratch_runtime_gets_the_manifest_the_runtime_reads_from_the_binary() {
+    struct Manifest;
+    impl moqui_lib::vfs::Overlay for Manifest {
+        fn read(&self, path: &str) -> std::io::Result<Option<Vec<u8>>> {
+            Ok((path == "components.xml").then(|| {
+                br#"<components><component-dir location="base"/><component-dir location="addon"/></components>"#
+                    .to_vec()
+            }))
+        }
+        fn is_file(&self, path: &str) -> bool {
+            path == "components.xml"
+        }
+        fn is_dir(&self, path: &str) -> bool {
+            path.is_empty()
+        }
+        fn children(&self, dir: &str) -> Vec<(String, bool)> {
+            if dir.is_empty() {
+                vec![("components.xml".to_string(), false)]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+    let runtime = runtime_named("manifest");
+    let _ = std::fs::remove_file(runtime.join("components/components.xml"));
+    moqui_lib::vfs::mount(&runtime.join("components"), std::sync::Arc::new(Manifest));
+    let scratch = scratch_runtime(&runtime).unwrap();
+    moqui_lib::vfs::unmount(&runtime.join("components"));
+    assert!(scratch.join("components/components.xml").is_file());
+    let names: Vec<String> = moqui_core::context::discover_components(&scratch, &framework())
+        .unwrap()
+        .into_iter()
+        .map(|info| info.name)
+        .collect();
+    assert!(names.iter().any(|name| name == "plain"), "{names:?}");
+    for dir in [scratch, runtime] {
+        super::super::interrupt::remove_scratch(&dir);
+    }
 }

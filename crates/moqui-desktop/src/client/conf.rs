@@ -42,6 +42,25 @@ pub(crate) fn runtime_dir(app: &AppHandle) -> Option<PathBuf> {
     })
 }
 
+/// Where the device's speech keeps its models: the node's own store, `models` (the default `ml@models-location`) in
+/// the runtime a node's mode would run on and write in (`<app data>/runtime/models` for the bundled runtime, the
+/// repository's `runtime/models` in a development run), so a model downloaded in either mode serves the other. Both
+/// fetch through the store, whose lock on a model's directory keeps two downloads of it from writing the same files.
+pub(crate) fn models_dir(app: &AppHandle) -> Result<PathBuf, tauri::Error> {
+    let paths = app.path();
+    Ok(models_of(&Location::choose(
+        std::env::var_os("MOQUI_RUNTIME").map(Into::into),
+        tauri::is_dev(),
+        &paths.resource_dir()?,
+        &paths.app_data_dir()?,
+    )))
+}
+
+/// The models' directory of a node's runtime at `location`.
+pub(crate) fn models_of(location: &Location) -> PathBuf {
+    location.writable().join("models")
+}
+
 /// The `<client-conf>` of the merged conf of `runtime`; the defaults when there is none, or the conf cannot be read.
 pub(crate) fn read(runtime: &Path) -> ClientConf {
     let framework = moqui_core::context::layout::framework_dir(runtime);

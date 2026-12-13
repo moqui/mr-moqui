@@ -153,7 +153,8 @@ person whose service is SMS) are left: they stay on the user's SMS bridge.
 - **Receipts.** Delivered and read of a message sent from here; a send the Mac could not make fails its delivery.
 - **Typing** shows in the chat on the Mac through the Private API, and goes away 10 seconds after the last.
 - **Files from the Mac** are fetched only from the bridge's own Mac, with the password, within `maxInboundMediaBytes`;
-  HEIC comes as JPEG. A link preview's payload is left.
+  BlueBubbles sends a HEIC as JPEG; a HEIC that does come as it is gets a JPEG rendition that the room shows, and the
+  original downloads as it came. A link preview's payload is left.
 
 ## Status and limits
 

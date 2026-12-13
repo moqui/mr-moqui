@@ -12,15 +12,17 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The services of System › LLM and Agents › Models › Built-in (plans/Machine-Learning.md §2.4, §2.3 "A model added
-//! by hand", D13, D16; phase M5a), `org.moqui.agent.LocalModelServices`: the hardware, the installed and catalog models
-//! with their fit marks and download progress, a model added from disk and its confirmed script, Download, Remove,
-//! Load and Unload, the settings of a model, Try it, and Bind. Reference: docs/ai/Built-In-Models.md, "The Built-in
-//! page".
+//! The services of System › LLM and Agents › Models › Built-in (plans/archive/Machine-Learning.md §2.4, §2.3 "A model
+//! added by hand", D13, D16; phase M5a), `org.moqui.agent.LocalModelServices`: the hardware, the installed and catalog
+//! models with their fit marks and download progress, a model added from disk and its confirmed script, Download,
+//! Remove, Load and Unload, the settings of a model, Try it, and Bind; and a catalog model's setup page (`setup`): the
+//! settings its entry offers, its plan before a load, its last load's refusal, the GPU helper it wants and an `LlmModel`
+//! for agents. Reference: docs/ai/Built-In-Models.md, "The Built-in page" and "Setting up a model".
 //!
 //! - **Who.** Reading the page, Load, Unload, the settings, Try it and Bind need `AgentAdmin`, as the endpoint models
-//!   do. Download, Remove, Add from disk and Confirm also need `ML_MODEL_ADMIN`: they change what is on the server's
-//!   disk, or let a script brought with a model run. A refusal names the permission.
+//!   do. Download, Remove, Add from disk, Confirm and a catalog model's files location also need `ML_MODEL_ADMIN`: they
+//!   change what is on the server's disk, let a script brought with a model run, or widen what the model helper reads.
+//!   A refusal names the permission.
 //! - **Paths.** A directory or file added from disk, and a script of its own directory, are held to `ml@models-location`
 //!   and `ml@model-roots` with symbolic links resolved (moqui-ml's `Store::allowed`); a script must be a `.js` file
 //!   directly in the model's directory. Its SHA-256 is shown, and Confirm is given that hash: a file that changed since
@@ -73,6 +75,8 @@ const FEATURES: [&str; 10] = [
 const ADMIN_CALL: Duration = Duration::from_secs(10 * 60);
 /// The most texts one Try embeds.
 const MAX_TRY_TEXTS: usize = 64;
+/// The most tokens a Try of a chat model answers with.
+const TRY_CHAT_TOKENS: u32 = 128;
 
 type Parameters = BTreeMap<String, Value>;
 type Out = Result<BTreeMap<String, Value>, LibError>;
@@ -86,8 +90,12 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, load_local_model)?;
     rust_service!(map, unload_local_model)?;
     rust_service!(map, store_local_model_settings)?;
+    rust_service!(map, store_local_model_files_location)?;
     rust_service!(map, try_local_model)?;
-    rust_service!(map, bind_local_model)
+    rust_service!(map, bind_local_model)?;
+    rust_service!(map, get_local_model_setup)?;
+    rust_service!(map, store_local_model_setting)?;
+    rust_service!(map, create_local_model_agent_model)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -153,7 +161,10 @@ fn manager() -> bool {
     if permitted(ML_MODEL_ADMIN) {
         true
     } else {
-        add_error("Downloading, removing and adding built-in models and confirming their scripts needs the ML_MODEL_ADMIN permission");
+        add_error(
+            "Downloading, removing and adding built-in models, confirming their scripts and setting where their files \
+             are needs the ML_MODEL_ADMIN permission",
+        );
         false
     }
 }
@@ -217,12 +228,11 @@ fn valid_hand_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
 }
 
-/// A device name as a row or `ml@device` gives it: `cpu`, `metal`, `metal:1`, `cuda`, `cuda:1` or `auto`.
+/// A device name as a row gives it, read as the engine reads it (`DeviceKind::parse_with_engine`): `cpu`,
+/// `metal`, `metal:1`, `cuda`, `cuda:1`, `vulkan`, `vulkan:1`, `auto`, and Burn's named with its engine (`burn-cpu`,
+/// Flex; `burn-cuda`, `burn-metal`; plans/archive/ML-Helper.md H7).
 fn valid_device(text: &str) -> bool {
-    let (name, ordinal) = text.split_once(':').unwrap_or((text, "0"));
-    matches!(name, "cpu" | "metal" | "cuda" | "auto")
-        && ordinal.parse::<u8>().is_ok()
-        && (name != "cpu" || ordinal == "0")
+    !text.trim().is_empty() && moqui_ml_meta::device::DeviceKind::parse_with_engine(text).is_ok()
 }
 
 fn disable_authz() -> Option<moqui_core::context::AuthzGuard> {
@@ -273,16 +283,21 @@ pub struct Tried {
     pub audio_seconds: Option<f64>,
     /// What a text to speech model said, as a 24 kHz mono 16-bit WAV.
     pub wav: Option<Vec<u8>>,
+    /// A chat model's reply.
+    pub reply: Option<String>,
+    /// A chat model's time to its first token, in milliseconds.
+    pub first_token_ms: Option<u64>,
 }
 
 /// Runs one Try of `model` in `mode` on `engine` and times it (a first Try includes the load): an embedder's texts a
 /// second with its dimensions and the first values of a vector, a classifier's label and scores, speech to text's
-/// transcript and text to speech's audio with the real-time factor.
+/// transcript and text to speech's audio with the real-time factor, and a chat model's reply to a message with its
+/// tokens a second and the time to its first token.
 ///
 /// # Errors
 ///
-/// [`LocalError::Invalid`] for an input the mode needs and does not have, or a mode Try it does not do (chat is not
-/// built yet); the engine's error otherwise.
+/// [`LocalError::Invalid`] for an input the mode needs and does not have, or a mode Try it does not do; the engine's
+/// error otherwise.
 pub fn try_model(
     engine: &dyn LocalEngine,
     model: &ModelConf,
@@ -404,9 +419,49 @@ pub fn try_model(
                 ..Tried::default()
             })
         }
-        "chat" => Err(LocalError::Invalid(
-            "Trying a chat model here is not built yet".to_string(),
-        )),
+        "chat" => {
+            let message = input.text.trim();
+            if message.is_empty() {
+                return Err(LocalError::Invalid("Give a message to answer".to_string()));
+            }
+            let request = super::ChatRequest {
+                messages: serde_json::json!([{"role": "user", "content": message}]),
+                options: serde_json::json!({"max_tokens": TRY_CHAT_TOKENS, "enable_thinking": false}),
+                affinity: None,
+                caller: None,
+            };
+            let mut first: Option<Instant> = None;
+            let reply = engine.chat(
+                model,
+                &request,
+                &mut |_| {
+                    first.get_or_insert_with(Instant::now);
+                    true
+                },
+                call,
+            )?;
+            let elapsed = seconds(started);
+            let first_ms = reply
+                .first_token_ms
+                .or_else(|| first.map(|at| at.duration_since(started).as_millis() as u64));
+            // the decode's rate: the tokens after the first over the time after it
+            let after_first = first_ms.map_or(elapsed, |ms| (elapsed - ms as f64 / 1000.0).max(1e-6));
+            let rate = reply.output.saturating_sub(1).max(1) as f64 / after_first;
+            let text = reply.text.trim().to_string();
+            Ok(Tried {
+                summary: format!(
+                    "Answered in {:.0} ms ({} prompt tokens, first token at {} ms, {rate:.1} tokens/s): {text}",
+                    elapsed * 1000.0,
+                    reply.input,
+                    first_ms.map_or_else(|| "?".to_string(), |ms| ms.to_string()),
+                ),
+                rate,
+                unit: "tokens/s",
+                reply: Some(text),
+                first_token_ms: first_ms,
+                ..Tried::default()
+            })
+        }
         other => Err(LocalError::Invalid(format!("A {other} model cannot be tried here"))),
     }
 }
@@ -614,6 +669,8 @@ pub(crate) fn try_local_model(parameters: &Parameters, facade: &EntityFacade) ->
         ),
         ("transcript", opt(tried.transcript.as_ref())),
         ("audioSeconds", tried.audio_seconds.map_or(Value::Null, Value::F64)),
+        ("reply", opt(tried.reply.as_ref())),
+        ("firstTokenMs", tried.first_token_ms.map_or(Value::Null, count)),
         ("audioLocation", audio_location),
     ]))
 }
@@ -778,7 +835,9 @@ pub(crate) fn store_local_model_settings(parameters: &Parameters, facade: &Entit
     let idle = whole("idleUnloadMinutes", 7 * 24 * 60, &mut problems);
     let device = text(parameters, "device").map(|device| device.to_ascii_lowercase());
     if let Some(device) = device.as_deref().filter(|device| !valid_device(device)) {
-        problems.push(format!("device {device} is not cpu, metal, cuda or auto"));
+        problems.push(format!(
+            "device {device} is not cpu, metal, cuda, vulkan, auto or burn-cpu"
+        ));
     }
     let dtype = text(parameters, "dtype").map(|dtype| dtype.to_ascii_lowercase());
     if let Some(dtype) = dtype
@@ -789,11 +848,10 @@ pub(crate) fn store_local_model_settings(parameters: &Parameters, facade: &Entit
     }
     let settings = text(parameters, "settingsJson");
     if let Some(settings) = &settings {
-        if !matches!(
-            serde_json::from_str::<serde_json::Value>(settings),
-            Ok(serde_json::Value::Object(_))
-        ) {
-            problems.push("settingsJson is not a JSON object".to_string());
+        match serde_json::from_str::<serde_json::Value>(settings) {
+            // the settings its catalog entry offers held to their types and ranges
+            Ok(serde_json::Value::Object(own)) => problems.extend(offered_problems(&id, &own)),
+            _ => problems.push("settingsJson is not a JSON object".to_string()),
         }
     }
     if !problems.is_empty() {
@@ -824,6 +882,14 @@ pub(crate) fn store_local_model_settings(parameters: &Parameters, facade: &Entit
     row.create_or_update(facade)?;
     forget(&id);
     Ok(BTreeMap::new())
+}
+
+#[cfg(feature = "ml")]
+use setup::offered_problems;
+
+#[cfg(not(feature = "ml"))]
+fn offered_problems(_id: &str, _settings: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
+    Vec::new()
 }
 
 #[cfg(feature = "ml")]
@@ -882,6 +948,10 @@ mod engine_side {
 #[cfg(feature = "ml")]
 #[path = "admin_engine.rs"]
 mod engine_side;
+
+#[cfg(feature = "ml")]
+#[path = "admin_setup.rs"]
+mod setup;
 
 /// `get#BuiltInModels`: the page (AgentAdmin): `hardware`, `installedList`, `catalogList` (each with its fit mark and a
 /// catalog model's download progress), `scriptList` (the components' model scripts), `featureList`, the engine's
@@ -961,6 +1031,24 @@ pub(crate) fn remove_local_model(parameters: &Parameters, facade: &EntityFacade)
     }
 }
 
+/// `store#LocalModelFilesLocation`: where catalog model `localModelId`'s files are read from in place of its directory
+/// in the store (AgentAdmin and ML_MODEL_ADMIN): `filesLocation`, an absolute path to an existing directory outside the
+/// system's trees and the runtime (other than the models location), kept resolved; empty clears it. The engine takes
+/// it at once, restarting the model helper when what it reads changed. Out: `filesLocation`, `filesText`.
+pub(crate) fn store_local_model_files_location(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !manager() {
+        return Ok(BTreeMap::new());
+    }
+    #[cfg(feature = "ml")]
+    {
+        engine_side::files_location(parameters, facade)
+    }
+    #[cfg(not(feature = "ml"))]
+    {
+        engine_side::refuse(parameters, facade)
+    }
+}
+
 /// `load#LocalModel`: loads built-in model `localModelId` for the next caller (AgentAdmin).
 pub(crate) fn load_local_model(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !viewer() {
@@ -984,6 +1072,55 @@ pub(crate) fn unload_local_model(parameters: &Parameters, facade: &EntityFacade)
     #[cfg(feature = "ml")]
     {
         engine_side::unload(parameters, facade)
+    }
+    #[cfg(not(feature = "ml"))]
+    {
+        engine_side::refuse(parameters, facade)
+    }
+}
+
+/// `get#LocalModelSetup`: catalog model `localModelId`'s setup page (AgentAdmin): the settings its entry offers with
+/// their values, its plan at them before a load, its last load's refusal, the GPU helper it wants when that is not
+/// here, and its `LlmModel` for agents.
+pub(crate) fn get_local_model_setup(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !viewer() {
+        return Ok(BTreeMap::new());
+    }
+    #[cfg(feature = "ml")]
+    {
+        setup::get(parameters, facade)
+    }
+    #[cfg(not(feature = "ml"))]
+    {
+        engine_side::refuse(parameters, facade)
+    }
+}
+
+/// `store#LocalModelSetting`: one setting a catalog model's entry offers (AgentAdmin), `value` read as its type and
+/// checked against its range or choices, empty to clear it; it is read at the model's next load. Out: `valueText`.
+pub(crate) fn store_local_model_setting(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !viewer() {
+        return Ok(BTreeMap::new());
+    }
+    #[cfg(feature = "ml")]
+    {
+        setup::store(parameters, facade)
+    }
+    #[cfg(not(feature = "ml"))]
+    {
+        engine_side::refuse(parameters, facade)
+    }
+}
+
+/// `create#LocalModelAgentModel`: an `LlmModel` on the local endpoint for catalog chat model `localModelId`
+/// (AgentAdmin), made from its catalog entry's agent defaults; refused when one names it already. Out: `modelId`.
+pub(crate) fn create_local_model_agent_model(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !viewer() {
+        return Ok(BTreeMap::new());
+    }
+    #[cfg(feature = "ml")]
+    {
+        setup::create_agent_model(parameters, facade)
     }
     #[cfg(not(feature = "ml"))]
     {

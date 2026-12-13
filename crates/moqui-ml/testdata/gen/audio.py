@@ -1,6 +1,6 @@
 # Audio analysis's expected values (crates/moqui-ml src/audio), computed by PyTorch, torchaudio, librosa and
 # transformers' WhisperFeatureExtractor for a seeded synthetic signal. With --real, also the summary of Qwen3-ASR's
-# features of target/ml-ref/audio/fox16k.wav for the opt-in test (needs runtime/models/qwen3-asr-0.6b).
+# features of testdata/audio/fogg16k.wav, the committed reading (needs runtime/models/qwen3-asr-0.6b).
 # Run: target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/audio.py [--real]
 # CC0 1.0 Universal (see LICENSE.md).
 import json
@@ -65,7 +65,7 @@ if "--real" in sys.argv:
     from transformers import AutoFeatureExtractor
 
     real_fe = AutoFeatureExtractor.from_pretrained(os.path.join(root, "runtime/models/qwen3-asr-0.6b"))
-    wav, sr = librosa.load(os.path.join(root, "target/ml-ref/audio/fox16k.wav"), sr=None)
+    wav, sr = librosa.load(os.path.join(TESTDATA, "audio", "fogg16k.wav"), sr=None)
     assert sr == 16000
     real = real_fe(wav, sampling_rate=16000, padding=True, truncation=False, return_tensors="np")["input_features"][0]
     flat = real.reshape(-1)
@@ -76,7 +76,7 @@ if "--real" in sys.argv:
         "stride": 97,
         "samples": [round(float(v), 6) for v in flat[::97]],
     }
-    with open(os.path.join(TESTDATA, "audio", "fox16k_whisper.json"), "w") as f:
+    with open(os.path.join(TESTDATA, "audio", "fogg16k_whisper.json"), "w") as f:
         json.dump(summary, f)
         f.write("\n")
-    print("fox16k:", summary["shape"], len(summary["samples"]), "samples", file=sys.stderr)
+    print("fogg16k:", summary["shape"], len(summary["samples"]), "samples", file=sys.stderr)

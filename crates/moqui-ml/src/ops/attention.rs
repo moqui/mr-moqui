@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Scaled dot product attention (plans/Machine-Learning.md §2.1.1; §2.1.2, `F.scaled_dot_product_attention`): PyTorch's
+//! Scaled dot product attention (plans/archive/Machine-Learning.md §2.1.1; §2.1.2, `F.scaled_dot_product_attention`):
+//! PyTorch's
 //! `torch.nn.functional.scaled_dot_product_attention` for inference, fused in one native call.
 //!
 //! - `query (b, hq, sq, d)`, `key (b, hkv, skv, d)`, `value (b, hkv, skv, dv)`, or the same without the batch dim.
@@ -186,12 +187,72 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
         }
     }
 
+    // A decode step on a Vulkan GPU: candle's kernel for a few f32 queries that see every key, in two dispatches
+    // where the general path takes four; a case it does not take (a key's values not contiguous) goes the general way,
+    // and a device's failure is the error.
+    let all_keys = opts
+        .causal
+        .diagonal(sq, skv)
+        .is_none_or(|diagonal| diagonal >= skv as isize - 1);
+    // candle's limits, checked first so that no copy is made for a case it would not take.
+    let fits = groups * sq <= 16 && d <= 256 && dv <= 256;
+    if opts.attn_mask.is_none() && all_keys && dtype == DType::F32 && fits {
+        if let (Some(qc), Some(kc), Some(vc)) = (q4.as_candle(), k4.as_candle(), v4.as_candle()) {
+            if qc.device().is_vulkan() {
+                let fused = qc
+                    .contiguous()
+                    .and_then(|qc| candle_nn::ops::sdpa_decode(&qc, kc, vc, scale as f32))
+                    .map_err(tensor::Error::from)
+                    .op(OP, &all)?;
+                if let Some(out) = fused {
+                    let out = Tensor::from_candle(out).op(OP, &all)?;
+                    return if rank == 3 {
+                        out.squeeze(0).op(OP, &all)
+                    } else {
+                        Ok(out)
+                    };
+                }
+            }
+        }
+    }
+
+    // A prompt on a Vulkan GPU: candle's flash attention, with no matrix of scores; a case it does not take (a mask, a
+    // diagonal that hides every key from a query, a key's values not contiguous) goes the general way.
+    let diagonal = opts
+        .causal
+        .diagonal(sq, skv)
+        .map_or(Some(skv), |d| usize::try_from(d).ok());
+    if let (Some(diagonal), None, DType::F32) = (diagonal, opts.attn_mask, dtype) {
+        if let (Some(qc), Some(kc), Some(vc)) = (q4.as_candle(), k4.as_candle(), v4.as_candle()) {
+            if qc.device().is_vulkan() {
+                let fused = qc
+                    .contiguous()
+                    .and_then(|qc| candle_nn::ops::sdpa_prefill(&qc, kc, vc, scale as f32, diagonal.min(skv)))
+                    .map_err(tensor::Error::from)
+                    .op(OP, &all)?;
+                if let Some(out) = fused {
+                    let out = Tensor::from_candle(out).op(OP, &all)?;
+                    return if rank == 3 {
+                        out.squeeze(0).op(OP, &all)
+                    } else {
+                        Ok(out)
+                    };
+                }
+            }
+        }
+    }
+
     let compute = || -> tensor::Result<Tensor> {
         // Query heads of one key/value head side by side: (b, hkv, groups * sq, d), so one batched matmul serves the
         // group without repeating keys and values.
+        // In f32 the scale is taken on the queries, which are fewer than the scores when there are more keys than
+        // the head's width (a prefill); in half precision on the f32 scores, so that it is not rounded twice.
+        let fold = dtype == DType::F32 && skv > d;
+        let q4 = if fold { (&q4 * scale)? } else { q4.clone() };
         let qg = q4.contiguous()?.reshape((b, hkv, groups * sq, d))?;
-        let scores = matmul_strided(&qg, &k4.transpose(2, 3)?)?;
-        let mut scores = (scores.to_dtype(work)? * scale)?.reshape((b, hq, sq, skv))?;
+        let scores = matmul_strided(&qg, &k4.transpose(2, 3)?)?.to_dtype(work)?;
+        let scores = if fold { scores } else { (scores * scale)? };
+        let mut scores = scores.reshape((b, hq, sq, skv))?;
         // a causal mask every query sees all the keys under (a decode step's) changes nothing, and is not made
         let causal = opts
             .causal
@@ -203,7 +264,8 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
         if let Some(mask) = opts.attn_mask {
             scores = scores.broadcast_add(&additive_mask(mask, work)?)?;
         }
-        if causal.is_some() || opts.attn_mask.is_some() {
+        // A causal mask alone whose diagonal is not below the first key masks no row whole: no floor.
+        if causal.is_some_and(|diagonal| diagonal < 0) || opts.attn_mask.is_some() {
             // Floored at the lowest finite value, so a fully masked row is even, not NaN.
             let floor = if work == DType::F64 {
                 f64::MIN

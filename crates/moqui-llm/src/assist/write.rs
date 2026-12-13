@@ -193,7 +193,7 @@ pub(crate) fn tail_of(
     text: &str,
     surface: Surface,
 ) -> String {
-    let locale = moqui_core::user::locale().ok().flatten().unwrap_or_default();
+    let locale = moqui_core::l10n::locale();
     let mut spec = state
         .cloned()
         .unwrap_or_default()

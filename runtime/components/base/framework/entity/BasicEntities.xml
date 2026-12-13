@@ -1309,7 +1309,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="matchAllEnumId" type="id"/>
         <field name="conditionsJson" type="text-very-long"/>
         <field name="actionsJson" type="text-very-long"/>
-        <field name="matchedCount" type="number-integer"/>
+        <!-- matchedCount is EmailRuleUse's: a run of the rules writes the count, the owner the rule (plans/Data-Model-Review.md
+            D4, fault T7)
+        <field name="matchedCount" type="number-integer"/> -->
         <field name="stopProcessing" type="text-indicator"/>
         <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount" short-alias="owner">
             <key-map field-name="ownerUserId" related="userId"/></relationship>
@@ -1325,6 +1327,15 @@ along with this software (see the LICENSE.md file). If not, see
                 actionsJson, optionValue the service that does it, description its label; none in the framework -->
             <moqui.basic.EnumerationType description="Email Rule Action (an app's)" enumTypeId="EmailRuleAction"/>
         </seed-data>
+    </entity>
+    <!-- How often a rule matched, apart from the rule: each run of the rules writes it, under a lock of the rule's row so two
+        runs at once count both, and the rule row is written only by its owner (plans/Data-Model-Review.md D4, fault T7). -->
+    <entity entity-name="EmailRuleUse" package="moqui.basic.email" use="transactional" cache="never">
+        <field name="emailRuleId" type="id" is-pk="true"/>
+        <field name="matchedCount" type="number-integer"/>
+        <field name="lastMatchedDate" type="date-time"/>
+        <!-- no foreign key: a rule is deleted by its account's delete, a merge or a clean-up without it -->
+        <relationship type="one-nofk" related="moqui.basic.email.EmailRule"/>
     </entity>
     <entity entity-name="EmailOutOfOffice" package="moqui.basic.email" use="transactional" cache="never">
         <description>An account's automatic reply: sent by the receiver while enabled and between the dates, once per sender

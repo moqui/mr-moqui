@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Text to speech (plans/Machine-Learning.md §2.6, "A `speak` binding"): text spoken by the model bound to the `speak`
-//! feature, on the built-in engine ([`crate::local::LocalEngine::speak`], 24 kHz frames) or on an OpenAI-compatible
-//! endpoint (`POST <endpoint>/v1/audio/speech`, its WAV or PCM answer read as it comes).
+//! Text to speech (plans/archive/Machine-Learning.md §2.6, "A `speak` binding"): text spoken by the model bound to the
+//! `speak` feature, on the built-in engine ([`crate::local::LocalEngine::speak`], 24 kHz frames) or on an
+//! OpenAI-compatible endpoint (`POST <endpoint>/v1/audio/speech`, its WAV or PCM answer read as it comes).
 //!
 //! - [`speak_with`] speaks on one model, giving 24 kHz mono frames to a callback that can stop it: the gateway's
 //!   `/audio/speech` and [`speak`] share it.
@@ -45,8 +45,8 @@ use crate::usage::{CallRecord, CallSource};
 
 /// The feature a text to speech model is bound to.
 pub const FEATURE: &str = "speak";
-/// The longest text spoken in one call, in characters.
-pub const MAX_TEXT_CHARS: usize = 4_000;
+/// The longest text spoken in one call, in characters (the API's, which the gateway's speech route holds to too).
+pub const MAX_TEXT_CHARS: usize = moqui_ml_api::audio::MAX_SPEECH_CHARS;
 /// How long a call may take when the caller sets no limit.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 /// The most audio one call gives: ten minutes at 24 kHz. A model or endpoint that goes on past it fails the call.
@@ -71,13 +71,11 @@ pub struct Speech<'a> {
     pub speed: Option<f32>,
 }
 
-/// Whether `voice` is a plain voice id (letters, digits, `_`, `-`, `.`; 1 to 64), so it is never more than a name.
+/// Whether `voice` is a plain voice id (letters, digits, `_`, `-`, `.`; 1 to 64), so it is never more than a name: the
+/// API's rule, which the gateway's speech route holds to too.
 #[must_use]
 pub fn plain_voice(voice: &str) -> bool {
-    (1..=64).contains(&voice.len())
-        && voice
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+    moqui_ml_api::audio::plain_voice(voice)
 }
 
 /// `speech` checked: some text, at most [`MAX_TEXT_CHARS`], a plain voice and language, a speed in 0.25..=4.
@@ -807,9 +805,10 @@ pub fn speak(
     let mut encoding: Option<String> = None;
     let mut stopped = false;
     let max_ms = request.max_seconds.map(|seconds| u64::from(seconds) * 1000);
+    let opened = crate::local::Opened::default();
     let answered = crate::provider::outside_transaction(Some(&facade), &target.model.id, |ends| {
         let limit = Instant::now() + timeout;
-        let call = Call::new(Some(ends.map_or(limit, |ends| ends.min(limit))), None);
+        let call = Call::new(Some(ends.map_or(limit, |ends| ends.min(limit))), None).noting(&opened);
         speak_with(
             &target,
             &speech,
@@ -830,6 +829,7 @@ pub fn speak(
     })
     .map_err(|error| SpeechError::new("refused", error.message()))
     .and_then(|answered| answered);
+    record.opened(&opened);
     let answered = match (answered, encoding) {
         (Err(error), _) => Err(error),
         (Ok(_), Some(error)) => Err(SpeechError::new(

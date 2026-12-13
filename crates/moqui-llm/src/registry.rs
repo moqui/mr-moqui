@@ -354,7 +354,12 @@ impl Registry {
             }
             if let Some(text) = text_of(row, "apiConfigJson") {
                 match json_object(&text) {
-                    Ok(patch) => model.api_config = Some(patch),
+                    Ok(mut patch) => {
+                        if let Some(problem) = crate::conf::take_cache_key_flag(&mut patch) {
+                            self.problems.push(format!("LlmModel {id} apiConfigJson: {problem}"));
+                        }
+                        model.api_config = Some(patch);
+                    }
                     Err(problem) => self
                         .problems
                         .push(format!("LlmModel {id} apiConfigJson: {problem}; it is left out")),
@@ -413,6 +418,7 @@ impl Registry {
             if let Some(on) = flag_of(row, "sideCalls") {
                 behavior.no_side_calls = !on;
             }
+            set_some(&mut behavior.prompt_cache_key, flag_of(row, "promptCacheKey"));
             set_some(
                 &mut model.chars_per_token,
                 decimal_of(row, "charsPerToken").and_then(|value| value.to_string().parse().ok()),
@@ -475,8 +481,8 @@ impl Registry {
     }
 
     /// Whether a tier or a fallback for an unreachable endpoint may pick `model`: not one on the built-in engine
-    /// (protocol `local`), which embeds, classifies and speaks but does not chat yet (plans/Machine-Learning.md §2.2,
-    /// M11); such a model is reached by a binding or its id.
+    /// (protocol `local`), which embeds, classifies and speaks but does not chat yet (plans/archive/Machine-Learning.md
+    /// §2.2, M11); such a model is reached by a binding or its id.
     fn chats(&self, model: &ModelConf) -> bool {
         self.endpoints
             .get(&model.endpoint)

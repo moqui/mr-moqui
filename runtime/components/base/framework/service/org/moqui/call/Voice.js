@@ -36,7 +36,7 @@ const LIMIT_LOCK = 'moqui.call.CallLimitLock'
 /** The key a phone presses to acknowledge the recording notice (docs/interfaces/Call-Recording.md). */
 const PHONE_ACK_KEY = '1'
 /** The notices a phone leg hears as a prompt (moqui-host src/sip/prompt.rs). */
-const PHONE_NOTICES = ['recording', 'recordingAck', 'captions']
+const PHONE_NOTICES = ['recording', 'recordingAck', 'captions', 'transcript', 'transcriptAck', 'assist']
 /** The legs a SIP engine carries. */
 const PHONE_LEGS = ['CltPstn', 'CltSipDevice']
 /** A node with no heartbeat in this long is not up. */
@@ -631,19 +631,51 @@ function noteLeg(p) {
 }
 
 /**
- * Keys a phone pressed. PHONE_ACK_KEY acknowledges the recording notice when the call's recording asks for that
- * (CallRecordingServices.ack#LegRecordingNotice); otherwise keys are the call's own and nothing is kept.
+ * The notices that wait for this phone leg's PHONE_ACK_KEY: the call's recording's and its kept transcript's, each only
+ * when it asks for acknowledgements and the leg heard it and has not answered (or withdrew), with when it heard it.
+ */
+function waitingNotices(callSessionId, callLegId) {
+  const waits = (consent) => !!consent && consent.ackRequired === 'Y' && (!consent.ackDate || !!consent.withdrawnDate)
+  const waiting = []
+  const recording = Array.from(find('moqui.call.CallRecording').condition('callSessionId', callSessionId)
+    .condition('statusId', 'in', ['CrsRecording', 'CrsPaused']).orderBy('-startedDate').limit(1).list())[0]
+  const recordingConsent = recording && recording.ackRequired === 'Y'
+    ? one('moqui.call.CallRecordingConsent', { callRecordingId: recording.callRecordingId, callLegId }) : null
+  if (waits(recordingConsent)) waiting.push({ kind: 'recording', noticeMs: ms(recordingConsent.noticeDate) || 0 })
+  const captions = one('moqui.call.CallCaptions', { callSessionId })
+  const transcriptConsent = captions && captions.transcriptOn === 'Y' && captions.transcriptAckRequired === 'Y'
+    ? Array.from(find('moqui.call.CallTranscriptConsent').condition({ callSessionId, callLegId,
+      transcriptStartedDate: captions.transcriptStartedDate }).limit(1).list())[0] : null
+  if (waits(transcriptConsent)) waiting.push({ kind: 'transcript', noticeMs: ms(transcriptConsent.noticeDate) || 0 })
+  return waiting
+}
+
+/**
+ * Keys a phone pressed. PHONE_ACK_KEY answers one notice: of those that wait for it (the recording's,
+ * CallRecordingServices.ack#LegRecordingNotice; a kept transcript's, CallCaptionServices ack#LegTranscriptNotice), the
+ * one whose prompt the phone heard last, the recording's when both came at once. When the other still waits, its prompt
+ * plays again, so the caller hears what the next 1 answers. Otherwise keys are the call's own and nothing is kept.
  */
 function phoneKeys(p) {
   if (!String(p.digits || '').includes(PHONE_ACK_KEY)) return {}
-  ec.service.sync().name('org.moqui.call.CallRecordingServices.ack#LegRecordingNotice')
-    .parameters({ callSessionId: p.callSessionId, callLegId: p.callLegId }).disableAuthz().call()
+  const waiting = waitingNotices(p.callSessionId, p.callLegId)
+    .sort((a, b) => b.noticeMs - a.noticeMs || (a.kind === 'recording' ? -1 : 1))
+  if (!waiting.length) return {}
+  const answered = waiting[0]
+  const service = answered.kind === 'recording' ? 'org.moqui.call.CallRecordingServices.ack#LegRecordingNotice'
+    : 'org.moqui.call.CallCaptionServices.ack#LegTranscriptNotice'
+  ec.service.sync().name(service).parameters({ callSessionId: p.callSessionId, callLegId: p.callLegId }).disableAuthz().call()
+  for (const other of waiting.slice(1)) {
+    ec.service.sync().name('org.moqui.call.VoiceServices.notify#PhoneLeg')
+      .parameters({ callLegId: p.callLegId, notice: other.kind + 'Ack' }).disableAuthz().call()
+  }
   return {}
 }
 
 /**
  * A call's notice to a phone leg, as the SIP engine of its node plays it (docs/interfaces/SIP.md, "Notices"): recording
- * (the recording tone), recordingAck (the tone that asks for PHONE_ACK_KEY) or captions. One path for every notice a
+ * (the recording tone), recordingAck (the tone that asks for PHONE_ACK_KEY), captions, transcript, transcriptAck or
+ * assist (Assist listens, plans/archive/Machine-Learning.md §2.8). One path for every notice a
  * browser sees as an rtc frame; a leg that is not an answered phone leg here is skipped (notified false).
  */
 function notifyPhoneLeg(p) {

@@ -216,6 +216,7 @@ impl<L: ScreenLink> AppView<L> {
         if !self.session.mouse_on() {
             return false;
         }
+        self.session.forget_placed();
         let (column, row) = (mouse.column, mouse.row);
         match mouse.kind {
             MouseKind::WheelUp | MouseKind::WheelDown => {

@@ -5,8 +5,8 @@ also covers connecting instances to each other: PASS servers to a BOSS server, a
 group server. The first sections give the steps for the common cases; the sections after them have the detail. Building
 and the build packages are in [Build-Test](Build-Test.md).
 
-- [Quick start](#quick-start): develop on your machine, run one production server, deploy a single binary, run in a
-  container
+- [Quick start](#quick-start): develop on your machine, run one production server, deploy a single binary, run the
+  ML helper on a GPU machine, run in a container
 - [Everyday commands](#everyday-commands)
 - [Choose a topology](#choose-a-topology)
 - [Production checklist](#production-checklist)
@@ -121,16 +121,19 @@ A binary built with the production runtime in it ([Built-in runtime files](#buil
 deployment: no archive to unpack, and an upgrade is a new binary. On the build machine:
 
 ```sh
-./moq archive --binary --embed-opensearch   # moqui-YYYYMMDD.gz and moqui-YYYYMMDD.sha256
+./moq archive --binary --embed-opensearch   # moqui-YYYYMMDD.gz, moqui-YYYYMMDD.sha256, moqui-YYYYMMDD-ml-helper.gz
 ```
 
 `--binary` builds with `--embed production` (every base and add-on component in `runtime/components`, less tests and
-plans); `--embed-opensearch` and `--embed-chromium` add those programs when the server has none of its own. On the
+plans); `--embed-opensearch` and `--embed-chromium` add those programs when the server has none of its own. The
+built-in engine's helper (local models) is a program of its own, gzipped beside the binary for a package with the
+engine; it goes beside `moqui`. On the
 server, as in [Run one production server](#run-one-production-server) with the binary in place of the archive:
 
 ```sh
 sudo install -d -o moqui -g moqui /opt/moqui /etc/moqui
 gunzip -c moqui-20261114.gz | sudo install -o root -g root -m 755 /dev/stdin /opt/moqui/moqui
+gunzip -c moqui-20261114-ml-helper.gz | sudo install -o root -g root -m 755 /dev/stdin /opt/moqui/moqui-ml-helper
 sudo install -o moqui -g moqui -m 644 moqui-20261114.sha256 /opt/moqui/embedded.sha256
 sudo tee /etc/moqui/environment > /dev/null <<'EOF'
 MOQUI_RUNTIME=/opt/moqui
@@ -144,6 +147,34 @@ OpenSearch when it is used, into `/opt/moqui/install/`, and reads every other fi
 `embedded.sha256` there it checks the binary against it first and does not start when a part differs; where settings
 come from the environment, set `MOQUI_EMBEDDED_SHA256_RUNTIME` and the others instead (`moqui embedded checksum --env`
 prints them). Put an edited conf or a changed file on disk and it is used in place of the built-in one.
+
+### Run the ML helper on a GPU machine
+
+The built-in engine's helper is also a download of its own ([Build-Test, The ML
+helpers](Build-Test.md#the-ml-helpers)): `moqui-ml-helper-<version>-<os>-<arch>-<kind>.tar.gz` (`.zip` on Windows),
+`vulkan` (Linux and Windows: the CPU and a GPU through Vulkan), `metal` (macOS) or `cuda` (NVIDIA), each with its
+`.sha256`. It serves local models in OpenAI's API to a server, or any client, on another machine ([Ml-Helper,
+Standalone](interfaces/Ml-Helper.md#standalone)). The same release's `vulkan` helper also goes beside a server's
+`moqui` built without `glslc`, as `moqui-ml-helper`, and its `cuda` one beside any, as `moqui-ml-helper-cuda` (a
+helper of another build is used with a warning, one of another protocol refused: [Built-in models, The helper
+process](ai/Built-In-Models.md#the-helper-process)). On the GPU machine:
+
+```sh
+sha256sum -c moqui-ml-helper-0.1.0-linux-x86_64-vulkan.tar.gz.sha256    # macOS: shasum -a 256 -c
+tar -xzf moqui-ml-helper-0.1.0-linux-x86_64-vulkan.tar.gz && cd moqui-ml-helper-0.1.0-linux-x86_64-vulkan
+openssl rand -hex 32 > keys.txt && chmod 600 keys.txt                    # one key a line, one for each server
+# helper.toml: models-location, the [[model]]s to offer, listen = "0.0.0.0:8090", keys = "keys.txt", tls-cert, tls-key
+./moqui-ml-helper pull qwen3-4b-q4_k_m --config helper.toml
+./moqui-ml-helper list --config helper.toml
+./moqui-ml-helper serve --config helper.toml
+```
+
+The download's `README.txt` says the same, with what the helper needs installed (the Vulkan loader and the GPU's
+driver; for CUDA the driver and the toolkit's runtime libraries) and its `THIRD-PARTY-NOTICES.txt` the licences of
+what it links. Off loopback it serves only with keys, and on Linux only under Landlock and seccomp (on macOS and
+Windows with `--allow-unconfined`); give it TLS or put a reverse proxy in front of it. The server names it as an
+endpoint of the `chat-completions` protocol ([Ml-Helper, A server on a remote
+helper](interfaces/Ml-Helper.md#a-server-on-a-remote-helper)).
 
 ### Run in a container
 
@@ -223,7 +254,8 @@ what is not built ([Edge-Node2 §3](../plans/archive/Edge-Node2.md#3-topologies)
 - **Package**: Maximal for embedded Postgres, or Enterprise for an external database. Debug, and the default `--release`
   build of Maximal, carry the dev tools (the file watcher, Dev AIDE): they open only on a dev instance, and the server
   warns at start when it finds them on a production one. A production image leaves them out: `./moq build --enterprise`,
-  or Maximal without them (`cargo build --profile release --no-default-features -F maximal -p moqui`)
+  or Maximal without them (`cargo build --profile release --no-default-features -F maximal -p moqui`, with `cargo
+  build --release -p moqui-ml-helper` for the built-in engine's helper beside it)
   ([Packaging](Build-Test.md#packages), SEC-OUT-14). `podman/build.sh` builds the default `--release`, with the dev
   tools: for a production image build Maximal without them first, as above, and then run `podman/build.sh --nobuild`,
   which packs `target/release/moqui` as it is (SEC-OUT-90).
@@ -759,7 +791,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | Setting | Default | What it does |
 |---|---|---|
 | `instance@purpose` | `production` (`dev` in the dev conf) | `production`, `dev` or `test`. Only `dev` loads the dev components (Dev AIDE, the example component); the Desktop app's tray item Developer tools sets it for its node. A start on a database made with another purpose finds their seed data missing (the first record of each one's first seed file): a `dev` start loads their seed, seed-initial and install data then; any other start only names them, for System › Components › Load Data |
-| `instance@default-locale`, `instance@default-time-zone`, `entity-facade@database-time-zone` | `en_US`, `UTC`, `UTC` | |
+| `instance@default-locale`, `instance@default-time-zone`, `entity-facade@database-time-zone` | `en_US`, `UTC`, `UTC` | The system's defaults, set only here (System › Configuration; a restart applies them): the locale of a person who has chosen none and whose browser names none, and of a job, phone prompt or other work with no person; the zone of a person who has chosen none, and of the server's own work, ServiceJob crons included (never the machine's zone). Times are stored in the database zone |
 | `webapp-list/webapp[webroot]@http-host` | empty: the request's host | The host in generated URLs |
 | `webapp-list/webapp[webroot]@http-bind` | empty: every address | The address the HTTP and HTTPS listeners bind; `127.0.0.1` keeps them on the machine |
 | `webapp-list/webapp[webroot]@http-port` | empty: 8080 | The HTTP port in generated URLs |
@@ -806,7 +838,11 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `media-server/turn-server@enabled`, `media-server/turn-server@port`, `media-server/turn-server@tls-port`, `media-server/turn-server@tls443-host`, `media-server/turn-server@public-host`, `media-server/turn-server@auth-secret`, `media-server/turn-server@external-urls`, ... | `false`, `3478`, empty (5349 by convention), empty; the secret generated | The embedded TURN server, on while its switch is true and call media runs (an empty port leaves that transport closed), or coturn instead ([TURN](interfaces/TURN.md)); applies while the server runs |
 | `calls/recording@enabled`, `calls/recording@ack-required`, `calls/recording@policy-revision` | `false`, `false`, `1` | Call recording by a call's host, with a notice to every leg, and whether each leg must acknowledge it ([Call recording](interfaces/Call-Recording.md)) |
 | `calls/recording@retention-days` | `90` | Recordings are deleted this long after they start; `0` keeps them |
+| `calls/transcript@ack-required`, `calls/transcript@prompt-audio`, `calls/transcript@prompt-text` | `false`, empty, empty | A transcript the hosts keep of a call ([Call recording, Transcripts](interfaces/Call-Recording.md#transcripts)): whether each leg must acknowledge its notice (nothing is kept until every current leg has; a phone presses 1), and what a phone hears after the transcript tone |
+| `calls/assist@prompt-audio`, `calls/assist@prompt-text` | empty, "Assist is listening: the hosts, and the members they choose, can ask it by name" | What a phone leg hears after the Assist tones when Assist starts listening in its call, or when it joins while Assist listens ([Call recording, The notice and consent](interfaces/Call-Recording.md#the-notice-and-consent)); empty both: the tones alone |
+| `calls/transcript@max-file-mb`, `calls/transcript@workers`, `calls/transcript@file-job-days` | `256`, `1`, `7` | The most of a file or recording segment speech to text reads into memory at once (a larger WAV or Ogg Opus goes through the media helper, cut to fit, else is refused); the recordings transcribed at once, and as many files; and how long a file's transcript, made and not saved, is kept for its requester |
 | `llm-facade/constitution@compact-below-tokens` | `49152` | A model whose context window is under this gets the Constitution's rule titles in its prompt and reads a rule with the `rule` tool ([Constitution](ai/Constitution.md#agent-runs)); `0` always writes the whole text |
+| `llm-facade/limits@max-steps`, `llm-facade/limits@user-max-steps`, `llm-facade/limits@max-run-seconds`, `llm-facade/limits@user-daily-tokens` | `100`, `400`, `1800`, `10000000` | An agent run's turns (its steps, and a standard model's tool calls) when its agent sets none; the most a user's Turns allowed may give their drawer and terminal runs (0 none); a run's working seconds; a user's tokens a day when no `LlmQuota` row applies (0 none). A drawer or terminal run at a limit asks whether to go on ([Assist, Turns and the window](ai/Assist.md#turns-and-the-window)) |
 | `llm-facade/retention@conversation-days`, `llm-facade/retention@run-days` | `365`, `90` | Agent conversations are deleted this long after their last message, and runs with no conversation this long after they ended, with what they wrote (`clean#AgentData`, daily; [Assist](ai/Assist.md#post-archive)); `0` keeps them |
 | `calls/recording@queue-frames`, `calls/recording@segment-mb`, `calls/recording@segment-minutes`, `calls/recording@max-mb` | `4096`, `64`, `30`, `2048` | The recorder's queue, when a file is cut into the next segment, and where a recording stops |
 | `calls/recording@prompt-audio`, `calls/captions@prompt-audio` | empty | WAV files a phone leg hears after the recording and captions tones ([SIP, Notices](interfaces/SIP.md#notices)) |
@@ -818,6 +854,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `calls/presenter@server-url`, `calls/presenter@max-sessions` | empty, `2` | The origin the worker's browser opens this server at (empty: `https://localhost` and the HTTPS port); the sessions a child worker runs at once |
 | `calls/presenter@act-preview-ms`, `@idle-minutes`, `@max-minutes`, `@no-host-minutes`, `@failure-limit` | `600`, `30`, `240`, `5`, `3` | The pointer's moment before an act; the stops of an idle, long, hostless or failing presenter |
 | `calls/presenter@external-allow`, `calls/presenter@external-block` | empty | With external sites on (not built yet), the only domains reachable, and the domains refused |
+| `calls/presenter@mcp-hold-minutes` | `5` | An MCP client's hold on a presenter (the `present` tool, [MCP](ai/MCP.md#discovery-and-the-tools)) is let go after this long with no call of it, so the call's queue goes on |
 | `sip-server@enabled`, `sip-server@port`, `sip-server@host`, `sip-server@tls-port`, `sip-server@tls-host`, `sip-server@rtp-ports`, `sip-server@rtp-host`, `sip-server@public-address`, `sip-server@tls-ca-file` | `false`, `5060`, `127.0.0.1`, empty (5061 by convention), `sip-server@host`, `20000-20999`, `sip-server@host`, empty, the system bundle | Phone calls over SIP trunks ([SIP](interfaces/SIP.md)), on while its switch is true and only beside call media; an empty port leaves that transport closed; the public address is what trunks are told in Contact and SDP; applies while the server runs (a change starts the engine again, ending its calls) |
 | `sip-server@stun-server` | empty | A STUN server (`host` or `host:port`, 3478 by default) that gives a Jingle call's media a server-reflexive candidate behind a NAT ([SIP, Calls by Jingle](interfaces/SIP.md#calls-by-jingle-jmp-not-yet-verified)); none when empty; read at each call |
 | `channels@webhooks-enabled`, `channels@webhook-max-bytes` | `false`, `262144` | The chat bridges' routes a provider calls: `POST /channels/{chatBridgeId}/webhook` (its body at most this many bytes) and `GET /channels/{chatBridgeId}/media/{token}` ([SMS](interfaces/SMS.md)); the switch applies while the server runs |
@@ -830,7 +867,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `chat/mesh@tcp-public-hosts` | `false` | Whether a mesh radio's TCP host may be any address; `false` keeps it to loopback and private addresses, as a TCP companion radio has no authentication and anyone on its network can use it ([Chat-Mesh](interfaces/Chat-Mesh.md#radios)) |
 | `chat/mesh@admin-commands` | `off` | Commands from a bridged sender, a registered mesh address ([Chat-Commands, Admin over a mesh](tools/Chat-Commands.md#admin-over-a-mesh)): `off` none, `registered` the registered commands only, `admin` also the command line's commands and `assist` inside an unlocked admin session (said in the log at start); any other value is `off`, logged as an error |
 | `chat/mesh@admin-session-minutes`, `chat/mesh@confirm-seconds` | `10`, `60` | How long an admin session a registered address unlocked lasts, and how long a changing command over a mesh waits for its confirmation number |
-| `chat/mesh@helper-command` | `mr-gpl-helper` | The program that drives a radio running Meshtastic, by default `mr-gpl-helper` beside the server's own executable, else on the `PATH`; any other value is used as it is, a name on the `PATH` or a path (a program alone: no arguments are read from it): mr-gpl-helper, GPL-3.0, installed separately and started as a process, never linked ([optional services](#optional-services), [Chat-Mesh](interfaces/Chat-Mesh.md#a-radio-running-meshtastic)) |
+| `chat/mesh@helper-command` | `moqui-gpl-helper` | The program that drives a radio running Meshtastic, by default `moqui-gpl-helper` beside the server's own executable, else on the `PATH`; any other value is used as it is, a name on the `PATH` or a path (a program alone: no arguments are read from it): moqui-gpl-helper, GPL-3.0, installed separately and started as a process, never linked ([optional services](#optional-services), [Chat-Mesh](interfaces/Chat-Mesh.md#a-radio-running-meshtastic)) |
 | `chat@groupme-node-max` | `50` | The most GroupMe bridges one node holds the push connections of; the others go to other nodes ([GroupMe](interfaces/GroupMe.md#how-it-works)) |
 | `channels@public-url`, `channels@media-key`, `channels@media-minutes` | empty, generated, `60` | The https base a provider reaches this server at, for the files of an MMS that goes out (none without it), the key their addresses are signed with, and how long one works |
 | `channels/edge-limits@webhooks-per-minute`, `channels/edge-limits@webhooks-per-client-minute`, `channels/edge-limits@unverified-max-bytes`, `channels/edge-limits@unverified-waiting` | `600`, `120`, `32768`, `500` | On an edge node, for a bridge whose provider signs with a secret it does not hold (the local node checks them): the webhooks a minute it queues for the bridge and from one client address, the largest body, and how many of the bridge's may wait; past them 413 or 429 |
@@ -880,16 +917,24 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `logging@level`, `logging@dir` | `info`, `runtime://log` | The console level, and the directory of `moqui.log` and `moqui-error.log` |
 | `logging@request-log` | `false` | `true` logs one line per HTTP request (`moqui_host::request_log`): method, redacted path, status, time, user, client address and route, no query and no headers; for tracing a client's failing calls |
 | `resource-facade@trash-days` | `30` | How long a `dbresource://` file or folder a user deleted waits in its trash (the root's or a drive's) before `purge_ResourceTrash_daily` deletes it for good (0 keeps it until emptied) ([Revision-Management](data/Revision-Management.md#trash)) |
+| `resource-facade@script-heap-cap-mib` | `64` | Each thread's script runtime's heap cap in MiB (1 to 65536), read once; a script past it fails with `out of memory`. `moqui.script.heap_peak` ([Monitoring](tools/Monitoring.md)) gives each ServiceJob run's peak |
 | `resource-facade@script-recheck` | `false` | `true` has a production server check its script files' modified times as a development one does, so a deploy of script files only needs no restart |
 | `search-facade@backend` | `postgres` | `postgres` or `opensearch` ([search](#search)) |
 | `example_disabled` (a property its `component.xml` reads) | `false` | `true` leaves out the example component and its gallery on a dev instance |
 | `demo_disabled` (a property its `component.xml` reads) | `true` | `false` loads the demo lock-down on a dev instance; a demo server names the component in its conf instead |
 | `llm-facade/endpoint[default]@url`, `llm-facade/endpoint[default]@api-key`, `llm-facade/model[default]@name` | `https://api.openai.com`, empty, empty | The default model endpoint for Assist and the LLM services (the dev conf points it at `http://127.0.0.1:1234`) |
 | `llm-facade/endpoint[local]` | protocol `local`, no URL | The built-in engine ([Built-in models](ai/Built-In-Models.md#the-engine-in-the-facade)): a model on it (its `name` a catalog model's id, such as `qwen3-embedding-0.6b`) is answered in the server's process and bound to features as any other; none is by default. A name of `fake` or `fake:…` is the fake engine of the tests; any other answers `notBuiltIn` without the `ml` build feature (Lite), and `notDownloaded` until its files are in `ml@models-location` |
-| `ml@enabled`, `ml@engine`, `ml@device`, `ml@isolation` | `true`, `candle`, `auto`, `in-process` | The built-in engine ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings)), read at boot: `false` answers `notBuiltIn` for every local model; the tensor engine is `candle` or `burn` (a build with the `burn` feature); the device is `cpu`, `metal`, `cuda`, `vulkan` or `auto` (the best the build has: on candle CUDA in a cuda build, else Metal, which every macOS build has, else the CPU; on burn CUDA, then Vulkan, then Metal, then Flex); `worker` isolation is later |
+| `ml@enabled`, `ml@engine`, `ml@device`, `ml@isolation` | `true`, `auto`, `auto`, `in-process` | The built-in engine ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings)), read at boot: `false` answers `notBuiltIn` for every local model; the tensor engine is `auto` (each session on the engine its device needs: the CPU on candle's, Vulkan on Burn's) or `candle` or `burn` for every session (burn in a helper built with the `burn` feature, its CPU Flex); the device is `cpu`, `metal`, `cuda`, `vulkan` or `auto` (the best GPU the helper has, else the CPU); `worker` isolation is later |
 | `ml@models-location`, `ml@model-roots` | `models`, empty | The model store (relative to the runtime: `runtime/models/<id>/`, as `hf download --local-dir` lays it out) and a comma list of other directories a model may be added from by hand. Writable by the server's account alone, as `runtime/db` is, and on no volume another machine or user writes: the weights decide the models' answers, and on the Burn engine's GPUs its `.kernels` holds compiled code the GPU runs ([Built-in models, The store](ai/Built-In-Models.md#the-store)); several servers do not share one |
 | `ml@download` | `ask` | How catalog models arrive: `ask` (an administrator runs `moqui models fetch <id>`), `auto` (fetched in the background at first use; calls answer `notDownloaded` until done) or `never` (air-gapped: copy the files in) |
 | `ml@threads`, `ml@max-concurrent`, `ml@max-memory-mb`, `ml@idle-unload-minutes` | `0`, `4`, `0`, `30` | Compute threads (0: candle's own count, `RAYON_NUM_THREADS` else the physical or performance cores, when that leaves at least two logical cores free, else half the logical cores; a number set here works best at candle's count or a divisor of it; candle's element-wise operations run on threads of its own, sized by `CANDLE_NUM_THREADS` else `RAYON_NUM_THREADS` else the physical cores, so to leave cores free set both in the server's environment), session threads, what loaded models may hold in all (0: no cap beyond the free memory, against which every load is checked) and how long a model with no caller stays loaded |
+| `media@enabled`, `media@helper-command` | `true`, `moqui-gpl-helper` | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side)): video and audio probed, thumbnailed and transcoded by `moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg ([optional services](#optional-services)). Read at each job. The program is found as `chat/mesh@helper-command`'s is: beside the server's own executable, else on the `PATH`; any other value is used as it is (a program alone). With `enabled` on and no helper answering, the readiness check `media.helper` names it under Needs attention; without the `media` build feature (Lite), without a helper, or with `enabled` false, `org.moqui.media.MediaServices` answers `notAvailable` |
+| `media@workers`, `media@threads`, `media@queue` | `2`, `0`, `32` | The helpers (each a long-running process, one job at a time), the threads a job may use (0: FFmpeg's own count), and the jobs that may wait for a helper (past it a job is refused `busy`) |
+| `media@job-timeout-seconds`, `media@memory-limit-mb`, `media@max-input-mb` | `1800`, `4096`, `4096` | A job's time limit (also its longest wait in the queue; a job with no progress for a minute is stuck), a helper's memory limit (set on itself where the system enforces one, Linux; elsewhere the server reads its resident memory and ends it past the limit), and the most a source may be (every source is copied into `runtime/tmp/media/<job>` first, the one directory the helper may reach). Past a limit, or on a crash, the helper is ended, its job failed, and it starts again |
+| `media@hwaccel`, `media@web-format` | `none`, `webm` | The hardware video the helper may use (`none`, `auto`, or a comma list of `vaapi`, `cuda`, `videotoolbox`), and what `web-video` and `web-audio` are made as: `webm` (VP9 and Opus, MP3 for audio; royalty-free, what the shipped helper makes) or `mp4` (H.264 and AAC, M4A), taken only from a helper built with them |
+| `media@variant-location`, `media@variant-days` | `runtime://tmp/media-variant`, `30` | Where variants and thumbnails are kept (by a hash of the source's location and version and of what was made, so a new version gets a new one) and for how long from when each was made (`expire_MediaVariants_daily`) |
+| `media@variants-at-upload`, `media@stream-sessions` | `false`, `4` | A drive file's `web-video` or `web-audio` variant made at upload, when a browser may not play it, rather than at its first play (asynchronously; plans/archive/Media.md M3), and the streaming sessions at once (M10) |
+| `media/preset[name]` | none | An admin's own preset (plans/archive/Media.md §2.2): `name`, `container`, `video-codec`, `audio-codec`, `options` (`name=value` pairs apart by spaces) and `filter`, FFmpeg's own options set in the conf only, never from a request; a request names it by its name. It is sent in each helper's hello, held to the codecs the helper was built with and to the job's directories |
 | `llm-facade@default-model`, `llm-facade/endpoint[anthropic]@api-key` | `default`, empty | The model of every feature whose `bind` names none (Assist, titles, summaries, classify, AI fields in the default conf), and in the dev conf the Claude API key of its `claude-haiku` model (Claude Haiku 5.5); `moqui_conf__llm_facade__default_model=claude-haiku` with `moqui_conf__llm_facade__endpoint__ANTHROPIC__api_key` in `runtime/.env` puts the dev instance's features on Claude. The startup report's LLM line names the model Assist is on |
 
 The database settings are in [Database and search](#database-and-search), and the cluster settings in
@@ -1945,6 +1990,81 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
+   The check never changes a column's type or a table's key, so the changes of December 2026 are made by hand on a
+   database made before them. On Postgres:
+
+   ```sql
+   ALTER TABLE git_deployment ALTER COLUMN fetch_token_hash TYPE TEXT;
+   DROP TABLE terminal_os_account; DROP TABLE terminal_session_share;
+   ```
+
+   On MySQL, the same with `MODIFY COLUMN fetch_token_hash VARCHAR(255)`, and `business_dataset`'s `field_seq_ids` and
+   `condition_seq_ids` to `TEXT` (Postgres keeps every text field as `TEXT` already).
+
+   The two terminal tables are made again at the next start, keyed by the user's id; name the OS accounts again
+   ([Terminal](ui/Terminal.md#os-accounts)).
+
+   Later in December 2026 (plans/Data-Model-Review.md, the third round of faults), on Postgres: the git object ids
+   wide enough for SHA-256 (the `git_*` tables are in the content database), the SMS day counts' key, and the login
+   history keyed by an id of its own, its rows kept:
+
+   ```sql
+   -- content database
+   ALTER TABLE git_repository ALTER COLUMN head_commit_id TYPE TEXT;
+   ALTER TABLE git_object ALTER COLUMN object_id TYPE TEXT, ALTER COLUMN delta_base_id TYPE TEXT;
+   ALTER TABLE git_ref ALTER COLUMN object_id TYPE TEXT;
+   ALTER TABLE git_commit_push ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE git_update_ref ALTER COLUMN old_object_id TYPE TEXT, ALTER COLUMN new_object_id TYPE TEXT;
+   ALTER TABLE git_commit_status ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE git_merge_request ALTER COLUMN head_commit_id TYPE TEXT, ALTER COLUMN base_commit_id TYPE TEXT,
+       ALTER COLUMN merge_commit_id TYPE TEXT;
+   ALTER TABLE git_merge_request_reviewer ALTER COLUMN reviewed_commit_id TYPE TEXT;
+   ALTER TABLE git_pipeline_run ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE git_ci_environment ALTER COLUMN last_commit_id TYPE TEXT;
+   ALTER TABLE git_deployment ALTER COLUMN commit_id TYPE TEXT;
+   -- main database
+   ALTER TABLE deployed_component ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE deployed_component_attestation ALTER COLUMN commit_id TYPE TEXT, ALTER COLUMN deployed_commit_id TYPE TEXT;
+   ALTER TABLE deployed_component_history ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE smithy_repository ALTER COLUMN component_commit_id TYPE TEXT;
+   ALTER TABLE smithy_merge_request ALTER COLUMN agreement_commit_id TYPE TEXT;
+   ALTER TABLE smithy_agreement_signature ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE smithy_run_approval ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE work_effort_git_commit ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE work_effort_git_ref ALTER COLUMN object_id TYPE TEXT;
+   ALTER TABLE communication_event_git_anchor ALTER COLUMN commit_id TYPE TEXT;
+   ALTER TABLE sms_send_count ALTER COLUMN counter_key TYPE VARCHAR(255);
+   -- the login history: moved aside before the start, which makes the table again, and copied back after it
+   ALTER TABLE user_login_history RENAME TO user_login_history_old;
+   ```
+
+   After the start:
+
+   ```sql
+   INSERT INTO user_login_history (user_login_history_id, user_id, from_date, thru_date, visit_id, successful_login)
+   SELECT 'ULH' || row_number() OVER (ORDER BY from_date), user_id, from_date, thru_date, visit_id, successful_login
+     FROM user_login_history_old;
+   DROP TABLE user_login_history_old;
+   ```
+
+   On MySQL the same columns, each with `MODIFY COLUMN ... VARCHAR(255)`. Three things are no longer read, and are left as
+   they are: a repository's old push mirror (`git_repository.push_mirror_remote_id`; give it a push mirror on its
+   screen instead, which `GitRepositoryMirror` keeps), an email rule's `matched_count` (the counts start again in
+   `email_rule_use`), and an XMPP block of a JID of this server (`xmpp_blocked_jid` rows of the server's domain: block
+   the person again, from the XMPP app or in chat, which keep one list now).
+
+   From mid December 2026 the system's default locale and time zone are only the conf's `instance@default-locale` and
+   `instance@default-time-zone` (System › Configuration). A ServiceJob cron, a job's times and the other work of the
+   server with no person are read in `instance@default-time-zone` (`UTC` unless the conf names another), no longer in
+   the machine's zone: to keep crons at the machine's local hours, set `moqui_conf__instance__default_time_zone` (or
+   `default-time-zone` on the `instance` element) to the machine's zone. The instance preferences Default locale and
+   Default time zone are gone; their rows are not read, and are removed by hand (any database):
+
+   ```sql
+   DELETE FROM instance_preference WHERE setting_key IN ('instance.defaultLocale', 'instance.defaultTimeZone');
+   DELETE FROM instance_setting WHERE setting_key IN ('instance.defaultLocale', 'instance.defaultTimeZone');
+   ```
+
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 
 ### Optional services
@@ -1954,8 +2074,10 @@ A deploy marker for the dashboards can be posted from the upgrade script ([Monit
 | PDF | Chromium: `./moq chromium-download` into `runtime/chromium`, or `screen-facade/pdf@chromium-path`. The server starts without it, and PDF is unavailable |
 | OpenSearch | [Search](#search) |
 | Outbound mail | SMTP through a `moqui.basic.email.EmailServer` record; every package has it |
+| Local models on a GPU | The built-in engine's default helper, `moqui-ml-helper`, comes beside `moqui` in every package with the engine (archives, `--binary`'s `-ml-helper.gz`, the images, the desktop app): the CPU, Metal on a Mac, and a GPU through candle's Vulkan (AMD, Intel, NVIDIA) where it was built with `glslc`, which `./moq build` warns of when it is missing. The CUDA helper is optional and installed beside it: `moqui-ml-helper-cuda` (NVIDIA, candle's CUDA), built with `./moq build --ml-helper cuda` where the GPU and its toolkit are ([Build-Test, The ML helpers](Build-Test.md#the-ml-helpers)), or taken from its download; a server built without `glslc` takes the `vulkan` download's helper in place of its own, and a GPU in another machine serves it through the helper's download there ([Run the ML helper on a GPU machine](#run-the-ml-helper-on-a-gpu-machine)); what each needs installed to run is in [Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process). `ml@helper` `auto` takes the CUDA helper when its GPU works, else the default helper, whose `ml@device` `auto` takes a discrete Vulkan GPU, else an integrated one that beat the CPU in its probe, else the CPU |
 | Inbound mail | IMAP polling, or the SMTP listener behind a gateway ([Mail-Inbound](interfaces/Mail-Inbound.md)); Maximal and Enterprise |
-| A radio running Meshtastic | `mr-gpl-helper`, a separate program under the GPL-3.0 that the server starts as a process (nothing of it is linked or bundled): on the machine whose node holds the radio. A server built with `./moq build` has it beside `moqui` already ([Build-Test, The GPL helper](Build-Test.md#the-gpl-helper)); a server from a package or an archive, which never carries it, gets it with `cargo install --git https://github.com/moqui/mr-gpl-helper` (onto the `PATH`), or by copying an `mr-gpl-helper` binary beside `moqui`. The server looks beside its own executable first, then on the `PATH`; `chat/mesh@helper-command` names another path. Without it the radio's row says it needs mr-gpl-helper installed, and the other radios go on ([Chat-Mesh](interfaces/Chat-Mesh.md#a-radio-running-meshtastic)). Meshtastic® is a registered trademark of Meshtastic LLC. Meshtastic software components are released under various licenses, see GitHub for details. No warranty is provided - use at your own risk |
+| A radio running Meshtastic | `moqui-gpl-helper`, a separate program under the GPL-3.0 that the server starts as a process (nothing of it is linked): on the machine whose node holds the radio. The archives (`--binary`'s `-gpl-helper.gz`) and the desktop app carry it beside `moqui` with its source offer, and a server built with `./moq build` has it there already ([Build-Test, The GPL helper](Build-Test.md#the-gpl-helper)); one packaged with `--no-gpl-helper`, or from a container image, gets it with `cargo install --git https://github.com/moqui/mr-gpl-helper` (onto the `PATH`), or by copying a `moqui-gpl-helper` binary beside `moqui`. The server looks beside its own executable first, then on the `PATH`; `chat/mesh@helper-command` names another path. Without it the radio's row says it needs moqui-gpl-helper installed, and the other radios go on ([Chat-Mesh](interfaces/Chat-Mesh.md#a-radio-running-meshtastic)). Meshtastic® is a registered trademark of Meshtastic LLC. Meshtastic software components are released under various licenses, see GitHub for details. No warranty is provided - use at your own risk |
+| Media processing (video and audio previews, posters, playback variants) | `moqui-gpl-helper media`, the same separate GPL-3.0 program with its `media` subcommand, which links FFmpeg (LGPL-3.0 as shipped; nothing of it is linked into moqui): in Maximal and Enterprise (the `media` build feature; not Lite). `./moq build` builds its FFmpeg and the helper with media beside `moqui` ([Build-Test, The GPL helper](Build-Test.md#the-gpl-helper)); the archives and the desktop app carry it built with media; otherwise install it as for the mesh, built with `--features media` against `scripts/build-ffmpeg.sh`'s FFmpeg. Found by `media@helper-command` as the mesh's is. Without it the media services answer `notAvailable` and everything else works; with `media@enabled` on, the readiness check under Needs attention says so, and System › Monitor › Media shows what the helper said (its versions, codecs and hardware, jobs and failures) ([Media-Helper](interfaces/Media-Helper.md#the-servers-side)) |
 | SSH | On by default, on every address at `ssh-server@port` (2222) with `ssh-server@access` `open` ([TUI](ui/TUI.md), [Sync](interfaces/Sync.md), [Git-Hosting](interfaces/Git-Hosting.md)); `moqui_conf__ssh_server__enabled=false` turns it off, `moqui_conf__ssh_server__host=127.0.0.1` keeps it on the machine |
 | Plain HTTP | Off by default: `moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled=true` (on `http-listen-port`, 8080) behind a proxy or load balancer that speaks plain HTTP to the server, with `webapp-list/webapp[webroot]@trusted-proxies` naming it ([behind a proxy](#behind-a-proxy-or-load-balancer)) |
 | The dedicated gRPC port | Off by default: the OTLP receiver and the PASS authority answer gRPC over HTTP/2 on the HTTPS port; `moqui_conf__webapp_list__webapp__WEBROOT__grpc_listen_enabled=true` opens 4317 too |

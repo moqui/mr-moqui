@@ -189,7 +189,7 @@ Later, separately:
 - a cheap lane for static resources, so they do not take request workers;
 - a small worker reserve for admin and health;
 - cluster-shared bans;
-- adaptive shedding by queue latency;
+- adaptive shedding by queue latency (implemented in [Load-Shedding.md](Load-Shedding.md): `<load-shedding>` under `<web-protection>` and `<telemetry><receiver shed-*>`);
 - 404 runs as a ban event, with a much higher threshold than `abuse`, if scanners call for it (legitimate clients hit
   404s too, so they are not counted now).
 
