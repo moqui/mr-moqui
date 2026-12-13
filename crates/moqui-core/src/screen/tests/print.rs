@@ -85,9 +85,17 @@ fn the_print_document_has_a_page_for_each_paper_and_the_chosen_layout() {
     ] {
         assert!(text.contains(&format!("@page {name} {{ size: {size};")), "{name}");
     }
-    // The default page is letter portrait with a page number in the footer.
-    assert!(text
-        .contains("@page { size: 8.5in 11in; margin: 0.25in; @bottom-center { content: \"- \" counter(page) \" -\""));
+    // The default page is letter portrait with a page number in the footer. The body and the margin
+    // boxes share the print font stack. This runtime has no cjk pack, so no face is embedded.
+    let print_font = "Helvetica, \"Noto Sans SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", Arial, sans-serif";
+    assert!(
+        text.contains(&format!("body {{ font-family: {print_font}; font-size: 9pt;")),
+        "{text}"
+    );
+    assert!(!text.contains("@font-face"), "{text}");
+    assert!(text.contains(&format!(
+        "@page {{ size: 8.5in 11in; margin: 0.25in; font-family: {print_font}; @bottom-center {{ content: \"- \" counter(page) \" -\"; font-size: 8pt; font-family: {print_font};"
+    )));
     assert!(text.contains("<body class=\"letter-portrait\">"));
     assert!(text.contains("table.form-list thead { display: table-header-group;"));
     // layoutMaster and documentTitle come from the parameters, which are in the context.
@@ -105,9 +113,9 @@ fn the_print_document_has_a_page_for_each_paper_and_the_chosen_layout() {
         landscape.contains("<title>Quarterly &quot;report&quot;</title>"),
         "{landscape}"
     );
-    assert!(
-        landscape.contains("@page { size: 297mm 210mm; margin: 15mm; @top-center { content: \"Quarterly  report \"")
-    );
+    assert!(landscape.contains(
+        "@page { size: 297mm 210mm; margin: 15mm; font-family: Helvetica, \"Noto Sans SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", Arial, sans-serif; @top-center { content: \"Quarterly  report \""
+    ));
     assert!(landscape.contains("<body class=\"a4-landscape\">"));
     // Only one document is written even though the render goes through several screens and sections.
     assert_eq!(text.matches("<!DOCTYPE").count(), 1);
@@ -473,6 +481,53 @@ fn resource_images_reach_the_pdf_engine_as_data_urls() {
         base64::engine::general_purpose::STANDARD.encode(svg),
     );
     assert_eq!(*moqui_lib::sync::lock(&engine.0), expected);
+    crate::screen::clear_pdf_engine();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A face whose range contains the page (here, the margin title) is inlined. A face the text never
+/// uses is left out. A source outside the font packs stays as written, and a missing file stays too.
+#[test]
+fn a_pdf_inlines_the_cjk_faces_the_text_uses() {
+    use crate::context::ComponentInfo;
+    use base64::Engine;
+
+    let _pdf = crate::screen::pdf_test_lock();
+    let dir = std::env::temp_dir().join(format!("moqui-pdf-fonts-{}", std::process::id()));
+    let font_dir = dir.join("screen/webroot/libs/fonts-extra/cjk");
+    std::fs::create_dir_all(&font_dir).unwrap();
+    let bytes = b"wOFF2-sc";
+    std::fs::write(font_dir.join("noto-sans-sc-27-wght-normal.woff2"), bytes).unwrap();
+    let context = ExecutionContextFactory::test_context_with_components(
+        "",
+        crate::service::ServicePools::idle(),
+        std::path::PathBuf::from("."),
+        vec![ComponentInfo {
+            name: "webroot".to_string(),
+            version: String::new(),
+            location: dir.clone(),
+            depends_on: Vec::new(),
+            purposes: Vec::new(),
+        }],
+    );
+    let _entered = context.enter();
+    let engine = std::sync::Arc::new(CapturePdf::default());
+    crate::screen::install_pdf_engine(engine.clone());
+    let html = r#"<style>
+@page { @top-center { content: "中"; } }
+@font-face { font-family: "Noto Sans SC"; src: url("/libs/fonts-extra/cjk/noto-sans-sc-27-wght-normal.woff2"); unicode-range: U+4E??; }
+@font-face { font-family: "Noto Sans SC"; src: url("/libs/fonts-extra/cjk/noto-sans-sc-99-wght-normal.woff2"); unicode-range: U+AC00-D7AF; }
+@font-face { font-family: "Noto Sans SC"; src: url("/libs/fonts-extra/cjk/noto-sans-sc-missing-wght-normal.woff2"); unicode-range: U+4E2D; }
+@font-face { font-family: "Elsewhere"; src: url("/fonts/custom.woff2"); }
+</style>
+<p>Hello</p>"#;
+    assert_eq!(PdfRenderer::render(html).unwrap(), b"%PDF-capture");
+    let got = moqui_lib::sync::lock(&engine.0).clone();
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    assert!(got.contains(&format!("data:font/woff2;base64,{data}")), "{got}");
+    assert!(!got.contains("noto-sans-sc-99"), "{got}");
+    assert!(got.contains("url(\"/fonts/custom.woff2\")"), "{got}");
+    assert!(got.contains("noto-sans-sc-missing-wght-normal.woff2"), "{got}");
     crate::screen::clear_pdf_engine();
     let _ = std::fs::remove_dir_all(&dir);
 }

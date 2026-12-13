@@ -111,7 +111,7 @@ also exact where two rows of one owner start in one millisecond.
 
 | Entity | Result | Facts of its own, and what refers to it |
 |---|---|---|
-| `OrderContent` (legacy) | Stays | `orderItemSeqId`, `partyId`, `roleTypeId`, `viewedDate`. Referred to by `OrderEmailMessage.orderContentId` (`...Extensions.xml:58-61`), `ServiceAcceptance.orderContentId` (`entity/order/PurchaseEntities.xml:33`), `SalesQuoteIssue.orderContentId` and `SalesQuoteResponse.evidenceOrderContentId` (`entity/sales/NeedAnd...Entities.xml:448`, `:493`), its own `RecordLinkType` row (`entity/party/CommunicationEntities.xml:487`) and the EECA that moves the order's revision (`entity/Order.eecas.xml:28`). |
+| `OrderContent` (legacy) | Stays | `orderItemSeqId`, `partyId`, `roleTypeId`, `viewedDate`. Referred to by `OrderEmailMessage.orderContentId` (`...Extensions.xml:58-61`), `ServiceAcceptance.orderContentId` (`entity/order/PurchaseEntities.xml:33`), `SalesQuoteIssue.orderContentId` and `SalesQuoteResponse.evidenceOrderContentId` (`entity/sales/NeedAnd...Entities.xml:448`, `:493`), its own `RecordLinkType` row (`entity/party/CommunicationEntities.xml:487`) and the EECA that moves the order's revision (`entity/Order.eecas.xml:28`). Gains an optional `contentHash` (12, #53, proposed), since it holds purchase orders, confirmations and quotes as sent; see [Party, The content hash](Party.md#the-content-hash) for what that EECA does with an update of it. |
 | `ShipmentContent` (legacy) | Stays | `productId`, `shipmentPackageSeqId`, `shipmentRouteSegmentSeqId`. |
 | `ReturnContent` (new) | Merges | Plain shape. Written by `create#ReturnContent` (`order/ReturnServices.xml:1921-1975`), `order/ReturnPolicies.js:22` (the stored RMA, the label), `order/CustomerReturns.js:25` (customer evidence); read through the record files map (`party/CommunicationServices.xml:2333`, `mr-boss/service/ironstone/shared/RecordFilesServices.xml:66`). No view, no foreign key to it. |
 | `SalesOpportunityContent` (new) | Merges | Plain shape. `sales/OpportunityServices.xml:619-659`, `party/CommunicationServices.xml:2352`, `sales/SalesIntake.js:649`. No view, no foreign key to it. |
@@ -370,7 +370,7 @@ home for the carrier and its entity.
 | `FacilityContent [facilityContentId]` | `RecordContent` | `recordEntityName` `mantle.facility.Facility`, `recordId` the facility; `facilityContentTypeEnumId` to `contentTypeEnumId`; the id kept. |
 | `OrderHeader.recurCronExpression`, `lastOrderedDate`, `recurAutoInvoice` | `OrderRecurrence [orderId]` | A row for each order with a `recurCronExpression`; the three fields copied. |
 | `OrderPart`, `ReturnHeader`, `Shipment`, `OrderHeader` (no organization) | `organizationPartyId` added | Derived by the `OrgInternal` role as in [6](#6-fields); empty where neither party is internal. |
-| `ProductStoreApprove`, `OrderContent`, `ShipmentContent`, `ShipmentPackageRouteSeg`, `ReturnItemBilling` | Unchanged | One to one. |
+| `ProductStoreApprove`, `OrderContent`, `ShipmentContent`, `ShipmentPackageRouteSeg`, `ReturnItemBilling` | Unchanged | One to one; `OrderContent.contentHash` (12, #53) empty. |
 
 ## 8. Size of the work
 

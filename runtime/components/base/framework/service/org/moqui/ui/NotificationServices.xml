@@ -406,7 +406,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="send" noun="UserNotificationDigest" authenticate="anonymous-all" allow-remote="false">
         <description>One user's digest, for send#NotificationDigests: with nobody signed in (the job) the session takes
-            the user's time zone and locale, so the dates are the user's (the machine's zone when the account has none);
+            the user's time zone and locale, so the dates are the user's (the system's default, instance@default-time-zone, when the account has none);
             sends the template with notificationList, notificationCount, userId and userFullName as its body parameters;
             and sets digestDate (and emailMessageId, when the email is saved) on each NotificationMessageUser row it
             carried. Unless ignoreHour, it sends only when the local hour is the user's NOTIFICATION_DIGEST_HOUR
@@ -430,7 +430,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (account.terminateDate && Number(ec.user.nowTimestamp) > Number(account.terminateDate)) return
             // not ec.user.internalLoginUser: that refuses an account whose password must be changed
             if (!ec.user.userId) {
-                ec.user.setTimeZone(account.timeZone || ec.user.machineTimeZone)
+                // none clears what an earlier recipient set: the system's default (instance@default-time-zone) applies
+                ec.user.setTimeZone(account.timeZone || null)
                 ec.user.setLocale(account.locale || null)
             }
             // the job is not signed in as this user, so the hour is the preference row, not ec.user.getPreference

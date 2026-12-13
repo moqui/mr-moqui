@@ -177,7 +177,12 @@ module.exports = {
             this.go('Edit', '?fileIndex=' + index + (line ? '&line=' + line : ''));
         }
     },
-    mounted() { this.load(); }
+    mounted() {
+        // a link may open the tree searched (System › Settings › Instance: search=default-locale)
+        const search = (this.$root.currentParameters || {}).search;
+        if (search) this.search = String(search);
+        this.load();
+    }
 };
 </script>
 <style>

@@ -791,7 +791,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | Setting | Default | What it does |
 |---|---|---|
 | `instance@purpose` | `production` (`dev` in the dev conf) | `production`, `dev` or `test`. Only `dev` loads the dev components (Dev AIDE, the example component); the Desktop app's tray item Developer tools sets it for its node. A start on a database made with another purpose finds their seed data missing (the first record of each one's first seed file): a `dev` start loads their seed, seed-initial and install data then; any other start only names them, for System › Components › Load Data |
-| `instance@default-locale`, `instance@default-time-zone`, `entity-facade@database-time-zone` | `en_US`, `UTC`, `UTC` | |
+| `instance@default-locale`, `instance@default-time-zone`, `entity-facade@database-time-zone` | `en_US`, `UTC`, `UTC` | The system's defaults, set only here (System › Configuration; a restart applies them): the locale of a person who has chosen none and whose browser names none, and of a job, phone prompt or other work with no person; the zone of a person who has chosen none, and of the server's own work, ServiceJob crons included (never the machine's zone). Times are stored in the database zone |
 | `webapp-list/webapp[webroot]@http-host` | empty: the request's host | The host in generated URLs |
 | `webapp-list/webapp[webroot]@http-bind` | empty: every address | The address the HTTP and HTTPS listeners bind; `127.0.0.1` keeps them on the machine |
 | `webapp-list/webapp[webroot]@http-port` | empty: 8080 | The HTTP port in generated URLs |
@@ -2052,6 +2052,18 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    screen instead, which `GitRepositoryMirror` keeps), an email rule's `matched_count` (the counts start again in
    `email_rule_use`), and an XMPP block of a JID of this server (`xmpp_blocked_jid` rows of the server's domain: block
    the person again, from the XMPP app or in chat, which keep one list now).
+
+   From mid December 2026 the system's default locale and time zone are only the conf's `instance@default-locale` and
+   `instance@default-time-zone` (System › Configuration). A ServiceJob cron, a job's times and the other work of the
+   server with no person are read in `instance@default-time-zone` (`UTC` unless the conf names another), no longer in
+   the machine's zone: to keep crons at the machine's local hours, set `moqui_conf__instance__default_time_zone` (or
+   `default-time-zone` on the `instance` element) to the machine's zone. The instance preferences Default locale and
+   Default time zone are gone; their rows are not read, and are removed by hand (any database):
+
+   ```sql
+   DELETE FROM instance_preference WHERE setting_key IN ('instance.defaultLocale', 'instance.defaultTimeZone');
+   DELETE FROM instance_setting WHERE setting_key IN ('instance.defaultLocale', 'instance.defaultTimeZone');
+   ```
 
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 

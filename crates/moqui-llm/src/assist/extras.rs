@@ -407,9 +407,7 @@ pub fn text_action_request(
 /// user's own. Free text is refused, since it would be written into the task line.
 fn text_action_language(language: Option<&str>) -> Result<String, DrawerError> {
     let Some(given) = language.map(str::trim).filter(|given| !given.is_empty()) else {
-        return Ok(crate::prompt::language_name(
-            moqui_core::user::locale().ok().flatten().as_deref(),
-        ));
+        return Ok(crate::prompt::language_name(Some(&moqui_core::l10n::locale())));
     };
     let known = crate::prompt::LANGUAGES
         .iter()

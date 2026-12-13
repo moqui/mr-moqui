@@ -188,7 +188,9 @@ no extension proposed. The same for `Payment` (+8), `AcctgTrans` (+11) and `Paym
 | `BudgetContent` (new; 2, 1, 1) | `revisionSeqId`: the PDF of each approved revision (`entity/other/BudgetAndTaxEntities.xml:344-363`) | `Budgets.js` | merges only if `RecordContent` carries a revision of its record (`recordRevision`); else it stays, a content entity with a fact of its own |
 
 `RecordContent` therefore needs two fields the plan's list does not have: `isImmutable` (also what a locked payment's
-and an order confirmation's files want) and, optionally, `recordRevision`. `ExpenseClaimItem.receiptContentId` becomes
+and an order confirmation's files want) and, optionally, `recordRevision`. A third was added later, `contentHash`: an
+immutable row must have one, so that a file kept as sent can be checked as well as guarded
+([Party, The content hash](Party.md#the-content-hash)). `ExpenseClaimItem.receiptContentId` becomes
 a reference to `RecordContent`. No view entity names any of the five (searched `entity/account/*Views.xml`,
 `entity/ledger/*Views.xml`, `entity/other/*Views.xml`).
 
@@ -519,7 +521,7 @@ has no `exchangeRateToUomId` (its `amountUomId` is the base): right as it is.
 | `TaxAuthorityParty [partyId, taxAuthorityId, fromDate]` | `[taxAuthorityPartyId]` | one row for each Java row, `fromDate` a field; id made by the ETL |
 | `GlAccountCategoryMember [glAccountId, glAccountCategoryId, fromDate]` | `[glAccountId, glAccountCategoryId]` | the row in effect, else the latest; earlier periods as audit rows of `fromDate` and `thruDate` |
 | `BillingAccountParty`, `FinancialAccountParty`, `GlAccountParty` `[..., fromDate]` | the key without `fromDate` | as above |
-| `InvoiceContent [invoiceContentId]`, `PaymentContent`, `PaymentMethodContent` | `RecordContent` | `recordEntityName` the owner's entity, `recordId` its id, the shared fields copied; `isImmutable` empty |
+| `InvoiceContent [invoiceContentId]`, `PaymentContent`, `PaymentMethodContent` | `RecordContent` | `recordEntityName` the owner's entity, `recordId` its id, the shared fields copied; `isImmutable` and `contentHash` empty |
 | `BudgetReview [budgetReviewId]` | `Approval`, `ApprovalDecision` | one approval and one decision: the budget as the record, the result as the outcome, `reviewDate` as the date, `partyId` as the deciding party (the user from the party's account where there is one); no revision |
 | `AuthorizeDotNet.PaymentGatewayAuthorizeNet [paymentGatewayConfigId]` | `mantle.account.method.PaymentGatewayAuthorizeNet`, same key | `duplicateWindow` copied; `login`, `tranKey`, `transactionUrl` to the config's `SystemMessageRemote` (`username`, `password`, `sendUrl`), encrypted again under the instance's key; `certificateAlias`, `apiVersion`, `cpVersion`, `cpMarketType`, `cpDeviceType` dropped; `publicClientKey`, `validationMode`, `lookupGraceSeconds` empty |
 | `PayTrace.PaymentGatewayPayTrace [paymentGatewayConfigId]` | `mantle.account.method.PaymentGatewayPayTrace`, same key | `integratorId` copied (encrypted in Java, plain here); `username`, `password`, `hostName` to the remote; `apiVersion` dropped; `merchantId`, which the v3 API needs on every request, has no Java source: entered by an operator |

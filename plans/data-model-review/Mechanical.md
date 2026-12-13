@@ -71,6 +71,21 @@ A field of remarks on a row. A note entity's own text (`noteText` of a `*Note`) 
 | Framework-Content | `EmailServerAccessToken.refreshTokenDigest` → `refreshTokenHash`; `GitRepositoryMirror.hostKeyFingerprint` → `hostKeyHash` |
 | Framework-Comms | `LocationShareAudience.tokenDigest` → `tokenHash` |
 
+## A file's SHA-256 to `contentHash` (5)
+
+Added by hand on 2026-12-12 with the content hash (12, #53): the hash of a stored file under another name, which the
+list above does not find. Each value is already `ec.resource.digest` of the file.
+
+| Domain | Entity and field, with the new name or type |
+|---|---|
+| Work | `WorkEffortContent.contentChecksum`+ → `contentHash` |
+| Marketing-Public | `ForumExport.checksum` → `contentHash`; `ForumImportRun.checksum` → `contentHash`; `SmithyReleaseAsset.sha256` → `contentHash` |
+| Framework-Comms | `ChatSticker.digest` → `contentHash` |
+
+`GitRunArtifact.sha256`, `MapPackage.sha256` and `GeoDataImport.checksum` are in their domain files. Two need judgment:
+`PublicThemeReleaseFile.digest` is the hash of a file's text, or of a binary file's bytes or base64 text by the
+release's age; `ProductReviewImage.digest` is the hash of the base64 text and the image's public address.
+
 ## The `Flag` and `Indicator` suffixes (15)
 
 Proposed as `isX`; a bare word is also allowed where it reads better.
