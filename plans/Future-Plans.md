@@ -423,6 +423,11 @@ commit with it, and Burn's main is on the branch `burn-update-0-23`). Moved here
   [§2.11](archive/Machine-Learning.md#211-chat-models)); admission counts a GGUF by its file, and a q8_0 speech load
   by its 8-bit copy. Count the tiles where candle makes them (`store/need.rs`), or ask candle upstream for a mode that
   keeps only the tiles once made.
+- **Quantized checkpoints straight from safetensors** (the user, 2026-12-13; [Qwen4-Local](Qwen4-Local.md) §7,
+  QV5). Today the loader reads dense safetensors (F8_E4M3 among the dtypes), but a quantized model must be a GGUF. Read
+  compressed-tensors' and ModelOpt's formats (NVFP4, FP8 with its scales, MXFP8; AWQ and GPTQ int4 later) as
+  published, each tensor's scheme from the checkpoint's config, with no conversion or file written. Qwen4's NVFP4
+  releases and Qwen's own FP8 one come first.
 - **Built since in [ML-Helper](archive/ML-Helper.md)** (archived 2026-12-10): the engine in helper binaries (a CPU
   helper, optional candle CUDA and Burn Vulkan ones; Burn since removed), the 1.7B speech models as the GPU default,
   GPU memory in admission, a cheaper end of a live turn and the gateway's cache key. What it left:

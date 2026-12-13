@@ -1,6 +1,6 @@
 # Vulkan on candle
 
-Status 2026-12-12: V0 to V6 and RH1 to RH5 done (§4, §6); V7 (hardware) is the user's. Qwen4 runs on Vulkan level with llama.cpp's Vulkan on one card and split decode; prompts on a split and Qwen3-4B's are short of it (§4's V4 row). §6 plans the helper on another machine, serving OpenAI's API. The user's goal that day was Vulkan on candle, not on Burn: one GPU path for AMD, Intel
+Status 2026-12-12: V0 to V6 and RH1 to RH5 done (§4, §6); V7 (hardware) is the user's. Qwen4 runs on Vulkan level with llama.cpp's Vulkan on one card and split decode; prompts on a split and Qwen3-4B's are short of it (§4's V4 row). §6 plans the helper on another machine, serving OpenAI's API. §7 (2026-12-13) plans one server managing many helpers: an admin API, pools, and the helper as an instance kind. The user's goal that day was Vulkan on candle, not on Burn: one GPU path for AMD, Intel
 and other GPUs, and for NVIDIA without the CUDA toolkit, small enough to be in the default build. Metal stays the
 default on macOS, and CUDA stays a build option for NVIDIA. As with CUDA ([Qwen4-Local](Qwen4-Local.md) S3), the work
 goes until speed is roughly level with llama.cpp's Vulkan backend on the same device; more tuning comes after 0.1.0.
@@ -145,6 +145,14 @@ Our own backend in the fork, shaped like the CUDA work: `candle-core`'s `vulkan`
 | VK4 | **Integrated GPUs:** `auto` measures an integrated GPU the first time it meets one, with a short probe against the CPU. It keeps the GPU only if it wins, and the result is kept. A setting can still name the GPU or the CPU outright. Discrete GPUs need no probe. |
 | VK5 | **Upstream:** the backend stays in the fork while it is built. Once Qwen4 runs at the target, we talk with #4110's and #4217's authors and the maintainers, and offer it as small staged PRs if there is interest. |
 | VK6 | **The helper on another machine** (§6), the same day: a helper can run on another machine and serve the server over the network. It is a separate download, so few need to build it. Its protocol is a standard API, OpenAI's, rather than a wire format of our own. It will always cost more than the local helper over its pipe, which stays the default. |
+| VK7 | **The admin API** (§7), 2026-12-13: serve mode gains authenticated admin routes that carry what the local protocol asks (configure, fit, place, status, load, unload) and pulls, under an admin key of its own. The model pages work on any helper through it, and a container is only how a helper is started. |
+| VK8 | **Workloads by pools** (§7), 2026-12-13: features bind models as now, and a model can be served by several helpers, with routing by load and failover among them. Per-group routing is for later, if needed. |
+| VK9 | **The helper as an instance kind** (§7), 2026-12-13: `ml-helper` is supported out of the box in instance management, run in Podman or Docker containers with its GPUs. |
+| VK10 | **The local helper in a container** (§7), 2026-12-13: an option on the Built-in page, not the default. |
+| VK11 | **One owner** (§7), 2026-12-13: the mr-moqui instance that manages a helper owns it and has exclusive control. Other systems use its models through mr-moqui's interfaces (the gateway, the agents' APIs), so that metering, quotas and monitoring hold. |
+| VK12 | **Where models come from** (§7), 2026-12-13: three options for each model on each helper. Download from public sources; copy from a given location, local or remote (a file path, HTTP and the like); or use the files in place from a local location. |
+| VK13 | **Placement across helpers** (§7), 2026-12-13: chosen by hand, with the plan's recommendation. Full automation waits until there is a well-defined use case for it. |
+| VK14 | **Images and downloads** (§7), 2026-12-13: helper images are published to GitHub's registry. The project mirrors to GitHub after its move to Smithy, so GitHub may remain the primary source long-term. Pulls run in a worker forked before the helper's confinement, and the managing server may also do the downloads and put the files where they are needed, as part of the setup it does for containers and executables. |
 
 ## 6. The helper on another machine
 
@@ -223,3 +231,192 @@ macOS and Windows, which have neither, it serves off loopback only with `--allow
 there, with no default exemption.
 
 The user, 2026-12-12 (V4b): Vulkan's products accumulate in f32 by default. ggml's coopmat2 port, which accumulates in f16 as llama.cpp does by default, has 15 to 25 times the rounding error (about 0.4% to 0.6% of the largest value at Qwen4's shapes), for 10% to 25% faster prompt products on some NVIDIA shapes. It is kept behind a setting, off by default.
+
+## 7. Many helpers, one server (the user, 2026-12-13)
+
+**The ask.** A company workgroup would likely have several ML servers shared by the group, each with its own models and
+its own assigned workloads, and that is the main case to design for. One mr-moqui instance manages them all, with its
+UI in the System app beside the other instance management:
+- the ML helper becomes an instance type supported out of the box;
+- the model setup pages (Built-in, Set up) tie into instance management, which runs helpers in Podman or Docker
+  containers;
+- a container is also an option for the local helper, but not its default.
+
+### What there is (2026-12-13)
+
+- **Instance management** (System › Instances; [Run-Deploy, Managed instances](../docs/Run-Deploy.md);
+  `crates/moqui-instance`).
+  - It drives Docker and Podman hosts over the Docker Engine API (`moqui_lib::docker`). The host types are `docker`
+    and `fake`.
+  - There are four kinds, `mr-moqui`, `postgres`, `mysql` and `opensearch`. They are seeded in `InstanceTypeData.xml`,
+    and their behaviour is Rust code keyed by the kind's id (`kinds.rs`).
+  - Containers get no GPU: the driver sets no `DeviceRequests`, CDI device or `/dev/dri`.
+  - There is no helper kind. `podman/Containerfile` carries the helper only beside `moqui`.
+  - Rows to build on:
+    - `AppInstance`'s link and pairing token;
+    - `InstanceKindSecret` (from the vault);
+    - `InstanceKindVolume`;
+    - `InstanceKindHostConfig`;
+    - `InstanceHost`'s TLS client key;
+    - the Monitor checks.
+- **The local helper.**
+  - A server has one engine and one helper child: `local/mod.rs`'s `ENGINE` and `engine.rs`'s `ACTIVE`. The program is
+    chosen once, from `ml@helper`.
+  - Every `local` endpoint resolves to that one helper. The Built-in and Set up pages manage only it.
+  - `LlmLocalModel` has no helper column, so its settings, `filesLocation` among them, are global.
+  - The protocol is `moqui-ml-proto`: `Configure`, `Open` (load), `AskFit`, `AskPlace`, `Unload`, `AskStatus` and
+    `Log`. Downloads are the server's (`local/models.rs`), into its own models location.
+- **Remote helpers (§6).**
+  - Any number can be configured, each as a `chat-completions` endpoint with its models declared by hand, in the conf
+    or as `LlmEndpoint` and `LlmModel` rows.
+  - The server asks a remote helper nothing: not its models, placement, status or loads.
+  - Serve mode answers only the OpenAI routes, and it is set up by its standalone TOML and `pull`.
+  - After it starts, its seccomp refuses new sockets.
+- **Binding.**
+  - `LlmFeatureBinding` is keyed by `featureId`: each feature has one model and one fallback.
+  - `Registry::unreachable_fallback` falls back to an endpoint marked `local`.
+
+### Decisions (the user, 2026-12-13)
+
+The decisions are VK7 to VK14 in §5:
+- an admin API on the helper;
+- a model served by a pool of helpers;
+- the helper as an instance kind;
+- the local helper in a container, as an option;
+- one owning server with exclusive control, with others using the models through it;
+- three sources for model files: download, copy from a location, or use in place;
+- placement by hand, with a recommendation;
+- images on GitHub's registry, and pulls by a worker or by the managing server.
+
+Still open: which of these phases come before 0.1.0. The user is still weighing how much to fit in.
+
+### The design
+
+- **A helper is a row.** `LlmHelper` holds:
+  - its id and name;
+  - how it is reached: the local child, or a base URL;
+  - its inference key and admin key, as vault items that only the managing server holds (VK11);
+  - optionally the `AppInstance` that runs it;
+  - what was last read from it: its version, builds (CPU, Vulkan, CUDA, Metal), devices with their free memory,
+    loaded models, calls in flight, and when it was last seen.
+
+  The local child is a row too (`local`), so every page treats helpers alike. A helper run by hand, under systemd on a
+  GPU box or on a desktop, is registered by URL and keys with no instance. Registering hands it over: the managing
+  server sets new keys, which it alone holds, so a helper answers one server only (VK11).
+- **The admin API (VK7).**
+  - Serve mode gains admin routes under `/moqui/v1/`, under a separate admin key. They are required to use TLS off
+    loopback, as the inference routes are. They carry what the local protocol asks:
+    - `status`;
+    - `fit` and `place`, with the plan as the Set up page shows it;
+    - `configure`, for the settings and the files location of each model;
+    - `load` and `unload`;
+    - `models`, the catalog with download state;
+    - `pull`, `copy` and `remove`, with progress as server-sent events (VK12, below);
+    - `log`.
+  - The server's `local` engine and a remote helper then answer the same questions, so the Built-in and Set up pages
+    take a helper to work on, the local one first.
+  - `LlmLocalModel` gains the helper in its key. The files location is per machine, so it is per helper.
+- **Model files (VK12).** Each model on each helper takes one of three sources, each checked against the catalog's
+  SHA-256 where it has one:
+  - *Download* from the public source, the catalog's URLs (Hugging Face).
+  - *Copy* from a given location, local or remote: a file path on the helper's machine, an HTTP or HTTPS URL (a NAS,
+    another helper, the managing server's own store), and the like. In a workgroup, the managing server's store is the
+    natural mirror, so a 36 GB model crosses the Internet once.
+  - *In place* from a local location, as `filesLocation` is today. The helper's confinement adds that location for
+    that model alone. A network file system works, but the engram's random row reads assume a local NVMe disk (§5 of
+    [Qwen4-Local](Qwen4-Local.md)), so turn its row cache on there.
+- **Downloads under the sandbox (VK14).** After start, serve mode's seccomp refuses a new socket, yet a download or an
+  HTTP copy needs one.
+  - The helper's way: a pull worker forked before confinement, as the listener is bound before it, under its own
+    rules. Landlock (ABI 4 and later) allows TCP connects to the ports the source needs, and writes to the models
+    location only.
+  - The managing server's way: it downloads, or reads the copy's source, and puts the files where the helper needs
+    them, as part of the setup it already does for a container or an executable. That means a volume it provisions,
+    the Docker API's archive upload into the container, or the admin API's `copy` from the server's store.
+  - Both are allowed. Choose per helper by where the source can be reached from.
+- **Discovery.**
+  - When a helper is added, the server reads its status and `/v1/models`, and makes the `LlmModel` rows for what it
+    serves. Nothing is declared by hand.
+  - The rows are refreshed by the Monitor's check and by every admin action.
+- **Placement (VK13).** An admin chooses which helpers load which models. The Set up page shows each helper's fit
+  (`fit` and `place`) and recommends where a model should go, by free GPU memory and the helpers' loads. Placing models
+  across helpers automatically waits until there is a well-defined use case for it.
+- **Pools (VK8).**
+  - Features bind models as now. A model can be served by several helpers: `LlmModelServer`, with the model, the
+    helper, a weight and a priority. `LlmModel.endpointId` stays for a model on a single endpoint.
+  - The registry picks a member for each call by prompt-cache affinity first. A helper's prompt cache, and Qwen4's
+    parked contexts, live on that helper, so a conversation's calls go back to the same member: rendezvous hashing on
+    `prompt_cache_key` or the user.
+  - It falls back to the least loaded member when the chosen one is full (its in-flight calls against
+    `maxConcurrent`), unreachable or refusing. Failover is the same move.
+  - `unreachable_fallback` to a `local` endpoint stays the last step.
+  - Per-group routing (a team's Assist on one box) is for later, if needed.
+  - A conversation that fails over loses its parked context on the old member (Qwen4's), and its prompt runs again on
+    the new one.
+- **Through mr-moqui only (VK11).**
+  - The gateway (`/llm/v1`, [Gateway](../docs/ai/Gateway.md)) is how other systems and the workgroup's own tools (IDEs,
+    scripts, other mr-moqui instances) use the helpers' models. They use their own keys and the gateway's quotas,
+    usage records and aliases. Once the registry routes pools, the gateway serves them with no change of its own, and
+    its `prompt_cache_key` or user is the affinity key.
+  - Each usage record names the helper that served the call. The Monitor shows each helper's queue, speed and errors,
+    for capacity planning.
+- **Permissions, upgrades and version skew.**
+  - Managing helpers takes the System permissions of instance management, and each admin action is an
+    `InstanceAction` row, so actions are audited.
+  - Helper instances are upgraded by the Instances deploy action, by image digest.
+  - The admin API is versioned as `moqui-ml-proto` is. The managing server flags a helper too old or too new, and does
+    not route to it.
+- **The helper as an instance kind (VK9).**
+  - Kind `ml-helper`, seeded beside the four, with its Rust kind:
+    - *Images:* helper-only images, built from the RH5 downloads: CPU with Vulkan, and CUDA. They are published to
+      GitHub's container registry (VK14).
+    - *Secrets:* the keys.
+    - *Volumes:* the models location, a host path, since models live on a big local disk; and the pipeline cache.
+    - *Health:* `status` on the admin API.
+  - *GPUs in the driver.* `InstanceKindHostConfig` or the instance's host config names the devices.
+    - Docker: `HostConfig.DeviceRequests` (the NVIDIA container toolkit on the host;
+      `NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics`, so that Vulkan's ICD is injected too).
+    - Podman: CDI names (`nvidia.com/gpu=all`). Check that its Docker-compatible API takes them in `Devices`.
+    - AMD and Intel on Vulkan: `/dev/dri` with the render group, and Mesa's RADV and ANV in the image (measure the size).
+  - *The sandbox in a container.*
+    - Landlock and seccomp must hold inside the container, or serve mode refuses to start off loopback (§6).
+    - Check this under Docker's and Podman's default seccomp profiles, which must allow the `landlock_*` calls and
+      installing a filter.
+    - Where they do not, the kind names a profile, as `podman/chromium-seccomp.json` does for `moqui`.
+  - *Provisioning.* The pairing at provision hands the keys over, as `AppInstance`'s link does, so no key is copied by
+    hand.
+  - *Executables.* A helper can also be set up without containers, as the RH5 download run under systemd, by the same
+    setup (VK14). That needs a host driver of its own, since today SSH is only an operator transport
+    (`moqui-instance/src/ssh.rs`). It comes after containers.
+- **The local helper in a container (VK10).**
+  - Offered on the Built-in page where a Docker or Podman host on this machine is set up (`LocalDocker`). Not the
+    default.
+  - It runs serve mode on a Unix socket or loopback, and the server talks to it over the admin and inference APIs, as
+    to any helper, keeping `local`'s fallback role.
+  - What it buys: the CUDA toolkit and GPU libraries in the image, not on the host, and restarts apart from the server.
+  - What it costs: JSON over a socket against frames over a pipe (§6).
+- **The UI.**
+  - *System › Llm › Helpers.* Each helper's devices and memory, its loaded models, calls in flight and speeds, and its
+    actions: download, copy, use in place, load, unload, settings.
+  - *Add helper:* by URL and keys (run by hand), or *Provision on a host* (instance management), with the build (CPU
+    with Vulkan, or CUDA) and the GPUs to give it.
+  - The Built-in and Set up pages take a helper. The plan shows each helper's fit and recommends where a model should
+    go, by free GPU memory.
+  - System › Instances' Fleet lists helper instances with their health, beside the others.
+
+### Phases
+
+| Phase | Work | Done when |
+|---|---|---|
+| MH1 | The admin API in serve mode (status, fit, place, configure, load, unload, models, pull, copy, remove, log) with its key; the three sources of model files; the pull worker under its own confinement | A serve-mode helper on loopback is set up, gets a model by each source, loads and unloads it through the admin API alone, and its tests run it so |
+| MH2 | `LlmHelper` rows, the local child among them; the handover of keys at registration; discovery; `LlmLocalModel` per helper; the Built-in and Set up pages on any helper, with the plan's recommendation of a helper; permissions and `InstanceAction` audit; the admin API's version check | The pages run a model on a remote helper on loopback as they do on the local one |
+| MH3 | Pools: `LlmModelServer`, the registry's choice of member by affinity, then load, then failover; the helper in each usage record; the gateway over pools | Two helpers on loopback serve one model, through the gateway too; a conversation stays on its member, and calls go on when one is stopped |
+| MH4 | Kind `ml-helper`: images on GitHub's registry, GPU devices in the Docker driver (DeviceRequests, CDI, `/dev/dri`), volumes, secrets, the sandbox in a container, pairing; the managing server placing model files at provision; provisioning from the Helpers page; the Monitor's check; upgrades by digest | A CUDA helper and a Vulkan helper are provisioned on this box's Podman and Docker, and Qwen4 is served from one through a pool |
+| MH5 | The local helper in a container, as an option | The Built-in page runs the local helper in a container on `LocalDocker`, and back |
+| MH6 | Docs: Built-In-Models, Ml-Helper, Run-Deploy's managed instances, Gateway | The docs describe a workgroup's setup end to end |
+
+**Open.**
+- Which phases come before 0.1.0 (the user, 2026-12-13: still weighing how much to fit in).
+- An executable helper's host driver (above), after containers.
+- To check before MH4: that Docker's and Podman's default seccomp profiles let the helper's own confinement hold, and
+  that Podman's Docker-compatible API takes CDI names.
