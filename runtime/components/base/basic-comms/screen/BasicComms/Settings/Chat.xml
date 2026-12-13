@@ -519,7 +519,8 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="digestMinutes"><default-field title="Digest of the rest" tooltip="What is held back comes as one line: 3 new in Ops">
                                     <drop-down><option key="0" text="None"/><option key="15" text="Every 15 min"/><option key="60" text="Hourly"/>
                                         <option key="240" text="Every 4 h"/></drop-down></default-field></field>
-                                <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                                <!-- a row's Save stays as the list narrows: without it the row cannot be saved, priority 1 -->
+                                <field name="submitButton" priority="1"><default-field title="Save"><submit/></default-field></field>
                             </form-list>
                             </widgets></section>
                         </widgets></section>
