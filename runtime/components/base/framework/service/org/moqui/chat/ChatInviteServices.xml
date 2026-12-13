@@ -211,4 +211,54 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatInvites.js').execute('findListed', context))</script></actions>
     </service>
+
+    <!-- Person invites (docs/tools/Comms.md "Invite-only rooms"): a member invites a person by name, and the person accepts.
+        In a room of an invite-only type (its ChatRoomType value's optionValue invite-only) this is the only way in:
+        ChatInviteOnly.eecas.xml refuses every other write that makes someone a member. -->
+    <service verb="invite" noun="Person">
+        <description>A current member of a room invites userId: a pending invite (ChatRoomInvite) for 30 days, and the person told (the ChatRoomInvite notification). The person's pending invite to the room is answered again (repeated). Refused (reasonCode): notSignedIn, notFound (a room the caller is not a current member of, or a person the caller may not reach: the chat directory's rule with blocks, answered as not found), archived, member (already in), roomFull (an invite-only room at location@max-audience current members).</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="userId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatRoomInviteId"/>
+            <parameter name="repeated" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatInvites.js').execute('invitePerson', context))</script></actions>
+    </service>
+
+    <service verb="accept" noun="RoomInvite">
+        <description>The invited person accepts their pending invite and joins the room (the membership event via invite); in an invite-only room each sharer of the room's live location audience is told (LocationServices notify#RoomJoined). Refused: notSignedIn, notFound (not the caller's, or not pending), expired (30 days), archived, roomFull (an invite-only room at location@max-audience current members).</description>
+        <in-parameters>
+            <parameter name="chatRoomInviteId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatRoomId"/>
+            <parameter name="roomUrl"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatInvites.js').execute('acceptInvite', context))</script></actions>
+    </service>
+
+    <service verb="decline" noun="RoomInvite">
+        <description>The invited person declines their pending invite. Refused: notSignedIn, notFound.</description>
+        <in-parameters>
+            <parameter name="chatRoomInviteId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="declined" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatInvites.js').execute('declineInvite', context))</script></actions>
+    </service>
+
+    <service verb="find" noun="MyRoomInvites">
+        <description>The signed-in user's pending invites (30 days): each {chatRoomInviteId, chatRoomId, roomName, invitedByUserId, invitedByName, invitedDate (millis)}.</description>
+        <out-parameters>
+            <parameter name="inviteList" type="List"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatInvites.js').execute('findMyInvites', context))</script></actions>
+    </service>
 </services>

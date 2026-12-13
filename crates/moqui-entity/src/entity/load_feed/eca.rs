@@ -89,12 +89,15 @@ pub fn is_security_check(actions: &str) -> bool {
 }
 
 /// Whether a rule runs under a load's switch that turns entity ECA rules off ([`crate::entity::WriteSwitches`]): a
-/// security check ([`is_security_check`]), or a record of the authorization history (`AccessHistory.eecas.xml`,
+/// security check ([`is_security_check`]), a record of the authorization history (`AccessHistory.eecas.xml`,
 /// plans/archive/Sealed-Secrets.md §3.10), whose gap an import would otherwise leave unseen: the access review would show a
-/// grant it made as there since before the history began.
+/// grant it made as there since before the history began, or the entry check of an invite-only chat room
+/// (`ChatInviteOnly.eecas.xml`), whose members only an accepted invite lets in, so an import may not add one.
 #[must_use]
 pub fn is_kept_under_load(actions: &str) -> bool {
-    is_security_check(actions) || actions.contains("admin/AccessHistory.js').record(")
+    is_security_check(actions)
+        || actions.contains("admin/AccessHistory.js').record(")
+        || actions.contains("chat/ChatInvites.js').execute('checkMemberEntry'")
 }
 
 /// Rules stored for `entity_name`. This lookup does not run them; `service::run_matched_eca` does.

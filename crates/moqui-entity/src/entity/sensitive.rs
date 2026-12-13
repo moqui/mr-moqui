@@ -229,6 +229,9 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "meshadminsession",
     "meshadminline",
     "meshadminconfirm",
+    // a person's invite to a chat room: an accepted one is what lets them into an invite-only room
+    // (ChatInviteOnly.eecas.xml), so only ChatInviteServices writes it
+    "chatroominvite",
 ];
 
 /// The text after the last `.`, in lower case.
@@ -778,6 +781,7 @@ mod tests {
             "moqui.server.AcmeChallenge",
             "moqui.server.AcmeCertificate",
             "moqui.server.AcmeOrderLock",
+            "moqui.chat.ChatRoomInvite",
             "moqui.entity.EntityAuditLog",
             "moqui.monitor.RecoveryAction",
             "moqui.monitor.RecoveryAdapter",

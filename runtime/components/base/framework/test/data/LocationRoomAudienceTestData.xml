@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Test data for ongoing location shares and the chat-room audience (LocationOngoing, LocationRoomAudience,
+    ChatInviteOnly specs). Not seed data. Cases:
+    1. An invite-only room type (optionValue invite-only, as an app marks one) and a room of it, the Rivera family:
+       four current members, one who left, one who blocked the room.
+    2. A private room of the existing CrtPrivate type (not invite-only), the book club: its members join as before.
+    Shares are not here: LocationShare is written only by its own services, so the specs make them with create#Share. -->
+<entity-facade-xml type="test">
+    <moqui.basic.Enumeration enumId="LRA_INVITE_ONLY" enumTypeId="ChatRoomType" enumCode="invite-only-test"
+            optionValue="invite-only" sequenceNum="90" description="Invite-only room (test)"/>
+
+    <moqui.security.UserAccount userId="LRA_SAM" username="lra.sam" userFullName="Sam Rivera"/>
+    <moqui.security.UserAccount userId="LRA_ANA" username="lra.ana" userFullName="Ana Rivera"/>
+    <moqui.security.UserAccount userId="LRA_LUIS" username="lra.luis" userFullName="Luis Rivera"/>
+    <moqui.security.UserAccount userId="LRA_MAYA" username="lra.maya" userFullName="Maya Rivera"/>
+    <moqui.security.UserAccount userId="LRA_TOM" username="lra.tom" userFullName="Tom Okafor"/>
+    <moqui.security.UserAccount userId="LRA_JUNE" username="lra.june" userFullName="June Park"/>
+    <moqui.security.UserAccount userId="LRA_OMAR" username="lra.omar" userFullName="Omar Haddad"/>
+
+    <!-- Comms access, to open each room on the Chat screen -->
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="LRA_SAM" fromDate="2026-11-01 09:00:00"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="LRA_OMAR" fromDate="2026-11-01 09:00:00"/>
+
+    <moqui.chat.ChatActor chatActorId="LRA_SAM" kindEnumId="CakLocal" userId="LRA_SAM" createdDate="2026-11-01 09:00:00"/>
+    <moqui.chat.ChatActor chatActorId="LRA_ANA" kindEnumId="CakLocal" userId="LRA_ANA" createdDate="2026-11-01 09:00:00"/>
+    <moqui.chat.ChatActor chatActorId="LRA_LUIS" kindEnumId="CakLocal" userId="LRA_LUIS" createdDate="2026-11-01 09:00:00"/>
+    <moqui.chat.ChatActor chatActorId="LRA_MAYA" kindEnumId="CakLocal" userId="LRA_MAYA" createdDate="2026-11-01 09:00:00"/>
+    <moqui.chat.ChatActor chatActorId="LRA_TOM" kindEnumId="CakLocal" userId="LRA_TOM" createdDate="2026-11-01 09:00:00"/>
+    <moqui.chat.ChatActor chatActorId="LRA_JUNE" kindEnumId="CakLocal" userId="LRA_JUNE" createdDate="2026-11-01 09:00:00"/>
+    <moqui.chat.ChatActor chatActorId="LRA_OMAR" kindEnumId="CakLocal" userId="LRA_OMAR" createdDate="2026-11-01 09:00:00"/>
+
+    <!-- case 1: invite-only room -->
+    <moqui.chat.ChatRoom chatRoomId="LRA_FAMILY" roomTypeEnumId="LRA_INVITE_ONLY" roomName="Rivera family"
+            visibilityEnumId="CrvMembers" createdByUserId="LRA_SAM" createdDate="2026-11-01 09:00:00" lastEventSeq="0"/>
+    <moqui.chat.ChatRoomMember chatRoomId="LRA_FAMILY" chatActorId="LRA_SAM" userId="LRA_SAM" roleEnumId="CmrOwner"
+            joinedDate="2026-11-01 09:00:00" lastReadEventSeq="0"/>
+    <moqui.chat.ChatRoomMember chatRoomId="LRA_FAMILY" chatActorId="LRA_ANA" userId="LRA_ANA" roleEnumId="CmrMember"
+            joinedDate="2026-11-01 09:05:00" addedByUserId="LRA_SAM" lastReadEventSeq="0"/>
+    <moqui.chat.ChatRoomMember chatRoomId="LRA_FAMILY" chatActorId="LRA_LUIS" userId="LRA_LUIS" roleEnumId="CmrMember"
+            joinedDate="2026-11-01 09:10:00" addedByUserId="LRA_SAM" lastReadEventSeq="0"/>
+    <moqui.chat.ChatRoomMember chatRoomId="LRA_FAMILY" chatActorId="LRA_MAYA" userId="LRA_MAYA" roleEnumId="CmrMember"
+            joinedDate="2026-11-02 18:00:00" addedByUserId="LRA_ANA" lastReadEventSeq="0"/>
+    <!-- left the room -->
+    <moqui.chat.ChatRoomMember chatRoomId="LRA_FAMILY" chatActorId="LRA_TOM" userId="LRA_TOM" roleEnumId="CmrMember"
+            joinedDate="2026-11-01 09:15:00" leftDate="2026-11-20 12:00:00" addedByUserId="LRA_SAM" lastReadEventSeq="0"/>
+    <!-- blocked the room -->
+    <moqui.chat.ChatRoomMember chatRoomId="LRA_FAMILY" chatActorId="LRA_JUNE" userId="LRA_JUNE" roleEnumId="CmrMember"
+            joinedDate="2026-11-01 09:20:00" filterEnumId="CmfBlocked" filterDate="2026-11-25 08:00:00"
+            addedByUserId="LRA_SAM" lastReadEventSeq="0"/>
+
+    <!-- case 2: a private room, not invite-only -->
+    <moqui.chat.ChatRoom chatRoomId="LRA_CLUB" roomTypeEnumId="CrtPrivate" roomName="Thursday book club"
+            visibilityEnumId="CrvMembers" createdByUserId="LRA_OMAR" createdDate="2026-11-03 19:00:00" lastEventSeq="0"/>
+    <moqui.chat.ChatRoomMember chatRoomId="LRA_CLUB" chatActorId="LRA_OMAR" userId="LRA_OMAR" roleEnumId="CmrOwner"
+            joinedDate="2026-11-03 19:00:00" lastReadEventSeq="0"/>
+    <moqui.chat.ChatRoomMember chatRoomId="LRA_CLUB" chatActorId="LRA_SAM" userId="LRA_SAM" roleEnumId="CmrMember"
+            joinedDate="2026-11-03 19:02:00" addedByUserId="LRA_OMAR" lastReadEventSeq="0"/>
+
+</entity-facade-xml>
