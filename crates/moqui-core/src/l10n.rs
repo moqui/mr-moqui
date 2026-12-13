@@ -309,8 +309,9 @@ fn clear_after_message_write(cache: &moqui_lib::cache::MCache<String, Value>) ->
 
 /// The message, and whether it is safe to cache (false when there was no entity facade).
 fn lookup(original: &str, locale: &str) -> (String, bool) {
+    // With no facade, or a lookup that fails, the words still show without a `##` suffix.
     let Some(facade) = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten() else {
-        return (original.to_string(), false);
+        return (without_suffix(original).to_string(), false);
     };
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     // A lookup that fails (no database yet, a lost connection) is not a missing message: the result is not cached.
@@ -339,19 +340,30 @@ fn lookup(original: &str, locale: &str) -> (String, bool) {
         return (kept_placeholders(original, found), true);
     }
     if failed.get() {
-        return (original.to_string(), false);
+        return (without_suffix(original).to_string(), false);
     }
     // Words that precede a `##` suffix are the message when the full text has no row.
-    let close_curly = original.rfind('}');
-    if let Some(hash) = original
-        .rfind("##")
-        .filter(|hash| *hash > 0 && close_curly.is_none_or(|close| *hash > close))
-    {
-        let base = &original[..hash];
+    let base = without_suffix(original);
+    if base.len() < original.len() {
         let text = chain(base).map_or_else(|| base.to_string(), |found| kept_placeholders(base, found));
         return (text, !failed.get());
     }
     (original.to_string(), !failed.get())
+}
+
+/// `original` without the `##` suffix that tells two uses of the same words apart (`Book##Hemp` is `Book`), as
+/// [`localize`] shows it when no row matches; a `##` before the last `}` (a number pattern in a placeholder) or at the
+/// start is not a suffix. For text that is not localized for a session, such as an index kept for every user.
+#[must_use]
+pub fn without_suffix(original: &str) -> &str {
+    let close_curly = original.rfind('}');
+    match original
+        .rfind("##")
+        .filter(|hash| *hash > 0 && close_curly.is_none_or(|close| *hash > close))
+    {
+        Some(hash) => &original[..hash],
+        None => original,
+    }
 }
 
 /// The `${}` expressions of a template, as written, outside a `\${` escape.

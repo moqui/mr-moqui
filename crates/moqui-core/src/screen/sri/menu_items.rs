@@ -30,6 +30,7 @@ pub struct MenuEntry {
     /// The subscreen takes parameters, so a list of applications leaves it out.
     pub has_parameters: bool,
     pub has_required_parameters: bool,
+    /// The item's `menu-title`, localized (not expanded).
     pub title: String,
     pub url: String,
     pub disabled: bool,
@@ -153,7 +154,8 @@ fn menu_entry(
         name: item.name.clone(),
         has_parameters: !target.parameters.is_empty(),
         has_required_parameters: target.parameters.iter().any(|parameter| parameter.required),
-        title: item.menu_title.clone(),
+        // localized here, so every template shows the words and not a `##` key; the templates expand it
+        title: l10n::localize(&item.menu_title)?,
         url: url.minimal_path_url_with_params(),
         disabled,
         parameter_missing,

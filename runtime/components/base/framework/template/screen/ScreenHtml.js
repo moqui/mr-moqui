@@ -1017,7 +1017,7 @@
                 items.forEach((item, index) => {
                     const title = ec.resource.expand(item.title, "");
                     out += groupCaption(items, index) + "<li" + A({ class: item.disabled ? "disabled" : item.inPath ? "active" : null }) + ">" +
-                        (item.disabled ? e(title) : '<a href="' + e(item.url) + '">' + e(L(item.title)) + "</a>") + "</li>";
+                        (item.disabled ? e(title) : '<a href="' + e(item.url) + '">' + e(title) + "</a>") + "</li>";
                 });
                 w(out + "</ul></nav>\n");
             }
