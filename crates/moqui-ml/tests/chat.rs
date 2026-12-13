@@ -1451,9 +1451,11 @@ fn timings_of_the_real_ggufs() {
                 ))]),
                 json!({"temperature": 0, "max_tokens": 1, "enable_thinking": false}),
             );
-            // to the first token, which waits for the GPU: the prefill's own time can end before the GPU has run it
-            // (candle's Vulkan keeps a step's work queued until a read)
-            let ms = first["timings"]["first_token_ms"].as_f64().unwrap().max(1.0);
+            // the prefill's time, which ends once the device has run the prompt (chat.js synchronizes there), against
+            // the first token's, which adds the token's sampling
+            let ms = first["timings"]["prefill_ms"].as_f64().unwrap().max(1.0);
+            let first_ms = first["timings"]["first_token_ms"].as_f64().unwrap_or(0.0);
+            println!("    round {round}: prefill {ms:.0} ms, first token {first_ms:.0} ms");
             pp = pp.max(first["usage"]["input"].as_f64().unwrap() / ms * 1000.0);
         }
         common::print_vulkan_profile("prompt alone", device);
