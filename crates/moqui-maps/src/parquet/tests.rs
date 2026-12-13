@@ -494,3 +494,28 @@ fn a_thrift_map_of_booleans_is_skipped_a_byte_each() {
         .unwrap();
     assert_eq!(seen, Some(21));
 }
+
+#[test]
+fn a_batched_read_rejects_short_ranges_and_oversized_chunks() {
+    let mut bytes = testdata::spec_places_r1();
+    let limits = Limits::standard();
+    let file = ParquetFile::open(&bytes, &limits, &all).unwrap();
+    let leaves = ["xmin", "xmax", "ymin", "ymax"].map(|name| (name, file.meta.leaf(&["bbox", name]).unwrap()));
+    let group = &file.meta.row_groups[0];
+    let end = leaves
+        .iter()
+        .map(|(_, leaf)| {
+            let chunk = group.chunk(*leaf).unwrap();
+            chunk.start + chunk.compressed_size
+        })
+        .max()
+        .unwrap();
+    let tight = Limits { max_chunk: 1, ..limits };
+    let err = file.read_columns(&bytes, 0, leaves, &tight, |_, _| Ok(())).unwrap_err();
+    assert!(err.message().contains("more than 1 allowed"));
+    bytes.truncate(usize::try_from(end).unwrap() - 1);
+    let err = file
+        .read_columns(&bytes, 0, leaves, &limits, |_, _| Ok(()))
+        .unwrap_err();
+    assert!(err.message().contains("ends early"));
+}
