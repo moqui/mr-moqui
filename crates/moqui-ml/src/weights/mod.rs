@@ -36,7 +36,7 @@
 //! - A pickle (`.pth`, `.pt`, `.bin`, `.ckpt`, `.pkl`) is refused by its extension: unpickling runs code.
 
 mod cache;
-mod gguf;
+pub(crate) mod gguf;
 pub mod hf;
 mod safetensors;
 

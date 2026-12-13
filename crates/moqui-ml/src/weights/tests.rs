@@ -698,6 +698,36 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
     assert_close(&here, &quantized, 0.5, 0.02, "q4k matmul on the test device");
 }
 
+/// A GGUF's quantized weights on the CPU are mapped from the file (weights/gguf.rs): they outlive its name, as the
+/// store's Remove (an unlink) and a download renamed over it leave a loaded model reading the file it mapped.
+#[test]
+fn a_loaded_ggufs_weights_outlive_its_file_name() {
+    let scratch = Scratch::new("gguf-mapped");
+    let path = scratch.0.join("mapped.gguf");
+    let write = |path: &std::path::Path, scale: f32| {
+        let dense: Vec<f32> = (0..4 * 256)
+            .map(|i| scale * ((i * 37 % 101) as f32 - 50.0) / 25.0)
+            .collect();
+        let w = Tensor::from_vec(dense, (4, 256), &Device::Cpu).unwrap();
+        let q = QTensor::quantize(candle(&w), GgmlDType::Q8_0).unwrap();
+        let mut file = std::fs::File::create(path).unwrap();
+        gguf_file::write(&mut file, &[], &[("blk.0.ffn_up.weight", &q)]).unwrap();
+    };
+    write(&path, 1.0);
+    let sd = load(std::slice::from_ref(&path), &LoadOptions::default()).unwrap();
+    let before = values(&sd.get("blk.0.ffn_up.weight").unwrap());
+    let other = scratch.0.join("other.gguf");
+    write(&other, -2.0);
+    std::fs::rename(&other, &path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(values(&sd.get("blk.0.ffn_up.weight").unwrap()), before);
+    let x = Tensor::from_vec(vec![0.5f32; 256], (1, 256), &Device::Cpu).unwrap();
+    let y = Linear::new(sd.matmul("blk.0.ffn_up.weight").unwrap(), None)
+        .forward(&x)
+        .unwrap();
+    assert_eq!(y.dims(), [1, 4]);
+}
+
 #[test]
 #[ignore = "needs runtime/models/qwen3-embedding-0.6b"]
 fn loads_qwen3_embedding_bf16_as_f32_once() {

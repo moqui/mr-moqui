@@ -396,6 +396,8 @@ struct Slot {
     /// The GPU it holds its weights on (`cuda:0`), and what its admission counted there.
     gpu: Option<String>,
     gpu_charged: u64,
+    /// What of its weights on the host are a file's pages ([`Placement::mapped`]).
+    mapped: u64,
     control: Arc<Control>,
     /// `None` while it loads.
     tx: Option<Sender<ToWorker>>,
@@ -511,6 +513,20 @@ impl State {
         self.held(None, &[]).0
     }
 
+    /// What loaded models hold on the host as a file's pages (a GGUF mapped on the CPU), each set of weights once.
+    /// The system counts these pages available while they are in its page cache, and reclaims them under pressure, so
+    /// a model loaded on that figure would push them out and leave the loaded model reading its weights from disk at
+    /// each token: they are taken out of it, as weights in the process's own memory are by the system itself. A load
+    /// under way is not in it: it is charged whole ([`Inner::admit`]'s `loading`).
+    fn mapped_held(&self) -> u64 {
+        let mut mapped: HashMap<&str, u64> = HashMap::new();
+        for slot in self.slots.iter().filter(|s| !s.loading && s.mapped > 0) {
+            let m = mapped.entry(slot.weights_key.as_str()).or_default();
+            *m = (*m).max(slot.mapped);
+        }
+        mapped.values().fold(0u64, |sum, m| sum.saturating_add(*m))
+    }
+
     /// What loads under way on the GPU `gpu` will take there.
     fn gpu_loading(&self, gpu: &str) -> u64 {
         self.slots
@@ -549,6 +565,8 @@ struct Inner {
     handles: AtomicUsize,
     /// What a spec needs on a GPU, by its key, the GPU and the need it came with ([`Inner::placement`]).
     gpu_needs: Mutex<HashMap<String, Need>>,
+    /// What a model that places itself keeps in RAM as its file's pages, by its key and device ([`Inner::placement`]).
+    self_mapped: Mutex<HashMap<String, u64>>,
 }
 
 fn lock_map<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -663,6 +681,7 @@ impl Engine {
             workers: Arc::default(),
             handles: AtomicUsize::new(1),
             gpu_needs: Mutex::new(HashMap::new()),
+            self_mapped: Mutex::new(HashMap::new()),
         });
         if inner.config.idle_unload_minutes > 0 {
             let weak = Arc::downgrade(&inner);
@@ -875,6 +894,7 @@ impl Engine {
             charged,
             gpu: place.gpu.clone(),
             gpu_charged,
+            mapped: place.mapped,
             control: Arc::clone(&control),
             tx: None,
             affinities: VecDeque::new(),
@@ -956,7 +976,8 @@ impl Engine {
         if ceiling.is_some_and(|c| need.total() > c) {
             return Fit::TooLarge;
         }
-        let free = match (memory.available_bytes, limit.map(|l| l.saturating_sub(st.host_held()))) {
+        let available = memory.available_bytes.map(|a| a.saturating_sub(st.mapped_held()));
+        let free = match (available, limit.map(|l| l.saturating_sub(st.host_held()))) {
             (Some(a), Some(l)) => Some(a.min(l)),
             (a, l) => a.or(l),
         };
@@ -1181,6 +1202,11 @@ struct Placement {
     gpu: Option<String>,
     /// The weights at the dtype they load at there, and the working memory.
     need: Need,
+    /// What of the weights the host holds as a file's pages, not the process's own memory: a GGUF's on the CPU, which
+    /// the loader maps (weights/gguf.rs), and the experts a model that places itself keeps in RAM (Qwen4's, mapped
+    /// from its body). Its quantized blocks are the file's; the repacked tiles built beside them at the first multiply
+    /// are not counted, as they were not before the blocks were mapped.
+    mapped: u64,
 }
 
 impl Placement {
@@ -1239,6 +1265,16 @@ fn working_of(need: &Need) -> u64 {
 /// conversations in (its `parked_mb`), and leaves the GPUs to it.
 fn places_itself(spec: &ModelSpec) -> bool {
     spec.settings.get("places_itself").and_then(serde_json::Value::as_bool) == Some(true)
+}
+
+/// The bytes of `spec`'s GGUF files, which a load on the CPU maps rather than copies (weights/gguf.rs); a file not
+/// there counts none.
+fn gguf_bytes(spec: &ModelSpec) -> u64 {
+    spec.files
+        .iter()
+        .filter(|f| extension(f) == "gguf")
+        .filter_map(|f| std::fs::metadata(spec.dir.join(f)).ok())
+        .fold(0u64, |sum, meta| sum.saturating_add(meta.len()))
 }
 
 /// The sessions that share one loaded model of `spec` at once, before it loads: its settings' `contexts` (1, a whole
@@ -1353,12 +1389,15 @@ impl Inner {
                     working_bytes: working_of(&spec.need) + parked_bytes(spec) + setting_mb(spec, "engram_cache_mb"),
                     exact: true,
                 },
+                mapped: self.self_mapped(spec, device),
             };
         }
         if device.is_cpu() {
+            let need = self.effective_need(spec, None);
             return Placement {
                 gpu: None,
-                need: self.effective_need(spec, None),
+                need,
+                mapped: gguf_bytes(spec).min(need.weights_bytes),
             };
         }
         let gpu = device::device_name(device);
@@ -1367,6 +1406,7 @@ impl Inner {
             return Placement {
                 gpu: Some(gpu),
                 need: *need,
+                mapped: 0,
             };
         }
         let class = DeviceKind::parse(&gpu)
@@ -1385,7 +1425,26 @@ impl Inner {
             }
             None => spec.need,
         };
-        Placement { gpu: Some(gpu), need }
+        Placement {
+            gpu: Some(gpu),
+            need,
+            mapped: 0,
+        }
+    }
+
+    /// What a model that places itself keeps in RAM as its file's pages on `device`: by its plan, the experts it leaves
+    /// there. Read from its file's header once for its key and device (a plan made again at its load may differ a
+    /// little with the GPU's free memory then).
+    fn self_mapped(&self, spec: &ModelSpec, device: &Device) -> u64 {
+        let key = format!("{}\u{1}{}", spec.key(), device::device_name(device));
+        if let Some(mapped) = lock_map(&self.self_mapped).get(&key) {
+            return *mapped;
+        }
+        let mapped = self_plan(spec, device)
+            .filter(|plan| plan.refused.is_none())
+            .map_or(0, |plan| plan.host_experts);
+        lock_map(&self.self_mapped).insert(key, mapped);
+        mapped
     }
 
     /// The spec's need, measured from the weight files when the spec's was an estimate (made before a fetch) or the
@@ -1559,7 +1618,9 @@ impl Inner {
         let limit = self.limit();
         let need = &place.need;
         let gpu = place.gpu.as_deref();
-        let host_free = (self.hooks.memory)().available_bytes;
+        let host_free = (self.hooks.memory)()
+            .available_bytes
+            .map(|a| a.saturating_sub(st.mapped_held()));
         let gpu_free = gpu
             .and_then(|_| (self.hooks.device_memory)(device))
             .and_then(|memory| memory.available_bytes);

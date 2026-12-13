@@ -23,6 +23,7 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use candle_core::quantized::gguf_file::{Content, Value};
 use candle_core::quantized::{QMatMul, QTensor};
@@ -43,9 +44,12 @@ use crate::tensor::{DType, Device, Tensor};
 
 const OP: &str = "qwen4.model";
 
-/// A GGUF body being read: its header and its file.
+/// A GGUF body being read: its header, its file mapped for the CPU's tensors (the experts a [`Placement`] leaves there,
+/// which borrow their blocks from the map: crate::weights::gguf::map), and open for a GPU's, read and uploaded, so the
+/// map holds none of their pages.
 struct Gguf {
     path: PathBuf,
+    map: Arc<memmap2::Mmap>,
     file: File,
     content: Content,
     /// Where the dense weights go.
@@ -54,13 +58,14 @@ struct Gguf {
 
 impl Gguf {
     fn open(path: &Path, device: &Device) -> Result<Self> {
-        let mut file = File::open(path).map_err(|source| Error::Io {
+        let (content, map) = crate::weights::gguf::map(path)?;
+        let file = File::open(path).map_err(|source| Error::Io {
             path: path.to_path_buf(),
             source,
         })?;
-        let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
         Ok(Gguf {
             path: path.to_path_buf(),
+            map,
             file,
             content,
             device: device.clone(),
@@ -115,9 +120,12 @@ impl Gguf {
     fn qtensor_on(&mut self, name: &str, device: &Device) -> Result<QTensor> {
         let cpu = candle_core::Device::Cpu;
         let device = device.as_candle().unwrap_or(&cpu);
-        self.content
-            .tensor(&mut self.file, name, device)
-            .map_err(|e| Error::format(&self.path, format!("{name}: {e}")))
+        let read = if device.is_cpu() {
+            self.content.tensor_mapped(&self.map, name, device)
+        } else {
+            self.content.tensor(&mut self.file, name, device)
+        };
+        read.map_err(|e| Error::format(&self.path, format!("{name}: {e}")))
     }
 
     /// A tensor dequantized to f32, reshaped to `dims` when given.

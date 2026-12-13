@@ -515,6 +515,16 @@ environment name, `moqui_conf__ml__download=auto`):
   is measured again from the files. The free memory is read at admission, after any wait for a session thread. Idle
   models are unloaded to make room when that makes it fit; a model that would not fit with them gone is refused with
   the numbers, and none is unloaded for it. System's fit mark (fits, tight, too large) is the same check.
+- **A GGUF's weights on the CPU are its file's pages.** The loader maps the file (`weights/gguf.rs`, candle's
+  `Content::from_mmap`, plans/Candle-Upstream.md B) and a quantized tensor on the CPU borrows its blocks from the map:
+  they are read at their first use and held once, in the page cache, rather than copied into the process beside the
+  cached file; a GPU's tensors are uploaded from the map. The system counts those pages available, and would reclaim
+  them under pressure, so admission takes the mapped weights of loaded models (a GGUF on the CPU at its size, the
+  experts Qwen4's plan keeps in RAM) out of the free memory it reads, as it does the process's own memory. The tiles
+  candle repacks the blocks into at the first multiply (x86 with AVX-512 VNNI, arm64 with DotProd) are the process's
+  own memory and are not counted. A mapped file must not be overwritten in place while it is loaded (a page past a
+  truncated end faults the process): the store writes a download beside the file and renames it, and Verify and Remove
+  unlink, which a map outlives.
 - **A model sessions share** (its catalog settings' `batches`: Qwen4) is loaded once for up to `contexts` sessions
   (with none set, as many as its loaded model says, its `contexts`: Qwen4's plan chooses them at its load; one until
   it has loaded),

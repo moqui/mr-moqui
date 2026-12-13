@@ -57,6 +57,30 @@ fn engram() -> PathBuf {
     shard(&quant(), 2)
 }
 
+/// A figure of this process's `/proc/self/status` in GiB (`VmRSS:`, `RssAnon:`, `RssFile:`): mapped CPU experts are
+/// file pages, copied ones anonymous memory.
+#[allow(dead_code)]
+fn status_gib(key: &str) -> f64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with(key))
+                .and_then(|l| l.split_whitespace().nth(1).and_then(|kb| kb.parse::<f64>().ok()))
+        })
+        .map_or(0.0, |kb| kb / (1u64 << 20) as f64)
+}
+
+#[allow(dead_code)]
+fn rss() -> String {
+    format!(
+        "RSS {:.2} GiB (anonymous {:.2}, file {:.2})",
+        status_gib("VmRSS:"),
+        status_gib("RssAnon:"),
+        status_gib("RssFile:")
+    )
+}
+
 #[allow(dead_code)]
 fn env(k: &str, d: usize) -> usize {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
@@ -546,7 +570,9 @@ fn agrees_on_gpu() {
 fn decode_on_gpu() {
     let placement = placed(ONE_GPU_CPU_LAYERS, false);
     let device = placement.device.clone();
+    let loading = std::time::Instant::now();
     let model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    println!("load {:.2}s; {}", loading.elapsed().as_secs_f32(), rss());
     if std::env::var_os("MOQUI_QWEN4_COLD_ENGRAM").is_some() {
         // The engram out of the page cache, as on a machine whose RAM went to other things.
         let code = format!(
@@ -581,7 +607,14 @@ fn decode_on_gpu() {
         );
     }
     let mut state = model.state(4096).unwrap();
+    let first = std::time::Instant::now();
     let mut logits = model.forward(references()[1].prompt, &mut state).unwrap();
+    println!(
+        "the code prompt ({} tokens) {:.2}s; {}",
+        references()[1].prompt.len(),
+        first.elapsed().as_secs_f32(),
+        rss()
+    );
     let argmax = |l: &[f32]| {
         l.iter()
             .enumerate()
@@ -598,7 +631,11 @@ fn decode_on_gpu() {
         logits = model.forward(&[argmax(&logits)], &mut state).unwrap();
     }
     let decode = started.elapsed().as_secs_f32();
-    println!("decode {n} tokens {decode:.2}s ({:.1} tok/s)", n as f32 / decode);
+    println!(
+        "decode {n} tokens {decode:.2}s ({:.1} tok/s); {}",
+        n as f32 / decode,
+        rss()
+    );
     if on_vulkan() {
         println!(
             "Vulkan fallbacks since the load: {:?}",
