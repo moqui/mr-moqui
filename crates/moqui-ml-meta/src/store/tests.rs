@@ -341,8 +341,9 @@ fn a_gpu_need_counts_the_dtype_the_script_loads_at() {
     assert_eq!(device_class("candle", crate::device::DeviceKind::Cuda(1)), Some("cuda"));
     assert_eq!(
         device_class("burn", crate::device::DeviceKind::Vulkan(0)),
-        Some("vulkan")
+        Some("burn-vulkan")
     );
+    assert_eq!(device_class("candle", crate::device::DeviceKind::Vulkan(0)), Some("vulkan"));
     assert_eq!(device_class("candle", crate::device::DeviceKind::Auto), None);
 }
 

@@ -1047,6 +1047,8 @@ fn auto_class(engine: moqui_ml::device::Engine) -> Option<&'static str> {
         DeviceKind::Cuda(0)
     } else if device.is_metal() {
         DeviceKind::Metal(0)
+    } else if device.is_vulkan() {
+        DeviceKind::Vulkan(0)
     } else {
         DeviceKind::Cpu
     };

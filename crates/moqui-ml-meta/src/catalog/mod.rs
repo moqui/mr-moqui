@@ -69,7 +69,7 @@
 //!   CPU. `devices` absent is both. A family is not a model's id, and its variants share a mode. **`keeps_up_on`**
 //!   (device classes as `dtype_on` names them; absent is every one): where a variant keeps up live
 //!   (plans/archive/ML-Helper.md H3, H7): a family passes over it on a device of another class (Qwen3-TTS on Burn's
-//!   Vulkan is slower than real time), unless that leaves the family nothing. A binding of the model's own id runs it
+//!   Vulkan, `burn-vulkan`, is slower than real time), unless that leaves the family nothing. A binding of the model's own id runs it
 //!   anywhere.
 //! - **`settings_offered`** ([`offered`]): the settings of its `settings` an administrator may set on the Built-in
 //!   page, each with its type, range or choices and what it does, checked there before they reach the script.
@@ -175,9 +175,19 @@ impl Default for FileLoad {
     }
 }
 
-/// The device classes a file's `dtype_on` names: candle's `cpu`, `cuda` and `metal`; Burn's `burn-cpu` (Flex),
-/// `burn-cuda` (CubeCL's CUDA, compiled at run time), `vulkan` and `burn-metal`.
-pub const DEVICE_CLASSES: [&str; 7] = ["cpu", "cuda", "metal", "burn-cpu", "burn-cuda", "vulkan", "burn-metal"];
+/// The device classes a file's `dtype_on` and an entry's `keeps_up_on` name: candle's `cpu`, `cuda`, `metal` and
+/// `vulkan`; Burn's `burn-cpu` (Flex), `burn-cuda` (CubeCL's CUDA, compiled at run time), `burn-vulkan` and
+/// `burn-metal`.
+pub const DEVICE_CLASSES: [&str; 8] = [
+    "cpu",
+    "cuda",
+    "metal",
+    "vulkan",
+    "burn-cpu",
+    "burn-cuda",
+    "burn-vulkan",
+    "burn-metal",
+];
 
 /// A dtype as the catalog writes it (`f32`, `f16`, `bf16`), from any of the names scripts take (`float16`, `half`).
 pub fn dtype_name(dtype: &str) -> Option<&'static str> {

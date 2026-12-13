@@ -76,8 +76,9 @@ impl From<HeldOn> for LoadOn<'static> {
     }
 }
 
-/// The device class of `kind` on `engine` (`candle` or `burn`) for the files' dtype rules: `cpu`, `cuda`, `metal`,
-/// `burn-cpu`, `burn-cuda`, `vulkan` or `burn-metal`; `None` for `auto` (not opened yet).
+/// The device class of `kind` on `engine` (`candle` or `burn`) for the files' dtype rules and the entries'
+/// `keeps_up_on`: `cpu`, `cuda`, `metal`, `vulkan`, `burn-cpu`, `burn-cuda`, `burn-vulkan` or `burn-metal`; `None` for
+/// `auto` (not opened yet).
 pub fn device_class(engine: &str, kind: crate::device::DeviceKind) -> Option<&'static str> {
     use crate::device::DeviceKind;
     let burn = engine == "burn";
@@ -88,6 +89,7 @@ pub fn device_class(engine: &str, kind: crate::device::DeviceKind) -> Option<&'s
         DeviceKind::Cuda(_) => "cuda",
         DeviceKind::Metal(_) if burn => "burn-metal",
         DeviceKind::Metal(_) => "metal",
+        DeviceKind::Vulkan(_) if burn => "burn-vulkan",
         DeviceKind::Vulkan(_) => "vulkan",
         DeviceKind::Auto => return None,
     })

@@ -1174,9 +1174,10 @@ fn on_vulkan_helper(kind: DeviceKind) -> ml::TensorEngine {
     }
 }
 
-/// The framework's speech families (plans/archive/ML-Helper.md H3, H7): on candle's CUDA the 1.7B variants first; on
-/// Burn's Vulkan, where Qwen3-TTS does not keep up (its variants keep up on candle's classes alone), text to speech
-/// goes to the 0.6B on candle's CPU while speech to text keeps the 1.7B on the GPU; with no GPU, the 0.6B on the CPU.
+/// The framework's speech families (plans/archive/ML-Helper.md H3, H7): on candle's CUDA and candle's Vulkan the 1.7B
+/// variants first (plans/Candle-Vulkan.md V5); on Burn's Vulkan, where Qwen3-TTS does not keep up (its variants keep up
+/// on candle's classes alone), text to speech goes to the 0.6B on candle's CPU while speech to text keeps the 1.7B on
+/// the GPU; with no GPU, the 0.6B on the CPU.
 #[test]
 fn a_family_passes_over_a_variant_on_an_engine_it_does_not_keep_up_on() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1205,6 +1206,14 @@ fn a_family_passes_over_a_variant_on_an_engine_it_does_not_keep_up_on() {
         [
             "qwen3-tts-1.7b-customvoice cuda:0",
             "qwen3-tts-0.6b-customvoice cuda:0",
+            "qwen3-tts-0.6b-customvoice cpu"
+        ]
+    );
+    assert_eq!(
+        names(family_order(&tts, vulkan, &on_candle)),
+        [
+            "qwen3-tts-1.7b-customvoice vulkan:0",
+            "qwen3-tts-0.6b-customvoice vulkan:0",
             "qwen3-tts-0.6b-customvoice cpu"
         ]
     );
