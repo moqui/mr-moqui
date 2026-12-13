@@ -220,6 +220,9 @@ pub(crate) struct Shared {
     /// Whether the scheduler runs job passes: Java starts its `ScheduledJobRunner` only when
     /// `scheduled-job-check-time` is more than 0.
     pub(crate) job_runner: bool,
+    /// Whether a pass starts no job by its cron schedule, only queued calls and the outbox's rules
+    /// ([`ServicePools::hold_schedules`]).
+    pub(crate) schedules_held: std::sync::atomic::AtomicBool,
     /// The factory the pool serves, set once it is built. Weak, so the pool never keeps it alive.
     pub(crate) factory: Mutex<Weak<ExecutionContextFactory>>,
     /// Threads running a nested `call_future` for a worker. Bounded by the worker count.
@@ -673,6 +676,15 @@ impl ServicePools {
         self.running()?.submit_future(name, parameters)
     }
 
+    /// Start no job by its cron schedule from now on: a pass still runs the queued calls and the tx rules left in the
+    /// outbox, and a job runs when it is asked for ([`super::jobs::run_job_now`]). A spec run boots so
+    /// ([`crate::context::BootOptions::hold_schedules`]): the jobs would change the rows of the specs beside them.
+    pub(crate) fn hold_schedules(&self) {
+        if let Some(shared) = &self.shared {
+            shared.schedules_held.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// Tell the pool which factory it serves. Boot calls this once the factory is built.
     pub fn attach(&self, factory: &Arc<ExecutionContextFactory>) {
         if let Some(shared) = &self.shared {
@@ -680,7 +692,9 @@ impl ServicePools {
             crate::startup::integration(
                 factory,
                 "Scheduled jobs",
-                if shared.job_runner {
+                if shared.job_runner && shared.schedules_held.load(std::sync::atomic::Ordering::Relaxed) {
+                    crate::startup::State::off("schedules are held in a spec run; queued calls run")
+                } else if shared.job_runner {
                     crate::startup::State::on(format!(
                         "every {} seconds, {} job workers",
                         shared.check_interval.as_secs(),
@@ -1009,6 +1023,7 @@ fn start(settings: Settings) -> Result<ServicePools, Error> {
         job_wake: Condvar::new(),
         check_interval: settings.check_interval,
         job_runner: settings.job_runner,
+        schedules_held: std::sync::atomic::AtomicBool::new(false),
         factory: Mutex::new(Weak::new()),
         reserved: std::sync::atomic::AtomicUsize::new(0),
         runner: Mutex::new(RunnerStats::default()),

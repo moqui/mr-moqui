@@ -228,6 +228,10 @@ pub struct BootOptions {
     pub before_init: Option<BeforeInit>,
     /// A `moqui test` run: each component's `test/MoquiConf.xml` merges after its `MoquiConf.xml`.
     pub test_confs: bool,
+    /// Start no ServiceJob by its schedule: the specs of a `moqui test` run share one database, and a job due while they
+    /// run would change their rows. Queued calls, the outbox and a job run by name still run. Apart from `test_confs`,
+    /// which a server that `moqui test --serve` starts has too: its schedules run.
+    pub hold_schedules: bool,
     /// The directory of the framework component's artifacts (entity, service, screen, data) when it is not the
     /// framework directory: a Java Moqui checkout's `framework`, which has no conf of its own, read by the artifact tools
     /// on a model-only boot (`moqui refs`, `moqui check`, `moqui lsp`). The conf, XSDs and templates stay the framework
@@ -255,6 +259,7 @@ impl std::fmt::Debug for BootOptions {
             .field("executor", &self.executor)
             .field("before_init", &self.before_init.as_ref().map(|_| ".."))
             .field("test_confs", &self.test_confs)
+            .field("hold_schedules", &self.hold_schedules)
             .field("framework_component", &self.framework_component)
             .field("artifacts_only", &self.artifacts_only)
             .field("unseal", &self.unseal.as_ref().map(|_| ".."))
@@ -447,6 +452,9 @@ impl ExecutionContextFactory {
             Executor::Threads => crate::service::start_pools(&conf_text)?,
             Executor::Inline => crate::service::ServicePools::inline(),
         };
+        if options.hold_schedules {
+            pools.hold_schedules();
+        }
         if !artifacts_only {
             super::locate::remember(&framework_dir, &components);
         }

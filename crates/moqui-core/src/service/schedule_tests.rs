@@ -1188,6 +1188,37 @@ fn tx_commit_rules_that_find_the_queue_full_stay_in_the_outbox_and_run_later() {
     hold.open();
 }
 
+/// With the schedules held, as a spec run boots ([`crate::context::BootOptions::hold_schedules`]), a pass starts no job
+/// that is due, and still runs a stored call and the rules in the outbox; the job runs when it is asked for.
+#[test]
+fn held_schedules_start_no_due_job_and_keep_the_queued_calls_and_the_outbox() {
+    let world = map_rule_world(1, 1);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    add_job(&world, "J1", "echo#Note", "* * * * * *", &[]);
+    let pools = world.ctx.factory().service_pools();
+    pools.hold_schedules();
+    let hold = Hold::new();
+    fill_queue(pools, &hold);
+    let params = BTreeMap::from([("note".to_string(), Value::string("held"))]);
+    pools.submit("mark#Row", &params).expect("stored, not lost");
+    commit_map();
+    assert_eq!(queued_jobs(&world.facade).len(), 1);
+    make_outbox_available(&world.facade);
+    wait_for("the stored call and the outbox's rules to run", || {
+        pools.tick();
+        queued_jobs(&world.facade).is_empty() && outbox_rows(&world.facade).is_empty()
+    });
+    assert_eq!(rule_row(&world.facade).as_deref(), Some("blue-b-done"));
+    assert_eq!(pools.tick(), super::super::jobs::PassReport::default());
+    assert!(runs(&world, "J1").is_empty(), "due every second, never started");
+    super::super::jobs::run_job_now("J1", &BTreeMap::new()).expect("asked for by name");
+    wait_for("the job asked for to run", || {
+        runs(&world, "J1").iter().any(|run| text(run, "hasError") == "N")
+    });
+    hold.open();
+}
+
 /// HL-025: rules still in the service queue when the pool stops with no wait stay in the outbox, which a later pool's
 /// scheduler runs.
 #[test]

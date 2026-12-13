@@ -487,6 +487,7 @@ fn boot(runtime: &Path, framework: &Path) -> Result<Booted, Error> {
     // A test run merges each component's test/MoquiConf.xml (plans/archive/ClientTestHarness.md 6).
     let options = moqui_core::context::BootOptions {
         test_confs: true,
+        hold_schedules: true,
         ..moqui_core::context::BootOptions::default()
     };
     let factory = ExecutionContextFactory::boot_with_options(runtime, framework, options)
