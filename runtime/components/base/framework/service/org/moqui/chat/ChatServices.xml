@@ -1761,6 +1761,9 @@ along with this software (see the LICENSE.md file). If not, see
             public room; in a direct room it is CnlAll. Each new member's room list hears of it on chatUser:userId. No external
             user (EXTERNAL_USER) makes or is put in a record room.
 
+            A custom ChatRoomType marked invite-only starts with its creator alone and always has member visibility.
+            Invite additional people through ChatInviteServices.invite#Person.
+
             encrypted (C7) makes the room end-to-end encrypted, for good: only a direct or private room (reasonCode
             encryptedRoom for a public or record room). An encrypted direct room is its own room beside the plain one of the
             same users. Its messages are encrypted in the browsers (send#Message encrypted).</description>
@@ -1789,12 +1792,20 @@ along with this software (see the LICENSE.md file). If not, see
             const userId = ec.user.userId
             if (!userId) { ec.message.addError(ec.l10n.localize('No user to make a chat room for')); return }
             const type = TYPES[roomTypeEnumId] || roomTypeEnumId
-            if (!Object.values(TYPES).includes(type)) { ec.message.addError(`Unknown chat room type ${roomTypeEnumId}`); return }
+            const custom = !Object.values(TYPES).includes(type)
+            if (custom) {
+                const registered = ec.entity.find('moqui.basic.Enumeration')
+                    .condition({enumId: type, enumTypeId: 'ChatRoomType', optionValue: 'invite-only'}).one()
+                if (!registered) { ec.message.addError(`Unknown chat room type ${roomTypeEnumId}`); return }
+                if (memberUserIdList && memberUserIdList.length) {
+                    ec.message.addError(ec.l10n.localize('Invite each person after creating the room')); return
+                }
+            }
             // an encrypted room (C7) is for its members: direct or private
             if (encrypted && !['CrtDirect', 'CrtPrivate'].includes(type)) { reasonCode = 'encryptedRoom'
                 ec.message.addError(ec.l10n.localize('An encrypted room is a direct or private room: public and record rooms are not encrypted')); return }
             let visibility = VISIBILITIES[visibilityEnumId] || visibilityEnumId || DEFAULT_VISIBILITY[type]
-            if (type === 'CrtDirect' || type === 'CrtPrivate') visibility = 'CrvMembers'
+            if (custom || type === 'CrtDirect' || type === 'CrtPrivate') visibility = 'CrvMembers'
             else if (type === 'CrtPublic') visibility = 'CrvUsers'
             else if (!['CrvMembers', 'CrvRecord'].includes(visibility)) visibility = 'CrvRecord'
             const others = Array.from(new Set((memberUserIdList || []).map((id) => String(id || '').trim()).filter((id) => id && id !== userId)))

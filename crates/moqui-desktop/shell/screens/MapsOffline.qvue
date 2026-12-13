@@ -31,13 +31,18 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-chip v-if="offline" dense square color="warning" text-color="black" icon="sym_o_cloud_off" class="m-maps-offline-chip">{{t('Offline: the maps on this device')}}</q-chip>
                 <q-btn v-else flat dense no-caps color="primary" icon="sym_o_map" :label="t('Open Maps')" class="m-maps-offline-browse" @click="openBrowse"></q-btn>
             </div>
-            <div class="text-body2 m-muted">{{t('A package holds what you could read when it was built, and stays readable on this device until you delete it here. Record layers are not included.')}}</div>
+            <div class="row items-center justify-between">
+                <div class="text-weight-medium m-maps-storage">{{storageText}}</div>
+                <q-btn v-if="!offline" rounded no-caps unelevated color="primary" icon="sym_o_add" :label="t('Choose area')" @click="chooseArea"></q-btn>
+            </div>
+            <q-input v-if="rows.length > 1 || regionQuery" v-model="regionQuery" dense rounded outlined clearable :label="t('Find a region')" autocomplete="off"></q-input>
+            <div class="text-caption m-muted">{{t('Downloaded copies stay readable until deleted. Record layers are excluded.')}}</div>
             <div v-if="serverError && !offline" role="status" class="text-body2 text-warning m-maps-offline-server">{{t('The server\'s list did not load: only the maps on this device are listed.')}}</div>
-            <q-checkbox v-if="phone" v-model="wifiOnly" dense class="m-maps-offline-wifi" :label="t('Download only on Wi-Fi or other unmetered networks')"></q-checkbox>
+            <q-checkbox v-if="phone && !offline" v-model="wifiOnly" dense class="m-maps-offline-wifi" :label="t('Download only on Wi-Fi or other unmetered networks')"></q-checkbox>
             <div v-if="error" role="alert" class="text-negative">{{error}}</div>
         </div>
         <q-list separator class="m-maps-offline-list">
-            <q-item v-for="row in rows" :key="row.packageId" class="m-maps-offline-row" :data-package="row.packageId">
+            <q-item v-for="row in visibleRegions" :key="row.packageId" class="m-maps-offline-row" :data-package="row.packageId">
                 <q-item-section avatar><q-icon :name="row.installed ? 'sym_o_offline_pin' : 'sym_o_cloud_download'" :color="row.installed ? 'positive' : 'grey-7'"></q-icon></q-item-section>
                 <q-item-section>
                     <q-item-label>{{row.name || row.packageId}}</q-item-label>
@@ -54,6 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
                         class="m-maps-offline-delete" @click="remove(row)"></q-btn>
                 </q-item-section>
             </q-item>
+            <q-item v-if="rows.length && !visibleRegions.length"><q-item-section>{{t('No matching regions')}}</q-item-section></q-item>
             <q-item v-if="loaded && !rows.length"><q-item-section class="m-muted">{{offline
                 ? t('No offline maps on this device. Download one when the server can be reached.')
                 : t('No offline maps yet. Make one in Maps, Offline maps, then download it here.')}}</q-item-section></q-item>
@@ -66,13 +72,21 @@ along with this software (see the LICENSE.md file). If not, see
             <q-chip dense square :color="offline ? 'warning' : 'grey-3'" text-color="black" :icon="offline ? 'sym_o_cloud_off' : 'sym_o_offline_pin'" class="m-maps-offline-mode">{{offline ? t('Offline') : t('On this device')}}</q-chip>
         </div>
         <div class="q-px-md text-caption m-muted m-maps-offline-built">{{builtText}}</div>
+        <div class="q-px-md text-caption m-maps-offline-coverage" role="status">
+            <span>{{coverage}}</span>
+            <span class="m-muted"> · {{t('Directions unavailable')}}</span>
+        </div>
         <div v-if="error" role="alert" class="q-px-md text-negative">{{error}}</div>
-        <q-form class="q-px-md q-pt-sm row items-center q-gutter-sm m-maps-offline-search" @submit="search">
-            <q-input v-model="query" dense outlined clearable class="col" :label="t('Search this map')" autocomplete="off"></q-input>
-            <q-btn type="submit" flat dense no-caps color="primary" icon="sym_o_search" :label="t('Search')" :loading="searching"></q-btn>
+        <q-form class="q-mx-sm q-my-sm q-px-sm q-py-xs row no-wrap items-center shadow-2 m-maps-offline-search" style="border-radius:28px" @submit="search">
+            <q-input v-model="query" @update:model-value="stopVoice" dense borderless clearable class="col q-pl-md" :label="t('Place, address or coordinates')" autocomplete="off"></q-input>
+            <q-btn v-if="voiceAvailable" type="button" round flat class="m-maps-voice" :color="listening ? 'negative' : 'primary'"
+                :icon="listening ? 'sym_o_stop_circle' : 'sym_o_mic'" :aria-label="listening ? t('Cancel voice search') : t('Search by voice on this device')"
+                @click="voiceSearch"></q-btn>
+            <q-btn type="submit" round unelevated color="primary" icon="sym_o_search" :aria-label="t('Search')" :loading="searching"></q-btn>
         </q-form>
+        <div v-if="voiceNote" role="status" class="q-px-md text-caption">{{voiceNote}}</div>
         <div v-if="addressNote" class="q-px-md text-caption m-muted m-maps-offline-address-note">{{addressNote}}</div>
-        <q-list v-if="results.length || searched" dense separator class="q-mx-md q-mt-xs m-maps-offline-results">
+        <q-list v-if="results.length || searched" dense separator class="q-mx-md q-mt-xs scroll m-maps-offline-results" style="max-height:32vh">
             <q-item v-for="result in results" :key="result.key" clickable class="m-maps-offline-result" @click="show(result)">
                 <q-item-section avatar><q-icon :name="result.icon" size="20px"></q-icon></q-item-section>
                 <q-item-section><q-item-label>{{result.label}}</q-item-label>
@@ -80,10 +94,10 @@ along with this software (see the LICENSE.md file). If not, see
             </q-item>
             <q-item v-if="searched && !results.length"><q-item-section class="m-muted">{{t('Nothing in this map matches')}}</q-item-section></q-item>
         </q-list>
-        <div class="q-pa-md">
+        <div class="q-mb-sm">
             <m-map v-if="mapConfig" ref="map" id="MapsOfflineMap" :config="mapConfig" height="60vh" @view-change="viewChanged" @select="selected"></m-map>
         </div>
-        <q-form v-if="mapsAccess" class="q-px-md row items-center q-gutter-sm m-maps-offline-save" @submit="savePlace">
+        <q-form v-if="mapsAccess" class="q-pa-sm row items-center q-gutter-sm shadow-2 m-maps-offline-save" style="border-radius:22px 22px 0 0" @submit="savePlace">
             <q-input v-model="placeName" dense outlined class="col" :label="t('Save a place: its name')" maxlength="200" autocomplete="off"></q-input>
             <q-btn type="submit" flat dense no-caps color="primary" icon="sym_o_add_location_alt" :label="pointToSave && pointToSave.label ? t('Save this place') : t('Save the map\'s center')"
                 :disable="!placeName.trim() || !pointToSave"></q-btn>
@@ -168,7 +182,8 @@ module.exports = {
     name: 'ShellMapsOffline',
     data() {
         return {
-            serverList: null, serverError: '', device: [], loaded: false, error: '', wifiOnly: false,
+            regionQuery: '', listening: false, voiceId: 0, voiceNote: '',
+            opening: 0, searchId: 0, serverList: null, serverError: '', device: [], loaded: false, error: '', wifiOnly: false,
             // the package opened: its row, its manifest and what was read of its files (account, id and revision)
             opened: null, manifest: null, mapConfig: null, kept: null,
             query: '', results: [], searched: false, searching: false, addressNote: '',
@@ -176,6 +191,7 @@ module.exports = {
         };
     },
     computed: {
+        voiceAvailable() { return !!(host() && host().speech && moqui.speech && moqui.speech.hear && moqui.speech.transcribeSamples); },
         supported() { return !!(host() && host().packages && typeof host().packages.status === 'function'); },
         // the phone (its notifications are its pushes, pushDelivers): a download may wait for Wi-Fi
         phone() { return !!(host() && host().pushDelivers === true); },
@@ -217,7 +233,25 @@ module.exports = {
                     builtDate: installed ? device.builtDate : server && server.builtDate };
             }).sort((a, b) => (a.name || a.packageId).localeCompare(b.name || b.packageId));
         },
+        visibleRegions() {
+            const words = fold(this.regionQuery).split(/\s+/).filter(Boolean);
+            return this.rows.filter((row) => matches(words, row.name, row.packageId));
+        },
+        storageText() {
+            const local = this.device.filter((entry) => entry.installed);
+            const bytes = local.reduce((total, entry) => total + (Number(entry.size) || 0), 0);
+            return fill(t('{count} downloaded · {size}'), { count: local.length, size: bytes ? bytesText(bytes) : '0 B' });
+        },
         downloading() { return this.rows.some((row) => row.busy); },
+        coverage() {
+            const paths = (this.manifest && this.manifest.members || []).map((member) => member.path);
+            const files = [paths.some((path) => /^basemap\/.+\.pmtiles$/.test(path)) ? t('Map tiles') : t('No offline map tiles')];
+            files.push(paths.includes('overture-addresses.json') ? t('Address data') : t('No address data'));
+            if (paths.includes('overture-places.json')) files.push(t('Places'));
+            if (paths.includes('postal.json')) files.push(t('Postal codes'));
+            if (paths.includes('places.geojson')) files.push(t('Saved places'));
+            return files.join(' · ');
+        },
         builtText() {
             const pkg = (this.manifest && this.manifest.package) || {};
             const built = dateText(pkg.builtDate);
@@ -251,6 +285,7 @@ module.exports = {
         }
     },
     watch: {
+        offline() { if (this.supported) this.readList(); },
         // a new revision installed while a package is open: opened again once (not at every poll, nor again after a
         // failed open), what was read of the old one dropped
         rows(rows) {
@@ -264,20 +299,26 @@ module.exports = {
     methods: {
         t,
         readList() {
+            if (this.offline) this.serverList = null;
             const packages = host().packages;
-            return Promise.resolve(packages.list()).then((answer) => {
+            const localOnly = this.offline;
+            // Installed regions remain usable even if the catalog hangs during a network change.
+            const deviceReady = this.readStatus().then(() => { this.loaded = this.offline || this.device.length > 0; });
+            return deviceReady.then(() => localOnly || this.offline ? null : packages.list()).then((answer) => {
+                if (localOnly || this.offline) return;
                 this.serverList = answer && Array.isArray(answer.server) ? answer.server : null;
                 this.serverError = answer && answer.server == null ? String(answer.error || '') : '';
-                this.device = answer && Array.isArray(answer.device) ? answer.device : [];
+                if (answer && Array.isArray(answer.device)) this.device = answer.device;
                 this.loaded = true;
-            }, (err) => { this.loaded = true; this.error = message(err); });
+            }, (err) => { this.loaded = true; this.serverError = message(err); });
         },
         readStatus() {
-            return Promise.resolve(host().packages.status()).then((device) => { this.device = Array.isArray(device) ? device : []; }, () => null);
+            return Promise.resolve(host().packages.status()).then((device) => { this.device = Array.isArray(device) ? device : []; }, (err) => { this.error = message(err); });
         },
         // the states while a download runs, else now and then: the host's download is a task or Android's worker
         poll() {
             clearTimeout(this.pollTimer);
+            if (this.disposed) return;
             this.pollTimer = setTimeout(() => {
                 const before = this.downloading;
                 this.readStatus().then(() => {
@@ -298,30 +339,90 @@ module.exports = {
                 .onOk(() => this.act(() => host().packages.remove(row.packageId)));
         },
         // Maps' Browse, the server's page (an app window; on the phone the same webview)
-        openBrowse() { host().openRemote('/qapps/maps/Browse').catch((err) => { this.error = message(err); }); },
+        chooseArea() { host().openRemote('/qapps/maps/Offline').catch((err) => { this.error = message(err); }); },
+        openBrowse() {
+            if (this.$root && this.$root.openMaps) { this.$root.openMaps(); return; }
+            host().openRemote('/qapps/maps/Browse').catch((err) => { this.error = message(err); });
+        },
         // ---- a package opened ----
         open(row) {
             const base = baseOf(row.packageId);
             if (!base) return;
             this.error = '';
+            const opening = ++this.opening;
             const account = moqui.storageScope || '';
             // the map's code (moqui.map's helpers, the sources' text) loads as m-map loads it
             const mapCode = moqui.loadScript('/js/WebrootMap.js', null, () => !!(moqui.map && moqui.map.components)).catch(() => null);
             Promise.all([readMember(base + 'manifest.json').then((text) => JSON.parse(text)), mapCode]).then(([manifest]) => {
+                if (opening !== this.opening || account !== (moqui.storageScope || '')) return;
+                this.resetSearch();
                 this.opened = row;
                 this.manifest = manifest;
                 // what is read of its files is this account's and this revision's only
                 this.kept = { account, packageId: row.packageId, revision: row.revision, base, members: {} };
                 this.mapConfig = { packageBase: base, manifest };
-                this.results = [];
-                this.searched = false;
-                this.picked = null;
-                this.center = null;
-                this.addressNote = '';
                 this.readOutbox();
-            }, (err) => { this.error = t('This offline map could not be opened') + ': ' + message(err); });
+            }, (err) => { if (opening === this.opening) this.error = t('This offline map could not be opened') + ': ' + message(err); });
         },
-        close() { this.opened = null; this.manifest = null; this.mapConfig = null; this.kept = null; this.readList(); },
+        stopVoice() {
+            this.voiceId++;
+            clearTimeout(this.voiceTimer);
+            if (this.recorder) this.recorder.stop();
+            this.recorder = null;
+            this.listening = false;
+            this.voiceNote = '';
+        },
+        // One utterance, using the host model only. The general dictation path may fall back to a server.
+        async voiceSearch() {
+            if (this.listening) { this.stopVoice(); return; }
+            if (!this.opened || !this.voiceAvailable) return;
+            const id = ++this.voiceId;
+            const current = () => id === this.voiceId && this.kept && this.kept.account === (moqui.storageScope || '');
+            this.listening = true;
+            this.error = '';
+            this.voiceNote = t('Checking on-device dictation…');
+            const fail = (err) => {
+                if (id !== this.voiceId) return;
+                this.stopVoice();
+                this.error = message(err);
+            };
+            try {
+                const local = await host().speech.models();
+                if (!current()) return;
+                if (!local.built || !local.models.some((model) => model.mode === 'stt' && model.state === 'present')) {
+                    fail(t('Download a dictation model in Speech settings before using voice search.'));
+                    return;
+                }
+                this.voiceNote = t('Listening for a place…');
+                this.voiceTimer = setTimeout(() => fail(t('Voice search timed out. Try again.')), 20000);
+                const recorder = await moqui.speech.hear({ onTurn: async (samples) => {
+                    if (!current() || !this.recorder) return;
+                    this.recorder.stop();
+                    this.recorder = null;
+                    this.voiceNote = t('Recognizing on this device…');
+                    try {
+                        const text = await moqui.speech.transcribeSamples(samples);
+                        if (!current()) return;
+                        this.stopVoice();
+                        this.query = text.trim().replace(/^(?:find|search for)\s+/i, '').replace(/[.?!]$/, '');
+                        if (this.query) await this.search();
+                        else this.error = t('No place heard. Try again.');
+                    } catch (err) { fail(err); }
+                } });
+                if (!current()) recorder.stop();
+                else this.recorder = recorder;
+            } catch (err) { fail(err); }
+        },
+        resetSearch() {
+            this.stopVoice();
+            this.searchId++;
+            this.query = this.placeName = this.addressNote = '';
+            this.results = [];
+            this.outboxOps = [];
+            this.searching = this.searched = false;
+            this.picked = this.center = null;
+        },
+        close() { this.opening++; this.resetSearch(); this.opened = null; this.manifest = null; this.mapConfig = null; this.kept = null; this.readList(); },
         // a JSON member of the opened package, read once for its account and revision; null when it has none
         member(path) {
             const kept = this.kept;
@@ -336,16 +437,36 @@ module.exports = {
             return kept.members[path];
         },
         search() {
+            this.stopVoice();
+            const id = ++this.searchId;
+            this.searching = this.searched = false;
+            this.results = [];
+            this.addressNote = this.error = '';
             const words = fold(this.query).split(/\s+/).filter((word) => word);
-            if (!words.length || !this.opened) { this.results = []; this.searched = false; return; }
+            if (!words.length || !this.opened || !this.kept || this.kept.account !== (moqui.storageScope || '')) return;
             const bbox = this.manifest && this.manifest.package && this.manifest.package.bbox;
+            const pair = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))$/.exec(this.query.trim());
+            if (pair) {
+                const lat = Number(pair[1]), lon = Number(pair[2]);
+                if (Math.abs(lat) > 90 || Math.abs(lon) > 180) this.error = t('Check latitude and longitude.');
+                else if (!inBox(bbox, lon, lat)) this.error = t('Outside this downloaded region.');
+                else this.results = [{ key: 'point:0', icon: 'sym_o_pin_drop', lat, lon,
+                    label: lat.toFixed(5) + ', ' + lon.toFixed(5), caption: t('Coordinates') }];
+                return;
+            }
+            const current = () => id === this.searchId && this.kept && this.kept.account === (moqui.storageScope || '');
             this.searching = true;
-            this.error = '';
-            const found = { address: [], place: [], postal: [], overture: [] };
+            const found = { pending: [], address: [], place: [], postal: [], overture: [] };
             const add = (item) => {
                 const list = found[item.key.split(':')[0]];
                 if (list && list.length < PER_SOURCE && inBox(bbox, item.lon, item.lat)) list.push(item);
             };
+            this.outboxOps.forEach((op) => {
+                const p = op.payload;
+                if (op.kind !== 'map-place' || op.state === 'acked' || !matches(words, p.label)) return;
+                add({ key: 'pending:' + op.id, label: p.label, icon: 'sym_o_bookmark',
+                    caption: t('On this device'), lon: Number(p.longitude), lat: Number(p.latitude) });
+            });
             const places = this.member('places.geojson').then((json) => {
                 (json && Array.isArray(json.features) ? json.features : []).forEach((feature, index) => {
                     const props = feature && feature.properties || {};
@@ -371,22 +492,34 @@ module.exports = {
             // the package's Overture addresses: the server's address matching, in the host (packages.addresses)
             const hasAddresses = this.manifest && Array.isArray(this.manifest.members) && this.manifest.members.some((member) => member && member.path === 'overture-addresses.json');
             const addresses = !hasAddresses ? Promise.resolve() : typeof host().packages.addresses !== 'function'
-                ? Promise.resolve().then(() => { this.addressNote = t('Addresses are not searched by this version of the app.'); })
-                : Promise.resolve(host().packages.addresses(this.opened.packageId, this.query, { near: this.center ? [this.center.lon, this.center.lat] : null, limit: 10 }))
+                ? Promise.resolve().then(() => { if (current()) this.addressNote = t('Addresses are not searched by this version of the app.'); })
+                : Promise.resolve().then(() => current() ? host().packages.addresses(this.opened.packageId, this.query, { near: this.center ? [this.center.lon, this.center.lat] : null, limit: 10 }) : null)
                     .then((answer) => {
-                        this.addressNote = '';
+                        if (!current()) return;
                         ((answer && answer.candidates) || []).forEach((candidate, index) => add({ key: 'address:' + index, icon: 'sym_o_home_pin', label: String(candidate.label || ''),
                             caption: (candidate.precisionEnumId === 'GPP_ADDRESS_MATCH' ? t('Address') : t('Estimate')) + (candidate.sourceLicenses ? ' · ' + candidate.sourceLicenses : ''),
                             lon: Number(candidate.lon), lat: Number(candidate.lat) }));
                     });
-            const each = [addresses, places, postal, overture].map((work) => work.catch((err) => { console.warn('MapsOffline: a search did not finish', err); this.error = message(err); }));
+            const each = [addresses, places, postal, overture].map((work) => work.catch((err) => { console.warn('MapsOffline: a search did not finish', err); if (current()) this.error = message(err); }));
             return Promise.all(each).then(() => {
-                this.results = found.address.concat(found.place, found.postal, found.overture);
+                if (!current()) return;
+                const seen = new Set();
+                this.results = found.address.concat(found.pending, found.place, found.postal, found.overture).filter((item) => {
+                    const key = JSON.stringify([fold(item.label).trim(), item.lat.toFixed(5), item.lon.toFixed(5)]);
+                    if (seen.has(key)) return false;
+                    seen.add(key);
+                    return true;
+                });
                 this.searched = true;
                 this.searching = false;
             });
         },
         show(result) {
+            this.stopVoice();
+            this.searchId++;
+            this.searched = this.searching = false;
+            this.results = [];
+            if (this.picked && this.placeName === this.picked.label) this.placeName = '';
             this.picked = { lon: result.lon, lat: result.lat, label: result.label };
             if (!this.placeName) this.placeName = result.label;
             if (this.$refs.map && this.$refs.map.showPlace) this.$refs.map.showPlace(result);
@@ -395,10 +528,12 @@ module.exports = {
         selected(event) { if (event && Number.isFinite(event.lon)) this.picked = { lon: event.lon, lat: event.lat, label: event.label || '' }; },
         // ---- saving a place: an outbox item the host sends when the server answers ----
         readOutbox() {
+            const opening = this.opening;
             const outbox = host() && host().outbox;
             if (!outbox || typeof outbox.list !== 'function') return Promise.resolve();
             const kinds = typeof outbox.kinds === 'function' ? Promise.resolve(outbox.kinds()).catch(() => null) : Promise.resolve(null);
             return Promise.all([Promise.resolve(outbox.list()).catch(() => []), kinds]).then(([ops, taken]) => {
+                if (opening !== this.opening) return;
                 this.outboxOps = (Array.isArray(ops) ? ops : []).map((op) => {
                     let payload = op.payload;
                     if (typeof payload === 'string') { try { payload = JSON.parse(payload); } catch (err) { payload = {}; } }
@@ -438,6 +573,10 @@ module.exports = {
         if (outbox && typeof outbox.on === 'function') this.outboxOff = outbox.on(() => { if (this.opened) this.readOutbox(); });
     },
     unmounted() {
+        this.disposed = true;
+        this.stopVoice();
+        this.opening++;
+        this.searchId++;
         clearTimeout(this.pollTimer);
         if (this.outboxOff) this.outboxOff();
     }

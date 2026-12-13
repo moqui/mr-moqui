@@ -406,12 +406,13 @@ pub fn read_region(
     sink: &mut dyn FnMut(Row) -> Result<bool, Error>,
     go_on: &mut dyn FnMut(&Counts) -> bool,
 ) -> Result<bool, Error> {
-    let paths: Vec<&'static [&'static str]> = theme
+    // Resolve the schema once per file. Keep the box separate so a spatial miss never fetches attributes.
+    let (box_columns, attributes): (Vec<_>, Vec<_>) = theme
         .required()
         .into_iter()
         .chain(theme.optional())
-        .filter(|path| file.meta.leaf(path).is_some())
-        .collect();
+        .filter_map(|path| file.meta.leaf(path).map(|leaf| (path, leaf)))
+        .partition(|(path, _)| BBOX.contains(path));
     for group in 0..file.meta.row_groups.len() {
         if !go_on(counts) {
             return Ok(false);
@@ -432,32 +433,27 @@ pub fn read_region(
         // rows, and all of them together are held to the group's decoded budget
         let mut columns = Columns { by_path: Vec::new() };
         let mut decoded = 0usize;
-        let mut read = |path: &[&'static str]| -> Result<Option<ColumnData>, Error> {
-            let Some(leaf) = file.meta.leaf(path) else {
-                return Ok(None);
-            };
-            let data = file.read_column(source, group, leaf, limits)?;
-            if rows_of(&data) != rows {
-                return Err(Error::new(format!(
-                    "the Parquet column {} has {} rows in a row group of {rows}",
-                    path.join("."),
-                    rows_of(&data)
-                )));
-            }
-            decoded = decoded.saturating_add(data.values.decoded_bytes() + 2 * (data.def.len() + data.rep.len()));
-            if decoded > limits.max_group_decoded {
-                return Err(Error::new(format!(
-                    "row group {group} decodes to more than {} bytes",
-                    limits.max_group_decoded
-                )));
-            }
-            Ok(Some(data))
-        };
-        for path in BBOX {
-            if let Some(data) = read(path)? {
+        let mut read = |leaves: &[(&'static [&'static str], usize)], columns: &mut Columns| {
+            file.read_columns(source, group, leaves.iter().copied(), limits, |path, data| {
+                if rows_of(&data) != rows {
+                    return Err(Error::new(format!(
+                        "the Parquet column {} has {} rows in a row group of {rows}",
+                        path.join("."),
+                        rows_of(&data)
+                    )));
+                }
+                decoded = decoded.saturating_add(data.values.decoded_bytes() + 2 * (data.def.len() + data.rep.len()));
+                if decoded > limits.max_group_decoded {
+                    return Err(Error::new(format!(
+                        "row group {group} decodes to more than {} bytes",
+                        limits.max_group_decoded
+                    )));
+                }
                 columns.by_path.push((path.to_vec(), data));
-            }
-        }
+                Ok(())
+            })
+        };
+        read(&box_columns, &mut columns)?;
         let boxes: Vec<[Option<f64>; 4]> = {
             let parts: Vec<Vec<Option<f64>>> = BBOX.iter().map(|path| columns.scalar_number(path, rows)).collect();
             (0..rows)
@@ -483,14 +479,7 @@ pub fn read_region(
         if !inside.iter().any(|keep| *keep) {
             continue;
         }
-        for path in &paths {
-            if BBOX.contains(path) {
-                continue;
-            }
-            if let Some(data) = read(path)? {
-                columns.by_path.push((path.to_vec(), data));
-            }
-        }
+        read(&attributes, &mut columns)?;
         let ids = columns.scalar_text(&["id"], rows);
         let versions = columns.scalar_number(&["version"], rows);
         let geometries: Vec<Option<Vec<u8>>> = match columns.get(&["geometry"]) {
