@@ -339,6 +339,14 @@ it wrote. After a spec the runner puts back what the spec left on its context:
 It then waits up to 5 seconds for queued async service work to finish. The switches of the capture tools below are
 not reset: they outlive the spec, so the spec resets them.
 
+### Scheduled jobs
+
+No ServiceJob starts on its schedule while `moqui test` runs specs: nightly and every-minute jobs would change the rows
+of the specs beside them and send the mail those specs left due. A spec tests a job by calling its service, or by
+`ec.service.job(name).run()`, which runs it on a job worker as anywhere. Async calls, calls stored when the service
+queue is full and the tx rules left in the outbox run as on a server. The server of `--serve` (and so of
+`moqui test-client`) runs its jobs on their schedules, the first pass two minutes after it starts.
+
 ## Capture tools
 
 Three tools of the framework let a spec check what the server would send, with nothing sent. A spec gets each with

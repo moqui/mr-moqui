@@ -1428,7 +1428,8 @@ A regression spec is `<component>/test/<Name>.spec.js`, and an acceptance spec `
 by service directory, `test/order/OrderToCashBasicFlow.spec.js`; mr-boss by screen directory). Its name is the file
 name, wherever it is, so it must be unique in the component. `test/suite.js`, `suite(["SpecA", "SpecB"])`, gives the
 order; the other spec files run after it, by name. Each spec runs in its own execution context, on the one
-database of the run, so a spec sees what the specs before it wrote.
+database of the run, so a spec sees what the specs before it wrote. No ServiceJob starts on its schedule while specs
+run ([JS-Testkit, Scheduled jobs](dev/JS-Testkit.md#scheduled-jobs)).
 
 A component's `test/MoquiConf.xml` merges after its `MoquiConf.xml` in `moqui test` runs only, for a test-only setting
 or mount, or test services: a `service-file` there under `test/service/` is found by its name as one under `service/`

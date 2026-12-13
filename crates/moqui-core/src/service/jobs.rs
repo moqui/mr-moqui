@@ -256,11 +256,12 @@ fn pass(shared: &Shared, factory: &Arc<ExecutionContextFactory>) -> Result<PassR
     // schedule names nothing before now, or whose pattern does not parse, costs no query (plans/archive/High-Level-Review.md
     // HL-020).
     let mut candidates = Vec::new();
+    let held = shared.schedules_held.load(std::sync::atomic::Ordering::Relaxed);
     for job in &jobs {
         let job_name = field_text(job, "jobName");
         let queued = job_name.starts_with(QUEUE_PREFIX);
         let cron_text = field_text(job, "cronExpression");
-        if !queued && cron_text.is_empty() {
+        if !queued && (held || cron_text.is_empty()) {
             continue;
         }
         if !within_dates(job, now.as_millisecond()) {

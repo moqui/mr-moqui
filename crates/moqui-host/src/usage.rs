@@ -477,7 +477,8 @@ component. Specs in a component run in the order named by test/suite.js, then th
 files by name. Components
 run in the order they load, and a spec runs after the specs its dependsOn names, in any component (a
 dependsOn cycle is an error). --spec adds the specs named in dependsOn, and their components. Each
-spec runs in its own execution context on one database. Any failed feature exits 1. A component's
+spec runs in its own execution context on one database, and no ServiceJob starts on its schedule while
+they run (a server of --serve runs its jobs). Any failed feature exits 1. A component's
 test/MoquiConf.xml merges after its MoquiConf.xml, in test runs only. A dependsOn name that the
 spec's component lacks is found in the other components. A regression spec over 15 seconds is
 named at the end of the run: move it to test/acceptance/ or delete it. A run with no --spec leaves out
