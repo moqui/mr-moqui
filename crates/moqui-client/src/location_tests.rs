@@ -434,3 +434,47 @@ fn each_report_carries_the_confirmed_audience_version_and_a_changed_audience_sto
     browser.report(Some(fix(40.1, 1_000)), 1_000, plain.answer(200, ok()));
     assert_eq!(plain.field(0, "audienceVersion"), None);
 }
+
+/// An ongoing share's end moves forward on a report: the reporter takes the `thruDate` of the answer, keeps the
+/// newest, and an answer with none, or an older one, leaves it.
+#[test]
+fn a_taken_report_gives_the_shares_end_and_the_newest_is_kept() {
+    let server = Server::new();
+    let mut reporter = Reporter::new("100", INTERVAL);
+    assert_eq!(reporter.thru_ms(), None);
+    let answer = |thru: i64| json!({ "statusCode": 200, "thruDate": thru });
+    assert_eq!(
+        reporter.report(Some(fix(40.1, 1_000)), 1_000, server.answer(200, answer(86_400_000))),
+        Outcome::Sent
+    );
+    assert_eq!(reporter.thru_ms(), Some(86_400_000));
+    // moved forward by the server: taken
+    assert_eq!(
+        reporter.report(Some(fix(40.2, 10_000)), 10_000, server.answer(200, answer(130_000_000))),
+        Outcome::Sent
+    );
+    assert_eq!(reporter.thru_ms(), Some(130_000_000));
+    // an older end, or none, does not take it back
+    assert_eq!(
+        reporter.report(Some(fix(40.3, 20_000)), 20_000, server.answer(200, answer(90_000_000))),
+        Outcome::Sent
+    );
+    assert_eq!(
+        reporter.report(Some(fix(40.4, 30_000)), 30_000, server.answer(200, ok())),
+        Outcome::Sent
+    );
+    assert_eq!(reporter.thru_ms(), Some(130_000_000));
+    // a refusal says nothing of the end
+    assert_eq!(
+        reporter.report(
+            Some(fix(40.5, 40_000)),
+            40_000,
+            server.answer(
+                200,
+                json!({ "statusCode": 409, "reasonCode": "STALE", "thruDate": 999_000_000 })
+            )
+        ),
+        Outcome::Dropped
+    );
+    assert_eq!(reporter.thru_ms(), Some(130_000_000));
+}

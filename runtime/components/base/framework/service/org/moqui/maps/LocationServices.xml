@@ -58,10 +58,16 @@ along with this software (see the LICENSE.md file). If not, see
             browser page, which sends while it is open); a share with a device takes that device's reports only, and one
             with none takes no device's (plans/archive/Location-Sharing.md §3.4). takeXmppLocation true lets the owner's XMPP
             app's location (report#XmppPosition) feed it too, to its XMPP contacts only (§3.6): refused XMPP_NO_CONTACT
-            without an XMPP contact in the audience.</description>
+            without an XMPP contact in the audience. LsaChatRoom (chatRoomId) a chat room of an invite-only type
+            (its ChatRoomType value's optionValue invite-only) the owner is a current member of, not archived and not
+            encrypted, read by its current members at each read and push, but the owner and anyone blocked either way
+            with the owner (refused ROOM_NOT_ALLOWED). ongoing true (only while location@allow-ongoing is true, else
+            refused ONGOING_OFF): the share runs until its owner stops it; thruDate is then optional and set to now +
+            location@max-share-hours, and the server moves it forward (report#Position, clean#LocationShares).</description>
         <in-parameters>
             <parameter name="audienceList" type="List" required="true"/>
-            <parameter name="thruDate" type="Timestamp" required="true"/>
+            <parameter name="thruDate" type="Timestamp"><description>Required, but for an ongoing share</description></parameter>
+            <parameter name="ongoing" type="Boolean" default="false"/>
             <parameter name="precisionEnumId" default-value="LspExact"/>
             <parameter name="keepTrail" type="Boolean" default="false"/>
             <parameter name="trailKeepDays" type="Integer"/>
@@ -169,7 +175,10 @@ along with this software (see the LICENSE.md file). If not, see
             sendFromHere moves it); 400 for a
             value out of range (BAD_POSITION, BAD_ACCURACY, BAD_HEADING, BAD_SPEED) or a time before the share began
             (BEFORE_SHARE); 409 for one not later than the latest (STALE) or more than a minute ahead of the server's
-            clock (CLOCK_AHEAD, the device's clock is ahead). A refusal names no value.</description>
+            clock (CLOCK_AHEAD, the device's clock is ahead). A refusal names no value. A taken report answers thruDate,
+            the share's end: an ongoing share's is moved to now + location@max-share-hours when less than half of that
+            window is left (while location@allow-ongoing is true), and its owner and audience are told
+            (changed).</description>
         <in-parameters>
             <parameter name="shareId" required="true"/>
             <!-- plain text, read and checked by LocationShares.js, so that no conversion error repeats a position -->
@@ -187,6 +196,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="statusCode" type="Integer"/>
             <parameter name="reasonCode"/>
             <parameter name="retryAfterSeconds" type="Integer"/>
+            <parameter name="thruDate" type="Long"><description>A taken report: the share's end, epoch milliseconds</description></parameter>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('report', context))</script></actions>
     </service>
@@ -412,15 +422,60 @@ along with this software (see the LICENSE.md file). If not, see
             removes the shares ended more than location@trail-max-days ago with no trail left, with their audience (the
             audit log keeps who shared with whom and when). Each share is on its own, in its own transaction: one that
             fails is logged by its id and the rest go on. Each stage takes batches until one comes back short, for at
-            most two minutes a run. Out: endedCount, trailDeletedCount (points), removedCount,
-            failedCount.</description>
+            most two minutes a run. First, while location@allow-ongoing is true, it moves forward the end of each ongoing
+            share with less than half of location@max-share-hours left (one whose device did not report), to now + that
+            window; turned off, none moves, so each ends at its current end. Out: movedCount, endedCount,
+            trailDeletedCount (points), removedCount, failedCount.</description>
         <out-parameters>
+            <parameter name="movedCount" type="Integer"/>
             <parameter name="endedCount" type="Integer"/>
             <parameter name="trailDeletedCount" type="Integer"/>
             <parameter name="removedCount" type="Integer"/>
             <parameter name="failedCount" type="Integer"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('clean', context))</script></actions>
+    </service>
+
+    <service verb="remind" noun="OngoingShares" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+        <description>The daily job (remind_OngoingLocationShares_daily): each owner with an ongoing share not reminded for
+            location@ongoing-reminder-days (from its start or its last reminder) gets one LocationOngoingReminder notice
+            that lists each of their ongoing shares and its audience, and each listed share is stamped (remindedDate), so a
+            second run the same day sends nothing. 0 days sends none. Each owner is on its own, in its own transaction: one
+            that fails is logged and the rest go on. Out: remindedCount (owners), failedCount.</description>
+        <out-parameters>
+            <parameter name="remindedCount" type="Integer"/>
+            <parameter name="failedCount" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('remind', context))</script></actions>
+    </service>
+
+    <service verb="end" noun="RoomShares" authenticate="anonymous-all" allow-remote="false" transaction="force-new">
+        <description>Internal, for a chat room audience (LsaChatRoom): userId is no longer a current member of chatRoomId
+            (left, taken out, or blocked the room: ChatInviteOnly.eecas.xml calls it after the member row's write, a failure
+            logged and never failing that write). Their own shares'
+            entries for that room are revoked, and a share of theirs left with no audience is ended, as stop#Share ends
+            one. They stop reading the room's shares at once, as every read and push asks the room's members now. Each
+            share in a transaction of its own: one that fails is logged by its id and the rest go on. Out:
+            endedCount.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="userId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="endedCount" type="Integer"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('roomLeft', context))</script></actions>
+    </service>
+
+    <service verb="notify" noun="RoomJoined" authenticate="anonymous-all" allow-remote="false">
+        <description>Internal, for a chat room audience (LsaChatRoom): userId joined chatRoomId (ChatInviteServices
+            accept#RoomInvite calls it once the person is in, in its transaction). Each owner of an active share with the room (but the person)
+            gets one LocationAudienceJoined notice naming the person and the room. The share is not paused: a join writes
+            no audience row and leaves its audienceVersion as it is. Out: notifiedCount.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="userId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="notifiedCount" type="Integer"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('roomJoined', context))</script></actions>
     </service>
 
     <!-- Guest links (plans/archive/Location-Sharing.md §3.7): the public page Maps/SharedLocation.xml, at /location/<selector> by
@@ -473,7 +528,7 @@ along with this software (see the LICENSE.md file). If not, see
             record (Mantle's mantle.other.LocationShareServices.create#RecordGuestShare), which calls it with
             authorization off: no group is granted it. The record's end (recordThruDate) is kept on the share: its end
             is no later, now and when update#Share extends it. Refused: SHARE_NOT_FOUND (not the caller's), BAD_RECORD,
-            AFTER_RECORD_END.</description>
+            AFTER_RECORD_END, ONGOING_SHARE (an ongoing share, whose end moves forward, is for no record).</description>
         <in-parameters>
             <parameter name="shareId" required="true"/>
             <parameter name="recordAdapterKey" required="true"/>

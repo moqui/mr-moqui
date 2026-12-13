@@ -140,6 +140,24 @@ gotchas).
 
 ### A. NEON SDOT behind a runtime check (#4128)
 
+**Done 2026-12-13** (fork ddbda8b7, mr-moqui 64816ff53; three review rounds).
+- #4128 was picked, then reworked: its fallback summed in a different lane order than SDOT. That is harmless for the
+  plain kernels but wrong for the fork's packed kernels, which read each lane as a column.
+- Every SDOT and SMMLA kernel is now one body over `const HW: bool`:
+  - the instruction form is reached only through `#[target_feature]` wrappers, behind `has_dotprod()` or
+    `has_i8mm()`;
+  - the NEON form (`sdot_neon`, `smmla_neon`) is exact lane by lane, checked against a scalar model of the Arm
+    definitions over 200k cases.
+- `PackedKind::select` requires DotProd.
+- Tests of every kernel's NEON form are in `quantized/neon_tests.rs`.
+- The x86_64 Android emulator here (`moqui-36`) runs arm64 test binaries through ARM translation, which has no DotProd
+  and no I8MM. There, the fork's old `main` crashed with SIGILL at the first quantized product, and the merge passes.
+- The instruction forms on real hardware are in [Testing-Needed](Testing-Needed.md).
+- Build gotchas for Android cross-builds:
+  - the fork's `.cargo/config.toml` sets `target-cpu=native` for every target, so set
+    `CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-cpu=generic"`;
+  - a debug build fails in `gemm-f16` ("requires fullfp16"), so use `--release`.
+
 - It cherry-picks clean (`quantized/neon.rs`, a test). It keeps each SDOT helper behind `target_feature`, and
   dispatches on `cpu::features::get().dotprod`, falling back to widening multiplies and pairwise adds.
 - Go past the PR: every `#[target_feature(enable = "dotprod")]` or `"i8mm"` function in the fork must be reached only
@@ -182,6 +200,33 @@ gotchas).
 
 ### C. arm64 CPU kernels
 
+**Done in part 2026-12-13** (with A).
+- Picked: #4147, #4181 and #4169. #3664's reentrancy fix was ported: a nested `BarrierPool::execute` runs inline.
+- #3723 was already present, but for its NEON activation quantizer, which is serial in the fork
+  (`quantize_q8_0x4_interleaved`), a possible prefill follow-up for phones.
+- #3667's Q4_K prefill was written as `store_q4kx8_4x8` on the fork's own packing, for DotProd without I8MM (the M1,
+  Cortex-A76 to X1). Its speed is unmeasured.
+- #3668 was skipped.
+- **f16 and bf16 CPU matmuls accumulate in f32 on every arch.** The user's choice, for consistency; it may become a
+  setting.
+  - The switch is one constant, `F16_MATMUL_IN_F32`, in `cpu_backend/half_matmul.rs`, and conv2d goes through it too.
+  - The weight is widened in blocks of output columns of at most 64 MB.
+  - Cost on x86-64 at 4096x4096: m=1 0.6 → about 6.5 ms, m=64 4.3 → about 9 ms, m=512 16.6 → about 31 ms.
+  - None of our CPU models runs f16 products today: GGUF and safetensors load at f32 on the CPU.
+  - If f16 on the CPU comes to matter: an f16 kernel that converts on the fly and sums in f32.
+- conv1d with a non-contiguous kernel multiplied the original storage. Fixed.
+- **Follow-ups:**
+  - conv2d widens its kernel again per tile, inside rayon; widen it once before the loop.
+  - `half_matmul.rs:181,260` make `&mut [f32]` over uninitialised capacity; use `MaybeUninit`.
+  - A batched, non-broadcast rhs with k times its batch over 16M elements exceeds the 64 MB bound.
+  - Tests for a batched `.t()` rhs and for bf16 conv2d (which runs now, where gemm refused it).
+  - The Mac's f16 vector dot product (`cpu/neon.rs:153`, `fmla .8h` where fp16 is a compile-time feature) still sums
+    in f16.
+- **Readings:**
+  - #3665: an f16 KV cache halves a decode step's KV reads. Widening rows with `fcvtl` and summing in f32 suits our
+    own CPU attention. Its `f16-attn-dot` is not for us: unguarded FP16 arithmetic, and f16 sums.
+  - #3666: a fused RoPE on raw slices for decode, worth it for ours at decode.
+
 - The fork already has #3643's packs (`Q4Kx8`, `Q6Kx8`, `Q8_0x4` in `repack.rs`) and #4000's decode fix. So #3723
   (Q8_0 SDOT gemm and gemv) and #3667 (Q4_K lane=row prefill, packed Q6_K) conflict because they are partly in. Diff
   each against `repack.rs` and `neon.rs`, and port only what is missing.
@@ -199,6 +244,30 @@ gotchas).
   - Both are in [Testing-Needed](Testing-Needed.md). Here: clippy for `aarch64-linux-android`.
 
 ### D. Correctness
+
+**Done 2026-12-13** (fork 4dc16f4b, mr-moqui d0f94ca2b and b28aa8251; four review rounds).
+- Picked: #4212, #3717, #4057, #3912, #4007, #4130, #4228, #4227, #4239, #3963, #3840, #3712, #4117 and #3965.
+- Ported: #3870, #4229, #4242, and #3583 (its per-tensor range check, after the first review).
+- Skipped:
+  - #4186, the same fix as #4239;
+  - #3970 and #3876, covered by #3712.
+- Found and fixed beyond the PRs:
+  - **CUDA float-to-integer casts wrapped where the CPU saturates** (f32 40000 to i16 gave -25536), and NaN went to
+    the integer minimum for f32→i64 and f64→i32. They are now saturating like Rust's `as` on sm_75, sm_80 and sm_120.
+  - Added the missing kernels: `cast_bf16_u32` below sm_80, `cast_f16_i64` and `cast_bf16_i64`.
+  - The GGUF writer refused a different alignment from the reader. Both now take a non-zero multiple of 8, up to 1 MiB.
+  - Qwen4's placement and engram reads from the header are checked: counts, products, sums and offsets.
+- The facade: on CUDA, casts and fills of i32 and i16 and the widening of ids no longer go through the host. Metal
+  keeps the host route, and Vulkan never had it.
+- No real-model value moved: the embedder, the reranker, ASR, TTS and Qwen4's agreements on the CPU and CUDA. The bf16
+  TTS slowdown first seen was the machine's load.
+- Left:
+  - Metal's i32 and i16 casts and fills;
+  - views of i32 on CUDA (`narrow`, `cat`), which still go through the host now that `ucopy` and `copy2d` exist, by
+    splitting `gpu_lacks` per operation;
+  - the empty-tensor rule, once the fused ops handle zero-sized launches;
+  - two moqui-ml Vulkan lib tests that failed before D: `a_huge_tensor_is_refused_before_it_is_allocated` (out of
+    memory) and `every_tensor_object_over_a_storage_declares_it`.
 
 - **Clean cherry-picks:**
   - numerics: #3717, #4212 and #4057;

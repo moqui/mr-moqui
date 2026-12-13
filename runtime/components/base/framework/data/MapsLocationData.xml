@@ -25,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="LsaUserGroup" enumTypeId="LocationShareAudienceType" sequenceNum="2" description="User group"/>
     <moqui.basic.Enumeration enumId="LsaXmpp" enumTypeId="LocationShareAudienceType" sequenceNum="3" description="XMPP contact"/>
     <moqui.basic.Enumeration enumId="LsaLink" enumTypeId="LocationShareAudienceType" sequenceNum="4" description="Guest link"/>
+    <moqui.basic.Enumeration enumId="LsaChatRoom" enumTypeId="LocationShareAudienceType" sequenceNum="5" description="Chat room, its members as they change"/>
 
     <!-- A person told that someone shares their location with them, and until when (create#Share, update#Share): ownerName,
         label, untilText (in the person's own time zone) and shareId in the message, never a position. The live positions
@@ -40,11 +41,29 @@ along with this software (see the LICENSE.md file). If not, see
             receiveNotifications="Y" isPrivate="Y"
             titleTemplate="${ownerName} shares their location with your XMPP app until ${untilText}" linkTemplate=""/>
 
+    <!-- The owner of an ongoing share, every location@ongoing-reminder-days (remind#OngoingShares): one notice that lists
+        each of their ongoing shares and its audience (shareList, each {shareId, label, audienceText}), to My location
+        shares, where each has its Stop. -->
+    <moqui.security.user.NotificationTopic topic="LocationOngoingReminder" inboxEnumId="NinNotifications"
+            description="Your ongoing location shares" typeString="info" showAlert="Y" persistOnSend="Y"
+            receiveNotifications="Y" isPrivate="Y"
+            titleTemplate="You share your location until you stop: ${shareText}" linkTemplate="/qapps/maps/MyShares"/>
+    <!-- A sharer told that a person joined a chat room their share is with (LsaChatRoom, notify#RoomJoined): the person now
+        sees their location. userName, roomName, shareId; never a position. -->
+    <moqui.security.user.NotificationTopic topic="LocationAudienceJoined" inboxEnumId="NinNotifications"
+            description="A person joined a room that sees your location" typeString="info" showAlert="Y" persistOnSend="Y"
+            receiveNotifications="Y" isPrivate="Y"
+            titleTemplate="${userName} joined ${roomName} and now sees your location" linkTemplate="/qapps/maps/MyShares"/>
+
     <!-- Every hour: the shares past their end are ended (their latest positions deleted, the audience told), the trail points
         past each share's trailKeepDays deleted, and the shares ended past location@trail-max-days with no trail left
         removed. Each share is on its own. A success is not kept. -->
     <moqui.service.job.ServiceJob jobName="clean_LocationShares_hourly" description="End expired location shares and delete their positions"
             serviceName="org.moqui.maps.LocationServices.clean#LocationShares" cronExpression="0 7 * * * ?" paused="N"
+            errorHistoryOnly="Y"/>
+    <!-- Every day: the owners of ongoing shares not reminded for location@ongoing-reminder-days are reminded, once each. -->
+    <moqui.service.job.ServiceJob jobName="remind_OngoingLocationShares_daily" description="Remind owners of their ongoing location shares"
+            serviceName="org.moqui.maps.LocationServices.remind#OngoingShares" cronExpression="0 17 9 * * ?" paused="N"
             errorHistoryOnly="Y"/>
 
     <!-- The services of a person's own shares and of the shares shared with them, for every signed-in user. Each acts on the

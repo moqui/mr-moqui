@@ -2870,6 +2870,14 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="link-max-failed-tries" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>
                 The wrong secrets given with a guest link's selector after which the link is refused (plans/archive/Location-Sharing.md
                 §3.7); its owner adds a new link.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="allow-ongoing" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                true: create#Share takes ongoing=true, a share that runs until its owner stops it. It keeps a real end,
+                never more than max-share-hours ahead, which the server moves forward in the answer to a report when less
+                than half of the window is left, and in the hourly clean when no report came. Turned off, no end moves, so
+                each ongoing share ends at its current end.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="ongoing-reminder-days" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>
+                How often, in days, the owner of an ongoing share gets a notice that lists each of their ongoing shares and
+                its audience (the daily remind#OngoingShares); 0 sends none.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="cluster-member">

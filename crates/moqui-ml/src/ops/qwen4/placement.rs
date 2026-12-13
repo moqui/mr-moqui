@@ -203,7 +203,25 @@ impl ModelSizes {
                 .map(u64::from)
                 .ok_or_else(|| Error::format(body, format!("no {key}")))
         };
-        let layers = (meta("block_count")? - meta("nextn_predict_layers").unwrap_or(0)) as usize;
+        // The header's counts are a downloaded file's: a layer count past the tensors it has, or a product of its sizes
+        // that overflows, is a broken file, refused rather than wrapped.
+        let too_big = |what: &str| Error::format(body, format!("{what} overflows"));
+        let layers = meta("block_count")?
+            .checked_sub(meta("nextn_predict_layers").unwrap_or(0))
+            .ok_or_else(|| Error::format(body, "more next-token layers than blocks"))?;
+        if layers > content.tensor_infos.len() as u64 {
+            return Err(Error::format(
+                body,
+                format!("{layers} blocks but {} tensors", content.tensor_infos.len()),
+            ));
+        }
+        let layers = layers as usize;
+        let product = |what: &str, factors: &[u64]| -> Result<u64> {
+            factors
+                .iter()
+                .try_fold(1u64, |a, &b| a.checked_mul(b))
+                .ok_or_else(|| too_big(what))
+        };
         let mut sizes = ModelSizes {
             dense: 0,
             experts: vec![0; layers],
@@ -219,8 +237,22 @@ impl ModelSizes {
         };
         let mut dtypes: Vec<[Option<GgmlDType>; 3]> = vec![[None; 3]; layers];
         for (name, info) in &content.tensor_infos {
-            let elems = info.shape.elem_count() as u64;
-            let stored = elems / info.ggml_dtype.block_size() as u64 * info.ggml_dtype.type_size() as u64;
+            // Checked arithmetic throughout, as the dims are the file's: an overflow is a format error, not a wrapped
+            // size. (candle's reader already refuses a tensor whose size overflows or that is past the file's end,
+            // upstream #3583, but the sums over all the tensors are this code's own.)
+            let overflows = || Error::format(body, format!("{name}: a size of shape {:?} overflows", info.shape));
+            let counted = info.shape.elem_count_checked().ok().and_then(|elems| {
+                let stored = (elems / info.ggml_dtype.block_size()).checked_mul(info.ggml_dtype.type_size())?;
+                let as_f32 = elems.checked_mul(4)?;
+                Some((stored as u64, as_f32 as u64))
+            });
+            let Some((stored, as_f32)) = counted else {
+                return Err(overflows());
+            };
+            let add = |sum: &mut u64, n: u64| -> Result<()> {
+                *sum = sum.checked_add(n).ok_or_else(overflows)?;
+                Ok(())
+            };
             let layer: Option<usize> = name
                 .strip_prefix("blk.")
                 .and_then(|r| r.split('.').next())
@@ -229,18 +261,19 @@ impl ModelSizes {
             // device with the layers; QSA's indexers are, in the layers' weights.
             if layer.is_some_and(|l| l >= layers) && !name.contains(".indexer.") {
                 let dequantized = matches!(info.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16);
-                sizes.mtp += if dequantized && !name.contains("_exps.") {
-                    elems * 4
+                let size = if dequantized && !name.contains("_exps.") {
+                    as_f32
                 } else {
                     stored
                 };
+                add(&mut sizes.mtp, size)?;
             }
             if layer.is_some_and(|l| l >= layers) || name == "token_embd.weight" {
                 continue;
             }
             match (layer, name.contains("_exps.")) {
                 (Some(l), true) => {
-                    sizes.experts[l] += stored;
+                    add(&mut sizes.experts[l], stored)?;
                     let which = ["ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"]
                         .iter()
                         .position(|w| name.contains(w));
@@ -250,10 +283,10 @@ impl ModelSizes {
                 }
                 _ => {
                     let dequantized = matches!(info.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16);
-                    let size = if dequantized { elems * 4 } else { stored };
-                    sizes.dense += size;
+                    let size = if dequantized { as_f32 } else { stored };
+                    add(&mut sizes.dense, size)?;
                     if let Some(l) = layer {
-                        sizes.layer_dense[l] += size;
+                        add(&mut sizes.layer_dense[l], size)?;
                     }
                 }
             }
@@ -276,7 +309,9 @@ impl ModelSizes {
         };
         let (kv_heads, head) = (meta("attention.head_count_kv")?, meta("attention.key_length")?);
         let (v_heads, state) = (meta("ssm.time_step_rank")?, meta("ssm.state_size")?);
-        let channels = 2 * meta("ssm.group_count")? * state + v_heads * state;
+        let channels = product("ssm.group_count", &[2, meta("ssm.group_count")?, state])?
+            .checked_add(product("ssm.time_step_rank", &[v_heads, state])?)
+            .ok_or_else(|| too_big("the recurrent channels"))?;
         let index_dim = meta("attention.indexer.key_length").unwrap_or(0);
         let compress: Vec<u64> = content
             .metadata
@@ -284,21 +319,35 @@ impl ModelSizes {
             .and_then(|v| v.to_vec().ok())
             .map(|v| v.iter().map(|r| r.to_i32().map_or(0, |r| r.max(0) as u64)).collect())
             .unwrap_or_default();
+        let layer_state = product("the recurrent state", &[v_heads, state, state])?
+            .checked_add(product("the recurrent channels", &[3, channels])?)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| too_big("the recurrent state"))?;
+        let kv_per_token = product("the attention cache", &[2, kv_heads, head, 4])?;
+        let index_per_token = product("the indexer's keys", &[index_dim, 4])?;
         for l in 0..layers {
             if recurrent(l) {
-                sizes.layer_state[l] = (v_heads * state * state + 3 * channels) * 4;
+                sizes.layer_state[l] = layer_state;
             } else {
-                sizes.layer_kv_per_token[l] = 2 * kv_heads * head * 4;
+                sizes.layer_kv_per_token[l] = kv_per_token;
                 if let Some(&block) = compress.get(l).filter(|&&b| b > 0) {
-                    sizes.layer_index_per_token[l] = index_dim * 4 / block;
+                    sizes.layer_index_per_token[l] = index_per_token / block;
                 }
             }
         }
-        sizes.kv_per_token = sizes.layer_kv_per_token.iter().sum();
+        sizes.kv_per_token = sizes
+            .layer_kv_per_token
+            .iter()
+            .try_fold(0u64, |a, &b| a.checked_add(b))
+            .ok_or_else(|| too_big("the attention cache"))?;
         if meta("nextn_predict_layers").unwrap_or(0) > 0 {
-            sizes.mtp_kv_per_token = 2 * kv_heads * head * 4;
+            sizes.mtp_kv_per_token = kv_per_token;
         }
-        sizes.state = sizes.layer_state.iter().sum();
+        sizes.state = sizes
+            .layer_state
+            .iter()
+            .try_fold(0u64, |a, &b| a.checked_add(b))
+            .ok_or_else(|| too_big("the recurrent state"))?;
         Ok(sizes)
     }
 }

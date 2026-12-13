@@ -34,6 +34,11 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.user.NotificationTopic topic="ChatTextMember" inboxEnumId="NinNotifications" description="A chat room's text member gets no texts" typeString="warning"
             showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"
             titleTemplate="${memberName} in ${roomName} gets no texts: ${reason}" linkTemplate=""/>
+    <!-- A person invited to a room by a member (ChatInviteServices invite#Person): roomName, chatRoomId, chatRoomInviteId,
+        inviterName; they accept or decline it (accept#RoomInvite, decline#RoomInvite). -->
+    <moqui.security.user.NotificationTopic topic="ChatRoomInvite" inboxEnumId="NinNotifications" description="Invited to a chat room" typeString="info"
+            showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"
+            titleTemplate="${inviterName} invites you to ${roomName}" linkTemplate=""/>
     <moqui.security.user.NotificationTopic topic="ChatJoinDecision" inboxEnumId="NinNotifications" description="A chat room join request decided" typeString="info"
             showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y" titleTemplate="${roomName}" linkTemplate=""/>
     <!-- System, Push Health: every user's push devices with their counts (org.moqui.ui.NotificationServices.find#PushHealth) -->

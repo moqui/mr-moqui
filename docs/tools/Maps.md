@@ -1072,6 +1072,41 @@ devices are told when a share starts, the owner and the audience when it changes
 (and the owner) that it was revoked; the audience learns of a start by the `LocationShared` notification. A stop, or
 the end by time, stops the feed at once, and a device still sending the share is answered 410 and stops.
 
+### Ongoing shares
+
+An installation that sets `location@allow-ongoing="true"` (default `false`) lets an owner start a share that runs until
+they stop it: `create#Share` with `ongoing=true` (refused `ONGOING_OFF` otherwise), no `thruDate` needed. The share
+still has a real `thruDate`, never more than `location@max-share-hours` ahead, so every reader of the end works as for
+any share:
+
+- **The end moves forward.** When less than half of the window is left, the server moves the end to now +
+  `location@max-share-hours`: in the answer to a report (`report#Position` answers `thruDate`, and the phone's
+  reporter keeps it), and in the hourly `clean#LocationShares` for a share whose device did not report. The owner and
+  the audience are told (`changed`).
+- **What ends it.** The owner's Stop, a revoke of the device key it is sent from, or the setting turned off: then no end
+  moves, and each ongoing share ends at its current end. An ongoing share is for no record (`store#ShareRecord`
+  refuses it).
+- **The reminder.** Every `location@ongoing-reminder-days` (30; 0 for none) the daily `remind#OngoingShares` sends the
+  owner one `LocationOngoingReminder` notice that lists each of their ongoing shares and its audience, to My location
+  shares, where each has its Stop.
+
+### A chat room as the audience
+
+`LsaChatRoom` (`chatRoomId`) shares with a chat room as its members change: its readers are the room's current members
+(not left, the room not blocked or in spam), asked at every read and every push, never the owner and nobody blocked
+either way with the owner. Only a room of an invite-only type is taken (its `ChatRoomType` value's `optionValue` is
+`invite-only`, a type an app adds; [Comms, Invite-only rooms](Comms.md#invite-only-rooms)), not archived, not
+encrypted, that the owner is a current member of; else `ROOM_NOT_ALLOWED`. So the audience grows only by a person's
+accepted invite:
+
+- **A person who joins** reads the share at the next read, from when they joined (a position received before is not
+  theirs), with no audience row written. The share does not pause: its `audienceVersion` stays, so a phone's reports
+  go on; this is for this type alone, every other audience type keeps the pause. Each sharer is told once
+  (`LocationAudienceJoined`: the person and the room).
+- **A person who leaves**, is taken out or blocks the room reads nothing at the next read and gets no more pushes, and
+  their own shares with the room end (`end#RoomShares`). A sharer's block hides that sharer's share from the person.
+- The room has at most `location@max-audience` members.
+
 ### In Maps
 
 - **The live layer.** Browse's configuration carries `locationShares` (`get#EffectiveConfig` with `locationShares`

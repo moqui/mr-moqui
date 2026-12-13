@@ -1274,6 +1274,9 @@ fn a_load_switch_keeps_the_security_checks_and_the_authorization_history() {
     assert!(super::is_kept_under_load(
         "ec.resource.script('component://framework/service/org/moqui/admin/AccessHistory.js').record('moqui.security.ArtifactAuthz', eecaOperation, entityValue, originalValue)"
     ));
+    assert!(super::is_kept_under_load(
+        "ec.resource.script('component://framework/service/org/moqui/chat/ChatInvites.js').execute('checkMemberEntry', {})"
+    ));
     assert!(!super::is_kept_under_load(
         "ec.service.sync().name('update#Thing').call()"
     ));

@@ -17,11 +17,21 @@
 //
 // Blocks: a link whose maker blocked the person answers as not found (SEC-COM-01). External users (EXTERNAL_USER) make no
 // links and join no public room by a link.
+//
+// Person invites (invitePerson, acceptInvite): a current member invites a person by name, and the person accepts. A room
+// of an invite-only type (its ChatRoomType value's optionValue invite-only, a type an app adds) takes members only so:
+// ChatInviteOnly.eecas.xml runs checkMemberEntry before every write of a member row, and refuses one that makes a person
+// a current member without an accepted invite of that room and person not yet used (a bridge, an administrator's generic
+// write, an import, another chat service), but for the room maker's first row and a seed or install load. Such a room
+// takes no invite link (linkKindOf) and has at most location@max-audience members, since it may be a location share's
+// live audience (LsaChatRoom); a member who leaves, is taken out or blocks the room ends their own shares with it
+// (memberLeft, LocationServices end#RoomShares, in a transaction of its own).
 
 const ROOM = 'moqui.chat.ChatRoom'
 const MEMBER = 'moqui.chat.ChatRoomMember'
 const LINK = 'moqui.chat.ChatInviteLink'
 const REQUEST = 'moqui.chat.ChatJoinRequest'
+const INVITE = 'moqui.chat.ChatRoomInvite'
 const ACCOUNT = 'moqui.security.UserAccount'
 const CHAT_BLOCKS = 'component://framework/service/org/moqui/chat/ChatBlocks.js'
 
@@ -39,6 +49,8 @@ const DAY = 86400000
 /** The choices of a link's uses, and the most hours of its expiry (30 days). */
 const USE_CHOICES = [1, 5, 10, 25, 100]
 const MAX_HOURS = 720
+/** A person's invite to a room waits this many days for its answer. */
+const INVITE_DAYS = 30
 
 const ms = (value) => {
   if (value == null || value === '') return null
@@ -354,7 +366,7 @@ function makeRequest(room, userId, link, note) {
  * {action: 'join', via: 'link'}. add#Member is not called: it lets a person join only a room they can read, and an internal
  * parameter on a remote service would be a way round its checks.
  */
-function admit(room, userId, link) {
+function admit(room, userId, link, invite) {
   find(ROOM).condition('chatRoomId', room.chatRoomId).selectField('chatRoomId').forUpdate(true).one()
   const now = ec.user.nowTimestamp
   const fresh = one(ROOM, { chatRoomId: room.chatRoomId })
@@ -376,14 +388,17 @@ function admit(room, userId, link) {
     row.create()
   }
   const appended = ec.service.sync().name('org.moqui.chat.ChatServices.append#Event').parameters({ chatRoomId: room.chatRoomId,
-    eventTypeEnumId: 'CetMembership', senderUserId: userId, content: { action: 'join', userId, roleEnumId: 'CmrMember', byUserId: null,
-      via: 'link', chatInviteLinkId: link.chatInviteLinkId }, noUserChanges: true }).disableAuthz().call()
+    eventTypeEnumId: 'CetMembership', senderUserId: userId, content: invite
+      ? { action: 'join', userId, roleEnumId: 'CmrMember', byUserId: invite.invitedByUserId || null, via: 'invite', chatRoomInviteId: invite.chatRoomInviteId }
+      : { action: 'join', userId, roleEnumId: 'CmrMember', byUserId: null, via: 'link', chatInviteLinkId: link.chatInviteLinkId },
+    noUserChanges: true }).disableAuthz().call()
   if (ec.message.hasError()) return
   find(MEMBER).condition({ chatRoomId: room.chatRoomId, userId }).updateAll({ lastReadEventSeq: appended.eventSeq })
   ec.service.sync().name('org.moqui.chat.ChatServices.record#UserChange').parameter('changeList', [
     { userIdList: appended.memberUserIdList, changeKind: 'room', chatRoomId: room.chatRoomId, eventSeq: appended.eventSeq, change: { reason: 'members' } },
     { userIdList: [userId], changeKind: 'membership', chatRoomId: room.chatRoomId, eventSeq: appended.eventSeq,
-      change: { member: true, roleEnumId: 'CmrMember', action: 'joined', byUserId: null }, pushMessage: { kind: 'room', action: 'joined', chatRoomId: room.chatRoomId } },
+      change: { member: true, roleEnumId: 'CmrMember', action: 'joined', byUserId: invite ? invite.invitedByUserId || null : null },
+      pushMessage: { kind: 'room', action: 'joined', chatRoomId: room.chatRoomId } },
   ]).disableAuthz().call()
 }
 
@@ -592,9 +607,199 @@ function requestCount(p) {
   return { pendingCount: visibleCount(room.chatRoomId, me) }
 }
 
+// ---------- person invites and invite-only rooms ----------
+
+/** Whether a room is of an invite-only type: its ChatRoomType value's optionValue is invite-only. */
+function inviteOnlyRoom(room) {
+  if (!room || blank(room.roomTypeEnumId)) return false
+  const type = one('moqui.basic.Enumeration', { enumId: room.roomTypeEnumId })
+  return !!type && type.enumTypeId === 'ChatRoomType' && String(type.optionValue || '').trim() === 'invite-only'
+}
+
+/** The most members an invite-only room has: location@max-audience (50), as a location share's live audience may be it. */
+function maxMembers() {
+  const value = String(ec.factory.getConfValue('location@max-audience') || '').trim()
+  const number = Number(value)
+  return value !== '' && Number.isInteger(number) && number >= 0 ? number : 50
+}
+
+const memberCount = (chatRoomId) => find(MEMBER).condition('chatRoomId', chatRoomId).condition('leftDate', null).condition('userId', 'not-equals', null).count()
+const full = (room) => inviteOnlyRoom(room) && memberCount(room.chatRoomId) >= maxMembers()
+const inviteExpired = (invite) => invite.invitedDate != null && ms(invite.invitedDate) <= nowMs() - INVITE_DAYS * DAY
+
+/** A current member invites a person; the person is told. */
+function invitePerson(p) {
+  const me = ec.user.userId
+  if (!me) return refuse('notSignedIn', 'Sign in to invite a person')
+  const room = one(ROOM, { chatRoomId: p.chatRoomId })
+  const mine = room ? one(MEMBER, { chatRoomId: room.chatRoomId, userId: me }) : null
+  if (!room || !mine || mine.leftDate || room.roomTypeEnumId === 'CrtDirect') return refuse('notFound', 'Chat room not found')
+  if (room.archivedDate) return refuse('archived', 'The room is archived')
+  const userId = String(p.userId || '').trim()
+  const account = userId && userId !== me ? one(ACCOUNT, { userId }) : null
+  // a person the caller may not reach (the chat directory's rule, with blocks) answers as one that does not exist
+  const refused = account ? ec.service.sync().name('org.moqui.chat.ChatServices.get#RefusedUsers')
+    .parameters({ userIdList: [userId], blocks: true, answerWithAuthzOff: true }).call()?.refusedUserIdList || [userId] : [userId]
+  if (ec.message.hasError() || !account || account.disabled === 'Y' || Array.from(refused).map(String).includes(userId)) {
+    ec.message.clearErrors()
+    return refuse('notFound', 'Person not found')
+  }
+  const member = one(MEMBER, { chatRoomId: room.chatRoomId, userId })
+  if (member && !member.leftDate) return refuse('member', 'That person is in the room')
+  if (full(room)) return refuse('roomFull', `A room like this has at most ${maxMembers()} members`)
+  // the room's row lock: two invites at once make one
+  find(ROOM).condition('chatRoomId', room.chatRoomId).selectField('chatRoomId').forUpdate(true).one()
+  const open = rows(INVITE, { chatRoomId: room.chatRoomId, userId, statusEnumId: 'CriPending' })
+  for (const invite of open) {
+    if (!inviteExpired(invite)) return { chatRoomInviteId: invite.chatRoomInviteId, repeated: true }
+    invite.setFields({ statusEnumId: 'CriExpired', decidedDate: ec.user.nowTimestamp }, true, null, null)
+    invite.update()
+  }
+  const invite = ec.entity.makeValue(INVITE)
+  invite.setSequencedIdPrimary()
+  invite.setFields({ chatRoomId: room.chatRoomId, userId, invitedByUserId: me, invitedDate: ec.user.nowTimestamp, statusEnumId: 'CriPending' },
+    true, null, null)
+  invite.create()
+  try {
+    const names = userNames([me])
+    ec.makeNotificationMessage().topic('ChatRoomInvite').userIds([userId]).reason('approval')
+      .message({ roomName: room.roomName || room.chatRoomId, chatRoomId: room.chatRoomId, chatRoomInviteId: invite.chatRoomInviteId,
+        inviterName: names[me] || me })
+      .record('moqui.chat.ChatRoom', room.chatRoomId).actorUserId(me).send()
+  } catch (err) {
+    ec.logger.error(`The person of room invite ${invite.chatRoomInviteId} was not told: ${message(err)}`)
+  }
+  return { chatRoomInviteId: invite.chatRoomInviteId, repeated: false }
+}
+
+/** The caller's pending invite, locked; null when it is not theirs or not pending. */
+function myInvite(chatRoomInviteId) {
+  const me = ec.user.userId
+  const invite = me && !blank(chatRoomInviteId) ? find(INVITE).condition('chatRoomInviteId', chatRoomInviteId).forUpdate(true).one() : null
+  return invite && invite.userId === me && invite.statusEnumId === 'CriPending' ? invite : null
+}
+
+/** The invited person accepts: they join the room; an invite-only room's sharers are told. */
+function acceptInvite(p) {
+  const me = ec.user.userId
+  if (!me) return refuse('notSignedIn', 'Sign in to join')
+  const invite = myInvite(p.chatRoomInviteId)
+  if (!invite) return refuse('notFound', 'Invite not found')
+  if (inviteExpired(invite)) {
+    invite.setFields({ statusEnumId: 'CriExpired', decidedDate: ec.user.nowTimestamp }, true, null, null)
+    invite.update()
+    return refuse('expired', 'This invite has expired: ask for a new one')
+  }
+  const room = one(ROOM, { chatRoomId: invite.chatRoomId })
+  if (!room) return refuse('notFound', 'Invite not found')
+  if (room.archivedDate) return refuse('archived', 'The room is archived')
+  // the room's row lock, so two accepts at once do not pass the limit
+  find(ROOM).condition('chatRoomId', room.chatRoomId).selectField('chatRoomId').forUpdate(true).one()
+  const member = one(MEMBER, { chatRoomId: room.chatRoomId, userId: me })
+  if (!(member && !member.leftDate) && full(room)) return refuse('roomFull', `A room like this has at most ${maxMembers()} members`)
+  invite.setFields({ statusEnumId: 'CriAccepted', decidedDate: ec.user.nowTimestamp }, true, null, null)
+  invite.update()
+  admit(room, me, null, invite)
+  if (ec.message.hasError()) return {}
+  // each sharer of the room's live location audience is told, a failure logged and never failing the join
+  if (inviteOnlyRoom(room)) {
+    ec.message.pushErrors()
+    try {
+      ec.service.sync().name('org.moqui.maps.LocationServices.notify#RoomJoined').parameters({ chatRoomId: room.chatRoomId, userId: me })
+        .disableAuthz().call()
+      if (ec.message.hasError()) ec.logger.error(`The sharers of room ${room.chatRoomId} were not told of a join: ${ec.message.errorsString}`)
+    } catch (err) {
+      ec.logger.error(`The sharers of room ${room.chatRoomId} were not told of a join: ${message(err)}`)
+    } finally {
+      ec.message.clearErrors()
+      ec.message.popErrors()
+    }
+  }
+  return { chatRoomId: room.chatRoomId, roomUrl: roomUrl(room.chatRoomId) }
+}
+
+function declineInvite(p) {
+  if (!ec.user.userId) return refuse('notSignedIn', 'Sign in first')
+  const invite = myInvite(p.chatRoomInviteId)
+  if (!invite) return refuse('notFound', 'Invite not found')
+  invite.setFields({ statusEnumId: 'CriDeclined', decidedDate: ec.user.nowTimestamp }, true, null, null)
+  invite.update()
+  return { declined: true }
+}
+
+function findMyInvites() {
+  const me = ec.user.userId
+  if (!me) return { inviteList: [] }
+  const list = Array.from(find(INVITE).condition({ userId: me, statusEnumId: 'CriPending' })
+    .condition('invitedDate', '>', new Date(nowMs() - INVITE_DAYS * DAY)).orderBy('-invitedDate').limit(100).list())
+  const roomNames = {}
+  const roomIds = Array.from(new Set(list.map((invite) => invite.chatRoomId)))
+  if (roomIds.length) for (const room of find(ROOM).condition('chatRoomId', 'in', roomIds).selectField('chatRoomId').selectField('roomName').list()) roomNames[room.chatRoomId] = room.roomName || room.chatRoomId
+  const names = userNames(list.map((invite) => invite.invitedByUserId))
+  return {
+    inviteList: list.map((invite) => ({
+      chatRoomInviteId: invite.chatRoomInviteId, chatRoomId: invite.chatRoomId, roomName: roomNames[invite.chatRoomId] || invite.chatRoomId,
+      invitedByUserId: invite.invitedByUserId || null, invitedByName: names[invite.invitedByUserId] || null, invitedDate: ms(invite.invitedDate),
+    })),
+  }
+}
+
+/** A refusal the write's caller gets as such. */
+const refusal = (text) => Object.assign(new Error(ec.l10n.localize(text)), { moquiRefusal: true })
+
+/**
+ * ChatInviteOnly.eecas.xml, before a member row is written: in a room of an invite-only type, a write that makes a person
+ * a current member (a new row, a row whose leftDate is cleared, a row given to another user) takes an accepted invite of
+ * that room and person not yet used, and stamps it used; else it is refused, whoever writes it. A write that keeps a
+ * current member current, or leaves a row not current (a leave, a removal), passes; so do the room maker's first row of a
+ * room with no member yet, and a seed or install load (the data a deploy or a backup brings).
+ */
+function checkMemberEntry(p) {
+  if (p.leftDate != null) return {}
+  const original = p.originalValue
+  if (p.operation === 'update' && original && original.leftDate == null && String(original.userId || '') === String(p.userId || '')) return {}
+  const room = blank(p.chatRoomId) ? null : one(ROOM, { chatRoomId: p.chatRoomId })
+  if (!inviteOnlyRoom(room)) return {}
+  if (typeof UserSecurityChecks !== 'undefined' && UserSecurityChecks.seedLoadRunning()) return {}
+  if (p.operation === 'create' && !blank(p.userId) && p.userId === room.createdByUserId &&
+      find(MEMBER).condition('chatRoomId', room.chatRoomId).count() === 0) return {}
+  const invite = blank(p.userId) ? null : find(INVITE).condition({ chatRoomId: room.chatRoomId, userId: p.userId, statusEnumId: 'CriAccepted', joinedDate: null })
+    .forUpdate(true).one()
+  if (!invite) throw refusal('A person joins this room only by accepting an invite of a member')
+  invite.setFields({ joinedDate: ec.user.nowTimestamp }, true, null, null)
+  invite.update()
+  return {}
+}
+
+/**
+ * ChatInviteOnly.eecas.xml, after a member row is written or deleted: a person who was a current member of an
+ * invite-only room and is not now (left, taken out, the room blocked) has their own shares with the room ended
+ * (LocationServices end#RoomShares). They stop reading the room's shares at once either way.
+ */
+function memberLeft(p) {
+  const original = p.originalValue
+  if (!original || original.leftDate != null || !blank(original.filterEnumId) || blank(original.userId)) return {}
+  if (p.operation === 'update' && p.leftDate == null && blank(p.filterEnumId) && String(p.userId || '') === String(original.userId)) return {}
+  const room = one(ROOM, { chatRoomId: original.chatRoomId })
+  if (!inviteOnlyRoom(room)) return {}
+  // in a transaction of its own (the service's), a failure logged and never failing the member's write
+  ec.message.pushErrors()
+  try {
+    ec.service.sync().name('org.moqui.maps.LocationServices.end#RoomShares')
+      .parameters({ chatRoomId: original.chatRoomId, userId: original.userId }).disableAuthz().call()
+    if (ec.message.hasError()) ec.logger.error(`The shares of ${original.userId} with room ${original.chatRoomId} were not ended: ${ec.message.errorsString}`)
+  } catch (err) {
+    ec.logger.error(`The shares of ${original.userId} with room ${original.chatRoomId} were not ended: ${message(err)}`)
+  } finally {
+    ec.message.clearErrors()
+    ec.message.popErrors()
+  }
+  return {}
+}
+
 const operations = {
   createLink, findLinks, linkQr, revokeLink, setListed, checkToken, joinByInvite, requestJoin, cancelRequest, findRequests, decide,
-  findListed, requestCount,
+  findListed, requestCount, invitePerson, acceptInvite, declineInvite, findMyInvites, checkMemberEntry, memberLeft,
 }
 
 function execute(op, parameters) {
