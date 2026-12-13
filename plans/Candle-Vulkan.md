@@ -221,3 +221,5 @@ These phases do not wait on V1 to V5, except that the Vulkan package needs V6. R
 The user, 2026-12-12: off loopback, `moqui-ml-helper serve` refuses to start unless Landlock and seccomp hold. On
 macOS and Windows, which have neither, it serves off loopback only with `--allow-unconfined`. That stays required
 there, with no default exemption.
+
+The user, 2026-12-12 (V4b): Vulkan's products accumulate in f32 by default. ggml's coopmat2 port, which accumulates in f16 as llama.cpp does by default, has 15 to 25 times the rounding error (about 0.4% to 0.6% of the largest value at Qwen4's shapes), for 10% to 25% faster prompt products on some NVIDIA shapes. It is kept behind a setting, off by default.
