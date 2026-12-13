@@ -5424,7 +5424,7 @@ dependencies = [
  "moqui-lib",
  "rusqlite",
  "rust_decimal",
- "rustix 1.1.6",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.3",

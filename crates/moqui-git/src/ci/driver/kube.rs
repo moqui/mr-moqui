@@ -113,6 +113,7 @@ pub fn build_ci_job(
         workload_cpu: format!("{}m", cpu_millis.max(100)),
         workload_memory: format!("{}Mi", memory_mb.max(128)),
         heavy_slots: 1,
+        active_deadline_seconds: 0, // Use the runner default.
         gpu,
     })
 }
@@ -261,6 +262,7 @@ mod tests {
         );
         assert_eq!(job["metadata"]["name"], json!("smithy-verify-pr-42"));
         assert_eq!(job["spec"]["backoffLimit"], json!(0));
+        assert_eq!(job["spec"]["activeDeadlineSeconds"], json!(3600));
         assert_eq!(job["spec"]["podReplacementPolicy"], json!("Failed"));
         assert_eq!(
             job["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["nvidia.com/gpu"],
