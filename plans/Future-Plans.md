@@ -442,7 +442,27 @@ commit with it, and Burn's main is on the branch `burn-update-0-23`). Moved here
 - **The iOS app's speech**, when the iOS app is built.
 - **Voice cloning and a person's own voice for Assist**: consent and misuse need their own design first.
 - **Image models** for mr-home's photo search and tags (CLIP-like) and OCR: a plan of their own on this engine.
-- **Training and fine-tuning**: `ec.ml` has no autograd.
+- **Training and fine-tuning: left to specialists, by strategy** (the user, 2026-12-13). `ec.ml` has no autograd, and
+  none is planned.
+  - *Context before weights.* Assist's answers come from careful context construction: skills, memories, the screens
+    and the tools' results in the prompt. How much fine-tuning would add over that is unproven either way, so it is
+    measured before anything is built for it.
+  - *Public code is the training data.* Moqui Java is open source and has been around long enough that LLMs already
+    know it, which avoids much of the need to fine-tune. The same will become true of MR Moqui as its code and docs
+    are public and read. Keeping them public and clear is the cheapest way to "train" for it.
+  - *Where training is real:* classifiers, rerankers and small special-purpose models; and the memories and skills
+    MR Moqui manages, some of which may one day be made more permanent in a model's weights.
+  - *Who trains.* Unsloth and similar specialists, as separate tools, as MR Moqui will almost certainly never have a
+    Blender of its own. MR Moqui's part is the ends:
+    - exporting the data in the formats those tools take: skills, memories, labelled examples and eval sets;
+    - taking back the result, as a GGUF or safetensors model, or a LoRA adapter (which would need adapters in the
+      engine);
+    - checking it with its own evals before it serves anything.
+  - Upstream candle's training work (backward passes and optimizers) is therefore not followed
+    ([Candle-Upstream](Candle-Upstream.md)).
+- **Upstream candle's open work** for our targets and later models (correctness, mapped weights, arm64 kernels, FP8
+  and MXFP4, vision, image generation, the `wax` kernel compiler): [Candle-Upstream](Candle-Upstream.md), a watch
+  list.
 
 ## Dev AIDE
 
