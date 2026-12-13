@@ -1,6 +1,7 @@
 # What upstream candle has for us
 
-Status 2026-12-13: a survey of huggingface/candle's open pull requests (529, about 360 of them touched since June
+Status 2026-12-13: A to D of the implementation notes are done (fork 4cf5804f); the Mac and phone checks are in
+[Testing-Needed](Testing-Needed.md), and the Metal fixes wait on the fork's `upstream/metal-fixes` branch. The survey of huggingface/candle's open pull requests (529, about 360 of them touched since June
 2026) and branches, for what serves our use cases and platforms:
 - the server, desktop and phone CPUs (x86-64 and arm64);
 - CUDA, Vulkan and Metal;
@@ -171,6 +172,54 @@ gotchas).
   - The last two are in [Testing-Needed](Testing-Needed.md).
 
 ### B. Weights mapped, not copied (#4061, #3785, #4108)
+
+**CPU part done 2026-12-13** (fork 4cf5804f, mr-moqui 6b418c0ea; five review rounds).
+- **The fork.** #4061 was ported onto the fork:
+  - CPU block storage is `Owned` or `Mapped`, through `TensorInfo::read_mapped` and `Content::tensor_mapped`.
+  - `from_float` returns a `Result`, and mapped storage refuses writes.
+  - A window not aligned for its block type is copied.
+- **mr-moqui.** A GGUF loaded on the CPU is mapped from the same open file its header was read from.
+  - The map is made in `weights::gguf::map_file`, one new reviewed `unsafe` site. The user accepted it, since it is
+    in the ML helper rather than the server binary. Practices-Rust names it as the kind of exception that qualifies,
+    and the V1 proof lists thirteen sites.
+  - GPU tensors are read from the file: uploading through the map kept the pages resident (Qwen4's peak was 18.9 GB of
+    file pages).
+  - Qwen4 maps the experts it keeps on the CPU.
+  - `ml@map-weights` (default true) turns mapping off, for model roots on a network filesystem. Systems other than
+    Unix read, since Windows cannot replace or delete a mapped file.
+- **Measured** on a busy machine, before and after:
+  - Qwen3-1.7B Q8_0: anonymous memory 3.8 → 2.1 GB, load 1.1 → 0.25 s.
+  - Qwen3-4B Q4_K_M: anonymous memory 5.7 → 3.3 GB.
+  - Qwen4 with 18 layers' experts on the CPU: peak 9.5 → 4.6 GB, anonymous 8.5 → 0.5 GB. Load went from 21 s to 6 to
+    13 s warm.
+  - Qwen4 `agrees_with_llama_cpp` on the CPU: peak 25.6 → 12.4 GB.
+  - Decode speed is unchanged.
+- **Admission.**
+  - Mapped weights come out of MemAvailable. Under a cgroup v2 limit, only the part not resident in RssFile comes out
+    of the limit's room.
+  - Only quantized tensors count, read by a lean, bounded table reader (`moqui_ml_meta::store::gguf`).
+  - Qwen4 reports the bytes it actually mapped.
+  - The macOS gap is documented: pages not yet read show as free there.
+- **Safety.**
+  - The store writes `.part` files and renames them, and makes catalog files read-only once fetched or verified.
+  - Built-In-Models tells admins to write beside a loaded model's file and rename, never to copy over it. A copy over
+    it kills the helper with SIGBUS, or the desktop app.
+- **First touch.** Pages are read lazily. Populating at load, and asynchronous WILLNEED, gained nothing. A cold Qwen4's
+  first tokens decode at about 28 tok/s while its experts page in.
+- **Follow-ups.**
+  - **Metal no-copy (#3785, #4108), on the Mac.** `read_mapped` has a marked spot for a `Device::Metal` branch, calling
+    a new `metal::load_mapped`:
+    - one `newBufferWithBytesNoCopy` over the whole map (the base is page-aligned; round the length up to 16 KB),
+      cached per map, with the `Arc<Mmap>` kept alive in the storage;
+    - tensors as offsets (`rhs_offset` and `src0_offset` in the kernels);
+    - quantizing into such storage swaps in an owned buffer;
+    - then `Source::open` and Qwen4's `qtensor_on` map for Metal too.
+  - `hardware::memory()` has no Android branch, so phones have no free-memory figure while they now map weights.
+  - Evicting an idle self-placed model credits only its working memory.
+  - The repack tiles (Q4_K 1.33x, Q6_K 1.52x, Q8_0 1x of the blocks) are counted nowhere, before or after.
+  - A background `MADV_POPULATE_READ` over Qwen4's CPU experts, for cold starts.
+  - `stays_mapped` overcounts under `CANDLE_DEQUANTIZE_ALL`, a debug variable.
+  - The engram table could check its end against the file's size when it is built.
 
 - **CPU (#4061, conflicts).** The fork's `quantized/mod.rs` and `gguf_file.rs` have moved (the IQ types, the repacks,
   the MoE paths), so this is a port:
