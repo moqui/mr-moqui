@@ -5,8 +5,8 @@ changed and no work has started. The user is letting the plan rest and will revi
 here may still be revisited. Where things are: decisions Q1 to Q9 in [section 8](#8-decisions); what the reads
 changed and decisions R1 to R25 in [section 10](#10-what-the-domain-reads-found); the faults the reads found on the
 way, to be worked before the wider security review, in [section 11](#11-faults-found-on-the-way); the 52 smaller
-questions, approved as proposed, in [section 12](#12-the-smaller-questions); each read's detail in
-[data-model-review/](data-model-review/).
+questions, approved as proposed, in [section 12](#12-the-smaller-questions), with one added since (#53, the content
+hash, proposed); each read's detail in [data-model-review/](data-model-review/).
 
 How it was made: a first pass read every entity's name, key, field list and description (the counts in sections 1
 and 6 were measured that day on the definitions of the framework, agent-code, dev-aide, mr-mantle and mr-boss, and on
@@ -219,11 +219,11 @@ Each item is what is decided. "ETL" marks a change to a legacy entity.
 
 One `mantle.record.RecordContent` takes the 22 plain `*Content` entities: a sequenced id, `recordEntityName`,
 `recordId`, the content type, location (`text-long`), description, date, user, and `fromDate`, `thruDate`,
-`sequenceNum`, `isImmutable`, `recordRevision` and `audienceEnumId` (12, #24). It is sketched in
-[Party, 3](data-model-review/Party.md). The 14 new ones merge with no migration; the 8 plain legacy ones
-(`InvoiceContent`, `PaymentContent`, `PaymentMethodContent`, `AgreementContent`, `RequestContent`, `FacilityContent`,
-`CommunicationEventContent`, `AssetMaintenanceContent`) through the ETL. `ProductContent`, `ProductCategoryContent`,
-`OrderContent`, `ShipmentContent` and `WorkEffortContent` stay; `PartyContent` keeps the party's typed slots and its
+`sequenceNum`, `isImmutable`, `recordRevision` and `audienceEnumId` (12, #24), and an optional `contentHash`
+(12, #53). It is sketched in [Party, 3](data-model-review/Party.md). The 14 new ones merge with no migration; the 8
+plain legacy ones (`InvoiceContent`, `PaymentContent`, `PaymentMethodContent`, `AgreementContent`, `RequestContent`,
+`FacilityContent`, `CommunicationEventContent`, `AssetMaintenanceContent`) through the ETL. `ProductContent`,
+`ProductCategoryContent`, `OrderContent`, `ShipmentContent` and `WorkEffortContent` stay; `PartyContent` keeps the party's typed slots and its
 uploaded files move (12, #25).
 
 It costs more than the first pass counted. Twenty content entities are already registered record types ruled in code
@@ -231,6 +231,24 @@ beside their records, so the registry gains a rule "seen as the record the row n
 entities' ids collide, so the ETL makes new ids and keeps a map. `RequestContent` and `EmploymentApplicationContent`
 decide their audience by type or a flag, which is why the audience field is on the row. `ExpenseClaimItem` has a
 foreign key to `InvoiceContent`. A row is ended, not deleted, so the trash's copy of the row goes.
+
+**The content hash** (12, #53; suggested by Igor on the Moqui forum). A file can be replaced while its
+`contentLocation` stays the same: a new version and a restored one are written over the file today and no content row
+changes. `contentHash` is the SHA-256 of the file's bytes, taken each time the record's file services write it, so
+anyone can hash the file again and see whether it is still the one recorded.
+
+- It is optional. Empty means not recorded (a migrated row, or a location whose bytes the server does not keep), never
+  "changed". The ETL leaves it empty.
+- A new version updates it, and the audit log keeps the one before. So the row says what the file is now; a record that
+  must prove which file it used keeps the hash it used itself.
+- An immutable row must have one, and it cannot change.
+- It is used where a kept file is relied on again: issued and approved documents before they are sent again, the
+  revision an approval is bound to (M5), receipts, invoice attachments, payment evidence, and a Verify action in a
+  record's Files panel.
+
+A nullable field could also be added after 0.1.0 (section 2), but a file stored before the field exists has no hash
+from the time it was stored. The rules, the writers and the uses are in
+[Party, The content hash](data-model-review/Party.md#the-content-hash).
 
 ### M2. Notes are communication events (Q3)
 
@@ -271,7 +289,8 @@ one `sequenceNum` parallel, with quorum, a separate approver per step and expiry
 at a revision (one text field), with the steps that apply copied onto it when it is requested, so a policy edited
 later does not change a pending request; `ApprovalDecision`; `ApprovalContributor`, in place of the user-id lists
 that refuse self-approval today; and `ApprovalCandidate`, written by the engine, so what waits for a user is a query.
-A domain's extra facts go in an extension keyed by the decision.
+A domain's extra facts go in an extension keyed by the decision. Where an approver relies on a record's files, the
+revision includes their `contentHash` (M1), so replacing a file supersedes a pending approval.
 
 Folded in: People's approvals, the purchase and sales approval policies and decisions, `OrderDecision` and
 `BudgetReview` (ETL, small: no Java service wrote `OrderDecision`), the approval columns on `Invoice` and
@@ -424,7 +443,7 @@ it today.
 ## 6. Names and types
 
 Decided as Q9 for new entities and for fields the port added to legacy ones; a legacy field keeps its name. The plain
-cases, 305 fields, are listed by domain in [Mechanical](data-model-review/Mechanical.md); the ones that need judgment
+cases, 310 fields, are listed by domain in [Mechanical](data-model-review/Mechanical.md); the ones that need judgment
 are in each file's section 6.
 
 | What | Rule |
@@ -436,7 +455,7 @@ are in each file's section 6.
 | Free text | `comments` |
 | A lifecycle | `statusId` to a `StatusItem`, with a flow |
 | A class | An enumeration (`*EnumId`) when a user sees, labels or extends it; a `*Code` when the code owns a closed set; where a file gives two answers, a `*Code` |
-| A hash | `*Hash` |
+| A hash | `*Hash`. On a row that holds a file's location, `contentHash` is the SHA-256 of the file's bytes, lowercase hex, and nothing else |
 | Created | `createdDate`, `createdByUserId` |
 | A key | Named for its entity (K3) |
 | JSON | The `Json` suffix, `text-very-long` |
@@ -750,6 +769,8 @@ on a running server.
 | B11 | Projects reads the `StatusUpdate` and `Message` event types the opposite way from cases when deciding what a client sees. | [Request](data-model-review/Request.md), 3 (audience) | Request | Read again Dec 12: not a leak. A client sees a status update posted for the client and messages its organization is a party to; the different reading of the types is closed by the audience field (R6, R12). |
 | B12 | A framework crate writes `TerminalSession` fields that only the optional agent-code component defines. | `crates/moqui-host/src/term/audit.rs:106-124` | Framework-Comms 9 | Fixed Dec 12, 2026 (third round): not a missing definition: `TerminalSession` defines the seven fields itself, and agent-code's extension defined them again with narrower types (`clientTerminalId` as `id`), which an extension applies. The extension is removed, and the model load now warns when an extension changes a field's type. |
 | B13 | `SmsSendCount.counterKey` is 40 characters and holds a prefix plus an id. | [Framework-Comms](data-model-review/Framework-Comms.md), 9 | Framework-Comms | Fixed Dec 12, 2026 (third round): `counterKey` is `id-long` (`room:` keys too). |
+| B14 | Reading a receipt keeps its extracted text by the content row's id, so when the receipt file is replaced in place the proposed values can come from the old file, until the text is cleaned up after about a day. Proposed fix: the key includes the file's hash or version. | `service/mantle/humanres/Expense.js:510`; `crates/moqui-core/src/script/host/files.rs:850-860` | The content hash (12, #53) | Open. Read, not reproduced. |
+| B15 | An approved purchase agreement's PDF ("as approved") is stored in the agreement's own folder with nothing marking it as kept, so the user who stored it, or one who may change the agreement's files, can write a new version over it. Issued invoices are guarded; order, confirmation and quote PDFs are outside the order's folder, so this path does not reach them. Proposed fix: `isImmutable` on the row, with M1; until then an `AcntApprovedVersion` file refused in `check#RecordDrivePath` and `RecordTrash.js`. | `service/mantle/party/PurchaseAgreements.js:1054-1072`; `mr-boss/service/ironstone/shared/RecordFilesServices.xml:714-721` | The content hash (12, #53) | Open. Read, not reproduced. |
 
 ## 12. The smaller questions
 
@@ -759,7 +780,8 @@ file named.
 
 **Approved by the user on 2026-12-12 from a spot check: every row takes its proposal, and the "Rec." where there is
 one. Any of them may still be revisited: the user is letting the whole plan rest and will review it further before
-any of the work starts.**
+any of the work starts.** Row 53 was added after that, the same day: the user asked for the field, and its details are
+proposed, not yet approved.
 
 **Keys and entities**
 
@@ -805,6 +827,7 @@ any of the work starts.**
 | 33 | Content | `EmailRule.conditionsJson` and `actionsJson` hold ids | Rows, as `ServiceAssignmentCondition` |
 | 34 | Comms | Queue field names (`leaseExpiresDate`, `lastErrorText` in 56 files, `failText`, `nextTryDate`) | Renamed to the one set of Q8 |
 | 35 | Core | `moqui.test` entities | Outside what the compatibility check binds |
+| 53 | Party, Accounting, Order, Work | A hash of the file on `RecordContent` (added later, proposed) | `contentHash`, optional, `text-medium`, audited on update: the SHA-256 of the file's bytes, written only by the record's file services and kept current by them, required on an immutable row, empty after the ETL, with no unique index. `OrderContent` gets the same field and `WorkEffortContent.contentChecksum` is renamed to it; the other content entities that stay can gain it later. A service compares the file with it on request ([Party](data-model-review/Party.md#the-content-hash)) |
 
 **Reuse and behavior**
 

@@ -163,7 +163,7 @@ them as the owners of their events (`entity/humanres/AbilityEntities.xml:268`,
 
 | Entity | Result | Facts of its own, and what refers to it |
 |---|---|---|
-| `WorkEffortContent` (legacy, 3 added) | Stays | `fromDate`, `thruDate` (a published instruction is dated; a publish ends the one before) and `contentChecksum` (`EffortEntities.xml:688-692`). Referred to by `WorkEffortCheckEvidence.workEffortContentId`, part of its key (`:1478`, `:1482`), `WorkEffortApproval.workEffortContentId` (`:1171`, `:1184`), `InstructionAcknowledgment.workEffortContentId` (`ProductionEntities.xml:756`) and `WorkEffortProcessPolicy.publishedContentId` (`EffortEntities.xml:1351`). Evidence a check names is protected from removal (`:1475-1476`). 21 service and screen files, 18 tests. |
+| `WorkEffortContent` (legacy, 3 added) | Stays | `fromDate`, `thruDate` (a published instruction is dated; a publish ends the one before) and `contentChecksum` (`EffortEntities.xml:688-692`), which becomes `contentHash`, the name `RecordContent` uses ([Party, The content hash](Party.md#the-content-hash)): 7 service and entity files in mr-mantle, 3 files in mr-boss, 2 tests. Referred to by `WorkEffortCheckEvidence.workEffortContentId`, part of its key (`:1478`, `:1482`), `WorkEffortApproval.workEffortContentId` (`:1171`, `:1184`), `InstructionAcknowledgment.workEffortContentId` (`ProductionEntities.xml:756`) and `WorkEffortProcessPolicy.publishedContentId` (`EffortEntities.xml:1351`). Evidence a check names is protected from removal (`:1475-1476`). 21 service and screen files, 18 tests. |
 | `EventRegistrationContent` (new) | Merges | Plain shape (`Measurement...Entities.xml:478-485`). Written by `create#EventRegistrationContent` (`work/EventRegistrationServices.xml:558`, `work/EventRegistrationPlaces.js:1206-1210`) through the record files map (`mr-boss/service/ironstone/shared/RecordFilesServices.xml:92-93`). No view, no foreign key to it, no test names it. |
 
 ### Notes (M2, Q3)
@@ -269,6 +269,7 @@ that should keep its own name).
   (`CalendarEntities.xml:154-159`; `entity/party/ContactAndTimeEntities.xml:26-28`): one `DavProjection` with a kind,
   or two key names.
 - **Tokens.** `EventRegistration.credentialDigest` and `EventReservation.returnKeyDigest` take the `*Hash` name (Q9).
+  `WorkEffortContent.contentChecksum` does too, as `contentHash` (12, #53).
 - **An organization's view of an enumeration.** Neither of this domain's two candidates is one. `ProductionReason`
   is an organization's own code list (the code is its key, not an enumeration value). `MaintenanceLookupApplicability`
   limits a failure mode to an asset class or a model, not to an organization (`Estimate...Entities.xml:358-366`); one

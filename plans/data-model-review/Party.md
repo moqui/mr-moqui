@@ -165,6 +165,8 @@ domain's two are not registered; `CommunicationEventContent` is ruled with its e
     <field name="organizationPartyId" type="id"/><!-- D1: copied from the record when the row is made -->
     <field name="contentTypeEnumId" type="id"/>
     <field name="contentLocation" type="text-long"/>
+    <field name="contentHash" type="text-medium" enable-audit-log="update"/><!-- 12, #53: the SHA-256 of the file's
+        bytes, hex, as the file services last wrote it; empty when not recorded -->
     <field name="description" type="text-long"/>
     <field name="contentDate" type="date-time" default="ec.user.nowTimestamp"/>
     <field name="userId" type="id" default="ec.user.userId"/>
@@ -204,7 +206,79 @@ Points that need a decision or care:
    record, stay in code with their domain: a confidential case's files (`CommSvc:2718`), and any content type a
    customer may see.
 
-**A record tag** needs less: a registered type, the record checked visible on write, and the tag's own organization.
+#### The content hash
+
+`contentHash` was added to the sketch on 2026-12-12, after the read, from a suggestion by Igor on the Moqui forum
+(proposed, [12, #53](../Data-Model-Review.md#12-the-smaller-questions)): a file can be replaced while its
+`contentLocation` stays the same, so a hash of its bytes shows whether it is still the exact source used before.
+
+**What happens today.** A content row says nothing about its file's bytes, and these write over a file in place:
+
+- `upload#RecordFileVersion` and `restore#RecordFileVersion`
+  (`mr-boss/service/ironstone/shared/RecordFilesServices.xml:781`, `:822`), which change no content row;
+- an `update#<X>Content` given a file of the same name (`AgreementServices.xml:39-54` is the pattern);
+- a manager of the records drive, in Files or over WebDAV or SFTP (its other members only view).
+
+The storage keeps the earlier versions of a `dbresource://` or `git://` file, so nothing is lost; what is missing is a
+record of which bytes the row stood for. One entity has it: `WorkEffortContent.contentChecksum`
+(`entity/work/EffortEntities.xml:691`), a SHA-256 taken when an instruction, its draft or a check's evidence is stored.
+A published instruction cannot be created without it or change it (`work/OperationTemplates.js`, `guardInstruction`),
+a publish skips a draft whose hash is the published one's (`work/MaintenanceProcedures.js:1153`), and the shop floor
+screens show it.
+
+**Rules.**
+
+- *Value.* The SHA-256 of the bytes at `contentLocation`, lowercase hex: `ec.resource.digest(location, "sha256")`
+  after the write, which reads the file back once. `getContentAddress` does not replace it: for a plain git file it
+  gives git's object id, and for a stored blob the id recorded for it, without reading the bytes.
+- *Empty means not recorded*: a row from before the field, or a location whose bytes the server does not keep. It is
+  never read as "changed".
+- *Written by the services only.* The one create and save pair that replaces each merged entity's
+  `save#<X>ContentFile` sets it, as does each service that stores a file itself (a PDF it made, a receipt). It is not a
+  parameter a caller gives.
+- *A new version or a restored one updates it* in the same transaction, and the audit log keeps the one before with who
+  and when. A file changed around the services then differs from its row, which is what a check finds.
+- *The row says what the file is now.* A record that must prove which file it used keeps that hash on its own row, or
+  points at an immutable content row; a version name alone does not survive a move to other storage.
+- *An immutable row* (`isImmutable`) must have one, and the entity rule that keeps issued files as sent
+  (`account/InvoiceAttachments.js`, `guardContent`) adds it to the fields that cannot change.
+- *Not a key.* Two records may hold the same file, so no unique index. A search by hash must return only records the
+  user may see, since a match says that a record holds the file. A plain index can come later if a use needs one.
+
+**The check.** One service, `verify#RecordContent`: the record is checked visible, the bytes are hashed again, and the
+answer is unchanged, changed, missing or not recorded. It reads the whole file, so it runs when asked or before a use
+that depends on the file, never for each row of a file list.
+
+**Where it would be used.**
+
+| Use | Now | With the hash |
+|---|---|---|
+| Issued and approved documents: the sent invoice and its attachments, a budget's and an agreement's approved PDF | Only the invoice's rows are guarded, and nothing guards the bytes. The agreement's PDF can be replaced (fault B15) | Immutable rows with a hash, checked before a kept copy is sent again |
+| Approvals (M5) | `recordRevision` does not cover the record's files | The kind's hook includes the hashes of the files the approver relies on, such as a claim's receipts |
+| Receipts (`humanres/Expense.js:510`) | The extracted text is kept by the content row's id (fault B14) | Kept by the hash, which also says which file the proposed values were read from |
+| Invoice attachments and payment evidence | The sender's review is compared by a hash made for it (`account/InvoiceAttachments.js:83`, `account/PaymentLifecycle.js:339`) | `contentHash` in that comparison, of the bytes as read then |
+| A record's Files panel | Versions, no hash | The hash in a file's details, and a Verify action |
+| Trash and copies | `restore#RecordFile`, `add#RecordFilesFromDrive` | The restored or copied bytes confirmed |
+
+**Values that must not be copied into it.** Several results and paths are named `contentHash` today and are not a
+file's SHA-256: the two in the table hash the file's base64 text; the invoice send, purchase orders, sourcing and order
+confirmations hash the print's HTML with `singleUseCodeHash` (`account/InvoiceServices.xml:4301`,
+`order/PurchaseOrderDocuments.js:207`, `order/OrderConfirmations.js:163`, `order/Sourcing.js:602`). The print's hash
+decides whether a new PDF is made and should be named for that (`printHash`).
+
+**The content entities that stay.** `WorkEffortContent.contentChecksum` takes the name (a field the port added, so no
+ETL). `OrderContent` gets the field, since it holds purchase orders, confirmations and quotes as sent. Its entity rule
+counts an update as a change of the order's content (`entity/Order.eecas.xml:28`), so a new version of an order's file
+would move the order's revision where today it does not: wanted, or the rule must pass over it. `PartyContent`,
+`ProductContent`, `ProductCategoryContent` and `ShipmentContent` can gain it when something needs it, a change
+[section 2](../Data-Model-Review.md#2-the-rule-to-hold-after-010) calls safe.
+
+**The ETL** leaves it empty: Java records no hash, and one taken at the migration would say only what the file was that
+day. A job can take such a baseline later if an installation wants one.
+
+#### The record tag
+
+A record tag needs less: a registered type, the record checked visible on write, and the tag's own organization.
 `RecordTag [recordEntityName, recordId, tagId]` is a natural key of the same form as `RecordFollower`, with an index on
 `tagId`. `ContactBookGroup` with `ContactBookGroupParty` (a label inside one book, synced with the book) and
 `CommunicationEventPartyLabel` (one party's `EmailLabel` on a message) are tags scoped to their owner and stay.
