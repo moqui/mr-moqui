@@ -160,3 +160,23 @@ Do not rebuild cluster infrastructure in MR Moqui when Talos, kube-apiserver, ku
   - `deploy/helm/moqui/templates/cnpg-postgres.yaml` (`postgres.cnpg.enabled=true`): CloudNativePG PostgreSQL 18 `Cluster` (`moqui-system-critical`) + `ScheduledBackup` (`0 0 3 * * *`) with zstd WAL archiving and 30-day retention to Amazon S3 (`s3://<bucket>/cnpg/<env>`).
   - `deploy/helm/moqui/templates/backup-cronjob.yaml` (`backups.cronJob.enabled=true`): lightweight Kubernetes `CronJob` (`moqui-s3-backup`, `moqui-build-batch`) uploading `pg_dump -Fc` + SHA-256 manifests to Amazon S3 when running without CloudNativePG.
 - **Restore gate:** `AgentRestoreGate` (`crates/moqui-code/src/backup.rs`) verifies the Ed25519 deletion hash chain, replays post-restore deletions, marks open spend holds `unknown`, and holds outbound effects closed until fresh activation.
+
+## 6. Cutover Order: MR Code → Smithy (No GitHub) → Talos
+
+Stock T3 Code has no Smithy provider. It can push and pull raw Git to Smithy, but its Pulls tab, change request tools, and CI tools do not work there. So the order is MR Code first, then Smithy, then Talos.
+
+| Phase | Done by the agent | Done by the user |
+|---|---|---|
+| 1. MR Code | Desktop AppImage on `workstation` (own `T3CODE_HOME=~/.mr-code`, own Electron profile, port `3874`); release Android APK (`org.moqui.mrcode`) | Open MR Code; install the APK |
+| 2. Smithy | `packages/source-control-smithy` in `moqui/mr-code` (Smithy REST under `/rest/s1/moqui/git`); [`deploy/scripts/smithy-cutover.sh`](../../deploy/scripts/smithy-cutover.sh) copies all branches and tags, verifies refs, and rewires local clones | Give the repository list, the Smithy host, and a git-scoped Smithy token |
+| 3. Talos | ISOs, OpenTofu + `talosctl` bootstrap, CNPG restore from S3, GPU proof | Boot `control-plane` and `gpu-worker` from USB and give their IPs |
+
+### Phase 2 steps
+
+1. Make an empty Smithy repository for each GitHub repository.
+2. Run `smithy-cutover.sh copy <manifest>`. Each line is `<github-owner/repo> <smithy-path>`.
+3. Run `smithy-cutover.sh rewire <clone> <smithy-path>` for each local clone. `origin` points to Smithy. The `github` remote stays for fetch only; its push URL is disabled.
+4. Set `MR_CODE_SMITHY_HOSTS` and `MR_CODE_SMITHY_TOKEN` (or `~/.config/mr-code/smithy.json`) for the MR Code server.
+5. Rollback for one clone: `smithy-cutover.sh rollback <clone>`.
+
+Tokens go to git through `GIT_CONFIG_*` environment variables, never through argv, so they do not show in the process list.
