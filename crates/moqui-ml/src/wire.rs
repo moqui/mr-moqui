@@ -27,26 +27,6 @@ use crate::session::{
     LoadedModel, ModelSpec, OnGpu, OpenBounds, Pcm, Refusal, Request, Response, Segment, SessionError, SpeechEvent,
     Transcript, Word,
 };
-use crate::tensor::Engine;
-
-impl From<Engine> for w::TensorEngine {
-    fn from(engine: Engine) -> Self {
-        match engine {
-            Engine::Candle => w::TensorEngine::Candle,
-            Engine::Burn => w::TensorEngine::Burn,
-        }
-    }
-}
-
-impl From<w::TensorEngine> for Engine {
-    fn from(engine: w::TensorEngine) -> Self {
-        match engine {
-            w::TensorEngine::Candle => Engine::Candle,
-            w::TensorEngine::Burn => Engine::Burn,
-        }
-    }
-}
-
 impl From<DownloadPolicy> for w::DownloadPolicy {
     fn from(policy: DownloadPolicy) -> Self {
         match policy {
@@ -96,8 +76,7 @@ impl From<EngineConfig> for w::EngineConfig {
             max_concurrent: c.max_concurrent,
             max_memory_mb: c.max_memory_mb,
             idle_unload_minutes: c.idle_unload_minutes,
-            engine: c.engine.into(),
-            per_device: c.per_device,
+            engine: w::EngineName::Candle,
             device: c.device,
             isolation: c.isolation.into(),
             queue_depth: c.queue_depth,
@@ -123,8 +102,6 @@ impl From<w::EngineConfig> for EngineConfig {
             max_concurrent: c.max_concurrent,
             max_memory_mb: c.max_memory_mb,
             idle_unload_minutes: c.idle_unload_minutes,
-            engine: c.engine.into(),
-            per_device: c.per_device,
             device: c.device,
             isolation: c.isolation.into(),
             queue_depth: c.queue_depth,
@@ -154,7 +131,6 @@ impl From<ModelSpec> for w::ModelSpec {
             need: s.need,
             dtype: s.dtype,
             device: s.device,
-            engine: s.engine.map(Into::into),
             lib_roots: s.lib_roots,
         }
     }
@@ -175,7 +151,6 @@ impl From<w::ModelSpec> for ModelSpec {
             need: s.need,
             dtype: s.dtype,
             device: s.device,
-            engine: s.engine.map(Into::into),
             lib_roots: s.lib_roots,
         }
     }

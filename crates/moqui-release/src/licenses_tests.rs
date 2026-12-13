@@ -70,7 +70,7 @@ allow = [
 ]
 exceptions = [
     { allow = ["MPL-2.0"], crate = "cssparser" },
-    # The Burn engine ...
+    # A comment between entries ...
     { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "rustc_apfloat" },
 ]
 

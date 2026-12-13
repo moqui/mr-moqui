@@ -15,8 +15,8 @@ converts the engine's own types to and from these. The protocol's page is
   them), and of the engine's settings (its defaults), model spec (made from a catalog entry) and open bounds; the mode,
   need, file loads, device names and memory are [moqui-ml-meta](../moqui-ml-meta/README.md)'s. Numbers cross finite: a
   NaN as 0, an infinity as the largest finite number of its sign (JSON has neither). A helper's engine and devices are
-  open names: one this side does not know reads and is kept as it came. `session_engine` is the rule of which engine a
-  session runs on (`ml@engine` `auto`: its device's; plans/archive/ML-Helper.md H7), which both sides apply.
+  open names: one this side does not know reads and is kept as it came. The engine named is candle; the configure still
+  carries it, so a helper from before Burn's removal (plans/archive/ML-Burn-Engine.md) reads it.
 - `src/message.rs`: the envelope (a call id, a session id, a body), the bodies (the hello and its answer, configure with
   the directories the helper may reach, open, call, chunk, done, failed, cancel, close, fit, unload, status, log, error,
   shutdown), and the version agreement. The server reads the hello's `protocol` first (`read_hello`; its place is the

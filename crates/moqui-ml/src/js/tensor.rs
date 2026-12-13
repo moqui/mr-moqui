@@ -112,14 +112,11 @@ pub(crate) fn bytes_of(t: &Tensor) -> usize {
 }
 
 /// A tensor's storage: its address (stable while the tensor lives) and its bytes (a CPU or CUDA storage's whole buffer,
-/// else the tensor's own elements; a Burn tensor's storage is sized by the elements of the tensor that made it).
-#[cfg_attr(not(feature = "burn"), allow(clippy::infallible_destructuring_match))]
+/// else the tensor's own elements).
 pub(crate) fn storage_of(t: &Tensor) -> (usize, usize) {
     // the candle escape: candle's storage, its address and its buffer's length
-    let c = match t {
-        Tensor::Candle(c) => c,
-        #[cfg(feature = "burn")]
-        Tensor::Burn(b) => return b.storage(),
+    let Some(c) = t.as_candle() else {
+        return (0, bytes_of(t));
     };
     #[cfg_attr(not(all(feature = "metal", target_vendor = "apple")), allow(unused_variables))]
     let (storage, layout) = c.storage_and_layout();

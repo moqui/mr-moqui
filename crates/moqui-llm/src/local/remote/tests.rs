@@ -25,7 +25,7 @@ use moqui_helper::process::{HelperChild, HelperProcess, Spawn};
 use moqui_ml::session::EngineHooks;
 use moqui_ml_meta::hardware::Memory;
 use moqui_ml_proto::message::{write_message, Body, DeviceInfo, Envelope, Hello, Status};
-use moqui_ml_proto::types::{EmbedKind, TensorEngine};
+use moqui_ml_proto::types::EmbedKind;
 use serde_json::json;
 
 use super::in_process::{in_process, in_process_of};
@@ -85,7 +85,6 @@ impl Scratch {
             need: Need::default(),
             dtype: None,
             device: None,
-            engine: None,
             lib_roots: Vec::new(),
         }
     }
@@ -219,7 +218,7 @@ fn a_changed_files_location_starts_the_helper_again_configured_with_it() {
     // a helper of an older build ignores the files locations: a model in one is refused naming the stale build
     let older = Hello {
         protocol: (1, 2),
-        ..Hello::new("0.0.1", TensorEngine::Candle)
+        ..Hello::new("0.0.1")
     };
     let mut kept = scratch.spec();
     kept.dir = own.join("tiny");
@@ -230,7 +229,7 @@ fn a_changed_files_location_starts_the_helper_again_configured_with_it() {
         None,
         "in the store"
     );
-    let current = Hello::new("0.0.1", TensorEngine::Candle);
+    let current = Hello::new("0.0.1");
     assert_eq!(stale_for_files(&current, std::slice::from_ref(&own), &kept), None);
 }
 
@@ -273,7 +272,7 @@ fn a_helper_of_another_build_is_used_and_said_to_differ() {
     engine.shutdown();
 
     // a hello from before the revision was in it is of an unknown one; another version differs however the revision is
-    let mut old = Hello::new(link::SERVER_VERSION, TensorEngine::Candle);
+    let mut old = Hello::new(link::SERVER_VERSION);
     let difference = link::build_difference(&old, link::SERVER_VERSION, "abc").expect("unknown differs");
     assert!(difference.contains("revision unknown"), "{difference}");
     old.revision = Some("abc".to_string());
@@ -306,7 +305,7 @@ impl Spawn for OtherVersion {
         let exit = Arc::new(Mutex::new(None));
         let thread_exit = Arc::clone(&exit);
         std::thread::spawn(move || {
-            let mut hello = Hello::new("99.0", TensorEngine::Candle);
+            let mut hello = Hello::new("99.0");
             hello.protocol = (99, 99);
             hello.devices = vec![DeviceInfo {
                 kind: DeviceKind::Cpu.into(),
@@ -412,7 +411,7 @@ impl Spawn for Silent {
         let thread_exit = Arc::clone(&exit);
         let protocol = self.protocol;
         std::thread::spawn(move || {
-            let mut hello = Hello::new(link::SERVER_VERSION, TensorEngine::Candle);
+            let mut hello = Hello::new(link::SERVER_VERSION);
             hello.protocol = protocol;
             let _ = write_message(&mut out_write, &Envelope::new(Body::Hello(hello)), None);
             let mut rest = Vec::new();
@@ -508,7 +507,7 @@ fn asks_of_an_idle_helper_hold_its_stop_off_only_while_they_wait() {
 fn a_slow_choice_of_the_helper_holds_up_only_the_opens_that_wait_for_it() {
     let scratch = Scratch::new("choose");
     let missing = scratch.0.join("no-such-moqui-ml-helper").display().to_string();
-    let chooser: Chooser = Arc::new(move |_, _| {
+    let chooser: Chooser = Arc::new(move |_| {
         // a GPU helper's probe: its driver starting
         std::thread::sleep(Duration::from_secs(2));
         Chosen {
@@ -564,8 +563,8 @@ fn a_slow_choice_of_the_helper_holds_up_only_the_opens_that_wait_for_it() {
 
 #[test]
 fn a_helpers_devices_say_where_weights_are_held() {
-    let hello = |engine: TensorEngine, built: &[&str], kind: DeviceKind| {
-        let mut hello = Hello::new("1", engine);
+    let hello = |built: &[&str], kind: DeviceKind| {
+        let mut hello = Hello::new("1");
         hello.built_with = built.iter().map(|name| (*name).to_string()).collect();
         for kind in [DeviceKind::Cpu, kind] {
             hello.devices.push(DeviceInfo {
@@ -580,115 +579,35 @@ fn a_helpers_devices_say_where_weights_are_held() {
         }
         hello
     };
-    let cuda = hello(TensorEngine::Candle, &["cpu", "cuda"], DeviceKind::Cuda(0));
-    let vulkan = hello(
-        TensorEngine::Burn,
-        &["cpu", "burn", "burn-vulkan"],
-        DeviceKind::Vulkan(0),
-    );
-    let config = |engine, per_device| EngineConfig {
-        engine,
-        per_device,
-        ..EngineConfig::default()
-    };
-    let (candle, burn) = (config(TensorEngine::Candle, false), config(TensorEngine::Burn, false));
-    let auto = config(TensorEngine::Candle, true);
-    // no GPU, or none said yet: the engine's CPU (candle's quantizes)
-    assert_eq!(held_on(&candle, None, DeviceKind::Auto, None), HeldOn::CandleCpu);
-    assert_eq!(held_on(&burn, None, DeviceKind::Auto, None), HeldOn::Cpu);
-    assert_eq!(held_on(&candle, None, DeviceKind::Auto, Some(&cuda)), HeldOn::Gpu);
-    assert_eq!(held_on(&candle, None, DeviceKind::Cpu, Some(&cuda)), HeldOn::CandleCpu);
-    assert_eq!(held_on(&candle, None, DeviceKind::Cuda(0), Some(&cuda)), HeldOn::Gpu);
+    let cuda = hello(&["cpu", "cuda"], DeviceKind::Cuda(0));
+    // no GPU, or none said yet: the CPU (which quantizes)
+    assert_eq!(held_on(DeviceKind::Auto, None), HeldOn::Cpu);
+    assert_eq!(held_on(DeviceKind::Auto, Some(&cuda)), HeldOn::Gpu);
+    assert_eq!(held_on(DeviceKind::Cpu, Some(&cuda)), HeldOn::Cpu);
+    assert_eq!(held_on(DeviceKind::Cuda(0), Some(&cuda)), HeldOn::Gpu);
+    assert_eq!(held_on(DeviceKind::Cuda(1), Some(&cuda)), HeldOn::Cpu);
+    // a helper with Vulkan (the default helper, plans/Candle-Vulkan.md V6) runs it named or for device auto
+    let vulkan = hello(&["cpu", "vulkan"], DeviceKind::Vulkan(0));
+    assert_eq!(held_on(DeviceKind::Vulkan(0), Some(&vulkan)), HeldOn::Gpu);
+    assert_eq!(held_on(DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
     assert_eq!(
-        held_on(&candle, None, DeviceKind::Cuda(1), Some(&cuda)),
-        HeldOn::CandleCpu
-    );
-    // Vulkan is Burn's: ml@engine candle on a Vulkan helper runs on its CPU; burn on its GPU, its CPU being Flex
-    assert_eq!(
-        held_on(&candle, None, DeviceKind::Auto, Some(&vulkan)),
-        HeldOn::CandleCpu
-    );
-    assert_eq!(held_on(&burn, None, DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
-    assert_eq!(held_on(&burn, None, DeviceKind::Cpu, Some(&vulkan)), HeldOn::Cpu);
-    // ...and named, its Vulkan GPU is not candle's to run (the helper refuses the open): the CPU's plan
-    assert_eq!(
-        held_on(&candle, None, DeviceKind::Vulkan(0), Some(&vulkan)),
-        HeldOn::CandleCpu
-    );
-    // a helper with candle's Vulkan (the default helper, plans/Candle-Vulkan.md V6) runs it for ml@engine candle or
-    // auto, named or for device auto
-    let candle_vulkan = hello(TensorEngine::Candle, &["cpu", "vulkan"], DeviceKind::Vulkan(0));
-    assert_eq!(
-        held_on(&candle, None, DeviceKind::Vulkan(0), Some(&candle_vulkan)),
-        HeldOn::Gpu
-    );
-    for config in [&candle, &auto] {
-        assert_eq!(
-            held_on(config, None, DeviceKind::Auto, Some(&candle_vulkan)),
-            HeldOn::Gpu
-        );
-    }
-    // ml@engine auto (plans/archive/ML-Helper.md H7): the Vulkan GPU on Burn, the CPU on candle's, which quantizes; a
-    // row's burn-cpu on Flex
-    assert_eq!(held_on(&auto, None, DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
-    assert_eq!(held_on(&auto, None, DeviceKind::Vulkan(0), Some(&vulkan)), HeldOn::Gpu);
-    assert_eq!(held_on(&auto, None, DeviceKind::Cpu, Some(&vulkan)), HeldOn::CandleCpu);
-    assert_eq!(
-        held_on(&auto, Some(TensorEngine::Burn), DeviceKind::Cpu, Some(&vulkan)),
-        HeldOn::Cpu
-    );
-    assert_eq!(
-        engine_on(&auto, None, DeviceKind::Vulkan(0), Some(&vulkan)),
-        TensorEngine::Burn
-    );
-    assert_eq!(
-        engine_on(&auto, None, DeviceKind::Cuda(0), Some(&cuda)),
-        TensorEngine::Candle
-    );
-    assert_eq!(
-        gpu_of(&vulkan, &auto, None, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
+        gpu_of(&vulkan, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
         Some("vulkan:0".to_string())
     );
-    assert!(gpu_of(&vulkan, &candle, None, DeviceKind::Auto).is_none());
-    // a helper from before H7 (protocol version 1) runs every session on the configure's engine (candle for auto): its
-    // Vulkan GPU is not one a session opens, and its sessions' weights are candle's CPU's
-    let older = Hello {
-        protocol: (1, 1),
-        ..vulkan.clone()
-    };
-    assert!(per_device(&auto, Some(&vulkan)) && !per_device(&auto, Some(&older)));
-    assert!(per_device(&auto, None), "before a hello, as the conf says");
-    assert_eq!(
-        engine_on(&auto, None, DeviceKind::Vulkan(0), Some(&older)),
-        TensorEngine::Candle
-    );
-    assert!(gpu_of(&older, &auto, None, DeviceKind::Auto).is_none());
-    assert_eq!(held_on(&auto, None, DeviceKind::Auto, Some(&older)), HeldOn::CandleCpu);
-    // device auto passes over an integrated GPU, as the helper's own auto does; named, it is taken
-    let mut integrated = vulkan.clone();
-    for device in &mut integrated.devices {
-        if device.kind.known() == Some(DeviceKind::Vulkan(0)) {
-            device.integrated = Some(true);
-        }
-    }
-    assert!(gpu_of(&integrated, &auto, None, DeviceKind::Auto).is_none());
-    assert!(gpu_of(&integrated, &burn, None, DeviceKind::Auto).is_none());
-    assert_eq!(
-        held_on(&auto, None, DeviceKind::Auto, Some(&integrated)),
-        HeldOn::CandleCpu
-    );
-    assert_eq!(
-        gpu_of(&integrated, &auto, None, DeviceKind::Vulkan(0)).map(|gpu| gpu.kind.name()),
-        Some("vulkan:0".to_string())
-    );
-    // candle's integrated GPU: auto takes it only when its ready status says it won its probe against the CPU (VK4)
-    let mut igpu = candle_vulkan.clone();
+    // an integrated GPU: auto takes it only when its ready status says it won its probe against the CPU (VK4); named,
+    // it is taken
+    let mut igpu = vulkan.clone();
     for device in &mut igpu.devices {
         if device.kind.known() == Some(DeviceKind::Vulkan(0)) {
             device.integrated = Some(true);
         }
     }
-    assert!(gpu_of(&igpu, &auto, None, DeviceKind::Auto).is_none(), "not weighed");
+    assert!(gpu_of(&igpu, DeviceKind::Auto).is_none(), "not weighed");
+    assert_eq!(held_on(DeviceKind::Auto, Some(&igpu)), HeldOn::Cpu);
+    assert_eq!(
+        gpu_of(&igpu, DeviceKind::Vulkan(0)).map(|gpu| gpu.kind.name()),
+        Some("vulkan:0".to_string())
+    );
     let status = |beats_cpu| Status {
         devices: igpu
             .devices
@@ -705,30 +624,30 @@ fn a_helpers_devices_say_where_weights_are_held() {
     };
     let mut lost = igpu.clone();
     super::link::take_weighed(&mut lost, &status(false));
-    assert!(gpu_of(&lost, &auto, None, DeviceKind::Auto).is_none(), "lost: the CPU");
-    assert_eq!(held_on(&auto, None, DeviceKind::Auto, Some(&lost)), HeldOn::CandleCpu);
+    assert!(gpu_of(&lost, DeviceKind::Auto).is_none(), "lost: the CPU");
+    assert_eq!(held_on(DeviceKind::Auto, Some(&lost)), HeldOn::Cpu);
     let mut won = igpu.clone();
     super::link::take_weighed(&mut won, &status(true));
     assert_eq!(
-        gpu_of(&won, &auto, None, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
+        gpu_of(&won, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
         Some("vulkan:0".to_string())
     );
     // auto's order: a CUDA GPU before a Vulkan one (the hello lists CUDA's first), a discrete Vulkan GPU before an
     // integrated one that won
-    let mut both = hello(TensorEngine::Candle, &["cpu", "cuda", "vulkan"], DeviceKind::Cuda(0));
+    let mut both = hello(&["cpu", "cuda", "vulkan"], DeviceKind::Cuda(0));
     both.devices.extend(won.devices.iter().skip(1).cloned());
     assert_eq!(
-        gpu_of(&both, &auto, None, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
+        gpu_of(&both, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
         Some("cuda:0".to_string())
     );
     // listed as the helper numbers them, discrete GPUs first: the integrated one that won is vulkan:1
     let mut discrete = won.clone();
     discrete.devices[1].kind = DeviceKind::Vulkan(1).into();
-    let mut card = candle_vulkan.devices[1].clone();
+    let mut card = vulkan.devices[1].clone();
     card.integrated = Some(false);
     discrete.devices.insert(1, card);
     assert_eq!(
-        gpu_of(&discrete, &auto, None, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
+        gpu_of(&discrete, DeviceKind::Auto).map(|gpu| gpu.kind.name()),
         Some("vulkan:0".to_string())
     );
     // a fit with nothing loaded: past the memory, most of what is free, or within it
@@ -754,7 +673,7 @@ fn a_reader_takes_the_probe_from_the_record_for_the_helpers_revision() {
     use moqui_ml_meta::device_probe::{verdict, ProbeKey, PROBE_VERSION};
     let scratch = Scratch::new("record");
     let kernels = scratch.0.join("models/.kernels");
-    let mut hello = Hello::new(link::SERVER_VERSION, TensorEngine::Candle);
+    let mut hello = Hello::new(link::SERVER_VERSION);
     hello.revision = Some("rev-a".to_string());
     hello.built_with = vec!["cpu".to_string(), "vulkan".to_string()];
     hello.devices = vec![DeviceInfo {
@@ -790,21 +709,8 @@ fn a_reader_takes_the_probe_from_the_record_for_the_helpers_revision() {
     });
     take_recorded_probes(&mut hello, &kernels);
     assert_eq!(hello.devices[0].beats_cpu, Some(false));
-    let config = EngineConfig {
-        per_device: true,
-        ..EngineConfig::default()
-    };
-    assert!(
-        gpu_of(&hello, &config, None, DeviceKind::Auto).is_none(),
-        "lost: the CPU"
-    );
-    assert!(
-        gpu_of(&other, &config, None, DeviceKind::Auto).is_none(),
-        "not weighed: the CPU"
-    );
+    assert!(gpu_of(&hello, DeviceKind::Auto).is_none(), "lost: the CPU");
+    assert!(gpu_of(&other, DeviceKind::Auto).is_none(), "not weighed: the CPU");
     other.devices[0].beats_cpu = Some(true);
-    assert!(
-        gpu_of(&other, &config, None, DeviceKind::Auto).is_some(),
-        "won: the GPU"
-    );
+    assert!(gpu_of(&other, DeviceKind::Auto).is_some(), "won: the GPU");
 }

@@ -189,7 +189,6 @@ fn the_engine_s_types_round_trip() {
         model_roots: vec![PathBuf::from("/data")],
         download: DownloadPolicy::Never,
         threads: 3,
-        engine: Engine::Burn,
         device: DeviceKind::Metal(0),
         isolation: Isolation::Worker,
         stop_grace: Duration::from_millis(1500),
@@ -227,7 +226,6 @@ fn the_engine_s_types_round_trip() {
         need: need(),
         dtype: None,
         device: Some(DeviceKind::Cpu),
-        engine: None,
         lib_roots: vec![PathBuf::from("/ml")],
     };
     let give_up = || false;

@@ -29,7 +29,7 @@ pub fn detect() -> Hardware {
 #[cfg(all(feature = "metal", target_vendor = "apple"))]
 fn metal_gpu() -> Option<Gpu> {
     use objc2_metal::MTLDevice;
-    let device = device::device(device::Engine::Candle, device::DeviceKind::Metal(0)).ok()?;
+    let device = device::device(device::DeviceKind::Metal(0)).ok()?;
     let Some(candle_core::Device::Metal(metal)) = device.as_candle() else {
         return None;
     };

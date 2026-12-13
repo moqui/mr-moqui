@@ -2,7 +2,7 @@
 # Responses, embeddings, transcription, speech and rerank requests into engine-neutral structs and the local protocol's
 # chat body, and the writing of the engine's events back as the API's answers (whole JSON and server-sent events), with
 # the reading of tool calls out of a model's text (ToolText). The server's gateway (moqui-llm src/gateway) and the
-# helper's serve mode link it, so the API is implemented once. No candle, Burn or gemm, and no framework or server
+# helper's serve mode link it, so the API is implemented once. No candle or gemm, and no framework or server
 # crate: scripts/check-packages.sh holds its tree to that.
 
 [package]

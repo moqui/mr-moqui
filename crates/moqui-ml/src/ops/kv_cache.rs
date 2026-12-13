@@ -113,7 +113,7 @@ impl KVCache {
             max_len: self.max_len,
             fresh: self.fresh_buffers,
         };
-        // the buffers are taken for the write (Burn writes in place into a buffer it holds alone): on a failure here
+        // the buffers are taken for the write (`slice_assign` takes its buffer by value): on a failure here
         // one may be gone, so the cache is emptied rather than left with fewer positions than it says
         let both = grow_and_set(&mut self.k, k, &at).and_then(|k_all| Ok((k_all, grow_and_set(&mut self.v, v, &at)?)));
         match both {
@@ -250,7 +250,7 @@ fn capacity_after(capacity: usize, needed: usize, max_len: usize, fresh: bool) -
 
 /// Writes `src` at `slot.at` in `buf`, first making a new buffer (see [`capacity_after`], with the kept rows)
 /// when `buf` is too short, of another dtype, or `slot.fresh`; gives the view of the first `slot.needed`. The buffer is
-/// taken out of `buf` for the write and put back, so on Burn it is the write's only holder and written in place.
+/// taken out of `buf` for the write and put back, so it is the write's only holder ([`Tensor::slice_assign`]).
 fn grow_and_set(buf: &mut Option<Tensor>, src: &Tensor, slot: &Slot) -> tensor::Result<Tensor> {
     let Slot {
         dim,

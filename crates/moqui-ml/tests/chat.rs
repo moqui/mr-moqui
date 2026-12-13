@@ -291,7 +291,6 @@ fn write_gguf(
 fn engine(device: DeviceKind) -> Engine {
     let config = EngineConfig {
         max_concurrent: 2,
-        engine: common::test_engine(),
         device,
         call_timeout: Duration::from_secs(600),
         heap_floor_mb: 64,
@@ -318,7 +317,6 @@ fn spec(id: &str, mode: Mode, script: PathBuf, dir: &Path, files: &[&str], setti
         },
         dtype: None,
         device: None,
-        engine: None,
         lib_roots: vec![ml_dir()],
     }
 }
@@ -407,10 +405,7 @@ fn a_gguf_of_each_architecture_runs_to_transformers_logits() {
             let session = engine.open(&spec, "test", json!({})).expect("open");
             let got = logits_of(&session, &ids);
             let diff = max_diff(&got, &model["logits"]);
-            assert!(
-                diff < common::tf32_tol(tol),
-                "{arch} {quant:?}: logits differ by {diff}"
-            );
+            assert!(diff < tol, "{arch} {quant:?}: logits differ by {diff}");
             let expected: Vec<Vec<f32>> = model["logits"]
                 .as_array()
                 .unwrap()

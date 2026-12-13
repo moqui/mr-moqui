@@ -61,15 +61,15 @@
 //!   **`working_memory_mb`**: the working memory a session needs beyond its weights at the default context. A weight
 //!   file may say what its script loads it at where that is not `ec.ml.load`'s own rule (the dtype asked, else f32 on
 //!   a CPU and the file's on a GPU): `dtype` (always), `dtype_instead` (a dtype asked to the one loaded) and
-//!   `dtype_on` (with none asked, on a device class: `burn-cuda`), for the memory need on a GPU
+//!   `dtype_on` (with none asked, on a device class: `vulkan-integrated`), for the memory need on a GPU
 //!   (plans/archive/ML-Helper.md H-6).
 //! - **`family`** and **`devices`** (plans/archive/ML-Helper.md §2.2, H-6): the models of one family (`qwen3-asr`) are
 //!   variants of one model a binding may name by the family, resolved when a session opens: a variant for the GPU
 //!   (`devices` `["gpu"]` before one that also runs on a CPU) when the helper has one and it fits, else one for the
 //!   CPU. `devices` absent is both. A family is not a model's id, and its variants share a mode. **`keeps_up_on`**
 //!   (device classes as `dtype_on` names them; absent is every one): where a variant keeps up live
-//!   (plans/archive/ML-Helper.md H3, H7): a family passes over it on a device of another class (Qwen3-TTS on Burn's
-//!   Vulkan, `burn-vulkan`, is slower than real time), unless that leaves the family nothing. A binding of the model's own id runs it
+//!   (plans/archive/ML-Helper.md H3, H7): a family passes over it on a device of another class (one slower than real
+//!   time there), unless that leaves the family nothing. A binding of the model's own id runs it
 //!   anywhere.
 //! - **`settings_offered`** ([`offered`]): the settings of its `settings` an administrator may set on the Built-in
 //!   page, each with its type, range or choices and what it does, checked there before they reach the script.
@@ -157,8 +157,7 @@ pub struct FileLoad {
     /// A dtype asked for and the one the script loads at instead (Qwen3-TTS: f16 at f32, its code predictor overflows).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dtype_instead: BTreeMap<String, String>,
-    /// With no dtype asked, the dtype the script loads at on a device class ([`DEVICE_CLASSES`]; Qwen3-TTS: f32 on
-    /// `burn-cuda`, where bf16 drifts its speech).
+    /// With no dtype asked, the dtype the script loads at on a device class ([`DEVICE_CLASSES`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dtype_on: BTreeMap<String, String>,
 }
@@ -175,20 +174,9 @@ impl Default for FileLoad {
     }
 }
 
-/// The device classes a file's `dtype_on` and an entry's `keeps_up_on` name: candle's `cpu`, `cuda`, `metal`, `vulkan`
-/// (a discrete GPU) and `vulkan-integrated` (an integrated one, or any not discrete); Burn's `burn-cpu` (Flex),
-/// `burn-cuda` (CubeCL's CUDA, compiled at run time), `burn-vulkan` and `burn-metal`.
-pub const DEVICE_CLASSES: [&str; 9] = [
-    "cpu",
-    "cuda",
-    "metal",
-    "vulkan",
-    "vulkan-integrated",
-    "burn-cpu",
-    "burn-cuda",
-    "burn-vulkan",
-    "burn-metal",
-];
+/// The device classes a file's `dtype_on` and an entry's `keeps_up_on` name: `cpu`, `cuda`, `metal`, `vulkan` (a
+/// discrete GPU) and `vulkan-integrated` (an integrated one, or any not discrete).
+pub const DEVICE_CLASSES: [&str; 5] = ["cpu", "cuda", "metal", "vulkan", "vulkan-integrated"];
 
 /// A dtype as the catalog writes it (`f32`, `f16`, `bf16`), from any of the names scripts take (`float16`, `half`).
 pub fn dtype_name(dtype: &str) -> Option<&'static str> {

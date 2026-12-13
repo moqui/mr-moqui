@@ -90,7 +90,7 @@ fn gpu_kind() -> moqui_ml::device::DeviceKind {
 
 #[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn gpu() -> Device {
-    moqui_ml::device::device(moqui_ml::device::Engine::Candle, gpu_kind()).unwrap()
+    moqui_ml::device::device(gpu_kind()).unwrap()
 }
 
 /// A GPU's free memory in GiB.
@@ -465,11 +465,7 @@ fn split_from_env() -> Option<(Device, usize)> {
     let (o, n) = v.split_once(':')?;
     let ordinal: usize = o.parse().ok()?;
     let device = if on_vulkan() {
-        moqui_ml::device::device(
-            moqui_ml::device::Engine::Candle,
-            moqui_ml::device::DeviceKind::parse(&format!("vulkan:{ordinal}")).unwrap(),
-        )
-        .unwrap()
+        moqui_ml::device::device(moqui_ml::device::DeviceKind::parse(&format!("vulkan:{ordinal}")).unwrap()).unwrap()
     } else {
         Device::from_candle(&candle_core::Device::new_cuda(ordinal).unwrap())
     };
@@ -1753,7 +1749,6 @@ fn chat_on_gpu() {
         },
         dtype: None,
         device: None,
-        engine: None,
         lib_roots: vec![ml_dir],
     };
     let engine = Engine::new(
@@ -2003,7 +1998,6 @@ return {{load, info, generate, reset}}
         },
         dtype: None,
         device: None,
-        engine: None,
         lib_roots: Vec::new(),
     };
     let engine = Engine::new(
@@ -2087,7 +2081,6 @@ fn serves_sessions_together_on_gpu() {
         },
         dtype: None,
         device: None,
-        engine: None,
         lib_roots: vec![ml_dir],
     };
     let engine = Engine::new(
@@ -2204,7 +2197,6 @@ fn long_prompt_beside_a_reply_on_gpu() {
         },
         dtype: None,
         device: None,
-        engine: None,
         lib_roots: vec![ml_dir],
     };
     let engine = Engine::new(

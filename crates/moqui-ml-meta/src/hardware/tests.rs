@@ -23,10 +23,6 @@ fn cpu_only() -> BuiltWith {
         cuda: false,
         vulkan: false,
         accelerate: false,
-        burn: false,
-        burn_cuda: false,
-        burn_vulkan: false,
-        burn_metal: false,
     }
 }
 
@@ -125,21 +121,6 @@ fn nvidia_smi_rows_and_the_hints() {
     assert!(lines[2].starts_with("AMD GPU (card1): not used"), "{lines:?}");
     let cuda = BuiltWith { cuda: true, ..cpu_only };
     assert_eq!(hints(&gpus, &cuda), Vec::<String>::new());
-    // a burn-vulkan build names what its engine could open, and marks nothing used: that is ml@engine's
-    let vulkan = BuiltWith {
-        burn: true,
-        burn_vulkan: true,
-        ..cpu_only
-    };
-    let lines = hints(&all, &vulkan);
-    assert!(
-        lines[0].contains("usable by the burn engine (ml@engine burn, ml@device vulkan"),
-        "{lines:?}"
-    );
-    assert!(
-        lines[2].starts_with("AMD GPU (card1): usable by the burn engine's Vulkan (ml@engine burn; ml@device auto"),
-        "{lines:?}"
-    );
     // a build with candle's Vulkan names it for every GPU CUDA does not take
     let candle_vulkan = BuiltWith {
         vulkan: true,

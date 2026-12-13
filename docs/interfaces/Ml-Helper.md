@@ -1,13 +1,12 @@
 # Machine learning helper protocol
 
 The server runs the built-in machine learning engine in a **helper**: `moqui-ml-helper`, a program of mr-moqui's own
-(CC0, `crates/moqui-ml-helper`) that links the engine (moqui-ml on candle, with Burn too in its Vulkan build) and speaks
-length-prefixed frames to the server over its standard input and output
-([plans/archive/ML-Helper.md](../../plans/archive/ML-Helper.md) §2.1, H1, H-4). One engine per helper, many sessions
-over the one connection. The protocol is `moqui_ml_proto`, which both sides link, so the types have one source; the
-engine's own types convert to and from it in `moqui_ml::wire`. The server's side is moqui-llm's `local::remote` ([the
-server's side](#the-servers-side)); what an operator sets is in [Built-in models, The helper
-process](../ai/Built-In-Models.md#the-helper-process).
+(CC0, `crates/moqui-ml-helper`) that links the engine (moqui-ml on candle) and speaks length-prefixed frames to the
+server over its standard input and output ([plans/archive/ML-Helper.md](../../plans/archive/ML-Helper.md) §2.1, H1,
+H-4). One engine per helper, many sessions over the one connection. The protocol is `moqui_ml_proto`, which both sides
+link, so the types have one source; the engine's own types convert to and from it in `moqui_ml::wire`. The server's side
+is moqui-llm's `local::remote` ([the server's side](#the-servers-side)); what an operator sets is in [Built-in models,
+The helper process](../ai/Built-In-Models.md#the-helper-process).
 
 Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#versions) · [calls](#calls) ·
 [messages](#messages) · [samples](#samples) · [errors and the end](#errors-and-the-end) ·
@@ -15,8 +14,8 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
 
 ## The boundary
 
-- **The server links no candle or Burn.** Its `ml` feature is the protocol and moqui-helper's supervisor;
-  `scripts/check-packages.sh` checks that the packages' trees hold no candle, Burn or gemm. The desktop and Android apps
+- **The server links no candle.** Its `ml` feature is the protocol and moqui-helper's supervisor;
+  `scripts/check-packages.sh` checks that the packages' trees hold no candle or gemm. The desktop and Android apps
   keep the engine in their own process (`moqui_client::speech`).
 - **The helper reads models and scripts, and writes only its caches** (`src/sandbox.rs`). Once configured, before
   its first session, it holds every one of its threads with Landlock (Linux) to:
@@ -28,10 +27,9 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
     drivers' `nvidia`, `vulkan`, `glvnd`, `OpenCL`, `drirc`), its own `/proc/self`, `/proc`'s `cpuinfo`, `meminfo`,
     `stat`, `devices`, `driver/` and two `sys/vm` values, and `/sys`'s `devices`, `bus`, `class`, `dev`, `module` and
     `fs/cgroup`;
-  - **writing** its kernel cache (the models location's `.kernels`: Burn's compiled kernels, and candle's Vulkan
-    pipeline cache, `candle-vulkan-pipelines.bin`, loaded when the engine starts and written at shutdown, and the
-    integrated GPU's probe, `device-probe.json`) and the spill
-    directory (the runtime's `tmp/ml-helper`), never executing from them;
+  - **writing** its kernel cache (the models location's `.kernels`: candle's Vulkan pipeline cache,
+    `candle-vulkan-pipelines.bin`, loaded when the engine starts and written at shutdown, and the integrated GPU's
+    probe, `device-probe.json`) and the spill directory (the runtime's `tmp/ml-helper`), never executing from them;
   - **the devices** `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/urandom`, `/dev/random` and the GPUs' (`/dev/nvidia*`,
     `/dev/dri`, `/dev/kfd`), read, written and given ioctls.
 
@@ -52,12 +50,9 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   the CPU, Metal on macOS, and candle's Vulkan where it was built with `glslc`, whose own `ml@device` `auto` then takes
   a discrete Vulkan GPU, else an integrated one that won its probe against the CPU, else the CPU. So the order a
   session's device is taken in is CUDA, Metal, a discrete Vulkan GPU, an integrated Vulkan GPU that won its probe, the
-  CPU. With `ml@engine` `candle` or `burn` the CUDA build is taken only when its GPU runs on that engine (a Burn CUDA
-  build under the CUDA name serves `burn`); with `auto` (the default) one of protocol version 1, which runs every
-  session on one engine, only when that is candle. Burn's Vulkan build (`--features burn-vulkan`, a developer's option
-  in no package) is not looked for: `ml@helper` names it. Each is looked for beside the server's executable, then on the
-  `PATH` (`moqui_helper::lookup`). A name is looked for in the same places; a path is used as it is. The choice is made
-  once for the engine, on a thread of its own, and said in the log.
+  CPU. `auto` passes over a helper whose hello names an engine other than `candle`. Each is looked for beside the
+  server's executable, then on the `PATH` (`moqui_helper::lookup`). A name is looked for in the same places; a path is
+  used as it is. The choice is made once for the engine, on a thread of its own, and said in the log.
 
 ## Framing
 
@@ -71,7 +66,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 
 - **The helper speaks first: its `hello`**, its protocol versions (lowest, highest), its version, the source revision
   it was built from (`revision`: the git commit, or `MOQUI_BUILD_REVISION`, as the server's own; left out by a helper
-  from before it, which reads as unknown), the tensor engine its GPU runs on (an open name), what it was built with,
+  from before it, which reads as unknown), the tensor engine it runs on (an open name: `candle`), what it was built with,
   the devices it computes on (the CPU first, then each GPU it opened and probed, with its name, its memory as admission
   measures it and, from H-6, whether it computes in bf16) and the host's memory.
 - **The server reads the versions first** (`read_hello`: their place is the same in every version), so a helper of
@@ -83,22 +78,19 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 - **The versions are 1 to 4** (each side speaks each). A new device or engine name reads (kept as it came, passed
   over by a server that does not know it); a changed message or a changed meaning is a new version. Fields and messages
   added within version 1 (H-6: `ask_place`/`placed` and its `note`, a device's `bf16`, an admission refusal's `gpu`;
-  `placed`'s `plan`) are optional on both sides. **Version 2** (H-7, plans/archive/ML-Helper.md H7) is a helper that runs each session on
-  its device's engine when the configure's `per_device` says so (`ml@engine` `auto`), with a spec's `engine` and a
-  device's `integrated`, all optional. At version 1 (a helper from before) the server takes `per_device` as off: every
-  session on the configure's engine, a device's engine, GPU and a family's order as before H7, and `ml@helper` `auto`
-  did not take a Burn Vulkan helper of version 1 for `ml@engine` `auto` (it would run every session on candle). A helper
-  of version 2 with a server of version 1 gets a configure without `per_device`, which means off. **Version 3** is a
-  helper that reads the configure's `files_locations` (the catalog models' own files locations) as read roots. One of
-  version 2 or 1 ignores them, so the server refuses to open a model whose directory is in one on it, naming the stale
-  helper and `./moq build`; a helper of version 3 with a server before it gets a configure without them. **Version 4**
-  is a helper that says its `status`, unasked (no call), once its engine is ready after the configure: its devices as
-  `ml@device` `auto` weighs them, an integrated GPU with `beats_cpu`, whether it won its probe against the CPU
-  (plans/Candle-Vulkan.md VK4: run by the engine as it starts with `ml@device` `auto` when an integrated Vulkan GPU is
-  the only GPU, kept in the kernel cache's `device-probe.json`). The server waits for that status (as long as for the
-  hello) before it takes the helper as ready, and takes `beats_cpu` into the hello's devices, so its placement takes
-  the integrated GPU where the helper's `auto` does. Welcomed to version 3 or earlier, the helper says no such status
-  and the server does not wait for one.
+  `placed`'s `plan`) are optional on both sides. **Version 2** (H-7, plans/archive/ML-Helper.md H7) added a device's
+  `integrated`, optional, and a choice of engine per session (the configure's `per_device`, a spec's `engine`) that the
+  server does not make: its configure's engine is always `candle`, which a helper of any version runs every session
+  on. **Version 3** is a helper that reads the configure's `files_locations` (the catalog models' own files locations)
+  as read roots. One of version 2 or 1 ignores them, so the server refuses to open a model whose directory is in one
+  on it, naming the stale helper and `./moq build`; a helper of version 3 with a server before it gets a configure
+  without them. **Version 4** is a helper that says its `status`, unasked (no call), once its engine is ready after the
+  configure: its devices as `ml@device` `auto` weighs them, an integrated GPU with `beats_cpu`, whether it won its probe
+  against the CPU (plans/Candle-Vulkan.md VK4: run by the engine as it starts with `ml@device` `auto` when an integrated
+  Vulkan GPU is the only GPU, kept in the kernel cache's `device-probe.json`). The server waits for that status (as long
+  as for the hello) before it takes the helper as ready, and takes `beats_cpu` into the hello's devices, so its
+  placement takes the integrated GPU where the helper's `auto` does. Welcomed to version 3 or earlier, the helper says
+  no such status and the server does not wait for one.
 
 ## Calls
 
@@ -115,11 +107,11 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   engine keeps the model loaded for the next caller.
 - **`ask_fit`** (a model, its need) answers `fit`; **`ask_place`** (a model's spec) answers `placed`: the fit on the
   device the spec would load on, its need there at the dtype it loads at, and that memory's free and total, with a
-  `note` of what those figures do not see on one of Burn's GPUs (an estimate blind to other programs since the helper
-  started, or no free figure at all), and for a model that places itself (Qwen4) its own `plan` at its settings
-  while it is not loaded: the device and its budget, the experts there and in RAM, the first layers on a second GPU,
-  the contexts (and whether the plan chose their number) with their caches, or the plan's refusal with its numbers,
-  which makes its fit too large (a helper before it answers `error`, and the server asks `ask_fit`);
+  `note` of what those figures do not see (optional; candle's devices give none), and for a model that places itself
+  (Qwen4) its own `plan` at its settings while it is not loaded: the device and its budget, the experts there and in
+  RAM, the first layers on a second GPU, the contexts (and whether the plan chose their number) with their caches, or
+  the plan's refusal with its numbers, which makes its fit too large (a helper before it answers `error`, and the server
+  asks `ask_fit`);
   **`unload`** (a model) answers `unloaded` with how many sessions went; **`ask_status`** answers `status` (the models
   loaded, the callers waiting by mode, the memory, the devices, each GPU's free memory measured again).
 - **A stream is bounded end to end in the helper**: a script's frames and tokens wait for its session's thread at most
@@ -137,7 +129,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 | --- | --- | --- |
 | `hello` | helper | versions, version, revision, engine, built with, devices, memory |
 | `welcome` / `refused` | server | the version agreed / why |
-| `configure` | server, once | engine settings (`ml@*`, `per_device`), script dirs, kernel cache, spill dir |
+| `configure` | server, once | engine settings (`ml@*`, the engine `candle`), script dirs, kernel cache, spill dir |
 | `open` → `opened` | server → helper | spec, caller, options, bounds → the session's id |
 | `call` → `chunk`…, `done` / `failed` | server → helper | request, deadline → frames, tokens; the response or error |
 | `cancel` (`ask`) | server | the call it stops |
@@ -312,7 +304,7 @@ downloads models itself. It needs nothing else of MR Moqui, so it comes as a dow
 moqui-ml-helper list [--verify] [--config helper.toml] [--models <dir>]
 moqui-ml-helper pull <model-id>... [--config helper.toml] [--models <dir>]
 moqui-ml-helper serve --listen 127.0.0.1:8090 [--config helper.toml] [--models <dir>] [--model <id>]... \
-    [--scripts <dir>] [--engine auto|candle|burn] [--device <name>] [--max-memory-mb <n>] [--max-concurrent <n|auto>]
+    [--scripts <dir>] [--device <name>] [--max-memory-mb <n>] [--max-concurrent <n|auto>]
 ```
 
 - **Settings** (`settings.rs`): a TOML file and the flags over it. The names are the server's `ml` conf attributes and
@@ -323,7 +315,6 @@ moqui-ml-helper serve --listen 127.0.0.1:8090 [--config helper.toml] [--models <
   ```toml
   models-location = "/srv/models"   # default: models, in the file's directory (the current one with no file)
   model-roots = []                  # ml@model-roots
-  engine = "auto"                   # ml@engine: auto, candle or burn
   device = "auto"                   # ml@device: cpu, cuda, cuda:1, metal, vulkan or auto
   threads = 0                       # ml@threads
   max-concurrent = 4                # ml@max-concurrent, or "auto"

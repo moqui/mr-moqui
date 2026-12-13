@@ -362,7 +362,6 @@ impl Log {
 fn engine(log: &Log, device: DeviceKind) -> Engine {
     let config = EngineConfig {
         max_concurrent: 2,
-        engine: common::test_engine(),
         device,
         call_timeout: Duration::from_secs(1800),
         heap_floor_mb: 64,
@@ -389,7 +388,6 @@ fn spec(id: &str, script: PathBuf, dir: &Path, settings: Value, working_mb: u64)
         },
         dtype: None,
         device: None,
-        engine: None,
         lib_roots: vec![ml_dir()],
     }
 }
@@ -832,12 +830,12 @@ fn real(dir: &Path, settings: Value) -> ModelSpec {
 }
 
 /// The real devices of the build but f16: Qwen3-TTS's code predictor gives NaN or infinite logits at f16 (on candle's
-/// CUDA and Burn's Vulkan alike; plans/ML-Burn-Engine.md BE6), so the script loads at f32 when f16 is asked for, and an
-/// f16 device would only repeat the f32 one. On Burn's CUDA the checkpoint's bf16 loads at f32 as well (BE7).
+/// CUDA; plans/archive/ML-Burn-Engine.md BE6), so the script loads at f32 when f16 is asked for, and an f16 device
+/// would only repeat the f32 one.
 fn tts_devices() -> Vec<common::RealDevice> {
     common::real_devices()
         .into_iter()
-        .filter(|d| d.settings["dtype"] != "f16" && d.name != "burn cuda bf16")
+        .filter(|d| d.settings["dtype"] != "f16")
         .collect()
 }
 
@@ -945,17 +943,16 @@ fn the_real_model_computes_the_references_logits_and_greedy_codes() {
             want.len() * 16
         );
         common::print_vulkan_fallbacks(&name, device);
-        // f32 (the CPU, candle's or Burn's Flex, and a GPU but CUDA's TF32) to the reference's tolerance, half
+        // f32 (the CPU and a GPU) to the reference's tolerance, half
         // precision looser
         if strict {
             assert_eq!(agree, total, "{name}: teacher-forced top-1");
             assert!(worst < 0.05, "{name}: top logits differ by {worst}");
             assert!(same >= 8, "{name}: greedy frames equal: {same}");
         } else {
-            // bf16's drift is the checkpoint's on either engine (on the M1 Pro, 2026-12-07: candle's Metal 368/384,
-            // Burn's Metal 363/384, both greedy past 3 frames; on the RTX 5070 Ti, 2026-12-09: candle's CUDA 355/384,
-            // which still speaks the sentence in its usual length; 2026-12-12: candle's CUDA 361/384, candle's Vulkan
-            // 366/384, the RADV iGPU 360/384)
+            // bf16's drift is the checkpoint's (on the M1 Pro, 2026-12-07: candle's Metal 368/384, greedy past 3
+            // frames; on the RTX 5070 Ti, 2026-12-09: candle's CUDA 355/384, which still speaks the sentence in its
+            // usual length; 2026-12-12: candle's CUDA 361/384, candle's Vulkan 366/384, the RADV iGPU 360/384)
             assert!(
                 agree * 100 >= total * 92,
                 "{name}: teacher-forced top-1 {agree}/{total}"

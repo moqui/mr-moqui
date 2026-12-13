@@ -12,7 +12,6 @@ models-location = "models"
 # or metal. auto takes CUDA (the CUDA build), Metal (macOS), a discrete Vulkan GPU, then an integrated one that won
 # its probe against the CPU.
 device = "auto"
-# engine = "auto"                     # the tensor engine: auto, candle or burn (a Burn build)
 # threads = 0                         # compute threads; 0 is the engine's own count
 # max-concurrent = 4                  # calls at once, or "auto" (from the device)
 # max-memory-mb = 0                   # what loaded models may hold in the host's memory; 0: no limit but what is free

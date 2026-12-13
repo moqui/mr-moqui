@@ -99,14 +99,14 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 
 **Media and machine learning**
 - [Candle-Vulkan.md](Candle-Vulkan.md): Vulkan on candle for AMD, Intel and NVIDIA GPUs, in the default helper (plan,
-  2026-12-12; V0 to V7): our own backend in the fork on llama.cpp's Vulkan shaders, until level with llama.cpp's
-  Vulkan; Burn out of the packages and the default checks; `glslc` at build time, skipped with a warning; the
-  helper on another machine as a download, serving OpenAI's API (§6, RH1 to RH5). V0's baselines measured, the
+  2026-12-12; V0 to V7): our own backend in the fork on llama.cpp's Vulkan shaders, until level with llama.cpp's Vulkan;
+  Burn out of the packages and the default checks, then out of the code; `glslc` at build time, skipped with a warning;
+  the helper on another machine as a download, serving OpenAI's API (§6, RH1 to RH5). V0's baselines measured, the
   user's decisions made (VK1 to VK6); V1 next.
-- [ML-Burn-Engine.md](ML-Burn-Engine.md): the built-in engine on Burn beside candle (plan, 2026-12-07; B1 to B5 and
-  BE1 to BE10): `ec.ml` on Burn's Flex, Vulkan, CUDA and Metal, measured against candle; candle stays the default
-  engine and Burn's backends are build options (BE5); Burn's main tracked on the branch `burn-update-0-23` (BE10);
-  open: `ring` under `burn-cuda`, admission's estimate on a GPU.
+- Burn's engine beside candle is removed: [ML-Burn-Engine](archive/ML-Burn-Engine.md) (B1 to B5 and BE1 to BE10,
+  2026-12-07 to 2026-12-09) is archived, with `ec.ml` on Burn's Flex, Vulkan, CUDA and Metal measured against candle,
+  and the commit that last had it (2026-12-13, once candle had Vulkan); the tensor facade and the helper protocol's
+  engine name are kept for another engine.
 - Media is built: [Media](archive/Media.md) (M0a to M4, 2026-12-05 to 2026-12-10) is archived, with HEIC and HEIF read
   by a pure-Rust decoder in the image module, FFmpeg in the GPL helper's `media` subcommand (`moqui-gpl-helper`) behind
   a typed protocol and presets, media jobs and variants, call recordings exported as audio and video, and previews,
@@ -114,9 +114,9 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   source (D30). Its checks ran on macOS arm64 and Linux x86-64; what is after it (aarch64, Windows, hardware video, the
   codec-patent read, M10's streaming) is in [Future-Plans](Future-Plans.md#media).
 - The built-in engine's helper binaries are built: [ML-Helper](archive/ML-Helper.md) (H-0 to H-7, 2026-12-09 to
-  2026-12-10) is archived, with the engine in a CPU helper and optional candle CUDA and Burn Vulkan ones, each session
-  on its device's engine, the 1.7B speech models as the GPU default, GPU memory in admission, a cheaper end of a live
-  turn and the gateway's cache key; what is after it is in [Future-Plans](Future-Plans.md#machine-learning).
+  2026-12-10) is archived, with the engine in a CPU helper and optional candle CUDA and Burn Vulkan ones (Burn since
+  removed), the 1.7B speech models as the GPU default, GPU memory in admission, a cheaper end of a live turn and the
+  gateway's cache key; what is after it is in [Future-Plans](Future-Plans.md#machine-learning).
 - [Qwen4-Local.md](Qwen4-Local.md): Qwen4-35B-A3B on the built-in engine, on CUDA and the CPU (built; next steps in its §6), and
   [Qwen4-Metal.md](Qwen4-Metal.md): the same on a 32 GB Mac's GPU (built 2026-12-12; what is open at its end).
 - The built-in ML engine is built: [Machine-Learning](archive/Machine-Learning.md) (M0b to M11, 2026-12-05 to

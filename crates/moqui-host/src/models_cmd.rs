@@ -136,7 +136,7 @@ mod built_in {
     /// to (Metal's on a Mac) is started and asked here; `None` when it does not answer, said on standard error with
     /// `instead`.
     fn chosen_with_hello(settings: &MlSettings, instead: &str) -> remote::Chosen {
-        let mut chosen = remote::choose(&settings.helper, settings.engine_choice());
+        let mut chosen = remote::choose(&settings.helper);
         if chosen.hello.is_none() {
             match remote::probe(&chosen.program) {
                 Ok(hello) => chosen.hello = Some(hello),
@@ -267,10 +267,7 @@ mod built_in {
                     format!("{} ({devices})", m.id)
                 })
                 .collect();
-            let config = models.settings.engine_config();
-            let hello = chosen.hello.as_ref();
-            let engine_of = |kind| remote::engine_on(&config, None, kind, hello);
-            let here = match engine::family_choice(&members, &models.store, &engine_of, gpu) {
+            let here = match engine::family_choice(&members, &models.store, gpu) {
                 Some((entry, device)) => format!("{} on {}", entry.id, device.name()),
                 None => "none (no variant is downloaded)".to_string(),
             };

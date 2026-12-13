@@ -175,7 +175,7 @@ fn steps(device: &Device, d: usize, mut call: impl FnMut(&Tensor, &mut KVCache, 
         let mask = Tensor::from_vec(flat, (b, 1, 1, width), &Device::Cpu).unwrap();
         seed += 1;
         let h = random(&[b, t, 16], seed, 1.0);
-        let on = |x: &Tensor| x.to_any_device(device).unwrap();
+        let on = |x: &Tensor| x.to_device(device).unwrap();
         let (cos, sin, mask, h) = (on(&cos), on(&sin), on(&mask), on(&h));
         let step = Step {
             cos: &cos,
@@ -187,7 +187,7 @@ fn steps(device: &Device, d: usize, mut call: impl FnMut(&Tensor, &mut KVCache, 
         };
         let out = call(&h, &mut cache, &step);
         assert_eq!(out.dims(), &[b, t, 16]);
-        outs.push(out.to_any_device(&Device::Cpu).unwrap());
+        outs.push(out.to_device(&Device::Cpu).unwrap());
     }
     assert_eq!(cache.len(), 9);
     outs
@@ -204,10 +204,8 @@ fn prefill_and_steps(l: &DecoderLayer, what: &str) {
     let want = steps(&Device::Cpu, l.head_dim, |h, cache, step| {
         reference(l, h, Some(cache), step)
     });
-    // the steps' results are read back to candle's CPU: widened for the device they were computed on
-    let (atol, rtol) = crate::testdata::tf32_tolerance(1e-4, 1e-4, &device);
     for (i, (g, w)) in got.iter().zip(&want).enumerate() {
-        assert_close(g, w, atol as f32, rtol as f32, &format!("{what}: call {i}"));
+        assert_close(g, w, 1e-4, 1e-4, &format!("{what}: call {i}"));
     }
 }
 
@@ -249,8 +247,7 @@ fn without_a_cache_or_mask_and_with_full_width_angles() {
         ..step
     };
     let got = here.forward(&h_d, None, &step_d).unwrap();
-    let (atol, rtol) = crate::testdata::tf32_tolerance(1e-4, 1e-4, &device);
-    assert_close(&got, &want, atol as f32, rtol as f32, "no cache");
+    assert_close(&got, &want, 1e-4, 1e-4, "no cache");
     // Hugging Face's full width: each half of the angles repeated
     let full_cos = Tensor::cat(&[&cos, &cos], 2).unwrap();
     let full_sin = Tensor::cat(&[&sin, &sin], 2).unwrap();
@@ -284,7 +281,7 @@ fn wrong_heads_are_refused() {
 
 /// A layer's tensors moved to `device`.
 fn moved(l: &DecoderLayer, device: &Device) -> DecoderLayer {
-    let t = |x: &Tensor| x.to_any_device(device).unwrap();
+    let t = |x: &Tensor| x.to_device(device).unwrap();
     let opt = |x: &Option<Tensor>| x.as_ref().map(t);
     let lin = |x: &Linear| Linear::dense(t(x.dense_weight().unwrap()), opt(&x.bias));
     DecoderLayer {
@@ -307,7 +304,7 @@ fn moved(l: &DecoderLayer, device: &Device) -> DecoderLayer {
 #[test]
 #[ignore = "needs --features metal and a Metal GPU"]
 fn the_layer_on_metal_gives_the_cpus_answers() {
-    let Ok(gpu) = crate::device::device(crate::device::Engine::Candle, crate::device::DeviceKind::Metal(0)) else {
+    let Ok(gpu) = crate::device::device(crate::device::DeviceKind::Metal(0)) else {
         return;
     };
     let l = layer(4, 2, 8, true, false, Activation::Silu);

@@ -60,7 +60,7 @@ pub(crate) use gguf::value_to_json as gguf_value_to_json;
 pub enum Weight {
     Dense(Tensor),
     /// A GGUF k-quant or other block-quantized tensor, kept as it is for matrix multiplies (a candle escape: candle's
-    /// `QTensor`; another engine dequantizes at load, plans/ML-Burn-Engine.md §2, Weights).
+    /// `QTensor`; another engine would dequantize at load, plans/archive/ML-Burn-Engine.md §2, Weights).
     Quantized(Arc<QTensor>),
 }
 
@@ -229,7 +229,7 @@ pub fn load(files: &[PathBuf], options: &LoadOptions) -> Result<StateDict> {
 }
 
 /// The quantization a load of `files` makes: the one asked for, of a safetensors checkpoint on candle's CPU (a GGUF's
-/// weights are as its publisher quantized them, and a GPU or Burn multiplies them as loaded).
+/// weights are as its publisher quantized them, and a GPU multiplies them as loaded).
 fn quantizes(files: &[PathBuf], options: &LoadOptions) -> Option<Quantize> {
     let gguf = files.iter().any(|f| has_ext(f, "gguf"));
     options
@@ -406,7 +406,7 @@ impl StateDict {
     }
 
     fn dequantize(&self, name: &str, q: &QTensor) -> Result<Tensor> {
-        // a quantized weight is candle's, on a candle device (a GGUF on Burn loads dense)
+        // a quantized weight is candle's, on a candle device
         let device = self.loaded.device.as_candle().unwrap_or(&candle_core::Device::Cpu);
         let t = q
             .dequantize(device)
@@ -551,7 +551,7 @@ impl StateDict {
         self.loaded.format
     }
 
-    /// The quantization this load makes of its linear weights (none on a GPU, on Burn and for a GGUF).
+    /// The quantization this load makes of its linear weights (none on a GPU and for a GGUF).
     pub fn quantize(&self) -> Option<Quantize> {
         self.loaded.quantize
     }

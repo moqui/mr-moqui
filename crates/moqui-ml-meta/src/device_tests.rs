@@ -51,12 +51,8 @@ fn built_with_names_read_back() {
         cuda: true,
         vulkan: true,
         accelerate: false,
-        burn: true,
-        burn_cuda: false,
-        burn_vulkan: true,
-        burn_metal: false,
     };
-    assert_eq!(built.names(), ["cpu", "cuda", "vulkan", "burn", "burn-vulkan"]);
+    assert_eq!(built.names(), ["cpu", "cuda", "vulkan"]);
     assert_eq!(BuiltWith::from_names(&built.names()), built);
     assert_eq!(BuiltWith::from_names(&["cpu", "tpu"]).names(), ["cpu"]);
 }

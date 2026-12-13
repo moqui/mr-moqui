@@ -16,7 +16,7 @@
 //! `auto` takes the CUDA helper over the default one.
 
 use super::*;
-use moqui_ml_proto::types::TensorEngine;
+use moqui_ml_proto::types::EngineName;
 
 #[test]
 fn a_named_helper_is_looked_for_beside_the_servers_executable_first() {
@@ -35,13 +35,13 @@ fn a_named_helper_is_looked_for_beside_the_servers_executable_first() {
 }
 
 /// plans/archive/ML-Helper.md H7, plans/Candle-Vulkan.md V6: `auto` takes the CUDA helper by its hello, else the
-/// default helper (whose own auto weighs its Vulkan GPUs). With `ml@engine` `auto`, a CUDA helper that reports a CUDA
-/// GPU, of an older build (protocol version 1, every session on candle) too; with `candle` or `burn`, one of that
-/// engine. A hello with only a Vulkan GPU (a Burn Vulkan build named by hand) is not a CUDA helper's.
+/// default helper (whose own auto weighs its Vulkan GPUs): one that reports a CUDA GPU, of an older protocol version
+/// too, on an engine this server knows. A hello with only a Vulkan GPU is not a CUDA helper's.
 #[test]
 fn auto_takes_the_cuda_helper_by_its_hello() {
-    let hello = |engine: TensorEngine, kind: DeviceKind, protocol: (u32, u32)| {
-        let mut hello = Hello::new("1", engine);
+    let hello = |engine: EngineName, kind: DeviceKind, protocol: (u32, u32)| {
+        let mut hello = Hello::new("1");
+        hello.engine = engine;
         hello.protocol = protocol;
         hello.devices.push(moqui_ml_proto::message::DeviceInfo {
             kind: kind.into(),
@@ -55,34 +55,14 @@ fn auto_takes_the_cuda_helper_by_its_hello() {
         hello
     };
     let (vulkan, cuda) = (DeviceKind::Vulkan(0), DeviceKind::Cuda(0));
-    let auto = EngineChoice {
-        engine: TensorEngine::Candle,
-        per_device: true,
-    };
-    let candle = EngineChoice {
-        engine: TensorEngine::Candle,
-        per_device: false,
-    };
-    let burn = EngineChoice {
-        engine: TensorEngine::Burn,
-        per_device: false,
-    };
     let current = moqui_ml_proto::PROTOCOL;
-    for choice in [auto, candle] {
-        assert_eq!(passed_over(&hello(TensorEngine::Candle, cuda, current), choice), None);
-    }
-    assert_eq!(passed_over(&hello(TensorEngine::Candle, cuda, (1, 1)), auto), None);
-    let candles = passed_over(&hello(TensorEngine::Candle, cuda, current), burn);
+    assert_eq!(passed_over(&hello(EngineName::Candle, cuda, current)), None);
+    assert_eq!(passed_over(&hello(EngineName::Candle, cuda, (1, 1))), None);
+    let other = passed_over(&hello(EngineName::Other("burn".to_string()), cuda, current));
     assert!(
-        candles.as_deref().is_some_and(|why| why.contains("ml@engine is burn")),
-        "{candles:?}"
+        other.as_deref().is_some_and(|why| why.contains("computes on burn")),
+        "{other:?}"
     );
-    assert_eq!(passed_over(&hello(TensorEngine::Burn, cuda, current), burn), None);
-    let no_cuda = passed_over(&hello(TensorEngine::Candle, vulkan, current), auto);
+    let no_cuda = passed_over(&hello(EngineName::Candle, vulkan, current));
     assert_eq!(no_cuda.as_deref(), Some("found no working CUDA GPU"));
-    let older_burn = passed_over(&hello(TensorEngine::Burn, cuda, (1, 1)), auto);
-    assert!(
-        older_burn.as_deref().is_some_and(|why| why.contains("older build")),
-        "{older_burn:?}"
-    );
 }

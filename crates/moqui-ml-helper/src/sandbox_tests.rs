@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 
 use moqui_ml_proto::message::Configure;
-use moqui_ml_proto::types::{EngineConfig, TensorEngine};
+use moqui_ml_proto::types::EngineConfig;
 
 use moqui_ml_meta::device::BuiltWith;
 
@@ -35,10 +35,9 @@ fn scratch(name: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
-fn configure(dir: &Path, engine: TensorEngine) -> Configure {
+fn configure(dir: &Path) -> Configure {
     let mut configure = Configure::of(EngineConfig {
         models_location: dir.join("models"),
-        engine,
         ..EngineConfig::default()
     });
     configure.lib_roots = vec![dir.join("lib")];
@@ -52,7 +51,7 @@ fn configure(dir: &Path, engine: TensorEngine) -> Configure {
 fn the_helper_reads_its_own_executable_never_the_directory_it_is_in() {
     let dir = scratch("exe");
     let exe = dir.join("bin/moqui-ml-helper");
-    let reach = reach(&configure(&dir, TensorEngine::Candle), Some(&exe));
+    let reach = reach(&configure(&dir), Some(&exe));
     assert!(reach.data.contains(&exe), "{:?}", reach.data);
     let every: Vec<&PathBuf> = [&reach.data, &reach.system, &reach.write, &reach.devices]
         .into_iter()
@@ -75,7 +74,7 @@ fn the_helper_reads_its_own_executable_never_the_directory_it_is_in() {
         "the configure's directories and the executable, in order"
     );
     // a candle helper writes only its spill directory, and its kernel cache with candle's Vulkan (its pipelines)
-    if moqui_ml::device::built_with().candle_vulkan() {
+    if moqui_ml::device::built_with().vulkan {
         assert_eq!(reach.write, [dir.join("models/.kernels"), dir.join("tmp/ml-helper")]);
     } else {
         assert_eq!(reach.write, [dir.join("tmp/ml-helper")]);
@@ -91,7 +90,7 @@ fn a_models_own_files_location_is_read_beside_the_store() {
     let dir = scratch("own");
     std::fs::create_dir_all(dir.join("disk/qwen4")).unwrap();
     std::fs::create_dir_all(dir.join("roots")).unwrap();
-    let mut configure = configure(&dir, TensorEngine::Candle);
+    let mut configure = configure(&dir);
     configure.engine.model_roots = vec![dir.join("roots")];
     configure.files_locations = vec![dir.join("disk/qwen4"), dir.join("disk/not-mounted")];
     let reach = reach(&configure, None);
@@ -121,9 +120,9 @@ fn a_models_own_files_location_is_read_beside_the_store() {
 }
 
 #[test]
-fn a_burn_helper_also_writes_its_kernel_cache_and_the_system_reach_is_narrow() {
-    let dir = scratch("burn");
-    let reach = reach(&configure(&dir, TensorEngine::Burn), None);
+fn a_vulkan_helper_also_writes_its_kernel_cache_and_the_system_reach_is_narrow() {
+    let dir = scratch("vulkan");
+    let reach = reach_built(&configure(&dir), None, &BuiltWith::from_names(&["cpu", "vulkan"]));
     assert_eq!(reach.write, [dir.join("models/.kernels"), dir.join("tmp/ml-helper")]);
     assert!(dir.join("models/.kernels").is_dir(), "made first");
     for path in &reach.system {
@@ -145,32 +144,15 @@ fn a_burn_helper_also_writes_its_kernel_cache_and_the_system_reach_is_narrow() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// With `ml@engine` `auto` (plans/archive/ML-Helper.md H7) the configure says candle with `per_device`, and a Vulkan
-/// helper's GPU sessions still run on Burn: it writes its kernel cache; a helper with no Burn GPU backend does not,
-/// unless it has candle's Vulkan, whose pipeline cache is kept there.
+/// The kernel cache holds candle's Vulkan pipeline cache: a helper with Vulkan writes it, one without does not.
 #[test]
-fn an_auto_helper_with_a_burn_gpu_writes_its_kernel_cache() {
-    let dir = scratch("auto");
-    let mut auto = configure(&dir, TensorEngine::Candle);
-    auto.engine.per_device = true;
-    let vulkan = BuiltWith::from_names(&["cpu", "burn", "burn-vulkan"]);
-    let candle_cuda = BuiltWith::from_names(&["cpu", "cuda"]);
-    assert_eq!(
-        reach_built(&auto, None, &vulkan).write,
-        [dir.join("models/.kernels"), dir.join("tmp/ml-helper")]
-    );
-    assert_eq!(
-        reach_built(&auto, None, &candle_cuda).write,
-        [dir.join("tmp/ml-helper")]
-    );
-    // ml@engine candle on the Vulkan helper: every session on candle, no Burn kernel compiled
-    let candle = configure(&dir, TensorEngine::Candle);
-    let _ = std::fs::remove_dir_all(dir.join("models/.kernels"));
-    assert_eq!(reach_built(&candle, None, &vulkan).write, [dir.join("tmp/ml-helper")]);
-    // candle's Vulkan keeps its pipeline cache there: written with ml@engine candle or auto
-    let candle_vulkan = BuiltWith::from_names(&["cpu", "vulkan"]);
+fn only_a_vulkan_helper_writes_its_kernel_cache() {
+    let dir = scratch("kernels");
+    let configure = configure(&dir);
+    let cuda = BuiltWith::from_names(&["cpu", "cuda"]);
+    assert_eq!(reach_built(&configure, None, &cuda).write, [dir.join("tmp/ml-helper")]);
+    let vulkan = BuiltWith::from_names(&["cpu", "vulkan"]);
     let kept = [dir.join("models/.kernels"), dir.join("tmp/ml-helper")];
-    assert_eq!(reach_built(&candle, None, &candle_vulkan).write, kept);
-    assert_eq!(reach_built(&auto, None, &candle_vulkan).write, kept);
+    assert_eq!(reach_built(&configure, None, &vulkan).write, kept);
     let _ = std::fs::remove_dir_all(&dir);
 }

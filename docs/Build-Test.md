@@ -159,7 +159,7 @@ gets the helper separately ([Run-Deploy, Optional services](Run-Deploy.md#option
 
 The built-in engine runs in `moqui-ml-helper` (`crates/moqui-ml-helper`), a program of this workspace that the server
 starts and supervises ([Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process)); the server
-links no candle or Burn. `./moq build` of a package with the `ml` feature (Maximal, Debug and Enterprise; not Lite)
+links no candle. `./moq build` of a package with the `ml` feature (Maximal, Debug and Enterprise; not Lite)
 builds it too:
 
 - **The default helper**, `moqui-ml-helper`, with the package's profile: `cargo build --profile <profile> -p
@@ -195,7 +195,6 @@ builds it too:
   A cargo binary has one name, so it is built in a target directory of its own, `target/ml-helper-cuda` (its features
   would otherwise rebuild the default helper's crates each time), and linked beside moqui as `moqui-ml-helper-cuda`
   (candle's CUDA, `--features cuda`). `ml@helper` `auto` takes it when its GPU works. A failure stops the build.
-  `--ml-helper vulkan`, which built Burn's Vulkan helper, is gone: the default helper has candle's Vulkan.
   - **CUDA** needs `nvcc`, found as candle's build (cudaforge) finds it: `NVCC` naming a file, the `PATH`,
     `CUDA_HOME/bin`, `CUDA_PATH/bin` (Windows), then `/usr/local/cuda`, `/opt/cuda`, `/usr/lib/cuda` and `/usr`. The
     build prints the toolkit's version and path and the driver's CUDA version (`nvidia-smi`) and refuses a toolkit
@@ -208,7 +207,7 @@ builds it too:
 fresh; not with `--nobuild` or `MOQ_ML_HELPER=0`), and `./moq desktop dev` builds it beside the dev app. A helper
 beside moqui that a `./moq build` did not make and that is older than moqui (the CUDA helper of an earlier
 `--ml-helper`, or the default one with `--no-ml-helper`) is named in a warning with how to rebuild it, and left in
-place; so is a `moqui-ml-helper-vulkan` of an earlier `--ml-helper vulkan`, which nothing looks for now. At run time the
+place. At run time the
 helper's hello carries its build, its version and the commit it was built from (`MOQUI_BUILD_REVISION`, else `git
 rev-parse HEAD`, as the server's own): the server logs a warning, once, when that is not its own build, naming both
 and how to rebuild it, and goes on; a helper of another protocol version is refused by the handshake until it is
@@ -287,8 +286,8 @@ carries no extended attributes. CI's `release` pipeline writes them with the arc
 
 - `MOQUI_ML_HELPER`: the helper program moqui-llm's `ml_helper` test and the speech acceptance tests run, else the
   workspace's `target/<profile>/moqui-ml-helper`. `MOQUI_ML_HELPER_DEVICE=cuda`, `vulkan` or `metal` runs `ml_helper`'s
-  GPU test on that helper's GPU (a `cuda` or `vulkan` build, or any macOS build for Metal; with `ml@engine`
-  `auto`, the default), which is passed over without it: `MOQUI_ML_HELPER=<the helper> MOQUI_ML_HELPER_DEVICE=vulkan
+  GPU test on that helper's GPU (a `cuda` or `vulkan` build, or any macOS build for Metal), which is passed over
+  without it: `MOQUI_ML_HELPER=<the helper> MOQUI_ML_HELPER_DEVICE=vulkan
   cargo test -p moqui-llm --features ml --test ml_helper`.
 - `MOQUI_ML_ASR_MODEL`, `MOQUI_ML_TTS_MODEL`: the speech models moqui-ml's real-model tests run (`--test qwen3_asr`,
   `qwen3_tts` and `m0b`, `-- --ignored`): a directory of `runtime/models` (`qwen3-asr-1.7b`,
@@ -519,7 +518,7 @@ build, with no features of its own.
 | `xlsx` | core, moqui-report | The `xlsx` render mode, `org.moqui.resource.SpreadsheetServices` and the xlsx format of a scheduled report: calamine reads, and the IronCalc engine (`moqui_core::workbook`, a pinned git revision) writes and calculates; the host's `xlsx` also links `moqui-calc` (CalcGrid, `org.moqui.calc.CalcServices`) | | yes | yes |
 | `overture` | host (`moqui-maps`) | Optional Overture data for Maps ([Maps](tools/Maps.md#overture-places-and-buildings), [Maps-Overture](../plans/archive/Maps-Overture.md)): our own GeoParquet reader (ZSTD on the pure-Rust `ruzstd`), the STAC catalog, the import of a region's Places, Buildings and Addresses (`OvertureServices.read#OvertureTheme`) and the local address geocoder ([Overture addresses](tools/Maps.md#overture-addresses)); without it imported places stay searchable and buildings drawn, the address geocoder is not asked, and an import says the feature is not built in | | yes | yes |
 | `llm` | host | The agents and the model providers (the `moqui-llm` crate, `org.moqui.agent.AgentAdminServices`; [LLM-A2A-Assist](../plans/archive/LLM-A2A-Assist.md)) | yes | yes | yes |
-| `ml` | host (`moqui-llm`'s `ml`; includes `llm`) | The built-in machine learning engine ([Machine-Learning](../plans/archive/Machine-Learning.md) §2.2, D18): models on the `llm-facade`'s `local` endpoint (embeddings, classification, speech, chat) answered by the engine in its helper process, `moqui-ml-helper` ([ML-Helper](../plans/archive/ML-Helper.md) H1, [Ml-Helper](interfaces/Ml-Helper.md)): the server links the helper protocol and its supervisor, never candle or Burn (`scripts/check-packages.sh` checks the trees). Without this feature a local model that is not the fake engine answers `notBuiltIn`; the fake engine (a model named `fake` or `fake:…`) answers in every build. `./moq build` builds the helper beside moqui ([The ML helpers](#the-ml-helpers); on macOS it always has `accelerate` and `metal`, the system's own frameworks, and `ml@device` `auto` picks Metal); its GPU builds are [A CUDA build](#a-cuda-build) and [A Burn build](#a-burn-build). In Debug too | | yes | yes |
+| `ml` | host (`moqui-llm`'s `ml`; includes `llm`) | The built-in machine learning engine ([Machine-Learning](../plans/archive/Machine-Learning.md) §2.2, D18): models on the `llm-facade`'s `local` endpoint (embeddings, classification, speech, chat) answered by the engine in its helper process, `moqui-ml-helper` ([ML-Helper](../plans/archive/ML-Helper.md) H1, [Ml-Helper](interfaces/Ml-Helper.md)): the server links the helper protocol and its supervisor, never candle (`scripts/check-packages.sh` checks the trees). Without this feature a local model that is not the fake engine answers `notBuiltIn`; the fake engine (a model named `fake` or `fake:…`) answers in every build. `./moq build` builds the helper beside moqui ([The ML helpers](#the-ml-helpers); on macOS it always has `accelerate` and `metal`, the system's own frameworks, and `ml@device` `auto` picks Metal); its CUDA build is [A CUDA build](#a-cuda-build). In Debug too | | yes | yes |
 | `media` | host (`moqui-media`, `moqui-helper`, `sysinfo`) | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side), plans/archive/Media.md §2.3): a pool of media helpers (`moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg, never linked) on moqui-helper's supervisor, their jobs' directories, the variants, and `org.moqui.media.MediaServices`; it starts only when `media@enabled` is true. Without it (Lite, D23) the services check the caller's access and answer `notAvailable` | | yes | yes |
 | `http`, `cluster-tls` | core | Remote REST, `http` locations, the OpenSearch client; the cluster certificate | yes | yes | yes |
 
@@ -535,8 +534,7 @@ turns on) and `fake` (a fake media helper for tests, [Media-Helper](interfaces/M
 More features are in no package; they are build options of any package (`./moq build --embed <level>`,
 `--embed-opensearch`, `--embed-chromium`; [Embedded runtime and programs](#embedded-runtime-and-programs)); the
 engine's GPU builds are the helper's, `moqui-ml-helper` (its `vulkan`, which `./moq build` turns on where `glslc` is,
-[The ML helpers](#the-ml-helpers); its `cuda`, [A CUDA build](#a-cuda-build); and Burn's, [A Burn build](#a-burn-build)),
-not the server's:
+[The ML helpers](#the-ml-helpers); and its `cuda`, [A CUDA build](#a-cuda-build)), not the server's:
 
 | Feature | Crate | What it builds in |
 |---|---|---|
@@ -546,7 +544,6 @@ not the server's:
 | `embed-chromium` | host (`moqui-embedded/chromium`) | The Chromium snapshot archive, unpacked into `install/chromium/<revision>` |
 | `cuda` | `moqui-ml-helper` (`moqui-ml`'s `cuda`) | The built-in engine on NVIDIA GPUs: candle's CUDA backend, the helper packaged as `moqui-ml-helper-cuda` ([Built-in models](ai/Built-In-Models.md#the-helper-process), `ml@helper`, `ml@device`) |
 | `vulkan` | `moqui-ml-helper` (`moqui-ml`'s) | candle's Vulkan: every GPU with a Vulkan driver (AMD's, Intel's, NVIDIA's without the CUDA toolkit). Its shaders are compiled by `glslc` at build time; `./moq build` turns it on in the default helper where `glslc` is found ([The ML helpers](#the-ml-helpers)) |
-| `burn`, `burn-vulkan`, `burn-cuda`, `burn-metal` | `moqui-ml-helper` (`moqui-ml`'s; each includes `burn`) | The Burn engine on the CPU (Flex), on a GPU through CubeCL's Vulkan and CUDA, and on Metal through wgpu: a developer's build options in no package and out of the default checks ([A Burn build](#a-burn-build)) |
 
 #### A CUDA build
 
@@ -571,26 +568,6 @@ machine has (`CUDA_COMPUTE_CAP`, such as `120`, for another), as PTX that the dr
   fused blocks against the CPU's answers), and the speech acceptance tests with the CUDA helper (`MOQUI_ML_HELPER` or
   `moqui_conf__ml__helper` naming it) and `moqui_conf__ml__device=cuda` ([The two suites](#the-two-suites)). `scripts/check-packages.sh` lints the CUDA builds of `moqui-ml` and
   `moqui-ml-helper` where the toolkit is.
-
-#### A Burn build
-
-candle is the engine of every package: the CPU, Metal on macOS, Vulkan in the default helper where `glslc` is, CUDA in
-the CUDA helper. The Burn engine ([ML-Burn-Engine](../plans/ML-Burn-Engine.md)) is a developer's build option of the
-helper while it matures, in no package (plans/Candle-Vulkan.md VK3): `cargo build -p moqui-ml-helper --features
-burn-vulkan` (or `burn`, `burn-cuda`, `burn-metal`), run by naming it in `ml@helper` (`ml@helper auto` does not look for
-it). With `ml@engine` `auto` (the default) a Burn GPU build's GPU sessions run on Burn and its CPU sessions on candle's
-CPU ([Built-in models, Sessions on their device's engine](ai/Built-In-Models.md#sessions-on-their-devices-engine));
-`ml@engine` `burn` puts every session on Burn, the CPU on Flex. In a build with both `vulkan` and `burn-vulkan`, Vulkan
-is Burn's. CubeCL compiles its kernels at run time through the driver, so the build needs no SDK on Linux.
-`burn-vulkan` adds about 91 MiB to the helper (`burn-cuda` 142). On decode loops candle's CUDA was 5 to 8 times Burn's.
-NVIDIA's Vulkan has no bfloat16 on Burn, so a model loads at float32 there unless asked for float16; Qwen3-TTS does not
-run at float16 ([ML-Burn-Engine](../plans/ML-Burn-Engine.md) §7).
-
-- **Checks.** `MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=vulkan cargo test -p moqui-ml --features burn-vulkan
-  --lib` and the model tests (`--test qwen3_text` and the others; `-- --ignored` for the real models); `cuda` with
-  `--features burn-cuda`, whose build needs the CUDA toolkit's `nvcc` on the `PATH`. `scripts/check-packages.sh --burn`
-  (or `MOQUI_CHECK_BURN=1`) lints every Burn feature (`burn-cuda` where `nvcc` is) and the helper's `burn-vulkan`
-  build; without it they are skipped, saying so, while its checks of Burn's crate graph run always.
 
 #### When a feature is left out
 
@@ -712,9 +689,8 @@ It is also the release of everything the packages carry beside `moqui`, for audi
   each checked by its SHA-256; the ones already downloaded in `target/gpl-helper/ffmpeg-downloads` are not fetched
   again). An offline build takes the tarballs from there.
 - **The ML helper**, `crates/moqui-ml-helper`, a workspace member: its crates are in the workspace's vendored set, the
-  optional ones of its GPU builds (`--ml-helper cuda`, `vulkan`) included, which still need their toolkits installed.
-  No build script of theirs downloads anything. The `burn-cuda` feature, which no `./moq build` option takes, does:
-  cubecl-llvm's `tracel-llvm-bundler` fetches an LLVM bundle, so it does not build offline.
+  optional ones of its GPU builds (`cuda`, `vulkan`) included, which still need their toolkits installed. No build
+  script of theirs downloads anything.
 
 `vendor/revisions.txt` records each tree's revision, the helper's among them. With no `.git`, an offline build takes
 `MOQUI_BUILD_REVISION` from it, so the server, the ML helper's hello and the GPL helper's build record name the
@@ -1225,8 +1201,8 @@ cargo test -p moqui-host --test gate3
 (Maximal with the dev tools, as `cargo lint`), the Lite, Maximal (with and without the dev tools) and Enterprise packages, the host with no features
 (`cargo lint-min`) and with only the terminal client, and the framework with none (what the browser links). Then it
 runs the scripted TUI screens, which `cargo test` leaves out. A gate that only one package sees still has to compile
-there. The Burn engine's builds, in no package, are linted only with `--burn` (or `MOQUI_CHECK_BURN=1`; [A Burn
-build](#a-burn-build)); candle's Vulkan where `glslc` is, CUDA where `nvcc` is.
+there. The engine's GPU builds are linted where their toolkits are: candle's Vulkan where `glslc` is, CUDA where
+`nvcc` is.
 
 `./moq test-framework` runs the framework's suites in turn and lists which passed: `cargo test`,
 `scripts/moq-test.sh` (the tests of `./moq`), `moqui test` for the components of `runtime/components/base` and

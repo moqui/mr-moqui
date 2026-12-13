@@ -293,7 +293,6 @@ fn engine(log: &Log, device: DeviceKind) -> Engine {
             .ok()
             .and_then(|t| t.parse().ok())
             .unwrap_or(0),
-        engine: common::test_engine(),
         device,
         call_timeout: Duration::from_secs(600),
         heap_floor_mb: 64,
@@ -329,7 +328,6 @@ fn spec(id: &str, mode: Mode, script: PathBuf, dir: &Path, settings: Value, work
         },
         dtype: None,
         device: None,
-        engine: None,
         lib_roots: vec![ml_dir()],
     }
 }
@@ -726,7 +724,7 @@ fn a_stream_gives_partials_at_most_once_a_second_commits_past_its_cap_and_holds_
         }
     }
     // the first at a second of audio, then each a second or more later: [9, 19] where a partial computes in under a
-    // second; a slower device (Burn's Metal, its per-operation dispatch) waits for as much audio as one took
+    // second; a slower device waits for as much audio as one took
     assert_eq!(ran.first(), Some(&9), "{ran:?}");
     assert!(ran.windows(2).all(|w| w[1] - w[0] >= 10), "{ran:?}");
     if common::tiny_device() == DeviceKind::Cpu {
@@ -958,7 +956,7 @@ fn the_real_qwen3_asr_transcribes_as_the_reference_does() {
     // and on candle's CPU with the catalog's quantize (q8_0, plans/archive/Machine-Learning.md D35): the words, not the
     // tokens
     let mut devices = common::real_devices();
-    if common::test_engine() == moqui_ml::device::Engine::Candle && common::tiny_device() == DeviceKind::Cpu {
+    if common::tiny_device() == DeviceKind::Cpu {
         devices.push(common::RealDevice {
             name: "cpu f32 q8_0".into(),
             kind: DeviceKind::Cpu,

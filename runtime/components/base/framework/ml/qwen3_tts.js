@@ -62,11 +62,10 @@
 // Settings (the catalog's `settings`, a call's options over them): `voice` (ryan), `language` (auto: an ISO code such
 // as `en`, with a region or not, or the model's name such as `english`; one it does not speak is told from the text),
 // `first_push_frames` (1), `push_frames` (4), `max_frames` (2400, 192 s; never over the reference's max_new_tokens, and
-// at most 60 + 8 a text token), `max_text_tokens` (512), the sampling
-// names above, `dtype` (the talker's for ec.ml.load; none: f32 on a CPU and on Burn's CUDA, the file's bf16 on another
-// GPU; f16 loads at f32, as its code predictor overflows), `quantize` (ec.ml.load's, for the talker and code predictor:
-// `q8_0` speaks in real time on a CPU but less faithfully, its end of speech sometimes late; the catalog sets it, D35) and
-// `codec_dtype` (float32).
+// at most 60 + 8 a text token), `max_text_tokens` (512), the sampling names above, `dtype` (the talker's for
+// ec.ml.load; none: f32 on a CPU, the file's bf16 on a GPU; f16 loads at f32, as its code predictor overflows),
+// `quantize` (ec.ml.load's, for the talker and code predictor: `q8_0` speaks in real time on a CPU but less faithfully,
+// its end of speech sometimes late; the catalog sets it, D35) and `codec_dtype` (float32).
 
 // Its helpers stay in a function of their own: the libraries it requires share the global scope.
 ;(() => {
@@ -303,17 +302,14 @@
             }
             const tc = json.talker_config
             const pc = tc.code_predictor_config
-            // f16 overflows: the code predictor's logits come out NaN or infinite at f16 on every engine (candle's CUDA
-            // and Burn's Vulkan alike, plans/ML-Burn-Engine.md BE6), so asked for f16 the model loads at f32
+            // f16 overflows: the code predictor's logits come out NaN or infinite at f16 (on candle's CUDA, and on
+            // Burn's Vulkan when it was an engine here, plans/archive/ML-Burn-Engine.md BE6), so asked for f16 the
+            // model loads at f32
             let dtype = c.dtype
             if (["f16", "float16", "half"].includes(dtype)) {
                 ec.logger.warn(`qwen3_tts: dtype ${dtype} gives NaN in the code predictor; loading at float32 instead`)
                 dtype = "float32"
             }
-            // Burn's CUDA (its kernels compiled at run time) at the checkpoint's bf16, with TF32's products, drifts the
-            // talker: the end of speech comes seconds late (BE7), so with no dtype set it loads at f32 there
-            const here = ec.ml.devices().find((d) => d.default)
-            if (!dtype && here && here.kind === "cuda" && here.compiles) dtype = "float32"
             const options = {}
             if (dtype) options.dtype = dtype
             if (c.quantize) options.quantize = c.quantize

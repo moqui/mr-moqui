@@ -47,7 +47,7 @@ pub fn second_gpu(device: &str) -> Option<String> {
         .find(|name| {
             DeviceKind::parse(name)
                 .ok()
-                .is_some_and(|kind| crate::device::device(crate::tensor::Engine::Candle, kind).is_ok())
+                .is_some_and(|kind| crate::device::device(kind).is_ok())
         })
 }
 

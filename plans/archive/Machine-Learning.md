@@ -3,7 +3,7 @@
 Status 2026-12-09: built through M11. M0b and M5 to M9 and M11 (the Qwen3 defaults, D30 to D33; M6's lead, D38; Assist
 in calls, D39, D42, D43; transcripts; speech on the desktop and on Android, D40, D44; small chat models, D41), checked
 on Linux with CUDA (§6 point 5); speech on a CPU at q8_0 with only the 8-bit copy held (D35); the engine on Burn as a
-build option ([ML-Burn-Engine](../ML-Burn-Engine.md), BE5). **Archived 2026-12-09**: what was left (a 30B class model, D26;
+build option ([ML-Burn-Engine](ML-Burn-Engine.md), BE5). **Archived 2026-12-09**: what was left (a 30B class model, D26;
 the CPU's repacked weights in admission; the leftovers of §2.11, §6 and §7) is in [Future-Plans, Machine
 learning](../Future-Plans.md#machine-learning), and the checks this machine cannot run (a real arm64 phone, the
 desktop's bundles, Assist with real people and a real cluster) in [Testing-Needed](../Testing-Needed.md). This is the
@@ -75,7 +75,7 @@ D3, D9 and D10.
   desktop app and the Android app. It binds to quickjs-oxide itself and does not depend on moqui-core, so the Android
   app can link it.
 - **What is native.** The compiled part is candle, and Burn in a `burn` build, behind one engine-enum tensor type
-  chosen at run time (`ml@engine`; [ML-Burn-Engine](../ML-Burn-Engine.md)), and a small set of native operations around
+  chosen at run time (`ml@engine`; [ML-Burn-Engine](ML-Burn-Engine.md)), and a small set of native operations around
   it.
 - **What is script.** Each model's wiring is a JavaScript model script, written against `ec.ml`, an API with PyTorch's
   names. A new model, or a fix to one, is a script and its weights, not a new binary.
@@ -867,7 +867,7 @@ D28 are in [Media](Media.md#5-decisions).
 | D6 | A catalog's model weights are fetched with pinned revisions and hashes, never shipped in a binary or repository; `ask` by default | The user's, 2026-12-05 |
 | D7 | A kept transcript has the recording's notice and consent | The user's, 2026-12-05 |
 | D8 | A saved transcript is private to the host until they share it | The user's, 2026-12-05 |
-| D9 | candle is the only inference runtime: no ONNX Runtime, burn or tract. **Revised 2026-12-08** ([ML-Burn-Engine](../ML-Burn-Engine.md) BE1, BE5): candle the default engine, Burn's backends build options (`ml@engine burn`); still no ONNX Runtime or tract | The user's, 2026-12-05; revised 2026-12-08 |
+| D9 | candle is the only inference runtime: no ONNX Runtime, burn or tract. **Revised 2026-12-08** ([ML-Burn-Engine](ML-Burn-Engine.md) BE1, BE5): candle the default engine, Burn's backends build options (`ml@engine burn`); still no ONNX Runtime or tract | The user's, 2026-12-05; revised 2026-12-08 |
 | D10 | `moqui-ml` holds candle (and Burn as a build option, BE5) and the native operations; each model is a model script on `ec.ml`, an API with PyTorch's names and meaning, so a model changes without a new binary; a catalog model's script is component code, and no download brings a script | The user's, 2026-12-05 |
 | D11 | `ec.ml` uses PyTorch's own names, snake_case included, not camelCase versions | The user's, 2026-12-05 |
 | D12 | The built-in engine is a protocol `local` of the LLM facade: a built-in model is a model on that endpoint, bound to features as any other; `calls/captions@provider` and the stub go | The user's, 2026-12-05 |
@@ -972,7 +972,7 @@ D28 are in [Media](Media.md#5-decisions).
      and `auto` falls back to the CPU.
    - candle 0.11.1, the latest, has no Vulkan or wgpu backend, so candle does not use the machine's AMD GPU. Burn's
      Vulkan does, in a `burn-vulkan` build (2026-12-08): the Ryzen's integrated Radeon passes the tests but is slower
-     than the CPU, so `auto` keeps to a discrete GPU ([ML-Burn-Engine](../ML-Burn-Engine.md) §7, BE5).
+     than the CPU, so `auto` keeps to a discrete GPU ([ML-Burn-Engine](ML-Burn-Engine.md) §7, BE5).
 
 ## 7. Later and not in scope
 
@@ -1039,7 +1039,7 @@ naga, its SPIR-V compiler); with Burn CUDA 125.8 MB and with the CubeCL CPU 119.
   time, equal to candle's on Flex and within 5e-7 on Vulkan.
 - Not measured: quantized and GGUF models (Burn dequantizes before each operation, and reads no GGUF), Metal, ROCm,
   the speech models' scripts, and `ec.ml`'s own overhead on Burn.
-- Since (2026-12-07, [ML-Burn-Engine](../ML-Burn-Engine.md) B2 to B5): `ec.ml` runs on Burn (`ml@engine burn`), GGUF
+- Since (2026-12-07, [ML-Burn-Engine](ML-Burn-Engine.md) B2 to B5): `ec.ml` runs on Burn (`ml@engine burn`), GGUF
   dequantized at load, and all four Qwen3 models meet their references on Flex and Metal. On the M1 Pro candle is the
   faster engine but on long embedding batches (Burn's Metal 1.6× there, 2 to 3× slower on decode loops and short
   inputs; Flex 2 to 2.5× slower than candle with Accelerate): ML-Burn-Engine §3, "B5 on the Mac". On Linux (2026-12-08,

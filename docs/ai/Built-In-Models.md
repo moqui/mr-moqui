@@ -64,18 +64,18 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `script` | The model script's location (`component://…`), resolved by the framework. |
 | `settings` | A JSON object: the `conf` the script's `load(weights, conf)` gets. One script serves a family with different settings. |
 | `repository`, `revision` | The Hugging Face repository and a 40-hex commit (never a branch). A file's URL is then `https://huggingface.co/<repository>/resolve/<revision>/<path>`. |
-| `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder), `quantize: false` (loaded dense, without the settings' `quantize`), and where its dtype is not `ec.ml.load`'s own rule (the dtype asked, else f32 on a CPU and the file's own on a GPU, f32 for bf16 on a GPU without it): `dtype` (always that: Qwen3-TTS's codec at `f32`), `dtype_instead` (a dtype asked and the one loaded: `{"f16": "f32"}`) and `dtype_on` (with none asked, on a device class: `{"burn-cuda": "f32"}`; the classes are `cpu`, `cuda`, `metal`, `vulkan`, `vulkan-integrated` for candle and `burn-cpu`, `burn-cuda`, `burn-vulkan`, `burn-metal` for Burn). |
+| `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder), `quantize: false` (loaded dense, without the settings' `quantize`), and where its dtype is not `ec.ml.load`'s own rule (the dtype asked, else f32 on a CPU and the file's own on a GPU, f32 for bf16 on a GPU without it): `dtype` (always that: Qwen3-TTS's codec at `f32`), `dtype_instead` (a dtype asked and the one loaded: `{"f16": "f32"}`) and `dtype_on` (with none asked, on a device class: `{"vulkan-integrated": "f32"}`; the classes are `cpu`, `cuda`, `metal`, `vulkan` and `vulkan-integrated`). |
 | `licence` | `code` and `weights`, both required, shown before a download. |
 | `attribution` | The credit the licence asks for, shown in System and in the app's notices. |
 | `notice` | A publisher's request shown with the model (Kyutai's on its voices). |
 | `languages` | Language codes. |
 | `voices` | For `tts`: `id`, and optional `name`, `language`, `gender`. |
 | `embedding` | For `embed`, required: `dims`, `query_prefix`, `document_prefix`. |
-| `dtype` | What the script runs the weights at (`f32`, `f16`, `bf16`); absent is f32 on a CPU and the file's own on a GPU. Qwen3-TTS's script loads f16 at f32 (its code predictor overflows at f16) and, with none, f32 on Burn's CUDA (bf16 with TF32 drifts its speech). |
+| `dtype` | What the script runs the weights at (`f32`, `f16`, `bf16`); absent is f32 on a CPU and the file's own on a GPU. Qwen3-TTS's script loads f16 at f32 (its code predictor overflows at f16). |
 | `working_memory_mb` | The working memory a session needs beyond its weights at the default context (256 when absent). |
 | `family` | The family it is a variant of (`qwen3-asr`): a binding may name the family, which resolves when a session opens ([Families](#families)). Lower case as an id, never a model's id; a family's variants share a mode. |
 | `devices` | `gpu`, `cpu` or both (absent): what the variant is meant for among its family's. A family prefers a `["gpu"]` variant on a GPU. |
-| `keeps_up_on` | Device classes (as `dtype_on` names them: `cpu`, `cuda`, `metal`, `vulkan`, `vulkan-integrated`, `burn-cpu`, `burn-cuda`, `burn-vulkan`, `burn-metal`; absent is every one): where the variant keeps up live, for its family. A family passes over it on a device of another class (Qwen3-TTS on Burn's Vulkan; [Families](#families)), unless that leaves the family nothing at all; a binding of the model's own id runs it anywhere. For a model meant for a GPU alone (`devices` `["gpu"]`), the GPU build of the helper its Set up page names when that is not here ([Setting up a model](#setting-up-a-model)). |
+| `keeps_up_on` | Device classes (as `dtype_on` names them: `cpu`, `cuda`, `metal`, `vulkan`, `vulkan-integrated`; absent is every one): where the variant keeps up live, for its family. A family passes over it on a device of another class (Qwen3-TTS on a Mac's Metal; [Families](#families)), unless that leaves the family nothing at all; a binding of the model's own id runs it anywhere. For a model meant for a GPU alone (`devices` `["gpu"]`), the GPU build of the helper its Set up page names when that is not here ([Setting up a model](#setting-up-a-model)). |
 | `settings_offered` | The settings of its `settings` an administrator may set on its Set up page, in the order shown: each `name` (the key its script reads), `type` (`integer`, `number`, `choice` or `boolean`), `min` and `max` for a number (and `max_of` `cpus`, this machine's logical CPUs, for a thread count), `choices` for a choice, and optional `title`, `unset` (what the model does with no value, where `settings` gives none: `as many as the GPUs hold beside the weights`) and `description`. A value is checked against it before it is kept (`moqui_ml_meta::catalog::offered`); an entry whose own `settings` break it, or that offers a name twice, is skipped. A setting not offered is still the script's, set in the JSON of Settings. |
 | `agent` | For a chat model: how its Set up page makes an `LlmModel` for agents, as a conf `model` element says it: `tier` (`fast`, `balanced`, `thorough`), `max_output`, and `reasoning`, a JSON object per reasoning level (`none`, `low`, `medium`, `high`, `max`) merged into the request, the levels its chat template takes (Qwen4's `{"reasoning_effort": "off"}` to `"xhigh"`). |
 
@@ -93,8 +93,8 @@ pinned revision with only the files its script reads:
 | `qwen3-reranker-0.6b` | `classify` | `qwen3_rerank.js` | `task`, `scores_mode`, `max_tokens` (8192), `batch_tokens` (4096) |
 | `qwen3-asr-0.6b` | `stt` | `qwen3_asr.js` | `max_new_tokens` (512), `max_chunk_seconds` (30), `context`, `partial_ms` (1000), `stream_max_seconds` (15), `quantize` (q8_0: its linear weights and output head held only at 8 bits on candle's CPU and its token embeddings at bf16, a decode step twice as fast with the same transcripts in about a third of f32's memory; nothing on a GPU) |
 | `qwen3-asr-1.7b` | `stt` | `qwen3_asr.js` | the 0.6B's: Qwen3-ASR-1.7B, more accurate, sharded (`model.safetensors.index.json` and two files, 4.7 GB at bf16); the family `qwen3-asr`'s GPU variant (`devices` `["gpu"]`), on every device class but `vulkan-integrated` (`keeps_up_on`: an integrated GPU's RTF 1.6 on the Ryzen 9900X) |
-| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32), `quantize` (q8_0: the talker's and code predictor's linear weights and heads held only at 8 bits on candle's CPU and their embeddings at bf16; real time, RTF 0.79 against 1.72, but less faithful and its end of speech sometimes late; nothing on a GPU); `keeps_up_on` `["cpu", "cuda", "vulkan"]` (it does not keep up on Burn's Vulkan, RTF 1.85, nor on Flex without q8_0, nor on a Mac's Metal beside Qwen3-ASR: on an M1 Pro at bf16 RTF 0.90 alone, 1.26 to 1.66 with the 1.7B ASR on the GPU, against 0.54 on the CPU at q8_0; on candle's Vulkan RTF 0.28 on an RTX 5070 Ti) |
-| `qwen3-tts-1.7b-customvoice` | `tts` | `qwen3_tts.js` | the 0.6B's: Qwen3-TTS-12Hz-1.7B-CustomVoice, more natural, 4.5 GB on a GPU at bf16 with its codec at f32; the family `qwen3-tts`'s GPU variant (`devices` `["gpu"]`) on candle's CUDA and Vulkan (`keeps_up_on` `["cpu", "cuda", "vulkan"]`: on candle's Vulkan RTF 0.32 on an RTX 5070 Ti; on Burn's Vulkan RTF 2.1, on an M1 Pro's Metal 1.08 alone) |
+| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32), `quantize` (q8_0: the talker's and code predictor's linear weights and heads held only at 8 bits on candle's CPU and their embeddings at bf16; real time, RTF 0.79 against 1.72, but less faithful and its end of speech sometimes late; nothing on a GPU); `keeps_up_on` `["cpu", "cuda", "vulkan"]` (it does not keep up on a Mac's Metal beside Qwen3-ASR: on an M1 Pro at bf16 RTF 0.90 alone, 1.26 to 1.66 with the 1.7B ASR on the GPU, against 0.54 on the CPU at q8_0; on candle's Vulkan RTF 0.28 on an RTX 5070 Ti) |
+| `qwen3-tts-1.7b-customvoice` | `tts` | `qwen3_tts.js` | the 0.6B's: Qwen3-TTS-12Hz-1.7B-CustomVoice, more natural, 4.5 GB on a GPU at bf16 with its codec at f32; the family `qwen3-tts`'s GPU variant (`devices` `["gpu"]`) on candle's CUDA and Vulkan (`keeps_up_on` `["cpu", "cuda", "vulkan"]`: on candle's Vulkan RTF 0.32 on an RTX 5070 Ti, on an M1 Pro's Metal 1.08 alone) |
 | `qwen3-1.7b-q8_0` | `chat` | `chat.js` | `max_tokens` (8192: the context, held to the file's 40960), `temperature` (0.7), `top_p` (0.8), `top_k` (20): Qwen's own GGUF (`Qwen/Qwen3-1.7B-GGUF`), 1.8 GB |
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
 | `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), `parked_mb` (8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
@@ -211,10 +211,9 @@ pinned revision with only the files its script reads:
   of 5,340.
 - **Chat models** (plans §2.11, D41: small ones in full) run `ml/chat.js` on `lib/transformer.js`, from the publisher's
   GGUF as it is: its tensors read by transformers' names and its settings from its metadata (`sd.config()`, JS-ML,
-  Weights), quantized weights multiplied quantized on candle (dequantized at load on Burn, BE2), its tokenizer and
-  chat template from the file. A safetensors model brings `config.json`, its tokenizer and its template
-  (`tokenizer_config.json`'s or `chat_template.jinja`; or the `chat_template` setting). The script's header is the
-  reference:
+  Weights), quantized weights multiplied quantized, its tokenizer and chat template from the file. A safetensors model
+  brings `config.json`, its tokenizer and its template (`tokenizer_config.json`'s or `chat_template.jinja`; or the
+  `chat_template` setting). The script's header is the reference:
   - **The prompt** is the template's rendering of the messages (Hugging Face's: an assistant's `tool_calls`, a tool's
     result) with the tools and `enable_thinking`; every added token's text (the vocabulary's control and user-defined
     tokens: `<|im_end|>`, and Qwen's `<tool_call>`, `<tool_response>` and `<think>`, which match anywhere) in a user,
@@ -315,19 +314,16 @@ these models are bound by it at batch 1; 4 compute threads did as well as 6):
 Models are kept under `ml@models-location` (the runtime's `models/` by default; the desktop and the phone use their app
 data directory), one directory per id with each file at its repository-relative path. That is exactly what
 `hf download <repository> --local-dir <models-location>/<id>` makes, so files copied in by hand on an air-gapped
-server are found as they are (`hf`'s own `.cache` directory is ignored). On Burn's GPUs (a Burn GPU build's, or
-any with `ml@engine` `burn`), CubeCL keeps the kernels it compiles (and on Metal its autotune results) in `.kernels`
-there, so a model's kernels are built once per machine; deleting it costs only the next start's compile. On such a
-GPU (its `ec.ml.devices()` entry `compiles`) the framework's embedder and reranker run a short batch at load, so a
-first call does not wait for the compile.
+server are found as they are (`hf`'s own `.cache` directory is ignored). Its `.kernels` directory holds candle's
+Vulkan pipeline cache, so a model's pipelines are built once per machine, and an integrated GPU's probe record
+([Devices and `auto`](#devices-and-auto)); deleting it costs only the next start's pipeline builds and probe.
 
 The models location is the server's to write and no one else's: its weights decide what the models answer, and
-`.kernels` holds code the GPU runs in the server's process (CUDA's compiled PTX, the other GPUs' kernels and autotune
-choices), so a writer there could change answers or read other sessions' tensors on the GPU. Keep it, as
-`runtime/db`, writable by the server's account alone, on no volume another machine or user writes, and not shared by
-two servers (their kernel caches would be one database; an entry CubeCL cannot read it recomputes). A download or a
-model added by hand never reaches `.kernels`: an id cannot start with `.`, and every file resolves inside its own
-model's directory.
+`.kernels` holds what the GPU runs in the helper's process (candle's Vulkan pipelines) and the record that decides
+whether an integrated GPU is used, so a writer there could change answers or read other sessions' tensors on the GPU.
+Keep it, as `runtime/db`, writable by the server's account alone, on no volume another machine or user writes, and not
+shared by two servers (their caches and probe records are each one machine's). A download or a model added by hand never
+reaches `.kernels`: an id cannot start with `.`, and every file resolves inside its own model's directory.
 
 ```
 models/
@@ -479,12 +475,17 @@ A contract function may be `async`; its promise is settled before the response. 
 
 ## The engine and its settings
 
+The engine computes on candle: its CPU (with Accelerate on macOS), Metal, CUDA in the CUDA helper and Vulkan in the
+default helper built with `glslc`. The model scripts and the engine's own operations reach it through the tensor
+facade, `moqui_ml::tensor`, whose `Tensor` wraps candle's; `as_candle()` is the way another engine would come in (a
+Burn engine was tried and set aside: [ML-Burn-Engine](../../plans/archive/ML-Burn-Engine.md)).
+
 The `ml` element of the conf (MoquiDefaultConf.xml has these defaults; each is read once, at boot, and set by its
 environment name, `moqui_conf__ml__download=auto`):
 
 ```xml
 <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-    max-memory-mb="0" idle-unload-minutes="30" engine="auto" device="auto" isolation="in-process"
+    max-memory-mb="0" idle-unload-minutes="30" device="auto" isolation="in-process"
     helper="auto" helper-idle-exit-minutes="30"/>
 ```
 
@@ -497,8 +498,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `max-concurrent` | Session threads, busy or idle. `auto` is computed by the helper from its device: on a GPU two for each live leg it serves (two legs per 16 GB of the GPU) and two more, at least 4; 4 on a CPU. |
 | `max-memory-mb` | What loaded models may hold in all in the host's memory (a GPU's weights are the GPU's, not counted here); 0 is no limit beyond the free memory. |
 | `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Half an hour keeps a model warm across a working session's pauses without holding its memory overnight. |
-| `engine` | The tensor engine: `auto`, the default, each session on the engine its device needs (plans/archive/ML-Helper.md H7; [Sessions on their device's engine](#sessions-on-their-devices-engine)); or `candle` or `burn` ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md)) for every session, Burn in a helper built with the `burn` feature (Flex, Burn's CPU backend), and `burn-cuda`, `burn-vulkan` or `burn-metal` for its GPUs: a developer's build options of the helper, in no package ([A Burn build](../Build-Test.md#a-burn-build)). With `auto` it is also the engine of a GPU a helper built with both runs (candle's). A helper not built with the engine a session needs fails its open, saying so. One binary runs a script on either. On Burn a GGUF is dequantized at load (to bfloat16 or float16 on a GPU, float32 on the CPU): Burn has no multiply of GGUF's quantized blocks. |
-| `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default. With `engine` `auto`, `auto` is the best GPU of either engine (candle's first), else candle's CPU; with `candle` or `burn`, that engine's. On candle ([Devices and `auto`](#devices-and-auto)): CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else a discrete Vulkan GPU in the default helper built with `glslc`, else an integrated Vulkan GPU that won its probe against the CPU, else the CPU; set `cpu` to keep the models off a GPU. On Burn: CUDA in a `burn-cuda` build (its kernels compiled at run time, so not tied to the build machine's GPU; the build needs the CUDA toolkit's `nvcc` on the `PATH`), else Vulkan's discrete GPU in a `burn-vulkan` build (an integrated GPU only by name: `vulkan` is the first discrete GPU, else the integrated one), else Metal in a `burn-metal` build (macOS; CubeCL's MSL through wgpu, with float16 and bfloat16 but no float64; `metal:0` alone), else Flex, which `cpu` names with `engine` `burn`. `vulkan` is candle's in the default helper ([Candle-Vulkan](../../plans/Candle-Vulkan.md); its GPUs numbered discrete first, then integrated), Burn's in a `burn-vulkan` build (in a build with both, Burn's); `cuda:1` and `vulkan:1` name another GPU. This is how a GPU is picked: the helper's scrubbed environment passes no `CUDA_VISIBLE_DEVICES`, and the helper numbers CUDA's GPUs in the PCI bus's order (it sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself), so `cuda:1` is nvidia-smi's GPU 1, as the Built-in page and `moqui models hardware` list them. |
+| `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default ([Devices and `auto`](#devices-and-auto)): CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else a discrete Vulkan GPU in the default helper built with `glslc`, else an integrated Vulkan GPU that won its probe against the CPU, else the CPU; set `cpu` to keep the models off a GPU. `vulkan` is candle's in the default helper ([Candle-Vulkan](../../plans/Candle-Vulkan.md); its GPUs numbered discrete first, then integrated); `cuda:1` and `vulkan:1` name another GPU. This is how a GPU is picked: the helper's scrubbed environment passes no `CUDA_VISIBLE_DEVICES`, and the helper numbers CUDA's GPUs in the PCI bus's order (it sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself), so `cuda:1` is nvidia-smi's GPU 1, as the Built-in page and `moqui models hardware` list them. |
 | `isolation` | `in-process` (within the helper's process); `worker` (a child process of the helper) is later. |
 | `helper` | The helper program the engine runs in ([The helper process](#the-helper-process)): `auto`, the default, or a program's name (beside the server's binary, else on the `PATH`) or its path. |
 | `helper-idle-exit-minutes` | How long the helper runs with no session open and no call before it is stopped, giving back all it holds (its CUDA context too); it starts again at the next use. 0 never stops it. |
@@ -537,47 +537,24 @@ environment name, `moqui_conf__ml__download=auto`):
   them against the GPU's free memory less what loads under way there will take, while the host's still covers the
   session's working memory (its script's heap, staging); idle sessions on that GPU are unloaded for room first. The
   need there is measured from the files at the dtype the script loads them at on that device (the files' dtype rules
-  above: Qwen3-TTS at f32 on Burn's CUDA and for an f16 asked, its codec always at f32; f32 for a bf16 file on NVIDIA's
-  Vulkan). The free memory is the device's own reading on candle's CUDA (`cuMemGetInfo`, the whole GPU, other
-  processes included) and Metal (`recommendedMaxWorkingSetSize` less what is allocated; written and compiled for macOS,
-  not measured on Linux); on Burn's GPUs, whose runtime does not say it, an estimate: what nvidia-smi or amdgpu's sysfs
-  reported free when the helper started, less what CubeCL's pools have reserved since, blind to other programs' use
-  of the GPU since then (the fit mark's text says so); where the system reported none, the GPU's memory is not
-  checked, which the helper logs once and the fit mark's text says. A load past it is refused
-  naming the GPU (`does not fit on cuda:0: it needs … ; … of cuda:0's memory is free`), not left to fail in the
-  driver. A GGUF counts at its size, which is what candle's CUDA holds; Burn dequantizes a GGUF at load, which the
-  figure does not see.
+  above: Qwen3-TTS at f32 for an f16 asked, its codec always at f32; f32 for a bf16 file on NVIDIA's Vulkan). The free
+  memory is the device's own reading on candle's CUDA (`cuMemGetInfo`, the whole GPU, other processes included), Metal
+  (`recommendedMaxWorkingSetSize` less what is allocated; written and compiled for macOS, not measured on Linux) and
+  Vulkan where the device reports a memory budget (`VK_EXT_memory_budget`); on a Vulkan GPU without one, an estimate:
+  what nvidia-smi or amdgpu's sysfs reported free when the helper started, less what candle's pool has reserved since,
+  blind to other programs' use of the GPU since then; where the system reported none, the GPU's memory is not checked,
+  which the helper logs once. A load past it is refused naming the GPU (`does not fit on cuda:0: it needs … ; … of
+  cuda:0's memory is free`), not left to fail in the driver. A GGUF counts at its size, which is what candle's CUDA
+  holds.
 - **Load at first use, shared, unloaded when idle.** A session whose caller lets it go stays loaded for the next caller
   of the same model, script and settings, and is unloaded after `idle-unload-minutes` or when its thread or memory is
   wanted.
 - **Low priority.** On Linux the compute threads and the session threads run at a nice value of 10, so a
   transcription does not break a call's audio. macOS and other systems leave the normal priority (macOS's thread QoS
   has no safe binding); there the bounded compute pool is what leaves cores for requests and calls.
-- **Shutdown** closes every session for good: a load or call running is interrupted, a later call refused. It waits,
-  for at most twice the stop grace, for the session threads to end and free what they hold (on a Burn GPU, giving its
-  memory back), so a process that exits next does not leave one running on the GPU; a session a caller still holds
-  ends when it is let go.
-
-### Sessions on their device's engine
-
-One helper runs each session on the engine its device needs (plans/archive/ML-Helper.md H7), so a GPU of Burn's does not
-take candle's CPU path away from the sessions it leaves on the CPU. With `ml@engine` `auto` (the default):
-
-- **A session on the CPU** runs on candle's CPU in any helper, a Burn GPU build included: the framework's `quantize`
-  (q8_0) loads are candle's CPU's, and Burn's Flex has none (Qwen3-TTS 0.6B there: RTF 0.79 on candle's CPU at q8_0,
-  slower than real time on Flex at f32).
-- **A session on a GPU** runs on the engine that GPU is in this helper: candle's CUDA, Metal and Vulkan, and Burn's
-  CUDA, Vulkan or Metal in a helper built with them and not candle's (where a helper has both, candle's; for Vulkan,
-  Burn's).
-- **Burn's CPU (Flex)** is still there by asking: a model's row device `burn-cpu` (also `flex`; `burn-cuda` and
-  `burn-metal` name Burn's GPUs the same way), or `ml@engine` `burn`, which puts every session on Burn, Flex for the
-  CPU, as `candle` puts every one on candle (a Vulkan device then refused), as before H7.
-
-Two engines never meet in one session (its device carries its engine, and an operation across two is an error), and
-the weight cache keys each load by its engine and device, so candle's CPU and Flex never share weights. The protocol's
-`configure` carries `per_device` and a session's spec the engine its row asks for (`engine`); a helper from before them
-(protocol version 1) runs every session on `ml@engine`'s engine, the server takes it so (its devices, a family's
-order). `ec.ml.devices()` names each device's `engine`.
+- **Shutdown** closes every session for good: a load or call running is interrupted, a later call refused. It waits, for
+  at most twice the stop grace, for the session threads to end and free what they hold, so a process that exits next
+  does not leave one running on the GPU; a session a caller still holds ends when it is let go.
 
 ### Devices and `auto`
 
@@ -614,7 +591,7 @@ default helper, whose Vulkan has both).
 ## The helper process
 
 The server runs the engine in `moqui-ml-helper`, a program of its own (plans/archive/ML-Helper.md H1): a crash, an
-out-of-memory or a GPU driver fault in the engine is the helper's, and the server links no candle or Burn. Its
+out-of-memory or a GPU driver fault in the engine is the helper's, and the server links no candle. Its
 protocol, frames of a JSON header and raw samples over its standard input and output, is
 [Ml-Helper](../interfaces/Ml-Helper.md); the desktop and Android apps keep the engine in their own process. A helper
 on another machine (a GPU server, a workstation) serves OpenAI's API instead (`moqui-ml-helper serve`), and a server
@@ -624,12 +601,10 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
 - **Which program** (`ml@helper`). `auto` takes `moqui-ml-helper-cuda` (candle's CUDA) when it is installed and its
   hello reports a working CUDA GPU (started, its hello read, its input closed: the GPU opened and its probe run), else
   `moqui-ml-helper`, the default helper: the CPU, Metal and Accelerate on macOS, and candle's Vulkan where it was built
-  with `glslc` ([Devices and `auto`](#devices-and-auto)). With `ml@engine` `candle` or `burn` the CUDA helper is taken
-  only when its GPU runs on that engine. Burn's Vulkan build is not looked for (a developer's build option, named in
-  `ml@helper`). Each is looked for beside the server's own executable, then on the `PATH`: built there by `./moq
-  build`, or taken from the release's download of it (the `vulkan` or `cuda` one, [Run-Deploy, Run the ML helper on a
-  GPU machine](../Run-Deploy.md#run-the-ml-helper-on-a-gpu-machine)). Any other value is
-  a program's name, looked for in the same places, or its path, used as it is. The choice is made once for the
+  with `glslc` ([Devices and `auto`](#devices-and-auto)). Each is looked for beside the server's own executable, then
+  on the `PATH`: built there by `./moq build`, or taken from the release's download of it (the `vulkan` or `cuda` one,
+  [Run-Deploy, Run the ML helper on a GPU machine](../Run-Deploy.md#run-the-ml-helper-on-a-gpu-machine)). Any other
+  value is a program's name, looked for in the same places, or its path, used as it is. The choice is made once for the
   engine's settings, at the first open, on a thread of its own: an open waits for it no longer than its own wait, and
   nothing else waits. A helper not found answers each local model's call `notBuiltIn` naming the program and how to
   install it, at once, and is looked for again at the first call a minute later, not started again with backoff.
@@ -765,33 +740,28 @@ helper started for it when none runs, within the call's bound) and admission:
 1. With a GPU the engine runs on (`ml@device` `auto`, or the GPU it names; none with `cpu`), the variants meant for a
    GPU, those for a GPU alone (`devices: ["gpu"]`) first, each on that GPU: one whose need there passes the GPU's
    memory is passed over, and one that does not open there gives way to the next: admission refuses it, the device
-   does not open, or its load runs out of the GPU's memory (the driver's out-of-memory, CUDA's or wgpu's) or loses the
+   does not open, or its load runs out of the GPU's memory (the driver's out-of-memory, CUDA's or Vulkan's) or loses the
    device. A device that does not open, or is lost, skips the family's other variants there. A busy engine answers
    busy rather than falling back: its session threads are the engine's whatever the device, so the CPU variant would
    wait in the same queue with the call's bound already spent, and a live call's leg is better told at once.
 2. Then the variants meant for a CPU, on the CPU (every variant, when none is).
 
 **Too slow on a device class** (plans/archive/ML-Helper.md H3, H7). A variant whose catalog `keeps_up_on` leaves out a
-device's class is not tried on that device: the class of the GPU or the CPU with the engine it runs on there, as
-[Sessions on their device's engine](#sessions-on-their-devices-engine) gives it (with `ml@engine` `auto` the CPU is
-candle's, `cpu`; a Vulkan GPU is `vulkan` on candle, `vulkan-integrated` when its hello says it is integrated (or not
-discrete), and `burn-vulkan` on Burn). This is catalog data, not a rule in code: a variant says where
-it keeps up live, and a class measured too slow later is a catalog change. Qwen3-TTS's variants keep up on
-`["cpu", "cuda", "vulkan"]`: on candle's Vulkan the 1.7B at bf16 speaks at RTF 0.32 on an RTX 5070 Ti and 0.47 on a
-5060 Ti, 0.34 to 0.39 in a leg beside Qwen3-ASR-1.7B on the same GPU and 0.66 to 0.77 in each of two (candle's CUDA:
-0.23 alone, 0.23 to 0.26 in a leg; plans/Candle-Vulkan.md V5, 2026-12-12). Neither keeps up on Burn's Vulkan
-(`burn-vulkan`, measured on an RTX 5070 Ti: the 1.7B at RTF 2.1, the 0.6B at 1.85), nor on a Mac's Metal beside the
-speech to text on the same GPU (an M1 Pro at bf16: the 1.7B at 1.08 alone, the 0.6B at 0.90 alone and 1.26 to 1.66 in
-a leg with Qwen3-ASR-1.7B, 2026-12-10). So on a Mac and on Burn's Vulkan `qwen3-tts` resolves to the 0.6B on candle's
-CPU at q8_0 (RTF 0.79 on the Ryzen, 0.54 on the M1 Pro with Accelerate) while `qwen3-asr` keeps the 1.7B on the GPU
-(RTF 0.04 on candle's Vulkan on the 5070 Ti, 0.137 on the M1 Pro's Metal). An integrated GPU, `vulkan-integrated`, is
-left out of both 1.7B variants' and Qwen3-TTS's 0.6B's classes until one is measured to keep up (the Ryzen 9900X's, 2
-compute units: Qwen3-TTS's 0.6B at RTF 2.9, Qwen3-ASR-1.7B at 1.6): on one, `qwen3-tts` resolves to the CPU and
-`qwen3-asr` to its 0.6B on the GPU (RTF 0.40 there). When the rule would leave a family nothing to
-try (`ml@engine` `burn`, whose CPU is Flex, on a Burn Vulkan or CUDA build), its variants for a GPU alone are
-passed over and the rest tried in their order (the 0.6B on the GPU, then on the CPU), and the log says once that none
-keeps up live there (`ml@engine` `auto` runs the CPU's on candle's at q8_0, which does); a binding of a variant's own id
-runs it on any engine.
+device's class is not tried on that device: the class of the GPU or the CPU (the CPU is `cpu`; a Vulkan GPU is `vulkan`,
+`vulkan-integrated` when its hello says it is integrated, or not discrete). This is catalog data, not a rule in code: a
+variant says where it keeps up live, and a class measured too slow later is a catalog change. Qwen3-TTS's variants keep
+up on `["cpu", "cuda", "vulkan"]`: on candle's Vulkan the 1.7B at bf16 speaks at RTF 0.32 on an RTX 5070 Ti and 0.47 on
+a 5060 Ti, 0.34 to 0.39 in a leg beside Qwen3-ASR-1.7B on the same GPU and 0.66 to 0.77 in each of two (candle's CUDA:
+0.23 alone, 0.23 to 0.26 in a leg; plans/Candle-Vulkan.md V5, 2026-12-12). Neither keeps up on a Mac's Metal beside the
+speech to text on the same GPU (an M1 Pro at bf16: the 1.7B at 1.08 alone, the 0.6B at 0.90 alone and 1.26 to 1.66 in a
+leg with Qwen3-ASR-1.7B, 2026-12-10). So on a Mac `qwen3-tts` resolves to the 0.6B on the CPU at q8_0 (RTF 0.79 on the
+Ryzen, 0.54 on the M1 Pro with Accelerate) while `qwen3-asr` keeps the 1.7B on the GPU (RTF 0.04 on candle's Vulkan on
+the 5070 Ti, 0.137 on the M1 Pro's Metal). An integrated GPU, `vulkan-integrated`, is left out of both 1.7B variants'
+and Qwen3-TTS's 0.6B's classes until one is measured to keep up (the Ryzen 9900X's, 2 compute units: Qwen3-TTS's 0.6B at
+RTF 2.9, Qwen3-ASR-1.7B at 1.6): on one, `qwen3-tts` resolves to the CPU and `qwen3-asr` to its 0.6B on the GPU (RTF
+0.40 there). When the rule would leave a family nothing to try, its variants for a GPU alone are passed over and the
+rest tried in their order (on the GPU, then on the CPU), and the log says once that none keeps up live there; a binding
+of a variant's own id runs it on any device.
 
 A variant's own row decides its device when it names one (other than `auto`): set to `cpu`, it is not tried on the
 GPU; set to a GPU, it is tried on that GPU and not moved to the CPU. A variant not downloaded is passed over (with
@@ -810,7 +780,7 @@ candle's CPU and CUDA alone). Where they resolve with nothing loaded:
 | The helper | `qwen3-asr` | `qwen3-tts` |
 | --- | --- | --- |
 | CUDA (candle) | the 1.7B on the GPU, else the 0.6B there, else the 0.6B on the CPU | the same, the 1.7B first |
-| Vulkan (Burn), `ml@engine` `auto` | the 1.7B on the GPU, else the 0.6B there, else the 0.6B on candle's CPU | the 0.6B on candle's CPU at q8_0 |
+| Vulkan, a discrete GPU (the default helper) | the 1.7B on the GPU, else the 0.6B there, else the 0.6B on the CPU | the same, the 1.7B first |
 | The CPU helper (Metal on a Mac) | on a Mac's Metal as on CUDA; on Linux the 0.6B on the CPU at q8_0 | the 0.6B on the CPU at q8_0 |
 
 The 0.6B variants stay meant for both: a GPU too small for a 1.7B (with the legs it serves) runs the 0.6B there faster
@@ -865,7 +835,7 @@ cancels them at their next step. A turn's stream holds one of the engine's place
 turn, as one long call; a node runs at most `calls/agent@local-legs` legs (1 by default; `auto`: on the helper's GPU
 two per 16 GB of it, and no more than its memory holds at the speech families' GPU variants and Assist's chat model
 when it is a built-in model on that GPU, their weights once and each leg's working memory within 90% of it; 1 on a CPU
-helper, where a speech family keeps to the CPU (`qwen3-tts` on Burn's Vulkan), or before a helper says what it has
+helper, where a speech family keeps to the CPU (`qwen3-tts` on a Mac's Metal), or before a helper says what it has
 within 10 s; worked out once for a GPU and chat model, so a later leg's start
 does not wait). Each sentence and turn is
 an `LlmCall` counted against the leg's principal (the agent user, else the call's host), whose quota is checked at the
@@ -1092,9 +1062,7 @@ System's Built-in page shows what the server found: the CPU's model, physical an
 `sysctl` and `vm_stat` commands on macOS, `/proc/meminfo` held to a cgroup v2 limit on Linux); each GPU with its memory
 and whether the engine's helper uses it (the GPUs its hello names: the Metal device in a metal build, Apple's GPU on
 Apple silicon otherwise, NVIDIA cards by `nvidia-smi`, the DRM cards of `/sys/class/drm` on Linux); what the helper was
-built with (`cpu`, `metal`, `cuda`, `vulkan`, `accelerate`, and Burn's `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`; `cpu`
-alone before a helper said hello, [The helper process](#the-helper-process)); and the hints: an NVIDIA card on a build
-without CUDA would be used by a CUDA build (or by candle's Vulkan in a `vulkan` build, or by the burn engine in a
-`burn-cuda` or `burn-vulkan` build), an Apple GPU by a metal build, and an AMD or Intel GPU by candle's Vulkan in a
-`vulkan` build (`ml@device vulkan`) or by Burn's Vulkan in a `burn-vulkan` build, a discrete one by `auto` and an
-integrated one by `ml@device vulkan`.
+built with (`cpu`, `metal`, `cuda`, `vulkan`, `accelerate`; `cpu` alone before a helper said hello, [The helper
+process](#the-helper-process)); and the hints: an NVIDIA card on a build without CUDA would be used by a CUDA build (or
+by candle's Vulkan in a `vulkan` build), an Apple GPU by a metal build, and an AMD or Intel GPU by candle's Vulkan in a
+`vulkan` build, a discrete one by `auto` and an integrated one by `ml@device vulkan`.

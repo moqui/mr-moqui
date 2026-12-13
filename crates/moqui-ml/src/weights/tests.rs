@@ -665,16 +665,10 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
     let on_candle = load(std::slice::from_ref(&path), &LoadOptions::default()).unwrap();
     let sd = load(&[path], &test_opts()).unwrap();
     assert_eq!(sd.format(), Format::Gguf);
-    // quantized on candle, dequantized at load on Burn (BE2), every tensor at the load's dtype
-    if crate::testdata::test_engine() == crate::device::Engine::Burn {
-        assert_eq!(sd.get("blk.0.ffn_up.weight").unwrap().dtype(), sd.dtype());
-        assert_eq!(sd.get("output_norm.weight").unwrap().dtype(), sd.dtype());
-    }
-    let quantized_here = matches!(sd.weight("blk.0.ffn_up.weight").unwrap(), Weight::Quantized(_));
-    assert_eq!(
-        quantized_here,
-        crate::testdata::test_engine() == crate::device::Engine::Candle
-    );
+    assert!(matches!(
+        sd.weight("blk.0.ffn_up.weight").unwrap(),
+        Weight::Quantized(_)
+    ));
     assert!(matches!(sd.weight("output_norm.weight").unwrap(), Weight::Dense(_)));
     assert_eq!(sd.weight("blk.0.ffn_up.weight").unwrap().dims(), [4, 256]);
     assert_eq!(values(&sd.get("output_norm.weight").unwrap()), [1.0, 2.0, 3.0, 4.0]);
@@ -683,7 +677,7 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
     assert_eq!(sd.meta()["general.architecture"], "qwen3");
 
     // x @ w.T through the quantized weight on candle's CPU, against the same with the dequantized weight, and against
-    // the test device's weight (Burn's dequantized one)
+    // the test device's weight
     let x = Tensor::from_vec(
         (0..2 * 256).map(|i| (i % 7) as f32 / 7.0).collect(),
         (2, 256),
@@ -797,31 +791,4 @@ fn no_dtype_on_the_cpu_is_the_f32_load_and_sha256_is_a_check() {
     )
     .unwrap();
     assert!(again.same_load(&plain) && again.sha256().unwrap()[0] == hash);
-}
-
-/// candle's CPU and Burn's Flex are both `cpu`: the cache keys a load by its engine too, so a Flex load is its own,
-/// of Burn tensors, never candle's cached one.
-#[cfg(feature = "burn")]
-#[test]
-fn a_load_on_another_engine_is_its_own() {
-    let on_candle = load(&[tiny()], &LoadOptions::default()).unwrap();
-    let flex = LoadOptions {
-        device: Device::Burn(crate::tensor::burn_arm::BurnDevice::flex()),
-        ..Default::default()
-    };
-    let on_flex = load(&[tiny()], &flex).unwrap();
-    assert!(!on_flex.same_load(&on_candle) && !on_flex.same_files(&on_candle));
-    let w = on_flex.get("model.norm.weight").unwrap();
-    assert_eq!(w.engine(), crate::tensor::Engine::Burn);
-    assert_eq!(values(&w), values(&on_candle.get("model.norm.weight").unwrap()));
-    assert!(
-        load(&[tiny()], &flex).unwrap().same_load(&on_flex),
-        "a second Flex load is the first one's"
-    );
-    assert_eq!(
-        crate::device::device_key(&Device::Cpu),
-        "cpu",
-        "candle's keys are as they were"
-    );
-    assert_eq!(crate::device::device_key(&flex.device), "burn cpu");
 }

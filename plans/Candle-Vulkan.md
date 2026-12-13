@@ -4,8 +4,8 @@ Status 2026-12-12: V0 to V6 and RH1 to RH5 done (§4, §6); V7 (hardware) is the
 and other GPUs, and for NVIDIA without the CUDA toolkit, small enough to be in the default build. Metal stays the
 default on macOS, and CUDA stays a build option for NVIDIA. As with CUDA ([Qwen4-Local](Qwen4-Local.md) S3), the work
 goes until speed is roughly level with llama.cpp's Vulkan backend on the same device; more tuning comes after 0.1.0.
-Burn's build options stay in the code, out of the packages and the default checks, while Burn matures
-([ML-Burn-Engine](ML-Burn-Engine.md)).
+Burn's build options, out of the packages and the default checks since V6, were removed from the code on 2026-12-13
+([ML-Burn-Engine](archive/ML-Burn-Engine.md) names the last commit with them).
 
 ## 1. What exists
 
@@ -39,9 +39,9 @@ is near a merge:
   and NVIDIA's `cooperative_matrix2`.
 - **Tuning.** Per-vendor settings: subgroup sizes and tile shapes for AMD, Intel and NVIDIA.
 
-**Burn's Vulkan** (CubeCL) is in our engine today as `moqui-ml-helper-vulkan`.
+**Burn's Vulkan** (CubeCL) was in our engine then as `moqui-ml-helper-vulkan` (removed since).
 - It adds 91 MiB stripped to the helper.
-- On decode loops, candle's CUDA was 5 to 8 times faster than Burn ([ML-Burn-Engine](ML-Burn-Engine.md) §3).
+- On decode loops, candle's CUDA was 5 to 8 times faster than Burn ([ML-Burn-Engine](archive/ML-Burn-Engine.md) §3).
 - Qwen4 runs only on candle, so Burn's Vulkan cannot run it at all.
 
 **This box** has three Vulkan devices: NVIDIA's driver on both cards, and RADV on the 9900X's integrated GPU
@@ -72,7 +72,7 @@ tokens a second.
 - **The 9900X's iGPU** is too small to help: it decodes at 9.8 tok/s, against the CPU's 25.4. `auto` probes an
   integrated GPU against the CPU before using it (§5, VK4).
 - **Size.** `libggml-vulkan.so`, with every shader variant for every type, is 43 MB stripped and 6.0 MB with zstd -19.
-  For comparison, `libggml-cuda.so` is 95 MB, and Burn's Vulkan adds 91 MiB to our helper. Committed SPIR-V,
+  For comparison, `libggml-cuda.so` is 95 MB, and Burn's Vulkan added 91 MiB to our helper. Committed SPIR-V,
   compressed and only the variants we use, should cost the helper well under 10 MB.
 
 ## 3. The approach

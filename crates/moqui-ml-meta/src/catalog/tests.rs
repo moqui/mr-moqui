@@ -227,7 +227,7 @@ fn a_weight_file_says_how_its_script_loads_it() {
 fn a_weight_file_says_what_dtype_its_script_loads_it_at() {
     let files = serde_json::json!([
         {"path": "model.safetensors", "sha256": SHA, "size": 10,
-         "dtype_instead": {"float16": "f32"}, "dtype_on": {"burn-cuda": "float32"}},
+         "dtype_instead": {"float16": "f32"}, "dtype_on": {"vulkan-integrated": "float32"}},
         {"path": "codec/model.safetensors", "sha256": SHA, "size": 10, "dtype": "f32"}
     ]);
     let text = catalog(vec![entry("dtypes", serde_json::json!({"files": files}))]);
@@ -237,10 +237,13 @@ fn a_weight_file_says_what_dtype_its_script_loads_it_at() {
     let talker = &model.files[0].load;
     assert_eq!(talker.dtype_for(Some("half"), Some("cuda")).as_deref(), Some("f32"));
     assert_eq!(
-        talker.dtype_for(Some("bf16"), Some("burn-cuda")).as_deref(),
+        talker.dtype_for(Some("bf16"), Some("vulkan-integrated")).as_deref(),
         Some("bf16")
     );
-    assert_eq!(talker.dtype_for(None, Some("burn-cuda")).as_deref(), Some("f32"));
+    assert_eq!(
+        talker.dtype_for(None, Some("vulkan-integrated")).as_deref(),
+        Some("f32")
+    );
     assert_eq!(talker.dtype_for(None, Some("cuda")), None);
     assert_eq!(
         model.files[1].load.dtype_for(Some("bf16"), None).as_deref(),
@@ -320,22 +323,22 @@ fn a_variant_names_the_device_classes_it_keeps_up_on() {
     let parsed = Catalog::parse(&text, "test").expect("parses");
     assert_eq!(parsed.problems.len(), 1, "{:?}", parsed.problems);
     assert!(
-        parsed.problems[0].message.contains("burn-cuda"),
+        parsed.problems[0].message.contains("vulkan-integrated"),
         "{:?}",
         parsed.problems
     );
     let large = parsed.get("tts-large").expect("large");
     assert_eq!(large.keeps_up_on, ["cpu", "cuda", "metal"]);
     assert!(large.keeps_up_on(Some("cuda")) && large.keeps_up_on(Some("cpu")) && large.keeps_up_on(None));
-    assert!(!large.keeps_up_on(Some("vulkan")) && !large.keeps_up_on(Some("burn-cpu")));
-    // candle's Vulkan and Burn's are classes of their own
+    assert!(!large.keeps_up_on(Some("vulkan")) && !large.keeps_up_on(Some("vulkan-integrated")));
+    // a discrete Vulkan GPU and an integrated one are classes of their own
     let vulkan = Catalog::parse(
         &catalog(vec![entry("tts-vk", serde_json::json!({"keeps_up_on": ["vulkan"]}))]),
         "test",
     )
     .expect("parses");
     let vulkan = vulkan.get("tts-vk").expect("vk");
-    assert!(vulkan.keeps_up_on(Some("vulkan")) && !vulkan.keeps_up_on(Some("burn-vulkan")));
+    assert!(vulkan.keeps_up_on(Some("vulkan")) && !vulkan.keeps_up_on(Some("vulkan-integrated")));
 }
 
 #[test]
