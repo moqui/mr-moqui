@@ -9,8 +9,10 @@
         ec.factory.getConfValue('instance@purpose')); set it by moqui_conf__instance__purpose or the runtime conf, as a
         component's conf merges after the components are chosen for it. id: this server's id, else a cluster member
         keeps its own in runtime/db/instance_id. node-role: empty for a normal node, else front, front_edge, edge or
-        all-in-one (plans/archive/Edge-Node2.md §4.3). default-locale and default-time-zone: of a session with no user locale or
-        zone, and the server's own times (the entity facade's database-time-zone is the zone times are stored in). -->
+        all-in-one (plans/archive/Edge-Node2.md §4.3). default-locale and default-time-zone: the system's defaults, the only
+        ones (no instance preference holds them): the locale of a person who has chosen none and whose browser names none, the
+        zone of a person who has chosen none, and both of the server's own work with no person, ServiceJob crons included,
+        never the machine's zone (the entity facade's database-time-zone is the zone times are stored in). -->
     <instance purpose="production" id="" node-role="" default-locale="en_US" default-time-zone="UTC"/>
 
     <!-- The sealed start (plans/archive/Sealed-Secrets.md §3.3, docs/Run-Deploy.md "Sealed start"): the server opens its

@@ -167,13 +167,14 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
     let speak = registry.bindings.contains_key(crate::speak::FEATURE)
         && registry.resolve_feature(crate::speak::FEATURE).is_ok();
     let username = moqui_core::user::current_username().ok().flatten();
-    let locale = moqui_core::user::locale().ok().flatten();
+    // the user's choice, else the browser's, else the server's (instance@default-locale), as every screen
+    let locale = Some(moqui_core::l10n::locale());
     Ok(json!({
         "user": {
             "userId": caller.user_id,
             "username": username,
             "locale": locale,
-            "timeZone": moqui_core::user::time_zone().ok().flatten(),
+            "timeZone": moqui_core::l10n::time_zone().iana_name().unwrap_or("UTC"),
             "weekStart": super::state::week_start(locale.as_deref().unwrap_or_default()),
         },
         "agents": agent_list,
@@ -198,7 +199,7 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 ..crate::registry::Want::default()
             }).is_ok(),
             // what a Translate may target, the user's language first (the text action proposal's select)
-            "languages": languages(moqui_core::user::locale().ok().flatten().as_deref()),
+            "languages": languages(Some(&moqui_core::l10n::locale())),
             "saveSkill": caller.has_permission(crate::skills::learn::AUTHOR_PERMISSION),
             "memory": true,
             "admin": caller.has_permission("AgentAdmin"),

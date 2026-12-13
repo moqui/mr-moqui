@@ -985,6 +985,10 @@ interface MoquiUserFacade {
     getLocale(): string;
     readonly timeZone: string;
     getTimeZone(): string;
+    /** The system's default locale, `instance@default-locale` as read at start: for a person who has chosen none and whose browser names none, and for work with no person. */
+    readonly defaultLocale: string;
+    /** The system's default time zone, `instance@default-time-zone` as read at start: for a person who has chosen none, and the server's own (a job's cron). */
+    readonly defaultTimeZone: string;
     /** The signed-in `UserAccount` without its credential columns. */
     readonly userAccount: MoquiMap | null;
     /** The effective time when one is set, else now. */
@@ -1532,7 +1536,8 @@ interface MoquiServerEc {
         /** An HTTP client: `ec.service.rest().method("POST").uri(url).jsonObject(body).call()`. */
         rest(): MoquiRestClient;
         /** Epoch millis of the next time a Quartz cron expression (seconds first) is due after the moment, or null when never. */
-        nextCronExecution(cron: string, after?: TimestampInput | null): number | null;
+        /** The next time the cron is due after `after` (now for null), read in `timeZone` (an IANA name), else the server's (`instance@default-time-zone`). */
+        nextCronExecution(cron: string, after?: TimestampInput | null, timeZone?: string | null): number | null;
         /** English text; the locale and short format are not used. */
         getCronDescription(cron: string, locale?: unknown, shortFormat?: boolean): string;
         isLastRunBeforeLastSchedule(cron: string, lastRun?: TimestampInput | null, description?: string | null, now?: TimestampInput | null): boolean;

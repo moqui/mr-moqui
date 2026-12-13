@@ -122,7 +122,7 @@ function inLanguageOf(userId, fn) {
     return fn()
   } finally {
     ec.user.setLocale(null)
-    ec.user.setTimeZone(ec.user.machineTimeZone)
+    ec.user.setTimeZone(null)
   }
 }
 

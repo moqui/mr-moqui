@@ -396,7 +396,7 @@ along with this software (see the LICENSE.md file). If not, see
             as an expression and in words, its state (scheduled, due, requested: a run was asked for, running, failing:
             its newest run failed, late: due for more than ten minutes and not started, paused, ended: outside its
             dates, manual: no schedule) with its text, its next run and its last (as times, and as text in the
-            machine's time zone, timeZone, which is the zone a schedule is read in), the run its lock holds, the class
+            server's time zone (instance@default-time-zone), timeZone, which is the zone a schedule is read in), the run its lock holds, the class
             of its last error and whether a run outside its schedule is registered. Narrowed by state (all, the
             default; attention: failing or late; failing, late, paused, running), owner (ownerApp; _none for the
             unregistered) and a term of its name or description. A job run carries no organization: the jobs of every
@@ -461,7 +461,7 @@ along with this software (see the LICENSE.md file). If not, see
             (NOT_REGISTERED), a control or parameter its owner did not register (NOT_EDITABLE,
             NOT_REGISTERED_PARAMETER), INVALID_SCHEDULE, INVALID_VALUE, NOT_ELIGIBLE, the owner's permission
             (OWNER_PERMISSION) and a stale revision. Each change leaves an audit row with the reason. Answers the new
-            revision and the job's state and next run in the machine's time zone. Needs
+            revision and the job's state and next run in the server's time zone. Needs
             ADMIN_OPERATION_MANAGE.</description>
         <in-parameters>
             <parameter name="jobName" required="true"/>
@@ -495,7 +495,7 @@ along with this software (see the LICENSE.md file). If not, see
             within a bounded range: from fromDate (by default defaultDays days back, at most rangeDays) to thruDate.
             Each: its id and job, its state (failed; running: the run its job's lock holds; stopped: never ended and not
             what the lock holds; itemsFailed: ended without an error while its own results count failed items, which is
-            never listed as a success; succeeded) with its text, its start (also in the machine's time zone) and
+            never listed as a success; succeeded) with its text, its start (also in the server's time zone) and
             duration, the class of its error and one masked line of it, the numbers among its results (countList), its
             trace id and whether a person or the scheduler started it. Never a message, a result text or a parameter.
             Narrowed by job and state (all, failed, running, ended). A job run carries no organization. Needs

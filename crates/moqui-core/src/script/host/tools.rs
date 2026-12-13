@@ -1378,7 +1378,12 @@ static METHODS: &[Method] = &[
         [Text, OptValue, OptValue, OptValue],
         is_last_run_before_last_schedule
     ),
-    method!("tools", "nextCronExecution", [Text, OptValue], next_cron_execution),
+    method!(
+        "tools",
+        "nextCronExecution",
+        [Text, OptValue, OptText],
+        next_cron_execution
+    ),
     method!("tools", "cronDescription", [Text], None, leaf, cron_description),
     method!(
         "tools",
@@ -3032,8 +3037,10 @@ fn cron_description(call: &mut Call<'_>) -> Result<Ret, HostError> {
     ))
 }
 
-/// `ec.service.nextCronExecution(cron, after)`: epoch millis of the next time the Quartz cron expression is due after
-/// the moment (epoch millis, a timestamp, or null for now), or null when it never is.
+/// `ec.service.nextCronExecution(cron, after, timeZone)`: epoch millis of the next time the Quartz cron expression is
+/// due after the moment (epoch millis, a timestamp, or null for now), or null when it never is. The expression is read in
+/// `timeZone` (an IANA name: a person's or an event's schedule), else the server's, as a job's cron is. An unknown zone
+/// is an error.
 fn next_cron_execution(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let cron = call.text_or_empty(0);
     let after = call.value(1).cloned();
@@ -3044,7 +3051,19 @@ fn next_cron_execution(call: &mut Call<'_>) -> Result<Ret, HostError> {
         },
         None => jiff::Timestamp::now().as_millisecond(),
     };
-    match crate::service::info::next_cron_execution(&cron, after).map_err(|err| HostError::message(err.message()))? {
+    let zone = match call
+        .opt_text(2)
+        .map(|zone| zone.trim().to_string())
+        .filter(|zone| !zone.is_empty())
+    {
+        Some(name) => {
+            jiff::tz::TimeZone::get(&name).map_err(|_| HostError::message(format!("Time zone {name} is not known")))?
+        }
+        None => crate::service::job_time_zone(),
+    };
+    match crate::service::info::next_cron_execution_in(&cron, after, zone)
+        .map_err(|err| HostError::message(err.message()))?
+    {
         Some(millis) => Ok(Ret::Value(Value::I64(millis))),
         None => Ok(Ret::Value(Value::Null)),
     }

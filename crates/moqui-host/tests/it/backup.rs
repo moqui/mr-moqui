@@ -134,7 +134,8 @@ fn text(values: &BTreeMap<String, Value>, key: &str) -> String {
 /// A daily from a completed ISO week, and the name the ladder renames it to. A week that is also a
 /// completed month or year climbs in the same pass.
 fn previous_archive() -> (String, String) {
-    let zone = jiff::tz::TimeZone::system();
+    // the tiers are the server zone's days and weeks (instance@default-time-zone), as the backup service reads them
+    let zone = moqui_core::l10n::server_time_zone();
     let now = Timestamp::now();
     let now_date = now.to_zoned_datetime(zone.clone()).date();
     let now_week = now_date.iso_week_date();

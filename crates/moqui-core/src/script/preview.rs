@@ -424,7 +424,8 @@ pub(crate) fn unit_allowed(path: &str, first: Option<&str>) -> bool {
                 | "visit"
                 | "getVisitorId"
                 | "getClientIp"
-                | "machineTimeZone"
+                | "defaultLocale"
+                | "defaultTimeZone"
         ),
         "ec.resource" => name == "template" && component_location(first),
         "System" => {

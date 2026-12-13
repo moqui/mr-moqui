@@ -474,9 +474,9 @@ fn redact_words(text: &str) -> String {
     out
 }
 
-/// A day in the server's time zone and the milliseconds it starts and ends at.
+/// A day in the server's time zone (`instance@default-time-zone`) and the milliseconds it starts and ends at.
 pub fn day_bounds(date: jiff::civil::Date) -> Result<(i64, i64), Error> {
-    let zone = jiff::tz::TimeZone::system();
+    let zone = moqui_core::l10n::server_time_zone();
     let start = date
         .to_zoned_datetime(zone.clone())
         .map_err(|error| Error::new(format!("the start of {date}: {error}")))?;
@@ -490,7 +490,7 @@ pub fn day_bounds(date: jiff::civil::Date) -> Result<(i64, i64), Error> {
 /// The day of `millis` in the server's time zone.
 pub fn day_of(millis: i64) -> Result<jiff::civil::Date, Error> {
     let stamp = jiff::Timestamp::from_millisecond(millis).map_err(|error| Error::new(error.to_string()))?;
-    Ok(stamp.to_zoned_datetime(jiff::tz::TimeZone::system()).date())
+    Ok(stamp.to_zoned_datetime(moqui_core::l10n::server_time_zone()).date())
 }
 
 /// The totals of a set of calls.

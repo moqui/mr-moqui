@@ -87,9 +87,15 @@ fn cron_next_execution_and_description() {
     let _entered = context.enter();
     holds(r#"ec.service.nextCronExecution("0 0/15 * * * ?", 0) === 900000"#);
     holds(r#"ec.service.nextCronExecution("0 0/15 * * * ?", 900000) === 1800000"#);
+    // read in the server zone, instance@default-time-zone (UTC with no start), not the machine's
     holds(
-        r#"ec.service.nextCronExecution("0 0 0 1 1 ? 2000", 1000000000000) === null && ec.service.nextCronExecution("0 0 0 1 1 ? 2000", 0) === new Date(2000, 0, 1).getTime()"#,
+        r#"ec.service.nextCronExecution("0 0 0 1 1 ? 2000", 1000000000000) === null && ec.service.nextCronExecution("0 0 0 1 1 ? 2000", 0) === Date.UTC(2000, 0, 1)"#,
     );
+    // a person's or an event's schedule is read in the zone named: 09:00 in Chicago (CDT) is 14:00Z
+    holds(
+        r#"ec.service.nextCronExecution("0 0 9 * * ?", Date.UTC(2027, 4, 10), "America/Chicago") === Date.UTC(2027, 4, 10, 14) && ec.service.nextCronExecution("0 0 9 * * ?", Date.UTC(2027, 4, 10), "") === Date.UTC(2027, 4, 10, 9)"#,
+    );
+    assert!(eval_condition(r#"ec.service.nextCronExecution("0 0 9 * * ?", 0, "Mars/Olympus")"#).is_err());
     holds(r#"ec.service.getCronDescription("0 0/15 * * * ?", "en", false).length > 0"#);
     assert!(eval_condition(r#"ec.service.nextCronExecution("not a cron", 0)"#).is_err());
 }

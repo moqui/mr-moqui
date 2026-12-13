@@ -204,6 +204,17 @@ fn resource_l10n_context_and_user_helpers() {
     holds(r#"ec.l10n.formatCurrency(2, "USD", 3) === "$2.000""#);
     holds(r#"ec.l10n.parseTimestamp("2024-03-05 14:07") !== null && ec.l10n.parseTimestamp("not a date") === null"#);
     holds(r#"ec.user.locale === "en_US" && ec.user.getLocale() === "en_US" && ec.user.nowTimestamp.length > 8"#);
+    // the system's defaults are the conf's instance attributes, answered with nobody signed in and no request
+    holds(
+        r#"ec.user.defaultLocale === "en_US" && ec.user.defaultTimeZone === "UTC" && ec.user.machineTimeZone === undefined"#,
+    );
+    crate::l10n::with_server_time_zone("America/Denver", || {
+        crate::l10n::with_server_locale("zh_CN", || {
+            holds(
+                r#"ec.user.defaultTimeZone === "America/Denver" && ec.user.timeZone === "America/Denver" && ec.user.defaultLocale === "zh_CN" && ec.user.locale === "zh_CN""#,
+            );
+        });
+    });
     holds(
         r#"ec.context.get("who") === "Ada" && ec.context.get("nothing") === null && ec.context.formListFindId === null"#,
     );
