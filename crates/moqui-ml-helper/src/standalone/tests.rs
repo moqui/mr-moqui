@@ -177,6 +177,65 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
     assert_eq!(read.engine.models_location, dir.0.join("models"));
 }
 
+/// A line of the sample settings with its setting taken out of its comment: `# name = value` and `# [[model]]`.
+fn uncommented(line: &str) -> &str {
+    match line.strip_prefix("# ") {
+        Some(rest)
+            if rest == "[[model]]"
+                || rest.split_once(" = ").is_some_and(|(name, _)| {
+                    !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+                }) =>
+        {
+            rest
+        }
+        _ => line,
+    }
+}
+
+#[test]
+fn the_sample_settings_of_a_download_read_as_they_are_and_with_every_setting_set() {
+    // helper.sample.toml, the helper.toml of the helper's downloads (./moq archive --ml-helper-downloads)
+    let sample = include_str!("../../helper.sample.toml");
+    let base = Path::new("/srv/helper");
+    let read = settings::parse(sample, base, &flags()).unwrap();
+    assert_eq!(read.engine.models_location, PathBuf::from("/srv/helper/models"));
+    assert_eq!(read.engine.device, DeviceKind::Auto);
+    assert_eq!(read.listen.as_deref(), Some("127.0.0.1:8090"));
+    assert!(read.models.is_empty() && read.keys.is_none() && read.tls_cert.is_none());
+
+    // every setting it shows in a comment is one the helper takes, and its models are the framework catalog's
+    let all = sample.lines().map(uncommented).collect::<Vec<_>>().join("\n");
+    let read = settings::parse(&all, base, &flags()).unwrap_or_else(|error| panic!("{error}\n{all}"));
+    assert_eq!(read.keys, Some(PathBuf::from("/srv/helper/keys.txt")));
+    assert_eq!(
+        (read.tls_cert, read.tls_key),
+        (
+            Some(PathBuf::from("/srv/helper/cert.pem")),
+            Some(PathBuf::from("/srv/helper/key.pem"))
+        )
+    );
+    assert_eq!(read.engine.model_roots, [PathBuf::from("/mnt/big/models")]);
+    let ids: Vec<&str> = read.models.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(ids, ["qwen3-4b-q4_k_m", "qwen3-embedding-0.6b"]);
+    let catalog: Json = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/ml/catalog.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    for id in ids {
+        assert!(
+            catalog["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == id),
+            "{id} is not in the framework's catalog"
+        );
+    }
+}
+
 #[test]
 fn a_setting_not_known_or_that_does_not_read_is_refused_naming_it() {
     for (text, why) in [

@@ -137,18 +137,19 @@ fi
 # candle's Vulkan (plans/Candle-Vulkan.md: the default helper's where glslc is, ./moq build) where glslc is (GLSLC when
 # set, else on the PATH, as ./moq build looks): its shaders are compiled when candle builds; skipped, saying so, without
 # it
-# (GLSLC a path or a name on the PATH; one too old for the shaders, without GL_EXT_bfloat16, is none)
+# (GLSLC a path or a name on the PATH; one that does not compile a compute shader is none, and one without the optional
+# GL_EXT_bfloat16 builds all but the variants that need it)
 glslc_found=""
 glslc_candidate=${GLSLC:-glslc}
 if "$glslc_candidate" --version >/dev/null 2>&1 &&
-    printf '#version 450\n#extension GL_EXT_bfloat16 : require\nlayout(local_size_x = 1) in;\nvoid main() {}\n' |
+    printf '#version 450\nlayout(local_size_x = 1) in;\nvoid main() {}\n' |
     "$glslc_candidate" -fshader-stage=compute - -o - >/dev/null 2>&1; then
     glslc_found=$glslc_candidate
 fi
 if [ -n "$glslc_found" ]; then
     GLSLC=$glslc_found run -p moqui-ml --features vulkan --all-targets "$@"
 else
-    echo "== skipped: moqui-ml and moqui-ml-helper with candle's vulkan (no glslc new enough for its shaders; GLSLC names one)" >&2
+    echo "== skipped: moqui-ml and moqui-ml-helper with candle's vulkan (no glslc that compiles a compute shader; GLSLC names one)" >&2
 fi
 # The engine's helper binary (plans/archive/ML-Helper.md §2.1, H-4) on each of its builds: the CPU (Metal and Accelerate
 # on macOS), the default helper's candle Vulkan where glslc is, candle's CUDA (moqui-ml-helper-cuda) where nvcc is, and

@@ -33,16 +33,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="failedIds" type="List"/>
         </out-parameters>
     </service>
-    <service verb="push" noun="GitMirror" type="rust" location="moqui_git::service::push_mirror" transaction="ignore">
-        <description>Push a repository's refs to its push mirror over SSH (pushMirrorRemoteId, pushMirrorRefs), each
-            forced to the local one as it is when the push runs; nothing is deleted. Nothing for a repository with no
-            push mirror. The framework's post-receive gitECA rule runs it async after each change; pushes of one
-            repository take turns. Records lastPushMirrorDate and lastPushMirrorError in a transaction of their own,
-            so a failure is kept. Refused in sim mode. Needs the delete right on the repository, as its
-            GitRepositoryMirror rows, or authorization disabled (the rule's async call).</description>
-        <in-parameters><parameter name="repositoryId" required="true"/></in-parameters>
-        <out-parameters><parameter name="pushResult"/></out-parameters>
-    </service>
     <!-- Push mirrors: moqui.resource.GitRepositoryMirror (docs/interfaces/Git-Hosting.md, Push mirrors) -->
     <service verb="store" noun="GitRepositoryMirror" type="rust" location="moqui_git::service::mirror::store_mirror">
         <description>Create a push mirror of a repository (no mirrorId) or change one. url is https (no user or
@@ -895,8 +885,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="check" noun="GitOutbound" type="interface">
         <description>The service git-server outbound-check-service names: asked before a repository's webhook
-            deliveries are queued (once per push or event, when it has webhooks that take it), before its push
-            mirror pushes (pushMirrorRemoteId and each GitRepositoryMirror), before fetch#GitRefs reaches another
+            deliveries are queued (once per push or event, when it has webhooks that take it), before each of its push
+            mirrors (GitRepositoryMirror) pushes, before fetch#GitRefs reaches another
             server for it and before a deployment calls its environment's target, with authorization off. allowed false (or N) holds them: nothing is queued, and the push
             mirror records the message as its error. An application that hides or suspends a repository answers false
             for it. A service that fails holds them too. Deliveries already queued are still sent.</description>

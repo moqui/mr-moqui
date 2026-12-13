@@ -179,6 +179,10 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   `store#` (implicit or declared) and the audit row of that field (`enable-audit-log`) records it; no `changeReason`
   field of the app's own. A message staged until someone commits it is `SmsgStaged` (the framework's, with Consuming
   and Cancelled), so no consume job takes it.
+- **The audit log holds deletes too.** A delete of a record writes a row for each audited field it held (the value as
+  `oldValueText`, `changeOperation` `delete`), so a history read from the audit log sees a record end; the rows of one
+  write share a `changeId` and a `changedDate`. Read who changed a record's children (a budget's items) from its rows
+  rather than keeping a field for it.
 - **Writing as the system.** A service that has checked its caller and must write what the caller may not (a page
   space with `restrictUpdate`) uses `ec.artifactExecution.runAsSystem(() => ...)`: no user, authorization off, the
   same transaction. Only a service's own code may call it ([The system

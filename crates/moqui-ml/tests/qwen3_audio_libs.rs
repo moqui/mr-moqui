@@ -778,6 +778,7 @@ fn the_encoder_matches_the_reference_on_the_real_weights() {
         best / seconds,
         started.elapsed().as_secs_f64()
     );
+    common::print_vulkan_fallbacks("audio encoder", common::tiny_device());
 }
 
 #[test]
@@ -880,6 +881,7 @@ fn the_codec_matches_the_reference_on_the_real_weights() {
         num("stream_vs_decode_first"),
         num("stream_vs_decode_rest"),
     );
+    common::print_vulkan_fallbacks("codec", common::tiny_device());
     assert!(corr >= 0.99, "correlation {corr}");
     assert!(env_corr >= 0.99, "envelope correlation {env_corr}");
     assert!(relative(rms, rms_ref) < 0.01, "RMS {rms} vs {rms_ref}");

@@ -48,7 +48,9 @@ Every build makes one binary, `moqui-ml-helper`, which `./moq build` puts beside
 (`GLSLC`, then the `PATH`) `./moq build` warns, naming the package to install, and builds the default helper without
 Vulkan. Where each is
 built, what the packages carry, sizes and what each needs at run time:
-[Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers); installing one and how the server chooses:
+[Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers), with the downloads `./moq archive
+--ml-helper-downloads` writes of each (the binary, `helper.sample.toml` as `helper.toml`, a README, the licence and the
+notices; a test reads the sample as it is and with every setting set); installing one and how the server chooses:
 [Built-in models, The helper process](../../docs/ai/Built-In-Models.md#the-helper-process). Its hello carries its
 version and the commit it was built from (`build.rs`), which the server compares with its own.
 

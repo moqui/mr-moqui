@@ -25,7 +25,11 @@ step 5, stay by hand.
    soak tests the plans name for a release.
 6. **Load (optional)**: the components' load scripts (`./moq test-load <component> --script <Name>`) against a release
    build with production-like data, compared with the last release's results ([Load-Runner](../../../docs/tools/Load-Runner.md)).
-7. **The build**: `./moq build --release`, `./moq archive`, `moqui embedded checksum`, as CI's `release` pipeline does.
+7. **The build**: `./moq build --release`, `./moq archive --ml-helper-downloads`, `moqui embedded checksum`, as CI's
+   `release` pipeline does. A release's ML helper has candle's Vulkan: on Linux and Windows a `glslc` must
+   be installed (release-test refuses to start without one). The helpers' downloads (`moqui-ml-helper-<version>-<os>-
+   <arch>-<kind>` with their `.sha256`) are built on each system they are for, the CUDA ones with `--ml-helper cuda`
+   ([Build-Test, The ML helpers](../../../docs/Build-Test.md#the-ml-helpers)).
 8. **The source release**: produce the offline source archive from the clean release tag. Verify the unpacked artifact in the network-disabled release job with `./moq build --offline --release` and `./moq test-framework`.
 9. **The upgrade**: boot the target runtime's conf once (a retired `default-property`, a `${}` in an attribute or a
    renamed attribute refuses the start, naming each and its replacement), check its names with `moqui conf env`, and

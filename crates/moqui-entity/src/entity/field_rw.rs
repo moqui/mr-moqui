@@ -866,6 +866,9 @@ fn is_hex_ciphertext(value: &str) -> bool {
     bytes.len().is_multiple_of(2) && bytes.iter().all(u8::is_ascii_hexdigit)
 }
 
+/// The audit log of a write (plans/Data-Model-Review.md F6, fault S8): one `EntityAuditLog` row a logged field, as Java
+/// writes them, and also for a delete (a row a field with a stored value, its value as the old one), which Java does
+/// not log. The rows of one write share a `changeId`, the first row's id, a `changeOperation` and one `changedDate`.
 fn audit_log(
     facade: &EntityFacade,
     entity: &EntityDefinition,
@@ -873,7 +876,7 @@ fn audit_log(
     values: &FieldMap,
     stored: Option<&FieldMap>,
 ) -> Result<(), Error> {
-    if operation == "delete" || facade.flags().disable_audit_log || facade.sim_active() {
+    if facade.flags().disable_audit_log || facade.sim_active() {
         return Ok(());
     }
     if entity.full_name == AUDIT_ENTITY {
@@ -891,20 +894,39 @@ fn audit_log(
     if pk_names.is_empty() || pk_names.iter().any(|name| values.get(*name).is_none_or(Value::is_null)) {
         return Ok(());
     }
+    let delete = operation == "delete";
     let old = match stored {
         Some(row) if operation == "update" => row.clone(),
-        _ if operation == "update" => stored_row(facade, entity, values)?,
+        _ if operation == "update" || delete => stored_row(facade, entity, values)?,
         _ => BTreeMap::new(),
+    };
+    // a delete of a row that is not there logs nothing
+    if delete && old.is_empty() {
+        return Ok(());
+    }
+    let mut change = AuditChange {
+        id: None,
+        operation,
+        date: changed_now(),
     };
     for field in &entity.fields {
         let Some(flag) = field.enable_audit_log.as_deref() else {
             continue;
         };
-        if !field_selected(operation, flag) || !values.contains_key(field.name.as_str()) {
+        if !field_selected(operation, flag) {
             continue;
         }
-        let new_value = values.get(field.name.as_str());
-        let old_value = old.get(field.name.as_str());
+        let (new_value, old_value) = if delete {
+            (None, old.get(field.name.as_str()))
+        } else {
+            if !values.contains_key(field.name.as_str()) {
+                continue;
+            }
+            (values.get(field.name.as_str()), old.get(field.name.as_str()))
+        };
+        if delete && old_value.is_none_or(Value::is_null) {
+            continue;
+        }
         if operation == "create" && new_value.is_none_or(Value::is_null) {
             continue;
         }
@@ -917,28 +939,53 @@ fn audit_log(
         }
         // An encrypted field's copy is bound to the audit row it is written in, whose key is taken first
         // (plans/archive/Sealed-Secrets.md §3.2): a copy put back into the live row, or into another audit row, does not open.
-        let audit_id = if field.encrypt {
+        // The first row's key is taken first too: it is the change's id.
+        let audit_id = if field.encrypt || change.id.is_none() {
             Some(super::sequence::assign_primary(facade, AUDIT_ENTITY, &FieldMap::new())?.1)
         } else {
             None
         };
-        let bound = audit_id.as_deref().map(|audit_id| AuditBound {
-            entity: &entity.full_name,
-            field: &field.name,
-            audit_id,
-        });
+        if change.id.is_none() {
+            change.id.clone_from(&audit_id);
+        }
+        let bound = audit_id
+            .as_deref()
+            .filter(|_| field.encrypt)
+            .map(|audit_id| AuditBound {
+                entity: &entity.full_name,
+                field: &field.name,
+                audit_id,
+            });
         let new_text = audit_text(facade, bound.as_ref(), AuditSide::New, new_value)?;
         let old_text = audit_text(facade, bound.as_ref(), AuditSide::Old, old_value)?;
-        insert_audit(facade, entity, &field.name, values, audit_id, new_text, old_text)?;
+        insert_audit(
+            facade,
+            entity,
+            &field.name,
+            values,
+            &change,
+            audit_id,
+            new_text,
+            old_text,
+        )?;
     }
     Ok(())
 }
 
+/// What the audit rows of one write share.
+struct AuditChange<'a> {
+    /// The first row's `auditHistorySeqId`, once it is taken.
+    id: Option<String>,
+    operation: &'a str,
+    date: Value,
+}
+
+/// Whether a field with the audit `flag` is logged on `operation`. Every flag logs a delete: the values it removes.
 fn field_selected(operation: &str, flag: &str) -> bool {
     match flag {
-        "true" => operation == "create" || operation == "update",
-        "create" => operation == "create",
-        "update" => operation == "update",
+        "true" => operation == "create" || operation == "update" || operation == "delete",
+        "create" => operation == "create" || operation == "delete",
+        "update" => operation == "update" || operation == "delete",
         _ => false,
     }
 }
@@ -1117,11 +1164,13 @@ fn audit_stack() -> String {
     String::from_utf16_lossy(&names.encode_utf16().take(TEXT_LIMIT).collect::<Vec<_>>())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn insert_audit(
     facade: &EntityFacade,
     entity: &EntityDefinition,
     field_name: &str,
     values: &FieldMap,
+    change: &AuditChange<'_>,
     audit_id: Option<String>,
     new_text: Option<String>,
     old_text: Option<String>,
@@ -1135,7 +1184,11 @@ fn insert_audit(
         Value::string(entity.full_name.as_str()),
     );
     row.insert("changedFieldName".to_string(), Value::string(field_name));
-    row.insert("changedDate".to_string(), changed_now());
+    row.insert("changedDate".to_string(), change.date.clone());
+    row.insert("changeOperation".to_string(), Value::string(change.operation));
+    if let Some(change_id) = &change.id {
+        row.insert("changeId".to_string(), Value::string(change_id));
+    }
     row.insert("artifactStack".to_string(), Value::string(audit_stack()));
     // Java stamps the acting user and visit on each audit row.
     if let Some(user_id) = (crate::hooks::get().user_id)().filter(|id| !id.is_empty()) {

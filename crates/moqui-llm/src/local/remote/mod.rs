@@ -1179,7 +1179,7 @@ pub fn gpu_need(engine: TensorEngine, spec: &ModelSpec, gpu: &DeviceInfo) -> Nee
     }
     let on = LoadOn {
         held: HeldOn::Gpu,
-        class: device_class(engine.name(), kind),
+        class: device_class(engine.name(), kind, gpu.integrated == Some(true)),
         bf16: gpu.bf16.unwrap_or(true),
     };
     let quantize = spec.settings.get("quantize").is_some_and(Json::is_string);
@@ -1194,7 +1194,10 @@ pub fn gpu_need_of(
     engine: TensorEngine,
     gpu: &DeviceInfo,
 ) -> Need {
-    let class = gpu.kind.known().and_then(|kind| device_class(engine.name(), kind));
+    let class = gpu
+        .kind
+        .known()
+        .and_then(|kind| device_class(engine.name(), kind, gpu.integrated == Some(true)));
     store.need_on(
         entry,
         LoadOn {

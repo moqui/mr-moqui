@@ -202,6 +202,29 @@ feature("only registered projections are answered, and a secret is never a value
     }
 })
 
+// a delete is logged too, each value the record held as the one before, and read back as deleted (plans/Data-Model-Review.md
+// F6, fault S8)
+feature("a deleted record's values are in the log, one change, and read as deleted", {
+    when() {
+        const emailServerId = "SPEC_AUD_GONE"
+        make(SERVER, {emailServerId, smtpHost: "gone.spec.example", disabled: "Y"})
+        ec.entity.makeValue(SERVER).set("emailServerId", emailServerId).delete()
+        const logged = Array.from(find(LOG, {changedEntityName: SERVER, pkPrimaryValue: emailServerId}).list())
+        const out = as(users.view, () => changes({recordKey: emailServerId}))
+        return {logged, out}
+    },
+    then({logged, out}) {
+        const deleted = logged.filter(row => row.changeOperation === "delete")
+        deleted.length === 2
+        new Set(deleted.map(row => row.changeId)).size === 1
+        deleted.find(row => row.changedFieldName === "disabled").oldValueText === "Y"
+        deleted.every(row => row.newValueText == null)
+        rowOf(out, "disabled").marker === "deleted"
+        rowOf(out, "disabled").before === "Y" && rowOf(out, "disabled").after === null
+        rowOf(out, "smtpHost").marker === "deleted"
+    }
+})
+
 feature("an administrative action on an account leaves a row with the actor, the session and the reason", {
     when() {
         const revoked = invoke("org.moqui.admin.IdentityServices.revoke#AccountAccess", {

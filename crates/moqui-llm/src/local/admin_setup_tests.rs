@@ -164,7 +164,7 @@ fn a_gpu_model_names_the_helper_it_wants_when_that_is_not_here() {
     );
     assert!(note.contains("no newer than the driver"), "{note}");
     // a helper with a CUDA GPU: nothing to say
-    assert_eq!(helper_note(&entry, Some(&[DeviceKind::Cuda(0)]), &none), None);
+    assert_eq!(helper_note(&entry, Some(&["cuda"]), &none), None);
     // installed, but the helper running has no CUDA GPU
     let note = helper_note(&entry, Some(&[]), &some).expect("a note");
     assert!(note.contains("the model helper running has none"), "{note}");
@@ -173,12 +173,17 @@ fn a_gpu_model_names_the_helper_it_wants_when_that_is_not_here() {
     assert!(note.contains("no helper has started yet"), "{note}");
     // a Vulkan model asks for the default helper built with glslc (plans/Candle-Vulkan.md V6)
     let vulkan = entry_with_vulkan();
-    let note = helper_note(&vulkan, Some(&[DeviceKind::Cuda(0)]), &none).expect("a note");
+    let note = helper_note(&vulkan, Some(&["cuda"]), &none).expect("a note");
     assert!(
         note.contains("built where glslc is") && note.contains("the helper running has none"),
         "{note}"
     );
-    assert_eq!(helper_note(&vulkan, Some(&[DeviceKind::Vulkan(0)]), &none), None);
+    assert_eq!(helper_note(&vulkan, Some(&["vulkan"]), &none), None);
+    // a Vulkan GPU on Burn, or an integrated one, is not candle's Vulkan GPU the model keeps up on
+    for other in ["burn-vulkan", "vulkan-integrated"] {
+        let note = helper_note(&vulkan, Some(&[other]), &none).expect("a note");
+        assert!(note.contains("the helper running has none"), "{other}: {note}");
+    }
 }
 
 fn entry_with_vulkan() -> CatalogEntry {

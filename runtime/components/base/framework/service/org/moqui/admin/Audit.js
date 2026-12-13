@@ -12,7 +12,7 @@
 //
 // What is shown of a change. Who and when, the record by its key values, the reason given and the session it was made in,
 // always. Its values before and after only where the registration says show: anything else is a marker (set, changed,
-// cleared), and a field the entity definition encrypts, or whose name reads as a secret, is a marker whatever its
+// cleared, deleted), and a field the entity definition encrypts, or whose name reads as a secret, is a marker whatever its
 // registration says (the entity audit log keeps an encrypted field's values encrypted; a service's own row for a secret
 // holds "(set)", "(replaced)" or "(cleared...)", which are shown as they are). A shown value is plain text of at most
 // valueLength characters with control characters removed; the screen that shows it escapes it.
@@ -328,7 +328,11 @@ function callChangeSource(p) {
                     changedFieldName: projection.changedFieldName
                 },
                 projection.wildcard
-                    ? {exceptFieldNames: projection.otherFields.filter(name => !given.has(keyOf(projection.changedEntityName, name)))}
+                    ? {
+                          exceptFieldNames: projection.otherFields.filter(
+                              name => !given.has(keyOf(projection.changedEntityName, name))
+                          )
+                      }
                     : {}
             )
         ),
@@ -405,7 +409,17 @@ function shown(projection, row, found) {
         const line = lineText(found, valueLength + 1)
         return line.length > valueLength ? line.slice(0, valueLength) + "…" : line
     }
-    const marker = before != null && after != null ? "changed" : after != null ? "set" : before != null ? "cleared" : "recorded"
+    // a delete logs each value the row held (plans/Data-Model-Review.md F6, fault S8)
+    const marker =
+        row.changeOperation === "delete"
+            ? "deleted"
+            : before != null && after != null
+              ? "changed"
+              : after != null
+                ? "set"
+                : before != null
+                  ? "cleared"
+                  : "recorded"
     const changedDate = ms(row.changedDate)
     return {
         auditId: text(row.auditHistorySeqId),

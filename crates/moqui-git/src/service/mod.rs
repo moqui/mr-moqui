@@ -60,7 +60,6 @@ mod wiki_tests;
 pub(crate) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
     rust_service!(map, fetch_repository)?;
     rust_service!(map, fetch_all_repositories)?;
-    rust_service!(map, push_mirror)?;
     rust_service!(map, init_repository)?;
     rust_service!(map, export_repository)?;
     rust_service!(map, import_repository)?;
@@ -203,25 +202,6 @@ fn fetch_repository(
     };
     match provider.fetch(&id) {
         Ok(head) => Ok(out([("headCommitId", head.map_or(Value::Null, Value::string))])),
-        Err(err) => {
-            add_caught(err.message(), &err);
-            Ok(BTreeMap::new())
-        }
-    }
-}
-
-/// `push#GitMirror`: push a repository to its push mirror. Out: `pushResult`, empty when it has none. Needs the
-/// delete right on the repository, as its `GitRepositoryMirror` rows do, or authorization disabled (the rule's async
-/// call).
-fn push_mirror(
-    parameters: &BTreeMap<String, Value>,
-    _facade: &EntityFacade,
-) -> Result<BTreeMap<String, Value>, LibError> {
-    let Some((provider, id)) = hosting::allowed(parameters, "delete") else {
-        return Ok(BTreeMap::new());
-    };
-    match provider.push_mirror(&id) {
-        Ok(done) => Ok(out([("pushResult", done.map_or(Value::Null, Value::string))])),
         Err(err) => {
             add_caught(err.message(), &err);
             Ok(BTreeMap::new())

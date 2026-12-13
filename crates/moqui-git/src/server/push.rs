@@ -28,7 +28,7 @@ use super::{io_error, pack_out, plan};
 use crate::store::GitStore;
 use moqui_core::context::Error;
 
-/// What a push mirror sends when its `pushMirrorRefs` is empty: every branch and tag, under the same names.
+/// What a push mirror sends when its `refPattern` is empty: every branch and tag, under the same names.
 const ALL: [(&str, &str); 2] = [("refs/heads/*", "refs/heads/*"), ("refs/tags/*", "refs/tags/*")];
 
 /// One mapping of local refs to remote ones: a full ref name, or a prefix ending in `*`.
@@ -46,7 +46,7 @@ fn full_name(name: &str) -> String {
     }
 }
 
-/// `pushMirrorRefs`: `from:to` pairs separated by spaces or commas, a name without `refs/` being a branch
+/// A push mirror's ref maps: `from:to` pairs separated by spaces or commas, a name without `refs/` being a branch
 /// (`master:mirror` is `refs/heads/master:refs/heads/mirror`), and `refs/heads/*:refs/heads/*` mapping a prefix.
 /// Empty is every branch and tag.
 pub(crate) fn parse_ref_maps(text: &str) -> Result<Vec<RefMap>, Error> {
