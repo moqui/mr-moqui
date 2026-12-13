@@ -328,6 +328,14 @@ fn a_variant_names_the_device_classes_it_keeps_up_on() {
     assert_eq!(large.keeps_up_on, ["cpu", "cuda", "metal"]);
     assert!(large.keeps_up_on(Some("cuda")) && large.keeps_up_on(Some("cpu")) && large.keeps_up_on(None));
     assert!(!large.keeps_up_on(Some("vulkan")) && !large.keeps_up_on(Some("burn-cpu")));
+    // candle's Vulkan and Burn's are classes of their own
+    let vulkan = Catalog::parse(
+        &catalog(vec![entry("tts-vk", serde_json::json!({"keeps_up_on": ["vulkan"]}))]),
+        "test",
+    )
+    .expect("parses");
+    let vulkan = vulkan.get("tts-vk").expect("vk");
+    assert!(vulkan.keeps_up_on(Some("vulkan")) && !vulkan.keeps_up_on(Some("burn-vulkan")));
 }
 
 #[test]

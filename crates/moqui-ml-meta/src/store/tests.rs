@@ -335,15 +335,30 @@ fn a_gpu_need_counts_the_dtype_the_script_loads_at() {
         "the CPU at f32 as before"
     );
     assert_eq!(
-        device_class("burn", crate::device::DeviceKind::Cuda(0)),
+        device_class("burn", crate::device::DeviceKind::Cuda(0), false),
         Some("burn-cuda")
     );
-    assert_eq!(device_class("candle", crate::device::DeviceKind::Cuda(1)), Some("cuda"));
     assert_eq!(
-        device_class("burn", crate::device::DeviceKind::Vulkan(0)),
+        device_class("candle", crate::device::DeviceKind::Cuda(1), false),
+        Some("cuda")
+    );
+    assert_eq!(
+        device_class("burn", crate::device::DeviceKind::Vulkan(0), false),
+        Some("burn-vulkan")
+    );
+    assert_eq!(
+        device_class("candle", crate::device::DeviceKind::Vulkan(0), false),
         Some("vulkan")
     );
-    assert_eq!(device_class("candle", crate::device::DeviceKind::Auto), None);
+    assert_eq!(
+        device_class("candle", crate::device::DeviceKind::Vulkan(1), true),
+        Some("vulkan-integrated")
+    );
+    assert_eq!(
+        device_class("burn", crate::device::DeviceKind::Vulkan(1), true),
+        Some("burn-vulkan")
+    );
+    assert_eq!(device_class("candle", crate::device::DeviceKind::Auto, false), None);
 }
 
 #[test]
