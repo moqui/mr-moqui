@@ -117,6 +117,12 @@ test("the server's and the device's packages are one list: Download (only on an 
     const { vm, holder, done } = mount();
     try {
         await until(() => row(holder, "P8"), "the list");
+        assert.ok(holder.querySelector(".m-maps-storage").textContent.includes("1.0 MB"));
+        vm.regionQuery = "HARBOR";
+        await Vue.nextTick();
+        assert.equal(row(holder, "P8"), null);
+        vm.regionQuery = "";
+        await Vue.nextTick();
         const harbor = row(holder, "P7");
         assert.ok(harbor.textContent.includes("A newer version is on the server"), harbor.textContent);
         assert.ok(button(harbor, "Open") && button(harbor, "Update"), "installed, and a newer revision on the server");
@@ -143,6 +149,7 @@ test("the server's and the device's packages are one list: Download (only on an 
 });
 
 test("offline, a package opens from the device: it says so and when it was built, its sources as text, searched and saved to", async () => {
+    const beforeOffline = calls.length;
     host.online = false;
     moqui.setOffline(true);
     const { vm, holder, done } = mount();
@@ -157,6 +164,8 @@ test("offline, a package opens from the device: it says so and when it was built
         assert.ok(reads.length > 1 && reads.every((one) => /^bytes=\d+-\d+$/.test(one.range) && one.cache === "no-store"), JSON.stringify(reads.slice(0, 3)));
         assert.equal(vm.mapConfig.packageBase, PACKAGE);
         assert.equal(vm.mapConfig.manifest.package.name, "Harbor");
+        const coverage = holder.querySelector(".m-maps-offline-coverage").textContent;
+        assert.ok(coverage.includes("No offline map tiles") && coverage.includes("Address data") && coverage.includes("Directions unavailable"), coverage);
         const built = holder.querySelector(".m-maps-offline-built").textContent;
         assert.ok(built.includes("Offline") && built.includes("built") && built.includes("2026"), built);
         await until(() => holder.querySelector(".m-maps-offline-source"), "the sources");
@@ -164,6 +173,24 @@ test("offline, a package opens from the device: it says so and when it was built
         assert.ok(sources.textContent.includes("© OpenStreetMap") && sources.textContent.includes("ODbL-1.0"), sources.textContent);
         assert.equal(sources.querySelector("img, a"), null, "an archive's notice is text, never markup");
         assert.equal(window.mapsAttack, undefined);
+        assert.equal(calls.slice(beforeOffline).some(([name]) => name === "list"), false, "offline startup uses device status only");
+        vm.query = "42.35, -71.04";
+        await vm.search();
+        assert.deepEqual(vm.results.map(({lat, lon}) => [lat, lon]), [[42.35, -71.04]]);
+        vm.query = "42.35, 71.04";
+        await vm.search();
+        assert.equal(vm.results.length, 0);
+        assert.ok(vm.error.includes("Outside"));
+        vm.query = "91, 181";
+        await vm.search();
+        assert.ok(vm.error.includes("latitude"));
+        assert.equal(calls.slice(beforeOffline).some(([name]) => name === "addresses"), false);
+        vm.query = "harbor";
+        const previous = vm.search();
+        vm.query = "42.32, -71.03";
+        await vm.search();
+        await previous;
+        assert.equal(vm.results[0].key, "point:0", "a previous request cannot replace new results");
         // a search of the package's own files, within its region, and of its addresses through the host
         vm.query = "ferry";
         await vm.search();
@@ -188,6 +215,11 @@ test("offline, a package opens from the device: it says so and when it was built
         assert.deepEqual([queued[2].label, queued[2].longitude, queued[2].latitude], ["Harbor Café", -71.04, 42.35]);
         await until(() => holder.querySelector(".m-maps-offline-queued"), "the place waiting");
         assert.ok(holder.querySelector(".m-maps-offline-queued").textContent.includes("Waits for the server"));
+        vm.query = "harbor cafe";
+        await vm.search();
+        const cafes = vm.results.filter((result) => result.label === "Harbor Café");
+        assert.equal(cafes.length, 1, "a saved place and a matching listing appear once");
+        assert.ok(cafes[0].key.startsWith("pending:"), "a pending save is available before sync");
         // one held (a sign-in asked for) may be discarded, so it holds up no later place
         host.ops.push({ id: "held1", kind: "map-place", state: "held", payload: { label: "Pier" } });
         await vm.readOutbox();
@@ -199,6 +231,42 @@ test("offline, a package opens from the device: it says so and when it was built
         done();
         host.online = true;
         moqui.setOffline(false);
+    }
+});
+
+test("voice search uses a downloaded model, stops after one turn and ignores cancelled speech", async () => {
+    const previous = moqui.speech;
+    let turn, stops = 0, present = false;
+    window.moquiDesktop.speech = { models: async () => ({ built: true, models: present ? [{ mode: "stt", state: "present" }] : [] }) };
+    moqui.speech = {
+        hear: async ({onTurn}) => { turn = onTurn; return { stop: () => { stops++; } }; },
+        transcribeSamples: async () => "Find Ferry."
+    };
+    moqui.setOffline(true);
+    const {vm, done} = mount();
+    try {
+        await until(() => vm.loaded, "the device list");
+        vm.open(vm.rows.find((entry) => entry.installed));
+        await until(() => vm.mapConfig, "the installed region");
+        await vm.voiceSearch();
+        assert.ok(vm.error.includes("dictation model"));
+        assert.equal(turn, undefined);
+        present = true;
+        await vm.voiceSearch();
+        await turn([]);
+        assert.equal(stops, 1);
+        assert.equal(vm.results[0].label, "Ferry dock");
+        await vm.voiceSearch();
+        await vm.voiceSearch();
+        vm.query = "typed";
+        await turn([]);
+        assert.equal(vm.query, "typed");
+        assert.equal(stops, 2);
+    } finally {
+        done();
+        moqui.setOffline(false);
+        moqui.speech = previous;
+        delete window.moquiDesktop.speech;
     }
 });
 
@@ -246,13 +314,25 @@ test("the shell's Maps entry opens Browse when the server answers and the offlin
     assert.deepEqual(shown, ["/qapps/maps/Offline"], "offline the offline screen; nothing for an account without the Maps app");
     // the drawer's Maps entries only for an account with the Maps app
     const computed = moqui.bundledComponent("Shell/Root").computed;
+    const apps = [{ path: "/qapps/maps" }, { path: "/qapps/Map" }, { path: "/qapps/Other" }];
+    assert.deepEqual(computed.drawerApps.call({ apps, mapsOn: true }), [apps[2]]);
+    assert.equal(computed.mapsApp.call({ apps }).path, "/qapps/Map");
+    methods.openMaps.call(shell(false, apps[1]));
+    assert.deepEqual(calls.filter((call) => call[0] === "openRemote").pop(), ["openRemote", "/qapps/Map"]);
     const drawer = (apps) => computed.mapsOn.call({ componentOf: () => ({}), mapsApp: computed.mapsApp.call({ apps }) });
     assert.equal(drawer([{ name: "maps", path: "/qapps/maps" }]), true);
     assert.equal(drawer([{ name: "boss", path: "/qapps/boss" }]), false);
     methods.openApp.call(shell(true, { path: "/qapps/maps" }), { name: "maps", path: "/qapps/maps" });
     assert.equal(shown.pop(), "/qapps/maps/Offline", "the Maps app offline is the offline screen");
+    methods.openApp.call(shell(true, { path: "/qapps/Map" }), { path: "/qapps/Map/Explore" });
+    assert.equal(shown.pop(), "/qapps/maps/Offline", "a map shortcut also opens the device screen");
     methods.openApp.call(shell(true, null), { name: "boss", path: "/qapps/boss" });
     assert.equal(shown.pop(), "/qapps/boss", "another app is its page");
+    const start = shell(true, { path: "/qapps/Map" });
+    start.startPath = "/qapps/Map/Explore";
+    methods.goHome.call(start);
+    assert.equal(start.startWaiting, false);
+    assert.equal(shown.pop(), "/qapps/maps/Offline", "a standalone launch needs no remote start screen");
     // the route of the offline screen is the shell's own
     const route = methods.route.call({ commsRel: "BasicComms", componentOf: (view) => (view === "maps" ? {} : null) }, "/qapps/maps/Offline");
     assert.deepEqual([route.view, route.pathList], ["maps", ["maps", "Offline"]]);

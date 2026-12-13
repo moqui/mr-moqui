@@ -133,9 +133,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-separator spaced></q-separator>
             </template>
             <!-- a build with a start screen (state.startPath) is that one app: no list of the others -->
-            <template v-if="!startPath">
             <!-- Maps (plans/archive/Maps-Offline.md §2.5): Browse when the server answers, the offline screen when it does not -->
-            <template v-if="mapsOn">
+            <template v-if="mapsOn && (!startPath || mapStart)">
                 <q-item-label header>{{t('Maps')}}</q-item-label>
                 <q-item clickable class="m-shell-maps" @click="openMaps">
                     <q-item-section avatar><q-icon name="sym_o_map"></q-icon></q-item-section>
@@ -148,8 +147,9 @@ along with this software (see the LICENSE.md file). If not, see
                 </q-item>
                 <q-separator spaced></q-separator>
             </template>
-            <q-item-label header>{{t('Applications')}}</q-item-label>
-            <q-item v-for="app in apps" :key="app.name" clickable @click="openApp(app)">
+            <template v-if="!startPath">
+            <q-item-label v-if="drawerApps.length || !apps.length" header>{{t('Applications')}}</q-item-label>
+            <q-item v-for="app in drawerApps" :key="app.name" clickable @click="openApp(app)">
                 <q-item-section avatar>
                     <m-menu-icon v-if="app.imageType === 'icon' && app.image" :name="app.image"></m-menu-icon>
                     <q-icon v-else name="sym_o_apps"></q-icon>
@@ -451,7 +451,7 @@ const VIEW_TITLES = { chat: 'Chat', mail: 'Mail', compose: 'New message', call: 
 const MAPS_OFFLINE = 'Shell/MapsOffline';
 const MAPS_OFFLINE_PATH = 'maps/Offline';
 const MAPS_BROWSE = '/qapps/maps/Browse';
-const isMapsApp = (app) => /^\/(?:qapps|apps)\/maps(?:\/|$)/.test(String((app && app.path) || ''));
+const isMapsApp = (app) => /^\/(?:qapps|apps)\/maps?(?:\/|$)/i.test(String((app && app.path) || ''));
 // The palette's Recent and Saved finds (as m-qapps-root's from its history and menu data): the server's screens this
 // account opened in app windows, newest first, each {url, title, finds: [{title, subtitle, url}]}, at most RECENT_MAX,
 // kept in this account's browser storage (moqui.scopedKey, cleared with the account's data). A screen's title and saved
@@ -822,7 +822,9 @@ module.exports = {
         // server's Maps app (its shellData's apps, which the store keeps for offline use): one without it sees no Maps
         // entry, and the offline screen saves no place for it
         mapsOn() { return !!(host() && host().packages && this.componentOf('maps') && this.mapsApp); },
-        mapsApp() { return this.apps.find(isMapsApp) || null; },
+        mapsApp() { return this.apps.find((app) => /^\/(?:qapps|apps)\/map(?:\/|$)/i.test(app.path)) || this.apps.find(isMapsApp) || null; },
+        mapStart() { return isMapsApp({ path: this.startPath }); },
+        drawerApps() { return this.mapsOn ? this.apps.filter((app) => !isMapsApp(app)) : this.apps; },
         // the comms screens this shell shows itself, in the drawer
         commsItems() {
             return [{ key: 'chat', view: 'chat', icon: 'sym_o_chat', label: t('Chat'), link: this.commsLink + '/Chat' },
@@ -1140,7 +1142,7 @@ module.exports = {
         openMaps() {
             if (!this.mapsApp) return;
             if (this.isOffline) { this.setUrl('/qapps/maps/Offline'); return; }
-            this.openWindow(MAPS_BROWSE);
+            this.openWindow(/^\/(?:qapps|apps)\/maps\/?$/i.test(this.mapsApp.path) ? MAPS_BROWSE : this.mapsApp.path);
         },
         // an app of the drawer: its page in an app window; Maps offline is the offline screen
         openApp(app) {
@@ -1231,6 +1233,11 @@ module.exports = {
         goHome() {
             this.view = null; this.currentPathList = []; this.currentParameters = {}; this.backStack = []; this.activeContainers = {};
             this.startReplaced = null;
+            if (this.isOffline && this.mapsOn && isMapsApp({ path: this.startPath })) {
+                this.startWaiting = false;
+                this.setUrl('/qapps/maps/Offline', null, null, false);
+                return;
+            }
             this.startWaiting = !!this.startPath && !this.route(this.startPath) && this.isOffline;
             if (this.startPath && !this.startWaiting) this.setUrl(this.startPath, null, null, false);
         },
