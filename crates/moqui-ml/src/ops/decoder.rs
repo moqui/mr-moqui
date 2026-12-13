@@ -158,17 +158,27 @@ impl DecoderLayer {
         let v = qkv.pop().unwrap_or_else(|| unreachable!());
         let k = qkv.pop().unwrap_or_else(|| unreachable!());
         let q = qkv.pop().unwrap_or_else(|| unreachable!());
-        let mut q = q.reshape((b, t, heads, d)).map_err(e)?;
-        let mut k = k.reshape((b, t, kv, d)).map_err(e)?;
         let v = v.reshape((b, t, kv, d)).map_err(e)?;
-        if let (Some(qn), Some(kn)) = (&self.q_norm, &self.k_norm) {
-            q = rms_norm(&q, Some(qn), self.eps)?;
-            k = rms_norm(&k, Some(kn), self.eps)?;
-        }
-        let cos = step.cos.to_dtype(q.dtype()).map_err(e)?;
-        let sin = step.sin.to_dtype(q.dtype()).map_err(e)?;
-        let q = rope(&q.transpose(1, 2).map_err(e)?, &cos, &sin, step.style, step.layout)?;
-        let k = rope(&k.transpose(1, 2).map_err(e)?, &cos, &sin, step.style, step.layout)?;
+        let (q, k) = match self.norm_rope_fused(&q, &k, step, b, t)? {
+            Some((q, k)) => {
+                let q = q.reshape((b, t, heads, d)).and_then(|q| q.transpose(1, 2));
+                let k = k.reshape((b, t, kv, d)).and_then(|k| k.transpose(1, 2));
+                (q.map_err(e)?, k.map_err(e)?)
+            }
+            None => {
+                let mut q = q.reshape((b, t, heads, d)).map_err(e)?;
+                let mut k = k.reshape((b, t, kv, d)).map_err(e)?;
+                if let (Some(qn), Some(kn)) = (&self.q_norm, &self.k_norm) {
+                    q = rms_norm(&q, Some(qn), self.eps)?;
+                    k = rms_norm(&k, Some(kn), self.eps)?;
+                }
+                let cos = step.cos.to_dtype(q.dtype()).map_err(e)?;
+                let sin = step.sin.to_dtype(q.dtype()).map_err(e)?;
+                let q = rope(&q.transpose(1, 2).map_err(e)?, &cos, &sin, step.style, step.layout)?;
+                let k = rope(&k.transpose(1, 2).map_err(e)?, &cos, &sin, step.style, step.layout)?;
+                (q, k)
+            }
+        };
         let v = v.transpose(1, 2).map_err(e)?;
         let (past, k, v) = match cache.as_deref_mut() {
             Some(c) => {
@@ -184,13 +194,16 @@ impl DecoderLayer {
                 .transpose(1, 2)
                 .and_then(|o| o.reshape((b, t, heads * d)))
                 .map_err(e)?;
-            let a = h.add(&self.o.forward(&o)?).map_err(e)?;
+            let a = self.o.forward_add(&o, h)?;
             let y = rms_norm(&a, self.post_norm.as_ref(), self.eps)?;
             let mut gu = linear_many(&y, &[&self.gate, &self.up])?;
             let up = gu.pop().unwrap_or_else(|| unreachable!());
             let gate = gu.pop().unwrap_or_else(|| unreachable!());
-            let m = self.act.apply(&gate).and_then(|g| g.mul(&up)).map_err(e)?;
-            a.add(&self.down.forward(&m)?).map_err(e)
+            let m = match silu_mul_fused(self.act, &gate, &up).map_err(e)? {
+                Some(m) => m,
+                None => self.act.apply(&gate).and_then(|g| g.mul(&up)).map_err(e)?,
+            };
+            self.down.forward_add(&m, &a)
         };
         let out = rest();
         if out.is_err() {
@@ -200,6 +213,104 @@ impl DecoderLayer {
         }
         out
     }
+}
+
+impl DecoderLayer {
+    /// On a Vulkan GPU, the per-head norms and rotation of the projections `q (b, t, heads * d)` and `k (b, t, kv * d)`
+    /// in one call (candle's `qk_norm_rope_cos_sin`, where four take them otherwise): `q (b * t, heads, d)` and `k (b *
+    /// t, kv, d)`. None where it does not apply: another device or engine, no per-head norms, interleaved rotation or
+    /// Hugging Face's full-width angles, a dtype but f32.
+    fn norm_rope_fused(
+        &self,
+        q: &Tensor,
+        k: &Tensor,
+        step: &Step,
+        b: usize,
+        t: usize,
+    ) -> Result<Option<(Tensor, Tensor)>> {
+        let (Some(qn), Some(kn)) = (&self.q_norm, &self.k_norm) else {
+            return Ok(None);
+        };
+        if step.style != RopeStyle::Half || step.layout != CosSinLayout::Pairs {
+            return Ok(None);
+        }
+        let candles = (
+            q.as_candle(),
+            k.as_candle(),
+            qn.as_candle(),
+            kn.as_candle(),
+            step.cos.as_candle(),
+            step.sin.as_candle(),
+        );
+        let (Some(qc), Some(kc), Some(qnc), Some(knc), Some(cos), Some(sin)) = candles else {
+            return Ok(None);
+        };
+        if !qc.device().is_vulkan() || qc.dtype() != candle_core::DType::F32 || kc.dtype() != candle_core::DType::F32 {
+            return Ok(None);
+        }
+        // the angles a row of each new position, (t, n) for one sequence or (b, t, n)
+        let rows = b * t;
+        let n = *cos.dims().last().unwrap_or(&0);
+        let flat = |x: &candle_core::Tensor| -> Option<candle_core::Tensor> {
+            let ok = match x.dims() {
+                [tt, _] => b == 1 && *tt == t,
+                [bb, tt, _] => *bb == b && *tt == t,
+                _ => false,
+            };
+            ok.then(|| {
+                x.reshape((rows, n))
+                    .and_then(|x| x.to_dtype(candle_core::DType::F32))
+                    .ok()
+            })
+            .flatten()
+        };
+        let (Some(cos), Some(sin)) = (flat(cos), flat(sin)) else {
+            return Ok(None);
+        };
+        if 2 * n > self.head_dim || sin.dims() != cos.dims() {
+            return Ok(None);
+        }
+        let operands = [("q", q), ("k", k)];
+        let fail = |err: candle_core::Error| Error::op(OP, &operands, err);
+        let qc = qc.reshape((rows, self.heads * self.head_dim)).map_err(fail)?;
+        let kc = kc.reshape((rows, self.kv_heads * self.head_dim)).map_err(fail)?;
+        let qnc = qnc.to_dtype(candle_core::DType::F32).map_err(fail)?;
+        let knc = knc.to_dtype(candle_core::DType::F32).map_err(fail)?;
+        let (qo, ko) = candle_nn::fused::qk_norm_rope_cos_sin(
+            &qc,
+            &kc,
+            &qnc,
+            &knc,
+            &cos,
+            &sin,
+            self.heads,
+            self.kv_heads,
+            self.eps as f32,
+        )
+        .map_err(fail)?;
+        let qo = Tensor::from_candle(qo).op(OP, &operands)?;
+        let ko = Tensor::from_candle(ko).op(OP, &operands)?;
+        Ok(Some((qo, ko)))
+    }
+}
+
+/// `silu(gate) * up` in one call on a Vulkan GPU (candle's fused `silu_mul`) for SiLU's MLP in f32; None otherwise.
+fn silu_mul_fused(act: Activation, gate: &Tensor, up: &Tensor) -> tensor::Result<Option<Tensor>> {
+    if act != Activation::Silu {
+        return Ok(None);
+    }
+    let (Some(g), Some(u)) = (gate.as_candle(), up.as_candle()) else {
+        return Ok(None);
+    };
+    if !g.device().is_vulkan()
+        || g.dtype() != candle_core::DType::F32
+        || u.dtype() != candle_core::DType::F32
+        || g.shape() != u.shape()
+    {
+        return Ok(None);
+    }
+    let m = candle_nn::fused::silu_mul(g, u).map_err(tensor::Error::from)?;
+    Tensor::from_candle(m).map(Some)
 }
 
 /// Attention of `q (b, h, t, d)` over all the keys and values, in chunks of `chunk` queries for a long prefill: chunk
