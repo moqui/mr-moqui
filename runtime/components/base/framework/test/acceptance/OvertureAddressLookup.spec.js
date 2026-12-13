@@ -211,16 +211,22 @@ feature("central Florence's addresses import, the local geocoder passes its test
 feature("part of Boston's Back Bay imports with its units, and its lookups match the ZIP code and the unit", {
     when() {
         const imported = importRegion("boston")
+        // Test the provider against this import even when Florence failed.
+        const tested = invoke("org.moqui.admin.ConfigurationServices.test#Connection", {
+            adapterKey: "mapProvider",
+            connectionKey: PROVIDER
+        })
         const found = lookups("boston")
-        results.boston = {import: imported.outcome, lookups: found}
-        return {imported, found}
+        results.boston = {import: imported.outcome, tested: !!tested.passed, lookups: found}
+        return {imported, tested, found}
     },
-    then({imported, found}) {
+    then({imported, tested, found}) {
         imported.started.error == ""
         imported.run.releaseVersion == releaseVersion
         imported.run.statusId == "OviActive"
         imported.run.rowsKept > 1000
         imported.run.countryCodes == "US"
+        tested.passed == true
         found[0].candidates[0].precision == "GPP_ADDRESS_MATCH"
         found[0].candidates[0].label.includes("02115")
         found[1].candidates[0].precision == "GPP_ADDRESS_MATCH"
