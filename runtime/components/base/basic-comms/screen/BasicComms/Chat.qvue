@@ -4271,6 +4271,7 @@ const chatRoom = {
                     if (wasAtBottom || event.senderUserId === me) this.scrollToBottom();
                     else if (event.type === 'message') this.newBelow++;
                 });
+                else if (wasAtBottom && mainTimeline && !isRow) this.$nextTick(() => this.keepAtBottom());
             }
             if (this.side === 'thread' && this.threadView.rootSeq != null) {
                 const before = this.threadView.events.length;
