@@ -78,14 +78,14 @@ impl EngramTable {
                 format!("{name} has shape {:?}, not two dims", info.shape),
             ));
         };
-        Self::from_parts(
-            path,
-            file,
-            content.tensor_data_offset + info.offset,
-            info.ggml_dtype,
-            *row_elems,
-            *rows as u64,
-        )
+        // checked: the offset is the file's (candle's reader refuses one past the file's end, upstream #3583)
+        let Some(data_offset) = content.tensor_data_offset.checked_add(info.offset) else {
+            return Err(Error::format(
+                path,
+                format!("{name}'s offset {} overflows", info.offset),
+            ));
+        };
+        Self::from_parts(path, file, data_offset, info.ggml_dtype, *row_elems, *rows as u64)
     }
 
     /// A table whose rows start at `data_offset` in `file`.
