@@ -12,12 +12,14 @@ packages were read too, because decision Q8 merges them here.
 ## 1. Summary
 
 - Locks (Q8): the ten are three mechanisms. Five, and a sixth found in a counter table, are one lease and merge into
-  `NamedLock`; two only lock a row for a transaction; three are a schedule's state with a lease and do not merge whole.
+  `NamedLock`; `CallLimitLock` and `LlmQuotaLock`, and the comms read's `LocationShareOwner`, only lock a row for a
+  transaction and use the same table; three are a schedule's state with a lease and do not merge whole.
 - Counters (Q8): `AccountAttempt` already is the general counter (about 20 callers); the three day counters fit it,
   the two voice failure entities are block lists and stay.
 - R8: one framework `OperationReceipt` for `OperationResult` and `ClientRequestRef`, which Mantle uses;
   `PostingOperation` shrinks to an extension. Keep the T5 fixes for `DeviceCredential` and `RecoveryAction`.
 - Q1 and R18 revised. Give memberships and grants sequenced ids and keep all effective periods. Seed ids are stable.
+  Their security rules read old key columns and must read the stored row before the key changes (§2).
 - S8 added deletes and change grouping. The remaining audit work is named identity and dependent readers.
 - Use the rate type from #21. Extend compatibility checks to ordered keys, and classify runtime state under R19.
 - Largest work: the lock module (9 Rust modules), the receipt (about 60 files), the two authorization keys.
@@ -38,7 +40,7 @@ No other dated association is in these packages (`ScreenPathAlias` is the conten
 
 | Reader | Where | How |
 |---|---|---|
-| A session's groups | `crates/moqui-core/src/user/authz.rs:1090-1110` | All rows of the user, kept where `membership_open(row, now)`; cached on the session. `membership_open` reads a row with no `fromDate` as closed (`:1288-1294`): with the date an ordinary field it must read an empty one as open. |
+| A session's groups | `crates/moqui-core/src/user/authz.rs:1090-1110` | All rows of the user, kept where `membership_open(row, now)`; cached on the session. `membership_open` reads a row with no `fromDate` as closed (`:1288-1294`). That stays: see "Dates" below. |
 | Presenter and delegation checks | `authz.rs:1343-1378`, `:1401-1440` | The user's rows and each group's grants, open now. |
 | Permissions, preferences | `user/withhold.rs:366-390`, `:628`; `user/preference.rs:176`, `:295-301`; `user/device.rs:436` | By `userId` or `userGroupId`, as of the effective time. |
 | Security checks, SSO | `service/security_checks.rs:139`, `:341`, `:428-462`; `service/sso.rs:892-903`, `:1086-1090` | By one side, now. |
@@ -64,6 +66,24 @@ No other dated association is in these packages (`ScreenPathAlias` is the conten
 **R18.** Earlier rows remain queryable. `AuthzHistory` records changes. It cannot activate a scheduled grant.
 End the selected row by id, including in `crates/moqui-core/src/service/sso.rs:853–878`. Preserve future grants
 when ending current ones. Serialize exclusive periods by the business match, including simultaneous first grants.
+
+**The security rules read the old key columns.** Change them in the same commit as the key.
+
+| Rule or reader | What it does today | With one id as the key |
+|---|---|---|
+| `UserGroupMemberPrivileged`, `UserGroupPermissionSealed` (`entity/Security.eecas.xml:16-19`, `:27-30`), on create, update and delete, before the write | Check `userGroupId` or `userPermissionId` from the written value | `delete_entity` sets only key fields (`service/call.rs:2063-2069`), so the rule gets an empty id, and the checks pass an empty id (`service/security_checks.rs:67`, `:95`). Anyone who may delete the entity could delete a privileged membership or a sealed grant. |
+| `UserGroupMemberSealed` (`Security.eecas.xml:22-26`) | Skips the check for a change that only ends a membership sooner, by the stored `thruDate` | The user and the group are no longer key fields. Pointing an ended row at another user or group would pass as "ends sooner". |
+| `fw/admin/AccessHistory.js:18`, `KEYS` | The key fields of each entity it records | Record the id and the named business columns. |
+| `ForumTrackingGroupChange` (mr-mantle `entity/ForumTracking.eecas.xml:3`), on delete too | Refreshes the tracking of `userId` | Empty on a delete by id: the account's tracking is not refreshed. |
+
+Make `userGroupId`, `userId` and `userPermissionId` `create-only` on both entities. Give the rules `get-entire-entity`
+or have them read `originalValue`, and have the checks refuse an empty id instead of passing it. Test as a user
+without the grant: delete by id, reopen an ended row, and point a row at another user, group and permission.
+
+**Dates.** `fromDate` is `not-null` on both entities. Rust's session read takes a row with no start as closed, while
+date finds and `security_checks.rs:501` take it as open; a missing date must not become a live grant. The same
+function in `security_checks.rs` counts the end instant as inside the period (`:512`), where the session read and date
+finds do not. Use one function with the end outside, so a row and its successor are never both open.
 
 **Stable seed identity.** The review found 1,783 XML declarations in 51 files representing 1,733 complete source
 keys. Memberships account for 529 declarations and 528 keys. Permissions account for 1,254 and 1,205. The
@@ -151,9 +171,16 @@ fields are four groups, three of which are written by a loop and not by the pers
 | Extension keyed by `appInstanceId` | Fields | Why apart |
 |---|---|---|
 | `AppInstanceObserved` | `observedState`, `observedHealth`, `observedDate`, `sealState`, `sealCheckedDate`, `sealedSince`, `linkState`, `linkCheckedDate`, `schemaHash`, `imageDigest`, `componentCommits`, `clusterMembers` | Recomputed by the monitor (`crates/moqui-instance/src/monitor.rs`, 7 mentions; `lifecycle.rs`, 10; `fleet.rs`, 5): the derived values of D4 on a row whose other fields are configuration and audit logged. |
-| `AppInstanceLink` | `pairingTokenHash`, `pairingTokenExpires`, `linkKeyFingerprint`, `linkBundleKey`, `linkPairedDate`, `linkAddress`, `linkSignPublic`, `sshAddress`, `sshUser`, `sshHostKey` | The pairing of the parent with the instance: a one-use token and pinned keys (`crates/moqui-instance/src/link.rs`). |
+| `AppInstancePairing` (not `AppInstanceLink`, the name of a retired Java entity with another key, [4](#4-parallel-legacy-and-new-models)) | `pairingTokenHash`, `pairingTokenExpires`, `linkKeyFingerprint`, `linkBundleKey`, `linkPairedDate`, `linkAddress`, `linkSignPublic`, `sshAddress`, `sshUser`, `sshHostKey` | The pairing of the parent with the instance: a one-use token and pinned keys (`crates/moqui-instance/src/link.rs`). |
 | `AppInstanceSeal` | `approverSet`, `bootstrapDate`, `unsealProofKey`, `unsealProofTrust`, `recoverySetId`, `sealBundleDate`, `sealBundleHash`, `unsealKeyPublic`, `unsealKeySignature`, `unsealKeyExpires`, `unsealAddresses` | Sealed-secrets state of the instance. |
 | stays on `AppInstance` | `instanceKindId`, `environmentId`, `clusterId`, `hostPort`, `networkName`, `tlsCertificate`, `databaseName`, `databaseUser`, `desiredStateEnumId` | What a person sets. |
+
+**Protection by name.** `AppInstance`, `UserLoginKey` and `DeviceCredential` are guarded by their entity names, in
+`sensitive.rs` (`crates/moqui-entity/src/entity`) and `GUARDED_ENTITIES`
+(`crates/moqui-core/src/service/mesh_admin.rs:1646`). A new entity that takes their fields is on neither list, and the
+generic REST paths and tools could write pinned keys, token hashes or an approver set. Every extraction, merge and
+rename here and in D4 adds its entry to `sensitive.rs`, `mesh_admin.rs`, `fence.rs` and `cache.rs` as its source has
+it. F1 checks this from a list of what came from what.
 
 The grouping is from the field names and the modules that name them; the writers were not read field by field. The
 entity is legacy only in name: Java's ten fields were a Docker launcher's, and four of them are gone
@@ -283,8 +310,8 @@ The other operation keys of the domain:
 
 | Entity | Field | Unique index | How a retry is made safe | Race |
 |---|---|---|---|---|
-| `DeviceCredential` | `operationKey` `text-medium` | No (`DEVICE_CRED_OPKEY` is plain, `entity/SecurityEntities.xml:586`) | A find, then a create (`fw/admin/Devices.js:245-252`, `:296`) | **Yes**: two requests with one key register two devices. Use the receipt. |
-| `RecoveryAction` | `idempotencyKey` `text-medium`, a hash of the decision | No | A find, then a create in a transaction of its own (`crates/moqui-report/src/recovery/execute.rs:150-174`) | **Yes** for an escalation, which takes no scope lease (`:157-158`); other actions are serialized by the lease. A unique index now. |
+| `DeviceCredential` | `operationKey` `text-medium` | Yes since T5 (`DEVICE_CRED_OPKEY_UQ`, `entity/SecurityEntities.xml:587`) | A find, then a create (`fw/admin/Devices.js:245-252`, `:296`); the index refuses the second | No. Use the receipt, and keep the index until it does. |
+| `RecoveryAction` | `idempotencyKey` `text-medium`, a hash of the decision | Yes since T5 (`MON_ACTION_IDEM_UQ`, `entity/MonitorEntities.xml:257`) | A find, then a create in a transaction of its own (`crates/moqui-report/src/recovery/execute.rs:150-174`); a racing action answers the first row | No. |
 | `TransferItem` | `operationKey` `text-medium` | No | Not read. | Not checked. |
 | `EdgeQueueItem` | `idempotencyKey`, `not-null` | Yes | The insert. | No. |
 | `EmailMessage` (the content read's) | `clientRef` with `fromUserId`, a plain index (`entity/BasicEntities.xml:760`) | No | Not read. | Not checked. |
@@ -321,6 +348,8 @@ What each does, from the code that takes and releases it:
 | `ServiceParameterSemaphore [serviceName, parameterValue]` (legacy) | Conditional insert or update on a reserve connection (`crates/moqui-core/src/service/semaphore.rs:119-146`, `:151-215`); cleared when the call ends (`:90`) | None stored: `lockTime` plus the service's `semaphore-ignore` (`:218-235`; `service/define.rs:303-305`) | `lockThread` | **Lease** (expiry worked out) |
 | a share's zip build, in **`AccountAttempt`** | A row `share-zip-claim:{...}` read for update, `expiresAt` five minutes on (`fw/resource/FileServices.xml:3322-3337`) | `expiresAt` | `attemptCount` 1 | **Lease**, kept in the counter table |
 | `CallLimitLock [lockKey]`, one row `all` | `find ... forUpdate`, held to the end of the caller's transaction (`fw/call/Voice.js:338-345`) | None | `lastLockedDate`, set once at creation | **Transaction lock** |
+| `LocationShareOwner [ownerUserId]` (the comms read's) | The owner's row read for update while the owner's shares and audiences change (`fw/maps/LocationShares.js`, `OWNER_LOCK`) | None | `createdDate` | **Transaction lock** |
+| `GitRepository.gcLeaseOwner`, `gcLeaseUntil`; `EmailAccount.syncLockedBy`, `syncLockedUntil` (the content read's) | A lease kept on a configuration row; the mail one by a conditional update in its own transaction (`crates/moqui-mail/src/sync.rs:1002-1020`). The git one was not read. | A date-time, the member's clock for mail | Nothing: the rest of the row is configuration | **Lease** |
 | `LlmQuotaLock [lockKey]`: `user:{id}`, `client:{id}` | Created when missing, then read for update in a short transaction (`crates/moqui-llm/src/usage.rs:1161-1172`) | None | Nothing. On the read fence's allowed list and the sim's production list (`crates/moqui-entity/src/entity/fence.rs:79`, `cache.rs:377`). | **Transaction lock** |
 | `ServiceJobRunLock [jobName]` (legacy; three fields added) | One conditional statement sets `jobRunId`, `lastRunTime`, `instanceId` and `leaseExpireDate` where the lock is absent, free or held by a named run (`crates/moqui-core/src/service/jobs.rs:2137-2202`); the leases of a process's runs renewed in one update (`service/job_lease.rs:202-253`) | `leaseExpireDate`, date-time, the database's clock; the job's `expireLockTime` an upper bound (`jobs.rs:600-607`) | **`lastRunTime`**, which is what says the job ran and when it is next due (`jobs.rs:517-520`, `:1644`); **`runCount`**, the count `repeatCount` is checked against when success rows are not kept (`jobs.rs:2030-2074`); `jobRunId`, a foreign key | **State with a lease** |
 | `ScreenScheduledLock [screenScheduledId]` (legacy; two fields added) | Read for update with the schedule; refused when not due by `lastRunTime` or still running (`crates/moqui-report/src/schedule.rs:1296-1331`) | `reportRunningUntil`, **an integer of milliseconds**, ten minutes (`:1329`) | **`lastRunTime`** (the cron check, `:1312-1318`; Java's only field, still read by `fw/impl/ScreenServices.xml:31-33`, `:78-86`); `reportRunId` the token | **State with a lease** |
@@ -331,13 +360,14 @@ What each does, from the code that takes and releases it:
 and stay, with the names aligned.
 
 So five entities and one stray are the same mechanism, written five times with three clocks and two types for the
-expiry; two are a different, simpler one; three are not locks alone.
+expiry, and two more leases sit on configuration rows; three are a different, simpler one; three are not locks alone.
+**This table and the caller table below are the one list of lock scopes.** The content and comms files refer to it.
 
 **`moqui.server.NamedLock`**, `cache="never"`:
 
 | Field | Type | |
 |---|---|---|
-| `lockScope` | `id`, key | Code-owned: `EdgeSender`, `AcmeOrder`, `GitLease`, `MonitorScope`, `ServiceSemaphore`, `ShareZip`, `CallLimit`, `LlmQuota`. A lock of one kind is never taken as another, and a screen lists by kind. |
+| `lockScope` | `id`, key | Code-owned: `EdgeSender`, `AcmeOrder`, `GitLease`, `MonitorScope`, `ServiceSemaphore`, `ShareZip`, `GitCollect`, `MailSync`, `CallLimit`, `LlmQuota`, `LocationOwner`. A lock of one kind is never taken as another, and a screen lists by kind. |
 | `lockKey` | `text-medium`, key | What is locked. A semaphore's is its name and the parameter's value, hashed past 255 (two `text-medium` parts today). |
 | `leaseOwner` | `text-medium` | The member's `instanceId` (so "its holder is no longer a live member" can free it, as the job lock does); empty when free. |
 | `leaseToken` | `text-medium` | Made at each new claim, kept through renewals: what a writer checks before it writes, and what a take within one process tells itself apart by (`GitLease.holderId`). |
@@ -346,7 +376,7 @@ expiry; two are a different, simpler one; three are not locks alone.
 
 One module (proposed `moqui_core::cluster::lock`) with `claim`, `renew`, `check`, `release`, `holder`, by the
 conditional update committed at once that `GitLease` and the job lock use (it holds on every database and inside any
-caller's transaction), and `lock_in_transaction` for the two that only need the row lock.
+caller's transaction), and `lock_in_transaction` for the three that only need the row lock.
 
 | Caller | Changes to |
 |---|---|
@@ -356,8 +386,14 @@ caller's transaction), and `lock_in_transaction` for the two that only need the 
 | `moqui-report/src/lock.rs`, `recovery/execute.rs:160` | `claim("MonitorScope", scope, ...)`; the integer becomes a date-time. |
 | `moqui-core/src/service/semaphore.rs` | `claim("ServiceSemaphore", name and value, owner, semaphore-ignore)`: the expiry is stored where it is worked out today. |
 | `fw/resource/FileServices.xml:3322-3345` | A lock, out of `AccountAttempt`; it needs a script member for a named lock (`ec.service` or `ec.factory`, to be added to the JS reference). |
-| `fw/call/Voice.js:338-345`; `moqui-llm/src/usage.rs:1161-1172` | `lock_in_transaction`. `NamedLock` then takes `LlmQuotaLock`'s place on the fence and sim lists, which lets a fenced tool write any lock row: a point for the security review, and a reason to leave these two as they are if it objects. |
+| The repository collection lease in `moqui-git`; `moqui-mail/src/sync.rs:1002-1082` | `claim("GitCollect", repositoryId, ...)`, `claim("MailSync", emailAccountId, ...)`: the two leases leave the configuration rows, which they rewrite today (D4, R33). |
+| `fw/call/Voice.js:338-345`; `moqui-llm/src/usage.rs:1161-1172`; `fw/maps/LocationShares.js` | `lock_in_transaction`. The fence and sim lists name `LlmQuotaLock` today. In its place they name `NamedLock` with the scope `LlmQuota`, not the whole entity, or a read tool under the fence could take any lock. If the lists cannot name a scope, `LlmQuotaLock` stays an entity. |
 | Name lists in Rust | `fence.rs:79`, `cache.rs:377`, `sensitive.rs` (`AcmeOrderLock`), `mesh_admin.rs:1692` (`GitLease`). |
+
+**Cleaning.** A released lease's row stays with no owner and is reused, except where the key is one of many short-lived
+ones: `ShareZip`, `AcmeOrder` and `MonitorScope` rows are deleted at release. One job deletes rows of those scopes whose
+lease expired over a day ago, since a crash leaves them. Today the attempt purge does that for a share's zip claim, and
+the move takes the claim out of its reach.
 
 **The three that do not merge whole.** Each row is a schedule's memory (`lastRunTime`, `runCount`, `lastEvaluated`)
 that must outlive every lease, checked and written in the statement or the row lock that takes the lease: "is it due"
@@ -376,10 +412,11 @@ had by a view over the four tables.
 | `SmsSendCount [counterKey, dayDate]` | A UTC day, `text-short` | Texts of a user, of all, of the system, of a number's promotions; reserved and given back by plus and minus one (`fw/call/SmsSpam.js:195`; `Sms.js`, `SmsRoom.js:156`) | `lastSentDate` | Yes |
 | `ChatBridgeMediaDay [chatBridgeId, dayDate]` | A UTC day, `text-short` | Bytes (`crates/moqui-core/src/service/chat_bridge_web.rs:686-757`) | `lastDate` | Yes |
 | `MapProviderDayCount [providerId, countDate]` | A UTC day, a `date` | Requests, refused at the limit under the row's lock (`fw/maps/MapGeocoders.js:464-473`) | A relationship to `MapProvider` | Yes; the foreign key goes |
+| `GitReviewRefusal` (the content read's) | An hour | A row per refusal, rows over two hours old removed | Nothing | Yes |
 | `VoiceAuthFailure [sourceAddress]` | Rolling: one row per source, the count reset in place when the window passed (`fw/call/Voice.js:1069-1090`) | Failed SIP digests | **`blockedUntilDate`**, `lastUsername`, `alertedDate`; listed for admins (`:1687-1694`), cleared by one (`:1697-1703`), handed to the SIP engines (`:964-966`), searched by a prefix and capped by rows per hour (`:1004-1007`, `:1070-1071`) | **No**: a block list |
-| `VoicemailPinFailure [failureKey]` | Rolling, as above (`fw/call/Voicemail.js:583-597`) | Wrong PINs | `blockedUntilDate`; purged by `lastFailureDate` (`:865-866`) | **No**: the same block list without two fields |
+| `VoicemailPinFailure [failureKey]` (and the same three facts as columns of `VoicemailBox`) | Rolling, as above (`fw/call/Voicemail.js:583-597`) | Wrong PINs | `blockedUntilDate`; purged by `lastFailureDate` (`:865-866`) | **No**: the same block list without two fields |
 
-**`moqui.server.BucketCounter`** in place of the four that fit (`AccountAttempt` renamed and moved out of
+**`moqui.server.BucketCounter`** in place of the five that fit (`AccountAttempt` renamed and moved out of
 `moqui.security.public`, where a general mechanism does not belong):
 
 | Field | Type | |
@@ -391,6 +428,9 @@ had by a view over the four tables.
 | `countValue` | `number-integer` | Attempts, messages, bytes. |
 | `lastCountDate` | `date-time` | |
 | `expireDate` | `date-time`, indexed | When the row may go. |
+
+It takes two operations that `record#Attempt` does not have: a decrement, for a reserved message that was not sent, and
+"lock the row, compare with a limit, add", which the day counters use as the lock of their limit.
 
 The callers of `record#Attempt` do not change. The three day counters change to one service or Rust function each
 (`Sms.js`, `SmsSpam.js`, `SmsRoom.js`; `chat_bridge_web.rs`; `MapGeocoders.js`). The two voice entities stay; whether
@@ -435,15 +475,17 @@ Where a flow could come from:
 | Source | State |
 |---|---|
 | A `statusFlowId` field on the row | `WorkEffort` only (legacy). Its services resolve the flow as the task's own, else its project's, else `Default` (`mantle/work/TaskServices.xml:980-1000`; `GitServices.xml:658`): an inheritance the engine cannot know. |
-| The row's type enumeration, `Enumeration.statusFlowId` | The field is in the legacy model (`entity/BasicEntities.xml:55`) and nothing in MR reads it. This is the hook for a case workflow that is an enumeration value. |
+| The row's type enumeration, `Enumeration.statusFlowId` | The field is in the legacy model (`entity/BasicEntities.xml:55`) and nothing in MR reads it. It is one value for every organization, so it cannot carry a workflow an organization chooses. Not used. |
 | Chosen in a service | `Invoice`: `InvoicePayable`, `InvoiceReceivable` or none, for the screen's buttons only (`mantle/account/InvoiceServices.xml:84-89`); the entity has no field, and the engine takes any flow. |
 
 **Proposal.** The check takes the flow from the row when the entity says where it is, and stays as it is otherwise:
-an attribute on the entity definition naming either a field that holds the flow (`statusFlowId`) or a field whose
-`Enumeration` row holds it (`Enumeration.statusFlowId`). With a flow, only that flow's transitions count; with the
-field empty, or no attribute, any flow, as now. Nothing changes for the 894 `Default` transitions or for any entity
-that does not opt in. `Request` opts in by its workflow enumeration; `CaseTransition`'s flags go in an extension keyed
-as `StatusFlowTransition` is.
+an attribute on the entity definition naming the field that holds the flow (`statusFlowId`). With a flow, only that
+flow's transitions count. On an entity that opts in, an empty field means the `Default` flow: if it meant any flow, a
+request that is not a case could use a move that only a case workflow defines. With no attribute, any flow, as now, so
+nothing changes for an entity that does not opt in. `Request` opts in by `Request.statusFlowId`, which the case's
+opening sets. Its type cannot name the flow: the workflow is chosen by the organization's dated service request type,
+else by its policy (`mantle/request/SupportCases.js:225`), and one enumeration row is shared by every organization.
+`CaseTransition`'s flags go in an extension keyed as `StatusFlowTransition` is.
 
 Who relies on the present behavior: any service that moves a `WorkEffort` with its own flow by a transition that is
 only in `Default` or in its project's flow (not checked; `mantle/work/MaintenanceWork.js:703`, `:861` set
@@ -514,7 +556,7 @@ ids that a merge would need, except `TransferTarget`'s mappings, which name enti
 
 | Entity | Fields | Written by | Proposal |
 |---|---|---|---|
-| `UserLoginKey` (legacy) | `lastUsedDate`, `lastAuthDate`, `strongAuthDate`, `reauthPasswordDate`, added by the port | Each authenticated request or re-authentication | A companion `UserLoginKeyUse [loginKey]`: the key row is a credential, and every use rewrites it. |
+| `UserLoginKey` (legacy) | `lastUsedDate`, `lastAuthDate`, `strongAuthDate`, `reauthPasswordDate`, added by the port | Each authenticated request or re-authentication | `lastUsedDate` and `lastAuthDate` to a companion `UserLoginKeyUse [loginKey]`: the key row is a credential, and every use rewrites it. `strongAuthDate` and `reauthPasswordDate` stay: they are evidence that a later check relies on (`user/login.rs:2343-2356`), not usage, and change only at a strong sign-in or re-authentication. |
 | `UserAppPassword`, `DeviceCredential`, `IngestKey`, `Vault` | `lastUsedDate`; `lastSeenDate`, `lastSeenAddress`, `lastSeenAgent`; `lastSeen`; `lastOpenedDate` | Each use | The same: a `*Use` companion keyed by the owner. |
 | `WebPushSubscription` | nine counters and dates (`sentCount`, `ackedCount`, `failedCount`, `failureCount`, `lastPushDate`, ...) | Each push | A companion; the subscription row is the browser's registration. |
 | `ScrapeTarget`, `SyntheticCheck`, `AcmeName`, `ConnectionCheck`, `EdgeClient` | `lastScrapeDate`, `lastStatus`, `lastSamples`, `lastError`; `lastCheckDate`, ...; `lastConnectDate`, `lastAddress`, `lastMemberId` | A loop | `ConnectionCheck` is already the companion of a connection. The monitor's two and `EdgeClient` mix configuration with the last result: companions. |
@@ -540,9 +582,9 @@ ids that a merge would need, except `TransferTarget`'s mappings, which name enti
   attributes matter more: `AccountAttempt` and the tokens are read on public requests and should say `cache="never"`.
 - **Integer milliseconds in the vault.** `VaultLease.expiresAt` is "Epoch millis, as signed"
   (`entity/VaultEntities.xml:354`), and the signature covers its bytes (`crates/moqui-vault/src/lease.rs:87`):
-  deliberate, and right, since a date-time's stored precision differs by database. `VaultKeyCheck.checkedAt` and
-  `VaultRecoverySession.expiresAt` sit beside a `signature` field (`:233-236`, `:296-299`); not checked that the
-  time is among the signed bytes. `VaultDeviceMemory.thruStamp`, `AppInstance.unsealKeyExpires` and
+  deliberate, and right, since a date-time's stored precision differs by database. `VaultKeyCheck.checkedAt` is signed
+  too (`crates/moqui-vault/src/fingerprint.rs:90`). `VaultRecoverySession.expiresAt` is not (`recovery.rs:243-255`), so
+  it can be a date-time, `expireDate`. `VaultDeviceMemory.thruStamp`, `AppInstance.unsealKeyExpires` and
   `SignatureReplay.expireStamp`: not checked. Proposed rule: a time that is an input of a signature or a hash is an
   integer named `*Millis` (`expireMillis`, `checkedMillis`, `thruMillis`); every other time is a date-time named
   `*Date`. The lint can then tell the two apart by name.
@@ -592,7 +634,7 @@ The original file counts below measure references and include paths already fixe
 
 | Change | Entities | Files that name them (tests apart) |
 |---|---|---|
-| `NamedLock` and its module | 5 merged (`EdgeSenderLock`, `AcmeOrderLock`, `GitLease`, `MonitorScopeLock`, `ServiceParameterSemaphore`), 2 optional (`CallLimitLock`, `LlmQuotaLock`), 3 aligned | 9 Rust modules, 3 scripts, 4 name lists; about 8 Rust test files |
+| `NamedLock` and its module | 5 merged (`EdgeSenderLock`, `AcmeOrderLock`, `GitLease`, `MonitorScopeLock`, `ServiceParameterSemaphore`), 3 row locks (`CallLimitLock`, `LlmQuotaLock`, `LocationShareOwner`), 2 pairs of fields (`GitRepository`, `EmailAccount`), 3 aligned | 9 Rust modules, 3 scripts, 4 name lists; about 8 Rust test files |
 | `BucketCounter` | 4 | `Account.js`, `AccountServices.xml`, `PassApi.js`, `FileServices.xml`; `Sms.js`, `SmsSpam.js`, `SmsRoom.js`, `SmsServices.xml`; `chat_bridge_web.rs`; `MapGeocoders.js`, `MapServices.xml` |
 | `OperationReceipt` | 2 framework, 1 Mantle to an extension, the forum's, and the People, work, `DeviceCredential` and `RecoveryAction` keys | Framework: `OperationLib.js` (its six callers unchanged), `ClientSyncServices.xml`, `MapOverlays.js`, `Backups.js` (which also locks an `OperationResult` row as its ledger, `:491-498`), mr-boss `ComposeServices.xml`. Mantle: `EntityLib.js` for most of the 49 files; the direct readers not counted. |
 | `UserGroupMember`, `UserGroupPermission` to period ids plus seed rewrites | 2 | Writers: `Access.js`, `sso.rs`, `Assignment.js`, `Invitations.js`, `Lifecycle.js`, three screens, `AccessHistory.js` and its rules. Recheck about 60 service and screen files and 30 Rust modules. Include `membership_open` and all 1,783 seed and demo declarations (§2). Tests: 1,028 and 533 mentions, not sized. |
@@ -639,7 +681,8 @@ new module there over the parsed model (`crates/moqui-db/src/model/mod.rs`, whic
 more arm, `lint --entities`. "An entity nothing names" needs the reference index the devkit already builds
 (`refs.rs`, `index/`). It needs a baseline file of existing findings by rule and definition. Block new violations of proven rules during cleanup. Rules this
 read adds: a time named `*Millis` is an integer and any other time a date-time; a `*Hash` is at most `text-medium`;
-a field named `operationKey` is `text-short`; the lease and retry names of M7 and M8; an entity to be commented out
+a field named `operationKey` is `id-long` where it holds a receipt's scoped key and `text-medium` where it holds the
+caller's own; the lease and retry names of M7 and M8; an entity to be commented out
 has no view member, relationship, seed row or Rust name list pointing at it.
 
 Label heuristic findings for review. A missing static reference alone cannot establish that dynamic

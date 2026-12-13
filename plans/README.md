@@ -11,16 +11,16 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
 - [Performance-Summary.md](Performance-Summary.md): digest of the performance plan, the recorded numbers and the Mantle USL audit.
 
 **Data model**
-- [Data-Model-Review.md](Data-Model-Review.md): the review of the whole data model before 0.1.0 (Dec 12, 2026;
-  analysis, eleven domain reads and decisions; nothing changed, no work started, and the user is letting it rest
-  before any begins, so a decision may still be revisited): where the model is against Moqui Java's (1,526 entities,
-  982 new), the rule for a change that is safe in a cluster on mixed versions, and what was decided for keys (natural
-  keys without the date for about 25 dated associations, a sequenced id for 15 and for dated settings rows), for
-  what becomes one (`RecordContent`, notes as communication events, one approval model, one operation receipt, the
-  framework's locks and counters), for the legacy entities nothing writes, for names and types, and the framework
-  support it needs (a model lint, a compatibility check, the audit log, the ETL). Each domain's detail, checked
-  against the services and screens, is in [data-model-review/](data-model-review/). Its section 11 lists the faults
-  in behavior the reads found on the way, the security ones first.
+- [Data-Model-Review.md](Data-Model-Review.md): the review of the whole data model before 0.1.0 (Dec 12 and 13, 2026:
+  analysis, eleven domain reads and decisions; only the faults it found are fixed, and the model work has not
+  started): where the model is against Moqui Java's (1,526 entities, 982 new), the rule for a change that is safe in a
+  cluster on mixed versions, and what was decided for keys (an id for each effective period), for what becomes one
+  (`RecordContent`, notes as communication events, one approval model, one operation receipt, the framework's locks
+  and counters), for invoices and payments that two organizations share, for the legacy entities nothing writes, and
+  for names and types. The order is the framework's support first (a model lint, a compatibility check, the audit log,
+  locks, receipts), then the import of a Java snapshot into a clean database, then the domains. Each domain's detail,
+  checked against the services and screens, is in [data-model-review/](data-model-review/). Its section 11 lists the
+  faults in behavior the reads found on the way, the security ones first.
 
 **UI review plans**
 

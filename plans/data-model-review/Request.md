@@ -17,7 +17,7 @@ Paths are relative to `runtime/components/addon/` unless they start with `crates
 - Audience (R6): a case marks an internal message by the event's type or a `CpServiceInternal` purpose row, tested
   by five copies of one rule; Projects reads the same types the other way. One `audienceEnumId` serves both and files.
 - Status flow: a case workflow can be a `StatusFlow` (nothing reads its rows by another date); the engine's status
-  check ignores the flow. `CaseStatusMapping` is no organization's view; `OrganizationEnumeration` gives little here.
+  check ignores the flow. `CaseStatusMapping` is no organization's view of an enumeration (M9 dropped that merge).
 - Preserve dated assignments and tags by period id. Count actual assignments. Keep organization scope on
   requests and requirements, subject to the confidential case rule in §6.
 - Request's 14 added fields: 12 to `OrderChangeRequest [requestId]`, one to `WarrantyClaim`, `senderVerified` stays.
@@ -199,7 +199,7 @@ three rules.
 | Value | Meaning | Today |
 |---|---|---|
 | `AudInternal` | The organization's own people who see the record. | A `Comment`; a `CpServiceInternal` purpose; `internalNote` `Y`; `CfaInternal`; `SkaInternal`; `RqCntInternal`. |
-| `AudCustomer` | Also the record's outside party, by the record's own rule: a case's customer side, a project's client contacts, an order's customer. | A mail, call or web message with the customer; `internalNote` `N`; `CfaCustomer`; `SkaCustomer`; the six customer content types. |
+| `AudExternal` | Also the record's outside party, by the record's own rule: a case's customer side, a project's client contacts, an order's customer. | A mail, call or web message with the customer; `internalNote` `N`; `CfaCustomer`; `SkaCustomer`; the six customer content types. |
 | `AudPublic` | Anyone who can reach the record's public page. | `SkaPublic`. No event on a case is public today. |
 
 Rules that make one field serve case messages and legacy notes:
@@ -208,16 +208,39 @@ Rules that make one field serve case messages and legacy notes:
    internal, so a writer that forgets it fails closed.
 2. The value says how far the entry may go, not who exactly: who the outside party is stays the record's rule
    (`customerSide` for a case, `get#ClientRecordVisibility` for a project). A drop-ship supplier reads an order's
-   non-internal notes (the Order read), so the middle value's name is narrower than its use: a point for the user.
+   non-internal notes (the Order read), so the middle value is named external, not customer (R12).
 3. A note is a `Comment` with `AudInternal`, a reply to the customer an `Email`, `Phone` or `WebSite` event with
-   `AudCustomer`, a call logged as internal a `Phone` event with `AudInternal` (the `CpServiceInternal` purpose goes).
-   A status update for a client is `StatusUpdate` with `AudCustomer`. The five copies of the type rule become one
+   `AudExternal`, a call logged as internal a `Phone` event with `AudInternal` (the `CpServiceInternal` purpose goes).
+   A status update for a client is `StatusUpdate` with `AudExternal`. The five copies of the type rule become one
    condition on the field, and the type keeps its own meaning: the channel.
 4. Whether an event is a response for the service levels stays its own rule (`notResponses`, `req/Sla.js:44`,
    `CpAcknowledgement`): an acknowledgement is customer-visible and still no response.
 5. `RecordContent`, `DbFormField`, `FormPurpose.fieldAudienceEnumId`, `ServiceKnowledgeSource` and
    `CaseRelationItem` use the same enumeration; `CaseFieldAudience` and `ServiceKnowledgeAudience` go. The relation
    item's value stays a snapshot (the event and the file are referenced, not copied, `SupEnt:798-800`).
+
+#### The audience on existing events
+
+An empty value reads as internal, so on the day the readers move to the field every event without one disappears from
+customers and clients. Fill it once, before any reader changes, for the imported events and for those the import makes:
+
+1. An event of a case takes today's case rule (`req/CaseRelations.js:133-140`): not an internal type and no
+   `CpServiceInternal` purpose is `AudExternal`, else `AudInternal`.
+2. An event of a project takes today's project rule (`get#ClientRecordVisibility`, `CommSvc:1981-1984`): never a
+   `Comment`; a message from or to a client's party, and a status update posted for the client, is `AudExternal`.
+3. An event on records of both kinds, which the two rules read differently (B11), takes `AudExternal` only where both
+   let the outside party see it. It is reported, and a person decides.
+4. Any other event, whose outside parties see it by being its from or to party or a `CommunicationEventParty`, takes
+   `AudExternal` where such a party is not internal.
+5. What no rule settles is `AudInternal` and reported with its record.
+
+`WorkEffortUpdate.clientVisible` is the same fact under another name: whether a status update is for the client
+(`work/ProjectServices.xml:364`, `:2575`, `:2835`). It becomes the audience of the update and of its event.
+
+The client's row filters change in the same step (`mr-boss/data/BossSetupData02Projects.xml:37-43`):
+`BOSS_PROJECT_CLIENT_CE` and `BOSS_PROJECT_CLIENT_CE_NOTE` add the audience to the party condition, and
+`BOSS_PROJECT_CLIENT_WEU` reads it in place of `clientVisible`. So does every service that makes an event. Compare what
+a customer, a client contact and a drop-ship supplier see before and after, record by record.
 
 The conversion of a `RequestNote` row: a `CommunicationEvent` of type `Comment`, `contactMechTypeEnumId`
 `CmtWebForm`, `statusId` `CeSent` (as `add#RequestComment` writes, `ReqSvc:411-414`), joined by `RequestCommEvent`;
@@ -278,12 +301,11 @@ it (the cursor).
 | Readers | `typeOf` (`Cases:111-112`, called at `:178`, `:204`, `:517`; `req/CaseTemplates.js:271`; `req/SupportPortal.js:980`), never with a date; `boss-cs/Cases.js:642`, `:671`, `CustomerService.js:849-856`, `Configuration.js:165`, `Feedback.js:173`, `SupportApp.js:125`, `Channels.js:459` | `mappingFor`, `mappings` (`Cases:304-328`), `req/Sla.js:79-84`, `mr-mantle/service/mantle/other/StatusLabels.js:195-200` |
 | Writer | `save#ServiceRequestType` (`Cases:808-838`) | `save#CaseStatusMapping` (`Cases:845-867`) |
 
-One `OrganizationEnumeration [organizationPartyId, enumId]` would hold one of `ServiceRequestType`'s seven facts (the
-label) and its dates; the other six would be an extension keyed the same. It cannot hold `CaseStatusMapping`: the
-owner is a workflow and the value a status. For this domain the merge is not worth it; if the other domains justify
-the entity, `ServiceRequestType` becomes its extension with the natural key, and loses its dated rows (nothing reads
-it by another date). `publicAvailable` is written and shown in settings and read by no service: what the customer
-pages offer comes from `SupportAppSetting.typeEnumIds` and the queue's offered types (`req/SupportPortal.js:237-239`).
+The shared entity was dropped (M9). One `OrganizationEnumeration [organizationPartyId, enumId]` would have held one of
+`ServiceRequestType`'s seven facts (the label) and its dates; the other six would be an extension keyed the same. It
+cannot hold `CaseStatusMapping`: the owner is a workflow and the value a status. `ServiceRequestType` stays, with its
+dated rows. `publicAvailable` is written and shown in settings and read by no service: what the customer pages offer
+comes from `SupportAppSetting.typeEnumIds` and the queue's offered types (`req/SupportPortal.js:237-239`).
 
 ### Status flow (M9)
 
@@ -334,8 +356,11 @@ What it costs:
    screen, one data file; 5 and 4 service files name the two entities, 1 test.
 
 Verdict: confirmed, as extensions with natural keys and no dates. It removes a workflow made as an enumeration, puts
-the permission of a move where the framework has it, and gives one list of flows. Do it with `Request.statusFlowId`
-and a flow-aware check, or keep the subset rule; `notifyCustomer` is dropped unless a reader is written.
+the permission of a move where the framework has it, and gives one list of flows. R15 settles the check: it reads
+`Request.statusFlowId`, set when the case's profile is made from the organization's service request type, else its
+policy, else the default (`Cases:225`), and kept from then on, as `CaseProfile` keeps it. A request that is no case
+has an empty field and the `Default` flow, so a move that only a case flow has is refused for it. `notifyCustomer` is
+dropped unless a reader is written.
 
 ### Approvals and decisions (M5, Q4, R4)
 
@@ -466,7 +491,7 @@ The rule for `Request.organizationPartyId`:
    customer party is added and the rules find the serving organization (`ensure#CaseProfile`, `Cases:160-212`).
    "Set when it is made and never changed" becomes "set once, never changed".
 3. A confidential case keeps it empty on `Request`, or every filter and document on the field must leave the type
-   out. Proposed: empty, with `PeopleCase` holding it as now. A point for the user.
+   out. Decided (#28): empty, with `PeopleCase` holding it as now.
 4. The `OrgInternal` `RequestParty` and `RequirementParty` rows are then a second record of the same fact. Proposed:
    the field is the record and the services stop writing the role rows; the party merge and the visibility rule
    read the field.
@@ -581,7 +606,7 @@ Not counted: the files that read `RequestParty` through the views `RequestAndPar
 1. Count `RequestParty` assignments by start (K1).
 2. Use external for outside parties of the record and default to internal (R12).
 3. Keep `WarrantyDecision` separate. Require separation by default for goodwill and coverage overrides (#36).
-4. Use the request type's flow with F9 (R15).
+4. Set `Request.statusFlowId` when a case opens, and check by it with F9 (R15).
 5. Set the organization once except for confidential cases. Retire only redundant roles (#28).
 6. Retire `WorkRequirementFulfillment` with its writer (`SupplyPlanning.js:1640–1657`) and duplicate
    expectation (`test/product/SupplyPlanning.spec.js:380–409`). Keep independent coverage of the

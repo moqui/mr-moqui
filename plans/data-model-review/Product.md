@@ -49,7 +49,7 @@ ahead and the one that starts then) is the design, and the audit log cannot hold
 | `ProductStoreFacility` | `[productStoreId, facilityId, fromDate]` | `[productStoreId, facilityId]` | `productStoreFacilityId` | Written by `saveDated` with a priority (`product/StoreAdmin.js:710-715`); readers take the rows in effect now (`product/StoreServices.xml:201`, `product/StoreAdoption.js:263`). |
 | `ProductStoreParty` | `[productStoreId, partyId, roleTypeId, fromDate]` | the first three | `productStorePartyId` | Staff of a store, no values (`product/StoreAdmin.js:728-733`). Readers other than the staff scope were not checked. |
 | `ProductStoreGroupMember`, `ProductStoreGroupParty` | date in key | without the date | `productStoreGroupMemberId`, `productStoreGroupPartyId` | `product/StoreAdmin.js:1148-1153`, `:1161`. |
-| `ProductPriceListParty` (new) | `[priceListId, partyId, roleTypeId, fromDate]` | `[priceListId, partyId, roleTypeId]` | Candidate triple | One row per list and role, made with the list's own dates (`product/PriceLists.js:196-203`): the dates repeat `ProductPriceList.fromDate` and `thruDate` and can go from the entity. |
+| `ProductPriceListParty` (new) | `[priceListId, partyId, roleTypeId, fromDate]` | `[priceListId, partyId, roleTypeId]` | The triple, with no dates | One row per list and role, made with the list's own dates (`product/PriceLists.js:196-203`): the dates repeat `ProductPriceList.fromDate` and `thruDate` and go from the entity. |
 | `ProductCategoryParty`, `ProductWorkEffort`, `AssetStandardCost` | date in key | | | Nothing writes them ([5](#5-unused-entities)). |
 
 Review `AssetPoolParty` and `AssetPoolStore` too. Their dates are already outside their composite keys.
@@ -59,10 +59,10 @@ Use one period-write path in `saveDated` and `CatalogRecords.js:273–399,733–
 successors. Serialize by match and reject conflicting overlaps. Test a priority change next month, withdrawing
 it and restoring the previous end where it was shortened for that change. Check staff access before, at and
 after the boundary. For a virtual product fallback, verify both feature links at the requested pricing date.
-For `ProductPriceListParty` the list version already identifies the period (`PriceLists.js:177–203,219–251`).
-Verify the snapshot and all role writers before dropping dates. Keep the triple only when each role
-inherits the list version's entire period. Otherwise allocate a sequenced id per role period and preserve
-the original dates and references.
+For `ProductPriceListParty` the list version already identifies the period (`PriceLists.js:177–203,219–251`). The entity
+is new, so there is no Java data to check. A successor or a retirement changes only the list's `thruDate` (`:229`), so
+the role's copy of it is wrong from then on: the dates go, and readers take the list's. Copying the roles to a successor
+(`:245`) then takes every role of the version it replaces. A role that has to change on a date is a new list version.
 
 Writers that need id-based correction and ending:
 
@@ -71,11 +71,16 @@ Writers that need id-based correction and ending:
 | `store#CatalogRow`, kind `party` | `product/CatalogRecords.js:319-320`, `:398` | A product's party ended (`:389-396`), then added again. |
 | `store#CatalogMaster`, kinds `categoryFeatureGroup`, `groupFeature` | `product/CatalogRecords.js:740-743` | `fromDate` is now when not given, so a link ended and made again is a second row. |
 | `saveDated` for `ProductStoreFacility`, `ProductStoreParty`, `ProductStoreGroupMember`, `ProductStoreGroupParty` | `product/StoreAdmin.js:255-260`, from `:710`, `:728`, `:1148`, `:1161` | Any save from a new date; a change of `sequenceNum` from a date. |
-| Marble's association form | `mr-marble/screen/SimpleScreens/Catalog/Product/EditAssocs.xml:46-50` | Stays as it is under the exception; only the key changes. |
+| Marble's association form | `mr-marble/screen/SimpleScreens/Catalog/Product/EditAssocs.xml:46-50` | Its update and delete post the old key: they post `productAssocId` instead. |
 
 A fault found on the way: `forum/ForumIntegration.js:395-398` reads `ProductStoreProduct` with `one` by store and
 product alone, which is not its key and which the entity's description forbids (`entity/product/StoreEntities.xml:
 299-300`); `mr-boss/service/ironstone/commerce/Commerce.js:632` counts rows of any period the same way.
+
+**Public paths.** `service/mantle.rest.xml` names a `ProductCategoryMember` (`:377-385`) and a
+`ProductSubscriptionResource` (`:416-424`) by `fromDate`, and a `ProductIdentification` (`:396-405`) by its type. Each
+path takes the new id in the same change, with no fallback for an old path (R34). The list above it takes the old
+fields as parameters. `ProductDimension` (`:387-395`, and its types at `:477`) goes with the entity.
 
 ### Dated settings rows and events keyed by their time
 
@@ -345,14 +350,14 @@ Others that nothing writes and nothing reads (for decision R2):
 | Entity | Evidence |
 |---|---|
 | `ProductParameter`, `ProductParameterValue` | Definitions only. With the two above and the next row, the whole parameter set is unused. |
-| `ProductParameterSet` | Named in the party merge's map of party fields (`party/ContactBookServices.xml:1200`) and as the target of `OrderItem.productParameterSetId`, which nothing sets (the field is the order domain's). Java: release notes only. |
+| `ProductParameterSet` | Named in the reference check of `delete#Contact` (`party/ContactBookServices.xml:1200`) and as the target of `OrderItem.productParameterSetId`, which nothing sets (the field is the order domain's). Java: release notes only. |
 | `ProductDbForm` | Definition only (`:453`). Java: release notes only. |
 | `ProductGeo` | Its definition and `Product`'s `geos` relationship and master detail (`:182`, `:270`); nothing reads or writes rows. Java: no code. |
 | `ProductCalculatedInfo` | Definition only; Java: no code. The first pass's D4 names it as the pattern for recomputed values: the pattern is sound, but this entity has never been written. |
 | `AssetStandardCost` | Definition only; Java: no code ([4](#4-parallel-legacy-and-new-models)). |
 | `SubscriptionDelivery` | Definition only; Java: no code. |
-| `ProductCategoryParty` | Read in two places that only ask "is there a row": the unused-category check (`product/CategoryTree.js:281`) and the party merge map (`party/ContactBookServices.xml:1201`). Nothing writes it. Java: no code. |
-| `AssetIssuanceParty` | The party merge map only (`party/ContactBookServices.xml:1198`). Retain under R2. |
+| `ProductCategoryParty` | Read in two places that only ask "is there a row": the unused-category check (`product/CategoryTree.js:281`) and the reference check of `delete#Contact` (`party/ContactBookServices.xml:1201`). Nothing writes it. Java: no code. |
+| `AssetIssuanceParty` | The reference check of `delete#Contact` only (`party/ContactBookServices.xml:1198`). Retain under R2. |
 
 Checked and in use, though thin: `ProductPriceModifyParameter` (read through `ProductPriceModify`'s `parameters`
 relationship, `product/PriceServices.xml:227`; no rows in the seed data); `ProductStoreApproveParam`;
@@ -369,7 +374,8 @@ The original read found two dimension models. The table records the reads before
 | `ProductDimension` with `ProductDimensionType` (legacy, "to be deprecated by ProductUomDimension", `entity/product/ProductEntities.xml:475-477`, `:488-490`) | Marble's product form, by entity-auto (`mr-marble/screen/SimpleScreens/Catalog/Product/EditProduct.xml:101-109`), demo data | Shipping weight: `shipment/ShipmentServices.xml:1944`, `:1949`, `shipment/CarrierServices.xml:1043`, and new code too, `product/StoreCheckout.js:420`; `product/ProductServices.xml:320`; the catalog check (`product/CatalogChecks.js:348`) |
 | `ProductUomDimension` (legacy, the replacement) | The catalog row service (`product/CatalogRecords.js:235-239`) | Putaway (`facility/Putaway.js:109`), cost allocation (`ledger/AssetCosts.js:216`), the catalog check (`product/CatalogChecks.js:304`) |
 
-B4 moved shipping weight to `ProductWeights.js` with a fallback to `ProductDimension`. Move Marble's form
+B4 moved shipping weight to `ProductWeights.js` with a fallback to `ProductDimension`. BOSS shows the legacy rows too
+(`mr-boss/service/ironstone/products/Catalog.js:148`), and the REST paths write them. Move Marble's form
 and demo data to `ProductUomDimension` (#43). Map the twelve legacy dimension types, resolve conflicting
 values or units and check weight and rating parity before dropping the fallback and legacy definitions.
 Keep `AssetMeter` despite its deprecation note (`entity/product/MaintenanceAndSubscriptionEntities.xml:115`).

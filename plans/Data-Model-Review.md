@@ -6,19 +6,23 @@ MR database before converting keys broadly. The [domain files](data-model-review
 checks. Implementation is pending except for the [fixes already made](#11-faults-found-on-the-way).
 
 The original inventory and batch reports record the December 12 read. This review checked selected paths against
-mr-moqui `067e5b027` and mr-mantle `ea1cac33`, including the regression specifications. It did not run a migration
-or measure performance. Sections 2–9 and the revised decision rows give the current direction. Suggested entity
-layouts and checks in the detail files are implementation proposals.
+mr-moqui `067e5b027` and mr-mantle `ea1cac33`, including the regression specifications. A second check the same day
+read the revised designs against mr-moqui `1e8dfc851` and corrected them here and in the domain files. Neither ran a
+migration or measured performance. Sections 2–9 and the revised decision rows give the current direction. Suggested
+entity layouts and checks in the detail files are implementation proposals.
 
 | Decision revised | Consequence |
 |---|---|
 | [K1](#k1-a-date-in-the-key-115-entities-79-legacy-36-new), R10, R18 | Keep each effective period under its own id unless one current state suffices. |
 | F1–F11, R23 | Complete and verify the framework first. Then map the Java snapshot and prove a restartable import. |
 | D1, R1, shared transactions | Share invoices and payments with separate organization records. |
-| D1, R1, seller orders | Split mixed orders by internal seller under a common reference. |
+| D1, R1, R29 | Split mixed orders by internal seller. One order is the lead and carries the shared payment. |
 | M5, R14 | Recheck applicable requirements before acting and keep decisions that still qualify. |
 | M1, #53 | Share immutable versions. Each relying action controls access and retention independently. |
 | M6, M7 | Set `InvoiceSent` when at least one valid destination is durably queued. Track later outcomes independently. |
+| R26 | A payment shared by two sellers' orders stays one payment. Applying it to the other seller's invoice posts due-to and due-from. |
+| R27 | `Invoice.statusId` keeps the shared lifecycle. Each organization's own state is on its `InvoiceOrganization`. |
+| R28 | MR Moqui databases made before 0.1.0 are disposable. |
 
 How it was made: a first pass read every entity's name, key, field list and description (the counts in sections 1
 and 6 were measured that day on the definitions of the framework, agent-code, dev-aide, mr-mantle and mr-boss, and on
@@ -30,6 +34,8 @@ first pass changed.
 The pre-release opportunity is to settle identities, constraints and ownership while the model can still change.
 A clean target avoids inheriting Java keys. It still costs a full data copy, conversion of references and extensions,
 and changes to clients, seed data and reports. After 0.1.0 an upgraded member must coexist with older writers.
+There are no production systems on MR Moqui yet. A development, test or demo database made before 0.1.0 is cleaned and
+loaded again after a step that changes a key (R28), since the startup table check cannot change one.
 Natural multi-column keys stay where their pattern is stable.
 
 ## 1. Where the model is
@@ -82,12 +88,22 @@ rule the model is checked against from the first release on ([F2](#7-framework-s
 
 | Safe | Not safe |
 |---|---|
-| A new entity | Removing or renaming an entity or a field |
+| A new entity, with no foreign key to a table whose rows older members delete | Removing or renaming an entity or a field |
 | A new nullable field | Any change to a primary key: a field added, removed or retyped |
-| A new non-unique index | A field's type or length changed |
+| A new non-unique index on a small table (see below) | A field's type or length changed |
 | A new relationship without a foreign key | A new `not-null` field, or `not-null` added to a field |
 | A new enumeration or status value, where older code tolerates one it does not know | A new unique index or foreign key on a table older members write (the index build fails on rows they write, or their writes fail) |
 | | Moving a meaning from one field to another (older members keep writing the old one) |
+
+Two of the safe changes have a cost while members on two versions run:
+
+- **An index on a large table.** The table check runs a plain `CREATE INDEX` (`create_index`,
+  `crates/moqui-db/src/sql/statement.rs:912`), which on Postgres blocks every member's writes to the table until it is
+  built. For a large table the release notes give the index as SQL to run beforehand with `CONCURRENTLY`. The check then
+  finds it by name and skips it.
+- **A new entity that refers to an existing one.** Its foreign key makes an older member's delete of the parent fail
+  where a child row exists, since the older services do not know the child. Use `one-nofk`, or show that nothing
+  deletes the parent.
 
 Before release, settle keys, names, types, storage ownership, uniqueness, required values and foreign keys.
 For a new status or a moved fact, also show what an old reader sees and an old writer supplies. A structural
@@ -105,7 +121,8 @@ below is what is decided, with the decision's number.
 **Give every effective-dated association a sequenced id per period** (Q1, R10, R18). Keep `fromDate` and
 `thruDate` as ordinary audited fields. Correcting a date preserves the id. A return after a gap creates another
 row. A future row can coexist with the current one. Treat periods as [start, end), with an open end when omitted,
-and document exceptions to those bounds.
+and document exceptions to those bounds. Date finds already read them so. The framework's grant checks do not all agree
+([Framework-Core](data-model-review/Framework-Core.md#dated-associations-q1)).
 
 Keep the natural key only where writers maintain one current state, a successor never has to coexist with it, and
 no as-of calculation, reference or count needs the earlier row. Verify that against the source data too. When
@@ -115,8 +132,9 @@ in doubt keep the periods. A log of changes cannot answer a query for the grant 
 - **A period that is the row's identity stays in the key** (`InvoiceScheduleOccurrence [invoiceScheduleId,
   occurrenceDate]`, `MapProviderDayCount`, and `LocationTrailPoint`, whose write is an upsert on the time).
 
-Of the 32 originally proposed natural keys, 30 take sequenced period ids. Verify both remaining candidates
-against the writers and snapshot. A failed check means a period id. The 15 original period associations keep
+Of the 32 originally proposed natural keys, 30 take sequenced period ids. `PartyGeoPoint` is verified against the
+writers and the snapshot, and a failed check means a period id. `ProductPriceListParty` is new, so there is no snapshot
+to check: the list version is the period, and the row loses its own dates. The 15 original period associations keep
 their ids in the design.
 
 | | Entities |
@@ -124,7 +142,7 @@ their ids in the design.
 | Period id, party and order | `PartyContactMech`, `PartyClassificationAppl`, `ContactBookParty`, `FacilityContactMech`, `FacilityParty`, `FacilityFeature`, `FacilityGroupMember`, `SalesLeadSourceBinding`, `ReturnParty` |
 | Period id, product and work | `ProductParty`, `ProductCategoryFeatGrpAppl`, `ProductFeatureGroupAppl`, `ProductStoreFacility`, `ProductStoreParty`, `ProductStoreGroupMember`, `ProductStoreGroupParty`, `WorkEffortProduct` (type is part of the business match), `WorkEffortAssetAssign`, `WorkEffortContactMech`, `WorkEffortGitRepository` |
 | Period id, other | `RequestParty`, `RequirementParty`, `RequestTag` (or its shared replacement), `ContactListParty`, `GlAccountCategoryMember`, `UserGroupMember`, `UserGroupPermission`, `EmailAccountUser`, `PhoneNumberUser`, `AgentPresenterDirector` |
-| Conditional natural keys | `PartyGeoPoint` (a fresh point per link), `ProductPriceListParty` (the role always inherits the list version’s dates) |
+| Natural keys | `PartyGeoPoint` (a fresh point per link; conditional on the check above), `ProductPriceListParty` (no dates of its own: the list version's dates govern) |
 | Period id, already identified | `WorkEffortParty` (a time entry reads the assignment at its own start), `WorkEffortAssoc` (sprints; its routing standards and recurrence instances leave it, R16), `ProductAssoc`, `ProductCategoryMember` (prices and tax read membership at an order's date), `ProductFeatureAppl`, `ProductCategoryRollup`, `ProductStoreProduct`, `ProductStoreCategory`, `ProductSubscriptionResource`, `AssetPartyAssignment`, `SalesOpportunityParty`, `EmplPositionParty`, `EmploymentBenefit`, `EmplPositionClassSkill`, `MarketingCampaignParty` |
 | Sequenced id: a settings row | `PurchasePolicy`, `WarehousePolicy`, `SupplierScorecardPolicy`, `SupplierScorecardCriterion`, `ProductCatalogSetting`, `ProductPricingSetting`, `ProductVariantSetting`, `ProductStoreSetting`, `ProductStoreEmail`, `ProductionPolicy`, `ProductionReason`, `MaintenancePolicy`, `MaintenanceScheduleTerm`, `MaintenanceTeamDefaults`, `WorkEffortStepPolicy`, `TaxAuthorityParty`, `EmploymentSalary`, `PayGradeSalary`, `ContactListPolicy`, `MarketSegmentFilter`, `ScreenPathAlias` |
 | Sequenced id: an event | `AssetMeter` (its key refuses two meters read at one time), `EmploymentPayHistory`, `EmploymentLeave`, `TrackingCodeVisit`, `UserLoginHistory`, `UserPasswordHistory`, `SystemMessageError`, `EntitySyncHistory`, `DeployedComponentHistory` |
@@ -139,6 +157,16 @@ For each change, carry the following through the entity definition, writers, con
 - Keep the old business lookup columns indexed for the actual query direction. Preserve uniqueness where required.
   For exclusive periods serialize the overlap check on a stable parent or scope, including when there is no period
   yet. Test two concurrent inserts, a correction, adjacent periods and a gap. Keep simultaneous roles where valid.
+- **Rules and checks that read the old key.** A delete by id carries only the id, so an entity rule that reads an old
+  key column from the written value sees it empty. For `UserGroupMember` and `UserGroupPermission` that skips the
+  privileged and sealed grant checks. Every entity rule, security check and REST path on a converted entity reads the
+  stored row. On a grant the user, group and permission are `create-only`: a grant is ended and another made, never
+  pointed at someone else. On the other entities no service changes the business match of a period but the party merge.
+- **Party merge** (`mantle/party/DuplicateServices.xml:950-955`, `:1085-1101`, `:1125-1140`). It copies a row, changes
+  the party, creates the copy only where no row has its key, and in two of the three places deletes the original. With
+  an id as the key the copy has the original's id, so nothing is created and the row is lost. For each converted
+  entity update the row in place after checking overlap on the business match. Add a merge regression with the first
+  conversion it covers.
 - Update and end by id. A service given the old tuple must resolve one period or report ambiguity. Preserve implicit
   start dates and distinguish retrying a create from creating a successor. Give shipped periods stable ids so a
   reload and an override identify the same grant.
@@ -165,11 +193,12 @@ are the key.
   `PaymentTypeGlAccount`, `PaymentInstrumentGlAccount`, `ItemTypeGlAccount`, `InvoiceTypeTransType`,
   `TaxAuthorityGlAccount` and `VarianceReasonGlAccount`; the natural key for the other six
   ([Accounting, 2.3](data-model-review/Accounting.md)); no dates now. `GlAccountTypePartyDefault` is retired (R25). The
-  cost is three writers and about 230 seed rows. Preserve explicit overrides. For configured defaults choose
-  the nearest organization first, then the most specific match within it. Reject conflicting ties.
+  cost is five writers and about 230 seed rows. Preserve explicit overrides. Within one table choose the nearest
+  organization first, then the most specific match within it. Reject conflicting ties. The order of the tables does not
+  change: a product's mapping, then its categories', then the item type's.
 - **Others.** Give `WarehousePolicy`, `ProductionReason`, `EdiControlSequence` and `AgentToolPolicy` sequenced ids.
-  Preserve unique policy order by agent and the composite primary key of `LlmUsageDaily` (#17). Forum preference keys and import maps are in
-  [Marketing-Public](data-model-review/Marketing-Public.md).
+  `LlmUsageDaily` gets one too, so that it can take harness usage (R31). Preserve unique policy order by agent (#17).
+  Forum preference keys and import maps are in [Marketing-Public](data-model-review/Marketing-Public.md).
 - **A type in the key.** `PartyIdentification`, `AssetIdentification`, and `ProductIdentification` with
   `ProductOtherIdentification` as one entity, each get a sequenced id (12, #1): one identifier per type was too narrow,
   which is why the second product entity exists.
@@ -221,8 +250,15 @@ Give each successful `CampaignSendPreparation` a sequenced id even for the same 
 recipients, posts, variants, approval and release to that preparation. Give each `ShipmentPackageLabel`
 issuance its own id. Reprint from the existing issuance and preserve superseded and refunded labels.
 
-Two uses of `WorkEffortAssoc` become entities of their own (R16): `RoutingOperationStandard`, with the eleven routing
-fields, a real id that `MethodReleaseItem` names, and its predecessors as a join; and `WorkEffortRecurrenceInstance`.
+Two uses of `WorkEffortAssoc` become entities of their own (R16): `RoutingOperationStandard`, with the ten routing
+fields and `sequenceNum`, a real id that `MethodReleaseItem` names, and its predecessors as a join; and
+`WorkEffortRecurrenceInstance`. `lagDays`, the eleventh field the port added, stays: it is the lag of a project
+dependency.
+
+**A protection goes with the fields it protects.** The framework guards entities by name: `sensitive.rs`, `fence.rs`
+and `cache.rs` in `crates/moqui-entity/src/entity`, and `mesh_admin.rs` in `crates/moqui-core/src/service`. An entity
+that is extracted from, merged with or renamed from one on those lists takes its own entry in the same commit. So do
+record type registrations, organization filters and field audit flags. The lint (F1) checks it.
 
 ### K6. What stays natural, and what the rule does not bind
 
@@ -274,11 +310,14 @@ reuse. See [Party](data-model-review/Party.md#the-content-hash) and [storage](da
 ### M2. Notes are communication events (Q3)
 
 The six legacy `*Note` entities leave the model and the ETL converts their rows. A note on a party is linked by
-`CommunicationEventParty` with the role `_NA_`; a note on any other record by `CommunicationEventRecord`. The legacy
+`CommunicationEventParty` with the role `_NA_`; a note on another record by that record type's own join where it has one
+(`OrderCommunicationEvent`, `RequestCommEvent`), else by `CommunicationEventRecord`. The legacy
 `internalNote`, and the internal messages of a case, are `audienceEnumId` on `CommunicationEvent` (R6, R12):
 **internal, external, public**, external meaning the outside parties of the record as its roles say, an empty value
 reading as internal. It replaces five copies of a rule that infers audience from the event's type, and three audience
-enumerations. `PerformanceNote` and `ForumReviewNote` stay entities (12, #38). The party search document indexes note
+enumerations. An empty value hides a message from a client, so the import fills it: today's visibility rule is applied
+once to every existing event, and the uncertain ones are internal and reported. `WorkEffortUpdate.clientVisible` becomes
+the same field. `PerformanceNote` and `ForumReviewNote` stay entities (12, #38). The party search document indexes note
 events in place of `PartyNote` (12, #42).
 
 ### M3. References to any record: `mantle.record` (R3)
@@ -299,7 +338,7 @@ migration's list of columns to rewrite when an entity is renamed.
 - **A setting the product's code reads is a typed column** on its domain's policy. `PartyAcctgPreference`'s new
   switches go to a dated `AccountingPolicy` (13) and to other domains' policies (10) (12, #22). `PartySetting` and
   `WorkEffortSetting` keep scalar values; the JSON and ids held in them become typed fields (12, #29).
-- **In the framework,** `InstancePreference.preferenceValue` is widened to `text-long` and `AgentCodeSetting`,
+- **In the framework,** `InstancePreference.preferenceValue` is widened to `text-very-long` and `AgentCodeSetting`,
   `DevAideSetting` and `AgentCodePolicy` become its rows, described by `InstanceSetting` (12, #23).
 - `PlanSchedule` gets a sequenced id (12, #6); `EventRegistrationPolicy` is renamed `EventRegistrationOffer` (12, #5).
 
@@ -308,12 +347,15 @@ migration's list of columns to rewrite when an entity is renamed.
 Use one `mantle.approval` model ([People §3.5](data-model-review/People.md)). An `Approval` identifies
 the organization, subject, action and revision. Capture what each requested step asks, including parallel rules,
 quorum, separation, expiry, material inputs and evidence. A decision identifies that step. A notice can authorize
-only the steps and revision it named. `ApprovalContributor` records relevant authors. Derive the inbox from
+only the steps and revision it named. `ApprovalContributor` records the authors of what a step covers, and none of them
+decides it: an approval of one step never clears the authors of another. Derive the inbox from
 current eligible candidates and recheck authority at the decision.
 
-If no eligible approver is available, try the configured step alternate, then the organization's fallback
-for this approval kind. If neither qualifies, show the pending step for authorized reassignment. Record the
-route. Preserve separation and count distinct votes. A fallback cannot relax the requirements.
+If fewer approvers are eligible than the votes still needed, add the configured step alternate, then the
+organization's fallback for this approval kind. If the step still cannot complete, show it as pending for authorized
+reassignment, which is a row of its own (`ApprovalStepAssignment`). Record the route. Preserve separation and count
+distinct deciding parties. A fallback cannot relax the requirements. An expired decision counts neither toward a
+quorum nor at the action.
 
 **Before performing the action**, evaluate the requirements then in force. Keep still-valid decisions, request
 only unmet requirements and retain the original history. A new discount rule can require another approval
@@ -372,8 +414,8 @@ safe internal retries and fair scheduling across sites. See [Accounting](data-mo
 
 | What | Decided |
 |---|---|
-| Locks | `NamedLock`, modeled on `GitLease` (the one with fencing and the database's clock), takes the six leases (`EdgeSenderLock`, `AcmeOrderLock`, `GitLease`, `MonitorScopeLock`, `ServiceParameterSemaphore`, and one found kept in `AccountAttempt`) and the three rows locked for a transaction (`CallLimitLock`, `LlmQuotaLock`, `LocationShareOwner`). `ServiceJobRunLock`, `ScreenScheduledLock` and `AlertRuleLock` carry schedule state checked in the statement that takes the lease and stay, their lease fields aligned. `ResourceLock`, `GitLfsLock` and `ArtifactTarpitLock` are features and stay. |
-| Counters | `AccountAttempt`, already the general counter with about 20 callers, becomes `BucketCounter` and takes the three day counters. `VoiceAuthFailure` is a block list with a screen and stays. |
+| Locks | `NamedLock`, modeled on `GitLease` (the one with fencing and the database's clock), takes the six leases (`EdgeSenderLock`, `AcmeOrderLock`, `GitLease`, `MonitorScopeLock`, `ServiceParameterSemaphore`, and one found kept in `AccountAttempt`), the two kept on configuration rows (`GitRepository`, `EmailAccount`) and the three rows locked for a transaction (`CallLimitLock`, `LlmQuotaLock`, `LocationShareOwner`). `ServiceJobRunLock`, `ScreenScheduledLock` and `AlertRuleLock` carry schedule state checked in the statement that takes the lease and stay, their lease fields aligned. `ResourceLock`, `GitLfsLock` and `ArtifactTarpitLock` are features and stay. |
+| Counters | `AccountAttempt`, already the general counter with about 20 callers, becomes `BucketCounter` and takes the three day counters and `GitReviewRefusal`. `VoiceAuthFailure` and `VoicemailPinFailure` are block lists and stay. |
 | One-use codes and tokens | One name for the stored hash (`*Hash`) and one for the expiry (`expireDate`); the entities stay separate. |
 | Shares and members | One field set (`userId`, `userGroupId`, `permissionEnumId`, `fromDate`, `thruDate`); the entities stay separate. |
 | Import staging | Not merged: the reads found the People and accounting batches are not `EtlRun`s. |
@@ -381,16 +423,19 @@ safe internal retries and fair scheduling across sites. See [Accounting](data-mo
 
 ### M9. Reuse in Mantle
 
-- **Status flow (R15).** A case workflow becomes a `StatusFlow`, its labels and flags in extensions; `Request` names
-  its type's flow through an opt-in attribute on the entity definition, and the engine then checks only that flow's
-  transitions ([F9](#7-framework-support)).
+- **Status flow (R15).** A case workflow becomes a `StatusFlow`, its labels and flags in extensions.
+  `Request.statusFlowId` names the flow, set when the case is opened from the organization's service request type or
+  policy, as `CaseProfile.caseWorkflowId` is today. An opt-in attribute on the entity definition names that field, and
+  the engine then checks only that flow's transitions ([F9](#7-framework-support)).
 - **Status against enumeration (Q9).** A lifecycle is `statusId` to a `StatusItem`; an enumeration classifies; a closed
   set the code owns is a `*Code`. Each file classes its fields (12, #31); `ForumPostState.visibility` splits into a
   status and the event's audience (12, #32).
 - **Consent.** `PartyConsent` (a party and a purpose) and `MessageSuppression` (a destination) are the two records a
   sender checks. SMS opt-outs and list changes write them already; the forum will (R11);
-  `PartyContactMech.allowSolicitation` is derived from consent (12, #26). The framework keeps and enforces `SmsOptOut`
-  and Mantle listens through an entity rule, which is sound.
+  `PartyContactMech.allowSolicitation` is derived from consent (12, #26). `PartyConsent` has no site today and reads a
+  row with no organization as global, so a forum stop needs `siteId`, a forum purpose and a change to
+  `get#PartyConsentState` first. The framework keeps and enforces `SmsOptOut` and Mantle listens through an entity
+  rule, which is sound.
 - **Repeated billing** is two engines, not four: order recurrence (which the Shop's contract renews through) and
   `InvoiceSchedule`. No merge.
 - **Dropped by the reads:** one entity for an organization's view of an enumeration (only two kinds of
@@ -421,7 +466,7 @@ retired. Record exclusions and source counts in the import report. Leave Java's 
 
 ### M11. Entities defined ahead of their code (Q6)
 
-An entity enters the model with the code that writes it. 49 of agent-code's 56 entities, 82 of the 105 fields its
+An entity enters the model with the code that writes it. 49 of agent-code's 56 entities, 82 of the 98 fields its
 extensions add to framework entities (all 23 on `AgentRun`, all 19 on `AgentTrigger`), and nine fields of
 `AgentApproval` have no code: they move to the design ([agent-code](agent-code/README.md)), which lists them already,
 and return with the code. `ClientPairingCode`, a framework security entity defined by that optional component,
@@ -434,17 +479,27 @@ returns in the framework's own file.
 For a transaction owned by one organization, set `organizationPartyId` once. Copy it to children with the
 same scope. For shared facts index the organization records for lists and check visibility on detail joins.
 
+**Row filters.** An `EntityFilter` compares fields of the entity it names, or of a member of the view that is read
+(`applies_to`, `crates/moqui-core/src/user/filter.rs`). It cannot look in a child table. So `Invoice` and `Payment` keep
+the filters on their parties, with `overrideOrgPartyId` added, and each organization record gets a filter of its own.
+A filter moved to the child would leave every direct read of the parent unfiltered.
+
 - **Invoices and payments.** Keep one issued invoice, one payment per movement and each application once.
   Use `InvoiceOrganization` and `PaymentOrganization`, each unique by parent, organization and direction.
   Keep approvals, workflow, private data and ledger links there. Use `PaymentLeg` per account movement.
+  `Invoice.statusId` keeps what both sides share: draft, finalized, sent, acknowledged and cancelled. Receipt, approval,
+  payment and write-off are each organization's own state (R27).
   Reconcile incoming and outgoing bank legs independently even within one organization. Preserve each book's
   original postings, rates and reversals. See [Accounting](data-model-review/Accounting.md).
-- **Orders.** Give different internal sellers separate orders under a common reference. Keep multipart orders
-  within one seller. Preserve part and line identities in the map. A single intercompany part can have a buyer
-  and a seller. Preserve separately entered purchase orders. Maintain one shared payment balance. Count
+- **Orders.** Give different internal sellers separate orders, linked to the one that is the lead (R29). The lead
+  keeps the customer's number and the shared payment, also when it is cancelled. Capture a shared payment per shipment
+  (R30). Keep multipart orders within one seller. Preserve part and line identities in the map. A single intercompany
+  part can have a buyer and a seller. Preserve separately entered purchase orders. Maintain one shared payment
+  balance. Applying the payment to an invoice of a seller that did not receive it posts due-to in the receiver's books
+  and due-from in the seller's, and that seller gets a `PaymentOrganization` with no `PaymentLeg` (R26). Count
   applications once, respect explicit allocations and prorate shared discounts and charges over eligible lines.
-  Compatible orders can share a shipment. Link each source line to its seller and order. Keep dispatch and
-  receipt responsibilities separate. See [Order](data-model-review/Order.md).
+  Compatible orders can share a shipment. Link each source line to its seller and order. Keep dispatch and receipt
+  responsibilities separate. See [Order](data-model-review/Order.md).
 - Apply the single-owner rule to the order header and parts of a seller, returns where unambiguous, requests,
   work efforts, store carts and checkouts, budgets, tax statements, asset receipts, issuances and details (#27).
   Use role rows as migration evidence, checking ledger and other source facts. Stop writing a role only where
@@ -526,12 +581,12 @@ to the source data. F6 includes the generic audit support first and each affecte
 | F6 | **Audit identity** (R21). Carry named business columns and original keys through changes. Move dependent readers with the writer. Earlier periods live in the association. | Deletes, change id and index built (S8). Named identity and report conversions remain. |
 | F7 | **`OperationReceipt`** (R8, M6), in place of `OperationResult` and `ClientRequestRef`. Share confirmation checks across separate domain previews. | Decided |
 | F8 | **`NamedLock` and `BucketCounter`** (R20, M8), designed in [Framework-Core](data-model-review/Framework-Core.md). | Decided |
-| F9 | **A flow source for the status check** (R15): an opt-in attribute on the entity definition naming a `statusFlowId` field or the `Enumeration` row of its type; without it the check is as now (49 status pairs are in more than one flow). | Decided |
-| F10 | **Snapshot import** (R23). Read the Java snapshot offline into a clean target with ordered mapping sets, durable key maps, composite lookups and paged SQL. [Design and restart proof](data-model-review/Framework-Content.md#snapshot-import). | Build the mechanism first. Exercise the real snapshot in §9 step 3. |
+| F9 | **A flow source for the status check** (R15): an opt-in attribute on the entity definition naming the field that holds the row's `statusFlowId`. On an entity that has it, an empty field means the `Default` flow, so a row with no flow cannot use another flow's moves. Without the attribute the check is as now (49 status pairs are in more than one flow). | Decided |
+| F10 | **Snapshot import** (R23). Read the Java snapshot offline into a clean target with ordered mapping sets, durable key maps, composite lookups and paged SQL. Decrypt Java's encrypted fields and seal them again, write with entity rules, audit and data feeds off, and keep the source stamps. [Design and restart proof](data-model-review/Framework-Content.md#snapshot-import). | Build the mechanism first. Exercise the real snapshot in §9 step 3. |
 | F11 | **The `rebuilt` and `runtime` marks** (R19, K6), read by the lint and the compatibility check; `moqui.test` is outside the check. | Decided |
 | F3 | **Deprecation** on entities and fields. Keep storage and existing access. Hide by default in data tools and lint new references. Start with `billingAccountId` and `productParameterSetId`. | Decided. Retire through `deprecated` after 0.1.0. |
 | F4 | **A rate type** of `NUMERIC(28,12)` in the dictionary (12, #21). Created stamps filled by the engine when an entity has them. | Both decided. Insert only, including bulk creates and the insert branch of an upsert. |
-| F1 | **A model lint** (`moqui lint --entities`): the rules of sections 3, 5 and 6 as checks, so they hold after the cleanup, and the report of what Mechanical lists today. | Decided. Baseline existing findings and reject new violations of proven rules during cleanup. |
+| F1 | **A model lint** (`moqui lint --entities`): the rules of sections 3, 5 and 6 as checks, so they hold after the cleanup, and the report of what Mechanical lists today. It also checks that an entity split from or merged with a guarded one is on the same name lists (K5). | Decided. Baseline existing findings and reject new violations of proven rules during cleanup. |
 | F2 | **Compatibility**. Capture the merged model per supported component set and dialect. Compare ordered keys, types, mappings, constraints and indexes against the release snapshot. Exercise the comparison before enforcing it at 0.1.0 in CI and release audit. Include applications. | Decided. Include actual catalog checks and older writers. Enforce from 0.1.0. |
 | F5 | **Migration map**. For each source table record disposition, target, key translation, dependent consumers and reconciliation. Domain §7 feeds the eventual [migration guide](../docs/dev/Moqui-Java-Migration.md). Existing database instructions there describe earlier upgrades. | Maintain alongside each change. |
 
@@ -541,7 +596,7 @@ Decisions from December 12, updated December 13. The detailed decisions in §§1
 
 | | Question | Decided |
 |---|---|---|
-| Q1 | A date in the key | Revised. A sequenced id per effective period unless one current state demonstrably suffices. Of the original 32 only the two conditional exceptions in K1 can retain natural keys. |
+| Q1 | A date in the key | Revised. A sequenced id per effective period unless one current state demonstrably suffices. Of the original 32 only the two exceptions in K1 can keep natural keys. |
 | Q2 | Content | One `RecordContent`: the 14 new plain `*Content` entities merge now, the 8 plain legacy ones through the ETL. The six with facts of their own stay. |
 | Q3 | Notes | A note is a `CommunicationEvent` on a record. The six legacy `*Note` entities leave the model; the ETL converts their rows. |
 | Q4 | Approvals | One model in Mantle (`ApprovalPolicy`, `Approval`, `ApprovalStep`, `ApprovalDecision`) generalized from `PeopleApproval`, a domain's extra facts in an extension. `OrderDecision` and `BudgetReview` convert in the ETL. |
@@ -558,6 +613,10 @@ isolated fixtures to verify shared mechanisms. Generic import support belongs to
 mappings and the Java snapshot proof start in step 3. This delays feedback from real data, so resolve
 any gaps in the proof before expanding the conversion.
 
+Startup cannot change a key, so each step that changes one makes the target again: create it from the new definitions,
+load the seed data and import the same snapshot. Keep the key maps between imports, so a source row gets the same id
+every time. Development, test and demo databases are cleaned and loaded again at the same points (R28).
+
 Coordinate framework and component revisions. Move each domain change with its source conversion, readers,
 writers, seed data, views, public contracts and focused regressions. Independent features in step 8 may
 start after step 3 once their dependencies are ready. Delivery needs durable claims, destination identity
@@ -567,10 +626,10 @@ and the retained issue. Apply approvals only where the action calls for them.
 |---|---|---|
 | 1. Baseline | Record Java and MR commits, component sets, merged definitions, dialects, catalogs and current workloads. | Preserve the original inputs so lint, compatibility and performance comparisons can be repeated. |
 | 2. Framework | Complete F1–F4 and F6–F11, including optimistic locking, shared confirmation, version protection and restartable import infrastructure. Baseline lint before removals. | Verify key order, changed indexes, nullable additions, deprecation, trusted inserts, same-tick saves, audit identity, replay, claims, counters, flow-specific transitions, protected bytes and interrupted batches. Enforce proven lint rules on new findings. |
-| 3. Clean import | Apply F5/F10 with B10 login history, a dependent reference, deleted audit subject and grant with seed override. Keep normal writers and jobs off. | Cross 200,000 rows, isolate a failed dependency and continue unrelated work. Correct, resume and compare with an uninterrupted run. Seed twice, allocate the next id and check catalog constraints and references. |
-| 4. Identity | Convert membership and permission periods with login, SSO, admin and audit. Pair affected F6 writers and reports, including sprint membership. Expand to prices and assignments. | Check a gap, correction, simultaneous grant and scheduled return. Verify historical pricing, attribution and old links. |
-| 5. Ownership | With stable mappings define D1 scope and the ids M3 references. Change organization filters, service checks and reports with the data. | A $100 invoice with $40 applied has $60 open on each side. Reverse once. Split an order without duplicating payment or shipment. Reconcile discounts and label replacements. Check access for either, both and neither. |
-| 6. Evidence and approvals | Build M3 and M1 with a receipt and an issued PDF. Convert M2 notes with their audiences. Use M4 policies, evidence and organization scope in M5. | Retrieve the original after purge. Check changed rules on an unchanged quote, expired votes, fallback, separation, departures and restricted files. |
+| 3. Clean import | First convert `UserGroupMember` and `UserGroupPermission` to period ids, with their security rules reading the stored row (K1). Apply F5/F10 with them, B10 login history, a dependent reference, a deleted audit subject, an encrypted field and a grant with a seed override. Keep normal writers and jobs off. | Cross 200,000 rows, isolate a failed dependency and continue unrelated work. Correct, resume and compare with an uninterrupted run. Seed twice, allocate the next id and check catalog constraints and references. Delete and end a privileged membership and a sealed grant by id, and see an unauthorized user refused. |
+| 4. Identity | Finish the grant periods in login, SSO, admin and audit. Pair affected F6 writers and reports, including sprint membership. Expand to prices and assignments, with the party merge and the REST paths of each. | Merge two parties that both have converted rows and lose none. Check a gap, correction, simultaneous grant and scheduled return. Verify historical pricing, attribution and old links. |
+| 5. Ownership | With stable mappings define D1 scope and the ids M3 references. Change organization filters, service checks and reports with the data. | A $100 invoice with $40 applied has $60 open on each side. Reverse once. Split an order without duplicating payment or shipment. Apply one payment to both sellers' invoices and reverse it, with both books balanced (R26). Capture it in two parts, and cancel the lead while a sibling ships (R29, R30). Reconcile discounts and label replacements. Check access for either, both and neither, on direct reads of the parent too. |
+| 6. Evidence and approvals | Build M3 and M1 with a receipt and an issued PDF. Convert M2 notes, and fill the audience of every existing event before a reader uses the field. Use M4 policies, evidence and organization scope in M5. | Retrieve the original after purge. Check changed rules on an unchanged quote, expired votes, fallback, separation, departures and restricted files. A client sees the same messages before and after. |
 | 7. Delivery | Use F7 and the retained issue for invoice delivery. Preserve forum recovery and suppression before moving its senders. | Interrupt before dispatch and after acceptance. Check queue status and independent recovery per recipient. Replay safely and route unresolved outcomes to manual review. |
 | 8. Domain changes | Apply K2–K6, D2–D6, M9–M11 and §6 by feature, once prerequisites hold. Move constraints and consumers with each change. | Check permissions, revisions, lifecycle cleanup, unit and boolean conversions. Check repeated campaign preparation and independent forum inheritance. Verify source disposition before removing definitions. |
 | 9. Cutover and compatibility | Rehearse the full import, including extensions, content, inactive queues and unresolved records. Verify old writers. Freeze supported snapshots at 0.1.0. | Record elapsed time, peak space and restart time. Reconcile history, access, balances and every source disposition. Define final write cutoff and recovery before enabling writers. After new writes, reconcile them before any fallback. |
@@ -590,7 +649,9 @@ load and release rehearsals.
 
 **Historical findings, December 12.** These batches preserve the rationale for the earlier proposals. The
 December 13 review supersedes their natural-key lists, audit dependency, in-place import, document split,
-approval routing and file retention assumptions. Use §§2–9 and the decision table below for implementation.
+approval routing and file retention assumptions. Use §§2–9 and the decision table below for implementation. Two things
+the batches name loosely: the "party merge map" in `ContactBookServices.xml` is the reference check of `delete#Contact`,
+and the merge itself is in `DuplicateServices.xml`.
 
 **Batch 1, 2026-12-12: [Party](data-model-review/Party.md), [Accounting](data-model-review/Accounting.md),
 [Order](data-model-review/Order.md).**
@@ -732,7 +793,7 @@ approval routing and file retention assumptions. Use §§2–9 and the decision 
 
 | | Question | State |
 |---|---|---|
-| R1 | Intercompany transactions | Revised. Two linked copies would duplicate shared invoices and settlements. Use shared identities with private organization records. Group separate orders by internal seller under a common reference. Preserve shipment source lines (D1). |
+| R1 | Intercompany transactions | Revised. Two linked copies would duplicate shared invoices and settlements. Use shared identities with private organization records. Split orders by internal seller, linked to a lead order (R29). Preserve shipment source lines (D1). |
 | R2 | Legacy retirements | [Unwritten-Legacy](data-model-review/Unwritten-Legacy.md) governs. Of 54 in A and B keep two. C retains seven, D retains all. Apply R13 and R25. |
 | R3 | The package of the record convention's entities, now `mantle.party.communication` | Decided: a new `mantle.record` for `RecordLinkType`, `ConfidentialRecordType`, `RecordFollower`, `RecordContent` and the tag. `CommunicationEventRecord`, `WorkEffortRecord`, `RequestRecord` and `EmailMessageRecord` stay in their own entity's package. |
 | R4 | Whether the one approval model has parallel rules, quorum, separate approvers and expiry | Decided: yes, in the base model. The subject's revision is one text field. |
@@ -746,8 +807,8 @@ approval routing and file retention assumptions. Use §§2–9 and the decision 
 | R12 | The audience values | Decided: internal, external, public. External means the outside parties of the record (its customer, client or supplier, as its roles say). An empty value reads as internal. `RecordContent` carries the same field. |
 | R13 | The legacy pay calculation: history only, kept as the record until a real localization exists, or removed | Decided 2026-12-12: kept as it is, all 14 entities and the service, until the new payroll has a real localization built from its tax tables. `PayrollAdjCalcParameter` therefore stays, out of group B of the unwritten list. |
 | R14 | Approval requirements and inbox | Revised. In `mantle.approval` snapshot requested steps and decisions. Re-evaluate at action time, preserving valid decisions. A derived inbox cannot grant authority. See M5. |
-| R15 | The engine's status check made aware of the flow, so a case workflow can be a `StatusFlow` | Decided: an opt-in attribute on the entity definition naming where its flow comes from (a `statusFlowId` field, or the `Enumeration` row of its type); with it only that flow's transitions count, without it the check is as now. `Request` names its type's flow and the case workflow becomes a `StatusFlow` with labels and flags in extensions. |
-| R16 | `WorkEffortAssoc` split: routing operation standards and recurrence instances as entities of their own | Decided: both split out. `RoutingOperationStandard` takes the eleven routing fields, with a real id that `MethodReleaseItem` names and its predecessors as a join; `WorkEffortRecurrenceInstance` takes the recurrence instances. `WorkEffortAssoc` keeps links between work efforts (dependencies, sprints, milestones) under its sequenced id. |
+| R15 | The engine's status check made aware of the flow, so a case workflow can be a `StatusFlow` | Revised December 13. An opt-in attribute on the entity definition names the `statusFlowId` field; with it only that flow's transitions count, an empty field means `Default`, and without it the check is as now. The flow is on `Request`, not on its type: today the organization's dated service request type, else its policy, chooses it when the case opens (`SupportCases.js:225`). The case workflow becomes a `StatusFlow` with labels and flags in extensions. |
+| R16 | `WorkEffortAssoc` split: routing operation standards and recurrence instances as entities of their own | Decided: both split out. `RoutingOperationStandard` takes the ten routing fields and `sequenceNum` (not `lagDays`, which is a project dependency's), with a real id that `MethodReleaseItem` names and its predecessors as a join; `WorkEffortRecurrenceInstance` takes the recurrence instances. `WorkEffortAssoc` keeps links between work efforts (dependencies, sprints, milestones) under its sequenced id. |
 | R17 | Smaller ones from batch 2, each with a proposal in its file: `WarrantyDecision` outside the approval model; a rule against approving your own production report; `Request.organizationPartyId` and `WorkEffort.organizationPartyId` empty for a confidential case or a person's own task; the organization on `AssetReceipt`, `AssetIssuance`, `AssetDetail`; legacy manufacturing BOM rows converted by the ETL or by a user; `ProductDimension` against `ProductUomDimension`; `PerformanceNote` and `ForumReviewNote` outside Q3; tags with an owner and a definition entity; `EventRegistrationPolicy` renamed an offer; `PlanSchedule`'s key; stopping the legacy tracking and `ContactListCommStatus` writes; a unique index for People's operation keys now or with R8; `payDate` to `payDay` | listed with the others in [section 12](#12-the-smaller-questions) |
 | R18 | Membership and permission grants | Revised. Use period ids and stable seed ids. Earlier and future grants remain queryable. Keep `AuthzHistory` for changes. |
 | R19 | A mark for an entity that is rebuilt, disposable or running state, and what it exempts from | Decided: two marks. `rebuilt`: the server can drop the table and fill it again from its source; exempt from migration and from the key rule (an upgrade may replace it under a new name). `runtime`: cluster and session state; exempt from migration only, its keys under the rule, since members on two versions share it. The lint and the compatibility check read both. |
@@ -756,6 +817,18 @@ approval routing and file retention assumptions. Use §§2–9 and the decision 
 | R22 | agent-code: 49 entities, 82 extension fields and nine `AgentApproval` fields out until built | Follows Q6: out until built. No further decision. |
 | R23 | Migration architecture | Revised. Additive startup cannot replace a primary key. Create a clean MR target and load it from an isolated Java snapshot. Isolate failed rows and dependencies, continue independent work and reconcile before cutover. See F5, F10 and §9. |
 | R25 | Group E of the unwritten list (written, never read) | Decided: `WorkRequirementFulfillment` and `GlAccountTypePartyDefault` are retired (the write and the screen's fields removed, the entity commented out). `TrackingCodeVisit` and `TrackingCodeOrder` stay and keep being written. |
+| R26 | One payment for orders of two internal sellers | Decided December 13: one shared payment. An application to the other seller's invoice posts due-to and due-from, and reverses as one. That seller has a `PaymentOrganization` and no `PaymentLeg`. See [Order](data-model-review/Order.md). |
+| R27 | What stays on `Invoice.statusId` once each organization has its own record | Decided December 13: the shared lifecycle (draft, finalized, sent, acknowledged, cancelled). Receipt, approval, payment and write-off are on `InvoiceOrganization`. A supplier's bill is finalized on the header once received. See [Accounting](data-model-review/Accounting.md). |
+| R28 | MR Moqui databases made before 0.1.0 | Decided December 13: disposable, cleaned and loaded again after a key change. No upgrade path and no import from them. |
+| R29 | How the orders of one split are linked | Decided December 13: `OrderHeader.leadOrderId` names one order of the group, with no group entity. The lead has the customer's number and the shared payment (`Payment.isGroupPayment`). Cancelled, it stays the lead, and a shared payment is voided only when no order of the group needs it. See [Order](data-model-review/Order.md). |
+| R30 | Capture of a payment shared by two sellers' orders | Decided December 13: the amount of each invoice where the gateway allows several captures, else in full at the first shipment with the rest as unapplied credit. |
+| R31 | `LlmUsageDaily` and the planned `AgentHarnessUsageDaily` | Decided December 13, in place of #17's composite key: one table with an id and a unique hash of its dimensions. The rollup and the quotas leave harness rows alone. See [Framework-Comms](data-model-review/Framework-Comms.md). |
+| R32 | CI states | Decided December 13: `StatusItem`s for pipeline runs, job runs and deployments, as merge requests have; a `statusCode` for steps and runners. |
+| R33 | The leases kept on `GitRepository` and `EmailAccount` | Decided December 13: in `NamedLock`, with R20's. |
+| R34 | REST paths that hold an old key | Decided December 13: they take the new id, with no fallback. Lists take the old fields as parameters, and the migration guide names each change. |
+| R35 | Work's approval forms | Decided December 13: each as [Work, 3](data-model-review/Work.md#approvals-and-decisions-m5-q4) lists. Waivers, work center rates and resource bookings stay outside the model. |
+| R36 | Small fields | Decided December 13: `AccountingCloseRun.closingAcctgTransIds` goes, `ProductFacility.lastCountDate` is read from the last posted count, and the `verifyCode*` fields of `PartyContactMech` stay. |
+| R37 | Java databases that are not Postgres or MySQL | Decided December 13: copied to a Postgres staging database, which the import reads. |
 | R24 | Smaller ones from batch 3, each with a proposal in its file: the git object id's width; the terminal entities keyed by `userId` (fault S1); key renames in the agent, LLM and maps entities; the running-state companions; Java's `moqui.a2a` and `moqui.llm` entities left behind; a rate type of `NUMERIC(28,12)`; `InstancePreference` widened; CI status as `StatusItem`s or codes; `Definition` renamed `ReportDefinition`; one push mirror mechanism; `EmailRule` conditions as rows; one call consent pair; a record registry for the framework | listed with the others in [section 12](#12-the-smaller-questions) |
 
 ## 11. Faults found on the way
@@ -831,19 +904,19 @@ review. The grouping and policy keys in #17 are settled. See M1, D1 and M7 for e
 | 2 | Order | Recurrence, templates, acknowledgments and labels | Extract `OrderRecurrence` and `ShipmentPackageLabel` per issuance. Keep the generated occurrence date and template fields on `OrderHeader`, and current acknowledgment on `OrderPart`. |
 | 3 | Product | `InventoryCount` as an extension for the 22 count fields of `PhysicalInventory` | Yes |
 | 4 | Work | `WorkEffortProcessPolicy` as an extension keyed by `workEffortId` (it never gets a second row) | Yes |
-| 5 | Work | `EventRegistrationPolicy` is an offer with a lifecycle, not a policy | Renamed `EventRegistrationOffer` |
+| 5 | Work | `EventRegistrationPolicy` is an offer with a lifecycle, not a policy | Renamed `EventRegistrationOffer`, its key `eventRegistrationOfferId` |
 | 6 | Request | `PlanSchedule [organizationPartyId]`, one schedule per organization | Rec.: a sequenced id with the organization as a field, so a second schedule for another set of facilities is possible later |
 | 7 | Request | `RequirementOrderItem` carries two meanings | As the file says |
 | 8 | People | `EmploymentChangePay` as an extension for the four salary fields of a change | Yes: they have their own read rule |
 | 9 | People | `EmploymentLeave` | Kept as history, with a sequenced id |
-| 10 | Marketing | `ContactListEmail`, a list's templates by type and date | Moved onto `ContactListPolicy` |
-| 11 | Content | `ResourceFavorite` and `ResourceTagMember` (a path in the key); `EmailMessageRemote` for `EmailMessage`'s three IMAP fields; `ReportSchedule [screenScheduledId]` for the seven fields added to `ScreenScheduled` | Sequenced ids; the two extensions |
+| 10 | Marketing | `ContactListEmail`, a list's templates by type and date | Moved onto `ContactListPolicy`, with a field for each of the four template types, the wiki category, and a switch for "unsubscribing needs confirmation", which today is the presence of a row |
+| 11 | Content | `ResourceFavorite` and `ResourceTagMember` (a path in the key, replaced by an id and a unique hash of the path); `EmailMessageRemote` for `EmailMessage`'s three IMAP fields; `ReportSchedule [screenScheduledId]` for the seven fields added to `ScreenScheduled` | Sequenced ids; the two extensions |
 | 12 | Content | Git object ids are 63 characters and a key part; SHA-256 needs 64 | A wider type now, since a key's type cannot change (fault B8) |
 | 13 | Content | The terminal entities keyed by a username that can be edited | Keyed by `userId` (fault S1) |
 | 14 | Content | `Definition` and the report entities' names (`changedBy`, `lastEvaluated`, `firstPending`) | `ReportDefinition`, with the field renames in the file |
 | 15 | Comms | Key names in `moqui.agent`, `moqui.llm`, `moqui.maps` (`runId` in 169 files, `clientId`, `endpointId`, `shareId`, `importId`); `approvalId` collides with Mantle's `Approval` | Renamed for the entity, as K3 says; the largest single rename in the framework |
 | 16 | Comms | Running state on cached and configuration rows | Companions `AgentTriggerState`, `MeshRadioState`, `MapLayerSource`, `MapOverlayTiles` and six small ones |
-| 17 | Comms | Usage, policy order and chat | Preserve the usage grouping key and unique policy order (see Framework-Comms §2.3). Give each policy rule a sequenced id. Hash the direct key and add `ChatEventRecord`. |
+| 17 | Comms | Usage, policy order and chat | Usage: R31. Preserve the unique policy order (see Framework-Comms §2.3). Give each policy rule a sequenced id. Hash the direct key under a unique index and add `ChatEventRecord`. |
 | 18 | Comms | `LocationTrailPoint [shareId, observedDate]` | Keeps its key: the write is an upsert on the time by design |
 | 19 | Comms | The two call consent pairs (recording, transcript), one shape | One `CallNoticeConsent` with its history |
 | 20 | Comms | `AgentCodeThread [conversationId]` as an extension, against agent-code's "extend, do not fork" | Decided with agent-code when it is built |
@@ -854,7 +927,7 @@ review. The grouping and policy keys in #17 are settled. See M1, D1 and M7 for e
 |---|---|---|---|
 | 21 | Accounting, Core | The exchange rate and conversion factor type | A rate type of `NUMERIC(28,12)` (what the Rust decimal holds) on `Invoice`, `Payment`, `AcctgTrans`, `Asset`, `CurrencyRateProposal`; the legacy float `UomConversion.conversionFactor` with it, an ETL row |
 | 22 | Accounting | `PartyAcctgPreference`'s 23 new switches | A dated `AccountingPolicy` for the 13 that are accounting's; the 10 of other domains to their own policies |
-| 23 | Core | `InstancePreference.preferenceValue` is 255 characters | Widened to `text-long` now, so `AgentCodeSetting`, `DevAideSetting` and `AgentCodePolicy` can become its rows |
+| 23 | Core | `InstancePreference.preferenceValue` is 255 characters | Widened to `text-very-long` now (the agent-code values are that type already), so `AgentCodeSetting`, `DevAideSetting` and `AgentCodePolicy` can become its rows |
 | 24 | Party | Content and trash | Keep the fields in M1 and typed references for restore. Remove the JSON copy only after covering specialized rows too. |
 | 25 | Party | A party's uploaded files | Into `RecordContent`; `PartyContent` keeps only the typed slots |
 | 26 | Party | `PartyContactMech.allowSolicitation`, a third answer to "may we send" | Derived from `PartyConsent` only; the ETL writes consent rows |

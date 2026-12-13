@@ -261,8 +261,8 @@ Seven entities in `mantle.approval` use the subject convention from `mantle.reco
     <field name="selfApprovalAllowed" type="text-indicator" enable-audit-log="true"/><!-- Y, N, empty: the kind's -->
     <field name="separateApprover" type="text-indicator" enable-audit-log="true"/><!-- Y: not a decider of an
         earlier sequenceNum of this approval; empty: the kind's -->
-    <field name="expiryDays" type="number-integer" enable-audit-log="true"/><!-- days a decision of the row stands
-        while the approval is not complete; empty: no expiry -->
+    <field name="expiryDays" type="number-integer" enable-audit-log="true"/><!-- days a decision of the row stands:
+        after them it counts neither toward the quorum nor at the action; empty: no expiry -->
     <field name="fromDate" type="date-time" enable-audit-log="true"/>
     <field name="thruDate" type="date-time" enable-audit-log="true"/>
     <field name="description" type="text-medium"/>
@@ -298,14 +298,15 @@ Seven entities in `mantle.approval` use the subject convention from `mantle.reco
         ApvVoided (the record changed, or the approval was withdrawn, after it was approved) -->
     <field name="closedDate" type="date-time"/>
     <field name="closeReason" type="text-long"/><!-- a void's or a withdrawal's reason -->
-    <field name="operationKey" type="text-medium"/>
+    <field name="activeKey" type="text-medium"/><!-- the record, kind and organization, hashed, while it waits; empty
+        once closed: its unique index refuses a second waiting request, as PayrollRun.activeRunKey does -->
     <relationship type="one" related="mantle.approval.ApprovalKind"/>
     <relationship type="one" title="Approval" related="moqui.basic.StatusItem"><key-map field-name="statusId"/></relationship>
     <relationship type="one-nofk" related="mantle.record.RecordLinkType"/>
     <index name="APPR_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
     <index name="APPR_ORG_STATUS"><index-field name="organizationPartyId"/><index-field name="statusId"/></index>
     <index name="APPR_REQUESTER"><index-field name="requestedByUserId"/><index-field name="statusId"/></index>
-    <index name="APPR_OPKEY" unique="true"><index-field name="requestedByUserId"/><index-field name="operationKey"/></index>
+    <index name="APPR_ACTIVE" unique="true"><index-field name="activeKey"/></index>
 </entity>
 
 <!-- A requested step retains its meaning even when a policy changes. -->
@@ -324,6 +325,30 @@ Seven entities in `mantle.approval` use the subject convention from `mantle.reco
     <index name="APPR_STEP_STAGE"><index-field name="approvalId"/><index-field name="sequenceNum"/></index>
 </entity>
 
+<!-- Who wrote what a step covers, taken when the step is requested: they do not decide it. Two parallel steps of one
+     approval can have different authors. -->
+<entity entity-name="ApprovalStepContributor" package="mantle.approval" cache="never">
+    <field name="approvalStepId" type="id" is-pk="true"/>
+    <field name="userId" type="id" is-pk="true"/>
+    <field name="partyId" type="id"/>
+    <relationship type="one" related="mantle.approval.ApprovalStep"/>
+    <relationship type="one" related="moqui.security.UserAccount"/>
+</entity>
+
+<!-- A step given to someone by a person with the authority to, beside its route. Kept: the candidates are derived
+     from it. -->
+<entity entity-name="ApprovalStepAssignment" package="mantle.approval" cache="never">
+    <field name="approvalStepAssignmentId" type="id" is-pk="true"/>
+    <field name="approvalStepId" type="id"/>
+    <field name="assignedUserId" type="id" enable-audit-log="true"/>
+    <field name="assignedByUserId" type="id"/>
+    <field name="reason" type="text-long"/>
+    <field name="fromDate" type="date-time"/>
+    <field name="thruDate" type="date-time" enable-audit-log="true"/>
+    <relationship type="one" related="mantle.approval.ApprovalStep"/>
+    <index name="APPR_STEP_ASGN"><index-field name="approvalStepId"/></index>
+</entity>
+
 <!-- One immutable decision of a specific requested step, including a default step. -->
 <entity entity-name="ApprovalDecision" package="mantle.approval" cache="never">
     <field name="approvalDecisionId" type="id" is-pk="true"/>
@@ -336,13 +361,15 @@ Seven entities in `mantle.approval` use the subject convention from `mantle.reco
     <field name="decisionEnumId" type="id"/><!-- ApprovalDecisionResult: AdrApproved, AdrRefused, AdrReturned -->
     <field name="decisionDate" type="date-time"/>
     <field name="decidedByUserId" type="id"/>
-    <field name="decidedByPartyId" type="id"/>
+    <field name="decidedByPartyId" type="id"/><!-- whose decision it is: what a quorum counts -->
+    <field name="decisionSourceEnumId" type="id"/><!-- AdsPerson, AdsPolicy (a policy
+        applied it, no one decided), AdsImport -->
+    <field name="recordedByUserId" type="id"/><!-- who entered another person's decision; empty when they entered it -->
     <field name="recordRevision" type="text-medium"/><!-- copied from the approval: the decision stands alone -->
     <field name="reason" type="text-long"/>
     <field name="isSelfApproved" type="text-indicator"/><!-- Y: the decider was a contributor and the rule allowed it -->
     <field name="expireDate" type="date-time"/><!-- decisionDate plus the rule's expiryDays; an extension's own date
         for a decision that stands for a time (a credit release) -->
-    <field name="operationKey" type="text-medium"/>
     <relationship type="one" related="mantle.approval.Approval"/>
     <relationship type="one" related="mantle.approval.ApprovalStep"/>
     <relationship type="one-nofk" related="mantle.approval.ApprovalPolicy"/>
@@ -365,7 +392,8 @@ Seven entities in `mantle.approval` use the subject convention from `mantle.reco
     <index name="APPR_CONTRIB_USER"><index-field name="userId"/></index>
 </entity>
 
-<!-- Rebuildable inbox assignments. One user can qualify for parallel steps. -->
+<!-- The inbox: who each waiting step could be decided by, derived from the route, the assignments and the memberships,
+     and rebuilt at any time. It grants nothing. One user can qualify for parallel steps. -->
 <entity entity-name="ApprovalCandidate" package="mantle.approval" cache="never">
     <field name="approvalStepId" type="id" is-pk="true"/>
     <field name="userId" type="id" is-pk="true"/>
@@ -393,9 +421,9 @@ is already two kinds on one entity, which the model allows (an approval is found
 |---|---|---|
 | Ordered steps | People (`sequenceNum`), purchase (`order/PurchaseApprovals.js:155-163`) | `ApprovalPolicy.sequenceNum`; the stage waiting is the lowest `sequenceNum` with a row not yet done. |
 | Parallel rules | Sales: every rule the order meets must be approved, in no order (the order read, `order/SalesApprovals.js:698-741`) | Rows of one `sequenceNum`. A sales rule is a row with `sequenceNum` 1; whether a row applies to this order is its match facts (below). People refuses two rows of one scope and step today (`hr/Approvals.js:1564-1580`): that check becomes a rule of the People kinds' screens, not of the entity. |
-| Quorum | Purchase (`quorum`, `order/PurchaseApprovals.js:185-186`) | `quorum`: a row is done when that many distinct users have an `AdrApproved` decision of it that has not expired. People's rows leave it empty. |
+| Quorum | Purchase (`quorum`, `order/PurchaseApprovals.js:185-186`) | `quorum`: a row is done when that many distinct deciding parties have an `AdrApproved` decision of it that has not expired. A decision a manager records for someone else counts as that person's, never as the manager's. People's rows leave it empty. |
 | Separate approver per step | Purchase (`separateApprover`, `:223-230`); People always (`hr/Approvals.js:906-909`) | `separateApprover` on the row, defaulted by `ApprovalKind.separateApprover` (Y for the People kinds). |
-| Expiry | Purchase (`expiryDays`, `:183`); credit holds (`CreditHoldDecision.expireDate`) | `ApprovalPolicy.expiryDays` gives `ApprovalDecision.expireDate`; a decision past it no longer counts toward its row's quorum while the approval is waiting. A domain may set `expireDate` itself for a decision that stands for a time. |
+| Expiry | Purchase (`expiryDays`, `:183`); credit holds (`CreditHoldDecision.expireDate`) | `ApprovalPolicy.expiryDays` gives `ApprovalDecision.expireDate`; a decision past it counts neither toward its row's quorum nor at the action, also once the approval was complete, as purchasing does today (`PurchaseApprovals.js:183`, through `PurchaseOrders.js:421-433`). After the action it stays as history. A domain may set `expireDate` itself for a decision that stands for a time. |
 | Amount thresholds | Purchase bands (`fromAmount`, `thruAmount`, `currencyUomId`); sales `SarAmount` (`thresholdAmount`, `currencyUomId`) | `fromAmount`, `thruAmount`, `currencyUomId` on the row, matched against `Approval.amount`, which the request passes. A sales threshold is `fromAmount`. A band in another currency does not match (as both do today; no conversion). |
 | Scope by department or person | People (`hr/Approvals.js:817-829`) | `departmentPartyId`, `subjectPartyId` on the row; the engine walks the unit's parents. |
 | A domain's other match facts | Purchase: `productCategoryId`, `facilityId`, with "the most specific rank wins" (`:132`, `:154-156`). Sales: `ruleTypeEnumId`, `discountPercent`, `floorMarginPercent` | An extension keyed by the rule (below). The engine asks the kind's hook which of the organization's rows in effect match the record and how specific each is; it then takes the most specific set. The base scope fields are matched by the engine. |
@@ -404,13 +432,14 @@ is already two kinds on one entity, which the model allows (an approval is found
 | Approver by party | People `ParPerson` (`approverPartyId`); `BudgetReview.partyId` | `AprParty`, `approverPartyId`; the engine finds the party's enabled account (`hr/Approvals.js:675-684`). |
 | Approver by role | People: department head, manager, HR (`:853-886`) | `AprDepartmentHead`, `AprManager`; People's `ParHr` is `AprParty` when it names an officer and `AprPermission` with `approverPermissionId` `PEOPLE_HR_EDIT` when it does not. "Any purchase approver" and "any holder of `SALES_APPROVE`" are `AprPermission` with the kind's permission. |
 | Alternates and a fallback | People (`alternatePartyId`, `ParHrFallback` rows; `:920-929`) | `alternatePartyId` on the row; `AprFallback` rows of the organization and kind. `ApprovalDecision.approverViaEnumId` records which, which nothing stores today. |
-| Self-approval refused | Every form, each its own way (the order read's table; `hr/Approvals.js:1348-1352`; accounting's `allowAccountingSelfApproval`) | One rule in the engine: the decider may not be the requester, the account of `subjectPartyId`, an `ApprovalContributor` of the record whose `lastDate` is after the record's last completed approval, or a party the kind's hook excludes; unless the row's `selfApprovalAllowed` is Y (or empty and the kind's is Y), and then the decision is stored with `isSelfApproved` Y. The hook's list stays for what is not a contribution: everyone a pay run pays (`hr/Approvals.js:593-603`), a quote's owner, a review's reviewer. |
+| Self-approval refused | Every form, each its own way (the order read's table; `hr/Approvals.js:1348-1352`; accounting's `allowAccountingSelfApproval`) | One rule in the engine: the decider may not be the requester, the account of `subjectPartyId`, an `ApprovalStepContributor` of the step, or a party the kind's hook excludes; unless the row's `selfApprovalAllowed` is Y (or empty and the kind's is Y), and then the decision is stored with `isSelfApproved` Y. The hook may still refuse where the kind allows it only in part: Marketing admits it for a campaign and for a send under its recipient limit (`MarketingApprovals.js:50-55`). **A step's contributors** come from `ApprovalContributor`: everyone who wrote what the step covers, for an expense claim and a pay input every author there has been (`hr/Approvals.js:266-282`). An approval does not clear them. Only a kind that says its content starts again may count from a date, as a pay term does from its last publication. So an approval of one step never lets the author of another decide it, and a change by one editor after an approval does not make the earlier authors eligible. The hook's list stays for what is not a contribution: everyone a pay run pays (`hr/Approvals.js:593-603`), a quote's owner, a review's reviewer. |
 | A decision superseded by a new revision | People (`PapSuperseded`), purchase and return (`supersededDate` on each decision), sales (`invalidatedDate`) | On the approval, not the decision: a domain that changes the record calls the engine's `recordChanged`, which closes a waiting approval as `ApvSuperseded` and an approved one as `ApvVoided`; a read compares `recordRevision` with the hook's answer so a change the domain did not announce is still seen (`hr/Approvals.js:1009-1015`). `keepWaiting` stays as an engine operation. |
 | Return for correction | Expense claims, pay runs (told from a refusal only by the domain's status) | `AdrReturned` and `ApvReturned`. |
 | A void after approval | `PaymentRun` (`approvalVoidedDate`, `approvalVoidReason`), `Invoice` (the version cleared) | `ApvVoided` with `closedDate` and `closeReason`. |
 | Does an approval still hold | Payroll and payment runs check revision before acting. | Evaluate current requirements against valid scoped decisions at the action, even if subject revision did not change. |
 | A retry | A notice may name multiple rules. | Claim one scoped operation for the chosen step set and subject revision. Replay the same result without a second vote. |
-| What waits for me | People, from notifications (`:1967-2008`); none elsewhere | `ApprovalCandidate` by `userId`, with the approvals of the kinds whose read permission the user holds. Optional: without it the People way works for every kind, since every kind notifies. |
+| A decision no person made, or one recorded for another | A customer's cancel applied by the service policy (`OrderChanges.js:752-767`); a client approver's answer recorded by a manager (`recordedFor`, `ProjectServices.xml:3583`, `:3649`) | `decisionSourceEnumId` `AdsPolicy` with no decider and the policy named in the extension; `recordedByUserId` beside the approver's `decidedByPartyId`. |
+| What waits for me | People, from notifications (`:1967-2008`); none elsewhere | `ApprovalCandidate` by `userId`, with the approvals of the kinds whose read permission the user holds. Derived: the engine checks authority again when the user decides (R14). |
 
 **What stays in a domain extension.**
 
@@ -433,7 +462,7 @@ by what the engine answers.
 | Form | Onto the model | What does not fit |
 |---|---|---|
 | `PeopleApprovalPolicy` | `ApprovalPolicy`, one to one: `employeePartyId` is `subjectPartyId`; `ParDepartmentHead`, `ParManager`, `ParPerson`, `ParHr`, `ParHrFallback` map to the role values above; `changedByUserId` is `createdByUserId` | Nothing. |
-| `PeopleApproval` | `Approval`, one to one: `sourceEntityName`, `sourceId`, `sourceRevision` are the record fields; the four `Pap*` statuses map by name | Nothing. `operationKey` goes from `text-short` to `id`. |
+| `PeopleApproval` | `Approval`, one to one: `sourceEntityName`, `sourceId`, `sourceRevision` are the record fields; the four `Pap*` statuses map by name | Nothing. `operationKey` goes: the retry is the operation receipt's (R8), whose scoped key names the kind and the record, so one operation may ask for two approvals. |
 | `PeopleApprovalDecision` | `ApprovalDecision`, one to one; `PpdRefused` of a return becomes `AdrReturned` | Nothing. |
 | People's `kinds` map | `ApprovalKind` rows and one hook service per source | The hooks are JavaScript functions in one module today; as services they cost a call each. `describe`'s "never an amount on a lock screen" rule is each hook's to keep. |
 | `ExpenseClaim.changedByUserIds` with `createdByUserId`; `PayrollInput.changedByUserIds`; `PayrollComponentTerm.draftedByUserIds`, `PayrollStructure.draftedByUserIds`; `PayrollRun.preparedByUserIds` | `ApprovalContributor` rows on the claim, the input, the term, the structure, the run | "Since it was last published" (`ent/PayrollEntities.xml:162`) is the `lastDate` comparison. A new run starts its list again (`hr/PayrollRuns.js:297`), which a new record id gives. |
@@ -450,7 +479,8 @@ by what the engine answers.
 | `SupplierProfile.approvalStatusId` (party) | A purchase kind (`PasSupplier`) already routes it; the status stays the profile's | Nothing. |
 | `PartyQualification` verification (people) | **Not folded in.** A status, a verifier and a reason on the row, one step, no route, no revision | It could be a kind with a default step, which would give the "not your own" rule for free; the gain is small and the qualification's status is read everywhere. Left as it is unless the user wants every "someone else must do this" in one list. |
 | `InvoiceHold` release, `AccountingLockException`, `CurrencyRateProposal` (accounting) | **Not folded in**, as the accounting read says | A release is the hold's own end; a lock exception is a grant; a rate proposal has no person proposing. |
-| `OrderChangeDecision`, `MarketingDecision`, `MethodReleaseDecision`, `WorkEffortApproval`, and the approval columns on `ProductStandardCost`, `WorkCenterRate`, `ProductionDowntime` | For their domains' reads | Preserve domain rules and material evidence. See the domain decisions for the actions that need approval. |
+| `MethodReleaseDecision`, `WorkEffortApproval` and the rest of work's forms | Form by form in [Work, 3](Work.md#approvals-and-decisions-m5-q4) | |
+| `OrderChangeDecision`, `MarketingDecision`, and the approval columns on `ProductStandardCost` | Their domains' files | Preserve domain rules and material evidence. See the domain decisions for the actions that need approval. |
 
 **R14 revised. Preserve the request and recheck the action.**
 
@@ -468,14 +498,16 @@ by what the engine answers.
   request on the same revision. A completed request records what it covered. Never silently expand an old
   notice. In `test/order/SalesQuoteApprovals.spec.js:503–539` the free-line approval survives, the added
   discount still blocks release, and only the discount is requested next.
-- Try eligible ordinary approvers first, then the configured step alternate, then the organization's
-  `AprFallback` for this kind. Record the route and reason. Apply current authority, separation and quorum
-  at every step. Count each voter once. If exhausted, keep the step visibly pending for authorized
-  reassignment. Verify an unavailable manager, a disqualified alternate and an empty fallback list.
+- Try eligible ordinary approvers first. While those who may still decide are fewer than the votes the step still
+  needs, add the configured step alternate, then the organization's `AprFallback` for this kind. Waiting until no one
+  is left would stop a step that needs two votes and has one approver. Record the route and reason. Apply current
+  authority, separation and quorum at every step. Count each deciding party once. If exhausted, keep the step visibly
+  pending for authorized reassignment, an `ApprovalStepAssignment` that survives a rebuild of the candidates. Verify
+  an unavailable manager, a disqualified alternate and an empty fallback list.
 - For warranty exceptions follow [Request](Request.md). Require a separate eligible approver by default.
   An ordinary assessment remains with the agent. A route change cannot weaken the organization's policy.
-- Refresh candidates on authorized reassignment, membership change and scheduled expiry. Record who changed
-  the assignment and why. Withdraw old notices. Never let an outgoing approver select their own replacement.
+- Refresh candidates on authorized reassignment, membership change and scheduled expiry. The assignment row says who
+  changed it and why. Withdraw old notices. Never let an outgoing approver select their own replacement.
   If no one qualifies the work waits. Check an alternate added to an existing request, offboarding and a
   scheduled separation (`PeopleApprovals.spec.js:497–535,675–727`, `PeopleScheduledChanges.spec.js:322–354`).
   Page past the current 500-row limit (`humanres/Approvals.js:78–80,1105–1131`). Rebuild after missed events.
@@ -688,7 +720,7 @@ on eight):
 | What they are for | Not row filters: no `EntityFilter` in any data file names a `mantle.humanres` entity (searched `mr-mantle/data`, `mr-boss/data`, `mr-marble/data`; the only filter set that mentions payroll hides payroll-origin invoices, payments and transactions from data sheets, `data/10-seed/Accounting.xml:312-319`). People's scope is checked in service code with authorization off (`hr/Employment.js:5`): the caller's employers from `people.scopeOf()` (`hr/People.js:261`) compared with the row's `organizationPartyId` (`hr/PayrollAssignments.js:128`, `hr/PayrollRuns.js:173`, `hr/Approvals.js:1612`). The columns serve those checks, the indexes of the lists by person and by employer (`EMPL_ASSGN_PARTY`, `EXP_CLAIM_ORG`, `EMP_ADV_ORG`), and "for the reads by person and employer" (`ent/EmploymentEntities.xml:250-251`). |
 | Are they set once | `partyRelationshipId`, `partyId` and `organizationPartyId` are the employment's own and cannot change: a person at another employer is another employment. No update of them on an existing row was seen in the files read; a search of every update was not done. |
 | The department | It is not the employment's department now but the department when the row was made, and the definitions say so: "the employment's department on the day, which approval routing reads" (`ent/AttendanceEntities.xml:133`), "on the first day" (`ent/LeaveEntities.xml:233`), "when the review started" (`ent/AbilityEntities.xml:450`), "on the day it was made" (`ent/Approval...Entities.xml:269-270`). Set from the assignment in effect at that time (`hr/Attendance.js:939`, `hr/Expense.js:311`, `:1285`, `hr/Training.js:879`, `hr/Reviews.js:586`) and passed to the approval request (`hr/Leave.js:2098`, `hr/Expense.js:589`). A transfer does not rewrite it. |
-| A cost of the copies | The map of party id fields at `party/ContactBookServices.xml:1175-1181` (its use was not read; the party read's merge code is nearby) lists eleven legacy `mantle.humanres` entities and none of the new ones. If it is what a party merge rewrites, the 24 `partyId` copies here are outside it. To be checked with the party domain. |
+| A cost of the copies | The map of party id fields at `party/ContactBookServices.xml:1175-1181` is the reference check of `delete#Contact`: it decides whether a contact's party is removed or only disabled. It lists eleven legacy `mantle.humanres` entities and none of the new ones, so the 24 `partyId` copies here do not hold a party back. Add them. The party merge (`party/DuplicateServices.xml`) names none of them either. |
 
 The rule to state: the three employment columns are copied when the row is made and never changed (the lint can
 check that no update names them); `departmentPartyId` on a transaction is "the department at the time" and is named
@@ -834,8 +866,9 @@ meanings of "step"; accounting sixteen columns on two documents and two legacy e
    costs is that the new history import must refuse a second pay record of a day (2.2).
 4. **K3: `KioskDeviceNotice [deviceId]` is an extension**, not a shared key name.
 5. **D1: no row filter uses People's scope columns.** The scope is service code. The columns are still right (the
-   checks and the indexes need them), but the lint's "never updated" rule should treat `departmentPartyId` as "at
-   the time", and the party id map at `party/ContactBookServices.xml:1175-1181` names none of the new copies.
+   checks and the indexes need them), but the lint's "never updated" rule should treat `departmentPartyId` as "at the
+   time", and the reference check of `delete#Contact` (`party/ContactBookServices.xml:1175-1181`) names none of the
+   new copies.
 6. **M2: `PerformanceNote` should not become a communication event.** Its rule is "the author alone, in no
    timeline, notice, search or export".
 7. **M5: the count of forms.** People's one engine serves thirteen kinds over eleven entities; five text lists of
@@ -854,7 +887,7 @@ meanings of "step"; accounting sixteen columns on two documents and two legacy e
 | P1 | Legacy calculation | R13 keeps it whole until localization. |
 | P2 | The package of the approval model | `mantle.approval`, beside `mantle.record`. |
 | P3 | Approval scope | R14 snapshots requested steps and rechecks current requirements before action. Keep valid decisions. |
-| P4 | `ApprovalCandidate`: a derived index of who an approval waits on, or the notification query People uses | The entity, written by the engine; it also lets a kind without notices be listed. |
+| P4 | `ApprovalCandidate`: a derived index of who an approval waits on, or the notification query People uses | The entity, derived by the engine and rebuildable; it also lets a kind without notices be listed. It grants nothing (R14). |
 | P5 | `PerformanceNote` outside Q3 | Stays an entity. |
 | P6 | `EmploymentLeave` | Kept as history with a sequenced id. |
 | P7 | `EmplPositionClassParty` | Keep its periods under sequenced ids for time entries. |

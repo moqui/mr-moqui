@@ -50,18 +50,18 @@ Retire 33. Keep `PayrollAdjCalcParameter` with the legacy payroll service under 
 
 ## C. Named only in a list, a check or a definition of something else (23)
 
-Nothing writes a row; the name appears in the party merge's map of party fields
-(`service/mantle/party/ContactBookServices.xml:1152-1218`), a delete check, a spec's list, a data document or a view.
-Commenting one out means removing that mention too.
+Nothing writes a row; the name appears in the reference check of `delete#Contact`
+(`service/mantle/party/ContactBookServices.xml:1152-1218`, "the contact delete check" below), another delete check, a
+spec's list, a data document or a view. Commenting one out means removing that mention too.
 
 | Domain | Entities | Where it is named |
 |---|---|---|
-| Party | `AgreementItemParty`, `PartySystemMessage` | The merge map |
-| Accounting | `BillingAccount`, `BillingAccountParty`, `FinancialAccountParty`, `GlAccountParty`, `GiftCardFulfillment`, `PaymentFraudEvidence`, `GlReconciliation` | The merge map; `billingAccountId` fields on `Payment`, `Invoice` and `OrderPart`; an access walk's entity list for `GlReconciliation` |
-| Order | `PartyCarrierAccount`, `OrderItemParty`, `OrderItemFormResponse`, `FacilityGroup`, `FacilityGroupParty`, `PartyNeed` | The merge map; a visibility spec uses `FacilityGroup` as a record type; a category's delete check |
-| Product | `ProductParameterSet`, `ProductCategoryParty`, `AssetIssuanceParty` | The merge map; `OrderItem.productParameterSetId`, which nothing sets; the unused-category check |
-| Work | `ProductionEstimate`, `TimesheetParty` | A data document and the view `ProductionEstimateSummary`; the merge map |
-| People | `WorkTypeGlOverride` | The merge map |
+| Party | `AgreementItemParty`, `PartySystemMessage` | The contact delete check |
+| Accounting | `BillingAccount`, `BillingAccountParty`, `FinancialAccountParty`, `GlAccountParty`, `GiftCardFulfillment`, `PaymentFraudEvidence`, `GlReconciliation` | The contact delete check; `billingAccountId` fields on `PaymentApplication`, `Invoice` and `OrderHeader`; an access walk's entity list for `GlReconciliation` |
+| Order | `PartyCarrierAccount`, `OrderItemParty`, `OrderItemFormResponse`, `FacilityGroup`, `FacilityGroupParty`, `PartyNeed` | The contact delete check; a visibility spec uses `FacilityGroup` as a record type; a category's delete check |
+| Product | `ProductParameterSet`, `ProductCategoryParty`, `AssetIssuanceParty` | The contact delete check; `OrderItem.productParameterSetId`, which nothing sets; the unused-category check |
+| Work | `ProductionEstimate`, `TimesheetParty` | A data document and the view `ProductionEstimateSummary`; the contact delete check |
+| People | `WorkTypeGlOverride` | The contact delete check |
 | Marketing | `MarketInterest` | A category's delete check |
 | Framework | `UomDimTypeGroupMember` | 16 seed rows; no reader |
 
@@ -70,7 +70,7 @@ Commenting one out means removing that mention too.
 | | Entities |
 |---|---|
 | Commented out (16), with the mention removed | `BillingAccount`, `BillingAccountParty`, `GiftCardFulfillment`, `GlAccountParty`, `FinancialAccountParty`, `GlReconciliation`, `PaymentFraudEvidence`, `PartyCarrierAccount`, `PartyNeed`, `AgreementItemParty`, `PartySystemMessage`, `ProductParameterSet`, `ProductCategoryParty`, `ProductionEstimate` (with its data document and the view `ProductionEstimateSummary`), `TimesheetParty`, `MarketInterest` |
-| Fields marked deprecated with them | `billingAccountId` on `Payment`, `Invoice` and `OrderPart`; `OrderItem.productParameterSetId` |
+| Fields marked deprecated with them | `billingAccountId` on `PaymentApplication`, `Invoice` and `OrderHeader`; `OrderItem.productParameterSetId`. Their relationships to the retired entities go (`PaymentEntities.xml:322` for the first) with the entities they name. An imported value is kept as text with nothing to look up. |
 | Stay (7) | `OrderItemParty`, `OrderItemFormResponse`, `FacilityGroup`, `FacilityGroupParty`, `AssetIssuanceParty`, `WorkTypeGlOverride`, `UomDimTypeGroupMember` |
 
 `FacilityGroupMember` in A takes `facilityGroupMemberId` per period. Index the facility and group for membership

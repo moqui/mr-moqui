@@ -12,7 +12,7 @@ seed data, import maps, form bindings and serialized field names. Map public par
 Use that baseline to reject new violations of proven rules during cleanup. Report heuristic findings for
 review. Preserve existing references to deprecated fields and block new ones. The inventory below uses the
 old owners. Apply the campaign preparation's digest and file renames on `CampaignSendPreparation`, and
-keep `LlmUsageDaily.source` in its existing key. Distinguish a business revision from `lastUpdatedStamp`.
+rename `LlmUsageDaily.source` with its new key (R31). Distinguish a business revision from `lastUpdatedStamp`.
 Check declared creation stamps on inserts only, including trusted imports with unavailable history.
 
 - Check the unit and time zone of numeric instants. Verify UTC round trips, boundary dates and nulls. Keep a
@@ -24,13 +24,15 @@ Check declared creation stamps on inserts only, including trusted imports with u
 ## `*At` to `*Date` (93)
 
 A date-time named `*At`. An integer one (milliseconds) also changes type to `date-time`; `createdAt` becomes
-`createdDate`.
+`createdDate`. Two of the 93 are out of the list: `VaultLease.expiresAt` and `VaultKeyCheck.checkedAt` are among the
+bytes a signature covers (`crates/moqui-vault/src/lease.rs:87`, `fingerprint.rs:90`), so they stay integers, named
+`expireMillis` and `checkedMillis`.
 
 | Domain | Entity and field, with the new name or type |
 |---|---|
 | Accounting | `PaymentGatewayAccessToken.expiresAt` → `expireDate` (type: date-time) |
 | Marketing-Public | `ForumAttachment.expiresAt` → `expireDate`; `ForumBookmark.createdAt` → `createdDate`; `ForumBookmark.remindAt` → `remindDate`; `ForumBookmark.remindedAt` → `remindedDate`; `ForumCursor.expiresAt` → `expireDate`; `ForumDataRequest.createdAt` → `createdDate`; `ForumDataRequest.decidedAt` → `decidedDate`; `ForumDelivery.dueAt` → `dueDate`; `ForumDelivery.startedAt` → `startedDate`; `ForumDeliveryPreference.optOutAt` → `optOutDate`; `ForumDigestState.lastSentAt` → `lastSentDate`; `ForumDraft.updatedAt` → `updatedDate`; `ForumExport.createdAt` → `createdDate`; `ForumExport.expiresAt` → `expireDate`; `ForumHeldMail.createdAt` → `createdDate`; `ForumHeldMail.expiresAt` → `expireDate`; `ForumHeldMail.noticeSentAt` → `noticeSentDate`; `ForumImportMapping.decidedAt` → `decidedDate`; `ForumImportRun.createdAt` → `createdDate`; `ForumInboundReceipt.createdAt` → `createdDate`; `ForumJobRun.createdAt` → `createdDate`; `ForumMailRoute.createdAt` → `createdDate`; `ForumMemberPreference.expiresAt` → `expireDate`; `ForumMemberState.lastPostedAt` → `lastPostedDate`; `ForumMemberState.lastReadAt` → `lastReadDate`; `ForumMemberState.trustSetAt` → `trustSetDate`; `ForumModerationAction.createdAt` → `createdDate`; `ForumOptOut.expiresAt` → `expireDate`; `ForumOutbox.createdAt` → `createdDate`; `ForumParticipant.addedAt` → `addedDate`; `ForumParticipant.archivedAt` → `archivedDate`; `ForumParticipant.endedAt` → `endedDate`; `ForumPermalink.createdAt` → `createdDate`; `ForumPolicy.createdAt` → `createdDate`; `ForumPoll.closesAt` → `closesDate`; `ForumPollVote.votedAt` → `votedDate`; `ForumPostRevision.editedAt` → `editedDate`; `ForumPostState.deletedAt` → `deletedDate`; `ForumPostState.textRemovedAt` → `textRemovedDate`; `ForumReaction.createdAt` → `createdDate`; `ForumReplyToken.expiresAt` → `expireDate`; `ForumReplyToken.revokedAt` → `revokedDate`; `ForumRetentionPolicy.updatedAt` → `updatedDate`; `ForumReviewItem.claimExpiresAt` → `claimExpireDate`; `ForumReviewItem.createdAt` → `createdDate`; `ForumReviewNote.createdAt` → `createdDate`; `ForumReviewReport.createdAt` → `createdDate`; `ForumRule.createdAt` → `createdDate`; `ForumTag.createdAt` → `createdDate`; `ForumTagAlias.createdAt` → `createdDate`; `ForumTopicTimer.dueAt` → `dueDate`; `ForumTopicUser.archivedAt` → `archivedDate`; `ForumTrackingMode.effectiveAt` → `effectiveDate`; `PublicAccessGrant.createdAt` → `createdDate`; `PublicAccessGrant.revokedAt` → `revokedDate`; `PublicDiscussionLink.createdAt` → `createdDate`; `PublicDiscussionLink.detachedAt` → `detachedDate`; `PublicSiteInvitation.expiresAt` → `expireDate`; `PublicSiteInvitation.redeemedAt` → `redeemedDate`; `PublicSiteInvitation.revokedAt` → `revokedDate`; `PublicSiteParty.joinedAt` → `joinedDate`; `PublicSubscriptionBinding.createdAt` → `createdDate`; `SmithyAccount.claimedAt` → `claimedDate`; `SmithyAgreementSignature.checkedAt` → `checkedDate`; `SmithyGithubLink.provenAt` → `provenDate`; `SmithyGroup.createdAt` → `createdDate`; `SmithyGroup.decidedAt` → `decidedDate`; `SmithyGroup.hiddenAt` → `hiddenDate`; `SmithyImportRun.createdAt` → `createdDate`; `SmithyImportRun.finishedAt` → `finishedDate`; `SmithyIssue.createdAt` → `createdDate`; `SmithyMergeRequest.agreementCheckedAt` → `agreementCheckedDate`; `SmithyMergeRequest.createdAt` → `createdDate`; `SmithyMergeRequest.runApprovedAt` → `runApprovedDate`; `SmithyPathRedirect.createdAt` → `createdDate`; `SmithyRedirect.createdAt` → `createdDate`; `SmithyReleaseAsset.createdAt` → `createdDate`; `SmithyRepository.createdAt` → `createdDate`; `SmithyRepository.hiddenAt` → `hiddenDate` |
-| Framework-Core | `AccountAttempt.expiresAt` → `expireDate`; `DelegatedSession.expiresAt` → `expireDate`; `DelegatedSession.issuedAt` → `issuedDate`; `DelegatedSession.revokedAt` → `revokedDate`; `RegistrationChallenge.consumedAt` → `consumedDate`; `RegistrationChallenge.expiresAt` → `expireDate`; `SsoHandoff.codeExpiresAt` → `codeExpireDate`; `SsoHandoff.consumedAt` → `consumedDate`; `SsoHandoff.expiresAt` → `expireDate`; `VaultKeyCheck.checkedAt` → `checkedDate` (type: date-time); `VaultLease.expiresAt` → `expireDate` (type: date-time); `VaultRecoverySession.expiresAt` → `expireDate` (type: date-time); `VerifiedAddress.verifiedAt` → `verifiedDate` |
+| Framework-Core | `AccountAttempt.expiresAt` → `expireDate`; `DelegatedSession.expiresAt` → `expireDate`; `DelegatedSession.issuedAt` → `createdDate`; `DelegatedSession.revokedAt` → `revokedDate`; `RegistrationChallenge.consumedAt` → `usedDate`; `RegistrationChallenge.expiresAt` → `expireDate`; `SsoHandoff.codeExpiresAt` → `codeExpireDate`; `SsoHandoff.consumedAt` → `usedDate`; `SsoHandoff.expiresAt` → `expireDate` (type: date-time) (type: date-time); `VaultRecoverySession.expiresAt` → `expireDate` (type: date-time); `VerifiedAddress.verifiedAt` → `verifiedDate` |
 
 ## Expiry to `expireDate` (19)
 
@@ -66,7 +68,7 @@ A field of remarks on a row. A note entity's own text (`noteText` of a `*Note`) 
 | Domain | Entity and field, with the new name or type |
 |---|---|
 | Accounting | `CollectionPromise.note` → `comments` |
-| Request | `ArticleFeedback.comment` → `comments`; `FeedbackFollowUp.note` → `comments`; `SavedReplyAction.noteText` → `comments` |
+| Request | `ArticleFeedback.comment` → `comments`; `FeedbackFollowUp.note` → `comments` |
 | People | `EmploymentOffer.note` → `comments` |
 | Marketing-Public | `ForumBookmark.note` → `comments`; `SmithyRedirect.note` → `comments` |
 | Framework-Content | `DefinitionVersion.note` → `comments`; `ResourceShare.note` → `comments`; `WikiPageReview.note` → `comments` |
@@ -110,7 +112,7 @@ Proposed as `isX`; a bare word is also allowed where it reads better.
 | Domain | Entity and field, with the new name or type |
 |---|---|
 | Party | `SupplierProfile.selfBillingIndicator` → `isSelfBilling` |
-| Accounting | `AcctgTransTemplateEntry.debitCreditFlag` → `isDebitCredit`; `PaymentRunItem.selectedIndicator` → `isSelected` |
+| Accounting | `PaymentRunItem.selectedIndicator` → `isSelected` |
 | Order | `CountSchedule.blindIndicator` → `isBlind`; `SalesOpportunityStage.foldFlag`+ → `isFold`; `SalesPipeline.defaultFlag` → `isDefault` |
 | Product | `InspectionReading.passIndicator` → `isPass`; `PhysicalInventory.blindIndicator`+ → `isBlind`; `PhysicalInventory.scrapIndicator`+ → `isScrap`; `PhysicalInventoryCount.extraIndicator`+ → `isExtra` |
 | People | `EmplPositionClassSkill.requiredFlag`+ → `isRequired`; `PersonTraining.attendedFlag` → `isAttended` |

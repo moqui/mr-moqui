@@ -368,9 +368,10 @@ queue. Its `claimKey` and `leaseUntilDate` take Q8's names (`leaseOwner`, `lease
 | Unsubscribe | `ForumOptOut [tokenHash]`, a token per message (`DeliveryWorker.js:627-634`) | `ContactListToken` for lists |
 | Checked before a send | The member's access and preference again (`DeliveryWorker.js:478-487`), a verified address (`:597-606`) | The consent snapshot and the suppression list |
 
-Two consequences today: an address that hard-bounced on a Marketing message is still mailed by the forum, and the
-reverse; and a member's unsubscribe from forum mail leaves no `PartyConsent` row. No forum script names
-`MessageDelivery`, `MessageSuppression` or `PartyConsent` (searched `service/mantle/forum/`).
+S5 closed the first of two gaps: a forum mail is refused to an address that the ledger blocks for every organization
+(`DeliveryWorker.js:606-620`), and a third hard bounce on the forum writes such a block (`Forum.js:5837-5842`). Keep
+both checks when the rows move. The second is open: a member's unsubscribe from forum mail leaves no `PartyConsent`
+row.
 
 Proposed: `ForumOutbox` stays (the fan-out is the forum's). The `email` and `digest` rows of `ForumDelivery` become
 `MessageDelivery` rows (event key: the outbox and the member), with the forum's message built at the attempt as
@@ -397,6 +398,13 @@ Section 4.
 | `ForumDeliveryPreference` | Two things on one row: what a member wants (`emailMode`, `digestPeriod`, `includeOwn`), which is a preference and stays; and a stop (`suppressed`, `optOutAt`) set by an unsubscribe link or by bounces, which is consent and suppression kept outside both records. |
 | `ForumOptOut` | A token, not a record of consent; with the delivery merge its row is a token of the forum's unsubscribe page and keeps its scope. |
 
+**What `PartyConsent` lacks for a forum stop (R11).** It has no site, no forum purpose is seeded
+(`entity/party/PartyEntities.xml:1105-1150`), and a row with no organization is global. A public site has no
+organization, so a stop on one site would stop every site. Before the forum writes it: add `siteId`, a purpose for
+forum notifications, and `contactListId` or `communicationEventId` for a stop of one category or topic, and have
+`get#PartyConsentState` take the site, so that a row with a site never answers for another site or for Marketing. A
+withdrawal with neither an organization nor a site stays global.
+
 A hard bounce writes `MessageSuppression` by destination. An unsubscribe records the member's scoped
 `None` preference and `PartyConsent` withdrawal for forum notifications (R11). Support site and purpose
 as well as narrower scope where applicable. A watch change, reset or narrower preference cannot clear a
@@ -413,7 +421,7 @@ broader withdrawal or a delivery block. Check current authority and suppression 
 | Rate counters | `ForumMemberState.dayKey`, `dailyTopics`, `dailyReplies`, `dailyCounts` (JSON by kind in `text-medium`) | The post gate's counter by member and day: a case for the one bucket counter of Q8. The rest of the row (trust, reading totals) is the member's state and stays. |
 | Redirects | `PublicSiteRedirect`, `SmithyRedirect`, `SmithyPathRedirect`, `ForumLegacyUrl`, `ForumPermalink`, and the framework's `GitRepositoryPathRedirect` | Five "an old path and where it leads" tables. `SmithyRedirect` (an old host and path of a site to a target) and `ForumLegacyUrl` overlap `PublicSiteRedirect`; whether they can be its rows was not checked in the resolvers. A candidate, not a finding. |
 | Tags | `ForumTag`, `ForumTopicTag`, `ForumTagAlias` | A site's public vocabulary: a normalized unique name per site, aliases, a description, the categories it is allowed in (`allowedCategories`, a text list of category ids). A record tag `[recordEntityName, recordId, tagId]` takes the join; the definition would need a site as its scope beside an organization, and the alias. Proposed: stays the forum's, with `allowedCategories` as a join `ForumTagCategory`; revisit if the Mantle tag gets scopes. |
-| An organization's view of an enumeration | `MarketingVocabulary` | Half fits. Two kinds bind an `Enumeration` (a list type, a tracking code type) with a label, order and dates: `OrganizationEnumeration` rows. The UTM kinds are the organization's own codes (`vocabularyCode`, `label`), no enumeration behind them (`marketing/MarketingPolicies.js:206-243`, `marketing/MarketingTracking.js:221`): they stay. |
+| An organization's view of an enumeration | `MarketingVocabulary` | Half fits. Two kinds bind an `Enumeration` (a list type, a tracking code type) with a label, order and dates. The shared entity for them was dropped (M9), so `MarketingVocabulary` stays whole. The UTM kinds are the organization's own codes (`vocabularyCode`, `label`), no enumeration behind them (`marketing/MarketingPolicies.js:206-243`, `marketing/MarketingTracking.js:221`): they stay. |
 | Roles on a list, site or group | `ContactListParty.roleTypeId` (`ListOwner`, `ListModerator`), `PublicSiteParty.role` (`owner`, `moderator`, `member`), `ForumParticipant.role`, `SmithyGroupParty.roleEnumId` (`SmithyRole`) | Three spellings of one idea. Smithy's levels are ordered and compared, which an enumeration with a sequence serves. Proposed: `roleEnumId` for the three new ones, each with its enumeration type; the legacy `roleTypeId` stays. |
 | Polls, reactions, bookmarks, drafts | `ForumPoll` and its two, `ForumReaction`, `ForumBookmark`, `ForumDraft` | Nothing in Mantle to reuse. The framework's chat has reactions and polls of its own; not compared (the framework read's). |
 
@@ -603,7 +611,7 @@ Three notes on the table:
 | `ContactListParty [contactListId, partyId, fromDate]` | `contactListPartyId` | Keep each period, status and consent history. Reconcile source keys in mailbox and audience joins. |
 | `MarketSegmentParty [marketSegmentId, partyId, roleTypeId]` | `marketSegmentPartyId` | Preserve existing dates. Only restore earlier periods from reliable history. Report gaps, index by segment, party, role and validity and test a rejoin. |
 | `MarketingCampaignParty [marketingCampaignId, partyId, roleTypeId, fromDate]` | `marketingCampaignPartyId` | Preserve the periods. Derive the campaign owner from an unambiguous organization role (#48). Retain that role's history and flag conflicts. |
-| `ContactListEmail [contactListId, emailTypeEnumId, fromDate]` | `ContactListPolicy` | Split at the union of policy and template boundaries. Preserve each template type and gap. Resolve conflicts before enabling mail. |
+| `ContactListEmail [contactListId, emailTypeEnumId, fromDate]` | `ContactListPolicy` | Split at the union of policy and template boundaries. Preserve each template type and gap. Resolve conflicts before enabling mail. `CONT_SUB_NOT` is `noticeEmailTemplateId`. Three fields are new: `unsubscribeVerifyEmailTemplateId` (`CONT_UNSUB_VER`), `unsubscribeNoticeEmailTemplateId` (`CONT_UNSUB_NOT`) and `outgoingEmailTemplateId` (`CONT_EMAIL_TEMPLATE`), with `wikiPageCategoryId`. A Java list with a different category on two types is reported. `unsubscribeConfirmationRequired` is Y where a `CONT_UNSUB_VER` row is in effect: today the row itself makes an unsubscribe wait for a confirmation (`party/ConsentServices.xml:836`), so moving only the template would end that. |
 | `MarketingCampaignNote [marketingCampaignId, noteDate]` | `CommunicationEvent` with `CommunicationEventRecord [communicationEventId, mantle.marketing.campaign.MarketingCampaign, marketingCampaignId]` | A Comment event: `entryDate` the note's date, the body its text, no author, audience internal. |
 | `TrackingCodeVisit [trackingCodeId, visitId, fromDate]` | `trackingCodeVisitId` | Preserve every visit and the original time. Keep writing (R25). |
 | `TrackingCodeOrder` | Same key | Copy and retain the writer (R25). |

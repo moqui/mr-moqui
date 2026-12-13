@@ -103,7 +103,7 @@ decision's `expectedFromDate` and `expectedThruDate` as the span reviewed (`work
 
 | Entity | Key now | New name | Also renamed |
 |---|---|---|---|
-| `EventRegistrationPolicy` | `registrationPolicyId` | `eventRegistrationPolicyId` | six entities' foreign keys |
+| `EventRegistrationPolicy`, renamed `EventRegistrationOffer` (#5) | `registrationPolicyId` | `eventRegistrationOfferId` | six entities' foreign keys |
 | `EventRegistration` | `registrationId` | `eventRegistrationId` | `EventAttendance` (its extension, same key), `EventRegistrationAction`, `EventRegistrationContent` |
 | `EventReservation` | `reservationId` (shared with another entity, first pass appendix) | `eventReservationId` | `EventRegistration.reservationId` |
 | `EventTicketType` | `ticketTypeId` | `eventTicketTypeId` | `EventRegistration`, `EventAttendance` |
@@ -136,16 +136,29 @@ fields: a routing release captures audit-log references of `WorkEffort` fields b
 `:380`, `:405`), kept in `MethodReleaseDecision.auditRefsJson`, and reads them back (`:80-82`); and the released
 copy of the same standards on `WorkEffortAssoc`, below. None of the 49 exists in Moqui Java: no migration cost.
 
-A fourth extension is on `WorkEffortAssoc`, whose eleven added fields are the released standards of a routing
+A fourth extension is on `WorkEffortAssoc`. Ten of its eleven added fields are the released standards of a routing
 operation (`setupTime`, `runTime`, `machineSetupTime`, `machineRunTime`, `batchQuantity`, `quantityUomId`,
-`timeUomId`, `workCenterFacilityId`, `predecessorWorkEffortIds`, `methodReleaseDecisionId`) and `lagDays`
-(`EffortEntities.xml:570-581`). Proposed: `RoutingOperationStandard [routingOperationStandardId]` with the routing,
-the operation, `fromDate`, `thruDate` and those ten, written by a release in place of the `WeatRoutingComp` row
-(`work/Routings.js:420-435`); `MethodReleaseItem.lineId` then names it. And `WorkEffortRecurrenceInstance
-[workEffortId]`, keyed by the changed instance, with the series and `recurrenceDate`, in place of the
-`WeatRecurrenceInstance` row whose `fromDate` is not a period (45 mentions, all in `work/EventServices.xml` and the
-calendar services). `WorkEffortAssoc` gets its sequenced id either way (sprints). Not checked: whether Moqui Java's
-services wrote `WeatRoutingComp` rows that a release must now read.
+`timeUomId`, `workCenterFacilityId`, `predecessorWorkEffortIds`, `methodReleaseDecisionId`:
+`EffortEntities.xml:572-581`). The eleventh, `lagDays`, is the lag of a project dependency (`WeatDependsOn`), which
+project scheduling reads and writes (`work/TaskServices.xml:743-777`, `:950`; `work/ProjectServices.xml:1193`; BOSS's
+timeline), and stays on `WorkEffortAssoc`. Proposed: `RoutingOperationStandard [routingOperationStandardId]` with the
+routing, the operation, `sequenceNum`, `fromDate`, `thruDate` and those ten, written by a release in place of the
+`WeatRoutingComp` row (`work/Routings.js:420-435`); `MethodReleaseItem.lineId` then names it. `sequenceNum` is a
+legacy field of `WorkEffortAssoc` that the release also writes, and production puts the operations in its order
+(`work/ProductionOrders.js:1350`). The readers of the released rows move with it: `Routings.js:73`, `:383`,
+`ProductionOrders.js:1336`, `ProductionMaterials.js:141`, `ProductionQuality.js:400`, `ProductionSchedule.js:111`,
+`ProductionCalendar.js:212`, `ProductionShopFloor.js:133`, and the demo rows
+(`mr-boss/data/demo/24Manufacturing.xml:140`). No Moqui Java service wrote `WeatRoutingComp`: only its entity file
+names the value, so the import has rows only where a site made them by hand.
+
+And `WorkEffortRecurrenceInstance [workEffortId]`, keyed by the changed instance, with the series and
+`recurrenceDate`, unique together, in place of the `WeatRecurrenceInstance` row whose `fromDate` is not a period. It
+is used for recurring tasks as well as events: `work/EventServices.xml`, `CalendarServices.xml`,
+`CalendarDavServices.xml`, `TaskServices.xml` (which writes the rows of a recurring task) and
+`ResourceBookingDecisions.js`; `party/CommunicationServices.xml`; `marketing/MarketingCalendar.js`; in mr-boss
+`commons/EventServices.xml`, `CalendarServices.xml`, `CalendarDemoServices.xml`, `projects/WorkItemServices.xml` and
+`Calendar/EventDetail.xml`; and Marble's `TaskLabels.js`. `WorkEffortAssoc` gets its sequenced id either way
+(sprints).
 
 The type and purpose that imply each existing extension of this domain:
 
@@ -229,6 +242,23 @@ How the row in effect is found: each file filters in script with its own copy of
 | `WorkEffortAllocation` | itself | none | "one who approves allocations" | `statusId` | `requestedByUserId`, `requestedDate`, `reviewedByUserId`, `reviewedDate`, `reviewComments` (`work/ResourceServices.xml:593-649`) | Nothing. |
 | Resource bookings | `WorkEffortFacility`, `WorkEffortAssetAssign` | the meeting's span (`expectedFromDate`, `expectedThruDate`) | `ResourceBookingPolicy.approvalModeEnumId`; approvers are parties in the role `BookingApprover` | the booking row's `statusId`; the reason in `comments` | not on the row (`work/ResourceBookingDecisions.js`, the notices carry it) | The approvers by role on the resource. |
 
+**What each form becomes.** Decided December 13 (R35), from the table above and M5. The requester and the decider must
+differ by default in each that moves.
+
+| Form | Decided | In the model |
+|---|---|---|
+| `WorkEffortApproval` | Moves | A kind whose default candidate is the project's approver party. The approver's answer is `decidedByPartyId` with `recordedByUserId` where a manager enters it. The file is evidence of the step. |
+| `MethodReleaseDecision`, `MethodReleaseItem` | The release stays; its approval moves | The release is what took effect, with its lines and audit references. It names its `approvalId`. |
+| `WorkEffortProcessPolicy` columns | Move | `MaintenancePolicy.procedureSelfApproval` becomes the rule's. The effective date and published file stay. |
+| `ProductionChange` | The change stays; its two reviews move | One approval with two steps in order, the method approver and then the supervisor. |
+| `ProductionScheduleChange`, `ProductionLoss`, `ProductionDowntime`, `ProductionQuantityEvent` | The fact stays; its approval moves | One step. The kind's hook answers whether the threshold asks for it. `ProductionRunLine`'s copy of who approved goes. |
+| Staged release, start override | Move | The approval and its decision are made together, as a credit hold's release is, and the requester is recorded, which neither does today (S3). |
+| Cost review | Moves | A kind at the cost review's revision, asked where `ProductionPolicy.closeApproval` says. |
+| `WorkEffortAllocation` | Moves | One step, by whoever approves allocations. |
+| `WorkEffortWaiver` | Stays | A supervisor's own answer to a failed check, not to a request. |
+| `WorkCenterRate` | Stays | No one asks: the permission decides. A kind can be added later. |
+| Resource bookings | Stay | The booking's status decides, by the resource's own approvers. Record the decider on the booking row. |
+
 `MaintenanceOccurrence.decidedByUserId` and `decisionReason` record a planner's skip or correction, not an approval.
 Not read: the approval of planned maintenance work over `MaintenancePolicy.approvalThresholdHours`.
 
@@ -297,7 +327,7 @@ business keys such as `obligationKey` after receipts expire.
 | Area | Legacy side | New side | Does the new read the legacy | Proposed state |
 |---|---|---|---|---|
 | Production runs | A run made by `ManufacturingServices.create#ProductionRun` with `WorkEffortProduct` consume and produce rows, no BOM and no lines; Marble's `SimpleScreens/Manufacturing/Run/` screens | `create#ProductionOrder`, `ProductionRunLine` and the production entities; BOSS Manufacturing | Yes: the lifecycle refuses a legacy run by rule (`work/ProductionOrders.js:592-677`), and the new side writes `WorkEffortProduct` aggregates for planning (`work/Production.js:252-286`) | Both stay the record: a Java database's runs are legacy runs (the code cites MR-Upgrade D6). `WorkEffortProduct` is still the record for four uses: these aggregates, legacy runs, maintenance parts, ticket products (`work/EventRegistrations.js`). |
-| Routings | `WorkEffortAssoc` `WeatRoutingComp` as a plain link of a routing to its tasks | The same rows as dated released standards | The release reads and ends every open row (`work/Routings.js:383-386`) | Moves to `RoutingOperationStandard` if the user agrees ([2](#extensions-k5)); the ETL then makes one release per Java routing. Java's writers not checked. |
+| Routings | `WorkEffortAssoc` `WeatRoutingComp` as a plain link of a routing to its tasks | The same rows as dated released standards | The release reads and ends every open row (`work/Routings.js:383-386`) | Moves to `RoutingOperationStandard` (R16, [2](#extensions-k5)); the ETL then makes one release per Java routing that has rows. No Java service wrote them. |
 | Recurrence | `WorkEffort.recurStartCron`, `recurLimit`, `recurEndDate` | `WorkEffortRecurrence` | No; the description keeps the old fields "for jobs" (`EffortEntities.xml:974-975`) | Not checked what reads the three fields. |
 | Estimates | `ProductionEstimate` and its two joins | Supply planning (`PlanningRun`) and `ProductStandardCost`, other domains' | No | Unused: [5](#5-unused-entities). |
 | Notes | `WorkEffortNote` | Communication events on a work effort | The chatter shows both | Converted (Q3). |
@@ -317,7 +347,7 @@ Searched: each name as a word in every component's `service`, `script`, `screen`
 | `ProductionEstimate` | Nothing writes or reads it | A data document, `MantleInventoryProdEstimate` (`data/15-seed-initial/InventoryAndWorkDocuments.xml:139-140`), and the view `ProductionEstimateSummary`. |
 | `ProductionEstimateWorkEff`, `ProductionEstimateAsset` | Unused | Their definitions only. |
 | `WorkEffortEmplPosition` | Unused | Its definition only. (`WorkEffortParty.emplPositionId` is a separate field.) |
-| `TimesheetParty` | Unused | The party merge's map of entities with a `partyId` (`party/ContactBookServices.xml:1218`). |
+| `TimesheetParty` | Unused | The reference check of `delete#Contact` (`party/ContactBookServices.xml:1218`). |
 | `WorkEffortContactMech` | Nothing writes it | One read (`work/WorkEffortServices.xml:162`) and the `WorkEffort` master (`EffortEntities.xml:503-506`). |
 
 Checked and in use: `Deliverable` and `WorkEffortDeliverableProd` (`mr-boss/service/ironstone/projects/
@@ -460,8 +490,8 @@ Most of the `WorkEffortParty` files only find by fields and do not change; the w
 - M6 said the keys without a unique index either rely on a receipt or can race. Here both are true: production
   relies on `PostingOperation`; maintenance, process executions and plans can race.
 - The unused list missed `ProductionEstimate` and its joins, `WorkEffortEmplPosition`, `TimesheetParty` and
-  `WorkEffortContactMech`: each is named once outside its definition (a data document, a merge map, one read), so
-  the count by name was not zero.
+  `WorkEffortContactMech`: each is named once outside its definition (a data document, the contact delete check, one
+  read), so the count by name was not zero.
 - `EventRegistrationPolicy` is counted among the 33 policies; it is an offer with a lifecycle.
 - M5's list for this domain was four entities and three sets of columns; the read found fourteen forms.
 

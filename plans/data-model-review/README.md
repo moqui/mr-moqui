@@ -34,11 +34,12 @@ then carry each conversion with its affected readers, writers and reconciliation
 
 | Start with | Follow through | Check |
 |---|---|---|
-| K1, F6 in Framework-Core | Party, Order, Product, People, Request, Work and the other grant owners | A scheduled return, an old reference and a report spanning a gap |
+| K1, F6 in Framework-Core | Party, Order, Product, People, Request, Work and the other grant owners | A scheduled return, an old reference, a report spanning a gap, a party merge, a delete by id that a security rule must see, and the REST path |
 | F5, F10 in [Framework-Content](Framework-Content.md#snapshot-import) | Every domain's migration map and the two inventories | Restart, reconciliation, seed reload and the next generated id |
 | D1 in Accounting and Order | Party access, Work billing and Product fulfillment | One application on both books, private fields, seller allocations and reversal |
 | M5 in People | Order, Accounting, Work and Request | A rule added while pending, a still-valid vote and a removed approver |
 | M1–M3 in Party and Framework-Content | Product, Work, People, Marketing-Public and Framework-Comms | Original bytes and audience after replacement, purge and expiry |
+| K5 and M8 in Framework-Core (the one table of locks and counters) | Framework-Content and Framework-Comms | The same entry on the guarded name lists, and one owner for each lock scope |
 | M6–M7 in Framework-Core and Party | Accounting, Order, Framework-Content and Marketing-Public | Durable enqueue, partial failure, retries and suppression |
 
 ## How to refresh a domain read
@@ -68,7 +69,8 @@ Tables where the content is a list. No preamble, no restating of the plan. Aim f
    - *Dated associations* (K1). Name the sequenced period id, business match, allowed overlaps, lookup indexes,
      source key and consumers. Keep a natural key only with evidence that a single current state suffices. Check
      as-of readers, scheduled changes, return after a gap, counts, links and the Java rows. Identify writers that
-     correct, end or recreate a period and how seed reloads and retries identify it.
+     correct, end or recreate a period and how seed reloads and retries identify it. Name the entity rules, the
+     party merge (`DuplicateServices.xml`) and the REST paths that use the old key.
    - *Dated settings rows and events keyed by their time*: the sequenced id's name for each, and what refers to the
      row by its date today.
    - *A match dimension or a type in the key* (K2): for each, whether one row per value is a rule of the business, and
