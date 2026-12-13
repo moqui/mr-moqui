@@ -185,6 +185,26 @@ fn format_covers_numbers_dates_and_currency() {
 }
 
 #[test]
+fn a_chinese_session_prints_month_numbers_and_weeks_from_monday() {
+    let context = entity_context();
+    let _entered = context.enter();
+    crate::user::session::set_time_zone(Some("UTC"));
+    let march = Value::Timestamp("2024-03-05T14:07:09Z".parse().unwrap());
+    let sunday = Value::Timestamp("2023-12-31T12:00:00Z".parse().unwrap());
+    assert_eq!(format_value(&march, Some("EEE, d MMM")).unwrap(), "Tue, 5 Mar");
+    assert_eq!(format_value(&sunday, Some("Y-ww")).unwrap(), "2024-01");
+    crate::user::session::set_locale(Some("zh_CN"));
+    assert_eq!(format_value(&march, Some("EEE, d MMM")).unwrap(), "周二, 5 3月");
+    assert_eq!(format_value(&sunday, Some("Y-ww")).unwrap(), "2023-53");
+    crate::user::session::set_locale(None);
+    assert_eq!(
+        super::format_value_in(&march, Some("EEEE, MMMM d"), Some("zh-CN")).unwrap(),
+        "周二, 3月 5"
+    );
+    assert_eq!(format_value(&march, Some("EEE, d MMM")).unwrap(), "Tue, 5 Mar");
+}
+
+#[test]
 fn parse_by_pattern_number_by_locale_and_round_by_the_currency() {
     use std::str::FromStr;
     let context = ExecutionContextFactory::test_context();
@@ -239,6 +259,54 @@ fn the_request_locale_is_the_fallback_when_the_session_has_none() {
     crate::user::session::set_locale(Some("de"));
     assert_eq!(super::locale(), "de");
     crate::user::session::set_locale(None);
+}
+
+/// Account locale, else the request's `Accept-Language`, else the server locale `instance@default-locale` named at
+/// start, else `en_US`. The server locale is held on this thread.
+#[test]
+fn the_server_locale_is_the_fallback_when_the_session_and_the_request_have_none() {
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let _web = crate::web::install(Default::default());
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            crate::user::session::set_locale(None);
+            crate::web::set_request_locale(None);
+        }
+    }
+    let _clear = Clear;
+    crate::user::session::set_locale(None);
+    crate::web::set_request_locale(None);
+
+    // `en_US` is the shipped default, so storing it does not change what another test reads. An empty name leaves it.
+    {
+        struct Restore(Option<String>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                *moqui_lib::sync::write(&super::SERVER_LOCALE) = self.0.take();
+            }
+        }
+        let _restore = Restore(moqui_lib::sync::read(&super::SERVER_LOCALE).clone());
+        super::init_server_locale("en-US");
+        assert_eq!(super::server_locale(), "en_US");
+        super::init_server_locale("");
+        assert_eq!(moqui_lib::sync::read(&super::SERVER_LOCALE).as_deref(), Some("en_US"));
+    }
+
+    super::with_server_locale("", || assert_eq!(super::locale(), "en_US"));
+    super::with_server_locale("zh-CN", || assert_eq!(super::locale(), "zh_CN"));
+    super::with_server_locale("zh", || {
+        assert_eq!(super::locale(), "zh");
+        crate::web::set_request_locale(Some("fr-CA,fr;q=0.8,en;q=0.5"));
+        assert_eq!(super::locale(), "fr_CA");
+        crate::user::session::set_locale(Some("de"));
+        assert_eq!(super::locale(), "de");
+        crate::web::set_request_locale(None);
+        assert_eq!(super::locale(), "de");
+    });
+    crate::user::session::set_locale(None);
+    assert_eq!(super::locale(), "en_US");
 }
 
 /// Timestamp text without an offset is read in the session time zone, Java's `ec.user.getTimeZone()`: the user's, else
@@ -534,8 +602,9 @@ fn brace_marks(text: &str) -> Vec<&str> {
     found
 }
 
-/// Simplified Chinese mirrors the Spanish keys: locale `zh` only, placeholders intact, and the
-/// mainland wording from the mr-l10n README.
+/// Simplified Chinese mirrors the Spanish keys (a place name spelled the same in Spanish is a key by its line in
+/// `data/es/unchanged-places.txt`): locale `zh` only, placeholders intact, and the mainland wording from the mr-l10n
+/// README.
 #[test]
 fn chinese_catalog_files_match_the_message_keys() {
     use std::collections::{BTreeMap, BTreeSet};
@@ -681,6 +750,12 @@ fn chinese_catalog_files_match_the_message_keys() {
     assert_eq!(zh("Email"), Some("电子邮件"));
     assert_eq!(zh("Germany"), Some("德国"));
     assert_eq!(zh("United States"), Some("美国"));
+    assert_eq!(zh("China"), Some("中国"));
+    assert_eq!(zh("Hong Kong"), Some("中国香港"));
+    assert_eq!(zh("Macao"), Some("澳门特别行政区"));
+    assert_eq!(zh("HongKong"), Some("香港特别行政区"));
+    assert_eq!(zh("Anhui"), Some("安徽省"));
+    assert_eq!(zh("Georgia"), None);
     assert_eq!(zh("Mobile"), Some("手机"));
     let choice =
         "Value entered ({0}) could not be converted to a {1}{2,choice,0#|1# using format [}{3}{2,choice,0#|1#]}";

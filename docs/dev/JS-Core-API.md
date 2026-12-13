@@ -137,7 +137,7 @@ the user services call.
 | `loginKeyId` | The id of that `UserLoginKey`, with `loginKeyKind`: its stored hash, as `get#UserDeviceKeys` names a device (`loginKey`), never the key itself; null for any other login, and for this request only. A location share records the device it is sent from by it ([Maps, Live location](../tools/Maps.md#live-location)) |
 | `agentId` | The agent this execution context works for: the `AgentDefinition` of the run (an MCP or A2A call, a drawer, chat or job run) whose tool called the service or rendered the screen, and the run's async work; null for a person's own request. Chat leaves an agent's reads out of encrypted rooms and rooms with outside members by it (`find#AgentHiddenRooms`) |
 | `userAccount` | The signed-in `UserAccount` as a map, without its credential and lockout columns; null with nobody |
-| `locale`, `setLocale(locale)` | The session's locale (`en_US`); setting saves it on the signed-in user's account. Null or empty clears it |
+| `locale`, `setLocale(locale)` | The session's locale, else the request's `Accept-Language`, else the server's (`instance@default-locale`), else `en_US`; setting saves it on the signed-in user's account. Null or empty clears it |
 | `timeZone`, `setTimeZone(zone)` | The session's time zone (an IANA name), the user's own, else the server's; setting saves it on the account. An unknown zone is an error |
 | `machineTimeZone` | The machine's time zone, the zone a ServiceJob cron is read in |
 | `currencyUomId`, `setCurrencyUomId(uomId)` | The currency of the signed-in user's account; the set does nothing with nobody signed in |
@@ -247,7 +247,7 @@ Localized text, and formatting and parsing in the session's locale and time zone
 | Member | |
 |---|---|
 | `localize(text, locale)` | The text in the locale given, else the session's; the text itself when there is no `LocalizedMessage` |
-| `format(value, pattern, locale, timeZone)` | A number, date, time or timestamp as text; a timestamp in the zone named (an IANA name), else the session's. `ec.entity.databaseTimeZone` as the zone is ignored |
+| `format(value, pattern, locale, timeZone)` | A number, date, time or timestamp as text; a timestamp in the zone named (an IANA name), else the session's. `ec.entity.databaseTimeZone` as the zone is ignored. A `zh` locale prints `1月` and `周一` and counts weeks from Monday |
 | `formatNumber(value, pattern)`, `formatValue(value, pattern)` | `format` |
 | `formatCurrency(amount, uomId, fractionDigits, locale, hideSymbol)` | An amount with the currency's symbol and digits |
 | `formatCurrencyNoSymbol(amount, uomId, fractionDigits)` | The same without the symbol |

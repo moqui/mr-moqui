@@ -1107,16 +1107,18 @@ fn truncate(local: DateTime, unit: CalendarUnit) -> Result<DateTime, Error> {
     })
 }
 
-/// The display text of a bucket key: the Java pattern in the zone, or ISO-8601 with no pattern.
+/// The display text of a bucket key: the Java pattern in the zone and the session locale, or ISO-8601
+/// with no pattern. A language of `zh` prints `1月` and counts weeks from Monday.
 ///
 /// # Errors
 ///
 /// Returns an error when the pattern has a letter outside the supported subset.
 pub fn key_display(key: Timestamp, zone: &TimeZone, format: Option<&str>) -> Result<String, Error> {
     let zoned: ZonedDateTime = key.to_zoned_datetime(zone.clone());
+    let locale = crate::l10n::locale();
     match format {
-        Some(pattern) => moqui_lib::datefmt::format(&zoned, pattern),
-        None => moqui_lib::datefmt::format(&zoned, "yyyy-MM-dd'T'HH:mm:ss.SSSXXX"),
+        Some(pattern) => moqui_lib::datefmt::format_in(&zoned, pattern, &locale),
+        None => moqui_lib::datefmt::format_in(&zoned, "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", &locale),
     }
 }
 

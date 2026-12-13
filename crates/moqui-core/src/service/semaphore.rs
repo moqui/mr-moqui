@@ -165,6 +165,7 @@ fn try_lock(
                 *stamp,
                 Some("yyyy-MM-dd HH:mm:ss.SSS"),
                 &jiff::tz::TimeZone::system(),
+                "",
             )
             .unwrap_or_else(|_| stamp.to_string()),
             Some(value) => to_plain_string(value),

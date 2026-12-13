@@ -690,7 +690,8 @@ fn a_suite_from_a_screen_extend_lays_out_the_apps_of_its_component() {
 }
 
 /// An app's menu item shows the app's own image: the image of its default subscreen,
-/// which the walk reaches but the path does not name, does not replace it.
+/// which the walk reaches but the path does not name, does not replace it. Its title is localized, so a `##` key
+/// shows its words.
 #[test]
 fn menu_items_take_the_image_of_the_named_screen_not_its_default_subscreen() {
     let dir = std::env::temp_dir().join(format!("moqui-menu-image-{}", std::process::id()));
@@ -710,7 +711,7 @@ fn menu_items_take_the_image_of_the_named_screen_not_its_default_subscreen() {
         r#"<screen require-authentication="false">
             <subscreens default-item="List">
                 <subscreens-item name="List" menu-include="false" location="{dir}/Root/Apps/List.xml"/>
-                <subscreens-item name="App" menu-title="App" location="{dir}/Root/Apps/App.xml"/>
+                <subscreens-item name="App" menu-title="App##Apps" location="{dir}/Root/Apps/App.xml"/>
             </subscreens>
             <widgets><subscreens-active/></widgets>
         </screen>"#,
@@ -721,7 +722,7 @@ fn menu_items_take_the_image_of_the_named_screen_not_its_default_subscreen() {
     );
     write(
         "Root/Apps/List.xml",
-        r#"<screen require-authentication="false"><widgets><render-mode><text type="html"><![CDATA[<#list sri.getMenuItems("/Apps") as item>[${item.name}:${item.image}:${item.imageType}]</#list><#list sri.getMenuItems("/Apps", true) as item>[all:${item.name}]</#list>]]></text></render-mode></widgets></screen>"#,
+        r#"<screen require-authentication="false"><widgets><render-mode><text type="html"><![CDATA[<#list sri.getMenuItems("/Apps") as item>[${item.name}:${item.title}:${item.image}:${item.imageType}]</#list><#list sri.getMenuItems("/Apps", true) as item>[all:${item.name}]</#list>]]></text></render-mode></widgets></screen>"#,
     );
     write(
         "Root/Apps/App.xml",
@@ -741,7 +742,7 @@ fn menu_items_take_the_image_of_the_named_screen_not_its_default_subscreen() {
     let response = serve_at(&world.factory, request("GET", "/Apps/List"), &root);
     let body = response.body_text();
     assert_eq!(response.status, 200, "{body}");
-    assert!(body.contains("[App:fa fa-cogs:icon]"), "{body}");
+    assert!(body.contains("[App:App:fa fa-cogs:icon]"), "{body}");
     assert!(body.contains("[all:List]") && !body.contains("[List:"), "{body}");
     assert!(!body.contains("[all:Restricted]"), "{body}");
     // A standalone request renders only its last screen, but a built URL resolves with `lastStandalone` 0,
@@ -751,7 +752,7 @@ fn menu_items_take_the_image_of_the_named_screen_not_its_default_subscreen() {
     let response = serve_at(&world.factory, standalone, &root);
     let body = response.body_text();
     assert_eq!(response.status, 200, "{body}");
-    assert!(body.contains("[App:fa fa-cogs:icon]"), "{body}");
+    assert!(body.contains("[App:App:fa fa-cogs:icon]"), "{body}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

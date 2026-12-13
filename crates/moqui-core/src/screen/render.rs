@@ -1473,11 +1473,8 @@ pub(super) fn json_envelope(
 ) -> serde_json::Value {
     let strip = super::sri::strip_controls;
     let target = &info.target_screen;
-    let title = if target.default_menu_title.is_empty() {
-        &target.screen_name
-    } else {
-        &target.default_menu_title
-    };
+    // localized and expanded as the menus and the path titles show it, so a `##` suffix does not show
+    let title = level_title("", &target.default_menu_title).unwrap_or_else(|| target.screen_name.clone());
     // The whole path for the breadcrumb, and how many of its last names are an extra path (the wiki space and page after
     // Wiki/wiki), which are not levels the client asks the tabs of.
     let extra_path_count = if info.full_path.ends_with(&info.extra_path) {
@@ -1499,7 +1496,7 @@ pub(super) fn json_envelope(
             "pathList": path_list,
             "pathTitles": path_titles,
             "extraPathCount": extra_path_count,
-            "title": strip(title),
+            "title": strip(&title),
             "renderModes": render_modes,
             "standalone": info.render_path_difference,
         }),
