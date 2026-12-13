@@ -173,7 +173,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             .metadata
             .into_iter()
             .collect();
-        let (model, plan) = Qwen4::load_with(&body, &engram, &config)?;
+        let (model, plan) = Qwen4::load_with(&body, &engram, &config, ml.env.map_weights)?;
         let contexts = plan.contexts;
         let plan = plan.describe();
         (ml.env.logger)(super::LogLevel::Info, &format!("Qwen4 on {}: {plan}", config.device));
@@ -282,6 +282,10 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     })?;
     getter(context, ml, &model_proto, "contexts", |s, _| {
         Ok(Value::from(this_model(s, "contexts")?.contexts as f64))
+    })?;
+    // what its load mapped (the engine's admission counts it held: session/worker.rs, `mapped_bytes`)
+    getter(context, ml, &model_proto, "mapped_bytes", |s, _| {
+        Ok(Value::from(this_model(s, "mapped_bytes")?.model.mapped_bytes as f64))
     })?;
     getter(context, ml, &model_proto, "mtp", |s, _| {
         Ok(Value::Bool(this_model(s, "mtp")?.model.mtp.is_some()))

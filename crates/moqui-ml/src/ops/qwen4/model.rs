@@ -46,20 +46,25 @@ const OP: &str = "qwen4.model";
 
 /// A GGUF body being read: its header, and its file, read for a GPU's tensors and the dense ones (dequantized into
 /// memory of their own) and mapped at the first quantized tensor kept on the CPU (the experts a [`Placement`] leaves
-/// there, which borrow their blocks from the map: crate::weights::gguf::map_for_cpu). A model wholly on GPUs is never
-/// mapped, and the map holds none of a GPU's pages.
+/// there, which borrow their blocks from the map: crate::weights::gguf::map_for_cpu). The file mapped is the one whose
+/// header was read, so a file renamed over it meanwhile is not mixed in. A model wholly on GPUs is never mapped, and
+/// the map holds none of a GPU's pages.
 struct Gguf {
     path: PathBuf,
     file: File,
+    /// Whether CPU tensors are mapped (`ml@map-weights`, on Unix).
+    map_weights: bool,
     /// The map, once a CPU tensor asked for it: `Some(None)` when mapping is off or the file does not map (it is read).
     map: Option<Option<Arc<memmap2::Mmap>>>,
+    /// The bytes of the tensors lent blocks from the map: what the model holds as file pages.
+    mapped_bytes: u64,
     content: Content,
     /// Where the dense weights go.
     device: Device,
 }
 
 impl Gguf {
-    fn open(path: &Path, device: &Device) -> Result<Self> {
+    fn open(path: &Path, device: &Device, map_weights: bool) -> Result<Self> {
         let mut file = File::open(path).map_err(|source| Error::Io {
             path: path.to_path_buf(),
             source,
@@ -68,7 +73,9 @@ impl Gguf {
         Ok(Gguf {
             path: path.to_path_buf(),
             file,
+            map_weights,
             map: None,
+            mapped_bytes: 0,
             content,
             device: device.clone(),
         })
@@ -123,15 +130,18 @@ impl Gguf {
         let cpu = candle_core::Device::Cpu;
         let device = device.as_candle().unwrap_or(&cpu);
         let map = if device.is_cpu() {
-            let path = &self.path;
+            let (path, file, on) = (&self.path, &self.file, self.map_weights);
             self.map
-                .get_or_insert_with(|| crate::weights::gguf::map_for_cpu(path).map(|(_, map)| map))
+                .get_or_insert_with(|| crate::weights::gguf::map_for_cpu(path, file, on))
                 .clone()
         } else {
             None
         };
         let read = match map {
-            Some(map) => self.content.tensor_mapped(&map, name, device),
+            Some(map) => self
+                .content
+                .tensor_mapped(&map, name, device)
+                .inspect(|q| self.mapped_bytes = self.mapped_bytes.saturating_add(q.storage_size_in_bytes() as u64)),
             None => self.content.tensor(&mut self.file, name, device),
         };
         read.map_err(|e| Error::format(&self.path, format!("{name}: {e}")))
@@ -263,6 +273,9 @@ pub struct Qwen4 {
     /// A decode step's CPU work (the experts held there beside a GPU, or the whole step on a CPU alone) runs on this
     /// pool's few threads (see [`Placement::decode_threads`]); prompts on the global pool.
     pub decode_pool: Option<std::sync::Arc<rayon::ThreadPool>>,
+    /// The bytes of its weights borrowed from the body's map (the experts left on the CPU, or every quantized tensor of
+    /// a model on the CPU alone): file pages, which the engine's admission counts held (its slot's `mapped`).
+    pub mapped_bytes: u64,
 }
 
 /// Where a load puts the weights.
@@ -291,6 +304,8 @@ pub struct Placement {
     /// Whether the attention layers run QSA's indexer (the model's sparse attention past about 2048 positions);
     /// without it they attend to every position (to compare).
     pub qsa: bool,
+    /// Whether the CPU's quantized tensors are mapped from the body rather than copied (`ml@map-weights`, on Unix).
+    pub map_weights: bool,
 }
 
 /// A quarter of the logical CPUs, at least one: about where a decode step's expert products use up the memory's
@@ -311,6 +326,7 @@ impl Placement {
             mtp: false,
             kv_cache: DType::F32,
             qsa: true,
+            map_weights: true,
         }
     }
 }
@@ -358,7 +374,7 @@ impl Qwen4 {
 
     /// [`Self::load`], with the weights where `placement` says.
     pub fn load_on(body: &Path, engram: &Path, placement: &Placement) -> Result<Self> {
-        let mut g = Gguf::open(body, &placement.device)?;
+        let mut g = Gguf::open(body, &placement.device, placement.map_weights)?;
         let d = g.usize("embedding_length")?;
         let hc = g.usize("hyper_connection.count")?;
         let low_rank = g.usize("hyper_connection.low_rank")?;
@@ -554,6 +570,7 @@ impl Qwen4 {
                 )),
                 _ => None,
             },
+            mapped_bytes: g.mapped_bytes,
         })
     }
 
@@ -603,7 +620,7 @@ impl Qwen4 {
 
     /// Loads with the placement `config` plans for this device and model (plans/Qwen4-Local.md §5): the device by its
     /// name, its free memory, the model's sizes from the body's header. Gives the plan too, to show.
-    pub fn load_with(body: &Path, engram: &Path, config: &PlacementConfig) -> Result<(Self, Plan)> {
+    pub fn load_with(body: &Path, engram: &Path, config: &PlacementConfig, map_weights: bool) -> Result<(Self, Plan)> {
         let (device, second, plan) = Self::planned(body, config)?;
         let kv_cache = config.kv_cache.dtype(!device.is_cpu())?;
         let placement = Placement {
@@ -621,6 +638,7 @@ impl Qwen4 {
             mtp: config.mtp,
             kv_cache,
             qsa: true,
+            map_weights,
         };
         let mut model = Self::load_on(body, engram, &placement)?;
         model.prefill_chunk = config.prefill_chunk;

@@ -183,6 +183,11 @@ fn a_fetch_lays_out_files_reports_progress_and_verifies() {
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
         assert_eq!(mode & 0o777, 0o444);
+        // a file fetched before the store did this is made read-only when it verifies
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("writable");
+        store.verify(&model).expect("verifies");
+        let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o777, 0o444);
     }
     assert_eq!(weight_bytes(&path, Some("bf16"), true).expect("bf16"), 4 * 8 * 2);
     assert_eq!(weight_bytes(&path, None, false).expect("own"), 4 * 8 * 2);

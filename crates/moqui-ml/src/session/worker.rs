@@ -232,6 +232,8 @@ pub(super) struct Start {
     /// session's calls one at a time.
     pub batch: usize,
     pub logger: ScriptLogger,
+    /// Its engine's `ml@map-weights` ([`MlEnv::map_weights`]).
+    pub map_weights: bool,
     /// Called after a release with whether the session can serve again.
     pub released: Released,
 }
@@ -257,7 +259,7 @@ struct Loaded {
 pub(super) fn run(
     mut start: Start,
     control: Arc<Control>,
-    loaded: Sender<Result<usize, SessionError>>,
+    loaded: Sender<Result<LoadedAs, SessionError>>,
     inbox: Receiver<ToWorker>,
 ) {
     quickjs_oxide::engine::api::core::declare_thread_stack(STACK);
@@ -273,7 +275,10 @@ pub(super) fn run(
             if start.batch > 0 {
                 start.batch = places_of(&session, start.batch);
             }
-            let _ = loaded.send(Ok(start.batch));
+            let _ = loaded.send(Ok(LoadedAs {
+                places: start.batch,
+                mapped_bytes: mapped_of(&session),
+            }));
             session
         }
         Ok(Ok(_)) => {
@@ -437,6 +442,7 @@ fn load(start: &Start, control: &Arc<Control>) -> Result<Loaded, ErrorKind> {
         device: start.device.clone(),
         logger: Arc::clone(&start.logger),
         lib_roots: start.lib_roots.clone(),
+        map_weights: start.map_weights,
     };
     js::install(&mut context, env).map_err(|e| ErrorKind::Load(format!("installing ec: {e}")))?;
     let filename = start.script.display().to_string();
@@ -491,6 +497,29 @@ fn places_of(session: &Loaded, asked: usize) -> usize {
         })
         .filter(|n| n.is_finite() && *n >= 1.0)
         .map_or(asked, |n| n as usize)
+}
+
+/// What a loaded model says of itself to the engine ([`run`]'s first answer).
+pub(super) struct LoadedAs {
+    /// The sessions it holds at once ([`places_of`]).
+    pub places: usize,
+    /// What its load mapped from its files, when its model says (`mapped_bytes`: Qwen4's, from the plan it loaded
+    /// with); `None` keeps the engine's figure from the files' headers.
+    pub mapped_bytes: Option<u64>,
+}
+
+/// The loaded model's `mapped_bytes`, when it gives a number.
+fn mapped_of(session: &Loaded) -> Option<u64> {
+    let mut cx = session.context.clone();
+    get(&mut cx, &session.model, "mapped_bytes")
+        .ok()
+        .and_then(|value| match value {
+            Value::Int(n) => Some(f64::from(n)),
+            Value::Float(f) => Some(f),
+            _ => None,
+        })
+        .filter(|n| n.is_finite() && *n >= 0.0)
+        .map(|n| n as u64)
 }
 
 /// A fresh model state for the next caller: `reset(model)` when the script has it, else `load` again (cheap by the

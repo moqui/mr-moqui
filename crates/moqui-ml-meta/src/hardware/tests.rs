@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::linux::{parse_cpuinfo, parse_meminfo, with_cgroup};
+use super::linux::{parse_cpuinfo, parse_meminfo, rss_file, with_cgroup, Mapped};
 use super::macos::{parse_sysctl, parse_vm_stat};
 use super::*;
 
@@ -154,25 +154,36 @@ fn linux_proc_files_parse() {
     assert_eq!(memory.available_bytes, Some(8_192_000 * 1024));
 }
 
-/// Mapped file pages a loaded model holds are taken out of `MemAvailable`, which counts them free, but not out of a
-/// cgroup limit's room, whose `memory.current` counts them used already: taken out of whichever figure is smaller,
-/// they would be counted twice under a container's limit.
+/// Mapped file pages a loaded model holds come out of `MemAvailable`, which counts them free resident or not; under a
+/// cgroup limit only the part not resident comes out of its room, since `memory.current` counts the resident pages
+/// already: a model loaded but not yet called, or experts not yet routed, are not counted free.
 #[test]
-fn mapped_pages_come_out_of_meminfo_alone() {
+fn mapped_pages_come_out_of_meminfo_and_the_cgroup_counts_the_rest() {
     const GIB: u64 = 1 << 30;
     let meminfo = Memory {
         total_bytes: Some(64 * GIB),
         available_bytes: Some(40 * GIB),
     };
-    let plain = with_cgroup(meminfo, 4 * GIB, None, None);
+    let mapped = |bytes, resident| Mapped { bytes, resident };
+    let plain = with_cgroup(meminfo, mapped(4 * GIB, None), None, None);
     assert_eq!(plain.available_bytes, Some(36 * GIB));
-    // a limit of 16 GiB with 10 in use (the mapped pages among them): its 6 left stand
-    let limited = with_cgroup(meminfo, 4 * GIB, Some(16 * GIB), Some(10 * GIB));
-    assert_eq!(limited.available_bytes, Some(6 * GIB));
-    assert_eq!(limited.total_bytes, Some(16 * GIB));
+    // a limit of 16 GiB with 10 in use: all 4 mapped GiB resident (in the 10) leave its 6
+    let resident = with_cgroup(meminfo, mapped(4 * GIB, Some(5 * GIB)), Some(16 * GIB), Some(10 * GIB));
+    assert_eq!(resident.available_bytes, Some(6 * GIB));
+    assert_eq!(resident.total_bytes, Some(16 * GIB));
+    // 1 GiB of them resident: the 3 to come are not free
+    let lazy = with_cgroup(meminfo, mapped(4 * GIB, Some(GIB)), Some(16 * GIB), Some(10 * GIB));
+    assert_eq!(lazy.available_bytes, Some(3 * GIB));
+    // no resident figure: none of them counted resident
+    let unknown = with_cgroup(meminfo, mapped(4 * GIB, None), Some(16 * GIB), Some(10 * GIB));
+    assert_eq!(unknown.available_bytes, Some(2 * GIB));
     // a limit with more room than the host has: the host's figure, less the mapped pages
-    let roomy = with_cgroup(meminfo, 4 * GIB, Some(60 * GIB), Some(2 * GIB));
+    let roomy = with_cgroup(meminfo, mapped(4 * GIB, Some(4 * GIB)), Some(60 * GIB), Some(2 * GIB));
     assert_eq!(roomy.available_bytes, Some(36 * GIB));
+    assert_eq!(
+        rss_file("Name:\tx\nRssAnon:\t  100 kB\nRssFile:\t  2048 kB\n"),
+        Some(2048 * 1024)
+    );
 }
 
 #[test]

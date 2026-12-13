@@ -498,7 +498,7 @@ environment name, `moqui_conf__ml__download=auto`):
 ```xml
 <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
     max-memory-mb="0" idle-unload-minutes="30" device="auto" isolation="in-process"
-    helper="auto" helper-idle-exit-minutes="30"/>
+    helper="auto" helper-idle-exit-minutes="30" map-weights="true"/>
 ```
 
 | Setting | |
@@ -514,6 +514,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `isolation` | `in-process` (within the helper's process); `worker` (a child process of the helper) is later. |
 | `helper` | The helper program the engine runs in ([The helper process](#the-helper-process)): `auto`, the default, or a program's name (beside the server's binary, else on the `PATH`) or its path. |
 | `helper-idle-exit-minutes` | How long the helper runs with no session open and no call before it is stopped, giving back all it holds (its CUDA context too); it starts again at the next use. 0 never stops it. |
+| `map-weights` | Whether a GGUF's quantized tensors held on the CPU are mapped from their file (its pages in the page cache, read at their first use) rather than copied into the helper's memory; Unix only ([A GGUF's weights on the CPU](#the-engine-and-its-settings), below). `false` for model files on a network filesystem. Each engine in a process carries its own (the desktop app's speech engine, which reads no conf, maps). |
 
 - **Queues.** When every session thread is busy, or the caller already holds its share of them (all but one), a
   caller waits in its mode's queue, which has a bounded depth and a share per caller (the key the caller passes: a
@@ -528,7 +529,7 @@ environment name, `moqui_conf__ml__download=auto`):
   models are unloaded to make room when that makes it fit; a model that would not fit with them gone is refused with
   the numbers, and none is unloaded for it. System's fit mark (fits, tight, too large) is the same check.
 - **A GGUF's weights on the CPU are its file's pages** (`ml@map-weights`, on by default). The loader maps the file
-  (`weights/gguf.rs`, candle's `Content::from_mmap`, plans/Candle-Upstream.md B) and a quantized tensor on the CPU
+  (`weights/gguf.rs`, candle's `TensorInfo::read_mapped`, plans/Candle-Upstream.md B) and a quantized tensor on the CPU
   borrows its blocks from the map: they are read at their first use and held once, in the page cache, rather than
   copied into the process beside the cached file. A GPU's tensors, and f32, f16 and bf16 ones (dequantized), are read
   into memory of their own; a model wholly on GPUs maps nothing. A file that does not map, or a tensor not aligned for
@@ -536,9 +537,12 @@ environment name, `moqui_conf__ml__download=auto`):
   page can fault when the server goes away), and never on Windows, where a mapped file can be neither replaced nor
   removed. The system counts mapped pages available, and would reclaim them under pressure, so admission takes the
   mapped weights of loaded models (a GGUF's quantized tensors on the CPU, the experts Qwen4's plan keeps in RAM, or all
-  of its body's quantized tensors on the CPU) out of Linux's `MemAvailable`; under a cgroup v2 limit, whose
-  `memory.current` counts those pages already, the limit's room is not reduced, and macOS's figure (free, inactive and
-  speculative pages) leaves them out by itself. System's fit and its free figure are the same check. The tiles candle
+  of its body's quantized tensors on the CPU, `token_embd` left out, as it is read by row; a loaded Qwen4 says what its
+  plan mapped) out of Linux's `MemAvailable`, which counts them free whether they are resident or not yet read. Under a
+  cgroup v2 limit, whose `memory.current` counts the resident ones already, only the part not resident (this process's
+  `RssFile` short of the mapped bytes: a model loaded and not called yet, experts not yet routed, pages reclaimed) comes
+  out of the limit's room. macOS's figure (free, inactive and speculative pages) leaves out the active pages a model
+  reads; the pages not read yet look free there, with no cheap resident figure to tell them. System's fit and its free figure are the same check. The tiles candle
   repacks a matrix's blocks into at the first multiply (x86 with AVX-512 VNNI, arm64 with DotProd) are the process's
   own memory and are not counted, as before; the blocks they were made from are counted, though read once. A mapped
   file must not be overwritten in place while it is loaded ([Replacing a model's file](#the-store)).

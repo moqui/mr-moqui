@@ -96,6 +96,8 @@ pub struct LoadOptions {
     pub quantize: Option<Quantize>,
     /// Only the tensors whose names start with this (named in full, as in the file).
     pub only: Option<String>,
+    /// A GGUF's CPU tensors mapped from the file rather than copied (on Unix; gguf.rs): its engine's `ml@map-weights`.
+    pub map_weights: bool,
 }
 
 /// A block quantization for linear weights, quantized in memory from the publisher's files (nothing is written).
@@ -137,6 +139,7 @@ impl Default for LoadOptions {
             root: None,
             quantize: None,
             only: None,
+            map_weights: true,
         }
     }
 }

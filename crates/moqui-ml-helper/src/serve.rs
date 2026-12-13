@@ -43,7 +43,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use moqui_ml::catalog::Mode;
-use moqui_ml::hardware;
 use moqui_ml::session::{Engine, EngineHooks, Event, Session};
 use moqui_ml::wire;
 use moqui_ml_proto::message::{
@@ -735,7 +734,8 @@ impl Served {
                     (waiting > 0).then_some(Queued { mode, waiting })
                 })
                 .collect(),
-            memory: hardware::memory(),
+            // as admission reads it: less the mapped weights of loaded models
+            memory: self.engine.host_memory(),
             devices: self.devices(),
         }
     }

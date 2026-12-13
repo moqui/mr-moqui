@@ -627,13 +627,16 @@ impl Store {
             } else {
                 Some(format!("{} bytes, the catalog says {}", meta.len(), file.size))
             };
-            if let Some(why) = why {
-                if own {
-                    kept.push((file.path.clone(), why));
-                } else {
-                    fs::remove_file(&path).map_err(io_error(&path))?;
-                    removed.push((file.path.clone(), why));
-                }
+            let Some(why) = why else {
+                // a catalog file checked, made read-only as a fetch leaves one (a file fetched before that did)
+                read_only(&path);
+                continue;
+            };
+            if own {
+                kept.push((file.path.clone(), why));
+            } else {
+                fs::remove_file(&path).map_err(io_error(&path))?;
+                removed.push((file.path.clone(), why));
             }
         }
         if missing.is_empty() && removed.is_empty() && kept.is_empty() {

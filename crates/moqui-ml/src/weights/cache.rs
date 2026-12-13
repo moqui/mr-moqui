@@ -62,6 +62,8 @@ struct Key {
     /// A quantizing load holds its linear weights only quantized, so it is not shared with a dense one.
     quantize: Option<&'static str>,
     only: Option<String>,
+    /// A mapped load is not shared with a copied one (engines of one process may differ: `ml@map-weights`).
+    map_weights: bool,
 }
 
 type Slot = Arc<Mutex<Weak<Loaded>>>;
@@ -184,6 +186,7 @@ fn key(files: &[PathBuf], options: &LoadOptions) -> Result<Key> {
         device: device_key(&options.device),
         quantize: options.quantize.map(super::Quantize::as_str),
         only: options.only.clone(),
+        map_weights: options.map_weights,
     })
 }
 

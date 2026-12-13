@@ -73,23 +73,47 @@ pub fn chat_working_bytes(path: &Path, context: u64) -> Option<u64> {
 /// The most dimensions a tensor has (ggml's `GGML_MAX_DIMS`).
 const MAX_DIMS: u32 = 4;
 
+/// The fewest bytes a tensor's entry in the table takes: its name's length, its dims' count, its type and offset.
+const MIN_TENSOR_ENTRY: u64 = 8 + 4 + 4 + 8;
+
+/// How deep arrays of arrays are passed over (candle reads up to 64; no file writes more than one).
+const MAX_ARRAY_DEPTH: u32 = 8;
+
 /// The bytes of the quantized tensors of the GGUF at `path`, by its tensor table (each tensor's elements over its type's
 /// block, times the block's bytes): what a load on the CPU maps rather than copies, while its f32, f16 and bf16 tensors
-/// are dequantized into memory of their own. The metadata is passed over, not kept, so a tokenizer's vocabulary costs
-/// only its reading. `None` when the file is not a GGUF, does not read, or has a type not known here.
+/// are dequantized into memory of their own. The metadata is passed over unread, so a tokenizer's vocabulary costs only
+/// its lengths. At most the file's size, whatever the table says (entries may overlap in a crafted file). `None` when
+/// the file is not a GGUF of version 2 or 3, does not read, or has a type not known here. A version 1 file (before
+/// 2023, which no converter writes now) counts none, though candle maps it.
 pub fn quantized_bytes(path: &Path) -> Option<u64> {
+    quantized_bytes_except(path, &[])
+}
+
+/// [`quantized_bytes`] less the tensors named in `except` (Qwen4's `token_embd.weight`, which it reads by row rather
+/// than maps).
+pub fn quantized_bytes_except(path: &Path, except: &[&str]) -> Option<u64> {
     let (mut reader, tensors, entries) = open(path)?;
+    let size = reader.left;
     for _ in 0..entries {
         let len = reader.u64()?;
         reader.skip(len)?;
         let kind = u32::from_le_bytes(reader.bytes()?);
-        // an array's strings are passed over, its numbers read one by one
-        reader.value(kind, true)?;
+        reader.pass(kind, 0)?;
+    }
+    if tensors > reader.left / MIN_TENSOR_ENTRY {
+        return None;
     }
     let mut total = 0u64;
     for _ in 0..tensors {
         let len = reader.u64()?;
-        reader.skip(len)?;
+        // a name is read only to be compared, and only one as short as those compared with
+        let skipped = if except.iter().any(|name| name.len() as u64 == len) {
+            let name = reader.read_len(len)?;
+            except.iter().any(|e| e.as_bytes() == name.as_slice())
+        } else {
+            reader.skip(len)?;
+            false
+        };
         let dims = u32::from_le_bytes(reader.bytes()?);
         if dims > MAX_DIMS {
             return None;
@@ -101,11 +125,11 @@ pub fn quantized_bytes(path: &Path) -> Option<u64> {
         let kind = u32::from_le_bytes(reader.bytes()?);
         let _offset = reader.u64()?;
         let (block, bytes) = block_of(kind)?;
-        if bytes > 0 {
+        if bytes > 0 && !skipped {
             total = total.saturating_add((elements / block).checked_mul(bytes)?);
         }
     }
-    Some(total)
+    Some(total.min(size))
 }
 
 /// A GGUF tensor type's block (elements) and its bytes; 0 bytes for the dense types (f32, f16, bf16), which are not
@@ -195,12 +219,57 @@ impl<R: Read + Seek> Reader<R> {
         self.input.seek_relative(i64::try_from(n).ok()?).ok()
     }
 
+    /// Passes over a metadata value of GGUF type `kind` without keeping it (`depth`: arrays it is in).
+    fn pass(&mut self, kind: u32, depth: u32) -> Option<()> {
+        let fixed = match kind {
+            0 | 1 | 7 => 1,
+            2 | 3 => 2,
+            4..=6 => 4,
+            10..=12 => 8,
+            8 => {
+                let len = self.u64()?;
+                return self.skip(len);
+            }
+            9 => {
+                if depth >= MAX_ARRAY_DEPTH {
+                    return None;
+                }
+                let inner = u32::from_le_bytes(self.bytes()?);
+                let count = self.u64()?;
+                // each element takes at least a byte: a count past what is left is a crafted file
+                if count > self.left {
+                    return None;
+                }
+                return match inner {
+                    8 | 9 => (0..count).try_for_each(|_| self.pass(inner, depth + 1)),
+                    _ => {
+                        let size = match inner {
+                            0 | 1 | 7 => 1,
+                            2 | 3 => 2,
+                            4..=6 => 4,
+                            10..=12 => 8,
+                            _ => return None,
+                        };
+                        self.skip(count.checked_mul(size)?)
+                    }
+                };
+            }
+            _ => return None,
+        };
+        self.skip(fixed)
+    }
+
     fn string(&mut self) -> Option<String> {
         let len = self.u64()?;
+        String::from_utf8(self.read_len(len)?).ok()
+    }
+
+    /// `len` bytes, never past the file's end.
+    fn read_len(&mut self, len: u64) -> Option<Vec<u8>> {
         self.take(len)?;
         let mut buf = vec![0u8; usize::try_from(len).ok()?];
         self.input.read_exact(&mut buf).ok()?;
-        String::from_utf8(buf).ok()
+        Some(buf)
     }
 
     /// A value of GGUF type `kind`; an array's elements read as its first number (`top`: not inside another array).

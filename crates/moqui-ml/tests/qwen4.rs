@@ -142,6 +142,7 @@ fn placed(cpu_layers: usize, mtp: bool) -> Placement {
         mtp: mtp || std::env::var_os("MOQUI_QWEN4_MTP").is_some(),
         kv_cache: kv_cache_from_env(),
         qsa: std::env::var_os("MOQUI_QWEN4_DENSE").is_none(),
+        map_weights: true,
     }
 }
 
@@ -585,7 +586,12 @@ fn decode_on_gpu() {
     let device = placement.device.clone();
     let loading = std::time::Instant::now();
     let model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
-    println!("load {:.2}s; {}", loading.elapsed().as_secs_f32(), rss());
+    println!(
+        "load {:.2}s, {:.2} GiB mapped; {}",
+        loading.elapsed().as_secs_f32(),
+        model.mapped_bytes as f64 / (1u64 << 30) as f64,
+        rss()
+    );
     if std::env::var_os("MOQUI_QWEN4_COLD_ENGRAM").is_some() {
         // The engram out of the page cache, as on a machine whose RAM went to other things.
         let code = format!(
@@ -948,7 +954,7 @@ fn default_placement_on_gpu() {
     let device = gpu();
     let free = || free_gib(&device);
     let before = free();
-    let (model, plan) = Qwen4::load_with(&body(), &engram(), &config).unwrap();
+    let (model, plan) = Qwen4::load_with(&body(), &engram(), &config, true).unwrap();
     println!("plan: {}", plan.describe());
     let loaded = free();
     let prompt: Vec<u32> = references()
@@ -1801,6 +1807,9 @@ fn chat_on_gpu() {
         device: None,
         lib_roots: vec![ml_dir],
     };
+    // the mapped bytes admission reads the host's memory with: once loaded, what the model says its plan mapped
+    let mapped = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let seen = std::sync::Arc::clone(&mapped);
     let engine = Engine::new(
         EngineConfig {
             max_concurrent: 1,
@@ -1808,7 +1817,13 @@ fn chat_on_gpu() {
             call_timeout: Duration::from_secs(600),
             ..EngineConfig::default()
         },
-        EngineHooks::default(),
+        EngineHooks {
+            memory: std::sync::Arc::new(move |bytes| {
+                seen.store(bytes, std::sync::atomic::Ordering::SeqCst);
+                moqui_ml::hardware::memory_less_mapped(bytes)
+            }),
+            ..EngineHooks::default()
+        },
     );
     let started = Instant::now();
     let session = engine.open(&spec, "test", json!({})).expect("open");
@@ -1816,6 +1831,25 @@ fn chat_on_gpu() {
         panic!("info")
     };
     println!("loaded in {:?}: {info}", started.elapsed());
+    let _ = engine.host_memory();
+    let held = mapped.load(std::sync::atomic::Ordering::SeqCst);
+    println!(
+        "mapped, as admission counts it: {:.2} GiB",
+        held as f64 / (1u64 << 30) as f64
+    );
+    // experts the plan left in RAM are counted held (mapped from the body); a plan with none there maps nothing
+    let plan = info["plan"].as_str().unwrap_or("");
+    let in_ram = plan.contains(" layers on the CPU") && !plan.contains("(0 layers on the CPU");
+    if cfg!(unix) {
+        if in_ram {
+            assert!(
+                held > 1 << 30,
+                "the experts left in RAM are counted held: {held}; {plan}"
+            );
+        } else {
+            assert_eq!(held, 0, "{plan}");
+        }
+    }
     assert_eq!(info["context"], context);
     assert_eq!(info["tool_format"], "qwen_xml");
 

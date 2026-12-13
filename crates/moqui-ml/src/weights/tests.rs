@@ -698,6 +698,33 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
     assert_close(&here, &quantized, 0.5, 0.02, "q4k matmul on the test device");
 }
 
+/// With `ml@map-weights` off a GGUF is read, never mapped, and its load is not the mapped one's (the weight cache keeps
+/// them apart).
+#[test]
+fn a_gguf_with_mapping_off_is_read() {
+    let scratch = Scratch::new("gguf-read");
+    let path = scratch.0.join("read.gguf");
+    let w = Tensor::from_vec(vec![0.5f32; 4 * 256], (4, 256), &Device::Cpu).unwrap();
+    let q = QTensor::quantize(candle(&w), GgmlDType::Q8_0).unwrap();
+    let mut file = std::fs::File::create(&path).unwrap();
+    gguf_file::write(&mut file, &[], &[("w", &q)]).unwrap();
+    drop(file);
+    let off = LoadOptions {
+        map_weights: false,
+        ..LoadOptions::default()
+    };
+    let sd = load(std::slice::from_ref(&path), &off).unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        let real = path.canonicalize().unwrap();
+        assert!(!maps.contains(&*real.to_string_lossy()), "{} is mapped", real.display());
+    }
+    let mapped = load(std::slice::from_ref(&path), &LoadOptions::default()).unwrap();
+    assert!(!mapped.same_load(&sd));
+    assert_eq!(values(&sd.get("w").unwrap()), values(&mapped.get("w").unwrap()));
+}
+
 /// What a CPU load leaves mapped is the quantized tensors alone: an f32 one is dequantized into memory of its own.
 #[test]
 fn a_ggufs_mapped_bytes_are_its_quantized_tensors() {
@@ -736,6 +763,17 @@ fn a_loaded_ggufs_weights_outlive_its_file_name() {
     };
     write(&path, 1.0);
     let sd = load(std::slice::from_ref(&path), &LoadOptions::default()).unwrap();
+    // mapped indeed, not read by a fallback: the file is among the process's maps (Linux's view of them)
+    #[cfg(target_os = "linux")]
+    {
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        let real = path.canonicalize().unwrap();
+        assert!(
+            maps.contains(&*real.to_string_lossy()),
+            "{} is not mapped",
+            real.display()
+        );
+    }
     let before = values(&sd.get("blk.0.ffn_up.weight").unwrap());
     let other = scratch.0.join("other.gguf");
     write(&other, -2.0);

@@ -156,9 +156,11 @@ pub fn memory() -> Memory {
 }
 
 /// [`memory`], with `mapped` bytes of file pages the caller holds mapped (a model's weights mapped from their file)
-/// taken out of an available figure that counts the page cache as free: Linux's `MemAvailable`, before its minimum with
-/// a cgroup v2 limit's room (`memory.current` counts the pages faulted in already). macOS's figure (free, inactive and
-/// speculative pages) leaves out the active file pages a loaded model reads, so it is not reduced.
+/// taken out: all of them from Linux's `MemAvailable`, which counts them free resident or not, and from a cgroup v2
+/// limit's room the part not resident (`linux::with_cgroup`; `memory.current` counts the resident pages already).
+/// macOS's figure (free, inactive and speculative pages) is not reduced: it leaves out the active file pages a loaded
+/// model reads, but there is no cheap figure of this process's resident pages to tell the pages not read yet (a model
+/// loaded and not called, experts not yet routed), which look free there until they are read.
 pub fn memory_less_mapped(mapped: u64) -> Memory {
     #[cfg(target_os = "macos")]
     let memory = {

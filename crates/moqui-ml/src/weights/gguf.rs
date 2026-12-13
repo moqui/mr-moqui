@@ -18,18 +18,17 @@
 //! plans/archive/ML-Burn-Engine.md §2, Weights): its tensors are made on candle and kept as facade tensors. A llama,
 //! Qwen2 or Qwen3 file's tensors are then named as transformers names them (hf.rs).
 //!
-//! On the CPU the file is mapped, not read ([`map`], plans/Candle-Upstream.md B): a quantized tensor borrows its blocks
+//! On the CPU the file is mapped, not read ([`map_file`], plans/Candle-Upstream.md B): a quantized tensor borrows its blocks
 //! from the map, so they are the file's pages in the page cache, read at their first use, rather than a second copy in
 //! the process's own memory. A GPU's tensors are read from the file and uploaded, so no map holds their pages in the
-//! process once they are there. Mapping is off with `ml@map-weights` false ([`set_map_weights`]) and on a system other
-//! than Unix (on Windows a mapped file cannot be replaced or removed, which the store does to a loaded model's files),
+//! process once they are there. Mapping is off with `ml@map-weights` false ([`LoadOptions::map_weights`], each engine's)
+//! and on a system other than Unix (on Windows a mapped file cannot be replaced or removed, which the store does to a loaded model's files),
 //! and a file that cannot be mapped (a filesystem that refuses it) is read instead.
 
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use memmap2::Mmap;
@@ -48,7 +47,7 @@ type Metadata = BTreeMap<String, Value>;
 /// Reads every tensor and the metadata of one GGUF file; the dtype is the one dense tensors were loaded at.
 pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<GgufRead> {
     let device = options.device.as_candle().unwrap_or(&candle_core::Device::Cpu);
-    let (content, mut source) = Source::open(path, device)?;
+    let (content, mut source) = Source::open(path, device, options.map_weights)?;
     // What quantized tensors dequantize to (in StateDict::get).
     let dtype = options.dtype.unwrap_or(DType::F32);
     let mut tensors = BTreeMap::new();
@@ -89,29 +88,25 @@ pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<GgufRead> {
     })
 }
 
-/// `ml@map-weights`: whether a GGUF's CPU tensors are mapped, set once from the engine's settings (one engine a process).
-static MAP_WEIGHTS: AtomicBool = AtomicBool::new(true);
-
-/// Sets `ml@map-weights` for this process's loads ([`MAP_WEIGHTS`]).
-pub fn set_map_weights(on: bool) {
-    MAP_WEIGHTS.store(on, Ordering::Relaxed);
+/// Whether a load on the CPU maps its GGUF: its engine's `ml@map-weights` (`on`), on Unix alone.
+pub(crate) fn maps(on: bool) -> bool {
+    cfg!(unix) && on
 }
 
-/// Whether a load on the CPU maps its GGUF: `ml@map-weights`, on Unix alone.
-pub(crate) fn maps_weights() -> bool {
-    cfg!(unix) && MAP_WEIGHTS.load(Ordering::Relaxed)
-}
-
-/// `path` mapped for its CPU tensors with its header ([`map`]), or `None` when mapping is off ([`maps_weights`]) or the
-/// file does not map (logged): the caller reads it instead.
-pub(crate) fn map_for_cpu(path: &Path) -> Option<(Content, Arc<Mmap>)> {
-    if !maps_weights() {
+/// `file` mapped for its CPU tensors (`path` names it in the log), or `None` when mapping is off ([`maps`]) or the file
+/// does not map (a filesystem that refuses it; logged): the caller reads it instead. Mapping the file whose header was
+/// read, not its path again, keeps the header and the blocks one file's when another is renamed over it meanwhile.
+pub(crate) fn map_for_cpu(path: &Path, file: &File, on: bool) -> Option<Arc<Mmap>> {
+    if !maps(on) {
         return None;
     }
-    match map(path) {
-        Ok(mapped) => Some(mapped),
+    match map_file(file) {
+        Ok(map) => Some(map),
         Err(error) => {
-            tracing::warn!("{} is read rather than mapped: {error}", path.display());
+            tracing::warn!(
+                "{} does not map ({error}); its tensors are read instead",
+                path.display()
+            );
             None
         }
     }
@@ -124,15 +119,15 @@ pub(crate) fn quantized_bytes(path: &Path) -> Option<u64> {
     moqui_ml_meta::store::gguf::quantized_bytes(path)
 }
 
-/// The GGUF file at `path` mapped read-only, with its header read: [`Content::tensor_mapped`] lends a CPU tensor its
-/// blocks from the map, which the tensor keeps alive, and uploads a GPU's from it.
-pub(crate) fn map(path: &Path) -> Result<(Content, Arc<Mmap>)> {
+/// `file` mapped read-only, whole: [`Content::tensor_mapped`] and [`TensorInfo::read_mapped`] lend a CPU tensor its
+/// blocks from the map, which the tensor keeps alive.
+pub(crate) fn map_file(file: &File) -> std::io::Result<Arc<Mmap>> {
     // SAFETY: a mapped file must not be truncated or written in place while a tensor from it lives (a page past a
     // truncated end faults with SIGBUS). The store never does: a download is written beside the file and renamed into
     // place, Verify and Remove unlink, and a map keeps the old file through both (moqui-ml-meta's store). A model added
     // from disk is the admin's own file, as a database's files are; overwritten in place while loaded, it can take the
-    // process down, which on a server is the helper's alone (docs/ai/Built-In-Models.md, The helper process).
-    unsafe { Content::from_mmap(path) }.map_err(|e| Error::format(path, e))
+    // process down, which on a server is the helper's alone (docs/ai/Built-In-Models.md, The store).
+    unsafe { memmap2::MmapOptions::new().map(file) }.map(Arc::new)
 }
 
 /// Where a GGUF file's tensors are read from: its map for tensors on the CPU, which borrow their blocks from it, or the
@@ -143,13 +138,13 @@ enum Source {
 }
 
 impl Source {
-    /// The file at `path` and its header, mapped when `device` is the CPU and mapping is on ([`map_for_cpu`]).
-    fn open(path: &Path, device: &candle_core::Device) -> Result<(Content, Source)> {
-        if let Some((content, map)) = device.is_cpu().then(|| map_for_cpu(path)).flatten() {
-            return Ok((content, Source::Mapped(map)));
-        }
+    /// The file at `path` and its header, then mapped when `device` is the CPU and mapping is on ([`map_for_cpu`]).
+    fn open(path: &Path, device: &candle_core::Device, map_weights: bool) -> Result<(Content, Source)> {
         let mut file = File::open(path).map_err(|e| Error::io(path, e))?;
         let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
+        if let Some(map) = device.is_cpu().then(|| map_for_cpu(path, &file, map_weights)).flatten() {
+            return Ok((content, Source::Mapped(map)));
+        }
         Ok((content, Source::Read(file)))
     }
 
