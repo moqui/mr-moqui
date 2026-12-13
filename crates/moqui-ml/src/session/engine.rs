@@ -1398,7 +1398,9 @@ impl Inner {
             crate::tensor::Engine::Candle => "candle",
             _ => "burn",
         };
-        let class = DeviceKind::parse(&gpu).ok().and_then(|kind| device_class(engine, kind));
+        let class = DeviceKind::parse(&gpu)
+            .ok()
+            .and_then(|kind| device_class(engine, kind, device::is_integrated_gpu(device)));
         let on = LoadOn {
             held: held_on_device(device),
             class,

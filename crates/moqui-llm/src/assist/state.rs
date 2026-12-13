@@ -344,17 +344,10 @@ impl DrawerState {
     }
 }
 
-/// The current time in the user's time zone (the session's, else the server's), for the tail's `now` line.
+/// The current time in the user's time zone (the session's, else the server's `instance@default-time-zone`), for the
+/// tail's `now` line.
 pub fn user_now() -> jiff::ZonedDateTime {
-    let zone = moqui_core::user::time_zone()
-        .ok()
-        .flatten()
-        .filter(|zone| !zone.is_empty())
-        .and_then(|zone| jiff::tz::TimeZone::get(&zone).ok());
-    match zone {
-        Some(zone) => jiff::Timestamp::now().to_zoned_datetime(zone),
-        None => jiff::ZonedDateTime::now(),
-    }
+    jiff::Timestamp::now().to_zoned_datetime(moqui_core::l10n::time_zone())
 }
 
 /// The first day of the week for a locale: Sunday where the calendar starts there (the United States, Canada,

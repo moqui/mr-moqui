@@ -997,22 +997,11 @@ pub fn parse_offset(text: &str) -> Result<SignedDuration, Error> {
 }
 
 /// The zone for a histogram: an IANA name, or a fixed ISO offset such as `+05:00` as Elastic
-/// takes. `None` is the server's system zone, or UTC with a warning when that zone has no IANA
-/// name and is not a fixed offset (a copied `/etc/localtime`, say): its rules could not be given
-/// to the search store, and an offset taken from today would lose DST.
+/// takes. `None` is the server zone `instance@default-time-zone` names ([`crate::l10n::server_time_zone`]), which
+/// is always an IANA zone (or UTC), so its rules can be given to the search store.
 pub fn histogram_zone(name: Option<&str>) -> Result<TimeZone, Error> {
     match name {
-        None => {
-            let zone = TimeZone::system();
-            if zone.iana_name().is_some() || zone.to_fixed_offset().is_ok() {
-                return Ok(zone);
-            }
-            static WARNED: std::sync::Once = std::sync::Once::new();
-            WARNED.call_once(|| {
-                tracing::warn!("the system time zone has no IANA name; date histograms with no time_zone use UTC");
-            });
-            Ok(TimeZone::UTC)
-        }
+        None => Ok(crate::l10n::server_time_zone()),
         Some(name) if name.starts_with(['+', '-']) => {
             static PARSER: jiff::fmt::temporal::DateTimeParser = jiff::fmt::temporal::DateTimeParser::new();
             PARSER

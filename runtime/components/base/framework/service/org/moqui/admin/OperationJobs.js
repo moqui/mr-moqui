@@ -5,7 +5,7 @@
 // job, under the job's own lock.
 //
 // What is read. Every scheduled or explicitly run job but the queued calls (ASYNC_QUEUE_ rows, which hold a caller's
-// parameters and are counted only): its schedule in words and its next run in the machine's time zone, which is the zone a
+// parameters and are counted only): its schedule in words and its next run in the server's time zone (instance@default-time-zone), which is the zone a
 // cron expression is read in; its state (paused, running, failing, late, due, a run asked for, scheduled); its last run. A
 // run answers its times, where it ran, its trace id, the class of its error and masked lines of it, the names of its
 // parameters and results with a value only where the value is a number, a yes or no, or a parameter its owner registered
@@ -62,7 +62,8 @@ const secretName =
 const shortNumber = /^-?\d{1,9}(\.\d{1,6})?$/
 
 const now = () => ms(ec.user.nowTimestamp)
-const zone = () => text(ec.user.machineTimeZone) || "UTC"
+// the server zone (instance@default-time-zone), the one a job's cron is read in
+const zone = () => text(ec.user.defaultTimeZone) || "UTC"
 const zoned = value => (value == null ? "" : ec.l10n.format(Number(value), "yyyy-MM-dd HH:mm", null, zone()))
 const isQueued = jobName => text(jobName).startsWith(QUEUED)
 const yes = value => value === "Y"

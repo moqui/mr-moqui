@@ -18,7 +18,8 @@
 //! `Accept-Language`, else the locale `instance@default-locale` names at start (MoquiDefaultConf's `en_US`).
 //! The time zone is the session time zone (the user's `UserAccount.timeZone`), else the server's: the zone
 //! `instance@default-time-zone` names at start (MoquiDefaultConf's `UTC`), as Java's `TimeZone.setDefault` makes it the JVM
-//! default that `ec.user.getTimeZone()` falls back to.
+//! default that `ec.user.getTimeZone()` falls back to. Those two attributes are the system's defaults: work with no person
+//! (a job, its cron, a semaphore, a day of usage) is in the server's zone and locale, never the machine's.
 //!
 //! Timestamp text without an offset is read in the session time zone wherever text becomes a timestamp, as Java's
 //! `ec.l10n.parseTimestamp` does for a parameter, a field set from text, a data file and a data check:
@@ -98,7 +99,7 @@ pub fn server_locale() -> String {
 /// Run `body` with [`server_locale`] answering `name` on this thread. An empty name holds nothing, so the process
 /// locale, else `en_US`, answers. Tests use it so one thread's deployment locale stays off the others.
 #[cfg(test)]
-fn with_server_locale<T>(name: &str, body: impl FnOnce() -> T) -> T {
+pub(crate) fn with_server_locale<T>(name: &str, body: impl FnOnce() -> T) -> T {
     struct Restore(Option<String>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -168,18 +169,39 @@ pub fn init_server_time_zone(name: &str) {
     }
 }
 
-/// The zone a session with no user zone is in: what `instance@default-time-zone` named at start, else the machine's (the JVM
-/// default with no property), else UTC. A unit test with no start has UTC, MoquiDefaultConf's default, so it reads the
-/// same on any machine.
+/// The zone a session with no user zone is in, and the server's own (a job and its cron, a semaphore's time stamp): what
+/// `instance@default-time-zone` named at start, else UTC, MoquiDefaultConf's default. The machine's zone is not used, so
+/// a server reads the same on any machine.
 pub fn server_time_zone() -> TimeZone {
-    let named = read(&SERVER_TIME_ZONE).clone();
-    named.unwrap_or_else(|| {
-        if cfg!(test) {
-            TimeZone::UTC
-        } else {
-            TimeZone::try_system().unwrap_or(TimeZone::UTC)
+    #[cfg(test)]
+    if let Some(held) = HELD_SERVER_ZONE.with(|held| held.borrow().clone()) {
+        return held;
+    }
+    read(&SERVER_TIME_ZONE).clone().unwrap_or(TimeZone::UTC)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A server zone this test holds, over the process's, so one test's deployment zone stays on its thread.
+    static HELD_SERVER_ZONE: std::cell::RefCell<Option<TimeZone>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `body` with [`server_time_zone`] answering `name` (an IANA name) on this thread, for tests.
+///
+/// # Panics
+///
+/// When `name` is not a known zone.
+#[cfg(test)]
+pub(crate) fn with_server_time_zone<T>(name: &str, body: impl FnOnce() -> T) -> T {
+    struct Restore(Option<TimeZone>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HELD_SERVER_ZONE.with(|held| *held.borrow_mut() = self.0.take());
         }
-    })
+    }
+    let zone = TimeZone::get(name).expect("a known zone");
+    let _restore = Restore(HELD_SERVER_ZONE.with(|held| held.borrow_mut().replace(zone)));
+    body()
 }
 
 /// The server zone's name for `ec.user.timeZone` with no user zone: the IANA name, else `UTC`.

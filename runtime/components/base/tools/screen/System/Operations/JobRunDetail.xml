@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- JobRunDetail (plans/archive/Admin-Screens-Down.md; first IronStone Admin's, mr-boss design-admin §10): one run of a job, from
     org.moqui.admin.OperationServices.get#JobRun. RunEvidence: its job, who started it (a person or
-    the scheduler), its times in the machine's time zone, where it ran, its state, the class of its failure with up to five
+    the scheduler), its times in the server's time zone, where it ran, its state, the class of its failure with up to five
     masked lines, the numbers among its results and the names of what else it answered; the names of its parameters, with a
     value only where it is a number, a yes or no, or a parameter its owner registered as safe. Its trace opens in Monitor only
     for a user System's own grant opens (Monitor is a section of System); for the others its id is shown and nothing is

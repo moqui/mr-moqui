@@ -119,7 +119,8 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "passwordRules", [], password_rules),
         method!("ec.user", "locale", [], locale),
         method!("ec.user", "timeZone", [], time_zone),
-        method!("ec.user", "machineTimeZone", [], None, leaf, machine_time_zone),
+        method!("ec.user", "defaultLocale", [], None, leaf, default_locale),
+        method!("ec.user", "defaultTimeZone", [], None, leaf, default_time_zone),
         method!("ec.user", "userAccount", [], None, user_account),
         method!("ec.user", "nowTimestamp", [], None, leaf, now_timestamp),
         method!("ec.user", "visitId", [], None, leaf, visit_id),
@@ -375,14 +376,16 @@ fn time_zone(_: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(session_time_zone_name().into())
 }
 
-/// The machine's time zone, the zone a ServiceJob cron is read in. A digest whose account has no
-/// `UserAccount.timeZone` sets the session to this so the hour is the machine's. Not the server zone.
-fn machine_time_zone(_: &mut Call<'_>) -> Result<Ret, HostError> {
-    Ok(crate::service::job_time_zone()
-        .iana_name()
-        .unwrap_or("UTC")
-        .to_string()
-        .into())
+/// The system's default locale, `instance@default-locale` as read at start: the locale of a person who has chosen none
+/// and whose browser names none, and of work with no person (a job, a feed).
+fn default_locale(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(crate::l10n::server_locale().into())
+}
+
+/// The system's default time zone, `instance@default-time-zone` as read at start: the zone of a person who has chosen
+/// none, and the server's own, the zone a ServiceJob cron is read in.
+fn default_time_zone(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(crate::l10n::server_time_zone_name().into())
 }
 
 /// `setTimeZone(name)`, Java's `UserFacade.setTimeZone`: the session's time zone from now on, also saved on the
@@ -893,11 +896,13 @@ fn save_user_setting(field: &str, value: Option<&str>) -> Result<(), Error> {
     Ok(())
 }
 
+/// The name of [`crate::l10n::time_zone`]: the session's zone as named, else the server's.
 fn session_time_zone_name() -> String {
     crate::user::time_zone()
         .ok()
         .flatten()
-        .filter(|name| !name.is_empty())
+        .map(|name| name.trim().to_string())
+        .filter(|name| jiff::tz::TimeZone::get(name).is_ok())
         .unwrap_or_else(crate::l10n::server_time_zone_name)
 }
 

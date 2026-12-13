@@ -24,8 +24,9 @@ use std::time::Duration;
 
 use moqui_ml_meta::catalog::{CatalogEntry, Mode, OfferedSetting, SettingKind};
 use moqui_ml_meta::device::DeviceKind;
+use moqui_ml_meta::store::need::device_class;
 use moqui_ml_meta::store::Status;
-use moqui_ml_proto::types::PlanReport;
+use moqui_ml_proto::types::{self as ml, PlanReport};
 use serde_json::Value as Json;
 
 use super::engine_side::Here;
@@ -175,14 +176,12 @@ pub fn plan_lines(plan: &PlanReport) -> Vec<String> {
 
 /// The helper build a model wants and how to get it, when the helper here has no GPU of its kind: a model meant for a
 /// GPU alone (`devices` `["gpu"]`) wants one of the classes it keeps up on (`keeps_up_on`; CUDA when it names none).
-/// `gpus` are the GPUs the helper's hello named (`None` before any hello); `installed` says whether a helper program
+/// `gpus` are the device classes of the GPUs the helper's hello named, as `keeps_up_on` names them, each on the engine
+/// the helper runs it on (a Burn Vulkan GPU is `burn-vulkan`, not candle's `vulkan`; an integrated one
+/// `vulkan-integrated`; `None` before any hello); `installed` says whether a helper program
 /// is beside the server or on its `PATH`. Not installed, it is named with how to build it; installed, with where it
 /// is and, when the helper running has no such GPU, why that may be. `None` when nothing is wanted or it is here.
-pub fn helper_note(
-    entry: &CatalogEntry,
-    gpus: Option<&[DeviceKind]>,
-    installed: &dyn Fn(&str) -> bool,
-) -> Option<String> {
+pub fn helper_note(entry: &CatalogEntry, gpus: Option<&[&str]>, installed: &dyn Fn(&str) -> bool) -> Option<String> {
     if !entry.gpu_only() {
         return None;
     }
@@ -191,13 +190,7 @@ pub fn helper_note(
     } else {
         entry.keeps_up_on.iter().map(String::as_str).collect()
     };
-    let class_of = |kind: &DeviceKind| match kind {
-        DeviceKind::Cuda(_) => Some("cuda"),
-        DeviceKind::Vulkan(_) => Some("vulkan"),
-        DeviceKind::Metal(_) => Some("metal"),
-        _ => None,
-    };
-    let has = |class: &str| gpus.is_some_and(|gpus| gpus.iter().any(|gpu| class_of(gpu) == Some(class)));
+    let has = |class: &str| gpus.is_some_and(|gpus| gpus.contains(&class));
     if wanted.iter().any(|class| has(class)) {
         return None;
     }
@@ -344,12 +337,17 @@ pub(super) fn get(parameters: &Parameters, facade: &EntityFacade) -> Out {
         )
     });
     let hello = engine.and_then(|engine| engine.engine().hello());
-    let gpus: Option<Vec<DeviceKind>> = hello.map(|hello| {
+    // each GPU's class on the engine the helper runs it on, as family_order takes it
+    let gpus: Option<Vec<&str>> = hello.map(|hello| {
         hello
             .devices
             .iter()
-            .filter_map(|device| device.kind.known())
-            .filter(|kind| *kind != DeviceKind::Cpu)
+            .filter_map(|device| device.kind.known().map(|kind| (kind, device.integrated == Some(true))))
+            .filter(|(kind, _)| *kind != DeviceKind::Cpu)
+            .filter_map(|(kind, integrated)| {
+                let on = engine.map_or(ml::TensorEngine::Candle, |engine| engine.engine().engine_on(None, kind));
+                device_class(on.name(), kind, integrated)
+            })
             .collect()
     });
     let helper = helper_note(entry, gpus.as_deref(), &remote::installed);

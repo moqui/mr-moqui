@@ -15,7 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- JobRuns (plans/archive/Admin-Screens-Down.md; first IronStone Admin's, mr-boss design-admin §10): the outcomes of job runs, newest
     first, from org.moqui.admin.OperationServices.find#JobRuns. RunFind: job, state (all, failed, running or not ended, ended
     without an error) and a bounded range of dates (by default the last week, at most 92 days). RunList: each run with its job,
-    its start in the machine's time zone, its duration, its state, the class of its failure with one masked line, and the
+    its start in the server's time zone, its duration, its state, the class of its failure with one masked line, and the
     numbers among its results; a run that ended without an error while its results count failed items is "ended with failed
     items", never a success. A run opens JobRunDetail. No message, result text or parameter is listed, and a job run carries no
     organization. Reading needs ADMIN_OPERATION_VIEW, checked by the service. -->

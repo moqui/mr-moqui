@@ -482,10 +482,12 @@ pub(crate) fn too_large(id: &str, device: DeviceKind, report: &ml::FitReport) ->
 /// there, `engine_of`, and its kind) is passed over on it (plans/archive/ML-Helper.md H3, H7: Qwen3-TTS does not keep
 /// up on Burn's Vulkan). When that leaves the family nothing (`ml@engine` `burn` on a Burn Vulkan helper, whose CPU is
 /// Flex), the variants for a GPU alone are passed over and the rest kept in their order (the smaller on the GPU, then
-/// on the CPU, as before `keeps_up_on`), said once in the log.
+/// on the CPU, as before `keeps_up_on`), said once in the log. `integrated` says the GPU is an integrated one (its
+/// hello's `integrated`), whose class on candle is `vulkan-integrated`.
 pub fn family_order<'a>(
     members: &[&'a CatalogEntry],
     gpu: Option<DeviceKind>,
+    integrated: bool,
     engine_of: &dyn Fn(DeviceKind) -> ml::TensorEngine,
 ) -> Vec<(&'a CatalogEntry, DeviceKind)> {
     let mut order = Vec::new();
@@ -501,7 +503,13 @@ pub fn family_order<'a>(
         cpu
     };
     order.extend(cpu.into_iter().map(|m| (*m, DeviceKind::Cpu)));
-    let class = |device: DeviceKind| device_class(engine_of(device).name(), device);
+    let class = |device: DeviceKind| {
+        device_class(
+            engine_of(device).name(),
+            device,
+            integrated && device != DeviceKind::Cpu,
+        )
+    };
     let kept: Vec<(&CatalogEntry, DeviceKind)> = order
         .iter()
         .filter(|(entry, device)| entry.keeps_up_on(class(*device)))
@@ -550,7 +558,8 @@ pub fn family_choice<'a>(
     gpu: Option<&moqui_ml_proto::message::DeviceInfo>,
 ) -> Option<(&'a CatalogEntry, DeviceKind)> {
     let kind = gpu.and_then(|gpu| gpu.kind.known());
-    family_order(members, kind, engine_of)
+    let integrated = gpu.is_some_and(|gpu| gpu.integrated == Some(true));
+    family_order(members, kind, integrated, engine_of)
         .into_iter()
         .find(|(entry, device)| {
             store.status(entry) == Status::Present
@@ -772,7 +781,11 @@ impl BuiltIn {
             let members = self.catalog.family(family);
             // the family's first choice here; one that keeps to the CPU (Qwen3-TTS on Burn's Vulkan,
             // plans/archive/ML-Helper.md H7) serves one leg in real time, as a CPU helper does
-            match family_order(&members, gpu.kind.known(), &engine_of).into_iter().next() {
+            let integrated = gpu.integrated == Some(true);
+            match family_order(&members, gpu.kind.known(), integrated, &engine_of)
+                .into_iter()
+                .next()
+            {
                 Some((_, DeviceKind::Cpu)) => return 1,
                 Some((entry, device)) => {
                     let need = super::remote::gpu_need_of(&self.store, entry, engine_of(device), gpu);
@@ -1395,8 +1408,9 @@ impl BuiltIn {
             )
             .and_then(|_| self.engine.gpu(None));
         let gpu = gpu_info.as_ref().and_then(|info| info.kind.known());
+        let integrated = gpu_info.as_ref().is_some_and(|info| info.integrated == Some(true));
         let engine_of = |kind: DeviceKind| self.engine.engine_on(None, kind);
-        let plan = family_plan(&family_order(&members, gpu, &engine_of), |entry| {
+        let plan = family_plan(&family_order(&members, gpu, integrated, &engine_of), |entry| {
             self.row(&entry.id).and_then(|row| device_of(&row).ok().flatten())
         });
         let stopping = || self.stopping.load(Ordering::SeqCst);
