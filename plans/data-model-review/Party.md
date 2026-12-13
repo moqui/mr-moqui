@@ -253,9 +253,9 @@ that depends on the file, never for each row of a file list.
 
 | Use | Now | With the hash |
 |---|---|---|
-| Issued and approved documents: the sent invoice and its attachments, a budget's and an agreement's approved PDF | Only the invoice's rows are guarded, and nothing guards the bytes. The agreement's PDF can be replaced (fault B15) | Immutable rows with a hash, checked before a kept copy is sent again |
+| Issued and approved documents: the sent invoice and its attachments, a budget's and an agreement's approved PDF | The invoice's rows are guarded, and the agreement's PDF by its type (fault B15, fixed); nothing checks the bytes | Immutable rows with a hash, checked before a kept copy is sent again |
 | Approvals (M5) | `recordRevision` does not cover the record's files | The kind's hook includes the hashes of the files the approver relies on, such as a claim's receipts |
-| Receipts (`humanres/Expense.js:510`) | The extracted text is kept by the content row's id (fault B14) | Kept by the hash, which also says which file the proposed values were read from |
+| Receipts (`humanres/Expense.js`, `readReceipt`) | The extracted text is kept by a hash of the file taken at each read (fault B14, fixed) | The row's own hash, which also says which file the proposed values were read from |
 | Invoice attachments and payment evidence | The sender's review is compared by a hash made for it (`account/InvoiceAttachments.js:83`, `account/PaymentLifecycle.js:339`) | `contentHash` in that comparison, of the bytes as read then |
 | A record's Files panel | Versions, no hash | The hash in a file's details, and a Verify action |
 | Trash and copies | `restore#RecordFile`, `add#RecordFilesFromDrive` | The restored or copied bytes confirmed |
