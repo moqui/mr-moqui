@@ -24,10 +24,11 @@ const original = "Spec config ${count} items for ${name}"
 const enumId = "SpecCfgLabel"
 const firstPreferences = [
     "instance.displayName",
-    "instance.defaultTimeZone",
     "signin.newDeviceWindowDays",
     "report.groupRecipientCeiling"
 ]
+// the default locale and time zone are the conf's instance attributes, never a preference
+const notPreferences = ["instance.defaultLocale", "instance.defaultTimeZone"]
 
 const make = (entityName, fields) => {
     const row = ec.entity.makeValue(entityName)
@@ -272,6 +273,7 @@ feature("a secret-classified setting is never returned or made a preference; con
         conf.source == "default" || conf.source == "configuration"
         // the first registered preferences: presentation, the new-device window and the group recipient ceiling
         firstPreferences.every(key => seeded.includes(key))
+        notPreferences.every(key => !seeded.includes(key))
         !all.includes("hunter2")
     }
 })
