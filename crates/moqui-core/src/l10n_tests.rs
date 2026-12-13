@@ -382,22 +382,6 @@ fn unchanged_originals(root: &std::path::Path) -> std::collections::BTreeSet<Str
     unchanged
 }
 
-/// Place names spelled the same in English and Spanish. `data/zh/place-names.txt` lists the zh originals allowed to
-/// have no Spanish row. The loader ignores the file.
-fn supplemented_place_names(root: &std::path::Path) -> std::collections::BTreeSet<String> {
-    let path = root.join("place-names.txt");
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-    let mut names = std::collections::BTreeSet::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        assert!(names.insert(line.to_string()), "duplicate place name {line}");
-    }
-    names
-}
-
 /// The catalog tests read the mr-l10n add-on component (addons.xml), which a checkout may not have: without it they
 /// pass with a note instead of failing.
 fn l10n_component_present(dir: &std::path::Path) -> bool {
@@ -618,8 +602,9 @@ fn brace_marks(text: &str) -> Vec<&str> {
     found
 }
 
-/// Simplified Chinese mirrors the Spanish keys, except a place name listed in `data/zh/place-names.txt`, which has
-/// its own `zh` row. Locale `zh` only, placeholders intact, and the mainland wording from the mr-l10n README.
+/// Simplified Chinese mirrors the Spanish keys (a place name spelled the same in Spanish is a key by its line in
+/// `data/es/unchanged-places.txt`): locale `zh` only, placeholders intact, and the mainland wording from the mr-l10n
+/// README.
 #[test]
 fn chinese_catalog_files_match_the_message_keys() {
     use std::collections::{BTreeMap, BTreeSet};
@@ -689,10 +674,9 @@ fn chinese_catalog_files_match_the_message_keys() {
             let locale = child.attribute("locale").expect("locale");
             let localized = child.attribute("localized").expect("localized");
             assert_eq!(locale, "zh", "{original}");
-            // A Windows checkout keeps `\r` in a multi-line attribute. That character is not part of the 255 limit.
-            assert!(original.chars().filter(|ch| *ch != '\r').count() <= 255, "{original}");
+            assert!(original.chars().count() <= 255, "{original}");
             assert!(
-                localized.chars().filter(|ch| *ch != '\r').count() <= 255 && !localized.trim().is_empty(),
+                localized.chars().count() <= 255 && !localized.trim().is_empty(),
                 "{original}"
             );
             assert_ne!(localized, original, "identity row {original}");
@@ -741,20 +725,8 @@ fn chinese_catalog_files_match_the_message_keys() {
             assert!(unchanged.contains(original), "missing {original}");
         }
     }
-    // A place name in data/zh/place-names.txt has no Spanish row. Its zh row is its own line.
-    let places = supplemented_place_names(&zh_root);
     for original in seen.keys() {
-        assert!(
-            es_originals.contains(original) || places.contains(original),
-            "extra {original}"
-        );
-    }
-    for name in &places {
-        assert!(
-            !es_originals.contains(name),
-            "place name already has a Spanish row: {name}"
-        );
-        assert!(seen.contains_key(name), "place name has no zh row: {name}");
+        assert!(es_originals.contains(original), "extra {original}");
     }
     for original in &unchanged {
         assert!(
