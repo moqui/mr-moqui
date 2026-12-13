@@ -35,12 +35,12 @@
 //!   will take, and `max_memory_mb` less what loaded models hold on the host. Idle sessions are unloaded to make room
 //!   when that makes it fit; if it would not fit with them gone, none is unloaded and it is refused with the numbers.
 //!   The free memory is read at admission, after any wait for a thread.
-//! - **On a GPU** (plans/archive/ML-Helper.md H-6, closing plans/ML-Burn-Engine.md §7's open item) the weights and the
-//!   working memory are the GPU's: the need is measured at the dtype the script loads at there (the files' dtype rules,
-//!   f32 for bf16 on a GPU without it: [`crate::store::need::LoadOn`]) and checked against the GPU's free memory
-//!   ([`crate::device::gpu_memory`]) less what loads under way on it will take, while the host still covers the
-//!   session's working memory (its script's heap, staging). An idle session on the same GPU unloaded for room counts as
-//!   freed there. A GPU's weights do not count against `max_memory_mb`, which bounds the host.
+//! - **On a GPU** (plans/archive/ML-Helper.md H-6, closing plans/archive/ML-Burn-Engine.md §7's open item) the
+//!   weights and the working memory are the GPU's: the need is measured at the dtype the script loads at there (the
+//!   files' dtype rules, f32 for bf16 on a GPU without it: [`crate::store::need::LoadOn`]) and checked against the
+//!   GPU's free memory ([`crate::device::gpu_memory`]) less what loads under way on it will take, while the host still
+//!   covers the session's working memory (its script's heap, staging). An idle session on the same GPU unloaded for
+//!   room counts as freed there. A GPU's weights do not count against `max_memory_mb`, which bounds the host.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -90,7 +90,7 @@ pub enum Isolation {
 }
 
 /// The engine's configuration: the facade maps the conf's `<ml enabled models-location model-roots download threads
-/// max-concurrent max-memory-mb idle-unload-minutes engine device isolation/>` onto it; the rest have no conf attribute
+/// max-concurrent max-memory-mb idle-unload-minutes device isolation/>` onto it; the rest have no conf attribute
 /// yet.
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
@@ -110,12 +110,6 @@ pub struct EngineConfig {
     pub max_memory_mb: u64,
     /// 0 unloads a session as soon as its caller lets it go.
     pub idle_unload_minutes: u64,
-    /// `ml@engine`: the tensor engine every session's device is of (plans/ML-Burn-Engine.md §2); with `per_device`,
-    /// the one a GPU both engines run here is taken on.
-    pub engine: crate::tensor::Engine,
-    /// `ml@engine` `auto` (plans/archive/ML-Helper.md H7): each session on the engine its device needs, the CPU on
-    /// candle's whatever the build ([`device::session_device`]).
-    pub per_device: bool,
     pub device: DeviceKind,
     pub isolation: Isolation,
     /// Waiting places in each mode's queue.
@@ -148,8 +142,6 @@ impl Default for EngineConfig {
             max_concurrent: 4,
             max_memory_mb: 0,
             idle_unload_minutes: 15,
-            engine: crate::tensor::Engine::Candle,
-            per_device: false,
             device: DeviceKind::Auto,
             isolation: Isolation::InProcess,
             queue_depth: 32,
@@ -222,8 +214,6 @@ pub struct ModelSpec {
     pub dtype: Option<String>,
     /// `None` is the engine's `device`.
     pub device: Option<DeviceKind>,
-    /// The engine its row asks for (`burn-cpu`: Burn's Flex); `None` is its device's ([`device::session_device`]).
-    pub engine: Option<crate::tensor::Engine>,
     /// Directories `ec.ml.require(name)` loads shared libraries from: the components' `ml/` (plans §2.1.3).
     pub lib_roots: Vec<PathBuf>,
 }
@@ -239,15 +229,14 @@ impl ModelSpec {
         moqui_ml_proto::types::ModelSpec::from_catalog(entry, store, script, on).map(ModelSpec::from)
     }
 
-    /// Sessions are reused only for the same model, script, settings, device and engine.
+    /// Sessions are reused only for the same model, script, settings, device and dtype.
     fn key(&self) -> String {
         format!(
-            "{}\u{1}{}\u{1}{}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
+            "{}\u{1}{}\u{1}{}\u{1}{:?}\u{1}{:?}",
             self.id,
             self.script.display(),
             self.settings,
             self.device,
-            self.engine,
             self.dtype
         )
     }
@@ -362,7 +351,7 @@ pub enum Fit {
 
 /// How a model would fit now, and where: the fit, the GPU it would load on (none for the CPU), its need there (at the
 /// dtype it loads at), and that memory's free and total bytes; and what the figures do not see, when something
-/// (`note`: a Burn GPU's free memory is an estimate, or not known); for a model that places itself, its own plan at its
+/// (`note`, none on candle's); for a model that places itself, its own plan at its
 /// settings (`plan`, [`self_plan`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FitReport {
@@ -568,7 +557,7 @@ fn lock_map<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The session threads still running, counted until each has dropped its runtime and tensors, so that a shutdown can
 /// wait for them: a thread still on a GPU when the process exits crashes it on NVIDIA's Vulkan driver, and an engine
-/// opened next would load its weights beside the ones not yet freed (plans/ML-Burn-Engine.md §7).
+/// opened next would load its weights beside the ones not yet freed (plans/archive/ML-Burn-Engine.md §7).
 #[derive(Default)]
 struct Workers {
     live: Mutex<usize>,
@@ -645,17 +634,15 @@ impl Engine {
     pub fn new(config: EngineConfig, hooks: EngineHooks) -> Engine {
         let mut config = config;
         let compute_threads = super::pool::init_compute_pool(config.threads);
-        // Burn's GPU kernels compiled once per machine, under the models (a resolved location: a relative one, the
-        // default a test leaves, keeps CubeCL's own); a session on Burn may run with any ml@engine (`auto`'s Vulkan)
+        // GPU kernels compiled once per machine, under the models (a resolved location: a relative one, the default a
+        // test leaves, keeps no cache)
         if config.models_location.is_absolute() {
             let kernels = config.models_location.join(".kernels");
             crate::device::set_kernel_cache(&kernels);
             // auto meets a GPU that is not discrete alone: its probe against the CPU, on the pool just sized, says
             // whether auto takes it (plans/Candle-Vulkan.md VK4), before the session threads are sized for the device
-            // auto takes; candle's Vulkan is not used with ml@engine burn
-            if config.device == DeviceKind::Auto
-                && (config.engine == crate::tensor::Engine::Candle || config.per_device)
-            {
+            // auto takes
+            if config.device == DeviceKind::Auto {
                 crate::device::weigh_probed_gpu(&kernels);
             }
         }
@@ -1015,10 +1002,6 @@ impl Engine {
             return host(place.need);
         };
         let memory = (inner.hooks.device_memory)(&device);
-        // Burn's GPUs say nothing of their free memory: the figure is the system's at the helper's start, less this
-        // helper's own use since
-        let note = (device.engine() == crate::tensor::Engine::Burn)
-            .then(|| moqui_ml_proto::types::burn_gpu_note(memory.is_some_and(|m| m.available_bytes.is_some())));
         let memory = memory.unwrap_or_default();
         let weights_key = inner.weights_key(spec);
         let st = inner.lock();
@@ -1046,7 +1029,7 @@ impl Engine {
             need: place.need,
             free,
             total: memory.total_bytes,
-            note,
+            note: None,
             plan: None,
         }
     }
@@ -1054,8 +1037,7 @@ impl Engine {
     /// The memory of the device `kind` now, as a session there opens it, when it is a GPU that opens (the helper's
     /// status).
     pub fn device_memory(&self, kind: DeviceKind) -> Option<Memory> {
-        let config = &self.inner.config;
-        let device = device::session_device(config.engine, config.per_device, None, kind).ok()?;
+        let device = device::device(kind).ok()?;
         if device.is_cpu() {
             return None;
         }
@@ -1169,7 +1151,7 @@ impl Drop for Engine {
 /// other callers, at least the default 4; 4 on a CPU.
 fn auto_concurrent(config: &EngineConfig, hooks: &EngineHooks) -> usize {
     const DEFAULT: usize = 4;
-    let total = device::session_device(config.engine, config.per_device, None, config.device)
+    let total = device::device(config.device)
         .ok()
         .filter(|device| !device.is_cpu())
         .and_then(|device| (hooks.device_memory)(&device))
@@ -1351,19 +1333,12 @@ impl Inner {
     }
 
     fn weights_key(&self, spec: &ModelSpec) -> String {
-        format!(
-            "{}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
-            spec.id,
-            spec.dtype,
-            self.device_kind(spec),
-            spec.engine
-        )
+        format!("{}\u{1}{:?}\u{1}{:?}", spec.id, spec.dtype, self.device_kind(spec))
     }
 
-    /// The device a session of `spec` opens ([`device::session_device`]).
+    /// The device a session of `spec` opens.
     fn session_device(&self, spec: &ModelSpec) -> crate::error::Result<Device> {
-        let config = &self.config;
-        device::session_device(config.engine, config.per_device, spec.engine, self.device_kind(spec))
+        device::device(self.device_kind(spec))
     }
 
     /// Where `spec` is held on `device` and what it needs there: on a GPU measured from its files at the dtype each
@@ -1394,13 +1369,9 @@ impl Inner {
                 need: *need,
             };
         }
-        let engine = match device.engine() {
-            crate::tensor::Engine::Candle => "candle",
-            _ => "burn",
-        };
         let class = DeviceKind::parse(&gpu)
             .ok()
-            .and_then(|kind| device_class(engine, kind, device::is_integrated_gpu(device)));
+            .and_then(|kind| device_class(kind, device::is_integrated_gpu(device)));
         let on = LoadOn {
             held: held_on_device(device),
             class,
@@ -1442,14 +1413,8 @@ impl Inner {
         if files.is_empty() || !files.iter().all(|(f, _)| f.is_file()) {
             return None;
         }
-        // where the session's device holds them; that engine's CPU when it does not open (as a session then fails)
-        let on = gpu.unwrap_or_else(|| {
-            match self.session_device(spec) {
-                Ok(device) => held_on_device(&device),
-                Err(_) => held_on(spec.engine.unwrap_or(self.config.engine), self.device_kind(spec)),
-            }
-            .into()
-        });
+        // where the session's device holds them; the CPU when it does not open (as a session then fails)
+        let on = gpu.unwrap_or_else(|| held_on(self.device_kind(spec)).into());
         let quantize = spec.settings.get("quantize").is_some_and(|q| q.is_string());
         need_of_files_on(&files, spec.dtype.as_deref(), on, quantize, spec.need.working_bytes).ok()
     }
@@ -1686,7 +1651,6 @@ impl Inner {
         device: Device,
     ) -> Result<(Sender<ToWorker>, usize), SessionError> {
         let fail = |kind| SessionError::new(&spec.id, spec.mode, kind);
-        let memory = device.clone();
         let heap = script_heap_bytes(self.config.heap_floor_mb, need);
         let (tx, inbox) = mpsc::channel();
         let (loaded_tx, loaded): (Sender<Result<usize, SessionError>>, Receiver<_>) = mpsc::channel();
@@ -1724,10 +1688,6 @@ impl Inner {
                 // dropped after the run, and with it the session's runtime and tensors
                 let _guard = guard;
                 worker::run(start, thread_control, loaded_tx, inbox);
-                // what the session's tensors held, given back rather than kept by a stream no thread uses
-                if let Err(e) = memory.release_memory() {
-                    tracing::warn!("a session's memory on its device was not released: {e}");
-                }
             })
             .map_err(|e| fail(ErrorKind::Load(format!("the session thread did not start: {e}"))))?;
         let limit = self.config.load_timeout.saturating_add(self.config.stop_grace);

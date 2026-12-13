@@ -17,23 +17,15 @@
 
 pub use moqui_ml_meta::store::need::*;
 
-use crate::device::{DeviceKind, Engine};
+use crate::device::DeviceKind;
 use crate::tensor::Device;
 
-/// Where `device` holds a model's weights: candle's CPU, another engine's CPU (Burn's Flex), or a GPU.
+/// Where `device` holds a model's weights: the CPU or a GPU.
 pub fn held_on_device(device: &Device) -> HeldOn {
-    match device {
-        Device::Cpu => HeldOn::CandleCpu,
-        d if d.is_cpu() => HeldOn::Cpu,
-        _ => HeldOn::Gpu,
-    }
+    HeldOn::of_cpu(device.is_cpu())
 }
 
-/// On `engine`'s device `kind`; that engine's CPU when the device does not open (as a session then runs).
-pub fn held_on(engine: Engine, kind: DeviceKind) -> HeldOn {
-    match crate::device::device(engine, kind) {
-        Ok(device) => held_on_device(&device),
-        Err(_) if engine == Engine::Candle => HeldOn::CandleCpu,
-        Err(_) => HeldOn::Cpu,
-    }
+/// On the device `kind`; the CPU when the device does not open (as a session then runs).
+pub fn held_on(kind: DeviceKind) -> HeldOn {
+    crate::device::device(kind).map_or(HeldOn::Cpu, |device| held_on_device(&device))
 }

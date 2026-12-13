@@ -240,7 +240,7 @@ weight against f32's 4); `get` reads the dense tensor at the load's dtype and ke
 quantized gives a copy it does not keep; `nn.Embedding`'s `hold: 'file'` keeps a table at the file's bf16 (a tied
 output head keeps both, the table and the q8_0 head); a tensor nothing takes is never read. `is_quantized` answers true once a
 layer took the weight quantized. A quantizing load is its own in the cache: a session loading the same files dense
-does not share it. On a GPU, on Burn and for a GGUF the option changes nothing. Nothing is written: the publisher's
+does not share it. On a GPU and for a GGUF the option changes nothing. Nothing is written: the publisher's
 files are read as they are. Qwen3-ASR's step is about twice as fast with the same transcripts, in about a quarter of
 f32's memory; Qwen3-TTS keeps up in real time on a CPU but speaks less faithfully (plans/archive/Machine-Learning.md
 D35, D40); the catalog sets it for both.
@@ -393,24 +393,16 @@ view of the model whose `embed.forward` gives them) ([Built-In-Models](../ai/Bui
 
 ## Devices
 
-`ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, engine, default, accelerate,
-compiles}` (`engine`: `candle` or `burn`);
-the session's is `default`, and `accelerate` is true for candle's CPU in an Accelerate build. `compiles` is true for a
-device that compiles its kernels at run time (Burn's GPUs: CubeCL compiles each new kernel on first use, and on Metal
-autotunes it, kept on disk under the models location's `.kernels`), where a model's load runs its common shapes once
-so its first call is not the slow one. The hardware detection may add to
-each entry.
+`ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, engine, default, accelerate}`
+(`engine`: `candle`); the session's is `default`, and `accelerate` is true for candle's CPU in an Accelerate build. The
+hardware detection may add to each entry.
 
-The devices are of the session's tensor engine, the engine its device needs (`ml@engine` `auto`: candle's on the
-CPU, Burn's on Vulkan; [Built-in models](../ai/Built-In-Models.md#sessions-on-their-devices-engine)):
-on candle `cpu`, `metal` and `cuda`; on Burn `cpu` (its Flex backend), `cuda`, `vulkan` (`vulkan:1` for the second
-discrete GPU) and `metal` (CubeCL's, through wgpu's Metal). A script reads the same on either: the dtypes (a comparison gives `uint8`), the results within each
-operation's tolerance (Burn's CUDA multiplies f32 matrices in TF32, about 7e-4 times the square root of the inner
-dim), and for a bad operation
-(shapes, dtypes, dims, an index past its dim) candle's error. A GPU that lacks a dtype (NVIDIA's Vulkan has no
-bfloat16, Metal and Vulkan no float64) refuses a tensor of it, where a load converts to float32. Tensors of
-two engines do not meet in one session, and `x.to('vulkan')` on candle (or `'metal'` on Burn without `burn-metal`) is
-an error.
+The devices are candle's, as the helper was built: `cpu`, `metal`, `cuda` and `vulkan` (`cuda:1` and `vulkan:1` for
+another GPU; [Built-in models, Devices and `auto`](../ai/Built-In-Models.md#devices-and-auto)). A script reads the same
+on each: the dtypes (a comparison gives `uint8`), the results within each operation's tolerance, and for a bad
+operation (shapes, dtypes, dims, an index past its dim) candle's error. A GPU that lacks a dtype (NVIDIA's Vulkan has
+no bfloat16, Metal and Vulkan no float64) refuses a tensor of it, where a load converts to float32. A device the
+helper was not built with (`x.to('vulkan')` in a build without Vulkan) is an error.
 
 ## Memory
 
@@ -447,6 +439,10 @@ Still, free what you are done with:
   and `native_ms` are the `ec.ml` calls the runtime made and the milliseconds spent in them, for measuring a script's
   overhead: they count only while a measurement has turned the count on (`moqui_ml::js::count_calls`, never on in a
   server), and stay 0 until it is. `scope` and `require` are counted but not timed, since they run script code.
+- **`ec.ml.synchronize(value?)`** waits until the devices of the tensors in `value` (the session's device without
+  any) have run the work queued on them. A GPU's operations return before they run, so a time taken after a model's
+  call can end before its work does; the framework's chat scripts call it at a prompt's end, so that `prefill_ms` is the
+  prompt's whole time. Nothing on the CPU.
 
 ## Errors
 

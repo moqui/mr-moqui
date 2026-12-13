@@ -485,11 +485,14 @@ pub fn start_with_conf_files_and_links(
 /// environment name and value: HTTPS, which the conf turns on at 8443, a port a running server holds, while a test
 /// binds HTTP on an address of its own; and SSH, which the conf turns on at 2222 on every address (§3.9), so parallel
 /// test servers would contend for it and each would open a port to the network.
-pub const TEST_LISTENERS_OFF: [(&str, &str); 2] = [
+pub const TEST_LISTENERS_OFF: [(&str, &str); 3] = [
     (
         "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled",
         "false",
     ),
+    // with no HTTPS listener, no link or redirect goes to https (the dev conf's https-enabled would send a plain request to
+    // an https port nobody serves)
+    ("moqui_conf__webapp_list__webapp__WEBROOT__https_enabled", "false"),
     ("moqui_conf__ssh_server__enabled", "false"),
 ];
 

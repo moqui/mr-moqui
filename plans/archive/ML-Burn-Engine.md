@@ -1,10 +1,19 @@
 # The built-in engine on Burn
 
+**Archived 2026-12-13: Burn removed from the code.** Once candle had Vulkan ([Candle-Vulkan](../Candle-Vulkan.md)),
+Burn's engine was in no package and its builds ran only on request, so it was removed rather than kept current. The
+last commit with it is `7cc1df2b110e717e1509cb63ec262bc4bede747e` (mr-moqui master, 2026-12-12): its
+`crates/moqui-ml/src/tensor/burn_arm`, the `burn`, `burn-cuda`, `burn-vulkan` and `burn-metal` features, `ml@engine`
+and the per-device engine choice are there to start from again. Burn's main is on the branch `burn-update-0-23`
+(BE10). Kept for another engine: the tensor facade (`moqui_ml::tensor`, its candle escapes `as_candle` and
+`from_candle`, each with a general path beside it) and the helper protocol's engine name (the hello's, and the
+configure's, always `candle`).
+
 Status 2026-12-09: B1 to B4 and B2m done; B2 to B4 checked on Flex and Metal (the Mac) and on Vulkan and CUDA (Linux,
 §7); B5's numbers in for both machines (§3, "B5 on the Mac" and "B5 on Linux"); the packages decided (BE5): candle stays
 the engine, Burn's backends are build options. Since: BE6 to BE9 done (§5, §7); Burn's main tracked on the branch
 `burn-update-0-23`, not merged (BE10); open: admission's estimate on a GPU (§7) and open point 4 (`burn-cuda` and
-`ring`). The user's direction after the Burn spike ([Machine-Learning §8](archive/Machine-Learning.md#8-burn-spike)):
+`ring`). The user's direction after the Burn spike ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)):
 put
 `ec.ml` on Burn and see whether it can run every model type the engine has (embedding, reranking, speech to text, text
 to speech), with the GPUs a higher priority than quantized LLMs on the CPU (slower there is an accepted trade). Burn
@@ -238,7 +247,7 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
    ciborium built by those three alone. Kept so: `ec.ml` never reaches Burn's own model formats (burn-pack, burn-store,
    its records), whose readers would then decode a script's files; weights stay safetensors and GGUF through
    `src/weights`. The models location, `.kernels` with it, is the server account's alone to write
-   ([Built-In-Models, The store](../docs/ai/Built-In-Models.md#the-store)).
+   ([Built-In-Models, The store](../../docs/ai/Built-In-Models.md#the-store)).
 
 ## 6. Upstream
 

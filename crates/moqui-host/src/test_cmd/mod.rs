@@ -944,6 +944,7 @@ fn database_mode(args: &TestArgs, components: &[TestComponent]) -> Result<DbMode
 fn boot_test_factory(runtime: &Path, framework: &Path) -> Result<Arc<ExecutionContextFactory>, Error> {
     let options = moqui_core::context::BootOptions {
         test_confs: true,
+        hold_schedules: true,
         ..moqui_core::context::BootOptions::default()
     };
     ExecutionContextFactory::boot_with_options(runtime, framework, options).map_err(|err| Error::new(err.to_string()))

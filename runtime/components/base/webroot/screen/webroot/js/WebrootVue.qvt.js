@@ -1358,7 +1358,8 @@
     };
 
     moqui.handleLoadError = (err) => {
-        if (err && err.aborted) { console.warn("load aborted"); return; }
+        // a load a newer one replaced: expected, so not a warning (a walk's clean console counts warnings)
+        if (err && err.aborted) { console.debug("load aborted"); return; }
         if (rootVm()) rootVm().loading = 0;
         moqui.handleAjaxError(err);
     };

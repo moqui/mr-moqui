@@ -889,25 +889,15 @@ fn remove_takes_only_files_no_other_model_uses_and_nothing_still_referred_to() {
     assert!(!bed.dir.join("models/qwen3-asr-0.6b").exists());
 }
 
-/// A model's device is any name `ml@device` takes, Burn's Vulkan with its ordinal included, or one of Burn's named with
-/// its engine (plans/archive/ML-Helper.md H7).
+/// A model's device is any name `ml@device` takes, with its ordinal.
 #[test]
 fn a_models_device_is_any_name_ml_device_takes() {
     for device in [
-        "cpu",
-        "metal",
-        "metal:1",
-        "cuda",
-        "cuda:1",
-        "vulkan",
-        "vulkan:1",
-        "auto",
-        "burn-cpu",
-        "burn-cuda:1",
+        "cpu", "metal", "metal:1", "cuda", "cuda:1", "vulkan", "vulkan:1", "auto",
     ] {
         assert!(valid_device(device), "{device}");
     }
-    for device in ["", "opencl", "vulkan:x", "cuda:-1", "rocm:0"] {
+    for device in ["", "opencl", "vulkan:x", "cuda:-1", "rocm:0", "burn-cpu"] {
         assert!(!valid_device(device), "{device}");
     }
 }

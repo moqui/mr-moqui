@@ -1141,8 +1141,7 @@ build_gpl_helper() {
 # and supervises (plans/archive/ML-Helper.md H1; docs/Build-Test.md, The ML helpers): the default helper beside every
 # such package's moqui (Metal and Accelerate on macOS; candle's Vulkan elsewhere where glslc is found,
 # plans/Candle-Vulkan.md V6), and on request the CUDA build, moqui-ml-helper-cuda (candle's CUDA), which ml@helper auto
-# looks for beside it. Burn's backends are build options of the helper in no package (cargo build -p moqui-ml-helper
-# --features burn-vulkan).
+# looks for beside it.
 
 # Whether the package $1 has the built-in engine (moqui-host's ml feature): Maximal, Debug and Enterprise; not Lite.
 package_has_ml() {
@@ -1441,17 +1440,12 @@ ml_helper_beside() {
 
 # The ML helpers beside the package $1's moqui that this build did not make ($2, the names it made, space separated)
 # and that are older than moqui: a warning for each, since ml@helper auto takes the CUDA helper over the default one
-# and a helper of an older build than the server says so at its hello (docs/Build-Test.md, The ML helpers); and Burn's
-# moqui-ml-helper-vulkan of an earlier --ml-helper vulkan, which nothing looks for now (plans/Candle-Vulkan.md VK3).
-# User-built helpers are not removed.
+# and a helper of an older build than the server says so at its hello (docs/Build-Test.md, The ML helpers). User-built
+# helpers are not removed.
 ml_helper_warn_stale() {
-    local package=$1 made=$2 bin kind name helper how old
+    local package=$1 made=$2 bin kind name helper how
     bin=$(binary_path "$package")
     dry_run || [ ! -f "$bin" ] || {
-        old=$(dirname "$bin")/moqui-ml-helper-vulkan
-        ! moq_on_windows || old=$old.exe
-        [ ! -f "$old" ] ||
-            warn "$(rel "$old") (Burn's Vulkan helper) is no longer used: the default helper has candle's Vulkan where glslc is found, and ml@helper auto does not look for it; remove it"
         for kind in cpu cuda; do
             name=$(ml_helper_name "$kind")
             helper=$(dirname "$bin")/$name
@@ -1473,7 +1467,7 @@ add_ml_helper_gpus() {
     for kind in $(printf '%s\n' "$1" | tr ',' ' '); do
         case $kind in
             cuda) ;;
-            vulkan) die "--ml-helper vulkan is gone: the default helper has candle's Vulkan where glslc is found (docs/Build-Test.md, The ML helpers); Burn's Vulkan is a developer's build option: cargo build -p moqui-ml-helper --features burn-vulkan" ;;
+            vulkan) die "--ml-helper vulkan is gone: the default helper has candle's Vulkan where glslc is found (docs/Build-Test.md, The ML helpers)" ;;
             *) die "--ml-helper takes cuda (the default helper is built anyway), not '$kind'" ;;
         esac
         case " $ML_HELPER_GPUS " in
@@ -1617,11 +1611,9 @@ ml@helper auto takes when its GPU works (docs/Build-Test.md, The ML helpers). It
 candle's build finds it (NVCC, the PATH, CUDA_HOME/bin, then /usr/local/cuda/bin), and refuses a
 toolkit newer than the driver's CUDA (nvidia-smi):
   PATH=/usr/local/cuda-13.1/bin:\$PATH ./moq build --ml-helper cuda
-Burn's backends are build options of the helper in no package (cargo build -p moqui-ml-helper
---features burn-vulkan). A helper beside moqui that this build did not make and that is older than
-moqui is named in a warning (the CUDA one from an earlier --ml-helper, or the default one with
---no-ml-helper), with how to rebuild it; it is not removed, nor is an old moqui-ml-helper-vulkan,
-which is named as no longer used. ./moq run, test and the other tasks that build moqui build the CPU
+A helper beside moqui that this build did not make and that is older than moqui is named in a
+warning (the CUDA one from an earlier --ml-helper, or the default one with --no-ml-helper), with how
+to rebuild it; it is not removed. ./moq run, test and the other tasks that build moqui build the CPU
 helper with it (not with --nobuild or MOQ_ML_HELPER=0), and the server warns at the helper's hello
 when it is of another build.
 

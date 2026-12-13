@@ -179,11 +179,9 @@ fn a_gpu_model_names_the_helper_it_wants_when_that_is_not_here() {
         "{note}"
     );
     assert_eq!(helper_note(&vulkan, Some(&["vulkan"]), &none), None);
-    // a Vulkan GPU on Burn, or an integrated one, is not candle's Vulkan GPU the model keeps up on
-    for other in ["burn-vulkan", "vulkan-integrated"] {
-        let note = helper_note(&vulkan, Some(&[other]), &none).expect("a note");
-        assert!(note.contains("the helper running has none"), "{other}: {note}");
-    }
+    // an integrated Vulkan GPU is not the discrete one the model keeps up on
+    let note = helper_note(&vulkan, Some(&["vulkan-integrated"]), &none).expect("a note");
+    assert!(note.contains("the helper running has none"), "{note}");
 }
 
 fn entry_with_vulkan() -> CatalogEntry {

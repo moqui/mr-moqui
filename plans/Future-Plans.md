@@ -406,10 +406,10 @@ the packages began to carry the GPL helper and the source release its source (Me
 ## Machine learning
 
 From [Machine-Learning](archive/Machine-Learning.md), built through M11 on 2026-12-09 and archived: the engine
-(`moqui-ml`, `ec.ml`, candle with Burn's backends as build options), the Qwen3 embedder, reranker, ASR and TTS, the
-speech worker, Assist in calls, transcripts, speech on the desktop and Android, small chat models and the gateway's
-chat for them. The Burn engine's own plan, [ML-Burn-Engine](ML-Burn-Engine.md), stays open (Burn's main on the
-branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved here on 2026-12-09:
+(`moqui-ml`, `ec.ml`, candle), the Qwen3 embedder, reranker, ASR and TTS, the speech worker, Assist in calls,
+transcripts, speech on the desktop and Android, small chat models and the gateway's chat for them. Burn's engine beside
+candle was removed on 2026-12-13 once candle had Vulkan ([ML-Burn-Engine](archive/ML-Burn-Engine.md) names the last
+commit with it, and Burn's main is on the branch `burn-update-0-23`). Moved here on 2026-12-09:
 - **A 30B class model for Assist** (D26, [§2.11](archive/Machine-Learning.md#211-chat-models); since 2026-12-11
   Qwen4-35B-A3B on one GPU and the CPU, [Qwen4-Local](Qwen4-Local.md)). Assist's main model
   stays on an endpoint until one is measured against llama.cpp as §2.11's small models were. It needs a
@@ -423,14 +423,14 @@ branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved h
   [§2.11](archive/Machine-Learning.md#211-chat-models)); admission counts a GGUF by its file, and a q8_0 speech load
   by its 8-bit copy. Count the tiles where candle makes them (`store/need.rs`), or ask candle upstream for a mode that
   keeps only the tiles once made.
+- **Quantized checkpoints straight from safetensors** (the user, 2026-12-13; [Qwen4-Local](Qwen4-Local.md) §7,
+  QV5). Today the loader reads dense safetensors (F8_E4M3 among the dtypes), but a quantized model must be a GGUF. Read
+  compressed-tensors' and ModelOpt's formats (NVFP4, FP8 with its scales, MXFP8; AWQ and GPTQ int4 later) as
+  published, each tensor's scheme from the checkpoint's config, with no conversion or file written. Qwen4's NVFP4
+  releases and Qwen's own FP8 one come first.
 - **Built since in [ML-Helper](archive/ML-Helper.md)** (archived 2026-12-10): the engine in helper binaries (a CPU
-  helper, optional candle CUDA and Burn Vulkan ones), each session on its device's engine, the 1.7B speech models as
-  the GPU default, GPU memory in admission, a cheaper end of a live turn and the gateway's cache key. What it left:
-- **Burn's Vulkan against candle's CUDA on the same card.** On the RTX 5070 Ti, Qwen3-TTS 1.7B speaks at RTF 2.1
-  through Burn's Vulkan against 0.24 on candle's CUDA, and ASR 1.7B runs at 0.1 against 0.024: Burn's per-operation
-  dispatch on decode loops ([ML-Burn-Engine](ML-Burn-Engine.md) §5, BE8; Burn's main, BE10, moved the GPU work but
-  is host-bound). Live speech on AMD and Intel GPUs waits on it; until then their TTS runs on candle's CPU (ML-Helper
-  H7).
+  helper, optional candle CUDA and Burn Vulkan ones; Burn since removed), the 1.7B speech models as the GPU default,
+  GPU memory in admission, a cheaper end of a live turn and the gateway's cache key. What it left:
 - **The server's side of a helper's stream bounded.** The engine holds a call's chunks to 64 (a slow reader slows
   the script), but the server's link queues each call's chunks without a bound; bounding it needs credit-based flow
   control in the helper protocol ([Ml-Helper](../docs/interfaces/Ml-Helper.md)).
@@ -442,7 +442,27 @@ branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved h
 - **The iOS app's speech**, when the iOS app is built.
 - **Voice cloning and a person's own voice for Assist**: consent and misuse need their own design first.
 - **Image models** for mr-home's photo search and tags (CLIP-like) and OCR: a plan of their own on this engine.
-- **Training and fine-tuning**: `ec.ml` has no autograd.
+- **Training and fine-tuning: left to specialists, by strategy** (the user, 2026-12-13). `ec.ml` has no autograd, and
+  none is planned.
+  - *Context before weights.* Assist's answers come from careful context construction: skills, memories, the screens
+    and the tools' results in the prompt. How much fine-tuning would add over that is unproven either way, so it is
+    measured before anything is built for it.
+  - *Public code is the training data.* Moqui Java is open source and has been around long enough that LLMs already
+    know it, which avoids much of the need to fine-tune. The same will become true of MR Moqui as its code and docs
+    are public and read. Keeping them public and clear is the cheapest way to "train" for it.
+  - *Where training is real:* classifiers, rerankers and small special-purpose models; and the memories and skills
+    MR Moqui manages, some of which may one day be made more permanent in a model's weights.
+  - *Who trains.* Unsloth and similar specialists, as separate tools, as MR Moqui will almost certainly never have a
+    Blender of its own. MR Moqui's part is the ends:
+    - exporting the data in the formats those tools take: skills, memories, labelled examples and eval sets;
+    - taking back the result, as a GGUF or safetensors model, or a LoRA adapter (which would need adapters in the
+      engine);
+    - checking it with its own evals before it serves anything.
+  - Upstream candle's training work (backward passes and optimizers) is therefore not followed
+    ([Candle-Upstream](Candle-Upstream.md)).
+- **Upstream candle's open work** for our targets and later models (correctness, mapped weights, arm64 kernels, FP8
+  and MXFP4, vision, image generation, the `wax` kernel compiler): [Candle-Upstream](Candle-Upstream.md), a watch
+  list.
 
 ## Dev AIDE
 

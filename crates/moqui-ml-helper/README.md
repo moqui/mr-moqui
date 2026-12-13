@@ -3,8 +3,7 @@
 The built-in machine learning engine as a helper process the server starts and supervises
 ([ML-Helper](../../plans/archive/ML-Helper.md) §2.1, H1, H-4): one [moqui-ml](../moqui-ml/README.md) engine, many
 sessions, over its standard input and output in [moqui-ml-proto](../moqui-ml-proto/README.md)'s frames. The server
-(moqui-llm's
-`local::remote`) links no candle or Burn. The protocol is [Ml-Helper](../../docs/interfaces/Ml-Helper.md); the
+(moqui-llm's `local::remote`) links no candle. The protocol is [Ml-Helper](../../docs/interfaces/Ml-Helper.md); the
 settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it ends are in
 [Built-in models](../../docs/ai/Built-In-Models.md#the-helper-process).
 
@@ -42,12 +41,10 @@ moqui-ml-helper list --verify --models /srv/models
 | --- | --- | --- | --- |
 | Default: the CPU, with candle's Vulkan where `glslc` is (Metal and Accelerate on macOS) | `vulkan` where `glslc` is found, else none | `moqui-ml-helper` | always, for a package with `ml` |
 | candle's CUDA | `cuda` ([A CUDA build](../../docs/Build-Test.md#a-cuda-build)) | `moqui-ml-helper-cuda` | `--ml-helper cuda` |
-| Burn's engine, a developer's option | `burn`, `burn-vulkan`, `burn-cuda`, `burn-metal` ([A Burn build](../../docs/Build-Test.md#a-burn-build)) | named in `ml@helper` | no |
 
 Every build makes one binary, `moqui-ml-helper`, which `./moq build` puts beside moqui under its name. Without `glslc`
 (`GLSLC`, then the `PATH`) `./moq build` warns, naming the package to install, and builds the default helper without
-Vulkan. Where each is
-built, what the packages carry, sizes and what each needs at run time:
+Vulkan. Where each is built, what the packages carry, sizes and what each needs at run time:
 [Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers), with the downloads `./moq archive
 --ml-helper-downloads` writes of each (the binary, `helper.sample.toml` as `helper.toml`, a README, the licence and the
 notices; a test reads the sample as it is and with every setting set); installing one and how the server chooses:
@@ -59,7 +56,6 @@ version and the commit it was built from (`build.rs`), which the server compares
 PATH=/usr/local/cuda-13.1/bin:$PATH ./moq build --ml-helper cuda   # and moqui-ml-helper-cuda beside them
 cargo build -p moqui-ml-helper                          # the CPU helper alone, beside target/debug/moqui
 cargo build -p moqui-ml-helper --features vulkan        # with candle's Vulkan (needs glslc)
-cargo build -p moqui-ml-helper --features burn-vulkan   # Burn's Vulkan, a developer's option
 ```
 
 ## Test

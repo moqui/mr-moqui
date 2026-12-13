@@ -20,7 +20,7 @@
 //! (`cargo build -p moqui-ml-helper`; `cargo test --workspace` builds it), or `MOQUI_ML_HELPER`'s: with none built the
 //! tests say so and pass over, and one of another version than this test's is refused (rebuild it).
 //!
-//! On a GPU: `MOQUI_ML_HELPER_DEVICE=cuda` (a `cuda` build of the helper), `vulkan` (a `burn-vulkan` build) or `metal`
+//! On a GPU: `MOQUI_ML_HELPER_DEVICE=cuda` (a `cuda` build of the helper), `vulkan` (a `vulkan` build) or `metal`
 //! (the helper as built on macOS) runs the tiny weights on that device through the helper under its sandbox (none on
 //! macOS), and its hello reports the device's free memory as admission reads it; without it that test passes over.
 
@@ -31,8 +31,7 @@ use std::time::Instant;
 
 use moqui_llm::local::remote::{built_helper, probe, Event, HelperConf, OpenBounds, RemoteEngine, RemoteSession};
 use moqui_ml_proto::types::{
-    Chunk, DeviceKind, EmbedKind, EngineConfig, ErrorKind, Mode, ModelSpec, Need, Pcm, Request, Response, TensorEngine,
-    Transcript,
+    Chunk, DeviceKind, EmbedKind, EngineConfig, ErrorKind, Mode, ModelSpec, Need, Pcm, Request, Response, Transcript,
 };
 use serde_json::json;
 
@@ -145,12 +144,11 @@ struct Bed {
 impl Bed {
     /// A bed on the CPU, in a directory of its own (`name`).
     fn new(name: &str) -> Option<Bed> {
-        Bed::on(DeviceKind::Cpu, Some(TensorEngine::Candle), name)
+        Bed::on(DeviceKind::Cpu, name)
     }
 
-    /// A bed whose sessions run on `device` with `engine` (`None`: `ml@engine` `auto`, each session on its device's
-    /// engine), in a directory of its own (`name`).
-    fn on(device: DeviceKind, engine: Option<TensorEngine>, name: &str) -> Option<Bed> {
+    /// A bed whose sessions run on `device`, in a directory of its own (`name`).
+    fn on(device: DeviceKind, name: &str) -> Option<Bed> {
         let program = helper()?;
         let dir = std::env::temp_dir().join(format!("moqui-ml-helper-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -171,8 +169,6 @@ impl Bed {
         let config = EngineConfig {
             models_location: dir.join("models"),
             device,
-            engine: engine.unwrap_or(TensorEngine::Candle),
-            per_device: engine.is_none(),
             idle_unload_minutes: 0,
             ..EngineConfig::default()
         };
@@ -205,7 +201,6 @@ impl Bed {
             need: Need::default(),
             dtype: None,
             device: None,
-            engine: None,
             lib_roots: Vec::new(),
         }
     }
@@ -407,8 +402,7 @@ fn the_built_helper_computes_on_its_gpu_under_its_sandbox_when_one_is_named() {
         "metal" => DeviceKind::Metal(0),
         other => panic!("MOQUI_ML_HELPER_DEVICE is cuda, vulkan or metal, not {other}"),
     };
-    // ml@engine auto, the conf's default: each session on its device's engine (Vulkan's on Burn)
-    let Some(bed) = Bed::on(device, None, &format!("gpu-{named}")) else {
+    let Some(bed) = Bed::on(device, &format!("gpu-{named}")) else {
         return;
     };
     let mut spec = bed.spec("tensor", Mode::Embed);
@@ -425,8 +419,8 @@ fn the_built_helper_computes_on_its_gpu_under_its_sandbox_when_one_is_named() {
         .find(|said| said.kind.known() == Some(device))
         .unwrap_or_else(|| panic!("its hello reports {named}: {:?}", hello.devices));
     if !matches!(device, DeviceKind::Vulkan(_)) {
-        // candle's CUDA and Metal read their own free memory, as admission does (plans/archive/ML-Helper.md H-6);
-        // Burn's Vulkan has it only where the system reported it before the sandbox
+        // CUDA and Metal read their own free memory, as admission does (plans/archive/ML-Helper.md H-6); Vulkan has it
+        // only where the device reports a budget or the system reported it before the sandbox
         let (total, free) = (said.total_bytes.unwrap_or(0), said.free_bytes.unwrap_or(0));
         assert!(
             free > 0 && free <= total,
@@ -446,8 +440,8 @@ fn the_built_helper_computes_on_its_gpu_under_its_sandbox_when_one_is_named() {
         }
     );
     if matches!(device, DeviceKind::Vulkan(_)) {
-        // Burn's kernels kept under the models, which the sandbox lets the helper write with ml@engine auto too, so
-        // they are not compiled again at the next start
+        // candle's Vulkan pipeline cache kept under the models, which the sandbox lets the helper write, so its
+        // pipelines are not built again at the next start
         let kernels = bed.dir.join("models/.kernels");
         assert!(
             files_under(&kernels) > 0,

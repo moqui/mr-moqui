@@ -241,7 +241,7 @@
       "mode": "stt",
       "family": "qwen3-asr",
       "devices": ["gpu"],
-      "keeps_up_on": ["cpu", "cuda", "metal", "vulkan", "burn-cpu", "burn-cuda", "burn-vulkan", "burn-metal"],
+      "keeps_up_on": ["cpu", "cuda", "metal", "vulkan"],
       "name": "Qwen3 ASR 1.7B",
       "description": "Speech to text in 30 languages and 22 Chinese dialects, more accurate than the 0.6B, for a GPU: live captions and the voice agent's hearing.",
       "script": "component://framework/ml/qwen3_asr.js",
@@ -391,8 +391,7 @@
           "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/model.safetensors",
           "sha256": "bc3c7e785eb961179c25450d1acff03f839e0002f2f3a5aeb67b5735c0fa2adb",
           "size": 1811626576,
-          "dtype_instead": {"f16": "f32"},
-          "dtype_on": {"burn-cuda": "f32"}
+          "dtype_instead": {"f16": "f32"}
         },
         {
           "path": "vocab.json",
@@ -550,8 +549,7 @@
           "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/0c0e3051f131929182e2c023b9537f8b1c68adfe/model.safetensors",
           "sha256": "38b1d5971bdbd982b561cccec982669a53b0537c3cf5e9bd4778ed07bb2f5137",
           "size": 3833402552,
-          "dtype_instead": {"f16": "f32"},
-          "dtype_on": {"burn-cuda": "f32"}
+          "dtype_instead": {"f16": "f32"}
         },
         {
           "path": "vocab.json",

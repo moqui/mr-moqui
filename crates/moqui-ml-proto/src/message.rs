@@ -48,7 +48,7 @@ use serde_json::Value;
 use crate::frame::{read_frame, write_frame, Frame, MAX_PAYLOAD};
 use crate::types::{
     Chunk, DeviceName, EngineConfig, EngineName, Fit, FitReport, LoadedModel, Memory, Mode, ModelSpec, Need,
-    OpenBounds, Pcm, Request, Response, SessionError, TensorEngine,
+    OpenBounds, Pcm, Request, Response, SessionError,
 };
 use crate::{ProtoError, PROTOCOL};
 
@@ -139,7 +139,8 @@ pub struct Configure {
     pub lib_roots: Vec<PathBuf>,
     /// The directories of the components' model scripts: read.
     pub script_roots: Vec<PathBuf>,
-    /// Where Burn's GPU kernels are compiled to (the models location's `.kernels`): read and written.
+    /// Where the GPU backends keep what they compile (the models location's `.kernels`: Vulkan's pipeline cache, an
+    /// integrated GPU's probe): read and written.
     pub kernel_cache: Option<PathBuf>,
     /// The directory samples past the payload's limit cross through, both ways, and the helper's tmp: read and written.
     pub spill: Option<PathBuf>,
@@ -187,12 +188,12 @@ pub struct Hello {
 
 impl Hello {
     /// A hello of this side's [`PROTOCOL`].
-    pub fn new(version: &str, engine: TensorEngine) -> Hello {
+    pub fn new(version: &str) -> Hello {
         Hello {
             protocol: PROTOCOL,
             version: version.to_string(),
             revision: None,
-            engine: engine.into(),
+            engine: EngineName::Candle,
             built_with: Vec::new(),
             devices: Vec::new(),
             memory: Memory::default(),
@@ -213,7 +214,7 @@ pub struct DeviceInfo {
     /// a helper before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bf16: Option<bool>,
-    /// Whether it is an integrated GPU (Vulkan tells, candle's and Burn's); absent is unknown, and from a helper before
+    /// Whether it is an integrated GPU (Vulkan tells); absent is unknown, and from a helper before
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrated: Option<bool>,
@@ -262,13 +263,6 @@ pub struct LogRecord {
 /// The server's side of the handshake: the version both speak, or why the hello is refused.
 pub fn agree(hello: &Hello) -> Result<u32, ProtoError> {
     agree_range(hello.protocol)
-}
-
-/// Whether the helper of `hello` runs each session on its device's engine when the configure asks it (`per_device`,
-/// `ml@engine` `auto`): at the version agreed, [`crate::PER_DEVICE`] or later. One before it runs every session on the
-/// configure's engine, and the server takes it so.
-pub fn runs_per_device(hello: &Hello) -> bool {
-    agree(hello).is_ok_and(|version| version >= crate::PER_DEVICE)
 }
 
 /// Whether a helper that said `hello` reads the configure's `files_locations`: at the version agreed,

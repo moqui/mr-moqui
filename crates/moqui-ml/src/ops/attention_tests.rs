@@ -199,8 +199,7 @@ fn random(shape: &[usize], seed: u64) -> Tensor {
 }
 
 /// A decode's steps: one query against a growing number of keys, past four times the queries, and eight queries against
-/// a few keys, on the test device as on candle's CPU. On Burn's CUDA, the flash kernel autotune picked on the first
-/// steps could not launch on the later ones.
+/// a few keys, on the test device as on candle's CPU.
 #[test]
 fn a_decodes_growing_keys_match_the_cpu_at_every_step() {
     let q = random(&[1, 2, 1, 16], 4);

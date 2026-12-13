@@ -19,7 +19,7 @@ use crate::tensor::{DType, Device, Tensor};
 
 use super::*;
 use crate::ops::{randn, Sampler};
-use crate::testdata::{assert_close, half_dtype, on_test_device, test_device, tf32_tolerance};
+use crate::testdata::{assert_close, half_dtype, on_test_device, test_device};
 
 /// The layer on the test device.
 fn on_test(l: &Linear) -> Linear {
@@ -67,9 +67,8 @@ fn a_few_rows_match_candles_product_with_and_without_bias() {
                 with_candle(&x, &layer).unwrap()
             };
             assert_eq!(got.dims(), want.dims(), "{shape:?}");
-            let (atol, rtol) = tf32_tolerance(1e-5, 1e-5, &got.device());
             let what = format!("{shape:?} bias {}", bias.is_some());
-            assert_close(&got, &want, atol as f32, rtol as f32, &what);
+            assert_close(&got, &want, 1e-5, 1e-5, &what);
             let rows: usize = shape[..shape.len() - 1].iter().product();
             if rows_here() {
                 assert_eq!(
@@ -95,8 +94,7 @@ fn many_layers_in_one_pass_match_each_alone() {
     let refs: Vec<&Linear> = here.iter().collect();
     let got = linear_many(&on_test_device(&x), &refs).unwrap();
     for (g, l) in got.iter().zip(&layers) {
-        let (atol, rtol) = tf32_tolerance(1e-4, 1e-5, &g.device());
-        assert_close(g, &with_candle(&x, l).unwrap(), atol as f32, rtol as f32, "one pass");
+        assert_close(g, &with_candle(&x, l).unwrap(), 1e-4, 1e-5, "one pass");
     }
 }
 
@@ -129,7 +127,7 @@ fn a_strided_input_is_made_contiguous() {
     );
 }
 
-/// A few outputs of a layer on the test device (Burn's too): the dense rows selected where the weight is, with the
+/// A few outputs of a layer on the test device: the dense rows selected where the weight is, with the
 /// bias's.
 #[test]
 fn rows_of_a_dense_layer_on_the_test_device() {

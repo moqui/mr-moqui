@@ -199,8 +199,7 @@ fn int(v: &Value) -> Option<u64> {
     }
 }
 
-/// A layer's token mixer. Each is boxed: with Burn's tensors beside candle's, attention is about twice the delta net's
-/// size, and both are large beside a box.
+/// A layer's token mixer. Each is boxed: attention and the delta net differ in size, and both are large beside a box.
 #[derive(Debug, Clone)]
 pub enum Mixer {
     Linear(Box<GatedDeltaNet>),
@@ -624,12 +623,12 @@ impl Qwen4 {
     fn placed(mut sizes: ModelSizes, config: &PlacementConfig) -> Result<(Device, Option<Device>, Plan)> {
         use moqui_ml_meta::device::DeviceKind;
         let kind = DeviceKind::parse(&config.device).map_err(|e| Error::Device(e.to_string()))?;
-        let device = crate::device::device(crate::tensor::Engine::Candle, kind)?;
+        let device = crate::device::device(kind)?;
         // A second GPU for the first layers, where the config names one.
         let second = match &config.second_device {
             Some(name) if !device.is_cpu() => {
                 let kind = DeviceKind::parse(name).map_err(|e| Error::Device(e.to_string()))?;
-                Some(crate::device::device(crate::tensor::Engine::Candle, kind)?)
+                Some(crate::device::device(kind)?)
             }
             _ => None,
         };

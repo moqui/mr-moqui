@@ -1,7 +1,7 @@
 # moqui-ml-meta
 
 What the built-in machine learning engine knows of its models and the machine, without the engine itself
-([ML-Helper](../../plans/archive/ML-Helper.md) §2.1, H-3): no candle and no Burn, so the server can read them when the
+([ML-Helper](../../plans/archive/ML-Helper.md) §2.1, H-3): no candle, so the server can read them when the
 engine runs in a helper process. [moqui-ml](../moqui-ml/README.md) depends on it and re-exports each module at its old
 path (`moqui_ml::catalog`, `moqui_ml::store`, `moqui_ml::hardware`, `moqui_ml::device::DeviceKind`).
 
@@ -26,5 +26,5 @@ The catalog, store and engine settings are described in [Built-In-Models](../../
 ```sh
 cargo test -p moqui-ml-meta
 cargo test -p moqui-ml-meta -- --ignored the_hf_layout   # a model downloaded with `hf` against its catalog entry
-cargo tree -p moqui-ml-meta | grep -E 'candle|burn|gemm' # nothing: scripts/check-packages.sh checks it
+cargo tree -p moqui-ml-meta | grep -E 'candle|gemm'      # nothing: scripts/check-packages.sh checks it
 ```

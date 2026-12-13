@@ -206,6 +206,9 @@ fn a_lone_binary_reads_its_built_in_files_in_place_and_loads_serves_and_extracts
             &port.to_string(),
             "--https-port",
             "off",
+            // with no HTTPS listener no link or redirect goes to https (the dev conf's https-enabled is on)
+            "-D",
+            "moqui_conf__webapp_list__webapp__WEBROOT__https_enabled=false",
             "-D",
             "moqui_conf__cluster_member__https_port=0",
             // SSH is on by default on every address at 2222 (plans/archive/Runtime-Config.md §3.9): closed, as in the host's tests

@@ -1,5 +1,7 @@
 # Qwen4-35B-A3B on the built-in engine
 
+2026-12-13: §7 plans more quantizations: 2 to 3 bits, UD-Q6_K_XL and Q8_0, and an NVFP4 spike before any NVFP4 work, with safetensors loading as its own objective.
+
 Status 2026-12-11: the spike's S0 to S2 are done. On candle (at moqui's fork) the whole text model runs on the CPU
 and on one 16 GB GPU with the rest of the experts on the CPU, and it agrees with llama.cpp. The user's decision that
 day: commit to this path for the 30B class Assist model
@@ -711,3 +713,197 @@ agent's work. What stays open for Qwen4 itself, by what it would buy:
 - **Elsewhere.** One 16 GB GPU with the experts that do not fit on the CPU, and the CPU alone are
   placed by the plan but not measured since S3; the M1 Pro's Metal is built
   ([Qwen4-Metal](Qwen4-Metal.md)); the engram's row cache on a slower disk.
+
+## 7. More quantizations (the user, 2026-12-13)
+
+The user asked what it takes to run Qwen4 at more quantizations:
+- 2 and 3 bits, for smaller machines;
+- UD-Q6_K_XL, a step up from 4 bits where there is the GPU memory or RAM (going from 6 to 8 bits gains less);
+- Q8, for good measure;
+- NVFP4, on recent enough CUDA.
+
+### The files
+
+Unsloth's repository (read 2026-12-13) has 23 GGUF variants, from UD-IQ1_S (21.3 GB) to BF16 (112.8 GB). Each variant
+is a body plus an engram shard, and the engram shard is one of three files shared across variants:
+- IQ4_NL (11.5 GB) for UD-IQ1_S to UD-Q4_K_XL;
+- Q5_1 (15.4 GB) for the Q5s;
+- Q8_0 (21.8 GB) for UD-Q6_K, UD-Q6_K_XL, UD-Q8_K_XL and Q8_0.
+
+A BF16 engram (41 GB) is in `engram/`, and the model card says engrams can be mixed and matched. The `MTP/` folder has
+the drafting layer alone at several types, but every body already carries its own.
+
+The types below were read from each variant's GGUF header, fetched by an HTTP range request. Sizes are the bodies alone,
+in GB. Of the routed experts, layer 41 (MTP) is left out.
+
+| Variant | Body | Engram | Experts, gate and up | Experts, down | Dense |
+|---|---:|---|---|---|---|
+| UD-IQ2_XXS | 11.9 | IQ4_NL | IQ2_XXS, IQ2_XS, IQ2_S | IQ2_XS, IQ2_S, IQ3_XXS | Q6_K, Q4_K, Q8_0 |
+| UD-IQ2_M | 15.1 | IQ4_NL | IQ2_S, IQ3_XXS | IQ3_XXS, IQ3_S | Q8_0, Q6_K, Q4_K |
+| UD-Q2_K_XL | 16.2 | IQ4_NL | IQ3_XXS | IQ3_S, IQ4_XS | Q8_0, Q5_K |
+| UD-IQ3_XXS | 17.2 | IQ4_NL | IQ3_XXS, IQ3_S, IQ4_XS | IQ3_S, IQ4_XS, Q4_K | Q8_0, Q6_K |
+| UD-IQ3_S | 18.3 | IQ4_NL | IQ3_XXS, IQ3_S, IQ4_XS | IQ3_S, IQ4_XS, Q4_K | Q6_K, Q5_K (embedding Q5_K) |
+| UD-Q3_K_XL | 19.4 | IQ4_NL | IQ3_S, IQ4_XS | Q4_K | Q8_0 |
+| UD-IQ4_XS | 20.5 | IQ4_NL | IQ4_XS | Q4_K | Q8_0, Q6_K, Q5_K |
+| UD-IQ4_NL (in use on the Mac) | 21.6 | IQ4_NL | IQ4_XS, Q4_K | Q4_K, Q5_K | Q8_0 (embedding IQ4_NL) |
+| UD-Q4_K_XL (in use) | 24.7 | IQ4_NL | Q4_K, Q5_K | Q5_K, Q6_K | Q8_0 |
+| UD-Q5_K_XL | 27.8 | Q5_1 | Q5_K, Q6_K | Q6_K | Q8_0 |
+| UD-Q6_K_XL | 30.5 | Q8_0 | Q6_K | Q6_K | Q8_0 (embedding Q8_0) |
+| Q8_0 | 38.2 | Q8_0 | Q8_0 | Q8_0 | Q8_0 (PLE key and value Q8_0) |
+| UD-Q8_K_XL | 40.5 | Q8_0 | Q8_0 | Q8_0 | BF16 |
+
+- "UD-Q2_K_XL" and "UD-Q3_K_XL" are i-quants under those names: no Q2_K or Q3_K tensor is in any of these files.
+- UD-IQ1_M adds IQ1_M, and UD-IQ1_S adds IQ1_S. Both are out of scope (below).
+- The indexer's projections and the PLE's key and value are BF16, and the PLE convolution is F16, in every variant but
+  Q8_0.
+
+Where each fits, by the placement plan's sizes (§5):
+- **UD-IQ2_XXS:** whole on one 16 GB GPU, or a machine with about 16 GB of RAM and no GPU, with the engram on disk.
+- **UD-IQ2_M:** a 16 GB GPU with a few experts on the CPU.
+- **UD-Q3_K_XL:** whole on a 24 GB GPU, and leaves the 32 GB Mac more room than IQ4_NL does.
+- **UD-Q6_K_XL:** two 16 GB GPUs with some experts on the CPU (30.5 GB of body), or a 48 GB GPU or Mac.
+- **Q8_0:** a 48 GB GPU, or two 24 GB GPUs, or more experts on the CPU of a box with the RAM.
+
+### What each needs
+
+- **UD-Q6_K_XL and the Q8s: types we have.** Q6_K, Q8_0 and BF16 already have kernels on every device. The work is
+  in the paths around them:
+  - *Q8_0 experts.* CUDA's `indexed_moe_forward` is wrong for Q8_0 experts (§4, gotchas). Route them through MMQ and
+    the decode mat-vec, or fix it. The CPU's expert-major `moe_x86` kernel has the K-quants only, so add a Q8_0 layout
+    for CPU decode. UD-Q6_K_XL's experts are all Q6_K, which both paths have.
+  - *The Q8_0 engram.* Its rows are 136 bytes against IQ4_NL's 72. `EngramTable` is generic over the type (its tests
+    cover Q8_0, IQ4_NL and F16). `RowCache`'s sizing and the 256 MB knee are measured on IQ4_NL rows, so check both at
+    136 bytes. Test the Q5_1 engram too, for UD-Q5_K_XL.
+  - *UD-Q8_K_XL's BF16 dense weights* are slow on a CPU without native BF16. Q8_0 is smaller (38.2 against 40.5 GB) and
+    all one type, so it goes first. UD-Q8_K_XL is offered only if the quality check below shows a gain.
+  - *Placement.* `ModelSizes` reads the header, so the plan covers the new files without changes. Measure UD-Q6_K_XL
+    and Q8_0 on the reference box: split, with the experts that do not fit on the CPU.
+- **2 and 3 bits: new types** (the user, 2026-12-13: down to IQ2_XXS, no IQ1).
+  - The new types are IQ3_XXS, IQ3_S, IQ2_XXS, IQ2_XS and IQ2_S. For each, in the fork:
+    - the `GgmlDType` and its block layout, with ggml's grid and sign tables;
+    - dequantization;
+    - CPU dot products against Q8_K activations: AVX2 with runtime dispatch, as mr-moqui builds generic x86-64 (§4),
+      and NEON;
+    - CUDA's decode mat-vec, MMQ and MoE MMQ;
+    - Vulkan's `mul_mat_vec`, `mul_mm` and `mul_mat_id` (ggml-vulkan has the shaders, and adding a type to the
+      generator's list costs only size, [Candle-Vulkan](Candle-Vulkan.md) §3);
+    - Metal, with the agent doing the Metal kernels.
+  - Keep the new types off the x86 repack, as Q8_0 is kept off it.
+  - The CPU expert paths (`moe_swiglu_cpu`, `moe_x86`) need them, because a partial offload keeps some experts on the
+    CPU.
+  - IQ4_XS on CUDA comes into this too. The IQ4_NL file's experts have run on the CPU only (§5), and UD-Q3_K_XL,
+    UD-IQ3_XXS and UD-IQ4_XS carry IQ4_XS experts. The fork's MMQ has IQ4 types, but check the decode mat-vec and the
+    MoE paths.
+  - Checks:
+    - dequantization byte-exact against ggml's on real blocks;
+    - each dot product against dequantization times f32;
+    - `agrees_with_llama_cpp` and `agrees_on_cuda` on UD-IQ2_XXS and UD-Q3_K_XL;
+    - for the other CPU models, the `chat` timings_of_the_real_ggufs.
+- **NVFP4.** The user, 2026-12-13:
+  - Test with a file someone else has made. Recommend none in the catalog unless a reputable quant turns up.
+  - First, a spike (QV4) measures NVFP4 against the UD-Q4_K_XL and UD-IQ4_NL files we run, to see whether it is worth
+    supporting at all. It may be worth it for accuracy over IQ4 even at the same speed, but that is talked of more than
+    shown.
+  - If loading the published safetensors directly saves a repack or a conversion, do that. Straight safetensors
+    loading is its own objective (QV5).
+  - Files that follow their own `quant_algo` (W4A4 where the checkpoint says so, W4A16 otherwise) stand from the
+    first answer.
+  - *The releases* (read 2026-12-13). Every one is safetensors and mixed-precision. None is from Qwen or NVIDIA, and
+    all target vLLM. The GGUF NVFP4 repositories on Hugging Face are individuals' uploads, most of them fine-tunes
+    ("heretic", "abliterated" and the like).
+
+    | Repository | Total GB | Experts | Attention, shared expert | Engram | Quality published |
+    |---|---:|---|---|---|---|
+    | RedHatAI/Qwen4-35B-A3B-NVFP4 | 65.1 | NVFP4 W4A4, GPTQ (llm-compressor, 1,024 calibration samples) | FP8 W8A8 | BF16 | Against BF16: GPQA Diamond 83.8 / 82.3, MMLU 90.5 / 90.2, SWE-bench Verified 74.8 / 74.8, DeepSWE 54.0 / 63.7 |
+    | kenwaylabs/Qwen4-35B-A3B-NVFP4 | 44.9 | NVFP4 W4A4 | NVFP4 W4A4 | FP8 | Against BF16: 977 against 995 of 1,206 questions; mean KL divergence 0.108 on Wikitext-2 (its FP8-attention sibling 0.053) |
+    | IteraCompute/Qwen4-35B-A3B-NVFP4 | 46.9 | NVFP4 W4A16 (minmax, no calibration) | BF16 | FP8 | None |
+    | MJPansa/Qwen4-35B-A3B-NVFP4-QAD | 44.0 | NVFP4 W4A4, quantization-aware distillation | MXFP8 (shared expert BF16) | FP8 | Own benchmarks, no BF16 run |
+    | local-inference-lab/Qwen4-35B-A3B-NVFP4 | 34.3 | NVFP4 W4A4, QAD, marked work in progress | MXFP8 | NVFP4 | None |
+
+    - Their bodies come to about 23 to 26 GB, close to UD-Q4_K_XL's 24.7.
+    - RedHatAI's is the reputable candidate: Red Hat AI, a published recipe, and evals against BF16. It is the only one
+      the catalog might offer, and only if the spike supports it.
+    - Each release mixes other formats around the NVFP4 experts: FP8 W8A8, MXFP8, and an FP8 or BF16 engram. Support
+      for a file therefore takes those formats too, not only NVFP4.
+  - *The format, as GGUF.* GGML type 40 is 64 weights in 36 bytes: four UE4M3 scales, one for each 16 weights, and 32
+    bytes of E2M1 nibbles, about 4.5 bits a weight. Each tensor has a per-tensor scale (`<name>.scale`), and W4A4
+    tensors also have an activation scale (`<name>.input_scale`). llama.cpp's converter reads ModelOpt's and
+    compressed-tensors' NVFP4 and FP8 (`conversion/base.py`: `_repack_nvfp4`, `_tag_prec_a4`, the FP8 scales). It
+    reorders the weights and scales into those blocks.
+  - *The format, as published.* compressed-tensors keeps the nibbles (`weight_packed`), the E4M3 scales
+    (`weight_scale`) and the global scale as separate tensors, and ModelOpt does likewise.
+    - Kernels that read that split layout need no repack at all: the file maps as it is.
+    - Otherwise the loader rearranges the blocks in memory at load time, a pass over about 20 GB, with no file
+      written.
+  - *Kernels.*
+    - CUDA: the dequantization and the decode mat-vec run on any GPU. On consumer Blackwell (sm_120 and sm_121; both
+      cards here are sm_120), MMQ uses the block-scaled FP4 MMA (`mma.sync … kind::mxf4nvf4.block_scale`).
+    - That instruction needs an arch-specific build. llama.cpp adds `120a-real` and `121a-real`, while candle-kernels
+      builds for the detected compute capability.
+    - A W4A4 tensor's activations are quantized to NVFP4 on the fly with its input scale, on Blackwell only.
+    - The CPU path is needed too, for the experts a partial offload leaves on the CPU.
+    - Vulkan and Metal: llama.cpp has both (`dequant_nvfp4.comp`, the Metal `mul_mv` and `mul_mm`), so a file runs
+      anywhere. Speed matters only on Blackwell.
+    - FP8 E4M3 W8A8 for RedHatAI's attention: FP8 MMA on Ada and Blackwell, dequantization elsewhere.
+  - *Quality.* W4A4 adds activation error, against the user's preference elsewhere for accuracy (f32 accumulation on
+    Vulkan, [Candle-Vulkan](Candle-Vulkan.md) §5). IteraCompute's W4A16 file in the spike isolates what the 4-bit
+    activations cost.
+
+**QV4, the NVFP4 spike, on llama.cpp.** It needs no kernels of ours. The question it answers: is NVFP4 better than the
+4-bit GGUFs we run, in accuracy, in speed, or in both?
+- *Files.*
+  - NVFP4: RedHatAI's, kenwaylabs' and IteraCompute's, which download as 157 GB. /mnt/bigdisk has 442 GB free; delete
+    them after.
+  - GGUF controls: UD-Q4_K_XL and UD-IQ4_NL (on disk), and UD-Q5_K_XL and UD-Q6_K_XL as the upper anchors, which
+    show whether NVFP4 lands nearer 4 bits or 5.
+- *Convert* each NVFP4 release with llama.cpp's converter (`qwen4exp`). A mix that does not convert (MXFP8, an FP8
+  engram) is a finding in itself, and is noted.
+  - Check that the CUDA build has `120a`, so that the FP4 MMA runs.
+  - Pairing a converted body with Unsloth's IQ4_NL engram is also a finding: the same tensor names and hash settings?
+    It would cut the engram difference out of the comparison.
+- *Accuracy.* `llama-perplexity --kl-divergence` on one fixed text: Wikitext-2's test set, plus the repo's prose and
+  code as used for the engram (§5).
+  - The base logits come from Q8_0 (60 GB). BF16 (113 GB) does not fit in RAM on this box, though a check run of a
+    few chunks can show whether Q8_0 is a fair reference.
+  - Record, for each file: mean and 99th-percentile KL divergence, same top token %, perplexity, and body and engram
+    sizes.
+- *Assist.* The tools eval (`--agents`, at `high`, 3 runs) through `llama-server` as a `chat-completions` endpoint:
+  UD-Q4_K_XL and the best NVFP4 file, both through the same server. If `llama-server` cannot read Qwen4's XML tool
+  calls, say so and leave this step out.
+- *Speed.* `llama-bench -p 512 -n 128 -r 3 -t 12` with both cards split, and on the 5070 Ti with the experts that do
+  not fit on the CPU, at the same budget as the GGUF controls ([Candle-Vulkan](Candle-Vulkan.md) §2 has the
+  UD-Q4_K_XL baselines). W4A4 on the FP4 MMA should help prompts most; decode depends on bytes, which are about level.
+- *Outcome.* The numbers go in this section, and the user decides: support NVFP4 (QV5 and QV6), support it for
+  accuracy alone, or park it.
+
+### The catalog and the store
+
+- **The engram is downloaded once.** Today each variant is its own catalog entry with its own files, so the engram (the
+  same SHA-256 in 15 variants) would be downloaded again for each. The store can keep a file by its hash and link it
+  into each entry, so that changing variant downloads only the new body.
+- **The variants as a ladder.** The Set up page shows Qwen4 as one model with a choice of size. The plan recommends the
+  largest variant that fits the machine at the chosen context, and names what each choice costs.
+  - On one 16 GB GPU, the trade-off is between a smaller file whole on the GPU (UD-IQ2_M) and a larger one with
+    experts on the CPU (UD-Q4_K_XL at 19 layers). Measure that trade-off before choosing a default.
+- **Quality, to rank the ladder:**
+  - KL divergence and perplexity against Q8_0's logits on a fixed text (`llama-perplexity --kl-divergence`, with Q8_0
+    as the reference, since BF16 is 113 GB on a 60 GB box);
+  - the Assist eval at `high` for each variant offered (§6).
+  - These give the default for each machine class.
+
+### Phases
+
+| Phase | Work | Done when |
+|---|---|---|
+| QV1 | UD-Q6_K_XL and Q8_0: Q8_0 experts on CUDA (MMQ and mat-vec) and in `moe_x86`; the Q8_0 and Q5_1 engrams with `RowCache`; catalog entries; placement measured on the reference box | Both agree with llama.cpp on CUDA, and their decode and prompt are recorded beside UD-Q4_K_XL |
+| QV2 | The store keeps files by hash; the Set up page's size ladder, with the plan's recommendation; the quality check (KL divergence, the Assist eval) on the files in use | Changing variant downloads only the body; the defaults for each machine class are recorded here |
+| QV3 | i-quants down to IQ2_XXS (IQ3_XXS, IQ3_S, IQ2_XXS, IQ2_XS, IQ2_S) on CPU, CUDA and Vulkan; IQ4_XS's CUDA decode and MoE paths; Metal with the Metal agent | UD-IQ2_XXS and UD-Q3_K_XL agree with llama.cpp on each device, with speeds recorded |
+| QV4 | The NVFP4 spike, on llama.cpp (above): RedHatAI's, kenwaylabs' and IteraCompute's files against UD-Q4_K_XL, UD-IQ4_NL, UD-Q5_K_XL and UD-Q6_K_XL, by KL divergence against Q8_0, the Assist eval and llama-bench | The numbers are here, and the user has decided whether NVFP4 goes on |
+| QV5 | Quantized checkpoints straight from safetensors, an objective of its own: compressed-tensors (`nvfp4-pack-quantized`, `float-quantized` FP8) and ModelOpt (NVFP4, FP8, MXFP8, `MIXED_PRECISION` with `hf_quant_config.json`), each tensor's scheme from the config's groups and ignore list, with its scales and global scale, held in a `QTensor` with no file written; Qwen4's Hugging Face tensor names mapped (`weights/hf.rs`); the engram read by row from a safetensors file (`EngramTable` over the tensor's offset, at BF16 or FP8). It serves Qwen's own FP8 release (Qwen/Qwen4-35B-A3B-FP8) as well | A published NVFP4 checkpoint and Qwen's FP8 one load as published, and agree with llama.cpp's run of the converted GGUF |
+| QV6 | NVFP4 kernels (if QV4 says go): the type on CPU and CUDA, with Blackwell's FP4 MMA (sm_120a and sm_121a builds) and W4A16 or W4A4 by each tensor's scheme, reading the published layout where that saves a repack; FP8 W8A8 for the formats beside it; Vulkan and Metal for portability | The chosen file runs on the 5070 Ti, agrees within the W4A16 or W4A4 bounds, and its speed against UD-Q4_K_XL is recorded |
+
+**Open.** Which of QV1 to QV6 come before 0.1.0 (the user, 2026-12-13: still weighing how much to fit in). QV4, the
+spike, needs no kernels and can run at any time.
+
+**Not recommended by default.** The catalog offers an NVFP4 file only from a reputable quantizer (RedHatAI's is the
+candidate) and only if QV4 supports it. Any other file can be added by hand (a model added by hand, `LlmLocalModel`).

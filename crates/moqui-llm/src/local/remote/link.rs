@@ -596,27 +596,6 @@ impl Layer for Wire {
         if let Some(difference) = build_difference(&hello, SERVER_VERSION, moqui_core::build_info::GIT_REVISION) {
             warn_build_once(self.link.label(), &hello, &difference);
         }
-        if let Some(known) = hello.engine.known() {
-            // with ml@engine auto each session takes its device's engine; named, every session runs on it
-            if !super::per_device(&self.configure.engine, Some(&hello))
-                && known != self.configure.engine.engine
-                && hello
-                    .devices
-                    .iter()
-                    .any(|device| device.kind.known() != Some(moqui_ml_proto::types::DeviceKind::Cpu))
-            {
-                let engine = self.configure.engine.engine;
-                let said = if self.configure.engine.per_device {
-                    format!("auto, which this helper of an older build runs as {engine}")
-                } else {
-                    engine.to_string()
-                };
-                tracing::info!(
-                    "{}: its GPU runs on {known}, and ml@engine is {said}: sessions run on {engine}'s devices",
-                    self.link.label(),
-                );
-            }
-        }
         let mut state = lock(&self.state);
         state.hello = Some(hello);
         state.ready = true;

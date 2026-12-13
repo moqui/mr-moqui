@@ -237,8 +237,9 @@ window.details = {
         const send = await until(() => posted.slice(before).find((one) => one.path === "/apps/BasicComms/Chat/send"), "the message sent");
         out.uploaded = posted.slice(before).filter((one) => one.path === "/apps/BasicComms/Chat/upload").length;
         out.attachments = send.params.chatAttachmentIds;
-        // the sent message plays in the room
-        out.inline = !!(await until(() => { const row = msg(6); return row && row.querySelector(".m-chat-audio audio"); }, "the voice note in the room"));
+        // the sent message is the room's audio: its player, or (the stand-in server keeps no file, so it cannot play) the
+        // download the room gives a sound that does not play (956a8d819)
+        out.inline = !!(await until(() => { const row = msg(6); return row && row.querySelector(".m-chat-audio audio, .m-chat-audio button"); }, "the voice note in the room"));
         out.micAgain = !!(await until(() => composer.querySelector(".m-chat-voice"), "the microphone again"));
         return out;
     }

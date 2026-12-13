@@ -44,6 +44,8 @@ pub(super) static L10N: HostClass = HostClass {
             [Value, OptValue, OptValue, OptValue],
             parse_timestamp
         ),
+        // calendar arithmetic in a zone (no Java form): `addPeriod(value, amount, uomId, timeZone)`
+        method!("ec.l10n", "addPeriod", [Value, Value, Value, OptValue], add_period),
         // Java's `parseDateTime`: the time stamp, as a Calendar has no form here
         method!("ec.l10n", "parseDateTime", [Value, OptValue], parse_timestamp),
         method!("ec.l10n", "parseDate", [Value, OptValue], parse_date),
@@ -196,6 +198,31 @@ fn parse_timestamp(call: &mut Call<'_>) -> Result<Ret, HostError> {
         call.opt_text(1).as_deref(),
         zone.as_ref(),
     ))
+}
+
+/// `addPeriod(value, amount, uomId, timeZone)`: a timestamp or a date moved by an amount of a time unit (`TF_day`,
+/// `TF_mon`, `day`, `month`), exact below a day and on the calendar from a day up, in the zone named, else the
+/// session's ([`l10n::add_period`]).
+fn add_period(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let value = call.value_or_null(0);
+    let amount_text = to_plain_string(&call.value_or_null(1));
+    let amount: f64 = amount_text
+        .trim()
+        .parse()
+        .map_err(|_| HostError::Context(Error::new(format!("{amount_text} is not an amount of time"))))?;
+    let unit_name = to_plain_string(&call.value_or_null(2));
+    let unit = l10n::PeriodUnit::parse(&unit_name)
+        .ok_or_else(|| HostError::Context(Error::new(format!("{unit_name} is not a time unit"))))?;
+    let zone = match call.opt_text(3).filter(|zone| !zone.trim().is_empty()) {
+        Some(zone) => Some(
+            jiff::tz::TimeZone::get(zone.trim())
+                .map_err(|_| HostError::Context(Error::new(format!("Time zone {zone} is not known"))))?,
+        ),
+        None => None,
+    };
+    l10n::add_period(&value, amount, unit, zone.as_ref())
+        .map(Ret::from)
+        .map_err(|err| failed(err.message()))
 }
 
 fn parse_date(call: &mut Call<'_>) -> Result<Ret, HostError> {

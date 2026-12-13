@@ -72,7 +72,8 @@
             <field name="lastTraceId"><default-field title="Trace"><link condition="lastTraceId" url="traceDetail" text="${lastTraceId}" link-type="anchor"><parameter name="traceId" from="lastTraceId"/><parameter name="from" value="now-7d"/></link></default-field></field>
             <field name="history"><default-field title="Runs"><link url="traces" text="Runs" link-type="anchor" parameter-map="{queryString:'synthetic.check.id:&quot;'+checkId+'&quot;',spanKind:'all',from:'now-24h'}"/></default-field></field>
             <field name="update"><default-field><submit text="Save"/></default-field></field>
-            <field name="run"><default-field title=""><link url="checkNow" text="Run now" link-type="hidden-form"><parameter name="checkId"/></link></default-field></field>
+            <!-- the row's action stays as the list narrows: priority 1 -->
+            <field name="run" priority="1"><default-field title=""><link url="checkNow" text="Run now" link-type="hidden-form"><parameter name="checkId"/></link></default-field></field>
             <field name="delete"><default-field title=""><link url="deleteCheck" text="Delete" link-type="hidden-form" confirmation="Delete this check?"><parameter name="checkId"/></link></default-field></field>
         </form-list>
         <form-single name="CreateCheck" transition="createCheck">

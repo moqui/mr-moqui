@@ -29,10 +29,9 @@ use std::path::{Path, PathBuf};
 use moqui_ml_meta::catalog::{check_relative_path, Catalog, CatalogEntry};
 use moqui_ml_meta::device::DeviceKind;
 use moqui_ml_meta::store::location::{check_files_location, own_location};
-use moqui_ml_meta::store::need::HeldOn;
 use moqui_ml_meta::store::{is_mount_point, Status, Store};
 use moqui_ml_proto::message::Configure;
-use moqui_ml_proto::types::{ModelSpec, TensorEngine};
+use moqui_ml_proto::types::ModelSpec;
 
 use crate::api::config::{Config, SERVED};
 
@@ -236,9 +235,7 @@ impl Standalone {
         }
         let script = script_of(&entry.script, &scripts.dir)?;
         let engine = &self.settings.engine;
-        let held_on = |device: Option<DeviceKind>, asked: Option<TensorEngine>| {
-            held_on(engine.engine, engine.per_device, asked, device.unwrap_or(engine.device))
-        };
+        let held_on = |device: Option<DeviceKind>| moqui_ml::store::need::held_on(device.unwrap_or(engine.device));
         let mut spec = ModelSpec::from_catalog_own(
             entry,
             &self.store,
@@ -284,16 +281,6 @@ pub fn script_of(location: &str, scripts: &Path) -> Result<PathBuf, String> {
         return Err(format!("its script {location} is not there ({})", file.display()));
     }
     Ok(file)
-}
-
-/// Where a session on `kind` holds its weights, as the engine places it ([`moqui_ml::device::session_device`]); that
-/// engine's CPU when the device does not open (as the session then runs or fails).
-fn held_on(engine: TensorEngine, per_device: bool, asked: Option<TensorEngine>, kind: DeviceKind) -> HeldOn {
-    use moqui_ml::store::need::{held_on, held_on_device};
-    match moqui_ml::device::session_device(engine.into(), per_device, asked.map(Into::into), kind) {
-        Ok(device) => held_on_device(&device),
-        Err(_) => held_on(asked.unwrap_or(engine).into(), kind),
-    }
 }
 
 #[cfg(test)]

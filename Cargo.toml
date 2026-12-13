@@ -186,7 +186,7 @@ moqui-helper = { path = "crates/moqui-helper", default-features = false }
 # (plans/archive/Media.md §2.2, docs/interfaces/Media-Helper.md); no framework dependency.
 moqui-media = { path = "crates/moqui-media", default-features = false }
 # A media helper's resident memory, read where the system does not hold the helper to its limit (moqui-host's media
-# feature): the process figures alone (system), MIT; in the lock already under Burn's cubecl-cpu.
+# feature): the process figures alone (system), MIT.
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 # The names and cards a composed call recording shows (moqui-host src/media/cards.rs): glyphs drawn from a TTF.
 ab_glyph = "0.2"
@@ -336,7 +336,7 @@ rustls-platform-verifier = "0.7"
 # graph under reqwest.
 url = "2"
 # The standalone ML helper's settings file (crates/moqui-ml-helper src/standalone/settings.rs): parsing and serde only.
-# The helper's alone (the Burn builds had it under cubecl); not in the server's tree.
+# The helper's alone; not in the server's tree.
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 # TLS acceptor for the public HTTPS listener. aws-lc via the rustls entry above; ring stays off.
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
@@ -579,20 +579,12 @@ sasl = { version = "0.5", default-features = false }
 serialport = { version = "4.10", default-features = false }
 
 # --- moqui-ml (plans/archive/Machine-Learning.md §2.1, §2.1.1) ---
-# The inference runtime, the default one (D9 as revised by plans/ML-Burn-Engine.md BE5; Burn's is a build option):
+# The inference runtime (D9; Burn's engine beside it was removed, plans/archive/ML-Burn-Engine.md):
 # tensors, CPU kernels on gemm and rayon's global pool, the GGUF and k-quant loaders. MIT OR Apache-2.0, pure Rust. Defaults are empty; moqui-ml forwards metal, cuda and accelerate, never mkl.
 # candle-transformers is not linked: its models are references for model scripts, not code we call.
 candle-core = { version = "0.11.1", default-features = false }
 # The fused norms, softmax and RoPE kernels candle has (moqui-ml src/ops). The same release as candle-core.
 candle-nn = { version = "0.11.1", default-features = false }
-# The second engine under moqui-ml's tensor facade (plans/ML-Burn-Engine.md), chosen at run time by ml@engine: Burn's
-# device and the dispatch backend's ops on run-time shapes (burn-backend's op traits on burn-dispatch's tensor, burn-std's
-# data and its block_on for reading it). MIT OR Apache-2.0. Defaults off: moqui-ml's burn, burn-cuda and burn-vulkan
-# features pick Flex (the CPU), CubeCL's CUDA and its Vulkan.
-burn = { version = "=0.22.1", default-features = false, features = ["std"] }
-burn-backend = { version = "=0.22.1", default-features = false, features = ["std"] }
-burn-dispatch = { version = "=0.22.1", default-features = false, features = ["std"] }
-burn-std = { version = "=0.22.1", default-features = false, features = ["std"] }
 # Hugging Face tokenizers, as candle-core itself takes it: fancy-regex only, so no Oniguruma (C), and esaxx-rs without its
 # C++ (esaxx_fast off).
 tokenizers = { version = "0.23.1", default-features = false, features = ["fancy-regex"] }
@@ -630,8 +622,8 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # Q8_K, and fused ops for Gated DeltaNet,
 # hyper-connections, decoder steps and gated attention (candle_nn::gated_delta_net, hyper_connection, fused).
 # candle-nn comes from the same workspace.
-candle-core = { git = "https://github.com/moqui/candle", rev = "f267b7c593b839638d215ab5f453f9fe559e12fc" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "f267b7c593b839638d215ab5f453f9fe559e12fc" }
+candle-core = { git = "https://github.com/moqui/candle", rev = "ddbda8b793917b382f8b1d85b04f36bb2501b853" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "ddbda8b793917b382f8b1d85b04f36bb2501b853" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 # yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-decode-bounds (docs/Build-Test.md Forks): an update's values nest at

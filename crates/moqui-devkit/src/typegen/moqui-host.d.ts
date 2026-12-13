@@ -834,6 +834,9 @@ interface MoquiL10nFacade {
     formatCurrencyNoSymbol(amount: unknown, uomId?: string | null, fractionDigits?: number | null): string;
     /** Text that names no offset is read in `timeZone`, else the user's. The locale is not used. */
     parseTimestamp(text: string, format?: string | null, locale?: string | null, timeZone?: string | null): Timestamp | null;
+    /** `value` moved by `amount` of a time unit (`TF_day`, `TF_mon`, `day`, `month`, ...): exact below a day, on the calendar in
+     * `timeZone` (else the user's) from a day up. A `yyyy-MM-dd` date comes back as date text; null gives null. */
+    addPeriod(value: Timestamp | string | number | null, amount: number, uomId: string, timeZone?: string | null): Timestamp | string | null;
     parseDateTime(text: string, format?: string | null): Timestamp | null;
     parseDate(text: string, format?: string | null): unknown;
     parseTime(text: string, format?: string | null): unknown;
@@ -2613,11 +2616,8 @@ interface MoquiMl {
     einsum(equation: string, operands: MoquiTensor[]): MoquiTensor;
     hann_window(n: number, options?: MoquiMlPlace & { periodic?: boolean }): MoquiTensor;
     manual_seed(seed: number): void;
-    /**
-     * The devices this binary can compute on, the session's marked `default`; `compiles` when the device compiles its
-     * kernels at run time (Burn's GPUs), so a model warms its common shapes at load.
-     */
-    devices(): { name: string; kind: string; default: boolean; compiles: boolean; [key: string]: unknown }[];
+    /** The devices this binary can compute on, the session's marked `default`, each of its `engine` (`candle`). */
+    devices(): { name: string; kind: string; engine: string; default: boolean; [key: string]: unknown }[];
     // weights
     /** Safetensors (one, several, or `model.safetensors.index.json`) or one GGUF, under the model's directory; loaded once per process. */
     load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean; quantize?: "q8_0"; only?: string }): MoquiMlStateDict;
@@ -2677,4 +2677,6 @@ interface MoquiMl {
     dispose(value: unknown): void;
     /** The live tensor objects, the bytes they declare (a loaded weight and its views declare 0), the open scopes; with the engine's count of calls on (a measurement's, `moqui_ml::js::count_calls`), the `ec.ml` calls made and the milliseconds spent in them, else 0. */
     memory(): { tensors: number; bytes: number; scopes: number; calls: number; native_ms: number };
+    /** Waits until the devices of the tensors in `value` (the session's device without any) have run the work queued on them, so that a time taken after it includes that work; nothing on the CPU. */
+    synchronize(value?: unknown): void;
 }

@@ -179,12 +179,10 @@ fn a_qwen3_gguf_reads_by_transformers_names_with_its_config() {
         reference.flatten_all().unwrap().to_vec1::<f32>().unwrap(),
         "Qwen3's rows as they are"
     );
-    if crate::testdata::test_engine() == crate::device::Engine::Candle {
-        assert!(matches!(
-            sd.weight("model.layers.0.self_attn.q_proj.weight").unwrap(),
-            Weight::Quantized(_)
-        ));
-    }
+    assert!(matches!(
+        sd.weight("model.layers.0.self_attn.q_proj.weight").unwrap(),
+        Weight::Quantized(_)
+    ));
     assert_eq!(
         sd.config().unwrap(),
         json!({
@@ -239,12 +237,10 @@ fn llama_q_and_k_come_back_as_transformers_has_them_dense_and_quantized() {
         values(&q_back),
         expected.flatten_all().unwrap().to_vec1::<f32>().unwrap()
     );
-    if crate::testdata::test_engine() == crate::device::Engine::Candle {
-        assert!(matches!(
-            sd.weight("blk.0.attn_q.weight").unwrap(),
-            Weight::Quantized(_)
-        ));
-    }
+    assert!(matches!(
+        sd.weight("blk.0.attn_q.weight").unwrap(),
+        Weight::Quantized(_)
+    ));
 }
 
 #[test]
