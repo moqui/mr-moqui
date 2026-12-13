@@ -451,6 +451,9 @@ feature('a synthetic check added on Checks runs now and links its trace; AI and 
         page.waitFor(()=>document.body.innerText.includes('browser_health'))
         page.getByRole('button',{name:'Run now'}).first().click()
         page.waitFor(()=>/Check browser_health passed, trace [0-9a-f]{32}/.test(document.body.innerText))
+        // the row's result and trace are in columns the list of inputs leaves out at this width: its +n control shows them
+        page.settle()
+        if (page.locator('.m-cols-more').count() > 0) page.locator('.m-cols-more').first().click()
         page.waitFor(()=>/\b[0-9a-f]{32}\b/.test(document.body.innerText) && document.body.innerText.includes('HTTP 200'))
         !/Error rendering|Exception in render|Internal Server Error/.test(page.text())
         page.goto('/qapps/system/Monitor/AgentTraces?from=now-1h&thru=now').status==200
