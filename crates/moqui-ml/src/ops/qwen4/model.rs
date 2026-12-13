@@ -138,10 +138,11 @@ impl Gguf {
             None
         };
         let read = match map {
-            Some(map) => self
-                .content
-                .tensor_mapped(&map, name, device)
-                .inspect(|q| self.mapped_bytes = self.mapped_bytes.saturating_add(q.storage_size_in_bytes() as u64)),
+            Some(map) => self.content.tensor_mapped(&map, name, device).inspect(|q| {
+                if stays_mapped(q, &map) {
+                    self.mapped_bytes = self.mapped_bytes.saturating_add(q.storage_size_in_bytes() as u64);
+                }
+            }),
             None => self.content.tensor(&mut self.file, name, device),
         };
         read.map_err(|e| Error::format(&self.path, format!("{name}: {e}")))
@@ -216,6 +217,19 @@ impl Gguf {
             eps,
         })
     }
+}
+
+/// Whether `q` holds its blocks in `map` for the model's life: a quantized tensor whose storage is a window of the map.
+/// An f32, f16 or bf16 one is dequantized by `QMatMul` into memory of its own and its borrow dropped; a window not
+/// aligned for its block type was copied by candle.
+fn stays_mapped(q: &QTensor, map: &memmap2::Mmap) -> bool {
+    use candle_core::quantized::GgmlDType;
+    if matches!(q.dtype(), GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16) {
+        return false;
+    }
+    let Ok(data) = q.data() else { return false };
+    let (at, base) = (data.as_ptr() as usize, map.as_ptr() as usize);
+    at >= base && at + data.len() <= base + map.len()
 }
 
 /// A metadata integer of any width and sign, when it is one and not negative.
@@ -548,7 +562,16 @@ impl Qwen4 {
             None
         };
         Ok(Qwen4 {
-            embed: EngramTable::open_tensor(body, "token_embd.weight")?,
+            // from the file the header and the map are (the plan above read a header of its own, by path, first)
+            embed: EngramTable::from_content(
+                body,
+                g.file.try_clone().map_err(|source| Error::Io {
+                    path: body.to_path_buf(),
+                    source,
+                })?,
+                &g.content,
+                "token_embd.weight",
+            )?,
             engram: EngramTable::open(engram)?.with_cache(placement.engram_cache),
             hash,
             head_hc: g.hyper("output", hc, d, low_rank, eps)?,

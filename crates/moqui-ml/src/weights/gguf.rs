@@ -18,12 +18,12 @@
 //! plans/archive/ML-Burn-Engine.md §2, Weights): its tensors are made on candle and kept as facade tensors. A llama,
 //! Qwen2 or Qwen3 file's tensors are then named as transformers names them (hf.rs).
 //!
-//! On the CPU the file is mapped, not read ([`map_file`], plans/Candle-Upstream.md B): a quantized tensor borrows its blocks
-//! from the map, so they are the file's pages in the page cache, read at their first use, rather than a second copy in
-//! the process's own memory. A GPU's tensors are read from the file and uploaded, so no map holds their pages in the
-//! process once they are there. Mapping is off with `ml@map-weights` false ([`LoadOptions::map_weights`], each engine's)
-//! and on a system other than Unix (on Windows a mapped file cannot be replaced or removed, which the store does to a loaded model's files),
-//! and a file that cannot be mapped (a filesystem that refuses it) is read instead.
+//! On the CPU the file is mapped, not read ([`map_file`], plans/Candle-Upstream.md B): a quantized tensor borrows its
+//! blocks from the map, so they are the file's pages in the page cache, read at their first use, rather than a second
+//! copy in the process's own memory. A GPU's tensors are read from the file and uploaded, so no map holds their pages
+//! in the process once they are there. Mapping is off with `ml@map-weights` false ([`LoadOptions::map_weights`], each
+//! engine's) and on a system other than Unix (on Windows a mapped file cannot be replaced or removed, which the store
+//! does to a loaded model's files), and a file that cannot be mapped (a filesystem that refuses it) is read instead.
 
 use std::collections::BTreeMap;
 use std::fs::File;

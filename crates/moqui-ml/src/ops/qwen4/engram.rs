@@ -65,6 +65,12 @@ impl EngramTable {
         };
         let mut file = File::open(path).map_err(io)?;
         let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
+        Self::from_content(path, file, &content, name)
+    }
+
+    /// The tensor `name` of the GGUF open as `file`, whose header `content` is, read as a table of rows: the body's
+    /// token embedding from the file the rest of the model was read from.
+    pub fn from_content(path: &Path, file: File, content: &Content, name: &str) -> Result<Self> {
         let Some(info) = content.tensor_infos.get(name) else {
             return Err(Error::NotFound {
                 what: "tensor",

@@ -94,6 +94,10 @@ pub(crate) struct Mapped {
 /// `current` counts the resident ones already, its page cache included, so only the part not resident (faulted in
 /// later, at a model's first call or an expert's first route, or reclaimed since) comes out of its room; with no
 /// resident figure, all of it.
+///
+/// Right after a fetch, the pages the store wrote are page cache charged to the cgroup, counted in `current` and, until
+/// the model faults them in, in the mapped bytes not resident too: counted twice for a while, which errs on the side of
+/// refusing.
 pub(crate) fn with_cgroup(meminfo: Memory, mapped: Mapped, max: Option<u64>, current: Option<u64>) -> Memory {
     let mut memory = Memory {
         total_bytes: meminfo.total_bytes,

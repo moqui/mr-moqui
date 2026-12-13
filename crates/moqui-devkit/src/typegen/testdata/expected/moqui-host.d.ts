@@ -2363,6 +2363,8 @@ interface MoquiMlQwen4 {
     readonly context_length: number;
     /** The contexts its plan left room for on the device. */
     readonly contexts: number;
+    /** The bytes of its weights borrowed from a map of the body (its experts in RAM), which admission counts held. */
+    readonly mapped_bytes: number;
     /** Whether it has its multi-token prediction block. */
     readonly mtp: boolean;
     /** A value of the body's GGUF metadata. */

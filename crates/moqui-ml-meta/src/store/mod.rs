@@ -28,9 +28,11 @@
 //!   files are read from, checked in, fetched into and removed from that directory in place of `<location>/<id>`, held
 //!   to it as the store's own are held to the store. The directory is the admin's: only the catalog's files are listed
 //!   there, a file there is never replaced or removed unless it is the catalog's (by its SHA-256), and the directory is
-//!   never made. The host checks the directory before it is set (it widens what the helper reads,
-//!   [`Store::check_files_use`] for what the store needs of it); one it refused leaves the model with no files at all
-//!   ([`StoreError::FilesLocation`]), never the store's. The store's clones share the locations.
+//!   never made. A catalog file there is made read-only once fetched or verified, as in the store (the engine maps a
+//!   loaded model's weights: `read_only`); the admin's other files are left as they are. The host checks the directory
+//!   before it is set (it widens what the helper reads, [`Store::check_files_use`] for what the store needs of it); one
+//!   it refused leaves the model with no files at all ([`StoreError::FilesLocation`]), never the store's. The store's
+//!   clones share the locations.
 //! - [`download`]: the [`Fetch`] the server's outbound client and the standalone helper's `pull` share, over the
 //!   host's HTTP [`download::Transport`] (redirects followed https only, a resumed range checked, a stalled or stopped
 //!   download closed).
