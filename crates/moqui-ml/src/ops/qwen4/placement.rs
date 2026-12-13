@@ -219,17 +219,21 @@ impl ModelSizes {
         };
         let mut dtypes: Vec<[Option<GgmlDType>; 3]> = vec![[None; 3]; layers];
         for (name, info) in &content.tensor_infos {
-            // checked, as the dims are the file's (candle's reader refuses a tensor whose size overflows or is past
-            // the file's end, upstream #3583; this does not lean on it)
+            // Checked arithmetic throughout, as the dims are the file's: an overflow is a format error, not a wrapped
+            // size. (candle's reader already refuses a tensor whose size overflows or that is past the file's end,
+            // upstream #3583, but the sums over all the tensors are this code's own.)
+            let overflows = || Error::format(body, format!("{name}: a size of shape {:?} overflows", info.shape));
             let counted = info.shape.elem_count_checked().ok().and_then(|elems| {
                 let stored = (elems / info.ggml_dtype.block_size()).checked_mul(info.ggml_dtype.type_size())?;
-                Some((elems as u64, stored as u64))
+                let as_f32 = elems.checked_mul(4)?;
+                Some((stored as u64, as_f32 as u64))
             });
-            let Some((elems, stored)) = counted else {
-                return Err(Error::format(
-                    body,
-                    format!("{name}: a size of shape {:?} overflows", info.shape),
-                ));
+            let Some((stored, as_f32)) = counted else {
+                return Err(overflows());
+            };
+            let add = |sum: &mut u64, n: u64| -> Result<()> {
+                *sum = sum.checked_add(n).ok_or_else(overflows)?;
+                Ok(())
             };
             let layer: Option<usize> = name
                 .strip_prefix("blk.")
@@ -239,18 +243,19 @@ impl ModelSizes {
             // device with the layers; QSA's indexers are, in the layers' weights.
             if layer.is_some_and(|l| l >= layers) && !name.contains(".indexer.") {
                 let dequantized = matches!(info.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16);
-                sizes.mtp += if dequantized && !name.contains("_exps.") {
-                    elems.saturating_mul(4)
+                let size = if dequantized && !name.contains("_exps.") {
+                    as_f32
                 } else {
                     stored
                 };
+                add(&mut sizes.mtp, size)?;
             }
             if layer.is_some_and(|l| l >= layers) || name == "token_embd.weight" {
                 continue;
             }
             match (layer, name.contains("_exps.")) {
                 (Some(l), true) => {
-                    sizes.experts[l] += stored;
+                    add(&mut sizes.experts[l], stored)?;
                     let which = ["ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"]
                         .iter()
                         .position(|w| name.contains(w));
@@ -260,10 +265,10 @@ impl ModelSizes {
                 }
                 _ => {
                     let dequantized = matches!(info.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16);
-                    let size = if dequantized { elems.saturating_mul(4) } else { stored };
-                    sizes.dense += size;
+                    let size = if dequantized { as_f32 } else { stored };
+                    add(&mut sizes.dense, size)?;
                     if let Some(l) = layer {
-                        sizes.layer_dense[l] += size;
+                        add(&mut sizes.layer_dense[l], size)?;
                     }
                 }
             }
