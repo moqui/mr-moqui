@@ -1246,7 +1246,8 @@ pub struct FrameDocument {
     pub csp: String,
 }
 
-/// The headers the frame document is sent with besides its CSP: no referrer, no sniffing, no powerful feature.
+/// The headers the frame document is sent with besides its CSP: no referrer, no sniffing, no powerful feature. Only features a
+/// current browser recognizes are named: an unknown one (Chrome dropped `bluetooth`) is a console warning on every frame.
 pub const FRAME_HEADERS: &[(&str, &str)] = &[
     ("x-content-type-options", "nosniff"),
     ("referrer-policy", "no-referrer"),
@@ -1254,7 +1255,7 @@ pub const FRAME_HEADERS: &[(&str, &str)] = &[
     ("cross-origin-resource-policy", "same-origin"),
     (
         "permissions-policy",
-        "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), \
+        "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), display-capture=(), \
          clipboard-read=(), clipboard-write=(), fullscreen=(), publickey-credentials-get=()",
     ),
 ];

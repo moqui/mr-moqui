@@ -1815,11 +1815,14 @@ fn run_sql_statement(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 /// The roots under `runtime` that a script's data and document writers may write to: exports, and the entity
 /// snapshots `export#EntityDataSnapshot` makes.
-const SCRIPT_WRITE_ROOTS: [&str; 2] = ["export", "db/snapshot"];
+// tmp/entity-export: the Export screen's zip of a CSV export of more than one entity, written to the user's own temporary
+// place and sent from there; no load or web root reads it
+const SCRIPT_WRITE_ROOTS: [&str; 3] = ["export", "db/snapshot", "tmp/entity-export"];
 
 /// Where a script's data or document writer writes `path` (plans/archive/Sealed-Secrets.md §3.7): a name is joined under
 /// `runtime/export`, its parent directories made; an absolute path is taken only when it is under one of
-/// [`SCRIPT_WRITE_ROOTS`] by plain parts, as the Export screen and the snapshot service give it. Anything else, a
+/// [`SCRIPT_WRITE_ROOTS`] by plain parts, as the Export screen (its file, or a multi-entity CSV's zip under
+/// `tmp/entity-export`) and the snapshot service give it. Anything else, a
 /// form's or a row's path of its own, is refused, so no script writes where the next load or the web root reads.
 pub(crate) fn script_write_place(runtime: &std::path::Path, path: &str) -> Result<std::path::PathBuf, HostError> {
     use moqui_lib::write_root::{name_under, resolved_under};
