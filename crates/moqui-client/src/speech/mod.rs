@@ -1057,7 +1057,7 @@ fn auto_class(engine: moqui_ml::device::Engine) -> Option<&'static str> {
     } else {
         "candle"
     };
-    moqui_ml::store::need::device_class(name, kind)
+    moqui_ml::store::need::device_class(name, kind, moqui_ml::device::is_integrated_gpu(&device))
 }
 
 /// `millis` of work per millisecond of audio: the real-time factor, under 1 when it keeps up.

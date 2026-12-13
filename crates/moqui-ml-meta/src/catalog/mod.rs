@@ -175,14 +175,15 @@ impl Default for FileLoad {
     }
 }
 
-/// The device classes a file's `dtype_on` and an entry's `keeps_up_on` name: candle's `cpu`, `cuda`, `metal` and
-/// `vulkan`; Burn's `burn-cpu` (Flex), `burn-cuda` (CubeCL's CUDA, compiled at run time), `burn-vulkan` and
-/// `burn-metal`.
-pub const DEVICE_CLASSES: [&str; 8] = [
+/// The device classes a file's `dtype_on` and an entry's `keeps_up_on` name: candle's `cpu`, `cuda`, `metal`, `vulkan`
+/// (a discrete GPU) and `vulkan-integrated` (an integrated one, or any not discrete); Burn's `burn-cpu` (Flex),
+/// `burn-cuda` (CubeCL's CUDA, compiled at run time), `burn-vulkan` and `burn-metal`.
+pub const DEVICE_CLASSES: [&str; 9] = [
     "cpu",
     "cuda",
     "metal",
     "vulkan",
+    "vulkan-integrated",
     "burn-cpu",
     "burn-cuda",
     "burn-vulkan",

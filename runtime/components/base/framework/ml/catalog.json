@@ -241,6 +241,7 @@
       "mode": "stt",
       "family": "qwen3-asr",
       "devices": ["gpu"],
+      "keeps_up_on": ["cpu", "cuda", "metal", "vulkan", "burn-cpu", "burn-cuda", "burn-vulkan", "burn-metal"],
       "name": "Qwen3 ASR 1.7B",
       "description": "Speech to text in 30 languages and 22 Chinese dialects, more accurate than the 0.6B, for a GPU: live captions and the voice agent's hearing.",
       "script": "component://framework/ml/qwen3_asr.js",
