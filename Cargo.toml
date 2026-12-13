@@ -620,8 +620,8 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # Q8_K, and fused ops for Gated DeltaNet,
 # hyper-connections, decoder steps and gated attention (candle_nn::gated_delta_net, hyper_connection, fused).
 # candle-nn comes from the same workspace.
-candle-core = { git = "https://github.com/moqui/candle", rev = "f1e6369a0f8be5d873691a21c52e1679c3ebf3f3" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "f1e6369a0f8be5d873691a21c52e1679c3ebf3f3" }
+candle-core = { git = "https://github.com/moqui/candle", rev = "0191906915954f9acde8eb6b5c3b035f4a0d31b1" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "0191906915954f9acde8eb6b5c3b035f4a0d31b1" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 # yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-decode-bounds (docs/Build-Test.md Forks): an update's values nest at
