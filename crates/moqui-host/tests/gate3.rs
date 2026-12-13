@@ -1076,7 +1076,8 @@ fn the_qapps_shell_and_its_menu_data_work_for_a_signed_in_user() {
         "/js/WebrootVue.qvt.js",
     ] {
         let found = shell[at..]
-            .find(&format!("<script src=\"{script}\""))
+            .find(&format!("<script src=\"{script}?v=")) // each script's URL carries its version
+            .or_else(|| shell[at..].find(&format!("<script src=\"{script}\"")))
             .unwrap_or_else(|| panic!("{script} in order in {shell}"));
         at += found;
     }
@@ -1215,7 +1216,8 @@ fn a_token_route_renders_its_screen_in_the_public_shell_after_the_token_check() 
         "/js/WebrootPublic.qvt.js",
     ] {
         let found = shell[at..]
-            .find(&format!("<script src=\"{script}\""))
+            .find(&format!("<script src=\"{script}?v=")) // each script's URL carries its version
+            .or_else(|| shell[at..].find(&format!("<script src=\"{script}\"")))
             .unwrap_or_else(|| panic!("{script} in order in {shell}"));
         at += found;
     }

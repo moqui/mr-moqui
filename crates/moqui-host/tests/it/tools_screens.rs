@@ -1200,13 +1200,10 @@ fn the_groovy_specs_text_is_on_the_screens_and_the_rest_api(gate: &crate::common
         "{path} of two entities as CSV is not a zip: {}",
         page.chars().take(200).collect::<String>()
     );
+    // a file export takes a name, written under runtime/export (a path of its own is refused, Sealed-Secrets §3.7)
     for file_type in ["JSON", "XML"] {
-        let export_path = std::env::temp_dir().join(format!(
-            "moqui-export-{}-{}.{}",
-            std::process::id(),
-            file_type,
-            file_type.to_ascii_lowercase()
-        ));
+        let name = format!("tools-screens/export-{}.{}", file_type, file_type.to_ascii_lowercase());
+        let export_path = gate.runtime.join("export").join(&name);
         let _ = std::fs::remove_file(&export_path);
         let (status, page) = post(
             address,
@@ -1217,7 +1214,7 @@ fn the_groovy_specs_text_is_on_the_screens_and_the_rest_api(gate: &crate::common
                 ("dependentLevels", "1"),
                 ("fileType", file_type),
                 ("output", "file"),
-                ("path", export_path.to_str().unwrap()),
+                ("path", name.as_str()),
             ],
         );
         ran(path, status, &page);

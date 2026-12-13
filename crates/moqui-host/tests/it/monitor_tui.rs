@@ -334,6 +334,8 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
         ("Monitor/Sources", "/apps/system/Monitor/Sources"),
         ("Monitor/Browser", "/apps/system/Monitor/Browser?from=now-1h&thru=now"),
         ("Monitor/Replays", "/apps/system/Monitor/Replays"),
+        // the media helper's state and jobs (Media M2c); without the GPL helper it says the helper is not found
+        ("Monitor/Media", "/apps/system/Monitor/Media"),
         (
             "Monitor/ReplayDetail",
             "/apps/system/Monitor/ReplayDetail?replayId=0123abcd-tui-replay-fixture",
@@ -834,7 +836,8 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
         &link,
         "/apps/dashboards/Dashboard?definitionId=tui-dashboard&from=now-1h&thru=now&panelId=c-notes&var-service=tui-other",
     );
-    set_field(&mut timed, "DashboardTime.from", "now-2h");
+    // the form's time-range: its From text (the range's quick choices are its #range drop-down)
+    set_field(&mut timed, "DashboardTime.timeRange#from", "now-2h");
     press(&mut timed, Key::Enter);
     timed.run_requests();
     assert_eq!(
