@@ -219,8 +219,18 @@ impl ModelSizes {
         };
         let mut dtypes: Vec<[Option<GgmlDType>; 3]> = vec![[None; 3]; layers];
         for (name, info) in &content.tensor_infos {
-            let elems = info.shape.elem_count() as u64;
-            let stored = elems / info.ggml_dtype.block_size() as u64 * info.ggml_dtype.type_size() as u64;
+            // checked, as the dims are the file's (candle's reader refuses a tensor whose size overflows or is past
+            // the file's end, upstream #3583; this does not lean on it)
+            let counted = info.shape.elem_count_checked().ok().and_then(|elems| {
+                let stored = (elems / info.ggml_dtype.block_size()).checked_mul(info.ggml_dtype.type_size())?;
+                Some((elems as u64, stored as u64))
+            });
+            let Some((elems, stored)) = counted else {
+                return Err(Error::format(
+                    body,
+                    format!("{name}: a size of shape {:?} overflows", info.shape),
+                ));
+            };
             let layer: Option<usize> = name
                 .strip_prefix("blk.")
                 .and_then(|r| r.split('.').next())
@@ -230,7 +240,7 @@ impl ModelSizes {
             if layer.is_some_and(|l| l >= layers) && !name.contains(".indexer.") {
                 let dequantized = matches!(info.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16);
                 sizes.mtp += if dequantized && !name.contains("_exps.") {
-                    elems * 4
+                    elems.saturating_mul(4)
                 } else {
                     stored
                 };
@@ -250,7 +260,7 @@ impl ModelSizes {
                 }
                 _ => {
                     let dequantized = matches!(info.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16);
-                    let size = if dequantized { elems * 4 } else { stored };
+                    let size = if dequantized { elems.saturating_mul(4) } else { stored };
                     sizes.dense += size;
                     if let Some(l) = layer {
                         sizes.layer_dense[l] += size;

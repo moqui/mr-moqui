@@ -205,6 +205,21 @@ fn i32_and_i16_tensors_are_made_and_cast_on_their_device() {
         assert!(x.device().same_device(&device));
         let back = x.t().unwrap().to_dtype(DType::F32).unwrap();
         assert_eq!(back.to_vec2::<f32>().unwrap(), [[-3.0, 7.0], [0.0, 1024.0]]);
+        let like = x.ones_like().unwrap();
+        assert!(like.device().same_device(&device) && like.dtype() == dtype);
+        assert_eq!(
+            x.zeros_like()
+                .unwrap()
+                .to_dtype(DType::I64)
+                .unwrap()
+                .to_vec2::<i64>()
+                .unwrap(),
+            [[0; 2]; 2]
+        );
+        assert_eq!(
+            like.to_dtype(DType::I64).unwrap().to_vec2::<i64>().unwrap(),
+            [[1; 2]; 2]
+        );
         let empty = Tensor::zeros((0, 3), dtype, &device).unwrap();
         assert_eq!(empty.to_dtype(DType::F32).unwrap().dims(), &[0, 3]);
         assert_eq!(Tensor::ones((0, 3), dtype, &device).unwrap().dims(), &[0, 3]);

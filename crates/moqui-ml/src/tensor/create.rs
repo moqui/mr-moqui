@@ -93,7 +93,7 @@ impl Tensor {
     #[inline]
     pub fn zeros_like(&self) -> Result<Tensor> {
         #[cfg(any(feature = "cuda", feature = "metal"))]
-        if super::gpu_lacks(&[&self.0]) {
+        if super::gpu_cannot_make(self.0.device(), self.dtype(), self.elem_count()) {
             return super::on_candle_host(&[self], |h| h[0].zeros_like());
         }
         Ok(Tensor(self.0.zeros_like()?))
@@ -102,7 +102,7 @@ impl Tensor {
     #[inline]
     pub fn ones_like(&self) -> Result<Tensor> {
         #[cfg(any(feature = "cuda", feature = "metal"))]
-        if super::gpu_lacks(&[&self.0]) {
+        if super::gpu_cannot_make(self.0.device(), self.dtype(), self.elem_count()) {
             return super::on_candle_host(&[self], |h| h[0].ones_like());
         }
         Ok(Tensor(self.0.ones_like()?))
