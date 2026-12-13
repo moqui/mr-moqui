@@ -51,26 +51,20 @@ along with this software (see the LICENSE.md file). If not, see
     on the server (sendFromHere), the one that sent it being refused as another device's (409 OTHER_DEVICE) and
     stopping. -->
 <template><div ref="frame" class="m-maps-browse column no-wrap" :class="fullscreen ? ($q.dark.isActive ? 'bg-dark' : 'bg-white') : ''">
-    <div class="row items-center no-wrap q-gutter-x-xs q-px-sm q-py-xs">
-        <div class="col" style="max-width:420px">
-            <m-text-line v-model="query" name="mapsSearch" id="MapsSearch" :label="t('Search places, records and postal codes')" @keyup.enter="runSearch"></m-text-line>
+    <div class="row items-center no-wrap q-gutter-x-xs q-px-sm q-py-xs q-ma-sm shadow-2" style="border-radius:28px">
+        <div class="col" style="min-width:0;max-width:480px">
+            <m-text-line v-model="query" name="mapsSearch" id="MapsSearch" :label="t('Place, address or coordinates')" @keyup.enter="runSearch"></m-text-line>
         </div>
-        <q-select v-if="postalCountries.length" v-model="postalCountry" :options="postalCountries" option-value="geoId" option-label="name" emit-value map-options
+        <q-select v-if="!phone && postalCountries.length" v-model="postalCountry" :options="postalCountries" option-value="geoId" option-label="name" emit-value map-options
                 dense outlined clearable style="min-width:120px" :label="t('Postal country')" id="MapsPostalCountry"></q-select>
-        <q-btn id="MapsSearchButton" dense flat no-caps icon="sym_o_search" :label="phone ? '' : t('Search')" :aria-label="t('Search')" @click="runSearch"></q-btn>
-        <q-space></q-space>
+        <q-btn id="MapsSearchButton" color="primary" :round="phone" unelevated no-caps icon="sym_o_search" :label="phone ? '' : t('Search')" :aria-label="t('Search')" @click="runSearch"></q-btn>
+        <q-space v-if="!phone"></q-space>
         <q-btn v-if="editing" dense flat no-caps icon="sym_o_edit" :label="phone ? '' : t('Editing')" :aria-label="t('Editing') + ': ' + editing.label"
                 :class="panel === 'edit' ? 'm-tonal text-primary' : 'text-positive'" :aria-pressed="panel === 'edit' ? 'true' : 'false'" @click="togglePanel('edit')"
                 id="MapsEditingButton"></q-btn>
         <q-btn dense flat no-caps icon="sym_o_layers" :label="phone ? '' : t('Layers')" :aria-label="t('Layers')" :class="panel === 'layers' ? 'm-tonal text-primary' : ''"
                 :aria-pressed="panel === 'layers' ? 'true' : 'false'" @click="togglePanel('layers')">
             <q-badge v-if="problemCount" floating color="warning" rounded>{{problemCount}}</q-badge>
-        </q-btn>
-        <q-btn dense flat no-caps icon="sym_o_bookmarks" :label="phone ? '' : t('Saved views')" :aria-label="t('Saved views')"
-                :class="panel === 'views' ? 'm-tonal text-primary' : ''" :aria-pressed="panel === 'views' ? 'true' : 'false'" @click="togglePanel('views')"></q-btn>
-        <q-btn dense flat no-caps icon="sym_o_share_location" :label="phone ? '' : t('Live location')" :aria-label="t('Live location')" id="MapsLiveButton"
-                :class="panel === 'live' ? 'm-tonal text-primary' : ''" :aria-pressed="panel === 'live' ? 'true' : 'false'" @click="togglePanel('live')">
-            <q-badge v-if="sharedWithMe.length" floating color="primary" rounded>{{sharedWithMe.length}}</q-badge>
         </q-btn>
         <q-btn dense unelevated no-caps class="m-btn-tonal" icon="sym_o_bookmark_add" :label="phone ? '' : t('Save view')" :aria-label="t('Save view')"
                 :disable="!lastView" @click="openSave"></q-btn>
@@ -79,6 +73,8 @@ along with this software (see the LICENSE.md file). If not, see
             <q-tooltip>{{fullscreen ? t('Leave full screen') : t('Full screen')}}</q-tooltip>
         </q-btn>
     </div>
+    <q-select v-if="phone && postalCountries.length" v-model="postalCountry" :options="postalCountries" option-value="geoId" option-label="name"
+            emit-value map-options dense outlined clearable class="q-mx-sm" :label="t('Postal country')" id="MapsPostalCountryMobile"></q-select>
     <div v-if="error" class="text-negative q-px-sm" role="alert">{{error}}</div>
     <!-- each active share of the user's own, always in sight here (plans/archive/Location-Sharing.md §1, "Visible to everyone it
         concerns"), with Stop; while this page sends it, it says so -->
@@ -87,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
         <q-icon :name="sentHere(share.shareId) ? 'sym_o_share_location' : 'sym_o_location_off'" :color="sentHere(share.shareId) ? 'positive' : 'warning'"
                 class="q-mr-sm"></q-icon>
         <div class="col text-body2">
-            <span>{{t('Sharing your location with')}} {{audienceText(share)}} {{t('until')}} {{untilText(share.thruDate)}}</span>
+            <span>{{t('Sharing your location with')}} {{audienceText(share)}} {{share.ongoing ? t('until you stop') : t('until') + ' ' + untilText(share.thruDate)}}</span>
             <span class="text-caption m-muted"> · {{sentFromText(share)}}</span>
             <span v-if="sendNotes[share.shareId]" class="text-caption text-warning"> · {{sendNotes[share.shareId]}}</span>
         </div>
@@ -100,18 +96,20 @@ along with this software (see the LICENSE.md file). If not, see
     <div v-if="sendError" class="text-warning text-caption q-px-sm" role="alert">{{sendError}}</div>
     <div v-if="sharesNotice" class="text-warning text-caption q-px-sm" role="alert" id="MapsSharesNotice">{{sharesNotice}}</div>
 
-    <div class="row no-wrap">
+    <div class="row no-wrap relative-position" :style="{height: mapPx + 'px'}">
         <component :is="phone ? 'q-card' : 'div'" v-if="panel" :flat="phone ? true : undefined" :bordered="phone ? true : undefined"
-                :class="phone ? 'm-maps-sheet scroll q-pa-sm' : 'm-maps-panel col-auto scroll q-pa-sm'"
+                :class="phone ? 'm-maps-sheet scroll q-pa-md shadow-6' : 'm-maps-panel col-auto scroll q-pa-sm'"
                 :style="phone ? sheetStyle : {width: '320px', height: mapPx + 'px'}" role="region" :aria-label="panelTitle">
+            <div v-if="phone" aria-hidden="true" class="q-mx-auto q-mb-sm" style="width:36px;height:4px;border-radius:4px;background:currentColor;opacity:.25"></div>
             <div class="row items-center no-wrap q-mb-xs">
                 <div class="text-subtitle2 col">{{panelTitle}}</div>
                 <q-btn dense flat round icon="close" :aria-label="t('Close')" @click="panel = ''"></q-btn>
             </div>
 
             <template v-if="panel === 'search'">
-                <div v-if="searching" class="m-muted">{{t('Searching…')}}</div>
-                <div v-else-if="!results.length" class="m-muted">{{t('No saved place, record or postal code matches.')}}</div>
+                <div v-if="searchNote" class="text-body2" role="status">{{searchNote}}</div>
+                <div v-else-if="searching" class="m-muted">{{t('Searching…')}}</div>
+                <div v-else-if="!results.length" class="m-muted">{{t('No match. Try a street, town or latitude, longitude.')}}</div>
                 <div v-if="!searching && postalNote" class="text-caption text-warning q-mb-xs" id="MapsPostalNote">{{postalNote}}</div>
                 <div v-if="!searching && geocoder && geocoder.reason" class="text-caption text-warning q-mb-xs" id="MapsGeocoderNote">{{geocoder.reason}}</div>
                 <div v-if="!searching && geocoder && geocoder.ambiguous" class="text-caption m-muted q-mb-xs">{{t('More than one address or place matches: choose one.')}}</div>
@@ -234,6 +232,21 @@ along with this software (see the LICENSE.md file). If not, see
             </template>
 
             <template v-if="panel === 'views'">
+                <q-btn id="MapsDownloadArea" rounded no-caps unelevated color="primary" icon="sym_o_download_for_offline"
+                        :label="t('Offline maps')" @click="$root.setUrl(offlineUrl())"></q-btn>
+                <div class="text-overline">{{t('Places')}}</div>
+                <div v-if="placesNote" role="status" class="m-muted">{{placesNote}}</div>
+                <q-list separator>
+                    <q-item v-for="place in savedPlaces" :key="place.id" clickable @click="goToResult(place)">
+                        <q-item-section avatar><q-icon name="sym_o_star" color="primary"></q-icon></q-item-section>
+                        <q-item-section>
+                            <q-item-label>{{place.label}}</q-item-label>
+                            <q-item-label caption>{{place.sourceText}} · {{coordinates(place)}}</q-item-label>
+                        </q-item-section>
+                    </q-item>
+                </q-list>
+                <div v-if="savedPlaces.length === 50" class="text-caption">{{t('Showing 50 places. Search by name to find more.')}}</div>
+                <div class="text-overline q-mt-sm">{{t('Views')}}</div>
                 <div v-if="!savedViews.length" class="m-muted">{{t('No saved view yet. Move the map where you want it and choose Save view.')}}</div>
                 <q-list dense separator>
                     <q-item v-for="view in savedViews" :key="view.savedViewId" clickable @click="applyView(view)" :data-maps-view="view.savedViewId">
@@ -258,7 +271,7 @@ along with this software (see the LICENSE.md file). If not, see
                             active-class="m-tonal">
                         <q-item-section>
                             <q-item-label>{{share.label}}</q-item-label>
-                            <q-item-label caption>{{[ageWords(share), t('until') + ' ' + untilText(share.thruDate), share.approximate ? t('approximate, about 1 km') : '']
+                            <q-item-label caption>{{[ageWords(share), accuracyWords(share), share.ongoing ? t('until stopped') : t('until') + ' ' + untilText(share.thruDate), share.approximate ? t('approximate, about 1 km') : '']
                                 .filter(Boolean).join(' · ')}}</q-item-label>
                             <q-item-label v-if="share.purposeText" caption>{{share.purposeText}}</q-item-label>
                         </q-item-section>
@@ -277,7 +290,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <div v-if="!myShares.length" class="text-caption m-muted" id="MapsMineNone">{{t('You share your location with nobody now.')}}</div>
                 <q-card v-for="share in myShares" :key="share.shareId" flat bordered class="q-pa-sm q-mt-xs" :data-maps-mine="share.shareId">
                     <div class="text-body2">{{share.label}}</div>
-                    <div class="text-caption m-muted">{{[t('until') + ' ' + untilText(share.thruDate), share.approximate ? t('approximate, about 1 km') : t('exact'),
+                    <div class="text-caption m-muted">{{[share.ongoing ? t('until you stop') : t('until') + ' ' + untilText(share.thruDate), share.approximate ? t('approximate, about 1 km') : t('exact'),
                         share.keepTrail ? t('trail kept') + ' (' + (share.trailCount || 0) + ' ' + t('points') + ')' : t('no trail kept')].join(' · ')}}</div>
                     <div class="text-caption m-muted" data-maps-last-source="true">{{t('Last position')}}:
                         {{share.lastSource === 'xmpp' ? xmppAgeWords(share) + ' · ' + t('from your XMPP app')
@@ -302,7 +315,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </q-item>
                     </q-list>
                     <div class="row q-gutter-xs q-mt-xs">
-                        <q-btn-dropdown dense flat no-caps size="sm" icon="sym_o_more_time" :label="t('Extend')" data-maps-extend="true">
+                        <q-btn-dropdown v-if="!share.ongoing" dense flat no-caps size="sm" icon="sym_o_more_time" :label="t('Extend')" data-maps-extend="true">
                             <q-list dense>
                                 <q-item v-for="option in untilOptions" :key="option.value" clickable v-close-popup @click="extendShare(share, option.value)">
                                     <q-item-section>{{option.label}} {{t('from now')}}</q-item-section>
@@ -354,24 +367,36 @@ along with this software (see the LICENSE.md file). If not, see
                 <div class="text-body1 text-weight-medium">{{selected.label || t('Place')}}</div>
                 <div class="text-caption m-muted" v-if="selectedLayerLabel">{{selectedLayerLabel}}</div>
                 <div v-if="selected.description" class="text-body2 q-mt-xs m-maps-description" style="white-space:pre-line;overflow-wrap:anywhere">{{selected.description}}</div>
-                <div class="q-mt-xs" style="font-family:var(--m-font-mono)">{{coordinates(selected)}}</div>
+                <div v-if="selected.label !== coordinates(selected)" class="q-mt-xs" style="font-family:var(--m-font-mono)">{{coordinates(selected)}}</div>
                 <div class="text-caption m-muted" v-if="selected.precision">{{selected.precision}}</div>
                 <div class="text-caption m-muted" v-if="selected.source">{{selected.source}}</div>
                 <div v-if="selectedLinks.length" class="column items-start q-mt-xs m-maps-record-links">
                     <a v-for="link in selectedLinks" :key="link.url" :href="link.url" class="text-primary">{{link.label}}</a>
                 </div>
+                <q-btn v-if="canSharePoint" rounded unelevated no-caps color="primary" icon="sym_o_ios_share" id="MapsSharePoint"
+                        :label="t('Share point')" class="q-mt-sm" @click="sharePoint(selected)"></q-btn>
                 <q-btn dense flat no-caps icon="sym_o_content_copy" :label="t('Copy coordinates')" class="q-mt-sm" @click="copy(selected)"></q-btn>
                 <q-btn v-if="!selected.placeId" dense flat no-caps icon="sym_o_star" :label="t('Save place')" class="q-mt-sm" id="MapsSavePlace" @click="openSavePlace"></q-btn>
                 <q-btn v-if="selected.placeId && selected.isOwn" dense flat no-caps icon="sym_o_delete" :label="t('Remove place')" class="q-mt-sm" @click="removePlace(selected)"></q-btn>
             </template>
         </component>
 
-        <div class="col" ref="mapHolder" style="min-width:0">
-            <m-map v-if="mapConfig" ref="map" id="MapsBrowseMap" :config="mapConfig" :height="mapPx + 'px'" @select="onSelect" @view-change="onViewChange"
+        <div class="col scroll" ref="mapHolder" style="min-width:0;height:100%">
+            <m-map v-if="mapConfig" ref="map" id="MapsBrowseMap" :config="mapConfig" :height="canvasPx + 'px'" @select="onSelect" @view-change="onViewChange"
                     @edit-change="onEditChange" @live-change="onLiveChange"></m-map>
             <div v-else class="flex flex-center" :style="{height: mapPx + 'px'}"><q-spinner size="2em"></q-spinner></div>
         </div>
     </div>
+
+    <nav ref="dock" class="row no-wrap items-center justify-center q-pa-xs" :aria-label="t('Map panels')"
+            style="gap:4px;padding-bottom:max(4px,env(safe-area-inset-bottom))">
+        <q-btn v-for="tab in mapTabs" :key="tab.name" :id="tab.id" flat rounded no-caps class="col"
+                style="min-height:48px;max-width:180px;padding:4px" :class="tab.active ? 'm-tonal text-primary' : ''"
+                :aria-pressed="tab.active ? 'true' : 'false'" :aria-label="tab.label" @click="openTab(tab.name)">
+            <span class="row items-center justify-center" style="gap:5px"><q-icon :name="tab.icon" size="21px"></q-icon>{{tab.label}}</span>
+            <q-badge v-if="tab.name === 'live' && sharedWithMe.length" floating color="primary" rounded>{{sharedWithMe.length}}</q-badge>
+        </q-btn>
+    </nav>
 
     <m-dialog v-model="saveShown" :title="t('Save view')" width="440">
         <div>
@@ -462,6 +487,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <div class="row justify-end q-mt-md"><q-btn dense unelevated no-caps color="primary" :label="t('Done')" @click="shareShown = false"></q-btn></div>
             </template>
             <template v-else>
+                <q-select v-if="shareTargets.rooms && shareTargets.rooms.length" v-model="shareForm.room" dense outlined clearable
+                        :options="shareTargets.rooms" :label="t('Invite-only circle')" id="MapsShareRoom" class="q-mb-sm"></q-select>
+                <div v-if="shareForm.room" class="m-tonal q-pa-sm rounded-borders" role="status">
+                    {{t('Everyone in this circle can see your location, including people who join later. The server can read it too.')}}
+                </div>
+                <template v-else>
                 <q-select v-model="shareForm.users" multiple use-input use-chips dense outlined :options="shareUserOptions" @filter="filterShareUsers"
                         :label="t('People')" input-debounce="250" id="MapsShareUsers">
                     <template v-slot:no-option><q-item><q-item-section class="text-caption m-muted">{{t('Type a name')}}</q-item-section></q-item></template>
@@ -474,8 +505,13 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-toggle v-if="shareForm.jids.length" v-model="shareForm.takeXmpp" dense class="q-mt-sm" id="MapsShareTakeXmpp"
                         :label="t('Also use my XMPP app\'s location (sent to my XMPP contacts only)')"></q-toggle>
                 <q-toggle v-model="shareForm.link" dense :label="t('A guest link (its token is shown once)')" class="q-mt-sm" id="MapsShareLink"></q-toggle>
+                </template>
+                <q-toggle v-if="shareForm.room && shareTargets.ongoingAllowed" v-model="shareForm.ongoing" class="q-mt-sm"
+                        :label="t('Share until I stop')" id="MapsShareOngoing"></q-toggle>
+                <template v-if="!shareForm.room || !shareForm.ongoing">
                 <div class="text-caption m-muted q-mt-sm">{{t('Until')}}</div>
                 <q-btn-toggle v-model="shareForm.hours" dense no-caps unelevated toggle-color="primary" :options="untilOptions" id="MapsShareUntil"></q-btn-toggle>
+                </template>
                 <div class="text-caption m-muted q-mt-sm">{{t('Where you are')}}</div>
                 <q-btn-toggle v-model="shareForm.precision" dense no-caps unelevated toggle-color="primary" id="MapsSharePrecision"
                         :options="[{label: t('Exact'), value: 'LspExact'}, {label: t('Approximate, about 1 km'), value: 'LspApproximate'}]"></q-btn-toggle>
@@ -530,8 +566,8 @@ module.exports = {
     name: 'MapsBrowse',
     inject: { mScreen: { default: null } },
     data() {
-        return { effective: null, error: '', panel: '', query: '', results: [], postalCountries: [], postalCountry: null, postalNote: '', searching: false, savedViews: [], hidden: {}, basemapId: '',
-            view: null, lastView: null, marker: null, selected: null, mapPx: 480, phone: false, fullscreen: false, saveShown: false,
+        return { effective: null, error: '', panel: '', query: '', results: [], postalCountries: [], postalCountry: null, postalNote: '', searching: false, searchNote: '', searchSequence: 0, savedPlaces: [], placesNote: '', placesSequence: 0, savedViews: [], hidden: {}, basemapId: '',
+            view: null, lastView: null, marker: null, selected: null, mapPx: 480, canvasPx: 480, phone: false, fullscreen: false, saveShown: false,
             saveName: '', saveShared: 'N', saving: false, restoreLastView: false, geocoder: null, overture: null, addShown: false, addFile: null, addPick: null,
             addLabel: '', adding: false, addOffer: false, placeShown: false, placeName: '', OVERLAY_ACCEPT,
             editing: null, editState: { count: 0, dirty: false, selected: null, sketch: 0 }, editLabel: '', editDescription: '', editNotes: [],
@@ -544,8 +580,8 @@ module.exports = {
             // the shares the Android app's location service sends from this phone (plans/archive/Location-Sharing.md §3.4)
             nativeSending: [],
             shareShown: false, shareSaving: false, shareError: '', shareMade: null, shareUserOptions: [],
-            shareForm: { users: [], groups: [], jids: [], link: false, hours: 1, precision: 'LspExact', keepTrail: false, takeXmpp: false, label: '' },
-            shareTargets: { loaded: false, groups: [], xmpp: false, contacts: [], maxShareHours: 24, trailMaxDays: 30,
+            shareForm: { room: null, ongoing: false, users: [], groups: [], jids: [], link: false, hours: 1, precision: 'LspExact', keepTrail: false, takeXmpp: false, label: '' },
+            shareTargets: { loaded: false, rooms: [], ongoingAllowed: false, groups: [], xmpp: false, contacts: [], maxShareHours: 24, trailMaxDays: 30,
                 minIntervalSeconds: 5, approximateIntervalSeconds: 60 } };
     },
     computed: {
@@ -567,8 +603,16 @@ module.exports = {
         },
         colormapOptions() { return [{ label: t('Grey'), value: 'grey' }, { label: 'Viridis', value: 'viridis' }, { label: t('Terrain'), value: 'terrain' }, { label: 'Magma', value: 'magma' }]; },
         problemCount() { return this.layerErrors.length + (this.effective && this.effective.featuresTruncated ? 1 : 0); },
+        canSharePoint() { return typeof navigator.share === 'function'; },
+        mapTabs() {
+            return [
+                { name: 'explore', id: 'MapsExploreButton', label: t('Explore'), icon: 'sym_o_explore', active: !['views', 'live'].includes(this.panel) },
+                { name: 'views', id: 'MapsSavedButton', label: t('Saved'), icon: 'sym_o_bookmarks', active: this.panel === 'views' },
+                { name: 'live', id: 'MapsLiveButton', label: t('People'), icon: 'sym_o_group', active: this.panel === 'live' }
+            ];
+        },
         panelTitle() {
-            return { search: t('Search results'), layers: t('Layers'), views: t('Saved views'), details: t('Selected'), edit: t('Edit'), live: t('Live location') }[this.panel] || '';
+            return { search: t('Search results'), layers: t('Layers'), views: t('Saved'), details: t('Selected'), edit: t('Edit'), live: t('People') }[this.panel] || '';
         },
         // the configuration's shares (getConfig, locationShares) with what m-map holds of each since (its pushes: a newer
         // position, a new end; one it took off, ended or revoked, is gone here too), and none past its end
@@ -588,7 +632,8 @@ module.exports = {
                 let lastSource = share.lastSource || null;
                 if (held && held.latest && typeof held.seenAt === 'number' && typeof share.readAt === 'number' && held.seenAt > share.readAt)
                     lastSource = held.latest.source === 'mesh' ? 'mesh' : 'device';
-                return Object.assign({}, share, { position, seenAt, lastSource, thruDate: held && held.thruDate ? held.thruDate : share.thruDate });
+                const accuracy = held && held.latest ? held.latest.accuracy : latest && latest.accuracy;
+                return Object.assign({}, share, { position, accuracy, seenAt, lastSource, thruDate: held && held.thruDate ? held.thruDate : share.thruDate });
             }).filter((share) => share && (!share.thruDate || share.thruDate > this.now));
         },
         myShares() { return this.locationShares.filter((share) => share.role === 'owner'); },
@@ -616,6 +661,7 @@ module.exports = {
         // the audience the dialog sends: people, groups, XMPP contacts and a link, as create#Share takes them
         shareAudience() {
             const form = this.shareForm;
+            if (form.room) return [{ audienceTypeEnumId: 'LsaChatRoom', chatRoomId: form.room.value }];
             return form.users.map((user) => ({ audienceTypeEnumId: 'LsaUser', userId: user.value }))
                 .concat(form.groups.map((userGroupId) => ({ audienceTypeEnumId: 'LsaUserGroup', userGroupId })))
                 .concat(form.jids.map((jid) => ({ audienceTypeEnumId: 'LsaXmpp', jid })))
@@ -627,7 +673,7 @@ module.exports = {
             const point = { label: t('Point'), value: 'Point' };
             return this.editing && this.editing.isPlaces ? [none, point] : [none, point, { label: t('Line'), value: 'LineString' }, { label: t('Area'), value: 'Polygon' }];
         },
-        sheetStyle() { return { position: 'fixed', left: '0', right: '0', bottom: '0', maxHeight: '55vh', zIndex: 2000 }; },
+        sheetStyle() { return { position: 'absolute', left: '0', right: '0', bottom: '0', maxHeight: '85%', borderRadius: '20px 20px 0 0', zIndex: 1000 }; },
         // the record's links a registered route resolved to a screen the user may open (get#EffectiveConfig), on its place
         selectedLinks() {
             return this.selected && this.selected.isRecord === true && this.effective && this.effective.record ? this.effective.record.resolvedLinks || [] : [];
@@ -663,6 +709,7 @@ module.exports = {
         parameters: { deep: true, handler(value, before) { if (JSON.stringify(value) !== JSON.stringify(before)) { this.hidden = {}; this.load(); } } },
         // a share of the user's own that ended (stopped, past its end, or ended elsewhere) is no longer sent; the banners
         // above the map change its height
+        postalCountries() { this.$nextTick(() => this.measure()); },
         banners(value, before) { if (value.length !== (before || []).length) this.$nextTick(() => this.measure()); },
         myShares(value, before) {
             if (this.mineReadFailed) return;
@@ -826,10 +873,51 @@ module.exports = {
             this.load();
         },
         shownLayerIds() { return this.overlays.concat(this.recordLayers).filter((layer) => this.layerShown(layer)).map((layer) => layer.id); },
+        offlineUrl() {
+            const path = this.siblingUrl('Offline');
+            const box = this.lastView && this.lastView.extent;
+            if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)) return path;
+            return path + '?' + ['west', 'south', 'east', 'north'].map((name, i) => name + '=' + box[i].toFixed(6)).join('&');
+        },
+        openTab(name) {
+            if (name === 'explore') {
+                this.panel = this.selected && this.panel !== 'details' ? 'details' : '';
+                if (this.panel) this.view = this.selected.extent ? { extent: this.selected.extent } : { center: [this.selected.lon, this.selected.lat], zoom: 14 };
+                return;
+            }
+            this.togglePanel(name);
+            if (this.panel !== 'views') return;
+            const seq = ++this.placesSequence;
+            this.savedPlaces = [];
+            this.placesNote = t('Loading places…');
+            return this.request('savedPlaces').then((json) => {
+                if (seq !== this.placesSequence) return;
+                this.savedPlaces = json.places || [];
+                this.placesNote = this.savedPlaces.length ? '' : t('Select a point on the map to save it here.');
+            }, () => {
+                if (seq === this.placesSequence) this.placesNote = t('Could not load places. Reopen Saved to try again.');
+            });
+        },
         runSearch() {
             const query = (this.query || '').trim();
             if (!query) return;
+            const seq = ++this.searchSequence;
             this.panel = 'search';
+            this.searchNote = this.postalNote = '';
+            this.overture = this.geocoder = null;
+            this.results = [];
+            // Decimal latitude, longitude is local. Never send a coordinate pair to a geocoder.
+            const pair = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))$/.exec(query);
+            if (pair) {
+                this.searching = false;
+                const lat = Number(pair[1]), lon = Number(pair[2]);
+                if (Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+                    this.searchNote = t('Latitude must be between −90 and 90. Longitude must be between −180 and 180.');
+                    return;
+                }
+                this.goToResult({ label: this.coordinates({lat, lon}), lat, lon, precisionText: t('Entered coordinates') });
+                return;
+            }
             this.searching = true;
             // the layers shown and the view on screen bound the records searched
             const params = { q: query };
@@ -838,7 +926,8 @@ module.exports = {
             if (shown.length) params.layerIds = shown.join(',');
             if (this.lastView && Array.isArray(this.lastView.extent)) params.extent = this.lastView.extent.join(',');
             if (this.postalCountry) params.country = this.postalCountry;
-            this.request('search', { params }).then((json) => {
+            return this.request('search', { params }).then((json) => {
+                if (seq !== this.searchSequence) return;
                 this.results = json.results || [];
                 this.postalCountries = json.countries || [];
                 // the country searched, shown in the selector unless the code was found in more than one
@@ -847,9 +936,9 @@ module.exports = {
                 this.geocoder = json.geocoder || null;
                 this.overture = json.overture || null;
             }, (err) => {
-                this.results = [];
-                this.error = t('The search did not run') + ': ' + (err && err.message || err);
-            }).then(() => { this.searching = false; });
+                if (seq !== this.searchSequence) return;
+                this.searchNote = t('The search did not run') + ': ' + (err && err.message || err);
+            }).then(() => { if (seq === this.searchSequence) this.searching = false; });
         },
         goToResult(result) {
             if (result.kind === 'savedView') { this.applyView({ view: result.view }); return; }
@@ -857,7 +946,7 @@ module.exports = {
             this.marker = { id: 'result', lon: Number(result.lon), lat: Number(result.lat), label: result.label };
             // an approximate place (a postal area) shows its broad extent, never a close zoom on a point it does not know
             this.view = Array.isArray(result.extent) ? { extent: result.extent } : { center: [Number(result.lon), Number(result.lat)], zoom: 14 };
-            this.selected = { label: result.label, lon: Number(result.lon), lat: Number(result.lat), layerId: result.layerId,
+            this.selected = { label: result.label, lon: Number(result.lon), lat: Number(result.lat), extent: result.extent || null, layerId: result.layerId,
                 precision: result.precisionText || this.precisionText(result.precisionEnumId), source: result.sourceText,
                 placeId: result.placeId || null, isOwn: !!result.isOwn };
             this.panel = 'details';
@@ -1137,12 +1226,22 @@ module.exports = {
                 this.load();
             }, (err) => moqui.notifyMessages(null, [String(err && err.message || err)]));
         },
+        async sharePoint(place) {
+            try {
+                await navigator.share({ text: this.coordinates(place) });
+            } catch (err) {
+                if (err.name !== 'AbortError') moqui.notifyMessages(null, [t('Could not share. Use Copy coordinates instead.')]);
+            }
+        },
         copy(place) {
             const text = this.coordinates(place);
             const clipboard = navigator.clipboard;
-            if (!clipboard) return;
+            if (!clipboard || !clipboard.writeText) {
+                moqui.notifyMessages(null, [t('Copy these coordinates manually') + ': ' + text]);
+                return;
+            }
             clipboard.writeText(text).then(() => moqui.notifyMessages([{ type: 'success', message: t('Copied') + ': ' + text }], null),
-                (err) => console.warn('Maps: the coordinates were not copied', err));
+                () => moqui.notifyMessages(null, [t('Copy these coordinates manually') + ': ' + text]));
         },
         // ---- live location (plans/archive/Location-Sharing.md §3.3; the transitions are Browse.xml's, over LocationServices) ----
         // m-map's shares after a change: one an ended push (or a revoked one, to a viewer) took off is gone from the panels
@@ -1216,6 +1315,10 @@ module.exports = {
             const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             return at.toDateString() === new Date(this.now).toDateString() ? time : at.toLocaleDateString([], { weekday: 'short' }) + ' ' + time;
         },
+        accuracyWords(share) {
+            if (!share.position || share.approximate) return '';
+            return Number.isFinite(share.accuracy) ? '±' + Math.ceil(share.accuracy) + ' m' : t('accuracy unknown');
+        },
         ageWords(share) {
             if (!share.position || share.seenAt === null || share.seenAt === undefined) return t('No position yet');
             const seconds = Math.max(0, Math.round((this.now - share.seenAt) / 1000));
@@ -1239,7 +1342,7 @@ module.exports = {
             return names.length <= 2 ? names.join(' ' + t('and') + ' ') : names.slice(0, 2).join(', ') + ' ' + t('and') + ' ' + (names.length - 2) + ' ' + t('others');
         },
         audienceIcon(entry) {
-            return { LsaUser: 'sym_o_person', LsaUserGroup: 'sym_o_group', LsaXmpp: 'sym_o_forum', LsaLink: 'sym_o_link' }[entry.audienceTypeEnumId] || 'sym_o_person';
+            return { LsaUser: 'sym_o_person', LsaUserGroup: 'sym_o_group', LsaChatRoom: 'sym_o_group', LsaXmpp: 'sym_o_forum', LsaLink: 'sym_o_link' }[entry.audienceTypeEnumId] || 'sym_o_person';
         },
         showShare(share) {
             if (!share.position) return;
@@ -1274,16 +1377,19 @@ module.exports = {
         loadShareTargets() {
             if (this.shareTargets.loaded) return Promise.resolve();
             return this.request('shareTargets').then((json) => {
-                this.shareTargets = { loaded: true, groups: json.groups || [], xmpp: !!json.xmpp, contacts: json.contacts || [],
+                this.shareTargets = { loaded: true, rooms: json.rooms || [], ongoingAllowed: !!json.ongoingAllowed, groups: json.groups || [], xmpp: !!json.xmpp, contacts: json.contacts || [],
                     maxShareHours: Number(json.maxShareHours) || 24, trailMaxDays: Number(json.trailMaxDays) || 30,
                     minIntervalSeconds: Number(json.minIntervalSeconds) || 5, approximateIntervalSeconds: Number(json.approximateIntervalSeconds) || 60 };
             }, (err) => console.warn('Maps: the share choices were not read', err));
         },
         openShare() {
-            this.shareForm = { users: [], groups: [], jids: [], link: false, hours: 1, precision: 'LspExact', keepTrail: false, takeXmpp: false, label: '' };
+            this.shareForm = { room: null, ongoing: false, users: [], groups: [], jids: [], link: false, hours: 1, precision: 'LspExact', keepTrail: false, takeXmpp: false, label: '' };
             this.shareError = '';
             this.shareMade = null;
             this.shareShown = true;
+            this.shareTargets.loaded = false;
+            this.shareTargets.rooms = [];
+            this.shareTargets.ongoingAllowed = false;
             this.loadShareTargets();
         },
         filterShareUsers(text, update) {
@@ -1299,7 +1405,8 @@ module.exports = {
             this.shareError = '';
             const params = { audience: JSON.stringify(this.shareAudience), thruDate: String(Date.now() + this.shareForm.hours * 3600000),
                 precisionEnumId: this.shareForm.precision, keepTrail: this.shareForm.keepTrail ? 'true' : 'false',
-                takeXmppLocation: this.shareForm.takeXmpp && this.shareForm.jids.length ? 'true' : 'false', label: this.shareForm.label.trim() };
+                ongoing: this.shareForm.room && this.shareForm.ongoing ? 'true' : 'false',
+                takeXmppLocation: !this.shareForm.room && this.shareForm.takeXmpp && this.shareForm.jids.length ? 'true' : 'false', label: this.shareForm.label.trim() };
             // in the Android app, the location permission first, after the app's dialog that says why (LL3): no share is
             // started that this phone could not send
             const native = this.nativeLocation();
@@ -1316,7 +1423,7 @@ module.exports = {
                 // shared by this page from now on, while it is open, at the share's precision and interval
                 const approximate = params.precisionEnumId === 'LspApproximate';
                 const form = this.shareForm;
-                const whom = form.users.map((user) => user.label).concat(this.shareTargets.groups.filter((group) => form.groups.includes(group.userGroupId))
+                const whom = form.room ? [form.room.label] : form.users.map((user) => user.label).concat(this.shareTargets.groups.filter((group) => form.groups.includes(group.userGroupId))
                     .map((group) => group.label), this.shareTargets.contacts.filter((contact) => form.jids.includes(contact.jid)).map((contact) => contact.label),
                     form.link ? [t('a guest link')] : []);
                 if (!json.linkUrl) this.shareShown = false;
@@ -1671,7 +1778,14 @@ module.exports = {
             // the shell's footer, when it is fixed over the page, is not the map's
             const footer = !this.fullscreen && document.querySelector('.q-footer');
             const below = footer ? footer.offsetHeight : 0;
-            this.mapPx = Math.max(240, Math.floor(window.innerHeight - top - below - 8));
+            const dock = this.$refs.dock;
+            this.mapPx = Math.max(180, Math.floor(window.innerHeight - top - below - (dock ? dock.offsetHeight : 56) - 8));
+            // Notices and the accessible list of points live outside the canvas. Keep a usable canvas
+            // and scroll long lists within the map instead of pushing the panel controls off screen.
+            const map = holder && holder.querySelector('.m-map');
+            const canvas = map && map.querySelector('.m-map-frame');
+            const extra = canvas ? Math.max(0, map.offsetHeight - canvas.offsetHeight) : 0;
+            this.canvasPx = Math.max(160, this.mapPx - extra);
         },
         onFullscreen() {
             this.fullscreen = document.fullscreenElement === this.$refs.frame;
@@ -1682,6 +1796,15 @@ module.exports = {
     mounted() {
         this.measure();
         this.onResize = () => this.measure();
+        if (window.ResizeObserver) {
+            this.mapSizeObserver = new ResizeObserver(() => this.measure());
+            this.mapSizeObserver.observe(this.$refs.frame);
+            this.mapSizeObserver.observe(this.$refs.dock);
+            this.$watch(() => !!this.mapConfig, (ready) => this.$nextTick(() => {
+                const map = ready && this.$refs.mapHolder && this.$refs.mapHolder.querySelector('.m-map');
+                if (map) this.mapSizeObserver.observe(map);
+            }));
+        }
         window.addEventListener('resize', this.onResize);
         this.onFullscreenChange = () => this.onFullscreen();
         document.addEventListener('fullscreenchange', this.onFullscreenChange);
@@ -1711,6 +1834,7 @@ module.exports = {
         this.noteSending(true);
         clearInterval(this.nowTimer);
         if (this.editing) this.editCommand('stop');
+        if (this.mapSizeObserver) this.mapSizeObserver.disconnect();
         window.removeEventListener('resize', this.onResize);
         document.removeEventListener('fullscreenchange', this.onFullscreenChange);
         clearTimeout(this.rememberTimer);

@@ -128,7 +128,17 @@ along with this software (see the LICENSE.md file). If not, see
                 } finally { ec.message.clearErrors(); ec.message.popErrors() }
             }
             const minimum = setting('min-interval-seconds', 5)
-            ec.web.sendJsonResponse({groups, xmpp: !!domain, contacts, maxShareHours: setting('max-share-hours', 24), trailMaxDays: setting('trail-max-days', 30),
+            // Offer only the caller's current memberships in invite-only rooms. The service checks again on creation.
+            const types = Array.from(find('moqui.basic.Enumeration').condition({enumTypeId: 'ChatRoomType', optionValue: 'invite-only'})
+                .selectField('enumId').list(), row => row.enumId)
+            const memberships = types.length && me ? Array.from(find('moqui.chat.ChatRoomMember')
+                .condition({userId: me, leftDate: null, filterEnumId: null}).selectField('chatRoomId').list(), row => row.chatRoomId) : []
+            const rooms = memberships.length ? Array.from(find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', memberships)
+                .condition('roomTypeEnumId', 'in', types).condition('archivedDate', null)
+                .condition(ec.entity.conditionFactory.makeCondition('encrypted', 'not-equals', 'Y', true)).orderBy('roomName').list(),
+                row => ({value: row.chatRoomId, label: row.roomName || row.chatRoomId})) : []
+            const ongoingAllowed = String(ec.factory.getConfValue('location@allow-ongoing') || '').trim().toLowerCase() === 'true'
+            ec.web.sendJsonResponse({rooms, ongoingAllowed, groups, xmpp: !!domain, contacts, maxShareHours: setting('max-share-hours', 24), trailMaxDays: setting('trail-max-days', 30),
                 minIntervalSeconds: minimum, approximateIntervalSeconds: Math.max(minimum, setting('approximate-interval-seconds', 60))})
         ]]></script></actions>
         <default-response type="none"/>
@@ -159,8 +169,9 @@ along with this software (see the LICENSE.md file). If not, see
             let audienceList = null
             try { audienceList = JSON.parse(String(context.audience || '[]')) } catch (err) { audienceList = null }
             const thru = Number(context.thruDate)
+            const ongoing = String(context.ongoing) === 'true'
             const out = !Array.isArray(audienceList) ? null : ec.service.sync().name('org.moqui.maps.LocationServices.create#Share')
-                .requireNewTransaction(true).parameters({audienceList: audienceList.slice(0, 100), thruDate: Number.isFinite(thru) ? new Date(thru) : null,
+                .requireNewTransaction(true).parameters({audienceList: audienceList.slice(0, 100), ongoing, thruDate: !ongoing && Number.isFinite(thru) ? new Date(thru) : null,
                     precisionEnumId: String(context.precisionEnumId || 'LspExact'), keepTrail: String(context.keepTrail) === 'true',
                     takeXmppLocation: String(context.takeXmppLocation) === 'true',
                     label: String(context.label || '').trim() || null}).call()
@@ -478,6 +489,15 @@ along with this software (see the LICENSE.md file). If not, see
                 .parameters({placeId: String(placeId ?? '')}).call()
             if (ec.message.hasError()) { const errors = ec.message.getErrorsString(); ec.message.clearErrors(); ec.web.sendJsonResponse({errors}) }
             else ec.web.sendJsonResponse({applied: out.applied, reason: out.reason})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- Read only when the panel opens. The drive checks access for every places file. -->
+    <transition name="savedPlaces" method="get" read-only="true">
+        <actions><script><![CDATA[
+            const places = ec.resource.script('component://framework/service/org/moqui/maps/MapOverlays.js')
+                .execute('searchPlaces', {all: true, limit: 50})
+            ec.web.sendJsonResponse({places: places.results || []})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
