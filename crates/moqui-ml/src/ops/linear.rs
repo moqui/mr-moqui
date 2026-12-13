@@ -34,7 +34,7 @@ use candle_core::quantized::QMatMul;
 use candle_core::{CpuStorage, Module as _, Storage};
 use rayon::prelude::*;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, OpContext, Result};
 use crate::tensor::{self, DType, Device, Tensor};
 
 const OP: &str = "linear";
@@ -176,6 +176,25 @@ impl Linear {
     /// `x @ w.T + b` over the last dim of `x`.
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
         Ok(linear_many(x, &[self])?.remove(0))
+    }
+
+    /// `residual + (x @ w.T + b)`, `residual` of the result's shape: on a Vulkan GPU, a quantized weight with no bias
+    /// over a few rows of f32 (a decode step) adds the residual as its product is stored (candle's
+    /// `QMatMul::forward_add`, one dispatch where two take it otherwise); else the product, then the sum.
+    pub fn forward_add(&self, x: &Tensor, residual: &Tensor) -> Result<Tensor> {
+        if let (LinearWeight::Quantized(QuantizedWeight(q)), None) = (&self.weight, &self.bias) {
+            if let (Some(xc), Some(rc)) = (x.as_candle(), residual.as_candle()) {
+                if xc.device().is_vulkan() && xc.rank() >= 2 && xc.is_contiguous() {
+                    let operands = [("input", x), ("residual", residual)];
+                    let y = q.forward_add(xc, rc).map_err(|err| Error::op(OP, &operands, err))?;
+                    return Tensor::from_candle(y).op(OP, &operands);
+                }
+            }
+        }
+        let y = self.forward(x)?;
+        residual
+            .add(&y)
+            .map_err(|err| Error::op(OP, &[("input", x), ("residual", residual)], err))
     }
 }
 

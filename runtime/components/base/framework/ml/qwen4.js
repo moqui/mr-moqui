@@ -468,6 +468,8 @@ function stepped(model, jobs) {
         if (j.prompting) {
             if (j.ctx.queued === 0 && !j.marks.length) {
                 j.prompting = false
+                // the prompt's end once the device has run it (a GPU's ops return before they run)
+                ec.ml.synchronize()
                 j.prefill_ms = Date.now() - j.started
             }
             return null

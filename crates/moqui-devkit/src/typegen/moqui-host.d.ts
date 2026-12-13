@@ -2677,4 +2677,6 @@ interface MoquiMl {
     dispose(value: unknown): void;
     /** The live tensor objects, the bytes they declare (a loaded weight and its views declare 0), the open scopes; with the engine's count of calls on (a measurement's, `moqui_ml::js::count_calls`), the `ec.ml` calls made and the milliseconds spent in them, else 0. */
     memory(): { tensors: number; bytes: number; scopes: number; calls: number; native_ms: number };
+    /** Waits until the devices of the tensors in `value` (the session's device without any) have run the work queued on them, so that a time taken after it includes that work; nothing on the CPU. */
+    synchronize(value?: unknown): void;
 }
