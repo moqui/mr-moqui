@@ -12,8 +12,7 @@ Paths are relative to `runtime/components/addon/` unless they start with `crates
 
 ## 1. Summary
 
-- Confirmed: `PartyContactMech`, `PartyClassificationAppl`, `PartyGeoPoint` and `ContactBookParty` take the natural
-  key, no exception. A changed address is a new `ContactMech`; eight places create a second row and will update.
+- Preserve contact, classification and book periods. Only the point link is a current-state candidate.
 - Changed: `SupplierScorecardCriterion` is a dated settings row, not an association; it and `SupplierScorecardPolicy`
   get sequenced ids. Five more unused legacy entities found beside the two listed, which are confirmed.
 - Content: `AgreementContent` and `CommunicationEventContent` merge; `PartyContent` stays (typed slots). The registry
@@ -21,25 +20,27 @@ Paths are relative to `runtime/components/addon/` unless they start with `crates
 - Notes: `PartyNote` becomes a Comment event linked by `CommunicationEventParty`, not `CommunicationEventRecord`.
   The event has no internal flag, and the party search document indexes note text.
 - Largest work: `PartyContactMech` (53 service and 80 test files name it, 8 service files write it), the
-  `MessageDelivery` renames (21 and 25), the notes conversion (7 and 7 screens). Nine new decisions end section 9.
+  `MessageDelivery` renames (21 and 25), the notes conversion (7 and 7 screens).
 
 ## 2. Keys
 
 ### Dated associations (Q1)
 
-| Entity | Key now | Natural key | Exception | Evidence |
+| Entity | Key now | Business match | Target key or treatment | Evidence |
 |---|---|---|---|---|
-| `PartyContactMech` (legacy) | `[partyId, contactMechId, contactMechPurposeId, fromDate]` | `[partyId, contactMechId, contactMechPurposeId]` | No | An address, number or other mechanism is immutable: an update makes a new `ContactMech` with `replacesContactMechId`, expires the association and creates one for the new id (`ContactSvc:840-869`, `:1127-1153`, `:1366-1388`), so the natural key changes with the address. No data file has two rows for one key (the 71 rows of the components' `data/` that give all three ids; 16 nested rows not checked). The one test of remove and restore restores the same row (`mr-mantle/test/facility/ContactAndFacilityServices.spec.js:157-169`). |
-| `PartyClassificationAppl` (legacy) | `[partyId, partyClassificationId, fromDate]` | `[partyId, partyClassificationId]` | No | Written only by `set#` and `remove#PartyClassification` (`mr-mantle/service/mantle/party/PartyServices.xml:1400-1433`) and the party merge. No data file has two periods (5 rows); the two specs that set and remove a class (`mr-mantle/test/party/PartyServices.spec.js:82-85`, `CrmMiscServices.spec.js:110`) were not read for a second set. One reader takes a date: see the note below. |
-| `PartyGeoPoint` (legacy) | `[partyId, geoPointId, fromDate]` | `[partyId, geoPointId]` | No | One writer (`mr-mantle/service/mantle/other/MapPlaces.js:479-486`): a new point is a new `GeoPoint`, so the key changes with it. |
-| `ContactBookParty` (new) | `[contactBookId, partyId, fromDate]` | `[contactBookId, partyId]` | No | The add service already works around the date key: a row removed in the same millisecond "has this key: open it again" (`mr-mantle/service/mantle/party/ContactBookServices.xml:445-451`). `davName` and `davUid` are facts of the membership, lost today when a party is removed and added again. |
+| `PartyContactMech` (legacy) | `[partyId, contactMechId, contactMechPurposeId, fromDate]` | `[partyId, contactMechId, contactMechPurposeId]` | `partyContactMechId` | An address, number or other mechanism is immutable: an update makes a new `ContactMech` with `replacesContactMechId`, expires the association and creates one for the new id (`ContactSvc:840-869`, `:1127-1153`, `:1366-1388`), so the natural key changes with the address. No data file has two rows for one key (the 71 rows of the components' `data/` that give all three ids; 16 nested rows not checked). The one test of remove and restore restores the same row (`mr-mantle/test/facility/ContactAndFacilityServices.spec.js:157-169`). |
+| `PartyClassificationAppl` (legacy) | `[partyId, partyClassificationId, fromDate]` | `[partyId, partyClassificationId]` | `partyClassificationApplId` | Written only by `set#` and `remove#PartyClassification` (`mr-mantle/service/mantle/party/PartyServices.xml:1400-1433`) and the party merge. No data file has two periods (5 rows); the two specs that set and remove a class (`mr-mantle/test/party/PartyServices.spec.js:82-85`, `CrmMiscServices.spec.js:110`) were not read for a second set. One reader takes a date: see the note below. |
+| `PartyGeoPoint` (legacy) | `[partyId, geoPointId, fromDate]` | `[partyId, geoPointId]` | Candidate pair | One writer (`mr-mantle/service/mantle/other/MapPlaces.js:479-486`): a new point is a new `GeoPoint`, so the key changes with it. |
+| `ContactBookParty` (new) | `[contactBookId, partyId, fromDate]` | `[contactBookId, partyId]` | `contactBookPartyId` | The add service already works around the date key: a row removed in the same millisecond "has this key: open it again" (`mr-mantle/service/mantle/party/ContactBookServices.xml:445-451`). `davName` and `davUid` are facts of the membership, lost today when a party is removed and added again. |
 | `SupplierScorecardCriterion` (new) | `[organizationPartyId, metricEnumId, fromDate]` | not an association | A dated settings row: see the next table | `store#Criterion` ends the row in effect and starts the next, and the history is read (`mr-mantle/service/mantle/party/SupplierScorecards.js:300-323`). |
 
 Already under a sequenced id with the dates as fields, and unchanged: `PartyRelationship`, `ContactBookShare`,
 `SupplierProfile`, `SupplierScorecardAction`, `SupplierRisk`, `PartyBadge`, `MessageSuppression`.
-`ContactBookGroupParty [contactBookGroupId, partyId]` is already the decided form (`fromDate` a field, removal deletes).
+`ContactBookGroupParty [contactBookGroupId, partyId]` deletes on removal. Check for scheduling, sync and
+historical references before keeping a single current row. Otherwise keep periods under sequenced ids.
 
-Services that make a second row for one natural key and will update the row instead (set `fromDate`, clear `thruDate`):
+On a return create a new period. For a correction supply the id. Lock the business scope before checking
+exclusive intervals. Check for overlapping imported links rather than choosing a winner. These are the writers:
 
 | Entity | Service | Path and line | When a second row is made |
 |---|---|---|---|
@@ -51,23 +52,40 @@ Services that make a second row for one natural key and will update the row inst
 | `ContactBookParty` | `add#ContactBookParties` | `mr-mantle/service/mantle/party/ContactBookServices.xml:453` | Every add after a remove. |
 | | party merge | `mr-mantle/service/mantle/party/DuplicateServices.xml:1125-1140` | Moves every row of the merged party, ended ones too. |
 
-Callers that pass `fromDate` only because it is in the key, and lose the parameter: `undelete#PartyContactMech`
+**The merge loses rows once the key is an id.** `DuplicateServices.xml` moves a row in three ways, and each tests the
+copy's key: `copyToParty` (`:950-955`), `moveKeyed` (`:1085-1101`) and the contact book loop (`:1125-1140`). The copy
+has a new `partyId` and, under an id, the original's key. So the test finds the original, nothing is created, and the
+last two then delete it. `copyToParty` leaves the row on the merged party.
+
+| Entity | Moved by | With an id |
+|---|---|---|
+| `ContactBookParty`, `WorkEffortParty`, `RequestParty` | The loop, `moveKeyed` | Deleted with no copy |
+| `PartyClassificationAppl`, `PartyIdentification` | `copyToParty` | Left on the merged party |
+| `PartyContactMech` | Its own three steps (`:898`, `:912`, `:927`) | Read each before the change |
+| `PartyContent`, and party files once in `RecordContent` | `moveAll`, by field | `PartyContent` moves. `RecordContent` needs a step by `recordEntityName` and `recordId`, with the generic links at the end of the service. |
+
+Set the party on the row and update it, after a check of overlap with the surviving party's rows on the business match.
+Nothing else changes the party of a period. Do it in the same change as each
+key, with a test that merges two parties with rows in all of these.
+
+The reference check in `delete#Contact` (`ContactBookServices.xml:1150-1218`) is another list: what it finds decides
+whether a contact is removed or only disabled. Add every new reference to a party there, `RecordContent` among its
+generic record links.
+
+Callers that pass `fromDate` only because it is in the key, and switch to the period id: `undelete#PartyContactMech`
 (`ContactSvc:1466-1479`) with its two screens (`mr-marble/screen/SimpleScreens/Party/EditParty/ExpiredPostal.xml:20`,
 `ExpiredContactOther.xml:20`); `mr-mantle/service/mantle/humanres/Employees.js:598-604`;
 `mr-mantle/service/mantle/party/ShopCustomer.js:666-672`; `PartyServices.xml:1413`, `:1429`; `MapPlaces.js:480-485`.
-The CardDAV sync parses the date out of a document id (`contactBookId::partyId::fromDate`,
-`mr-mantle/service/mantle/party/ContactDavServices.xml:717-721`); the id of the `MantleContactCard` document
-(`mr-mantle/data/15-seed-initial/ContactSync.xml:15`) becomes two parts.
+CardDAV deletes currently recover the book from `contactBookId::partyId::fromDate` after deletion
+(`party/ContactDavServices.xml:699–723`). Supply the book and party on the deletion event, map old document ids
+and rebuild the sync projection (`data/15-seed-initial/ContactSync.xml:15`). Test deletion followed by re-addition.
 
-Two notes on the decision:
-
-- **Reads as of a date.** Marketing's segment evaluation reads `PartyClassificationAppl` and other dated rows as of
-  `ctx.asOf` (`mr-mantle/service/mantle/marketing/MarketingSegments.js:60`, `:221`, `:734`). With one row per key, an
-  as-of read before the latest `fromDate` of a re-added association answers "not in effect" for the earlier period.
-  Whether a past `asOf` is ever passed was not checked; it is the Marketing read's.
-- **Two current rows today.** `store#PartyConsent` guards against two current rows of one purpose for an address
-  (`mr-mantle/service/mantle/party/ConsentServices.xml:199-202`). The natural key makes that state impossible; the
-  ETL's "keep the one in effect" must pick one when a Java database has several.
+`MarketingSegments.js` takes an as-of date. More decisively, `order/SalesQuoteTemplates.js:461–478,520–529`
+passes the pricing date to `product/PriceServices.xml:671–686`. A $100 quote with a $10 preferred discount
+must price at $90, $100 and $90 across preferred, standard and preferred periods even after the second change.
+Keep the consent check for conflicting current rows (`party/ConsentServices.xml:199–202`).
+`PartyGeoPoint` may use the pair if the source confirms map saves always create a new point
+(`other/MapPlaces.js:479–486,876–889`). Otherwise use a period id.
 
 ### Dated settings rows and events keyed by their time
 
@@ -141,9 +159,8 @@ its own `originalPartyContentId`, and no service or screen of MR Moqui reads `or
 are not a record's files but the party's typed slots, one per type, read by type from other domains: logo and face
 image, payment signatures, the invoice messages, the constitution (`PartyEnt:1191-1206`;
 `mr-mantle/service/mantle/party/ConstitutionServices.xml:213-216`, `ContactDavServices.xml:601-653`). It is also the
-party's entry in `contentEntities` (`CommSvc:2320`), so a party's uploaded files land there too. If the user wants
-the files of a party in `RecordContent` as well, the typed slots stay in `PartyContent` and the two are told apart by
-type; that is a choice, not needed for the merge.
+party's entry in `contentEntities` (`CommSvc:2320`). Move uploaded files to `RecordContent` (#25), preserving
+typed slots in `PartyContent`. Classify by type and flag ambiguous rows for resolution.
 
 **How the files are found today.** Three code maps name every content entity: `contentEntities` in `get#RecordLinkInfo`
 (entity, owner key, type field, date field; `CommSvc:2310-2365`), the `services` map of `get#ContentType` (create
@@ -158,7 +175,7 @@ domain's two are not registered; `CommunicationEventContent` is ruled with its e
 **`RecordContent`, sketched.**
 
 ```xml
-<entity entity-name="RecordContent" package="mantle.party.communication" cache="never">
+<entity entity-name="RecordContent" package="mantle.record" cache="never">
     <field name="recordContentId" type="id" is-pk="true"/>
     <field name="recordEntityName" type="text-medium"/><!-- a registered RecordLinkType, the full name -->
     <field name="recordId" type="id"/>
@@ -173,10 +190,17 @@ domain's two are not registered; `CommunicationEventContent` is ruled with its e
     <field name="fromDate" type="date-time"/>
     <field name="thruDate" type="date-time"/>
     <field name="sequenceNum" type="number-integer"/>
+    <field name="isImmutable" type="text-indicator"/><!-- Y: kept as issued or approved; the file services refuse a new
+        version, a restore and a removal, and contentHash is required -->
+    <field name="recordRevision" type="text-medium"/><!-- the record's revision the file was made for, as its domain
+        spells it (R4) -->
+    <field name="audienceEnumId" type="id"/><!-- R12; empty reads as internal -->
+    <relationship type="one" title="RecordAudience" related="moqui.basic.Enumeration">
+        <key-map field-name="audienceEnumId" related="enumId"/></relationship>
     <relationship type="one" title="RecordContentType" related="moqui.basic.Enumeration">
         <key-map field-name="contentTypeEnumId" related="enumId"/></relationship>
     <relationship type="one" related="moqui.security.UserAccount"/>
-    <relationship type="one-nofk" related="mantle.party.communication.RecordLinkType"/>
+    <relationship type="one-nofk" related="mantle.record.RecordLinkType"/>
     <index name="RECORD_CONTENT_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
     <index name="RECORD_CONTENT_ORG"><index-field name="organizationPartyId"/></index>
 </entity>
@@ -208,9 +232,8 @@ Points that need a decision or care:
 
 #### The content hash
 
-`contentHash` was added to the sketch on 2026-12-12, after the read, from a suggestion by Igor on the Moqui forum
-(proposed, [12, #53](../Data-Model-Review.md#12-the-smaller-questions)): a file can be replaced while its
-`contentLocation` stays the same, so a hash of its bytes shows whether it is still the exact source used before.
+**Decision M1, #53.** Retain the exact file versions relied on by business actions for the applicable period.
+Keep the association, the version stored and the action's use of that version distinct.
 
 **What happens today.** A content row says nothing about its file's bytes, and these write over a file in place:
 
@@ -219,8 +242,8 @@ Points that need a decision or care:
 - an `update#<X>Content` given a file of the same name (`AgreementServices.xml:39-54` is the pattern);
 - a manager of the records drive, in Files or over WebDAV or SFTP (its other members only view).
 
-The storage keeps the earlier versions of a `dbresource://` or `git://` file, so nothing is lost; what is missing is a
-record of which bytes the row stood for. One entity has it: `WorkEffortContent.contentChecksum`
+Storage history can disappear when trash is purged. A precedent for recording the bytes is
+`WorkEffortContent.contentChecksum`
 (`entity/work/EffortEntities.xml:691`), a SHA-256 taken when an instruction, its draft or a check's evidence is stored.
 A published instruction cannot be created without it or change it (`work/OperationTemplates.js`, `guardInstruction`),
 a publish skips a draft whose hash is the published one's (`work/MaintenanceProcedures.js:1153`), and the shop floor
@@ -236,12 +259,13 @@ screens show it.
 - *Written by the services only.* The one create and save pair that replaces each merged entity's
   `save#<X>ContentFile` sets it, as does each service that stores a file itself (a PDF it made, a receipt). It is not a
   parameter a caller gives.
-- *A new version or a restored one updates it* in the same transaction, and the audit log keeps the one before with who
-  and when. A file changed around the services then differs from its row, which is what a check finds.
-- *The row says what the file is now.* A record that must prove which file it used keeps that hash on its own row, or
-  points at an immutable content row; a version name alone does not survive a move to other storage.
-- *An immutable row* (`isImmutable`) must have one, and the entity rule that keeps issued files as sent
-  (`account/InvoiceAttachments.js`, `guardContent`) adds it to the fields that cannot change.
+- A replacement or restore publishes a new immutable version and updates the working pointer and hash. Keep
+  the original version for earlier actions. Bind each use to a version id, role, digest and the relying record.
+  Several uses may share bytes, each with its own audience and retention. Release storage only after the last
+  protected use ends. See [storage and recovery](Framework-Content.md#file-versions-and-recovery).
+- Guard every write path, including drive edits. A verified immutable row requires a digest. On import preserve
+  known evidence and distinguish first verification on import from original issuance. Flag unavailable bytes.
+  Verify the bytes actually used, including on resend. A stored hash alone cannot detect a bypassing edit.
 - *Not a key.* Two records may hold the same file, so no unique index. A search by hash must return only records the
   user may see, since a match says that a record holds the file. A plain index can come later if a use needs one.
 
@@ -255,7 +279,7 @@ that depends on the file, never for each row of a file list.
 |---|---|---|
 | Issued and approved documents: the sent invoice and its attachments, a budget's and an agreement's approved PDF | The invoice's rows are guarded, and the agreement's PDF by its type (fault B15, fixed); nothing checks the bytes | Immutable rows with a hash, checked before a kept copy is sent again |
 | Approvals (M5) | `recordRevision` does not cover the record's files | The kind's hook includes the hashes of the files the approver relies on, such as a claim's receipts |
-| Receipts (`humanres/Expense.js`, `readReceipt`) | The extracted text is kept by a hash of the file taken at each read (fault B14, fixed) | The row's own hash, which also says which file the proposed values were read from |
+| Receipts | Extraction already hashes bytes on read (B14). | Keep the read-time check, key extracted text by actual digest and bind the reviewed receipt to its line. |
 | Invoice attachments and payment evidence | The sender's review is compared by a hash made for it (`account/InvoiceAttachments.js:83`, `account/PaymentLifecycle.js:339`) | `contentHash` in that comparison, of the bytes as read then |
 | A record's Files panel | Versions, no hash | The hash in a file's details, and a Verify action |
 | Trash and copies | `restore#RecordFile`, `add#RecordFilesFromDrive` | The restored or copied bytes confirmed |
@@ -268,18 +292,18 @@ decides whether a new PDF is made and should be named for that (`printHash`).
 
 **The content entities that stay.** `WorkEffortContent.contentChecksum` takes the name (a field the port added, so no
 ETL). `OrderContent` gets the field, since it holds purchase orders, confirmations and quotes as sent. Its entity rule
-counts an update as a change of the order's content (`entity/Order.eecas.xml:28`), so a new version of an order's file
-would move the order's revision where today it does not: wanted, or the rule must pass over it. `PartyContent`,
+uses a commercial revision (`entity/Order.eecas.xml:25–30`). Exclude unrelated attachments and issued
+outputs from that revision. Recheck only the evidence a requirement uses. `PartyContent`,
 `ProductContent`, `ProductCategoryContent` and `ShipmentContent` can gain it when something needs it, a change
 [section 2](../Data-Model-Review.md#2-the-rule-to-hold-after-010) calls safe.
 
-**The ETL** leaves it empty: Java records no hash, and one taken at the migration would say only what the file was that
-day. A job can take such a baseline later if an installation wants one.
+**On import** distinguish a trusted source digest from one first observed during migration. Record the
+observation date for available bytes. Flag missing or mismatched evidence and prevent unverified reuse.
 
 #### The record tag
 
 A record tag needs less: a registered type, the record checked visible on write, and the tag's own organization.
-`RecordTag [recordEntityName, recordId, tagId]` is a natural key of the same form as `RecordFollower`, with an index on
+Use `recordTagId` for each dated assignment, matching on record type, id and tag, with an index on
 `tagId`. `ContactBookGroup` with `ContactBookGroupParty` (a label inside one book, synced with the book) and
 `CommunicationEventPartyLabel` (one party's `EmailLabel` on a message) are tags scoped to their owner and stay.
 
@@ -306,14 +330,14 @@ What the conversion of a `PartyNote` row carries:
 | `noteDate` | `CommunicationEvent.entryDate` | The timeline's date of the entry. |
 | `noteText` | `body`, `contentType` `text/plain` | |
 | `userId` | `fromPartyId`, the user's party | A note whose user has no party, or no user, has no author: the event allows an empty `fromPartyId`, and then nobody but ADMIN can delete it. |
-| `internalNote` | nowhere today | `CommunicationEvent` has no internal flag. For a party no reader uses it (it is passed through at `CommSvc:3926` and indexed at `Documents.xml:84`); for an order it decides what a drop-ship supplier sees (`mr-mantle/service/mantle/order/DropShip.js:302`). The Order read owns the answer; one field on `CommunicationEvent` (proposed `isInternal`) serves all six. |
+| `internalNote` | `audienceEnumId` | Default missing or uncertain visibility to internal. Preserve explicit external audiences, including drop-ship supplier access (`order/DropShip.js:302`). |
 | fixed | `communicationEventTypeId` `Comment`, `contactMechTypeEnumId` `CmtWebForm`, `statusId` `CeSent` | As `log#RecordNote` writes (`CommSvc:4179`). |
 
-Two things the conversion changes that are not in the plan:
+Update note consumers together.
 
-- The party search document indexes note text (`Documents.xml:82-85`, the `notes:` paths of `MantleParty`). After the
-  conversion a party is found by its notes only if the document takes them through
-  `CommunicationEventParty`, which also brings every message the party is on. To be decided with the search design.
+- Index party note events through `CommunicationEventParty` (#42, `Documents.xml:82-85`). Restrict the source
+  to linked notes and enforce visibility on results and snippets. Check that unrelated correspondence and
+  internal text cannot appear in an external search.
 - The legacy screens above read `PartyNote` directly, three of them outside the party screens, to show a customer's
   notes beside an order or shipment. They move to the timeline service or to a find of Comment events for the party.
 
@@ -415,6 +439,16 @@ event and keep their names. The receipt used by `AgreementRelease` and `Supplier
 (`MessageDeliveryAttempt`), the later facts once each (`MessageDeliveryReceipt`) and each bounce or complaint message
 read (`MessageDeliveryReport`).
 
+**Delivery identity (M7).** Preserve the event, party, channel and template match for party notices.
+`party/MessageDeliveries.js:63–75` requires a party. Invoices can name two addresses for one party or one
+with no party. Use a stable destination within the issue for these, with explicit uniqueness and no fabricated
+party. Preserve consent and suppression checks. The current independent queue insert and nested send
+(lines 89–147 and 353–391) cannot make an invoice rollback safe. Commit its destinations in the issuing
+transaction. Record a durable attempt before transport. Treat an interrupted external handoff as uncertain.
+Use provider evidence to reconcile acceptance or refusal. Retry automatically only after verified
+nonacceptance when retryable, or under guaranteed idempotency for that request. Otherwise hold the
+attempt for authorized review. Record actor, reason, time and outcome. Keep independent destinations moving.
+See [Accounting](Accounting.md#invoice-delivery) and [forum recovery](Marketing-Public.md).
 - **Who uses it** (`queue#Delivery`): sales quotes (`mr-mantle/service/mantle/order/SalesQuoteIssues.js`,
   `SalesQuoteRequests.js`), sales orders (`SalesOrders.js`), cart recovery (`CartRecovery.js`), event registration
   notices (`mr-mantle/service/mantle/work/EventRegistrationNotices.js`), the support portal
@@ -473,7 +507,7 @@ None of the eight areas of the first pass is in this domain. The read found thes
 | Whether an address may be solicited | `PartyContactMech.allowSolicitation`, set by the contact services' forms (`ContactSvc:1439-1446`) and by the consent service | `PartyConsent` | Yes: the delivery check reads the flag beside the consent rows (`MessageDeliveries.js:238-241`); the consent service writes it (`ConsentServices.xml:203`) | Still the record, as a derived value only `store#PartyConsent` writes. The ETL writes a `PartyConsent` row (source import) for each Java address whose flag is set, so the two agree. |
 | A not-a-duplicate decision | The `BossNotDuplicates` party setting (a comma list of party ids), from an earlier version of mr-boss | `PartyNotDuplicate` | No; a converter moves the rows (`mr-boss/service/ironstone/commons/ContactServices.xml:1397-1429`) | New to new, and no production system holds the old form: the converter and the setting type can go. |
 | An agreement's amendments | `AgreementAddendum` (no code), the `AatAddendum` association type | `agreementRevision` with the audit log, and the approved PDF as `AgreementContent` of type `AcntApprovedVersion` (`PartyAndAgreementExtensions.xml:78-87`) | No | `AgreementAddendum`: converted is not possible in general (free text of an addendum has no revision); history only, or commented out as unused (section 5). |
-| Verifying an address | `PartyContactMech.verifyCode`, `verifyCodeDate`, `verifyCodeAttempts`: no service or screen of MR Moqui reads or writes them (searched) | The unsubscribe verification is on the list's row and token (`ConsentServices.xml:726-831`) | No | The three fields are dead in MR Moqui. They stay as legacy fields unless the user wants them out now; a Java database's values are copied. |
+| Verifying an address | `PartyContactMech.verifyCode`, `verifyCodeDate`, `verifyCodeAttempts`: no service or screen of MR Moqui reads or writes them (searched) | The unsubscribe verification is on the list's row and token (`ConsentServices.xml:726-831`) | No | The three fields are dead in MR Moqui. They stay as legacy fields (R36); a Java database's values are copied. |
 
 ## 5. Unused entities
 
@@ -491,8 +525,7 @@ under `runtime/components` and `crates`, and in the services of Moqui Java's com
 | `EmplPositionClassPtyClsTp` | No | Its definition (`PartyEnt:290`) and a plan note that it is "not built" (`mr-boss/plan/impl-people.md:1178`) | Unused. |
 | `PartyDimension` | No | Read by the segment evaluation (`MarketingSegments.js:758`), deleted with a contact (`ContactBookServices.xml:1254`), made by one test | Nothing in the product writes it; it is the input of a segment rule, so data loads it. Keep. |
 
-The five added candidates are legacy and are in Moqui Java's model with no service there either. The same decision
-as Q5 applies if the user agrees: commented out, a Java database's rows left behind.
+The five added candidates join the two original retirements under R2. Report exclusions in the snapshot manifest.
 
 ## 6. Fields
 
@@ -502,7 +535,7 @@ as Q5 applies if the user agrees: commented out, a Java database's rows left beh
 |---|---|---|
 | `Agreement` | `organizationPartyId` (legacy) | |
 | `AgreementRelease` (new) | No | `Agreement.organizationPartyId`. Add; no ETL (new). |
-| `CommunicationEvent` (legacy) | No | No single rule: a list post by its list's owner, a note by its record, a message between two users by neither. Visibility already follows the parties and the records (`CommSvc:2155-2162`). Proposed: no column, as an exception stated in the rule. The user decides. |
+| `CommunicationEvent` (legacy) | No | No single rule: a list post by its list's owner, a note by its record, a message between two users by neither. Visibility already follows the parties and the records (`CommSvc:2155-2162`). No column: it is outside the rule (#28). |
 | `ContactBook` (new) | `ownerPartyId`, described as "the organization a shared book belongs to" | Rename to `organizationPartyId`; a personal book has none. |
 | `MessageDelivery` (new) | Yes, but empty when it names a store ("empty: its store's organization", `PartyEnt:459-461`) | Fill at `queue#Delivery` from the store, so the rule "set when made" holds. |
 | `MessageDeliveryReport` (new) | No | Its delivery's, when the key is found; a report of an unknown key has none. Leave. |
@@ -560,38 +593,52 @@ as Q5 applies if the user agrees: commented out, a Java database's rows left beh
 
 | Java entity and key | MR entity and key | How a row maps |
 |---|---|---|
-| `PartyContactMech [partyId, contactMechId, contactMechPurposeId, fromDate]` | `PartyContactMech [partyId, contactMechId, contactMechPurposeId]` | Rows of one natural key collapse to one: the row in effect, else the latest `fromDate`; its fields copied. Each earlier period is written as audit rows of `fromDate` and `thruDate`. Several rows in effect for one key: the earliest `fromDate` kept, `allowSolicitation` `N` if any says `N`. |
-| `PartyClassificationAppl [partyId, partyClassificationId, fromDate]` | `[partyId, partyClassificationId]` | The same collapse. |
-| `PartyGeoPoint [partyId, geoPointId, fromDate]` | `[partyId, geoPointId]` | The same collapse. |
-| `PartyNote [partyId, noteDate]` | `CommunicationEvent [communicationEventId]` with `CommunicationEventParty [communicationEventId, partyId, _NA_]` | A row becomes a Comment event (the field table of section 3); the id generated. `internalNote` to the field the user decides on. |
+| `PartyContactMech` (party, mechanism, purpose, start) | `partyContactMechId` | Map all periods and dependent references. Preserve consent scope. |
+| `PartyClassificationAppl` (party, class, start) | `partyClassificationApplId` | Preserve all intervals for as-of pricing. |
+| `PartyGeoPoint` (party, point, start) | Pair subject to §2 | Check repeated keys. Use period ids if history is required. |
+| `PartyContent` | Typed slots stay. Uploads move to `RecordContent`. | Map source ids by type and preserve references to the original version. |
+| Content used by an action | Version and use references | Preserve issued originals and their evidence status independently of the working row. |
+| `PartyNote [partyId, noteDate]` | `CommunicationEvent [communicationEventId]` with `CommunicationEventParty [communicationEventId, partyId, _NA_]` | A row becomes a Comment event (the field table of section 3); the id generated. Map `internalNote` to `audienceEnumId` (R12). Default uncertain visibility to internal. |
 | `PartyBadgeScan [partyBadgeId, scanDate]` | `[partyBadgeScanId]` | Id generated; all fields copied, the two old key fields as fields. |
 | `PartyDimension [partyId, uomDimensionTypeId, dimensionDate]` | `[partyDimensionId]` | Id generated; fields copied. |
-| `PartyIdentification [partyId, partyIdTypeEnumId]` | `[partyIdentificationId]` | Id generated; fields copied. `idValue` is encrypted: the ETL decrypts and encrypts as for any such field. |
+| `PartyIdentification [partyId, partyIdTypeEnumId]` | `[partyIdentificationId]` | Id generated; fields copied. `idValue` is encrypted: it is decrypted with Java's key and sealed again after the new id is known, since the id is part of the sealed form. The ETL cannot do this yet ([Framework-Content 7.2](Framework-Content.md#72-what-the-etl-entities-can-express)). |
 | `AgreementContent [agreementContentId]` | `RecordContent [recordContentId]` | `recordEntityName` `mantle.party.agreement.Agreement`, `recordId` the `agreementId`; `organizationPartyId` from the agreement; the shared fields copied; a new id, the old one kept in the ETL's map. |
 | `CommunicationEventContent [communicationEventContentId]` | `RecordContent [recordContentId]` | `recordEntityName` `mantle.party.communication.CommunicationEvent`, `recordId` the event; `sequenceNum` copied; a new id. |
-| `AgreementItemEmployment`, `AgreementItemGeo`, and if agreed `AgreementAddendum`, `AgreementItemParty`, `AgreementItemWorkEffort`, `PartySystemMessage`, `EmplPositionClassPtyClsTp` | commented out | Rows left behind. |
-| `PartyContactMech.allowSolicitation` (a value) | `PartyConsent` | If section 4's proposal is taken: one consent row per address with the flag set, source import, dated the association's `fromDate`. |
+| `AgreementItemEmployment`, `AgreementItemGeo`, `AgreementAddendum`, `AgreementItemParty`, `AgreementItemWorkEffort`, `PartySystemMessage`, `EmplPositionClassPtyClsTp` | commented out | Report excluded rows (R2). |
+| `PartyContactMech.allowSolicitation` | `PartyConsent` (#26) | Preserve purpose, address, scope and dates where established. Flag ambiguous grants. Never broaden permission on import. |
 
 Unchanged legacy entities of the domain map one to one: `Party` (one new field, empty), `Person`, `Organization`,
 `PartyRelationship`, `PartyRole`, `RoleType`, `PartySetting` and its types, `PartyBadge`, `PartyClassification`,
-`PartyContent`, `ContactMech`, `PostalAddress`, `TelecomNumber`, `ContactMechPurpose`, `Agreement` and its item, term,
+`ContactMech`, `PostalAddress`, `TelecomNumber`, `ContactMechPurpose`, `Agreement` and its item, term,
 party and association entities, `CommunicationEvent` and its party, purpose, product and type entities,
 `WikiPageCommunicationEvent`, `TimePeriod`, `TimePeriodType`.
 
+`CommunicationEvent` maps one to one but for `audienceEnumId`, which the import must fill. An empty value reads as
+internal (R12), so events copied unchanged would disappear from every client and customer view when the readers move to
+the field. The rule is in [Request, the audience](Request.md#the-audience-on-existing-events).
+
+**Public paths.** `service/mantle.rest.xml:84-92` names a party's identification by `partyIdTypeEnumId`, which no longer
+finds one row. The path takes `partyIdentificationId`, and the list takes the type as a parameter. An old path with a
+type is not kept (R34).
+
 ## 8. Size of the work
+
+Re-estimate sync keys, role-aware file access, note indexing and evidence references.
+The original file counts below measure references and include paths already fixed where noted.
 
 Files that name each entity (services and scripts, screens and templates, data, tests), counted by word match in the
 components; entity definitions left out. Most files that name `PartyContactMech` only read it and do not change.
 
 | Change | Entities | Service | Screen | Data | Test |
 |---|---|---|---|---|---|
-| Natural key | `PartyContactMech` | 53 (8 write) | 6 | 11 | 80 |
+| Period id | `PartyContactMech` | 53 (8 write) | 6 | 11 | 80 |
 | | `PartyClassificationAppl` | 9 | 0 | 1 | 6 |
-| | `PartyGeoPoint` | 3 | 0 | 0 | 1 |
-| | `ContactBookParty` | 5 | 1 | 2 | 6 |
+| Current-state candidate | `PartyGeoPoint` | 3 | 0 | 0 | 1 |
+| Period id | `ContactBookParty` plus CardDAV delete projection | 5 | 1 | 2 | 6 |
 | Sequenced id | `SupplierScorecardPolicy`, `SupplierScorecardCriterion` | 1 | 0 | 0 | 1 |
 | | `PartyBadgeScan`, `PartyDimension` | 3 | 0 | 0 | 2 |
-| | `PartyIdentification` | 12 | 1 | 0 | 13 |
+| | `PartyIdentification`, and its REST path | 12 and `mantle.rest.xml` | 1 | 0 | 13 |
+| Party merge | Every converted entity with a party | `DuplicateServices.xml`, `MarketingPartyMerge.js` | 0 | 0 | 1 new |
 | Notes | `PartyNote` | 7 | 7 | 1 | 4 |
 | Content | `AgreementContent` | 9 | 3 | 1 | 6 |
 | | `CommunicationEventContent` | 5 | 0 | 0 | 4 |
@@ -633,20 +680,11 @@ Rust names these entities in two test files only (`crates/moqui-host/tests/it/ma
   change; 8 service files write it (`ContactServices.xml`, `DuplicateServices.xml`, `ConsentServices.xml`,
   `ContactBookServices.xml`, `ShopCustomer.js`, `ShopCheckout.js`, `MarketingPortal.js`, `Employees.js`).
 
-**Decisions the plan does not list**, for the user:
+**Decisions from this read**
 
-1. An internal flag on `CommunicationEvent` (proposed `isInternal`) so the legacy notes' `internalNote` has a place.
-2. Whether `CommunicationEvent` is an exception to the organization rule (proposed: yes).
-3. The five further unused entities: commented out like the two on the list?
-4. `PartyIdentification` to a sequenced id: the first pass proposed it; this read confirms, and it is a legacy key.
-5. `RecordContent.contentLocation` as `text-long`, and the registry columns `parentEntityField`, `contentEnumTypeId`,
-   `contentPath`.
-6. Whether the party's uploaded files move to `RecordContent`, leaving only the typed slots in `PartyContent`.
-7. `PartyContactMech.allowSolicitation`: derived from `PartyConsent` only, with the ETL writing consent rows.
-8. The package of the record convention's entities (`RecordLinkType`, `RecordFollower`, `ConfidentialRecordType`,
-   `CommunicationEventRecord`, and now `RecordContent` and a tag): they are in `mantle.party.communication` and serve
-   every domain. A package cannot change later.
-9. How the party search document finds a party by its notes once they are events.
+- Use `audienceEnumId` (R12) for notes. Keep `CommunicationEvent` outside D1 (#28).
+- Apply R2 for retirements and #1 for identification ids. Keep the package split in R3.
+- Move party uploads under #25, map consent under #26 and update search under #42.
 
 **Not checked:** whether a past `asOf` reaches the segment evaluation; the code paths of `FormSubmission.requestKey` and
 `FormInvitation.invitationKey`; `PurchaseApprovals.js` (the Order read's); the six `Proj*` setting types not read; the

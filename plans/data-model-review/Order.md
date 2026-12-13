@@ -8,37 +8,37 @@ file name is unique (`order/SalesApprovals.js` is `service/mantle/order/SalesApp
 
 ## 1. Summary
 
-- Confirmed: natural keys for five of the dated associations; a sequenced id for `PurchasePolicy` and
-  `WarehousePolicy`; `OrderNote` and `FacilityNote` to communication events; `ReturnContent`,
-  `SalesOpportunityContent` and `FacilityContent` into `RecordContent`; the four unused candidates, and eight more
-  entities that nothing writes.
-- Changed: `SalesOpportunityParty` is an exception (forecasts and pipeline reports read the owner as of a past time)
-  and gets a sequenced id. `OrderDecision` is not a legacy model beside a new one: no Java service wrote it, the port
-  adopted it for Sales approvals, so its conversion has no real ETL. `ReturnAuthorizationDecision` is half approval,
-  half event log.
+- Use period ids for facility memberships, dated sales links and return assignments.
+  Move order and facility notes to events, plain files to RecordContent and policy rows to sequenced ids.
+- Forecasts and pipeline reports read the owner as of a past time. Preserve every `SalesOpportunityParty`
+  period. Map any Java `OrderDecision` rows for historical reference. Split approval facts from events in
+  `ReturnAuthorizationDecision`.
 - Dropped: `ProductStoreApprove` as a parallel of `SalesApprovalPolicy` (it registers validation services, it is not
   an approval rule), and the claim that operation keys without a unique index can race here (each stands on the
   `PostingOperation` receipt).
-- Largest work: the one approval model (six entities here, three different meanings of "step" and three types of
-  revision); `organizationPartyId` on `OrderPart`, `ReturnHeader` and `Shipment` (the rule for an order between two
-  internal organizations is a decision, [6](#6-fields)); an `OrderRecurrence` extension; the notes (34 service
-  mentions of `OrderNote`, one of them an idempotency check by text search).
+- Split orders by seller, one of them the lead that carries the shared payment (§6). Preserve payment and shipment
+  allocations.
+  Include the six approval entities, recurrence and notes. One of the 34 service references to `OrderNote`
+  uses text search to detect retries.
 
 ## 2. Keys
 
 ### Dated associations (Q1)
 
-| Entity | Key now | Natural key | Exception | Evidence |
+| Entity | Key now | Business match | Target key or treatment | Evidence |
 |---|---|---|---|---|
-| `FacilityContactMech` (legacy) | `[facilityId, contactMechId, contactMechPurposeId, fromDate]` | `[facilityId, contactMechId, contactMechPurposeId]` | No | A change expires the row and makes one for a new `contactMechId`, a new key (`facility/ContactServices.xml:261-293`, `336-366`, `407-442`); every read is "in effect now" (`facility/ContactServices.xml:29-191`). |
-| `FacilityParty` (legacy) | `[facilityId, partyId, roleTypeId, fromDate]` | `[facilityId, partyId, roleTypeId]` | No | Read only as of now: booking approvers (`work/ResourcePolicy.js:127-128`, `work/MaintenanceSettings.js:406-407`), the custodian of a vendor-custody facility (`shipment/Transfers.js:46`). Five views join it (four in `entity/facility/FacilityViews.xml`, and `ProductPriceAndFacilityParty` in `entity/product/`); three more join `FacilityContactMech`. |
-| `FacilityFeature` (new) | `[facilityId, featureEnumId, fromDate]` | `[facilityId, featureEnumId]` | No | One open row is enforced (`facility/FacilitySetup.js:377`); readers list or read now (`mr-boss/service/ironstone/maintenance/Resources.js:354`, `work/ResourcePolicy.js:907`). |
-| `SalesOpportunityParty` (legacy) | `[salesOpportunityId, partyId, roleTypeId, fromDate]` | `[salesOpportunityId, partyId, roleTypeId]` | **Yes**: `salesOpportunityPartyId` | The owner and team of a deal are read as of a past time: `sales/SalesForecasts.js:214-223` (`ownedAt`), `232-237`; `sales/SalesPipelineReports.js:110-118` (`idsWith`), `211-222` (`peopleAt`). A deal handed A, B, A needs both of A's periods as rows, or those reports read the audit log. |
-| `SalesLeadSourceBinding` (new) | `[dataSourceId, organizationPartyId, fromDate]` | `[dataSourceId, organizationPartyId]` | No | Read as offered now (`sales/SalesSettings.js:516`, `581`). |
-| `ReturnParty` (new) | `[returnId, partyId, roleTypeId, fromDate]` | `[returnId, partyId, roleTypeId]` | No | One role in use (`Assignee`), read as current (`order/ReturnPolicies.js:144`). |
-| `FacilityGroupMember`, `PartyCarrierAccount` (legacy) | date in key | | | Unused; commented out ([5](#5-unused-entities)). |
+| `FacilityContactMech` (legacy) | `[facilityId, contactMechId, contactMechPurposeId, fromDate]` | `[facilityId, contactMechId, contactMechPurposeId]` | `facilityContactMechId` | A change expires the row and makes one for a new `contactMechId`, a new key (`facility/ContactServices.xml:261-293`, `336-366`, `407-442`); every read is "in effect now" (`facility/ContactServices.xml:29-191`). |
+| `FacilityParty` (legacy) | `[facilityId, partyId, roleTypeId, fromDate]` | `[facilityId, partyId, roleTypeId]` | `facilityPartyId` | Read only as of now: booking approvers (`work/ResourcePolicy.js:127-128`, `work/MaintenanceSettings.js:406-407`), the custodian of a vendor-custody facility (`shipment/Transfers.js:46`). Five views join it (four in `entity/facility/FacilityViews.xml`, and `ProductPriceAndFacilityParty` in `entity/product/`); three more join `FacilityContactMech`. |
+| `FacilityFeature` (new) | `[facilityId, featureEnumId, fromDate]` | `[facilityId, featureEnumId]` | `facilityFeatureId` | One open row is enforced (`facility/FacilitySetup.js:377`); readers list or read now (`mr-boss/service/ironstone/maintenance/Resources.js:354`, `work/ResourcePolicy.js:907`). |
+| `SalesOpportunityParty` (legacy) | `[salesOpportunityId, partyId, roleTypeId, fromDate]` | `[salesOpportunityId, partyId, roleTypeId]` | `salesOpportunityPartyId` | The owner and team of a deal are read as of a past time: `sales/SalesForecasts.js:214-223` (`ownedAt`), `232-237`; `sales/SalesPipelineReports.js:110-118` (`idsWith`), `211-222` (`peopleAt`). A deal handed A, B, A needs both of A's periods as rows, or those reports read the audit log. |
+| `SalesLeadSourceBinding` (new) | `[dataSourceId, organizationPartyId, fromDate]` | `[dataSourceId, organizationPartyId]` | `salesLeadSourceBindingId` | Read as offered now (`sales/SalesSettings.js:516`, `581`). |
+| `ReturnParty` (new) | `[returnId, partyId, roleTypeId, fromDate]` | `[returnId, partyId, roleTypeId]` | `returnPartyId` | One role in use (`Assignee`), read as current (`order/ReturnPolicies.js:144`). |
+| `FacilityGroupMember` | facility, group, start | facility, group | `facilityGroupMemberId` | Retained with its group under R2. |
+| `PartyCarrierAccount` | date in key | | Retire | See §5. |
 
-Services that create a second row for one natural key, and will update the row (new `fromDate`, `thruDate` cleared):
+End by period id and create another on return. Lock the return during reassignment. Resolve the current
+assignee at the action time and verify that A → B → A leaves both periods for A and one active assignee.
+Check the following writers before conversion.
 
 | Service | Where | Case |
 |---|---|---|
@@ -46,7 +46,7 @@ Services that create a second row for one natural key, and will update the row (
 | `store#LeadSource` (the binding) | `sales/SalesSettings.js:558-567` | A source's offer to an organization ended, then offered again. |
 | Return assignee | `order/ReturnPolicies.js:786-796` (`setAssignee`) | An assignee replaced, then assigned again. The return's revision reads `ReturnParty.lastUpdatedStamp` (`order/ReturnPolicies.js:125-129`); an update moves it as a create does. |
 | Booking approver | `work/ResourcePolicy.js:781-786` (`FacilityParty` and `AssetPartyAssignment`) | An approver added; whether one who returns gets a second row was not checked (it turns on `approverRows(resource, true)`). |
-| Opportunity parties | `sales/SalesOpportunities.js:263-279` (`startParty`, `endParty`, `setOnly`) | Stays as it is under the exception; only the key changes. |
+| Opportunity parties | `sales/SalesOpportunities.js:263-279` (`startParty`, `endParty`, `setOnly`) | Keep each assignment under its own id. Verify historical forecasts across a gap. |
 
 `party/ContactServices.xml:732`, `1058`, `1311` create a `FacilityContactMech` for a new contact mechanism: no second
 row. Data: `mr-boss/data/demo/70Sales.xml` has 33 `SalesOpportunityParty` rows and no repeated natural key; the
@@ -63,9 +63,10 @@ demo's five `FacilityFeature` rows (`mr-boss/data/demo/22MaintenanceAssets.xml`)
 | `OrderNote` (legacy) | `[orderId, noteDate]` | Converted (M2) | `update#` and `delete#OrderNote` take `noteDate` (`order/OrderServices.xml:1681-1706`; `mr-marble/screen/SimpleScreens/Order/OrderDetail.xml:160-161`); `order/StoreOperations.js:1289-1292` picks a note date no row of the order has. |
 | `FacilityNote` (legacy) | `[facilityId, noteDate]` | Converted (M2) | `mr-marble/screen/SimpleScreens/Facility/EditFacility.xml:48` updates by key. |
 
-`expectedFromDate` is the name of the optimistic check of every dated settings row (16 service files, 11 BOSS screens
-across domains). With a sequenced id it is the id of the row the form loaded (`expectedPurchasePolicyId`), which is
-also exact where two rows of one owner start in one millisecond.
+The existing `expectedFromDate` check spans 16 service files and 11 BOSS screens across domains.
+Carry the id and original `lastUpdatedStamp` through services and forms. Reject stale corrections even
+when the id stays the same. Lock the schedule scope and recheck affected periods, including a future
+successor inserted since the form loaded.
 
 ### A match dimension or a type in the key (K2)
 
@@ -99,11 +100,19 @@ also exact where two rows of one owner start in one millisecond.
 | Parent | Fields | Extension | Readers and writers | Recommendation |
 |---|---|---|---|---|
 | `OrderHeader` | Twelve `recur*` and `lastOrderedDate`. Legacy: `recurCronExpression`, `lastOrderedDate`, `recurAutoInvoice` (`entity/order/OrderEntities.xml:98-100`). New: `recurTimeZone`, `recurFromDate`, `recurThruDate`, `recurPausedDate`, `recurResumedDate`, `recurAgreementId`, `recurRevision`, `recurFailureDate`, `recurFailureMessage`, `recurOccurrenceDate` (`entity/order/OrderAndPurchaseAndReturnExtensions.xml:219-242`) | `OrderRecurrence [orderId]` for the twelve of a base; `recurOccurrenceDate` is a fact of the generated order and stays on `OrderHeader` beside `parentOrderId` | Written by `order/SalesRecurrence.js` (71 mentions), `order/OrderServices.xml` (22: the worker `create#RecurringOrders` `:2912-2942`, `create#RecurringOrder`, `clone#Order`), `product/ShopSubscriptions.js`, `party/ShopCustomer.js`. Read by `mr-boss/screen/Sales/Agreements/RecurringOrders.xml`, `mr-marble/screen/SimpleScreens/Order/OrderDetail.xml`, `mr-marble/template/order/RecurrenceActions.xml`, `OrderRecurrence.js`. 13 service, 7 screen and template, 10 test files. | Do it. The type value that implies it exists: `orderPurposeEnumId = OrpRecurringTemplate`. It also takes the worker's stamps (`lastOrderedDate`, `recurFailureDate`, `recurFailureMessage`) off the audited order row (D4). The worker's find (`order/OrderServices.xml:2920-2925`) becomes a find on the extension. Three legacy fields move: an ETL row. |
-| `OrderHeader` | `templateDescription`, `templateValidityDays` (`...Extensions.xml:203-206`) | `OrderTemplate [orderId]`, implied by `OrpSalesQuoteTemplate` | `order/SalesQuoteTemplates.js` (11), `mr-boss/screen/Sales/Quotes/QuoteTemplates.xml`, `QuoteTemplateDetail.xml` | Two fields; the Sales design chose "no SalesQuoteTemplate table" (`...Extensions.xml:194-201`). Follow the rule or leave: the user decides. No migration cost either way. |
-| `OrderPart` | `acknowledgedRevision`, `acknowledgementEnumId`, `acknowledgedDate`, `acknowledgementNote` (`...Extensions.xml:93-102`) | `OrderPartAcknowledgement [orderId, orderPartSeqId]` | 5 Mantle service files, 3 BOSS, 4 Marble, 4 tests | Purchase orders only, all four audit-logged, and the design keeps "no acknowledgement record" on purpose (`...Extensions.xml:77-83`). A candidate under the rule; low value. The user decides. |
+| `OrderHeader` | `templateDescription`, `templateValidityDays` (`...Extensions.xml:203-206`) | Keep on `OrderHeader` for `OrpSalesQuoteTemplate` | `order/SalesQuoteTemplates.js` (11), `mr-boss/screen/Sales/Quotes/QuoteTemplates.xml`, `QuoteTemplateDetail.xml` | Keep the existing design. Leave both fields empty on a quote made from the template. |
+| `OrderPart` | `acknowledgedRevision`, `acknowledgementEnumId`, `acknowledgedDate`, `acknowledgementNote` (`...Extensions.xml:93-102`) | Keep on `OrderPart` | 5 Mantle service files, 3 BOSS, 4 Marble, 4 tests | Keep audit history. Only acknowledgment of the current order revision counts. |
 | `OrderItem` | Price provenance: `calculatedUnitAmount`, `priceSource`, `priceOverrideReason`, `priceOverrideUserId`, `priceOverrideDate`, `priceListId`, `priceRuleId`, `productStandardCostId` | None | Every priced line has a `priceSource` (`...Extensions.xml:184-187`); approvals read the override user (`order/SalesApprovals.js:722`); 17 Mantle service files | Stay: general to every line. `priceSource` is a code the code owns: `priceSourceCode`. |
 | `OrderItem` | `promisedDate`, `promisedQuantity`, `salesOrderId`, `salesOrderItemSeqId` (purchase lines) | None proposed | 9 Mantle and 5 BOSS service files, 4 PASS screens | Stay: read with the line in every purchase list. |
-| `ShipmentPackageRouteSeg` | 61 fields, 51 legacy: tracking (6), label with three binary images (8), gateway (9), the same again for a return label (20), amounts (9), delivery proof (4, new), ids | A `ShipmentPackageLabel` with one row per label would hold both halves, and `ShippingGatewayRequest` already records each request for one | 47 service mentions | Not for this release: all but ten fields are legacy and map one to one. The ten new fields follow the legacy pattern (`returnGatewayShipmentId` beside `gatewayShipmentId`). If a label entity is ever wanted it must come before 0.1.0, since moving a meaning later is unsafe: a decision for the user. |
+| `ShipmentPackageRouteSeg` | 61 fields, 51 legacy, including parallel outbound and return groups | `ShipmentPackageLabel` with a sequenced id per issuance | 47 service mentions in the original inventory | Keep routing, package movement and delivery proof on the segment. Retain `ShippingGatewayRequest` per gateway request. |
+
+**Label history.** `Shipping.js:710–730,771–790` clears a refunded outbound label before replacement.
+Changing carriers can also detach a return label without a refund. Keep both facts. Link each issuance
+to its segment, direction, carrier, tracking, cost, gateway ids, files and request history. Use M1 for
+relied-on versions. A reprint or recovered request resolves the original issuance. A replacement creates
+another id. Serialize replacement and verify a failed purchase leaves the earlier history intact.
+Check refund, independent return, manual tracking and replacement (`WarehouseShipping.spec.js:604–654`,
+`ShippoGateway.spec.js:982–1001`).
 
 ## 3. Merges
 
@@ -151,7 +160,7 @@ merge code goes with them.
 | `PurchasePolicy` | `[organizationPartyId, fromDate]` | The key; `changedByUserId`. |
 | `WarehousePolicy` | five parts | The key; `_NA_` scopes; no user field; three families in one row. |
 | `ReturnPolicy` | `returnPolicyId` | A draft is a row with no `fromDate` (`order/ReturnPolicies.js:178-185`); `previousPolicyId` chain; `changeReason` is `text-medium`; no user field; two lists in text ([6](#6-fields)). |
-| `ReturnReasonPolicy` | `returnReasonPolicyId` | It is an organization's view of an enumeration (M9): label, visibility, dates. `customerLabel`, `customerVisible` and the dates go to `OrganizationEnumeration`; `evidenceRequired`, `suggestedResponseEnumId`, `inspectionRequired` to an extension. Read at `order/CustomerReturns.js:85`, `:156`, `order/ReturnPolicies.js:246`, `:525`; written at `:391-394`. |
+| `ReturnReasonPolicy` | `returnReasonPolicyId` | It is an organization's view of an enumeration (M9): label, visibility, dates. M9 dropped the shared entity for such views, so it stays whole. Read at `order/CustomerReturns.js:85`, `:156`, `order/ReturnPolicies.js:246`, `:525`; written at `:391-394`. |
 | `PutawayRule`, `CountSchedule` | sequenced | `previous*Id` chain; no user field; `CountSchedule.blindIndicator` is a Q9 rename. |
 | `SalesApprovalPolicy`, `PurchaseApprovalPolicy` | sequenced | Go to `ApprovalPolicy` (M5). |
 
@@ -200,7 +209,7 @@ revision appends the user who applied it to the Change hold (`order/PurchaseRevi
 reads every hold of the order whose `appliedRevision` is the current revision and splits the list
 (`order/PurchaseApprovals.js:272-280`). So the hold is used as the record of who authored a revision. Three sources
 answer "who authored this revision" here: this list, the audit log, and the requested rows. In the one model that is
-one join entity, `ApprovalAuthor [approvalId, userId]`, written by whatever changes the subject.
+`ApprovalContributor` ([People §3.5](People.md)), written by whatever changes the subject.
 
 ### Operation keys (M6)
 
@@ -239,9 +248,8 @@ approval decisions becomes required.
   placed by and date, comment, released by and date, release comment. They differ in the rest. The order hold has a
   type whose `enumCode` is the permission that releases it (`entity/order/OrderEntities.xml:722-740`), a source,
   `returnStatusId`, `appliedRevision` and the user list; the invoice hold has `reviewDate` and a release request
-  (who, when, note). One `RecordHold` on a record with a type, the six fields and a release request would serve both,
-  with `returnStatusId` and the revision facts in an order extension; `OrderHoldReason` is named in 25 service
-  files and 23 test files, and one view (`StoreOrderHoldView`). Both are new entities, so there is no migration cost.
+  (who, when, note). One hold entity for both was considered and dropped (M9): six fields in common are not one shape.
+  `OrderHoldReason` is named in 25 service files and 23 test files, and one view (`StoreOrderHoldView`).
 - **Repeated billing: what order recurrence does today.** A base is an `OrderHeader` in `OrderApproved` with a
   `recurCronExpression`; a scheduled job (`create#RecurringOrders`, `order/OrderServices.xml:2912-2942`) finds every
   such order not paused. A base that a `StoreRecurringContract` names is handed to the Shop's renewal coordinator
@@ -273,22 +281,22 @@ definitions) and `crates`, and in Moqui Java's `mantle-usl`.
 
 | Entity | Result | Found |
 |---|---|---|
-| `FacilityGroupMember` | **Unused** | Only its definition and `Facility`'s `groups` relationship (`entity/facility/FacilityEntities.xml:81`), which goes with it. |
+| `FacilityGroupMember` | Keep | Preserve the `Facility.groups` relationship and the group's members. |
 | `OrderServiceJobRun` | **Unused** | Only its definition. Java: only the release note that added it. |
 | `ReturnSystemMessage` | **Unused** | Only its definition. |
 | `ShipmentSystemMessage` | **Unused** | Only its definition. |
 
-Others in the domain that nothing writes (the party merge's field map, `party/ContactBookServices.xml:1174-1213`,
-names several and is not a use):
+Others in the domain that nothing writes (the reference check of `delete#Contact`,
+`party/ContactBookServices.xml:1174-1213`, names several and is not a use):
 
 | Entity | Found | Proposal |
 |---|---|---|
-| `PartyCarrierAccount` (legacy, date in key) | Only the merge map (`:1212`). No Java service. | Comment out, as a nineteenth of Q5's list. |
+| `PartyCarrierAccount` (legacy, date in key) | Only that check (`:1212`). No Java service. | Comment out, as a nineteenth of Q5's list. |
 | `OrderDecisionReason` (legacy) | Nothing | Comment out ([4](#4-parallel-legacy-and-new-models)). |
 | `ReturnContactMech` (legacy) | Nothing | Comment out. |
-| `OrderItemParty`, `OrderItemFormResponse` (legacy) | Only the merge map (`:1186`) | Comment out, or keep as the legacy extension points they are: the user decides. |
-| `FacilityGroup`, `FacilityGroupParty` (legacy) | A spec that uses `FacilityGroup` as a record type with no rule (`test/party/RecordVisibility.spec.js:364-365`); the merge map (`:1174`) | With `FacilityGroupMember` gone a group has no members: comment out all three and give the spec another entity. |
-| `PartyNeed` (legacy) | The merge map and a category's delete check (`product/CategoryTree.js:296`) | Comment out. |
+| `OrderItemParty`, `OrderItemFormResponse` | Contact delete check | Keep both extension points under R2. |
+| `FacilityGroup`, `FacilityGroupParty` | Visibility spec and contact delete check | Keep with membership periods. |
+| `PartyNeed` (legacy) | The contact delete check and a category's delete check (`product/CategoryTree.js:296`) | Comment out. |
 | Read but never written by code: `OrderPartTerm` (`clone#Order`, `order/OrderServices.xml:2842`), `ShipmentContactMech` (`other/MapPlaces.js:721`), `FacilityGlAppl` (`other/BudgetServices.xml:95`), `SalesForecastDetail` (`sales/SalesForecasts.js:606`, `:778`: read and checked; its writer was not looked for) | | Keep: filled by data or by an implementer. |
 | `SalesForecast.closedAmount`, `pipelineAmount`, `percentOfQuotaForecast`, `percentOfQuotaClosed` (legacy fields) | "Left unwritten" by design (`entity/sales/ForecastEntities.xml:39-41`) | Mark `deprecated` when F3 exists. |
 
@@ -306,14 +314,97 @@ home for the carrier and its entity.
 
 | Header | Has | How the organization is found today | Rule for `organizationPartyId` |
 |---|---|---|---|
-| `OrderHeader` | Nothing | It is not found on the header. The row filter is on `OrderPart`: vendor or customer in the user's organizations (`data/15-seed-initial/OrganizationFilters.xml:12-13`, `:76`). | See `OrderPart`. The header gets the organization of its first part when that part is made, for lists that read headers alone. A legacy order whose parts have different internal vendors exists in the model; the ETL takes the first part's. |
-| `OrderPart` | `vendorPartyId`, `customerPartyId` | By the `OrgInternal` role: a sales part has an internal vendor and an outside customer (`order/SalesOrders.js:79-83`); a purchase part an internal customer and an outside vendor (`order/PurchaseOrders.js:37-39`, `:83-108`); the legacy services compute both flags (`order/OrderInfoServices.xml:411-413`). Sales reads the organization as `part.vendorPartyId` (`order/SalesApprovals.js:699`), Purchasing as `part.customerPartyId` (`order/PurchaseOrders.js:105`). | The internal vendor, else the internal customer. **Decision needed** for a part whose vendor and customer are both internal: today the filter shows it to both, and neither Sales nor Purchasing accepts it as theirs. Either the part belongs to the seller and the buyer keeps reading it by `customerPartyId` (the filter keeps its second term), or an order between two internal organizations is two orders, as a drop-ship purchase order is paired with its sales order by `OrderItem.salesOrderId` (`entity/order/...Extensions.xml:34-41`). |
+| `OrderHeader` | One display id and grand total | Access currently depends on parts. | One order per internal seller under a stable group reference. Preserve customer and upstream references. |
+| `OrderPart` | Vendor and customer | Sales and Purchasing exclude two internal parties. Generic batch operations allow either permission. | Use the selling organization for a sales order and the internal buyer for an external purchase. Authorize each intercompany action for its side. |
 | `ReturnHeader` | `vendorPartyId`, `customerPartyId` | The same test: `orgPartyId = isVendorOrgInternal ? vendorPartyId : customerPartyId` (`order/ReturnServices.xml:59-65`; again at `:464`, `:834`, `:1453`); a customer return's policy and decisions use `header.vendorPartyId` (`order/ReturnPolicies.js:1096`, `:1161`). Filter at `OrganizationFilters.xml:14-15`. | The internal vendor (a customer return), else the internal customer (a supplier return). |
-| `Shipment` | `fromPartyId`, `toPartyId` | Filter on either (`OrganizationFilters.xml:16-17`); the warehouse code goes by the facility's owner (`facility/FacilityScope.js`). A transfer has one owner on both sides (`entity/shipment/ShipmentAndCarrierExtensions.xml:64-66`). | By type: `fromPartyId` for an outgoing shipment, `toPartyId` for an incoming one, the one owner for a transfer. A shipment between two internal organizations follows the order decision above. |
+| `Shipment` | Parties, facilities and sources | Starts from one part and can add more. | Preserve dispatch and receipt scope per source. Do not infer all owners from one endpoint. |
 | `SalesOpportunity` | `organizationPartyId` (added) | "An audit-logged copy of the effective internal-organization `SalesOpportunityParty` row, kept equal to it" (`entity/sales/NeedAnd...Entities.xml:63-66`) | The column is the record; the `OrgInternal` party row is then redundant and can stop being written. Whether a deal's organization can be changed today was not checked; under the rule it cannot. |
 | `SalesForecast`, `SalesPipeline`, the policies, `SalesQuoteIssue`, `SalesLeadIntake`, `OrderDecision`, `PurchaseApprovalDecision`, `ReturnAuthorizationDecision`, `SupplierPortalResponse` | Have it | | An empty `SalesPipeline.organizationPartyId` means "shared by the instance" (`:155-158`): the one place here where empty has a meaning. |
 | `StoreCartAccess`, `StoreCheckout` | `productStoreId` | The store's organization | Add it: a checkout is a transactional row. |
-| `ShippingGatewayRequest`, `ShipmentPickException`, `ServiceAcceptance`, `SalesQuoteResponse`, `OrderHoldReason` | Parent's id | Through the shipment, the facility or the order | Add it on each, copied from the parent when the row is made. |
+| `ShippingGatewayRequest`, `ShipmentPackageLabel`, `ShipmentPickException`, `ServiceAcceptance`, `SalesQuoteResponse`, `OrderHoldReason` | Parent or shipment sources | Through the shipment, facility or order | Copy an unambiguous owner only for a single scope. For shared shipments enforce dispatch, receipt and seller privileges through the affected sources. |
+
+**Split by seller.** Link the orders by a field of their own. `displayId` and `externalId` have nonunique indexes.
+`parentOrderId` already represents recurrence and drop shipping (`SalesOrders.js:214`, `DropShip.js:222,532`).
+
+**One order of the group is its lead (R29).** There is no entity for the group. The other sellers' orders point to the
+lead.
+
+| | Field | |
+|---|---|---|
+| `OrderHeader` | `leadOrderId`, indexed, `one` | The lead order. Empty on the lead itself and on an order that was not split. Set when the order is made and never changed. A lead never has one, so the link is one level deep. |
+| `Payment` | `isGroupPayment` | Y: for every order of the group, with `orderId` the lead's. Empty: for the order it names alone, the lead included. |
+
+The lead is the order of the seller the shared payment is paid to, else the order with the first part. Its `displayId`
+and `externalId` are the number the customer sees and an outside system's reference for the orders together. Customer
+and currency are the same on every order of a group. The group's total is the sum of its orders and is not stored. A
+clone, a recurrence and a drop-ship purchase order do not copy `leadOrderId`, which is not `parentOrderId`.
+
+**What the lead must not give away.** The other sellers need three facts of it: the customer's number, what is left of
+the shared payment and whether that money is captured. One service answers them, and it answers the same way to every
+seller. A sibling's seller does not get to read the lead's lines, amounts, notes or parts through the link, and the
+lead's seller does not get to read the siblings'.
+
+**A cancelled lead stays the anchor (R29).** It keeps its number, its place as the lead and the shared payment. Its
+cancel releases only the money that its own lines needed. A shared payment is voided or refunded when no order of the
+group still needs it, so whatever voids the payments of a cancelled order asks for the open siblings first. A lead with
+siblings is not deleted. Test the lead cancelled first, a sibling cancelled first, and all of them.
+
+Every reader of an order's payments must also take the lead's shared ones. They find by `orderId` today:
+
+- `apply#OrderPaymentsToInvoice` (`account/PaymentServices.xml:1039–1077`), the order's payment totals and approval
+  (`:1656–1743`), and the single-payment paths at `:101`, `:400` and `:543`.
+- `order/StoreOperations.js:241`, `:440`, `order/SalesOrders.js:800`, `order/OrderChanges.js:1364`,
+  `order/ShopCart.js:138`, `order/DropShip.js:831` and `order/PurchaseBills.js:30`.
+
+One function answers "the payments of this order, with what is left of each", and they all call it. On the lead it
+says what of a shared payment is spoken for by the siblings, so the lead does not read all of it as its own.
+
+**Capture of a shared payment is per shipment (R30).** `apply#OrderPaymentsToInvoice` captures the whole authorization
+at the first invoice today (`:1068–1074`), which takes the money for goods another seller has not shipped. For a
+shared payment:
+
+- Where the gateway allows several captures of one authorization, capture the amount applied to the invoice. The code's
+  own note says what is missing: a payment captured in part reads as captured whole. Keep each capture as a gateway
+  response with its amount, and derive what is captured from them. A payment stays open for capture until its amount is
+  reached or its authorization ends.
+- Where it allows one, capture in full at the first shipment. The rest is unapplied credit on the shared payment until
+  the other seller invoices.
+- An authorization that expires with part uncaptured is authorized again for the rest. A refusal holds the order that
+  needed it and tells its seller, and does not touch the goods already paid for.
+
+Whether the gateway allows it is a typed setting on the gateway's configuration. An order that was not split keeps
+today's capture. Test two captures, a retry of one, an expiry between them, and a refund after the second.
+
+Keep parts for different customers of one seller with independent credit holds (`AccountingCredit.spec.js:377–410`).
+Keep the all-parts visibility guard in `CustomerOrders.js:52–67`. Check both organization filters, direct detail
+reads, and the permissions in `OrderServices.xml:1588–1606`, `SalesOrders.js:79–83` and `PurchaseOrders.js:83–113`.
+The filters today are on `OrderPart`, whose vendor and customer they compare. `OrderHeader.organizationPartyId` gets
+one of its own, since a filter applies only to the entity it names.
+
+Keep the shared payment balance on the lead's shared payment (R26). Preserve explicit allocations and applications.
+Serialize consumption by locking the payment, and count each invoice application once. An application to the seller
+that did not receive the payment posts due-to and due-from ([Accounting
+§6.1](Accounting.md#61-the-organization-d1-q7)). A $30 payment on a $60/$40 split stays available once. Applying $20
+leaves $10 across both sellers. Reverse only the specific application. Cancel one order without cancelling another or
+releasing its allocated funds.
+
+Prorate unassigned shared discounts and charges by eligible line value. Use currency precision and a
+deterministic residual rule, for example largest remainder with stable source line order for ties.
+A shared $10 discount splits $6/$4. Preserve allocated amounts for returns. Flag ambiguous ownership
+or a zero allocation basis during migration. Keep the original authorization (`PaymentServices.xml:1039–1077`).
+
+**Shipment sources.** `ShipmentServices.xml:602–614,700–725` allows additional parts. Check route and consignee
+compatibility. Keep each source line's seller, order, part, item, quantity, stock owner and dispatch and
+receipt responsibilities. Enforce access by source even on a shared shipment. Resolve bill-to and book
+date per source (`ShipmentInfoServices.xml:841–868`,
+`account/InvoiceServices.xml:1245–1310`). Preserve one consolidated shipment without multiplying labels or
+issuances. Preserve both drop-ship records even with identical tracking (`DropShip.spec.js:418–440`).
+Warehouse transfers still require a common owner (`shipment/Transfers.js:110–119`).
+
+**Approval scope.** A quote's free-line notice covers only its named steps. A later discount rule still blocks
+release until separately satisfied (`SalesQuoteApprovals.spec.js:503–539`). Keep rule-specific line authors,
+revision, price basis and relevant cost evidence private. Verify current eligibility and unexpired distinct votes
+for purchase approvals. See [People](People.md) for step identity.
 
 ### Lists of ids in text (D2)
 
@@ -337,7 +428,7 @@ home for the carrier and its entity.
 |---|---|---|
 | `OrderHeader.grandTotal`, `remainingSubTotal`, `OrderPart.partTotal` (legacy) | The order services, in the writer's transaction | Keep. |
 | `OrderHeader.lastOrderedDate`, `recurFailureDate`, `recurFailureMessage` | The recurrence job, on an audited order row | Move with `OrderRecurrence` (K5). |
-| `FacilityLocation.lastCountDate`, `ProductFacility.lastCountDate` | `post#Count` (`entity/facility/FacilityExtensions.xml:32-40`) | `ProductFacility` is an audited reorder rule with a `changeReason`: the stamp belongs in a companion or is read from the last posted count. Small; the user decides. |
+| `FacilityLocation.lastCountDate`, `ProductFacility.lastCountDate` | `post#Count` (`entity/facility/FacilityExtensions.xml:32-40`) | `ProductFacility` is an audited reorder rule with a `changeReason`: the stamp belongs in a companion or is read from the last posted count. Decided (R36): `ProductFacility`'s is read from the last posted count and the field goes. `FacilityLocation`'s stays. |
 | `StoreCartAccess.lastActivityDate`, `StoreCheckout.placementTries` | The shopper's actions; the placement | Keep: the row exists for this state. |
 | `SalesQuoteIssue.contentLocation` | A copy of its `OrderContent`'s location (`entity/sales/NeedAnd...Entities.xml:448-450`) | Keep: read without the content entity by design. |
 
@@ -359,20 +450,25 @@ home for the carrier and its entity.
 
 | Java entity and key | MR entity and key | How a row maps |
 |---|---|---|
-| `FacilityContactMech [facilityId, contactMechId, contactMechPurposeId, fromDate]` | The same without `fromDate` | The row in effect, else the latest; earlier periods as audit rows. |
-| `FacilityParty [facilityId, partyId, roleTypeId, fromDate]` | The same without `fromDate` | As above. |
-| `SalesOpportunityParty [salesOpportunityId, partyId, roleTypeId, fromDate]` | `[salesOpportunityPartyId]` | One to one; the id generated, or derived from the old key if the load must be repeatable. |
-| `FacilityGroupMember`, `OrderServiceJobRun`, `ReturnSystemMessage`, `ShipmentSystemMessage`, `PartyCarrierAccount`, `ReturnContactMech`, `PartyNeed`, `FacilityGroup`, `FacilityGroupParty`, and `OrderItemParty`, `OrderItemFormResponse` if decided | Commented out | Rows left behind. |
-| `OrderDecision [orderId, decisionDate]` | `Approval`, `ApprovalDecision` | A row becomes an approval of the order with one decision: `decisionByPartyId`, `decisionDate`; `statusId` and `approvedAmount` in the Sales extension; no policy, no revision. Expected empty in most databases. |
-| `OrderDecisionReason` | None | Left behind (a reason enumeration has no field in the new decision; if rows exist, its description is appended to the decision's reason). |
-| `OrderNote [orderId, noteDate]` | `CommunicationEvent` with `CommunicationEventRecord` on `mantle.order.OrderHeader` | `noteText` to the body, `noteDate` to the entry date, `userId` to the author's party, `internalNote` to the event's internal marker. |
-| `FacilityNote [facilityId, noteDate]` | The same on `mantle.facility.Facility` | `noteText`, `noteDate`, `userId`; internal. |
-| `FacilityContent [facilityContentId]` | `RecordContent` | `recordEntityName` `mantle.facility.Facility`, `recordId` the facility; `facilityContentTypeEnumId` to `contentTypeEnumId`; the id kept. |
+| `FacilityContactMech`, `FacilityParty`, `FacilityGroupMember` | Period ids | Map the full old keys including start, role or purpose and keep each interval. |
+| `SalesOpportunityParty [salesOpportunityId, partyId, roleTypeId, fromDate]` | `[salesOpportunityPartyId]` | One to one; persist the assigned id in the source key map. |
+| `OrderServiceJobRun`, `ReturnSystemMessage`, `ShipmentSystemMessage`, `PartyCarrierAccount`, `ReturnContactMech`, `PartyNeed` | Retire | Count excluded rows. Retain the group and item extensions in §5. |
+| `OrderDecision [orderId, decisionDate]` | `Approval`, historical step and decision | Keep party, date, status and approved amount. Preserve missing revision and policy as unknown. Resolve seller scope before attaching. |
+| `OrderDecisionReason` | Retire | Preserve the source reason and its description on the mapped decision. Flag unmatched reasons. |
+| `OrderNote [orderId, noteDate]` | `CommunicationEvent` with `OrderCommunicationEvent`, the order's own join, which `link#CommunicationEventRecord` writes and the unlink removes (`party/CommunicationServices.xml:3348`, `:3391`) | `noteText` to the body, `noteDate` to the entry date, `userId` to the author's party, `internalNote` to the event's audience (R12). |
+| `FacilityNote [facilityId, noteDate]` | `CommunicationEvent` with `CommunicationEventRecord` on `mantle.facility.Facility`, which has no join of its own | `noteText`, `noteDate`, `userId`; internal. |
+| `FacilityContent [facilityContentId]` | `RecordContent` | `recordEntityName` `mantle.facility.Facility`, `recordId` the facility; `facilityContentTypeEnumId` to `contentTypeEnumId`; allocate and map the new id to avoid collisions. |
 | `OrderHeader.recurCronExpression`, `lastOrderedDate`, `recurAutoInvoice` | `OrderRecurrence [orderId]` | A row for each order with a `recurCronExpression`; the three fields copied. |
-| `OrderPart`, `ReturnHeader`, `Shipment`, `OrderHeader` (no organization) | `organizationPartyId` added | Derived by the `OrgInternal` role as in [6](#6-fields); empty where neither party is internal. |
-| `ProductStoreApprove`, `OrderContent`, `ShipmentContent`, `ShipmentPackageRouteSeg`, `ReturnItemBilling` | Unchanged | One to one; `OrderContent.contentHash` (12, #53) empty. |
+| `ShipmentPackageRouteSeg` by shipment, package and route segment | Segment plus `ShipmentPackageLabel` | Map each populated issuance by source key and direction. Preserve tracking, gateway ids, amounts, refund status and image variants. Distinguish a manual tracking code from an issued label. Flag missing evidence and never purchase a label during import. |
+| `ReturnParty` where supplied by an extension | `returnPartyId` | Map the complete role key including start. Preserve end dates and references across reassignment. |
+| `OrderHeader`, parts and items | Seller orders linked by `leadOrderId` where there is more than one seller | The lead keeps the Java order's `orderId`, `displayId`, `externalId` and payments. It is the order of the seller the payments went to, else the one with the first part. A payment of the whole order gets `isGroupPayment` Y, and one that names a part goes to that part's order. Map by source order, seller and old part or line. Rewrite billing, returns, content, approvals, allocations and shipment sources. Resolve ambiguous header links explicitly. |
+| `ReturnHeader`, `Shipment` | Scope per §6 | Check original order links, owner and actual movement. Preserve separate sales and purchase histories. |
+| `ProductStoreApprove`, `OrderContent`, `ShipmentContent`, `ShipmentPackageRouteSeg`, `ReturnItemBilling` | Preserve source facts | Remap affected references, preserve issued files and distinguish first observation from original evidence (§6, M1). |
 
 ## 8. Size of the work
+
+Re-estimate seller splits, common references, part allocations, source-line access and carrier retries.
+The original file counts below measure references and include paths already fixed where noted.
 
 Files that name the entities or fields of each change, outside the definitions and the plans (a name match, so an
 upper bound for the common words).
@@ -380,15 +476,15 @@ upper bound for the common words).
 | Change | Entities | Service and script | Screen and template | Data | Test |
 |---|---|---|---|---|---|
 | Dated association keys (`FacilityContactMech`, `FacilityParty`, `FacilityFeature`, `SalesOpportunityParty`, `SalesLeadSourceBinding`, `ReturnParty`) | 6, and 8 views | 45 | 2 | 5 | 28 |
+| Label extraction | Segment plus issuance rows | Recount gateway, tracking and refund callers | Printing and returns | Map both directions | Reprint, refund, replacement, carrier change |
 | Settings keys (`PurchasePolicy`, `WarehousePolicy`) | 2 | 42 | 5 | 4 | 30 |
 | Approvals (`OrderDecision`, `OrderDecisionReason`, the two policies, the two other decisions) | 6 | 24 | 4 | 2 | 12 |
 | Notes (`OrderNote`, `FacilityNote`) | 2 | 18 | 5 | 0 | 10 |
 | Content (`ReturnContent`, `SalesOpportunityContent`, `FacilityContent`) | 3 | 10 | 3 | 0 | 5 |
 | Key names (six entities) | 6 | 39 | 3 | 1 | 48 |
-| `OrderRecurrence` (13 fields) | 1 new | 13 | 7 | 0 | 10 |
-| Holds into one (`OrderHoldReason` side) | 1, and 1 view | 25 | 2 | 0 | 23 |
-| Unused entities commented out | 5 to 11 | 1 (the merge map) | 0 | 0 | 1 |
-| The organization column | 4 headers, about 8 new entities | The create services of each header (not counted); the 175 service files that name `vendorPartyId` keep working | | 2 filter sets | |
+| `OrderRecurrence` (12 fields on the base) | 1 new | 13 | 7 | 0 | 10 |
+| Unused entities commented out | 5 to 11 | 1 (the contact delete check) | 0 | 0 | 1 |
+| Organization scope | Re-estimate grouping, allocations, ownership and source joins | Include shared payment lookup and cancellation | Portal and order lists | Both filter sets | Mixed seller, hold, transfer and drop ship |
 
 ## 9. Corrections to the first pass
 
@@ -398,7 +494,7 @@ upper bound for the common words).
    content is in M5.
 2. **`OrderDecision` as "the target of a `one` relationship"** (K1): only from `OrderDecisionReason`, which nothing
    writes.
-3. **`SalesOpportunityParty` is an exception** to Q1, not a plain dated association: two reports read past periods.
+3. **`SalesOpportunityParty` needs periods.** Two reports read past assignments.
 4. **`PartyCarrierAccount` is unused** and is missing from the list of eighteen; seven more legacy entities here
    have no writer ([5](#5-unused-entities)).
 5. **`OrderHeader` has twelve `recur*` fields, not eleven**, plus `lastOrderedDate`; one of the twelve

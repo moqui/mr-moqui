@@ -129,7 +129,7 @@ Seed `NotificationTopic` rows in the component:
 | T3 | MR Moqui |
 |---|---|
 | **Usage** page (sidebar, palette, `mod+u`) | `/qapps/code/Usage`. |
-| Combines Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi, Muse Code and Cursor history from connected environments | `AgentHarnessUsageDaily` per host, plus the native engine's `LlmUsageDaily`. Linked environments add theirs through the peer link ([13 §6](13-Servers-Linking.md#6-peer-links)). |
+| Combines Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi, Muse Code and Cursor history from connected environments | `LlmUsageDaily` for both: a row with a `driverEnumId` per host, and the native engine's (Data-Model-Review R31). Linked environments add theirs through the peer link ([13 §6](13-Servers-Linking.md#6-peer-links)). |
 | Token use, cache savings, model breakdown, estimated API-equivalent cost by token type and speed; **Premium** (fast surcharge); **Other** | Same columns. |
 | Cost source providerReported, modelPriced, unpriced; resolution day, hour; source status ok, missing, partial, failed; pricing status fresh, cached, unavailable | Same enums. Hour resolution is computed from run rows, not stored. |
 | Reads native histories (CODEX_HOME, CLAUDE_CONFIG_DIR, GROK_HOME, OpenCode SQLite, Antigravity DBs, Pi and Muse sessions); Cursor reads its API | Job `import#HarnessUsage` per host every 15 min, one reader per driver in `crates/moqui-code/src/usage/`. A reader that fails logs its name; the rest go on. |

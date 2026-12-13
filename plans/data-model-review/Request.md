@@ -17,9 +17,9 @@ Paths are relative to `runtime/components/addon/` unless they start with `crates
 - Audience (R6): a case marks an internal message by the event's type or a `CpServiceInternal` purpose row, tested
   by five copies of one rule; Projects reads the same types the other way. One `audienceEnumId` serves both and files.
 - Status flow: a case workflow can be a `StatusFlow` (nothing reads its rows by another date); the engine's status
-  check ignores the flow. `CaseStatusMapping` is no organization's view; `OrganizationEnumeration` gives little here.
-- Keys: `RequestParty`, `RequirementParty` and `RequestTag` take the natural key; one report counts assignment rows
-  by `fromDate` and moves to the audit log. `Request` and `Requirement` gain `organizationPartyId`.
+  check ignores the flow. `CaseStatusMapping` is no organization's view of an enumeration (M9 dropped that merge).
+- Preserve dated assignments and tags by period id. Count actual assignments. Keep organization scope on
+  requests and requirements, subject to the confidential case rule in §6.
 - Request's 14 added fields: 12 to `OrderChangeRequest [requestId]`, one to `WarrantyClaim`, `senderVerified` stays.
 - Approvals: `OrderChangeDecision` maps cleanly; `WarrantyDecision` is an assessment, not an approval.
 - Unused: of the six named only `RequirementBudgetAllocation`; five fields have no reader or no writer.
@@ -29,20 +29,18 @@ Paths are relative to `runtime/components/addon/` unless they start with `crates
 
 ### Dated associations (Q1)
 
-| Entity | Key now | Natural key | Exception | Evidence |
+| Entity | Source key | Business match | Target or treatment | Evidence |
 |---|---|---|---|---|
-| `RequestParty` (legacy) | `[requestId, partyId, roleTypeId, fromDate]` | `[requestId, partyId, roleTypeId]` | By the test, yes for the role `Assignee` on one reader; proposed no, with that reader moved (below) | Every read but one is of current rows: the `date-filter` and `currentRows` reads of `Cases:82`, `req/Sla.js:78`, `:1258`, `req/Channels.js:425-482`, `boss-cs/Cases.js:228` (`thruDate` null). The one read by another date: `boss-cs/Reporting.js:650-658`, the case volume report's "assignments made", counts `Assignee` rows whose `fromDate` is in the period (`:706-709`). A case passed from A to B and back to A is three rows today and would be two. Two reads take every row for its stamp, not its dates, and work with one row per key (`Cases:351-356`, `boss-cs/Cases.js:265-271`). No data file has two rows for one key (34 top-level rows of the components' `data/`; nested rows not checked). |
-| `RequirementParty` (legacy) | `[requirementId, partyId, roleTypeId, fromDate]` | `[requirementId, partyId, roleTypeId]` | No | Written by `req/PurchaseRequests.js:518`, `mr-mantle/service/mantle/product/SupplyPlanning.js:1006`, `mr-mantle/service/mantle/work/ProductionSubcontracts.js:141-158`, `:204`. Read as current (`SupplyPlanning.js:1709`) or with no date at all (`:1692`, `:1769`, the first row of any date). Nothing reads by a date. |
-| `RequestTag` (new) | `[requestId, tagEnumId, fromDate]` | `[requestId, tagEnumId]`, or a row of the record tag (section 3) | No | One writer, `set#CaseTags` (`Cases:696-720`). Readers take current rows (`Cases:706`, `req/Assignment.js:206`, `boss-cs/Cases.js:233`); `boss-cs/Cases.js:372` and `:736` not read. |
+| `RequestParty` (legacy) | `[requestId, partyId, roleTypeId, fromDate]` | `[requestId, partyId, roleTypeId]` | `requestPartyId` | Every read but one is of current rows: the `date-filter` and `currentRows` reads of `Cases:82`, `req/Sla.js:78`, `:1258`, `req/Channels.js:425-482`, `boss-cs/Cases.js:228` (`thruDate` null). The one read by another date: `boss-cs/Reporting.js:650-658`, the case volume report's "assignments made", counts `Assignee` rows whose `fromDate` is in the period (`:706-709`). A case passed from A to B and back to A is three rows today and must remain three. Two reads take every row for its stamp, not its dates, and work with one row per key (`Cases:351-356`, `boss-cs/Cases.js:265-271`). No data file has two rows for one key (34 top-level rows of the components' `data/`; nested rows not checked). |
+| `RequirementParty` (legacy) | `[requirementId, partyId, roleTypeId, fromDate]` | `[requirementId, partyId, roleTypeId]` | `requirementPartyId` | Written by `req/PurchaseRequests.js:518`, `mr-mantle/service/mantle/product/SupplyPlanning.js:1006`, `mr-mantle/service/mantle/work/ProductionSubcontracts.js:141-158`, `:204`. Read as current (`SupplyPlanning.js:1709`) or with no date at all (`:1692`, `:1769`, the first row of any date). Nothing reads by a date. |
+| `RequestTag` (new) | `[requestId, tagEnumId, fromDate]` | `[requestId, tagEnumId]`, or a row of the record tag (section 3) | `recordTagId` after the merge | One writer, `set#CaseTags` (`Cases:696-720`). Readers take current rows (`Cases:706`, `req/Assignment.js:206`, `boss-cs/Cases.js:233`); `boss-cs/Cases.js:372` and `:736` not read. |
 
-**The `Assignee` reader.** The same report takes its other counts from the audit log: resolved, reopened and
-cancelled cases are status changes read through the view `CaseStatusChange` over `EntityAuditLog` (`Views:225-228`,
-`boss-cs/Reporting.js:567-570`). Proposed: `RequestParty` takes the natural key, `fromDate` and `thruDate` are
-audit-logged as Q1 asks, and "assignments made" reads the audit rows of `RequestParty.fromDate` as status changes are
-read. The other way is a sequenced `requestPartyId` for the whole entity, which every role pays for one count. A
-decision for the user (section 9). `WorkEffortParty` should take the same answer (the Work read's).
+**Assignments made.** Count Assignee periods by start (`boss-cs/Reporting.js:650–658,706–709`).
+A to B to A gives three assignments. Correcting the start of one assignment leaves three. Keep the audit
+counts for status changes separate. Index the role and start for the report, and request, role and validity
+for current reads. Check a gap and a future assignment. Exclude confidential cases from unauthorized views.
 
-Services that make a second row for one natural key and will update the row instead:
+On return, create a new period. Resolve updates and ends by id. Check these writers:
 
 | Entity | Service | Path and line | When a second row is made |
 |---|---|---|---|
@@ -63,7 +61,7 @@ Creates on a request just made, which make no second row and only lose the `from
 `create#Request` with `customerPartyId` and `clientPartyId` both set to one party writes the same key twice in one
 call (`ReqSvc:62-65`), a key violation today and after.
 
-Two reads that take one row of a role with no date filter and will be right only with one row per key:
+Use an effective-date filter and enforce the expected role cardinality before taking a single row in
 `ReqSvc:1373` (`Reporter`, `.one()` on a partial key) and `SupplyPlanning.js:1769` (`OrgInternal`, first row).
 
 ### Dated settings rows and events keyed by their time
@@ -79,7 +77,7 @@ policies). One event is keyed by its time:
 
 | Entity | Key | One row per value a rule of the business? | Proposed |
 |---|---|---|---|
-| `RequestParty`, `RequirementParty` | `[..., partyId, roleTypeId]` | Yes: a role is held or not. | Keep the role in the key. |
+| `RequestParty`, `RequirementParty` | `[..., partyId, roleTypeId]` | Each role can recur. | Index role with the business match and dates. Identify each period by id. |
 | `ServiceLevelPolicy` (new) | `[serviceLevelPolicyId]`; dimensions `requestCategoryId`, `requestTypeEnumId`, `customerPartyId`, `agreementId` as fields | The one real "most specific row" table of the domain, and already in the proposed form: `selectPolicy` filters the rows in effect and ranks them (`req/Sla.js:150-161`). | As is. |
 | `ServiceRoute`, `ServiceAssignmentRule`, `ServiceKnowledgeSource` | sequenced ids, the scope as fields | The same form (a source by the longest `pagePathPrefix`, `SupEnt:575-576`). | As is. |
 | `ServiceLevelTarget` | `[serviceLevelTargetId]`, with `serviceLevelPolicyId` and `priorityBandEnumId` | One target per band of a policy row (`targetOf` takes the first, `req/Sla.js:163`). | `[serviceLevelPolicyId, priorityBandEnumId]` would be the honest key; left, since a sequenced id is safe. Its own `fromDate` and `thruDate` repeat its policy row's ("dated with it") and can go. |
@@ -88,7 +86,7 @@ policies). One event is keyed by its time:
 
 ### Key names shared with an unrelated entity (K3)
 
-All new entities; no ETL.
+All new entities. No Java conversion needed.
 
 | Entity | Key now | Shared with | New name |
 |---|---|---|---|
@@ -201,7 +199,7 @@ three rules.
 | Value | Meaning | Today |
 |---|---|---|
 | `AudInternal` | The organization's own people who see the record. | A `Comment`; a `CpServiceInternal` purpose; `internalNote` `Y`; `CfaInternal`; `SkaInternal`; `RqCntInternal`. |
-| `AudCustomer` | Also the record's outside party, by the record's own rule: a case's customer side, a project's client contacts, an order's customer. | A mail, call or web message with the customer; `internalNote` `N`; `CfaCustomer`; `SkaCustomer`; the six customer content types. |
+| `AudExternal` | Also the record's outside party, by the record's own rule: a case's customer side, a project's client contacts, an order's customer. | A mail, call or web message with the customer; `internalNote` `N`; `CfaCustomer`; `SkaCustomer`; the six customer content types. |
 | `AudPublic` | Anyone who can reach the record's public page. | `SkaPublic`. No event on a case is public today. |
 
 Rules that make one field serve case messages and legacy notes:
@@ -210,16 +208,39 @@ Rules that make one field serve case messages and legacy notes:
    internal, so a writer that forgets it fails closed.
 2. The value says how far the entry may go, not who exactly: who the outside party is stays the record's rule
    (`customerSide` for a case, `get#ClientRecordVisibility` for a project). A drop-ship supplier reads an order's
-   non-internal notes (the Order read), so the middle value's name is narrower than its use: a point for the user.
+   non-internal notes (the Order read), so the middle value is named external, not customer (R12).
 3. A note is a `Comment` with `AudInternal`, a reply to the customer an `Email`, `Phone` or `WebSite` event with
-   `AudCustomer`, a call logged as internal a `Phone` event with `AudInternal` (the `CpServiceInternal` purpose goes).
-   A status update for a client is `StatusUpdate` with `AudCustomer`. The five copies of the type rule become one
+   `AudExternal`, a call logged as internal a `Phone` event with `AudInternal` (the `CpServiceInternal` purpose goes).
+   A status update for a client is `StatusUpdate` with `AudExternal`. The five copies of the type rule become one
    condition on the field, and the type keeps its own meaning: the channel.
 4. Whether an event is a response for the service levels stays its own rule (`notResponses`, `req/Sla.js:44`,
    `CpAcknowledgement`): an acknowledgement is customer-visible and still no response.
 5. `RecordContent`, `DbFormField`, `FormPurpose.fieldAudienceEnumId`, `ServiceKnowledgeSource` and
    `CaseRelationItem` use the same enumeration; `CaseFieldAudience` and `ServiceKnowledgeAudience` go. The relation
    item's value stays a snapshot (the event and the file are referenced, not copied, `SupEnt:798-800`).
+
+#### The audience on existing events
+
+An empty value reads as internal, so on the day the readers move to the field every event without one disappears from
+customers and clients. Fill it once, before any reader changes, for the imported events and for those the import makes:
+
+1. An event of a case takes today's case rule (`req/CaseRelations.js:133-140`): not an internal type and no
+   `CpServiceInternal` purpose is `AudExternal`, else `AudInternal`.
+2. An event of a project takes today's project rule (`get#ClientRecordVisibility`, `CommSvc:1981-1984`): never a
+   `Comment`; a message from or to a client's party, and a status update posted for the client, is `AudExternal`.
+3. An event on records of both kinds, which the two rules read differently (B11), takes `AudExternal` only where both
+   let the outside party see it. It is reported, and a person decides.
+4. Any other event, whose outside parties see it by being its from or to party or a `CommunicationEventParty`, takes
+   `AudExternal` where such a party is not internal.
+5. What no rule settles is `AudInternal` and reported with its record.
+
+`WorkEffortUpdate.clientVisible` is the same fact under another name: whether a status update is for the client
+(`work/ProjectServices.xml:364`, `:2575`, `:2835`). It becomes the audience of the update and of its event.
+
+The client's row filters change in the same step (`mr-boss/data/BossSetupData02Projects.xml:37-43`):
+`BOSS_PROJECT_CLIENT_CE` and `BOSS_PROJECT_CLIENT_CE_NOTE` add the audience to the party condition, and
+`BOSS_PROJECT_CLIENT_WEU` reads it in place of `clientVisible`. So does every service that makes an event. Compare what
+a customer, a client contact and a drop-ship supplier see before and after, record by record.
 
 The conversion of a `RequestNote` row: a `CommunicationEvent` of type `Comment`, `contactMechTypeEnumId`
 `CmtWebForm`, `statusId` `CeSent` (as `add#RequestComment` writes, `ReqSvc:411-414`), joined by `RequestCommEvent`;
@@ -280,12 +301,11 @@ it (the cursor).
 | Readers | `typeOf` (`Cases:111-112`, called at `:178`, `:204`, `:517`; `req/CaseTemplates.js:271`; `req/SupportPortal.js:980`), never with a date; `boss-cs/Cases.js:642`, `:671`, `CustomerService.js:849-856`, `Configuration.js:165`, `Feedback.js:173`, `SupportApp.js:125`, `Channels.js:459` | `mappingFor`, `mappings` (`Cases:304-328`), `req/Sla.js:79-84`, `mr-mantle/service/mantle/other/StatusLabels.js:195-200` |
 | Writer | `save#ServiceRequestType` (`Cases:808-838`) | `save#CaseStatusMapping` (`Cases:845-867`) |
 
-One `OrganizationEnumeration [organizationPartyId, enumId]` would hold one of `ServiceRequestType`'s seven facts (the
-label) and its dates; the other six would be an extension keyed the same. It cannot hold `CaseStatusMapping`: the
-owner is a workflow and the value a status. For this domain the merge is not worth it; if the other domains justify
-the entity, `ServiceRequestType` becomes its extension with the natural key, and loses its dated rows (nothing reads
-it by another date). `publicAvailable` is written and shown in settings and read by no service: what the customer
-pages offer comes from `SupportAppSetting.typeEnumIds` and the queue's offered types (`req/SupportPortal.js:237-239`).
+The shared entity was dropped (M9). One `OrganizationEnumeration [organizationPartyId, enumId]` would have held one of
+`ServiceRequestType`'s seven facts (the label) and its dates; the other six would be an extension keyed the same. It
+cannot hold `CaseStatusMapping`: the owner is a workflow and the value a status. `ServiceRequestType` stays, with its
+dated rows. `publicAvailable` is written and shown in settings and read by no service: what the customer pages offer
+comes from `SupportAppSetting.typeEnumIds` and the queue's offered types (`req/SupportPortal.js:237-239`).
 
 ### Status flow (M9)
 
@@ -336,8 +356,11 @@ What it costs:
    screen, one data file; 5 and 4 service files name the two entities, 1 test.
 
 Verdict: confirmed, as extensions with natural keys and no dates. It removes a workflow made as an enumeration, puts
-the permission of a move where the framework has it, and gives one list of flows. Do it with `Request.statusFlowId`
-and a flow-aware check, or keep the subset rule; `notifyCustomer` is dropped unless a reader is written.
+the permission of a move where the framework has it, and gives one list of flows. R15 settles the check: it reads
+`Request.statusFlowId`, set when the case's profile is made from the organization's service request type, else its
+policy, else the default (`Cases:225`), and kept from then on, as `CaseProfile` keeps it. A request that is no case
+has an empty field and the `Default` flow, so a move that only a case flow has is refused for it. `notifyCustomer` is
+dropped unless a reader is written.
 
 ### Approvals and decisions (M5, Q4, R4)
 
@@ -358,11 +381,11 @@ Mapping to the one model:
   `orderChangeApprovalDays`, `returnExceptionSelfApproval`) become the `ApprovalPolicy` rows of the two subjects.
   `changeSavedByUserIds` is the list of a revision's authors: the model's general answer (the audit log of the
   revision fields, as purchase agreements read it, Party read) serves it, and the field goes.
-- `WarrantyDecision` fits less well. Its outcome has four values where the base has approved or refused; nobody
-  asks for it (an agent decides directly), so no `Approval` waits in anyone's list; and its `approvedByUserId` is
-  not a second approver. Proposed: it is an assessment that stays an entity of its own under the model's field
-  names, and only its two guarded cases (goodwill, an override) become an `Approval` with a real second step if
-  the user wants separation there. A decision for the user.
+- Keep `WarrantyDecision` for the four assessment outcomes. Goodwill or an override granting otherwise
+  unavailable coverage also requires an `Approval` tied to the claim revision and evidence. Require a
+  different eligible approver by default. Only explicit policy for the organization may allow an authorized
+  assessor to approve their own exception. Record the policy and actors. An absent approver follows M5's
+  fallback chain. Never infer a second decision from a legacy `approvedByUserId`.
 - `ArticleFeedback`'s review is a triage of a report: stays as columns.
 - Purchase requests are decided through the order domain's `PurchaseApprovalDecision` with the request as source
   (`req/PurchaseRequests.js`; not read here).
@@ -392,7 +415,7 @@ One name and type for the first six: `operationKey`, `text-medium`.
   organization; no service creates one (the four places that name the type only read it: `Cases:703`,
   `req/SavedReplies.js:231`, `boss-cs/Replies.js:185`, `CustomerService.js:863`). What a record tag in
   `mantle.record` needs to carry `RequestTag`: who set it (`userId`); a removal that keeps the fact ("ended, never
-  deleted", `ReqEnt:336-337`), so `fromDate` and `thruDate` as audited fields on the one row per key; a find by tag
+  deleted", `ReqEnt:336-337`), so keep a separate id and dates for each period, a find by tag
   for a list filter (`boss-cs/Cases.js:372`) and by record for an assignment condition (`AcfTag`,
   `req/Assignment.js:206`); the add, remove and replace modes of the bulk action (`Cases:696-720`); and a tag
   definition with an owner organization, which the enumeration cannot give. `SavedReplyAction.tagEnumId` and the
@@ -413,7 +436,7 @@ One name and type for the first six: `operationKey`, `text-medium`.
 |---|---|---|---|---|
 | Notes on a request | `RequestNote`: seven service writers, one screen | A `Comment` event by `RequestCommEvent`: `add#RequestComment` | No. The timeline merges both (`CommSvc:2303`). | Converted by the ETL and commented out (Q3). |
 | A requirement and what covers it | `RequirementOrderItem`: written for the sales lines whose demand a requirement is (`SupplyPlanning.js:1013-1026`), read as that (`SupplyPlanningRoutes.js:73`, `mr-mantle/service/mantle/order/PurchasePegs.js:4-5`), and lowered by a purchase line as "the Requirement allocation" (`mr-mantle/service/mantle/order/PurchaseRemainders.js:80-89`) | `RequirementSupply`, "the one covered-demand link", with `orderId` and `orderItemSeqId` for a purchase order | Yes, both in one module. | Still the record, for demand only. The entity then links a requirement to two kinds of order line, told apart by the order's type; whether a purchase line is ever written to it was not established (`PurchaseRemainders.js` reads by a purchase line). To be read before the migration map is fixed. |
-| A requirement and its work | `WorkRequirementFulfillment` (`WrfDelivers`) | `RequirementSupply` (`RstProductionRun`, `workEffortId`) | Both written in one conversion (`SupplyPlanning.js:1636-1650`). | The same link twice. Proposed: history only for the legacy one, its one writer removed. The user decides. |
+| A requirement and its work | `WorkRequirementFulfillment` (`WrfDelivers`) | `RequirementSupply` (`RstProductionRun`, `workEffortId`) | Both written in one conversion (`SupplyPlanning.js:1636-1650`). | Retire the duplicate writer and test expectation under R25. Preserve the production link on `RequirementSupply`. |
 | A requirement and its request line | `RequirementRequestItem`: the requirement an approved request line became (`req/PurchaseRequests.js:514-517`, `req/InventoryRequests.js:125`) | `RequirementSupply` (`RstPurchaseRequest`): the request line that supplies a requirement | Opposite directions; both read (`mr-boss/service/ironstone/purchasing/Requests.js:91-98`). | Both still the record. |
 | A request line and an order line | `RequestItemOrder`: an RFQ line and a quote's line, an order change line and the order's line (27 service files) | none | | Still the record. |
 | A request line and another | `RequestItemAssoc`: an RFQ item and the purchase request line it sources (`mr-mantle/service/mantle/order/Sourcing.js:31`, `:233`; `Awards.js:258`) | none | | Still the record. |
@@ -468,7 +491,7 @@ The rule for `Request.organizationPartyId`:
    customer party is added and the rules find the serving organization (`ensure#CaseProfile`, `Cases:160-212`).
    "Set when it is made and never changed" becomes "set once, never changed".
 3. A confidential case keeps it empty on `Request`, or every filter and document on the field must leave the type
-   out. Proposed: empty, with `PeopleCase` holding it as now. A point for the user.
+   out. Decided (#28): empty, with `PeopleCase` holding it as now.
 4. The `OrgInternal` `RequestParty` and `RequirementParty` rows are then a second record of the same fact. Proposed:
    the field is the record and the services stop writing the role rows; the party merge and the visibility rule
    read the field.
@@ -528,23 +551,26 @@ Rows for the legacy entities this read changes. The 35 new entities have no row.
 
 | Java entity and key | MR entity and key | How a row maps |
 |---|---|---|
-| `RequestParty [requestId, partyId, roleTypeId, fromDate]` | `RequestParty [requestId, partyId, roleTypeId]` | The row in effect, else the latest; its `fromDate` and `thruDate` copied; earlier periods written as audit rows of `fromDate` and `thruDate`. |
-| `RequirementParty [requirementId, partyId, roleTypeId, fromDate]` | `RequirementParty [requirementId, partyId, roleTypeId]` | The same. |
+| `RequestParty` (request, party, role, start) | `requestPartyId` | Keep all intervals and compare counts by reporting period. |
+| `RequirementParty` (requirement, party, role, start) | `requirementPartyId` | Keep all intervals and update the supply reader. |
 | `RequestNote [requestId, noteDate]` | `CommunicationEvent` (`Comment`) and `RequestCommEvent [requestId, communicationEventId]` | A new event id; `noteDate` to `entryDate`, `noteText` to `body`, `userId` to `fromPartyId` by the user's party, `audienceEnumId` `AudInternal`; `requestItemSeqId`, when set, as a first line of the body. |
 | `RequestContent [requestContentId]` | `RecordContent [recordContentId]` | A new id from the ETL's map; `recordEntityName` `mantle.request.Request`, `recordId` the `requestId`; `contentLocation` copied (the old id stays in the path); `audienceEnumId` from the type: `RqCntInternal` internal, the Java types `RqCntUserDefined`, `RqCntDocumentation`, `RqCntStory`, `RqCntImage` as `req/RequestContent.js` has them. |
 | `Request [requestId]` | `Request [requestId]`, with `organizationPartyId` | Copied; the organization from the store, facility or project, else empty. |
 | `Requirement [requirementId]` | `Requirement [requirementId]`, with `organizationPartyId` | Copied; the organization from a Java `RequirementParty` in an internal role if any, else the facility's owner. |
-| `RequirementBudgetAllocation` | commented out, if the user approves | Rows left behind. |
-| `WorkRequirementFulfillment [requirementId, workEffortId]` | unchanged, or history only | Copied. |
+| `RequirementBudgetAllocation` | Retire under R2 | Report excluded rows. |
+| `WorkRequirementFulfillment` | Retired under R25 | Report excluded rows and check for unmatched source facts before cutover. |
 
 ## 8. Size of the work
+
+Re-estimate assignment counts, effective joins, audience checks and the duplicate supply link.
+The original file counts below measure references and include paths already fixed where noted.
 
 Files that name each entity (services and scripts, screens and templates, data, tests):
 
 | Change | Entities | Service | Screen | Data | Test |
 |---|---|---|---|---|---|
-| `RequestParty` to the natural key | 1 (and 6 view entities over it) | 49 | 9 | 7 | 54 |
-| `RequirementParty` to the natural key | 1 | 6 | 0 | 2 | 4 |
+| `RequestParty` to the period id | 1 (and 6 view entities over it) | 49 | 9 | 7 | 54 |
+| `RequirementParty` to the period id | 1 | 6 | 0 | 2 | 4 |
 | `RequestTag` to a record tag | 1 | 7 | 0 | 1 | 3 |
 | `RequestNote` to a comment | 1 | 8 | 2 | 1 | 7 |
 | `RequestContent` to `RecordContent` | 1, and `CaseRelationItem` | 17 | 4 | 0 | 18 |
@@ -552,7 +578,7 @@ Files that name each entity (services and scripts, screens and templates, data, 
 | The case workflow as a status flow | `CaseStatusMapping`, `CaseTransition`, `CaseProfile`, `ServicePolicy`, `ServiceRequestType` | 5 and 4 | 1 | 1 | 1 |
 | `OrderChangeRequest` and its item | `Request`, `RequestItem`, 2 views | 7 (by `orderChangeKindEnumId`) | 4 | not counted | 12 |
 | `WarrantyClaim` | `Request` | 3 | 1 | 0 | 9 |
-| Decisions to the approval model | `OrderChangeDecision`, `ServicePolicy`; `WarrantyDecision` if decided | 3 and 3 | 0 and 1 | 0 | 5 and 4 |
+| Decisions to the approval model | `OrderChangeDecision`, `ServicePolicy`; goodwill and coverage overrides with configurable separation | 3 and 3 | 0 and 1 | 0 | 5 and 4 |
 | `Request.organizationPartyId` | `Request`, `Requirement` | the nine modules of section 6 that read `OrgInternal` | not counted | 7 | not counted |
 | Key names (K3), lists (D2), state companions (D4) | 12 new entities | 2 to 13 each | 0 to 5 each | | |
 
@@ -575,26 +601,22 @@ Not counted: the files that read `RequestParty` through the views `RequestAndPar
 - **The status check** (M9, status flow): the engine accepts a transition of any flow, which the plan's proposal
   did not know.
 
-**Decisions the plan does not list**, for the user:
+**Decisions from this read**
 
-1. `RequestParty` and the "assignments made" count: the natural key with the count read from the audit log
-   (proposed), or a sequenced id for the entity.
-2. The middle audience value: named for the customer, used for any outside party of the record (a project's client,
-   a drop-ship supplier). And whether an empty value reads as internal.
-3. `WarrantyDecision`: in the approval model with its outcome kept in the extension, or an assessment of its own
-   with an `Approval` only for goodwill and overrides (proposed).
-4. The case workflow as a status flow: with `Request.statusFlowId` and a flow-aware check in the engine, or with
-   the rule "a subset of `Default`" kept.
-5. `Request.organizationPartyId`: "set once" in place of "set when made"; empty for a confidential case; and
-   whether the `OrgInternal` role rows stop being written.
-6. `WorkRequirementFulfillment` beside `RequirementSupply`, and the two meanings of `RequirementOrderItem`.
-7. Whether tags get an owner organization and a definition entity when they move to `mantle.record`.
-8. `PlanSchedule`'s key, if a second schedule per organization is foreseen.
+1. Count `RequestParty` assignments by start (K1).
+2. Use external for outside parties of the record and default to internal (R12).
+3. Keep `WarrantyDecision` separate. Require separation by default for goodwill and coverage overrides (#36).
+4. Set `Request.statusFlowId` when a case opens, and check by it with F9 (R15).
+5. Set the organization once except for confidential cases. Retire only redundant roles (#28).
+6. Retire `WorkRequirementFulfillment` with its writer (`SupplyPlanning.js:1640–1657`) and duplicate
+   expectation (`test/product/SupplyPlanning.spec.js:380–409`). Keep independent coverage of the
+   `RequirementSupply` link, type, quantity and no duplicate after replay.
+7. Give tag definitions an owner organization (#40).
+8. Use `planScheduleId` with organization as a field (#6).
 
-**Faults in behavior found on the way** (not model changes; to be filed): My Account shows a request's parties its
-service-written notes ("Sender not verified", "Held for review"); `PeopleCase`'s retry can race; the case rules and
-the project rules disagree on whether a `StatusUpdate` is internal; `create#Request` with the same customer and
-client writes one key twice; `ReqSvc:1373` takes any `Reporter` row, ended or not.
+**Original findings.** See [§11](../Data-Model-Review.md#11-faults-found-on-the-way) for fixes including
+My Account note access (S2), reporter dates (S7) and `PeopleCase` retry handling (T2). Preserve these
+behaviors during conversion. Verify the audience for status updates and matching customer and client roles.
 
 **Not checked:** nested `RequestParty` rows in data files; `boss-cs/Cases.js:372` and `:736` (tag reads); the code
 paths of `RequirementSupply.operationKey` and `InventoryRequestAllocation.operationKey`; whether a purchase line is

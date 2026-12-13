@@ -8,12 +8,12 @@ word match of the entity's short name in `*.xml`, `*.js`, `*.qvue`, `*.json`, `*
 
 ## 1. Summary
 
-- Ledger configuration (2.3): the lookups find by field and take the first row of an unordered list; six of the
-  thirteen tables get a sequenced id, six keep their key, one is never read. The cost is three writers and 230 seed rows.
-- Dated associations (2.1): six take the natural key (five are written by nothing); `TaxAuthorityParty` is a dated
-  settings row read as of a date and gets a sequenced id.
-- The organization (6.1): `Invoice.financeOrganizationPartyId` is set on three paths only; a document between two
-  internal organizations belongs to both, which Q7 does not cover: a decision for the user.
+- For ledger defaults (§2.3), rank organization before specificity and reject conflicting ties. Six tables
+  get sequenced ids and six retain their keys. B2 retired the thirteenth.
+- Preserve ledger classification and tax periods. Use R2 for retired associations.
+- Keep shared invoices, payments and applications with scoped records for each organization. Reconcile each
+  bank leg independently. The invoice header keeps only the status both sides share (R27), and one payment may settle
+  two sellers' invoices through due-to and due-from (R26). See §6.1 and the snapshot map in §7.
 - `PostingOperation` is Mantle's operation record for 33 service files; `PaymentReview` is a second receipt (3.6).
 - 10 of `PartyAcctgPreference`'s 23 new switches belong to other domains (3.4). Seventeen more entities are unused (5).
 - Largest work: approvals into the one model (3.5), the six keys with their seed data, content (29 service files),
@@ -23,15 +23,15 @@ word match of the entity's short name in `*.xml`, `*.js`, `*.qvue`, `*.json`, `*
 
 ### 2.1 Dated associations (Q1)
 
-| Entity | Key now | Natural key | Written and read by | Exception |
+| Entity | Key now | Business match | Written and read by | Disposition |
 |---|---|---|---|---|
-| `BillingAccountParty` | `[billingAccountId, partyId, roleTypeId, fromDate]` | without `fromDate` | nothing; named only in the party merge's field list (`service/mantle/party/ContactBookServices.xml:1152`) | no |
-| `FinancialAccountParty` | `[finAccountId, partyId, roleTypeId, fromDate]` | without `fromDate` | nothing; party merge list only (`ContactBookServices.xml:1154`) | no |
-| `GlAccountCategoryMember` | `[glAccountId, glAccountCategoryId, fromDate]` | `[glAccountId, glAccountCategoryId]` | `service/mantle/ledger/AccountServices.xml:295-311` writes; `:247` lists an account's rows by `-fromDate` for display | no |
-| `GlAccountParty` | `[glAccountId, partyId, roleTypeId, fromDate]` | without `fromDate` | nothing; party merge list only (`ContactBookServices.xml:1161`) | no |
-| `GlBudgetXref` | `[glAccountId, budgetItemTypeEnumId, fromDate]` | `[glAccountId, budgetItemTypeEnumId]` | nothing at all (5) | no; unused |
-| `TaxAuthorityAssoc` | `[taxAuthorityId, toTaxAuthorityId, fromDate]` | `[taxAuthorityId, toTaxAuthorityId]` | nothing at all (5) | no; unused |
-| `TaxAuthorityParty` | `[partyId, taxAuthorityId, fromDate]` | `[partyId, taxAuthorityId]` | below | **yes**: `taxAuthorityPartyId` |
+| `BillingAccountParty` | `[billingAccountId, partyId, roleTypeId, fromDate]` | without `fromDate` | nothing; named only in the reference check of `delete#Contact` (`service/mantle/party/ContactBookServices.xml:1152`) | Retire (R2) |
+| `FinancialAccountParty` | `[finAccountId, partyId, roleTypeId, fromDate]` | without `fromDate` | nothing; the contact delete check only (`ContactBookServices.xml:1154`) | Retire (R2) |
+| `GlAccountCategoryMember` | `[glAccountId, glAccountCategoryId, fromDate]` | account and category | `ledger/AccountServices.xml:301–311` | `glAccountCategoryMemberId` per period |
+| `GlAccountParty` | `[glAccountId, partyId, roleTypeId, fromDate]` | without `fromDate` | nothing; the contact delete check only (`ContactBookServices.xml:1161`) | Retire (R2) |
+| `GlBudgetXref` | `[glAccountId, budgetItemTypeEnumId, fromDate]` | `[glAccountId, budgetItemTypeEnumId]` | nothing at all (5) | Retire (R2) |
+| `TaxAuthorityAssoc` | `[taxAuthorityId, toTaxAuthorityId, fromDate]` | `[taxAuthorityId, toTaxAuthorityId]` | nothing at all (5) | Retire (R2) |
+| `TaxAuthorityParty` | `[partyId, taxAuthorityId, fromDate]` | `[partyId, taxAuthorityId]` | below | `taxAuthorityPartyId` |
 
 `TaxAuthorityParty` is not an association of ids: it holds a party's tax id, exemption and nexus at an authority
 (`partyTaxId`, `isExempt`, `isNexus`; `entity/other/BudgetAndTaxEntities.xml:420-432`), and two periods for one key
@@ -47,13 +47,13 @@ are made and read:
 
 Named in 9 service files, 2 data files (`boss:data/demo/70Sales.xml:268`, `80Marketing.xml:801`) and 6 tests.
 
-Services that create a second row for one key and will have to update: only
-`AccountServices.xml:301-311` (`GlAccountCategoryMember`: it ends each current row and creates one at the new effective
-date; with the natural key it sets `fromDate` and `thruDate` on the one row, both audited). `TaxServices.xml:402-409`
-and `CustomerFinanceServices.xml:411` stay as they are under the sequenced id.
+Keep the end and create behavior in `AccountServices.xml:301–311`. A return to the same category
+creates a separate period. Preserve historical queries, check effective membership at each boundary and
+index the business match. Retain the registration periods in `TaxServices.xml` and `CustomerFinanceServices.xml`.
 
-Already in the decided form: `PaymentGatewayOrganization [organizationPartyId, paymentGatewayConfigId]` with dates as
-fields (`entity/account/MethodEntities.xml:493-504`).
+`PaymentGatewayOrganization [organizationPartyId, paymentGatewayConfigId]` has dates outside its key
+(`entity/account/MethodEntities.xml:493-504`). Check planned switches and reinstatement. Default to period ids
+unless a single current binding suffices.
 
 ### 2.2 Dated settings rows and events keyed by their time
 
@@ -72,7 +72,7 @@ two try the organization and then call themselves for its parent:
 | `get#PaymentTypeGlAccount` | `Payment.overrideTypeGlAccountId`; `PaymentTypeGlAccount` by type, payable, applied, organization in the list; the same with `isApplied = 'E'` | `service/mantle/ledger/PaymentAutoPostServices.xml:340-384` |
 | `get#PaymentMethodGlAccount` | `Payment.overrideGlAccountId`; `PaymentMethod.glAccountId`; `CreditCardTypeGlAccount`; `FinancialAccountTypeGlAccount` or `FinancialAccountReasonGlAccount`; `PaymentInstrumentGlAccount` by instrument and payable, then `isPayable = 'E'` | `PaymentAutoPostServices.xml:385-467` |
 | `get#InvoiceTypeTransType` | `InvoiceTypeTransType` by type, payable, organization in the list; with no account, `GlAccountTypeDefault` for `GatAccountsPayable` or `GatAccountsReceivable` | `service/mantle/ledger/InvoiceAutoPostServices.xml:613-650` |
-| `get#InvoiceItemGlAccount` | for a product line: `ProductCategoryGlAccount` of the product's categories, `ProductGlAccount`, `AssetTypeGlAccount` of the product's asset type; for a tax line `TaxAuthorityGlAccount`; then `ItemTypeGlAccount` by item type and direction or `'E'` | `InvoiceAutoPostServices.xml:651-733` |
+| `get#InvoiceItemGlAccount` | for a product line, since B1: `ProductGlAccount`, then `ProductCategoryGlAccount` of the product's categories, each of the item type's account type and of the organization before its parents; then `AssetTypeGlAccount` of the product's asset type; for a tax line `TaxAuthorityGlAccount`; then `ItemTypeGlAccount` by item type and direction or `'E'` | `InvoiceAutoPostServices.xml:651-745` |
 | `get#AssetTypeGlAccount` | by asset; by type and class; by type with no class; then the same for the parent organization | `service/mantle/ledger/AssetAutoPostServices.xml:1019-1067` |
 | `get#DefaultGlAccountByType` | `GlAccountTypeDefault` of the organization, then of its parent | `LedgerServices.xml:303-332` |
 
@@ -83,20 +83,32 @@ Three things follow from the code:
   (`TaxAuthorityGlAccount`) and `service/mantle/ledger/AssetBooks.js:46` (`GlAccountTypeDefault`). A key change costs
   the writers, not the posting.
 - **"Most specific row" is not implemented.** `PaymentAutoPostServices.xml:360-375`, `:455-466`,
-  `InvoiceAutoPostServices.xml:629-635` and `:721-726` take element 0 of a list with no `order-by` over the
-  organization and its parents; the item type find also mixes the exact direction with `'E'` in one unordered list. Only
-  the tax authority lookup orders by the organization list (`InvoiceAutoPostServices.xml:715-716`). With one more
-  dimension this becomes wrong more often; the fix is one helper that ranks rows (own organization before parent,
-  exact value before any).
-- **The key lists live in three writers**: the one store service
-  (`service/mantle/ledger/AccountingSetup.js:54-100`, find by key and create or update at `:406-420`), the copy from a
-  chart template (`LedgerServices.xml:77-100`) and the party merge (`ContactBookServices.xml:1162-1168`, by field, so
-  unchanged). Marble's organization settings screens write through that one service
-  (`mr-marble/screen/SimpleScreens/Accounting/OrgSettings/InvoiceTypes.xml:28`, `:36`, and its siblings `ItemTypes`,
-  `PaymentTypes`, `PaymentInstruments`, `TypeDefaults`, `FinAcctTypes`, `FinAcctReasons`, `AssetTypes`) and read the
-  `*Detail` view entities, which take every field of the configuration entity
-  (`entity/ledger/AccountAndConfigAndReportAndTransactionViews.xml:44-113`): a new id comes through the views with no
-  change, and each screen passes it for an update.
+  `InvoiceAutoPostServices.xml:629-635` and `:673-678` take element 0 of a list with no `order-by` over the
+  organization and its parents; the item type find also mixes the exact direction with `'E'` in one unordered list.
+  That row also gives the account type by which the product and category mappings are matched, so a wrong pick there
+  misdirects them too. The tax authority lookup and, since B1, the product and category lookups order by the
+  organization list (`:701`, `:714`, `:735-736`). With one more dimension this becomes wrong more often; the fix is
+  one helper that ranks rows (own organization before parent, exact value before any). Preserve explicit transaction
+  overrides before searching configuration. Search the posting organization first and then its ancestors in order.
+  Within each, rank applicable matches by specificity. A subsidiary's general rule beats a parent's payable-only rule.
+  Reject conflicting matches of equal rank and report them on import. Exercise this with reversed insertion order and
+  repeat after seed reload. This ranking is within one table. The order of the tables stays as the lookup has it, so a
+  parent's mapping of one product still beats the subsidiary's mapping of its category.
+- **Several parents.** `expand#ParentOrganizationList` (`LedgerServices.xml:240-261`) walks each parent to the top
+  before the next one, and finds the parents in no order, while the last two lookups follow only the first parent. The
+  helper orders them by distance from the posting organization, and refuses two matches at one distance as a conflict.
+- **The key lists live in five writers**: the one store service (`service/mantle/ledger/AccountingSetup.js:54-100`,
+  find by key and create or update at `:406-420`); its `clone` (from `:422`), which copies an organization's rows by
+  the same key lists and must not carry the source's id to the copy; the copy from a chart template
+  (`LedgerServices.xml:77-100`); `migrate` in `service/mantle/account/PayrollOrigin.js:150`, which finds
+  `PaymentTypeGlAccount` and `InvoiceTypeTransType` by their whole key and creates rows with no id; and the demo
+  (`mr-boss/service/ironstone/accounting/Demo.js:1213`, `:1445`). The reference check of `delete#Contact`
+  (`ContactBookServices.xml:1162-1168`) reads them by field and does not change. Marble's organization settings
+  screens write through that one service (`mr-marble/screen/SimpleScreens/Accounting/OrgSettings/InvoiceTypes.xml:28`,
+  `:36`, and its siblings `ItemTypes`, `PaymentTypes`, `PaymentInstruments`, `TypeDefaults`, `FinAcctTypes`,
+  `FinAcctReasons`, `AssetTypes`) and read the `*Detail` view entities, which take every field of the configuration
+  entity (`entity/ledger/AccountAndConfigAndReportAndTransactionViews.xml:44-113`): a new id comes through the views
+  with no change, and each screen passes it for an update.
 
 `AssetTypeGlAccount` (already a sequenced id) shows what the sequenced form costs when nothing replaces the key: the
 store makes a second row for the same type and class without a check (`AccountingSetup.js:407-408`: no id, no find),
@@ -120,7 +132,7 @@ Proposal by entity. "Rule" means one row per key is the business rule and a new 
 | `FinancialAccountReasonGlAccount` | `[reasonEnumId, organizationPartyId]` | 8 | Yes | keep |
 | `ProductGlAccount` | `[productId, organizationPartyId, glAccountTypeEnumId]` | 0 | Yes, as an override for one record; but see 9.3 | keep |
 | `ProductCategoryGlAccount` | `[productCategoryId, organizationPartyId, glAccountTypeEnumId]` | 1 | Yes, as above | keep |
-| `GlAccountTypePartyDefault` | `[organizationPartyId, partyId, roleTypeId, glAccountTypeEnumId]` | 0 | Not answerable: no lookup reads it (9.2) | wire it into the lookups, or comment it out |
+| `GlAccountTypePartyDefault` | `[organizationPartyId, partyId, roleTypeId, glAccountTypeEnumId]` | 0 | No lookup read it | Retired (B2) |
 
 For the six that change:
 
@@ -303,7 +315,7 @@ feeds, picking), three Boss services list a user's operations from it (`boss:ser
 | `PostingOperation` for a journal post | | | the row is created `pending` before the post (`service/mantle/ledger/Journals.js:207-216`): the insert is the guard | no |
 | `PaymentDeposit.operationKey`, `requestHash` | `id`, `text-long` | yes | find by key, compare hash and user, else create; the receipts are locked (`PaymentServices.xml:5535-5574`) | no |
 | `PaymentRun.executeOperationKey` | `id` | no | a claim written under a row lock in its own transaction (`PaymentRuns.js:525-533`), the result on `PostingOperation` (`:456-459`, `:521`) | no |
-| `PaymentReview.operationKey` | `id` | no | the review row is locked and is its own receipt (`statusId`, `resultJson`: `PaymentServices.xml:2905-2975`) | **yes, narrowly**: "a key another review used" is a count with no lock or index (`PaymentServices.xml:2953-2958`); two reviews confirmed at once under one client key both pass. The default key is per review (`PaymentSettlement.js:480`) |
+| `PaymentReview.operationKey` | `id` | yes after T3 | The review row is locked and stores the result (`PaymentServices.xml:2905–2975`). | T3 added uniqueness after two confirmations could pass the same count check. Keep concurrent confirmation coverage when moving to F7. |
 | `PaymentGatewayResponse.operationKey` | `id` | no (index with `paymentId`) | the payment is locked, then the latest response of the key is replayed (`PaymentServices.xml:1572-1589`) | no |
 | `PaymentGatewayResponse.idempotencyKey` | `text-short` | no (index) | sent to the provider; a lost answer is looked up by it (`service/mantle/ext/account/gateway/GatewayLib.js:135-137`) | no |
 | `AccountingCloseRun.operationKey` | `text-short` | no | a copy; the guard is `PostingOperation` and the organization lock (`service/mantle/ledger/PeriodClose.js:685-689`, `:709`) | no |
@@ -313,21 +325,21 @@ feeds, picking), three Boss services list a user's operations from it (`boss:ser
 | `Invoice.workflowSourceKey` | `text-medium` | no (index) | "a second invoice of the same source is refused" (`Payables.js:297`); not read further | not checked |
 | `DunningNotice.noticeKey` | `text-medium` | no | not a retry key: a hash to find a recent notice of the same customer and level (`Collections.js:516-520`) | |
 
-The two reviews are two designs. `JournalPreview` is a preview only, its confirmation recorded on `PostingOperation`
-(`previewId`, `previewFingerprint`); `PaymentReview` is preview, claim and receipt in one row, with a kind, a status and
-a payload. One preview entity (M6) should take `PaymentReview`'s shape (kind, record, user, fingerprint, request,
-payload, expiry) and leave the receipt to the operation record, as the journal does.
+Keep `JournalPreview` and `PaymentReview`. The journal's confirmation currently lives on `PostingOperation`
+and the payment combines a preview, claim and result. Share expiry, fingerprint, concurrency and receipt
+handling under M6 with `AssetRevaluationPreview` and `ProductCostCalculation`. Keep authorization, expiry
+policy, result links and recalculation in each domain. Refuse a refund after a material amount change.
+For an authorized retry with matching inputs, replay the completed receipt even after the preview expires.
 
-Proposal for the domain: `operationKey` is `id` everywhere (`AccountingCloseRun`'s is `text-short`); a unique index on
-`PaymentReview.operationKey` or its receipt moved to the operation record; `PostingOperation` renamed for what it is
-(Mantle's operation record) or replaced by the framework's `OperationResult`. The second is a 33-file change and
-`OperationResult` was not read here: it has to hold `operationType`, organization, user, `requestHash`, the result
-record and `resultJson`, and be listable by user and by result.
+T3 added uniqueness to `PaymentReview.operationKey`. Keep the guard while moving the receipt to F7.
+Route the 33 service files through the existing library. Keep posting scope and preview evidence in the
+extension. Preserve user and result lookups and the changed-input refusal. Replaying an operation must
+never create a second application, reversal or bank leg.
 
 ### 3.7 Queues, mechanisms and reuse (M7, M8, M9)
 
-- **Deliveries (M7).** `DunningNotice` is a message to a customer with its own state, addresses, `emailMessageId`
-  and error (`entity/account/InvoiceEntities.xml`, inventory); whether it can be a `MessageDelivery` was not checked.
+- A `DunningNotice` holds reminder facts. Link it to delivery attempts. Keep its reasoned settlement of
+  unknown sends (`Collections.js:608–640,670–677`). See [invoice delivery](#invoice-delivery).
   `InvoiceScheduleOccurrence` already uses `attemptCount` and `lastAttemptDate`; `PortalPaymentAttempt` has
   `checkCount`, `lastCheckDate`, `nextCheckDate` for the same thing.
 - **Import staging (M8).** `StatementImport` keeps the parsed rows as JSON with each row's class and what commit did
@@ -339,8 +351,8 @@ record and `resultJson`, and be listable by user and by result.
   when and why. `InvoiceHold` adds `reviewDate` and the release request; `OrderHoldReason` adds the part, `sourceId`,
   `returnStatusId`, `appliedRevision` and `changedByUserIds` (`entity/order/OrderEntities.xml:699-720`,
   `OrderAndPurchaseAndReturnExtensions.xml:118-125`). One `RecordHold` on any record with the order's four in an
-  extension is possible; "is this bill held" (`InvoiceWorkflowLib.js:300`, called before each approval, payment run
-  and application) then reads by entity name and id. `InvoiceHold` is named in 8 service files, 4 screens, 13 tests.
+  extension was considered and dropped (M9): they share six fields only. Both entities stay. `InvoiceHold` is named in 8
+  service files, 4 screens, 13 tests.
 - **Repeated billing (M9).** `InvoiceSchedule` with its occurrences stands alone:
   `service/mantle/account/RecurringInvoices.js` names no order, subscription or store contract. The design decision
   the plan asks for is across domains and is not made here.
@@ -350,12 +362,12 @@ record and `resultJson`, and be listable by user and by result.
 
 | Area | Legacy side | New side | Reads and writes | Proposed state of the legacy entities |
 |---|---|---|---|---|
-| Customer credit | `BillingAccount`, `BillingAccountParty`, `BillingAccountTerm` | `CustomerCreditPolicy`, `CreditHoldDecision`; and legacy `FinancialAccount` for a customer's credit balance | Nothing writes or reads a `BillingAccount` row; `PaymentServices.xml:820`, `:891`, `:950` only pass `billingAccountId` to `PaymentApplication`. `Credit.js` reads no billing account | History only: the ETL fills the three, nothing writes them. `BillingAccountTerm` commented out (5) |
-| Reconciliation | `GlReconciliation`, `GlReconciliationEntry` | `BankReconciliation`, `BankReconciliationLine`, `StatementImport`, `BankMatchRule`, `PaymentDeposit`, over legacy `PaymentMethodTrans` | No service names `GlReconciliation` but the party merge; no code names `glReconciliationId` outside entity files | `GlReconciliationEntry` commented out; `GlReconciliation` history only or commented out. `PaymentMethodTrans` is still the record |
+| Customer credit | `BillingAccount`, `BillingAccountParty`, `BillingAccountTerm` | `CustomerCreditPolicy`, `CreditHoldDecision`; and legacy `FinancialAccount` for a customer's credit balance | Nothing writes or reads a `BillingAccount` row; `PaymentServices.xml:820`, `:891`, `:950` only pass `billingAccountId` to `PaymentApplication`. `Credit.js` reads no billing account | Retire all three under R2. Deprecate the remaining billing account fields and reconcile source references. |
+| Reconciliation | `GlReconciliation`, `GlReconciliationEntry` | `BankReconciliation`, `BankReconciliationLine`, `StatementImport`, `BankMatchRule`, `PaymentDeposit`, over legacy `PaymentMethodTrans` | No service names `GlReconciliation` but the reference check of `delete#Contact`; no code names `glReconciliationId` outside entity files | Retire both under R2. Keep `PaymentMethodTrans`. |
 | Budgets | `Budget`, `BudgetItem`, `BudgetRevision`, `BudgetRevisionImpact`, `BudgetReview`, `BudgetParty` | `BudgetControlPolicy`, `BudgetCommitment`, `BudgetContent` | The new code writes the legacy entities (`Budgets.js:174-210`) | Still the record, except `BudgetReview` (3.5). `BudgetScenario`, `BudgetScenarioApplication`, `BudgetScenarioRule`, `GlBudgetXref`, `PaymentBudgetAllocation` unused (5) |
 | Payment terms | `SettlementTerm`, `InvoiceTerm` | `SettlementTermLine`, `InvoiceDueSchedule` | `SettlementTerm` is the header of the new lines (21 service files); `InvoiceTerm` is named nowhere | `SettlementTerm` the record; `InvoiceTerm` commented out |
-| Tax | `TaxAuthorityCategory`, `TaxAuthorityAssoc`, `TaxAuthorityParty`, `TaxGatewayConfig` | `TaxAuthorityRate` | `TaxAuthorityCategory` is named once, in a list by category (`service/mantle/product/CategoryTree.js:284`, not read further); `TaxAuthorityAssoc` nowhere | `TaxAuthorityParty` and `TaxGatewayConfig` the record; `TaxAuthorityAssoc` commented out; `TaxAuthorityCategory` for the user |
-| Gift cards | `GiftCard`, `GiftCardFulfillment` | none; a gift card is a `FinancialAccount` of type `GiftCard` (`data/20-install/60PostingDefaults.xml:384`) | Neither entity is written or read | Commented out, or history only if a Java site used them |
+| Tax | `TaxAuthorityCategory`, `TaxAuthorityAssoc`, `TaxAuthorityParty`, `TaxGatewayConfig` | `TaxAuthorityRate` | `TaxAuthorityCategory` is named once, in a list by category (`service/mantle/product/CategoryTree.js:284`, not read further); `TaxAuthorityAssoc` nowhere | `TaxAuthorityParty` and `TaxGatewayConfig` the record; `TaxAuthorityAssoc` commented out; preserve `TaxAuthorityCategory` pending a check of the category lookup |
+| Gift cards | `GiftCard`, `GiftCardFulfillment` | none; a gift card is a `FinancialAccount` of type `GiftCard` (`data/20-install/60PostingDefaults.xml:384`) | Neither entity is written or read | Retire both under R2. Flag any outstanding balances for resolution. |
 | Payment files | `PaymentMethodFile`, `PaymentMethodFileType` | `PaymentRun`, `PaymentRunItem` | The run writes the legacy file (`PaymentRun.paymentMethodFileId`) | Still the record |
 | Repeated billing | (`Subscription`, `OrderHeader.recur*`: other domains) | `InvoiceSchedule`, `InvoiceScheduleOccurrence` | 3.7 | not this domain's to settle |
 
@@ -378,16 +390,13 @@ Searched as described at the top, and for the key field name where it could be u
 | `PaymentBudgetAllocation` | not listed | Only in `entity/account/PaymentEntities.xml` |
 | `TaxAuthorityAssoc` | not listed | Only in `entity/other/BudgetAndTaxEntities.xml` |
 | `GiftCard` | not listed | The entity is named only in entity files; the word elsewhere is the financial account type id |
-| `GiftCardFulfillment`, `BillingAccountParty`, `FinancialAccountParty`, `GlAccountParty` | not listed | Named in code only in the party merge's field list (`ContactBookServices.xml:1152-1161`): never written, so the merge finds nothing |
+| `GiftCardFulfillment`, `BillingAccountParty`, `FinancialAccountParty`, `GlAccountParty` | not listed | Named in code only in the reference check of `delete#Contact` (`ContactBookServices.xml:1152-1161`): never written, so the check finds nothing |
 | `GlReconciliation` | not listed | Party merge list and an access walk's entity list (`boss:test/acceptance/Accounting/AccountingAccessWalk.spec.js:99`) |
 | `BillingAccount` | not listed | No row is written or read; definitions in `entity/account/PaymentEntities.xml`, `InvoiceEntities.xml` and `entity/order/OrderEntities.xml` refer to it by `billingAccountId` |
 | `PaymentFraudEvidence` | not listed | Party merge list and relationships from three entity files; no service writes it |
 
-Seventeen beyond the first pass's three are written by nothing. Proposed: the ten named only in entity definition
-files are commented out with the three; the user decides the other seven with section 4. A screen that reaches one
-of these through an automatic form by relationship, with no name in its source, would not be found by this search.
-
-`GlAccountTypePartyDefault` is the opposite case: written by a screen, read by nothing (9.2).
+R2 covers the three initial and seventeen additional candidates. Before removing them check indirect consumers,
+including automatic forms, the contact delete check and the access walk. B2 already retired `GlAccountTypePartyDefault`.
 
 ## 6. Fields
 
@@ -395,13 +404,13 @@ of these through an automatic form by relationship, with no name in its source, 
 
 | Entity | Has | How the organization is found today | For an existing row |
 |---|---|---|---|
-| `Invoice` | `fromPartyId`, `toPartyId`, legacy `overrideOrgPartyId`, new `financeOrganizationPartyId` and `financeDirection` | posting: `overrideOrgPartyId` else each of from and to that has a `PartyAcctgPreference`, so both sides of an intercompany invoice post (`InvoiceAutoPostServices.xml:396`, `:406`); the workflow: `financeOrganizationPartyId`, else from if it has the `OrgInternal` role, else to (`service/mantle/account/InvoiceWorkflowLib.js:91-95`) | `overrideOrgPartyId`, else `financeOrganizationPartyId`, else from if internal, else to |
-| `Payment` | `fromPartyId`, `toPartyId`, `overrideOrgPartyId` | posting as for invoices (`PaymentAutoPostServices.xml:289`, `:299`); an internal transfer has the organization on both sides (`PaymentAutoPostServices.xml:392-393`) | the same rule |
+| `Invoice` | Parties, override, finance organization and direction | Ledger checks both endpoints and accounting preferences. | Keep one invoice and identify each book and its side separately. |
+| `Payment` | Parties, override, bank methods | Both endpoints can participate, including a single owner transfer. | Keep one payment, direction per organization and incoming and outgoing legs. |
 | `Budget` | `timePeriodId` | the period's party (`Budgets.js:47-52`) | `TimePeriod.partyId` |
 | `TaxStatement` | `timePeriodId`, `partyId` (whom it is for) | the period's party (`service/mantle/other/TaxStatements.js:17-19`) | `TimePeriod.partyId` |
 | `BillingAccount` | `billFromPartyId`, `billToPartyId` | unused (4) | `billFromPartyId` |
 | `PaymentMethod` | `ownerPartyId` | an organization's own method is owned by it; a customer's by the customer | not a document: no organization proposed |
-| `InvoiceHold`, `PaymentApplication`, `PaymentGatewayResponse`, `FinancialAccountTrans`, the content entities | their parent | through the parent | children: by the plan's rule they carry it too; from the parent |
+| Applications, holds, gateway results and content | Various parent ids | Follow each actual use. | A shared application is counted once. Scope private rows by the organization record or leg. |
 
 `financeOrganizationPartyId` and `financeDirection` are not a general organization column. They are set by three
 services only: a credit memo linked to its original (`InvoiceServices.xml:2443-2448`), a reversed draft (`:3922`)
@@ -410,16 +419,113 @@ and a manual receivable (`:4068-4069`), and by demo data. They exist because a c
 allow for both forms: a payable is "to the organization with no direction, or the finance organization with direction
 payable" (`service/mantle/account/Payables.js:19-34`; the receivable twin at `InvoiceWorkflow.js:686-694`).
 
-Proposal: `Invoice` and `Payment` get `organizationPartyId`, filled on every row, and `financeOrganizationPartyId`
-becomes it. `financeDirection` stays as the side of that organization, filled on every row too (a code the code
-owns: `receivable`, `payable`, and for a payment `transfer`, as `PaymentWorkflow.js:543-550` derives), so the lists
-become one condition. `overrideOrgPartyId` stays a legacy field the posting reads.
+**D1 and R1.** Keep shared commercial facts once. Use a single organization entity per transaction type.
 
-**A decision the plan does not list**: an intercompany invoice or an internal transfer belongs to two internal
-organizations, and each must see it under its own row filter. Either (a) `organizationPartyId` is the from side's and a
-second field, set only when the other party is internal too, names the other (a filter is then "either field"), or
-(b) such a document is two documents. The code today is (a) without the fields: one invoice, two postings, two
-approvals (3.5).
+| Identity | Belongs there | Invariant |
+|---|---|---|
+| Invoice or payment id | Parties, original amount and currency, common items and issue references | No duplicated commercial total. Preserve separately entered source documents. |
+| `InvoiceOrganization` or `PaymentOrganization` | Parent id, organization, direction, state, approval and ledger links | Unique parent, organization and direction. Index by organization, direction and state for lists. |
+| `PaymentLeg` | Payment, organization, incoming or outgoing role, account, method, amount and currency, reconciliation, deposit, statement and posting references | Distinguish both legs even within one owner. |
+| `PaymentApplication` | Original and applied amounts and endpoints, including credits or payment pairs | Aggregate before joining organization rows. Identify posting purpose and organization for reversal. |
+
+**What the header status keeps (R27).** `Invoice.statusId` is one field for both sides today, so a buyer's approval sets
+`InvoiceApproved` and takes the invoice out of the seller's receivables (`ledger/Aging.js:12-13`). The proposed split:
+
+| Status now | On `Invoice` | On `InvoiceOrganization` |
+|---|---|---|
+| `InvoiceInProcess`, `InvoiceCancelled` | The same | |
+| `InvoiceIncoming` | Draft, as received from outside | The buyer's: incoming |
+| `InvoiceFinalized`, `InvoiceSent`, `InvoiceAcked` | The same | |
+| `InvoiceReceived`, `InvoiceApproved` | Finalized: the seller issued it | The buyer's: received, approved |
+| `InvoicePmtRecvd`, `InvoiceWriteOff` | The last shared status its history shows, else finalized | The seller's: paid, written off |
+| `InvoicePmtSent`, `InvoiceBilledThrough` | As above | The buyer's: paid, billed through |
+
+An invoice with one internal organization follows the same table and has one organization row. A supplier's bill is one
+(R27): its header is `InvoiceIncoming` while it is entered and `InvoiceFinalized` once received, since the supplier has
+issued it, and received, approved and paid are the buyer's row. So a finalized header does not mean we issued the
+invoice. A reader that takes it so must also look at the direction: the posting rule for a finalized invoice, the
+finalized email and its PDF, aging and the sales reports named below. What reads or reacts to
+the one status moves with it:
+
+- The rules of `service/AccountingLedger.secas.xml:17-58` (posting, reversal) and `AccountingInvoice.secas.xml:81-149`
+  (paid by a zero total, due schedule, applying payments, cancel, unpay, the finalized email) start from the header's
+  change or from the organization row's, whichever now holds the fact.
+- `update#InvoiceTotals` and `apply#InvoicePayment`, which set the paid statuses.
+- The status lists in `Aging.js`, `FinanceReports.js:269`, `SalesAnalysis.js:25`, `SalesForecasts.js:46`,
+  `TaxStatements.js:11`, `CollectionServices.xml` and the portals.
+
+The status transitions need a flow for each entity. Not checked: which status a Java invoice between two internal
+organizations holds most often, which decides how many rows the import has to resolve from history.
+
+**Access and posting.** Start lists at the organization record. Restrict direct header, item, attachment and
+update paths too. A row filter cannot reach a child table: it compares fields of the entity it names or of a member of
+the view being read (`applies_to`, `crates/moqui-core/src/user/filter.rs`). So keep the party filters on `Invoice` and
+`Payment` in `data/15-seed-initial/OrganizationFilters.xml:8–17,72–81`, add `overrideOrgPartyId`, which they leave out
+today, and add filters on `InvoiceOrganization`, `PaymentOrganization` and `PaymentLeg` by `organizationPartyId`. The
+party filter lets an organization see the header and lines of a shared invoice, and the other side's approvals, notes
+and ledger links are on a row it cannot read. Search scopes the same entities by the same party fields
+(`search/SearchScope.js:15-17`). Change
+checks before and after locking in `InvoiceWorkflowLib.js:95–115`. Include customer overrides of seed
+filters. Test an actor for each side, both and neither, on a direct read of the parent, through a view and in search.
+Preserve payroll and audience restrictions.
+
+Seller issue can post both books. Buyer approval must preserve seller approval and due dates without posting
+again (`InvoiceWorkflow.js:19–38,339–355`, `MoneyGuards.spec.js:143–147,244–257`). Recover direction from
+the original invoice for a credit, original payment for a refund, and actual books for overrides. Use source
+history to distinguish receipt from first issue. Never infer approval or generate postings during import.
+
+**A payment applied to another seller's invoice (R26).** `apply#InvoicePayment` refuses it today
+(`PaymentServices.xml:928`, and `:1027` in the bulk form), and `post#PaymentApplication` posts only the payment's two
+parties (`PaymentAutoPostServices.xml:563-598`). Allow it only between orders of one group ([Order
+§6](Order.md#6-fields)), under a permission at both sellers or by the system at shipment. A customer pays $30 to A,
+and $20 is applied to B's invoice:
+
+| Book | At the receipt | At the application |
+|---|---|---|
+| A, which received it | Debit cash 30, credit unapplied payments 30 | Debit unapplied payments 20, credit due to B 20 |
+| B, whose invoice it settles | | Debit due from A 20, credit accounts receivable 20 |
+
+B has a `PaymentOrganization` for its side and no `PaymentLeg`, since no money reached its account: its bank
+reconciliation never sees the payment. One transaction posts both books, and undoing the application reverses both or
+neither. A later transfer from A to B clears the due-to and due-from as a payment of its own. An internal customer has
+its own book as for any payment. This needs two account types and a default of each per organization: the account types
+have none for amounts due between organizations. Each book posts in its own base currency at the application's rate. A
+refund goes out of A's leg, after the application to B is undone.
+
+**Recovery.** `ledger/PaymentAutoPostServices.xml:490–507,587–604,773–788` can create two postings but
+skips at any existing posting and rejects two on reversal. Check the expected set by application, book and
+purpose. Complete or reverse each once in a transaction. Preserve direct AR/AP posting paths (538–558, 790
+onward). `ReconciliationServices.xml:452–499` can clear other bank matches by payment id or take the first
+live posting. Match by leg and account. Closing A's statement must still allow B to correct its own match.
+
+Import a posted $100 invoice with $40 applied. Each book has $60 outstanding at its own rate. Retry an
+interrupted import, verify unchanged ledger totals, then undo the application once and verify $100 on both
+sides. Include an already reversed application and keep its original amount.
+
+#### Invoice delivery
+
+A finalized invoice becomes `InvoiceSent` once at least one valid destination is **durably queued**. Zero
+qualifying recipients leaves it finalized. Sending a paid copy preserves paid status. Keep partial failures and
+later outcomes visible separately (`AccountingDelivery.spec.js:83–113,206–222`). Preserve existing status on
+import without dispatching old mail.
+
+1. Claim the scoped operation key atomically. Check the reviewed revision and destination list. Preserve the
+   exact PDF and attachment versions (M1). `InvoiceServices.xml:4323–4372` can reuse a content id by HTML
+   fingerprint while rendering fresh PDF bytes. Send verified stored bytes or retain a new rendition. Keep the
+   raw byte digest separate from the HTML fingerprint and base64 hash in `InvoiceAttachments.js:83`.
+2. Commit the business status, issue references, replay result and one request per valid destination together. Account
+   for invalid addresses separately. Replace the separate sends before receipt in `InvoiceServices.xml:4405–4436`.
+   Align the other send path (3197–3219) and `InvoiceWorkflow.js:290–295`. A mail link or `ES_READY` alone does not
+   establish a queue entry. A rollback leaves no dispatchable work. The store's email on finalizing is the third path:
+   `InvoiceFinalizedSendEmail` runs at `tx-commit` (`service/AccountingInvoice.secas.xml:139`), so a server that stops
+   between the commit and the rule leaves a finalized invoice and nothing that says an email is due. Queue it inside
+   the finalizing transaction and dispatch after the commit.
+3. Dispatch after commit, recording an attempt id before transport. Replay finds the same deliveries. Preserve
+   original submission results and show current outcomes separately. Retry confirmed temporary refusals.
+   Resolve uncertain outcomes automatically with conclusive provider evidence or guaranteed idempotency.
+   Otherwise hold that destination for authorized manual review. Never repeat a confirmed acceptance.
+   Test a crash after acceptance for A, temporary refusal for B, replay after cleanup and a deliberate resend.
+   Keep issue evidence beyond the lifetime of an operation receipt. See [Party](Party.md) for destination keys.
 
 ### 6.2 Lists of ids in text (D2)
 
@@ -428,7 +534,7 @@ approvals (3.5).
 | `CollectionActivity.invoiceIds` (`text-long`) | `service/mantle/account/Collections.js:124` | shown whole on the customer's collection page (`Collections.js:258`) | `CollectionActivityInvoice [workEffortId, invoiceId]` |
 | `CollectionPromise.invoiceIds` | `Collections.js:159` | shown whole | `CollectionPromiseInvoice [collectionPromiseId, invoiceId]` |
 | `DunningNotice.invoiceIds` | `Collections.js:485`, `:539`, `:736` | split and looked up again when the notice is sent (`Collections.js:693-697`) | `DunningNoticeInvoice [dunningRunId, noticeSeqId, invoiceId]` |
-| `AccountingCloseRun.closingAcctgTransIds` | `service/mantle/ledger/PeriodClose.js:764` | by nothing: the only other use is the service's own answer (`PeriodClose.js:770`) | `AccountingCloseRunTrans [closeRunId, acctgTransId]`, or drop the field |
+| `AccountingCloseRun.closingAcctgTransIds` | `service/mantle/ledger/PeriodClose.js:764` | by nothing: the only other use is the service's own answer (`PeriodClose.js:770`) | Dropped (R36), and the service's answer keeps the ids. The transactions are found by their type (`AttPeriodClosing`), organization and the period's dates. |
 | `Invoice.draftChangedByUserIds`, `PaymentRun.changedByUserIds` | `InvoiceWorkflow.js:222-231`, `PaymentRuns.js:158-163` | the self-approval rule (3.5) | contributor rows of the approval model |
 
 Nothing today asks "which notices, promises or activities name this invoice"; the join entities make it possible.
@@ -491,12 +597,13 @@ Every lifecycle in the domain's new entities is already `statusId` to a `StatusI
   justifies the text (`AccountAndConfigAndTransactionExtensions.xml:164-165`: `number-decimal` keeps 6 places) is
   about the documents only.
 
-Proposal: a dictionary type for a rate, `number-rate`, `NUMERIC(32,12)` (twelve places is what the code already
-rounds to; the dictionary is `runtime/components/base/framework/conf/MoquiDefaultConf.xml:2159-2164`), for
-`exchangeRate` on `Invoice`, `Payment`, `AcctgTrans` and `Asset` and for `CurrencyRateProposal.conversionFactor`.
-`UomConversion.conversionFactor` is legacy and the framework's: retyping it to the same type is the consistent end
-(a decimal from a double converts without loss of the digits the code keeps); for the framework read. `AcctgTrans`
-has no `exchangeRateToUomId` (its `amountUomId` is the base): right as it is.
+Decided (#21): a dictionary type for a rate, `number-rate`, `NUMERIC(28,12)` (twelve places is what the code already
+rounds to, and 28 digits is what the Rust decimal holds; the dictionary is
+`runtime/components/base/framework/conf/MoquiDefaultConf.xml:2159-2164`), for `exchangeRate` on `Invoice`, `Payment`,
+`AcctgTrans` and `Asset` and for `CurrencyRateProposal.conversionFactor`. `UomConversion.conversionFactor` is legacy
+and the framework's: retyping it to the same type is the consistent end (a decimal from a double converts without loss
+of the digits the code keeps); for the framework read. `AcctgTrans` has no `exchangeRateToUomId` (its `amountUomId` is
+the base): right as it is.
 
 ### 6.7 Gateway entities
 
@@ -511,45 +618,49 @@ has no `exchangeRateToUomId` (its `amountUomId` is the base): right as it is.
 
 | Java entity and key | MR entity and key | How a row maps |
 |---|---|---|
-| `PaymentTypeGlAccount [paymentTypeEnumId, organizationPartyId, isPayable, isApplied]` | `[paymentTypeGlAccountId]` | fields copied; the id made by the ETL (a hash of the old key if it must be re-runnable: the four ids do not fit 40 characters joined) |
+| `PaymentTypeGlAccount [paymentTypeEnumId, organizationPartyId, isPayable, isApplied]` | `[paymentTypeGlAccountId]` | Allocate a stable id per complete source key. Match seed overrides and retain the indexed business lookup. |
 | `PaymentInstrumentGlAccount [paymentInstrumentEnumId, organizationPartyId, isPayable]` | `[paymentInstrumentGlAccountId]` | as above |
 | `ItemTypeGlAccount [itemTypeEnumId, organizationPartyId, direction]` | `[itemTypeGlAccountId]` | as above |
 | `InvoiceTypeTransType [invoiceTypeEnumId, organizationPartyId, isPayable]` | `[invoiceTypeTransTypeId]` | as above |
 | `TaxAuthorityGlAccount [taxAuthorityId, organizationPartyId]` | `[taxAuthorityGlAccountId]` | as above |
 | `VarianceReasonGlAccount [varianceReasonEnumId, organizationPartyId]` | `[varianceReasonGlAccountId]` | as above |
-| `GlAccountTypePartyDefault` | the same, or commented out | copied, or left behind (9.2) |
+| `GlAccountTypePartyDefault` | Retired (B2) | Account for excluded rows. |
 | `TaxAuthorityParty [partyId, taxAuthorityId, fromDate]` | `[taxAuthorityPartyId]` | one row for each Java row, `fromDate` a field; id made by the ETL |
-| `GlAccountCategoryMember [glAccountId, glAccountCategoryId, fromDate]` | `[glAccountId, glAccountCategoryId]` | the row in effect, else the latest; earlier periods as audit rows of `fromDate` and `thruDate` |
-| `BillingAccountParty`, `FinancialAccountParty`, `GlAccountParty` `[..., fromDate]` | the key without `fromDate` | as above |
-| `InvoiceContent [invoiceContentId]`, `PaymentContent`, `PaymentMethodContent` | `RecordContent` | `recordEntityName` the owner's entity, `recordId` its id, the shared fields copied; `isImmutable` and `contentHash` empty |
-| `BudgetReview [budgetReviewId]` | `Approval`, `ApprovalDecision` | one approval and one decision: the budget as the record, the result as the outcome, `reviewDate` as the date, `partyId` as the deciding party (the user from the party's account where there is one); no revision |
+| `GlAccountCategoryMember` (account, category, start) | `glAccountCategoryMemberId` | Map all periods and retain the original dates. |
+| `BillingAccountParty`, `FinancialAccountParty`, `GlAccountParty` | Retired per R2 | Report exclusions rather than fabricating current rows. |
+| `InvoiceContent`, `PaymentContent`, `PaymentMethodContent` | `RecordContent` and retained evidence | Map ids and receipt references. Distinguish original hashes, first observation on import and missing files. |
+| `BudgetReview [budgetReviewId]` | `Approval`, historical step and decision | Retain result, date and party. Preserve unknown revision and actor as unknown. Do not grant current authority from an ambiguous match. |
 | `AuthorizeDotNet.PaymentGatewayAuthorizeNet [paymentGatewayConfigId]` | `mantle.account.method.PaymentGatewayAuthorizeNet`, same key | `duplicateWindow` copied; `login`, `tranKey`, `transactionUrl` to the config's `SystemMessageRemote` (`username`, `password`, `sendUrl`), encrypted again under the instance's key; `certificateAlias`, `apiVersion`, `cpVersion`, `cpMarketType`, `cpDeviceType` dropped; `publicClientKey`, `validationMode`, `lookupGraceSeconds` empty |
 | `PayTrace.PaymentGatewayPayTrace [paymentGatewayConfigId]` | `mantle.account.method.PaymentGatewayPayTrace`, same key | `integratorId` copied (encrypted in Java, plain here); `username`, `password`, `hostName` to the remote; `apiVersion` dropped; `merchantId`, which the v3 API needs on every request, has no Java source: entered by an operator |
-| `Invoice [invoiceId]`, `Payment [paymentId]` | the same key, + `organizationPartyId`, `financeDirection` | derived as in 6.1 |
+| `Invoice`, `Payment` | Same ids plus `InvoiceOrganization` or `PaymentOrganization` by direction | Resolve direction, status and approvals from history and books, the header and organization status by the table in §6.1. Flag conflicting override and owner evidence. No reissue. |
+| `PaymentApplication`, bank and ledger links | Application once, separate `PaymentLeg` rows and postings | Preserve references and reversals. Reconcile totals per book and across shared events as in §6.1. |
 | `Budget [budgetId]`, `TaxStatement [taxStatementId]` | + `organizationPartyId` | `TimePeriod.partyId` |
 | `PartyAcctgPreference [organizationPartyId]` | the same | its Java fields copied; the new switches take their defaults, in the new policy rows if 3.4 is taken |
-| `BillingAccountTerm`, `BitcoinWallet`, `PayPalAccount`, and those of section 5 the user confirms | commented out | left behind; a `PaymentMethod` whose kind was a wallet or PayPal migrates without its extension row |
+| Retirements in §5 | Source exclusions under R2 | Report counts. Resolve references to excluded wallet or PayPal details before enabling payment methods. |
 
 The exchange rate set, the approval columns and the operation fields are new: no Java source.
 
 ## 8. Size of the work
 
+Re-estimate organization records, application reversals, bank legs and durable destination writes.
+The original file counts below measure references and include paths already fixed where noted.
+
 File counts, as at the top (service and script, screen, data, test).
 
 | Change | Entities | Service | Screen | Data | Test |
 |---|---|---|---|---|---|
-| Six configuration keys | 6 (+ the duplicate check for `AssetTypeGlAccount`) | 3 writers (`AccountingSetup.js`, `LedgerServices.xml`, `TaxServices.xml`), 1 find by key, 1 new ranking helper used at 5 lookups | 4 Marble screens pass the id | 2 files, about 230 rows to give ids | 3, 3, 1, 1, 1, 1 files naming them |
+| Six configuration keys | 6 (+ the duplicate check for `AssetTypeGlAccount`) | 5 writers (`AccountingSetup.js` twice, `LedgerServices.xml`, `PayrollOrigin.js`, mr-boss `Demo.js`), 3 finds by key, 1 new ranking helper used at 5 lookups | 4 Marble screens pass the id | 2 files, about 230 rows to give ids | 3, 3, 1, 1, 1, 1 files naming them |
 | `TaxAuthorityParty` to a sequenced id | 1 | 9 | 0 | 2 | 6 |
-| `GlAccountCategoryMember` natural key | 1 | 1 | 0 | 0 | 0 |
-| Three unused dated associations | 3 | 0 (the party merge list is by field) | 0 | 0 | 0 |
+| `GlAccountCategoryMember` period id | 1 | 1 | 0 | 0 | 0 |
+| Three unused dated associations | 3 | 0 (the contact delete check is by field) | 0 | 0 | 0 |
 | Content into `RecordContent` | 5 | 29 (10, 8, 5, 4, 2), with one entity rule and one service rule | 4 | 0 | 20 |
 | Approvals into the one model | `Invoice` (9 columns), `PaymentRun` (7), `BudgetReview`, `CreditHoldDecision` | `InvoiceWorkflow.js`, `InvoiceServices.xml`, `SetupServices.xml`, `PaymentRuns.js`, `PaymentRunServices.xml`, `Budgets.js`, `Credit.js`, and the Boss services that show them (not counted) | not counted | 0 | `PaymentRun` 8, `CreditHoldDecision` 3, `BudgetReview` 1; invoice approval tests not counted |
 | `AccountingPolicy` and the moved switches | `PartyAcctgPreference` (23 fields out), 1 new | 66 files name the entity; those reading a moved switch not counted | 12 | 8 | 74 |
-| Organization on `Invoice`, `Payment`, `Budget`, `TaxStatement` | 4 | 15 files name `financeOrganizationPartyId`; the create services of each | not counted | demo data | not counted |
+| Organization scope and dispatch | Re-estimate sides, legs and destinations | Include posting, reversal, matching, sends and list queries | Both books and mail outcomes | Both filters | §6.1 cases |
 | Id lists to joins | 4 new joins | `Collections.js`, `PeriodClose.js` | 0 | 0 | not counted |
 | Rate type | 5 fields on 5 entities | `Currencies.js` (`rateText`, `positiveRate` and their callers) | 0 | 0 | not counted |
 | Key names (2.4) | 13 | each entity's 2 to 5 service files | 1 to 2 | 0 | 1 to 5 each |
-| Commented out | 13 to 20 | 0 (the party merge's list loses the names) | 0 | 0 | 1 (the access walk's list) |
+| Commented out | 20 under R2 | 1 (the contact delete check loses the names) | 0 | 0 | 1 (the access walk's list) |
 
 ## 9. Corrections to the first pass
 
@@ -557,23 +668,15 @@ File counts, as at the top (service and script, screen, data, test).
    finds lists by field and takes the first (2.3). The key change is cheap in the posting code and costs the writers
    and the seed data; and the sequenced precedent, `AssetTypeGlAccount`, has no duplicate check and no ids in its seed
    rows.
-2. **`GlAccountTypePartyDefault` is written and never read.** The PostingDefaults screen stores rows
-   (`AccountingSetup.js:93`), the party merge moves them (`ContactBookServices.xml:1164`), and no posting service
-   reads them (the comment at `LedgerServices.xml:102-103` is its only other mention; Moqui Java names it in the same
-   file only). A user can set a per-party account that has no effect.
-3. **The product account lookups ignore a key column.** `ProductGlAccount` and `ProductCategoryGlAccount` have
-   `glAccountTypeEnumId` in the key, and `InvoiceAutoPostServices.xml:678-691` finds by product or category and
-   organization only and takes the first row: two rows of different account types give an arbitrary account.
+2. **B2 completed.** The posting default with no reader is retired. Report any Java `GlAccountTypePartyDefault` rows excluded from the import.
+3. **B1 completed.** The product account lookups ignored a key column, `glAccountTypeEnumId`, and took an arbitrary
+   row of two account types. They now match the item type's account type (2.3).
 4. **`TaxAuthorityParty` is not a dated association** (2.1), and `GlAccountCategoryMember`'s key is unchanged from
    Java (the extension at `AccountAndConfigAndTransactionExtensions.xml:24-27` only repeats `fromDate` as a key field).
 5. **The unused list is short by seventeen in this domain**: ten named only in entity definition files, seven named
-   only in the party merge's field list or a test's list (5).
-6. **Budget approval checks the creator only** (`Budgets.js:191`): a budget has no list of who changed it, so a user
-   who edited another's draft may approve it, which the invoice and payment run rules refuse. The one approval model
-   with contributor rows closes it.
-7. **`Invoice.financeOrganizationPartyId` is not the organization on `Invoice`** (6.1); the legacy
-   `overrideOrgPartyId` is a third notion on the same entity, and the plan's D1 does not mention documents between two
-   internal organizations.
+   only in the contact delete check or a test's list (5).
+6. **S3.** Preserve the budget edit checks already added when moving to contributor rows.
+7. **D1.** Finance direction and the legacy override are inputs to the organization mapping in §6.1.
 8. **The approval columns are not `approvedRevision`**: `Invoice.approvedSourceVersion` is a `text-long` fingerprint,
    `PaymentRun.approvedVersion` a `text-medium` one, and an intercompany bill's second approval records no version.
 9. **`PostingOperation` is not a posting entity** but Mantle's operation record, also read as data; and
@@ -584,7 +687,7 @@ File counts, as at the top (service and script, screen, data, test).
     warehouse and document settings (3.4).
 
 Not checked in this read: the Marble and Boss screens field by field (only which files name an entity); `EtlRun` and
-`OperationResult` in the framework; `MessageDelivery` against `DunningNotice`; whether any `PartyAcctgPreference`
+`OperationResult` in the framework; whether any `PartyAcctgPreference`
 switch is needed as of a past date; the data loader's handling of a seed row with no id; `SupplierBillSubmission`,
 `PortalPaymentAttempt` and `PaymentLifecycleEvent` beyond their definitions; the view entities of
 `entity/account/*Views.xml` and `entity/other/BudgetAndTaxViews.xml` (those of the ledger configuration were read:

@@ -11,23 +11,21 @@ repository root. Section 10 lists what was not checked.
 
 ## 1. Summary
 
-- Confirmed: `EmailAccountUser` and `TerminalSessionShare` take the natural key (every read is as of now);
-  `TerminalOsAccount` and `ScreenPathAlias` are settings rows; every text key of the domain fits MySQL's 3,072 bytes
-  (`AlertNotification` with 12 to spare).
+- Use period ids for mail access and aliases. S1 already moved terminal identities to user ids.
+  The historical width analysis found the text keys fit MySQL's 3,072 bytes.
 - K4 changed: the three drive tables keyed by a path are rewritten on a rename by one service and orphaned by every
   other way a file moves; `ResourceRecent` is disposable, `ResourceTagMember` and `ResourceFavorite` need a sequenced id.
   The legacy location keys (`SubscreensItem`, `FormConfigUser` and four more) stay, with a value rewrite in the ETL:
   the port renamed the components their locations name.
-- New class, proposed as a rule: 6 rebuilt and 14 disposable entities are outside section 2's rule when they are
-  replaced under a new name; 7 are content addressed, where the type of the hash is what must be right.
-- The username is in two terminal keys and decides which OS account a host session runs as: a security fault.
+- The original inventory grouped six rebuilt, fourteen disposable and seven content-addressed entities.
+  Apply R19 to each. Only verified rebuildable tables qualify for replacement. Runtime keys must
+  remain compatible while members running different versions share them.
 - Mail: the folder counts are the server's, not derived; no general extension of `EmailMessage`, one small one for the
   IMAP state; `EmailRemoteChange` already has the proposed retry fields.
 - ETL: one mapping is one source to one target, a row at a time. The migration needs a key map, a set of ordered
   mappings, a composite lookup and a paged SQL source, none of which exist.
-- Faults found: `GitDeployment.fetchTokenHash` is one character too short for its hash; git object ids are 63
-  characters where SHA-256 needs 64; two push mirror mechanisms; `ownerId` means a user in reports and an opaque
-  owner in CI.
+- S6 and B8 widened deployment hashes and Git object ids. B9 consolidated push mirrors. Verify the resulting
+  catalog on the clean target and keep the single push implementation.
 - Largest work: the CI status fields (20 code files), the report names, the K3 renames, the locks into `NamedLock`.
 
 ## 2. Keys
@@ -39,15 +37,16 @@ Section 2 binds a table whose rows cannot be made again. Three kinds in this dom
 | Kind | Entities | What an upgrade may do |
 |---|---|---|
 | Rebuilt from another source | `DevArtifactFile`, `DevArtifact`, `DevArtifactRef`, `DevArtifactBinding` (from the components' files: "built in the background at startup, each file's rows replaced when a reload reads it again", `FE/DevToolsEntities.xml:15-18`); `GitPipelineSchedule` (written again from `ci.xml` whenever the default branch moves, `crates/moqui-git/src/ci/queue.rs:659-700`; its `lastCheckDate` is lost); `WikiPageLink` (indexed from the page's text at each write, `FE/ResourceEntities.xml:884-889`) | Replace the entity by one of a new name and build it again. |
-| Disposable: a convenience, a cursor a client resets, or work in flight | `ResourceRecent`, `UserRecentRecord` (the latest 50 a user, `FE/ScreenEntities.xml:123-125`), `DevArtifactCall` (observed calls, `crates/moqui-core/src/devtools/calls.rs:17`), `DevDataLoadBaseline`, `EmailUserChange` and the log part of `EmailUserState` (a reader is told to reset, `FE/BasicEntities.xml:1227-1229`), `EmailOutOfOfficeSent`, `EmailServerAccessToken`, `GitRunLogChunk` (removed when the job ends, `FE/GitCiEntities.xml:139`), `ContentBlobUpload`, `ClientUpload`, `ClientRequestRef`, `SqlRunToken`, `GitReviewRefusal`, `GitLease` | The same; what is lost is stated per entity. |
+| Disposable: a convenience, a cursor a client resets, or work in flight | `ResourceRecent`, `UserRecentRecord` (the latest 50 a user, `FE/ScreenEntities.xml:123-125`), `DevArtifactCall` (observed calls, `crates/moqui-core/src/devtools/calls.rs:17`), `DevDataLoadBaseline`, `EmailUserChange` and the log part of `EmailUserState` (a reader is told to reset, `FE/BasicEntities.xml:1227-1229`), `EmailOutOfOfficeSent`, `EmailServerAccessToken`, `GitRunLogChunk` (removed when the job ends, `FE/GitCiEntities.xml:139`), `ContentBlobUpload`, `ClientUpload`, `ClientRequestRef`, `SqlRunToken`, `GitReviewRefusal`, `GitLease` | Review migration disposition separately from compatibility. Keep shared runtime keys stable. |
 | Content addressed: the key is a hash of the content | `GitObject [repositoryId, objectId]`, `GitLfsObject [repositoryId, oid]`, `ContentBlob [blobId]`, `ContentBlobChunk [storageKey, chunkSeq]`; and by reference `GitCommitPush`, `GitCommitStatus`, `GitRef.objectId` | Nothing: this is the content. The key never changes, but its width does when the hash does (2.4). |
 
-Proposal: an attribute on the entity (`rebuilt="true"`, `disposable="true"`, names open) that the lint (F1) and the
-compatibility check (F2) read. Such an entity may have text or a path in its key, and may be replaced by a new entity
-under a new name, which section 2 already allows: older members keep writing the old table, new members build the new
-one, and the old table is dropped by hand later. A change of its key in place stays refused, since two versions would
-write one table. Not rebuildable, though they look it: `DevArtifactProject` (an administrator's list), `EmailFolder`
-(its counts are the server's, but the UID state decides what the next sync reads) and `GitRepositoryPathRedirect`.
+F1 and F2 read `rebuilt="true"` and `runtime="true"` (F11, R19). For a verified rebuildable table,
+recreate it from its source under a new name while old members use the old table. Never change a key
+in place during mixed-version operation. A runtime table can be omitted from migration but must keep
+compatible keys. An inventory label of “disposable” grants no exemption by itself.
+
+Preserve `DevArtifactProject` (an administrator's list), `EmailFolder` (the UID state controls the next sync)
+and `GitRepositoryPathRedirect`. None can be regenerated safely from other rows.
 
 **The content database.** `DbResource`, `DbResourceFile`, `DbResourceFileHistory`, `ContentBlob`, `ContentBlobChunk`,
 `ContentBlobUpload`, `GitObject`, `GitRef` and `GitLfsObject` are in the `content` group, which may be another
@@ -70,16 +69,16 @@ write these entities" (`FE/ResourceEntities.xml:21-27`; `docs/Run-Deploy.md`, "C
 
 ### 2.2 Dated associations (Q1)
 
-| Entity | Key now | Natural key | Exception | Evidence |
+| Entity | Source key | Lookup | Target | Evidence |
 |---|---|---|---|---|
-| `EmailAccountUser` (new) | `[emailAccountId, userId, fromDate]` | `[emailAccountId, userId]` | No | Every read is as of now: `ECS:112-113`, `:426-427`, `:627-628`, `:841-842`, `:2464-2465`, `:2911-2912`, `:3022`; `crates/moqui-mail/src/sync.rs:1505-1512`; `mr-mantle/service/mantle/party/CommunicationServices.xml:1821-1822`, `PartyServices.xml:502-503`. Nothing reads a member as of a message's date. |
-| `TerminalSessionShare` (new) | `[terminalSessionId, username, fromDate]` | `[terminalSessionId, userId]` | No | A session is short-lived; a share is found by `thruDate` empty (`crates/moqui-host/src/term/share.rs:59-65`, `:179`). The username in the key is 2.3. |
-| `ScreenPathAlias` (legacy) | `[aliasPath, fromDate]` | `[aliasPath]` | No: a settings row | Read as "the newest row in the from/thru window" (`crates/moqui-core/src/screen/url.rs:643-651`). Nothing in the tree writes it and no data file has a row. |
+| `EmailAccountUser` (new) | `[emailAccountId, userId, fromDate]` | `[emailAccountId, userId]` | `emailAccountUserId` | Every read is as of now: `ECS:112-113`, `:426-427`, `:627-628`, `:841-842`, `:2464-2465`, `:2911-2912`, `:3022`; `crates/moqui-mail/src/sync.rs:1505-1512`; `mr-mantle/service/mantle/party/CommunicationServices.xml:1821-1822`, `PartyServices.xml:502-503`. Nothing reads a member as of a message's date. |
+| `TerminalSessionShare` | session and user after S1 | session, user | Keep pair | One immediate permission within a live session. Revisit if scheduling is introduced. |
+| `ScreenPathAlias` | `[aliasPath, fromDate]` | path and validity | `screenPathAliasId` | Keep each redirect period and resolve the effective one (`screen/url.rs:651`). |
 
 `WikiPageCategoryMember [wikiPageCategoryId, wikiPageId]` and `ResourceDriveMember` (a sequenced id) already have
 the dates as fields.
 
-Services that create a second row for one natural key and will update (new `fromDate`, `thruDate` cleared):
+Update mail permissions within a period by id. On regrant create another. Terminal session shares remain immediate.
 
 | Service | Where | Case |
 |---|---|---|
@@ -94,7 +93,7 @@ What the code does when the thing named is renamed or moved, and the proposal. "
 
 | Entity and key | On a rename or move | Proposal |
 |---|---|---|
-| `ResourceFavorite [userId, driveId, path]`, `ResourceTagMember [tagId, driveId, path]`, `ResourceRecent [userId, driveId, path]` | **Rewritten by one service, orphaned by the rest.** `move#DriveMetadata` copies each row under the new path and deletes the old one, for the path and everything below it, reading every row of the drive to do so (`FS:1688-1697`); it is called by `rename#Resource` (`FS:1728`) and a move within a drive (`FS:1803`), and by nothing else in the tree. A move to another drive is a copy and a trash and carries none (`FS:1757-1765`). A trash leaves the rows (`FS:1913-1970`), so they come back with a restore and are orphans after `delete#TrashForever` (`FS:2032-2050`). A file changed by a push to a git drive's repository moves no row. The readers skip a row whose file is gone (`FS:1238-1246`, `:2412-2418`), and nothing removes one. | `ResourceFavorite` and `ResourceTagMember`: a sequenced id (`resourceFavoriteId`, `resourceTagMemberId`), `[driveId, path]` indexed, `path` as `text-long`; a rename is then an update, as it is for `ResourceShare.path` (`FS:1683-1686`). `ResourceRecent`: disposable (2.1); keep the key, and prune it (nothing does). A file id would be the real fix, but "a file of a git:// drive has no row of its own" (`FE/ResourceEntities.xml:611-613`), so the path is the only name a file has. |
+| `ResourceFavorite [userId, driveId, path]`, `ResourceTagMember [tagId, driveId, path]`, `ResourceRecent [userId, driveId, path]` | **Rewritten by one service, orphaned by the rest.** `move#DriveMetadata` copies each row under the new path and deletes the old one, for the path and everything below it, reading every row of the drive to do so (`FS:1688-1697`); it is called by `rename#Resource` (`FS:1728`) and a move within a drive (`FS:1803`), and by nothing else in the tree. A move to another drive is a copy and a trash and carries none (`FS:1757-1765`). A trash leaves the rows (`FS:1913-1970`), so they come back with a restore and are orphans after `delete#TrashForever` (`FS:2032-2050`). A file changed by a push to a git drive's repository moves no row. The readers skip a row whose file is gone (`FS:1238-1246`, `:2412-2418`), and nothing removes one. | `ResourceFavorite` and `ResourceTagMember`: a sequenced id (`resourceFavoriteId`, `resourceTagMemberId`), `path` as `text-long` beside a `pathHash` (2.4); a rename is then an update, as it is for `ResourceShare.path` (`FS:1683-1686`). `ResourceRecent`: disposable (2.1); keep the key, and prune it (nothing does). A file id would be the real fix, but "a file of a git:// drive has no row of its own" (`FE/ResourceEntities.xml:611-613`), so the path is the only name a file has. |
 | `ResourceDriveRecordFolder [driveId, folderPath]` | Never renamed: `folderPath` is a pattern (`party`, `asset/*/maintenance`) that the application's file services fix in code, loaded as seed data (`mr-boss/data/BossSetupData03CommonsAndPermissions.xml:95-121`). | Keep: a registry by a code-owned name. See 3.1 for its future under `RecordContent`. |
 | `GitRepositoryPathRedirect [oldPathKey]` | Immutable by nature: the row is the old path. Written by `set#GitRepositoryPath` (`crates/moqui-git/src/service/hosting.rs:1088-1094`), read by the path lookup (`crates/moqui-git/src/server/path.rs:136`), and gone when a repository takes the path. `GitRepository` itself has `repositoryId` with a unique index on `repositoryPathKey` (`FE/ResourceEntities.xml:142`): the form K4 proposes. | Keep. |
 | `GitRef [repositoryId, refName]`, `GitUpdateRef [updateId, refName]` | Immutable by nature: git has no rename of a ref; `changeType` is create, update, force or delete (`FE/ResourceEntities.xml:289`). | Keep. Width: 2.4. |
@@ -104,11 +103,11 @@ What the code does when the thing named is renamed or moved, and the proposal. "
 | `DevArtifactFile [filePath]`, `DevArtifact [artifactId]`, `DevArtifactRef [filePath, refSeqId]`, `DevArtifactBinding [filePath, bindingSeqId]`, `DevArtifactCall [fromArtifactId, toArtifactId]` | Rebuilt per file by hash. `artifactId` is a name made of a kind and a location (`form:component://...#Name`, `FE/DevToolsEntities.xml:37-38`). | Keep; rebuilt or disposable (2.1). An id over 255 characters fails on MySQL (2.4). |
 | `DevDataLoadBaseline [rootId, filePath]` | Orphaned: a renamed data file has no baseline, so its next load has no base for the three-way compare. | Keep; disposable. |
 | `WikiPageAlias [wikiSpaceId, aliasPath]` (legacy) | Immutable by nature: the alias is the old path a moved page leaves (`FE/ResourceEntities.xml:886-888`; read at `.../resource/WikiServices.xml:104`, `:401`). `WikiPage` has `wikiPageId` and a unique `[wikiSpaceId, pagePath]` (`FE/ResourceEntities.xml:846`). | Keep. |
-| `ScreenPathAlias [aliasPath, fromDate]` (legacy) | The alias is the identity. | `[aliasPath]` (2.2). |
+| `ScreenPathAlias` | Resolve by alias and date. | Stable id per period (§2.2). |
 | `SubscreensItem [screenLocation, subscreenName, userGroupId]`, `SubscreensDefault [screenLocation, defaultSeqId]`, `ScreenDocument [screenLocation, docIndex]`, `FormConfigUser [formLocation, userId]`, `FormConfigUserType [formLocation, userId, configTypeEnumId]`, `FormListFindUserDefault [screenLocation, userId]` (all legacy) | **Orphaned**, and it has happened once: the key is a `component://` location (a form's is "the screen location, `.form_list$` or `.form_single$`, and the form name", `crates/moqui-core/src/screen/saved_finds.rs:105-106`), and the port renamed the components (`component://SimpleScreens/...` and `component://MarbleERP/...` to `component://mr-marble/...`, `mantle-usl` and `mantle-udm` to `mr-mantle`; `docs/dev/Moqui-Java-Migration.md`, "Component and repository renames"). Every such row of a Java database names a location that no longer exists. No code rewrites a row when a screen file moves. | Keep the keys: a location is the only identity a screen or a form in a file has, the tables are small, and a sequenced id would not stop the orphaning. The ETL rewrites the locations (section 7). After the release a screen file that moves orphans its rows the same way and nothing says so: proposed, a `moqui lint` check that reports rows whose location does not resolve. |
 | `UserRecentRecord [userId, recordEntity, recordId]` | Orphaned by an entity rename; the writer checks the entity exists (`.../org/moqui/ui/HomeServices.js:187`). | Keep the key, disposable; rename `recordEntity` to `recordEntityName` (3.3). |
 | `EmailOutOfOfficeSent [emailAccountId, toAddress]`, `EtlValueMapEntry [valueMapId, fromValue]`, `EmailTemplateAttachment [emailTemplateId, fileName]` (legacy), `ScreenThemeIcon [screenThemeId, textPattern]` (legacy), `ClientUpload [userId, uploadId]`, `ClientRequestRef [userId, serviceName, clientRef]` | The text is the identity of the row (an address replied to, a source value, a client's own reference). | Keep. |
-| `TerminalSessionShare [terminalSessionId, username, fromDate]`, `TerminalOsAccount [username, fromDate]` | **A username is editable** (`runtime/components/base/tools/screen/System/Security/UserAccount/UserAccountDetail.xml:209`), and the OS account a host session runs as is found by the username alone (`crates/moqui-host/src/term/host.rs:427-436`). A renamed user loses the mapping and the shares; a user later given the old name runs host programs as the first user's OS account. `TerminalRecording.username` is its owner the same way (`FE/TerminalEntities.xml:66-68`, `:79`). | `TerminalOsAccount [userId]` with `osUsername`, `fromDate`, `thruDate` as fields (one OS account a user; the history is the audit log); `TerminalSessionShare [terminalSessionId, userId]`; `TerminalRecording.userId`. `TerminalSession` keeps `username` beside `userId` as the audit's copy. A security fix as well as a key change. |
+| `TerminalSessionShare`, `TerminalOsAccount`, until S1 keyed by `username` and now by `[terminalSessionId, userId]` and `[userId]` | Before the fix: **a username is editable** (`runtime/components/base/tools/screen/System/Security/UserAccount/UserAccountDetail.xml:209`), and the OS account a host session runs as is found by the username alone (`crates/moqui-host/src/term/host.rs:427-436`). A renamed user loses the mapping and the shares; a user later given the old name runs host programs as the first user's OS account. `TerminalRecording.username` is its owner the same way (`FE/TerminalEntities.xml:66-68`, `:79`). | `TerminalOsAccount [userId]` with `osUsername`, `fromDate`, `thruDate` as fields (one OS account a user; the history is the audit log); `TerminalSessionShare [terminalSessionId, userId]`; `TerminalRecording.userId`. `TerminalSession` keeps `username` beside `userId` as the audit's copy. A security fix as well as a key change. |
 | `DbFormField [formId, fieldName]` and the six below it (legacy) | A field is not renamed: a changed published field is a successor row (`replacesFieldName`, added by the port), and answers name `fieldName` as text (`FE/ScreenEntities.xml:647-653`). | Keep (section 3.8). |
 | `Definition [definitionId]` and the report entities keyed by it | Immutable: the id is a name its author gives (`monitor-browser`), letters, digits and `_-.:` (`crates/moqui-report/src/definitions.rs:503-507`); the title is a field. | Keep. |
 
@@ -122,10 +121,10 @@ so a value over 255 characters is stored there and refused on MySQL: the same da
 | Finding | Detail | Proposal |
 |---|---|---|
 | Every key of the domain fits | The widest: `AlertNotification [definitionId, contactId, groupId]`, three `id-long`, 3,060 bytes; `DbFormFieldEntOptsCond` 2,208; `UserRecentRecord`, `SubscreensItem`, `DbFormFieldAttribute`, `ClientRequestRef` 2,200; `DevArtifactCall`, `DefinitionReference`, `AlertInstance` 2,040; the path keys 1,340. | `AlertNotification` cannot take a fourth part: give it a sequenced id now (2.5). |
-| A drive path is 255 characters in six entities | `path` on `ResourceShare`, `ResourceFavorite`, `ResourceTagMember`, `ResourceTrash`, `ResourceRecent`; no service checks the length (`FS`, searched for a limit). An upload writes a `ResourceRecent` row for each file (`FS:1381-1385`). | `text-long` where the path is not a key; for the two that keep it in a key, the lint's rule decides. Not checked: what MySQL does to an upload whose path is longer. |
-| Git object ids are `text-short` (63) | `GitObject.objectId` (a key part), `deltaBaseId`, `GitRef.objectId`, `commitId`, `headCommitId`, `baseCommitId`, `mergeCommitId`, `oldObjectId`, `newObjectId`, `reviewedCommitId`, `lastCommitId`: 40 characters of SHA-1 today (the server advertises `object-format=sha1`, `crates/moqui-git/src/server/upload.rs:42`). Git's SHA-256 format is 64. | One dictionary type for an object id, 64 or more, before the release: a key type cannot change later. `versionName` has the same question: `text-short` in the framework and `id` (40) on Mantle's `PublicSitePage`, holding a commit id for a git drive. |
+| A drive path is 255 characters in six entities | `path` on `ResourceShare`, `ResourceFavorite`, `ResourceTagMember`, `ResourceTrash`, `ResourceRecent`; no service checks the length (`FS`, searched for a limit). An upload writes a `ResourceRecent` row for each file (`FS:1381-1385`). | `text-long`. It cannot be indexed itself: on MySQL `text-long` is `TEXT` (`MoquiDefaultConf.xml:2300`, `:2338`), which takes an index only with a prefix length, and `create_index` writes none. So `pathHash`, the SHA-256 of the normalized path, `text-medium`: unique on `[userId, driveId, pathHash]` for a favorite and `[tagId, driveId, pathHash]` for a tag member, which keeps the uniqueness the old keys gave, and indexed as `[driveId, pathHash]` for a file's own rows. The service that moves a folder reads the drive's rows as now (`FS:1688-1697`) and writes both fields. Not checked: what MySQL does to an upload whose path is longer. |
+| B8, before the fix to `text-medium` | `GitObject.objectId` (a key part), `deltaBaseId`, `GitRef.objectId`, `commitId`, `headCommitId`, `baseCommitId`, `mergeCommitId`, `oldObjectId`, `newObjectId`, `reviewedCommitId`, `lastCommitId`: 40 characters of SHA-1 today (the server advertises `object-format=sha1`, `crates/moqui-git/src/server/upload.rs:42`). Git's SHA-256 format is 64. | One dictionary type for an object id, 64 or more, before the release: a key type cannot change later. `versionName` has the same question: `text-short` in the framework and `id` (40) on Mantle's `PublicSitePage`, holding a commit id for a git drive. |
 | A ref name is 255 characters | `GitRef.refName`, `GitUpdateRef.refName`. Not checked: whether the server refuses a longer ref before the insert. | State the limit in the receive check. |
-| **`GitDeployment.fetchTokenHash` is `text-short`** | The value is the hex SHA-256 of the token, 64 characters (`crates/moqui-git/src/ci/token.rs:38-40`, written at `crates/moqui-git/src/ci/deploy.rs:1346-1366`), in a VARCHAR(63) (`FE/GitCiEntities.xml:338`). The other token hashes are `text-medium`. Not run: whether the write fails or a test covers it. | `text-medium`, as `GitJobRun.tokenHash`. To be filed. |
+| `GitDeployment.fetchTokenHash` | A hex SHA-256 token needs 64 characters (`crates/moqui-git/src/ci/token.rs:38-40`, `crates/moqui-git/src/ci/deploy.rs:1346-1366`). | S6 widened it to `text-medium`. Verify the physical column on import. |
 
 ### 2.5 A match dimension or a type in the key (K2)
 
@@ -185,9 +184,9 @@ ten other entities of the domain use), and `ownerKey` for the CI owner.
 | | IMAP and POP state: `remoteUid`, `remoteFolderId`, `remoteUidl`, with the index `[remoteFolderId, remoteUid]` (`:758`) | **`EmailMessageRemote [emailMessageId]`.** Only the sync uses them: 50 mentions in `crates/moqui-mail/src`, 7 in `ECS`, none anywhere else. `EmailRemoteChange` already repeats them for a deleted message (`:1203-1208`). | `crates/moqui-mail/src/sync.rs`, `remote.rs`. |
 | | Send state: `sendError`, `sendOutcome`, `sendClaimDate`; the settlement `sendSettlement`, `sendSettledByUserId`, `sendSettledDate`, `sendSettledReason` | Stay: they are the outbound message's lifecycle beside `statusId`, for the system's messages as well as the client's (`crates/moqui-mail/src/implementation.rs:968-978`, `:998-1030`, `:1040-1060`), and the Outbox filters on them. Rename the settlement to match `MessageDelivery`'s `resolvedByUserId`, `resolvedDate`, `resolutionNote`: one spelling for "a person concluded what an uncertain send did". | `implementation.rs`, `ECS` (27 mentions of `sendClaimDate`), Admin's mail queue. |
 | `ScreenScheduled` (legacy, 7 added, `FE/ScreenEntities.xml:30-56`) | `reportDefinitionId`, `reportOwnerId`, `paused`, `pausedReason`, `deliveryMode`, `recipientCap`, `versionNumber` | **`ReportSchedule [screenScheduledId]`.** A report schedule is a user's transactional row with a revision, inside an entity marked `use="configuration"`; all seven are written by `crates/moqui-report/src/schedule.rs`, `delivery.rs` and `alert_delivery.rs` and read by nothing in the legacy screen runner. `ReportScheduleRecipient` and `ReportOccurrence` are keyed by `screenScheduledId` already. Not checked: whether a plain screen schedule can be paused. | `crates/moqui-report`. |
-| `ScreenScheduledLock` (legacy, 2 added) | `reportRunningUntil` (integer milliseconds), `reportRunId` | To `NamedLock` (3.6); `lastRunTime` stays, it is the runner's cursor (`crates/moqui-core/src/service/jobs.rs:517-520`). | `crates/moqui-report/src/schedule.rs:999-1005`, `:1321-1330`, `:1635-1636`. |
-| `GitRepository` (new, 30 fields) | State written at each push, fetch or collection: `headCommitId`, `lastUpdateDate`, `lastFetchDate`, `lastFetchError`, `lastPushMirrorDate`, `lastPushMirrorError`, `objectCount`, `storedBytes`, `lastGcDate`, `lastGcResult`; the lock `gcLeaseOwner`, `gcLeaseUntil` | `GitRepositoryState [repositoryId]` for the ten (D4); the lock to `NamedLock`. The configuration row (path, kind, URL, credentials, merge method) is then written only by a person. | `crates/moqui-git`. |
-| `ResourceTrash`, extended by mr-boss (`mr-boss/entity/RecordFilesEntities.xml:16-21`) | `attachmentRecordEntity`, `attachmentRecordId`, `attachmentRowJson`, beside the framework's `restoreServiceName` | See 3.1: with `RecordContent` the snapshot is not needed. Until then: `recordEntityName`, `recordId` (3.3), in the framework's definition, since the framework's own field names the service that reads them. | `RFS:632-636`, `:652-660`; `mr-boss/service/ironstone/shared/RecordTrash.js:56-71`. |
+| `ScreenScheduledLock` (legacy, 2 added) | `reportRunningUntil` (integer milliseconds), `reportRunId` | Stay (R20), renamed to the one set: `leaseToken`, `leaseExpireDate` as a date-time by the database's clock. "Is it due" reads `lastRunTime`, the runner's cursor (`crates/moqui-core/src/service/jobs.rs:517-520`), in the step that takes the lease. | `crates/moqui-report/src/schedule.rs:999-1005`, `:1321-1330`, `:1635-1636`. |
+| `GitRepository` (new, 30 fields) | State written at each push, fetch or collection: `headCommitId`, `lastUpdateDate`, `lastFetchDate`, `lastFetchError`, `objectCount`, `storedBytes`, `lastGcDate`, `lastGcResult`; the lock `gcLeaseOwner`, `gcLeaseUntil` (B9 removed the two push mirror fields) | `GitRepositoryState [repositoryId]` for the eight (D4); the lock to `NamedLock`, scope `GitCollect`. The configuration row (path, kind, URL, credentials, merge method) is then written only by a person. | `crates/moqui-git`. |
+| `ResourceTrash`, extended by mr-boss (`mr-boss/entity/RecordFilesEntities.xml:16-21`) | `attachmentRecordEntity`, `attachmentRecordId`, `attachmentRowJson`, beside the framework's `restoreServiceName` | Retain restore metadata for specialized content until typed replacements cover it. Use `recordEntityName`, `recordId` (3.3), in the framework's definition, since the framework's own field names the service that reads them. | `RFS:632-636`, `:652-660`; `mr-boss/service/ironstone/shared/RecordTrash.js:56-71`. |
 | `DbForm`, `DbFormField`, `DbFormFieldOption`, `FormResponseAnswer`, extended by Mantle (`mr-mantle/entity/moqui/FrameworkExtensions.xml:52-94`) | `ownerPartyId`, `audienceEnumId`, `scoreValue`, and `valueText` marked `ai-opt-out` | Stay as extensions of the definition; `audienceEnumId` takes the values of decision R12 (it has `CfaCustomer`, `CfaInternal` today). | `mr-mantle/service/mantle/party/FormDefinitions.js`. |
 
 ## 3. Merges
@@ -222,10 +221,30 @@ What the merge should settle here:
   value. The framework cannot read Mantle's registry, so the folder map stays an entity of the framework, but its rows
   are then derived: written from the registry by the application (a service at load, not seed rows kept in step by
   hand). Its key `[driveId, folderPath]` stays.
-- `RecordContent` has `thruDate` in the sketch. If removing a file ends the row instead of deleting it,
-  `attachmentRowJson` is not needed, a restore clears `thruDate`, and the snapshot of a row inside another entity (ids
-  the migration and a party merge cannot see) goes. `ResourceTrash` then needs only `restoreServiceName`,
-  `recordEntityName` and `recordId`. A decision (section 9).
+- Preserve typed content ids and the original validity for restore. Remove the JSON snapshot only when both
+  merged and specialized entities have a typed recovery path. The parent id alone cannot name an attachment.
+
+### File versions and recovery
+
+`Trash.js:202–255` purges trash after the configured interval (default 30 days). Deleting a tree removes file
+history (`crates/moqui-entity/src/entity/dbresource/changes.rs:315–351`). A communication event can also delete
+files directly (`party/CommunicationServices.xml:4385–4427`). Retain a protected version separately from the
+working file. Each action records its own version reference, digest, audience and retention. Resolve access
+through that use. Share immutable bytes where safe. End one use without ending another and collect the
+bytes only once no protected uses or other live references remain.
+
+Write a fresh immutable version before publishing the reference and digest. The content database commits first
+([Run-Deploy](../../docs/Run-Deploy.md)). If publication fails, the old bytes must remain accessible. Reclaim
+orphan uploads later. Exercise failure between commits, concurrent replacement during use and backup recovery.
+The collector follows declared `ContentBlob` relationships (`resource/blob.rs:353–405`). A hash alone cannot
+pin bytes. Check small inline files, reverse deltas, large blobs and Git objects across moves and cleanup.
+
+Distinguish end dating, recoverable trash and permanent purge. Restore the original attachment key, author,
+type, description, dates and versions. A path collision must leave both files intact. Check denied reads and
+the retained specialized entities (`mr-boss/test/Shared/RecordFiles.spec.js:189–244,320–337`).
+
+For `EmailMessageRemote` capture the old account, folder, UID and UID validity for the queued deletion before
+clearing the extension on a move (`EmailClientServices.xml:3609–3616`, `moqui-mail/src/remote.rs:737–755`).
 - `ResourceTrash.attachmentRecordId` is `id-long`; `recordId` is `id` under M3.
 
 ### 3.2 Notes (M2)
@@ -292,7 +311,7 @@ pair, as `WikiPageReview` has; `GitPipelineRun` the same three; `approverGroupId
 |---|---|---|---|
 | `EmailRemoteChange` | `attemptCount`, `lastAttemptDate`, `lastError`; the attempt is counted before the command goes (`crates/moqui-mail/src/remote.rs:401-407`), dropped at the limit (`:388-400`) | No `nextAttemptDate`: a change waits for the account's next sync by design. No lease of its own: the account's sync lock holds the whole queue (`crates/moqui-mail/src/sync.rs:1008-1020`). | No change. It is not a `ServiceOutbox` candidate: its order within an account and its tie to one IMAP session are the point. |
 | `GitRepositoryMirror` | `attemptCount`, `nextAttemptDate`, `lastError`, `lastResult`, `lastPushDate` (the last that worked) | `lastAttemptDate`; its lease is a `GitLease` named `git-mirror:<mirrorId>` | Add `lastAttemptDate`. |
-| `ReportRecipientDelivery` | `attemptCount`, `attemptDate`, `attemptId` (the claim, `crates/moqui-report/src/delivery.rs:1434-1437`), `statusId` to a `StatusItem`, `reasonCode` | `attemptDate` for `lastAttemptDate`; the claim is `attemptId` with status "sending", no expiry | `lastAttemptDate`; `leaseOwner` and `leaseExpireDate` in place of `attemptId`. |
+| `ReportRecipientDelivery` | `attemptCount`, `attemptDate`, `attemptId`, status and reason | `attemptId` identifies a particular handoff. | Rename the date. Retain the attempt id separately from lease ownership and expiry. |
 | `AlertRecipientDelivery` | `attemptCount`, `attemptDate`, `statusId`, `reasonCode` | the same | `lastAttemptDate`. |
 | `AlertNotification` | `firstPending`, `lastSent`, `sendingSince` (a claim by time) | none of the set's names | `firstPendingDate`, `lastSentDate`, `leaseExpireDate` for `sendingSince`. |
 | `GitUpdate` | `ecaStatus` (recording, pending, running, done, failed, none), `ecaError`, `processedDate` | no count, no lease: a restart finds pending rows | `attemptCount`, `lastError` for `ecaError`; a candidate to be a `ServiceOutbox` row if the core read's design carries an ordered key. |
@@ -311,6 +330,9 @@ them for a person. With decision R11 the forum's mail joins the same path, so ev
 `EmailMessage` rows under it, and `EmailMessage` needs no queue fields. The two things to align are names: the
 outcome values are the same three in both and should be one enumeration or one documented code, and the settlement
 fields (2.7).
+Return the original attempt identity and any provider evidence to the delivery owner. Automate recovery
+only when the outcome is known or a retry cannot duplicate delivery. Otherwise preserve the uncertainty
+for manual review. A timeout or expired lease alone gives no assurance of nonacceptance.
 
 **Locks.** How each is claimed, for the design of `NamedLock`:
 
@@ -324,9 +346,11 @@ fields (2.7).
 
 So `NamedLock [lockScope, lockKey]` needs: a holder, an expiry as a date-time by the database's clock, a taken date,
 a claim by conditional update in a transaction of its own, renewal, and a fenced check a writer can make. `GitLease`
-has all of it and is the implementation to generalize; its names split at the colon into scope and key. The two
-entities that hold a cursor beside the lock keep the cursor: `ScreenScheduledLock.lastRunTime` (legacy) and
-`AlertRuleLock.lastEvaluated`, the second renamed `AlertRuleState [definitionId]` with `lastEvaluatedDate`.
+has all of it and is the implementation to generalize; its names split at the colon into scope and key. The scopes and
+callers of every lock are in one table in [Framework-Core](Framework-Core.md#named-locks-and-leases-m8): `GitLease`,
+the repository's collection lease and the mail sync's go there. `ScreenScheduledLock` and `AlertRuleLock` do not (R20).
+Each is a schedule's memory, its cursor (`lastRunTime`, `lastEvaluated`) checked in the step that takes the lease. They
+keep their names and rows, with the lease fields renamed and their integers made date-times.
 `ResourceLock` (WebDAV, a user's lock with a token and an owner element) and `GitLfsLock` (a user's lock on a path)
 are features and stay, as the plan says.
 
@@ -352,7 +376,7 @@ token of a job, a runner or a link, not a row of a token table. Encrypted values
 | `ResourceDriveMember` | `userId` or `userGroupId` | `permissionEnumId` (`RdpView`, `RdpEdit`, `RdpManage`) | `fromDate`, `thruDate` | `driveMemberId` |
 | `ResourceShare` | `sharedWithUserId`, `sharedWithUserGroupId`, `sharedWithPartyId`, `sharedWithEmail`, or a link | `permissionEnumId` (`RspView`, `RspEdit`, `RspUpload`) | `createdDate`, `expireDate`, `revokedDate`, `acceptedDate`, `declinedDate` | `shareId` |
 | `EmailAccountUser` | `userId` | `permissionEnumId` (`EapRead`, `EapSend`, `EapManage`) | `fromDate`, `thruDate` | `[emailAccountId, userId, fromDate]` |
-| `TerminalSessionShare` | `username` (text), given by `sharedByUsername` | `writeAllowed` (Y or N) | `fromDate`, `thruDate` | `[terminalSessionId, username, fromDate]` |
+| `TerminalSessionShare` | `userId` since S1 | `writeAllowed` (Y or N) | `fromDate`, `thruDate` | `[terminalSessionId, userId]` |
 | `WikiSpaceUser`, `WikiPageUser` (legacy) | `userId` | `allowAdmin`, `allowView`, `allowUpdate`, `receiveNotifications` | none | `[wikiSpaceId, userId]`, `[wikiPageId, userId]` |
 | `FormListFindUser`, `FormListFindUserGroup`, `FormConfigUserGroup`, `DbFormUserGroup` (legacy) | `userId` or `userGroupId` | none | none | the pair |
 | `ReportScheduleRecipient` | `recipientKind` and `recipientId` | none | none | the three |
@@ -363,16 +387,15 @@ token of a job, a runner or a link, not a row of a token table. Encrypted values
 
 The one set: **`userId`, `userGroupId`** (a relationship each, exactly one set where both exist), **`permissionEnumId`**
 with an enumeration type per entity, **`fromDate`, `thruDate`**, and `createdByUserId`, `createdDate` for who gave it.
-The key follows Q1, not a blanket sequenced id: the natural pair where the member is always a user
-(`EmailAccountUser`, `TerminalSessionShare`), a sequenced id where it is a user or a group or something else
-(`ResourceDriveMember`, `ResourceShare`, `ReportScheduleRecipient`). Renames:
+Use a period id for mail access, the existing pair for a live terminal share and stable ids for polymorphic
+memberships. Renames:
 
 | Entity | Now | New |
 |---|---|---|
 | `ResourceShare` | `shareId`, `sharedWithUserId`, `sharedWithUserGroupId`, `sharedWithPartyId`, `sharedWithEmail` | `resourceShareId`, `userId`, `userGroupId`, `partyId`, `emailAddress`. Its `expireDate`, `revokedDate`, `acceptedDate` and `declinedDate` are the life of an invitation or a link and stay. |
 | `ResourceDriveMember` | `driveMemberId` | `resourceDriveMemberId` |
-| `EmailAccountUser` | key with `fromDate` | `[emailAccountId, userId]` |
-| `TerminalSessionShare` | `username`, `sharedByUsername`, `writeAllowed` | `userId`, `createdByUserId`, `permissionEnumId` (view, write) |
+| `EmailAccountUser` | key with `fromDate` | `emailAccountUserId` plus an account/user lookup |
+| `TerminalSessionShare` | `writeAllowed`, `sharedByUserId` | `permissionEnumId` (view, write), `createdByUserId` |
 | `ReportScheduleRecipient` | `recipientKind`, `recipientId` | `reportScheduleRecipientId`, `userId`, `userGroupId` |
 | `GitCiEnvironment` | `approverGroupId` | `approverUserGroupId` |
 
@@ -416,7 +439,7 @@ they carry more:
 
 | Area | Sides | What writes and reads each | Proposed state |
 |---|---|---|---|
-| Push mirrors (both new) | `GitRepository.pushMirrorRemoteId`, `pushMirrorRefs`, `lastPushMirrorDate`, `lastPushMirrorError`, pushing through a `SystemMessageRemote`; and `GitRepositoryMirror` with a credential, patterns, back-off and a notification | The first: `push#GitMirror` (`crates/moqui-git/src/lib.rs:1414-1448`), a git ECA rule (`.../service/Git.gitecas.xml`) and `runtime/components/base/tools/screen/System/Resource/GitRepositoryDetail.xml`. The second: `crates/moqui-git/src/mirror.rs:21` and `store#GitRepositoryMirror`. Each takes its own lease. | One: `GitRepositoryMirror`. The four fields leave `GitRepository`; no data to convert before a release. The user decides. |
+| Push mirrors (both new), as read; B9 since removed the first | `GitRepository.pushMirrorRemoteId`, `pushMirrorRefs`, `lastPushMirrorDate`, `lastPushMirrorError`, pushing through a `SystemMessageRemote`; and `GitRepositoryMirror` with a credential, patterns, back-off and a notification | The first: `push#GitMirror` (`crates/moqui-git/src/lib.rs:1414-1448`), a git ECA rule (`.../service/Git.gitecas.xml`) and `runtime/components/base/tools/screen/System/Resource/GitRepositoryDetail.xml`. The second: `crates/moqui-git/src/mirror.rs:21` and `store#GitRepositoryMirror`. Each takes its own lease. | Done (B9): `GitRepositoryMirror` is the one mechanism. |
 | Scheduled screens and report schedules | One legacy entity, `ScreenScheduled`, for both | The legacy runner (`crates/moqui-core/src/service/jobs.rs`) and `crates/moqui-report/src/schedule.rs` | Not parallel: one entity, the report's facts in an extension (2.7). A Java row is a plain screen schedule and maps unchanged. |
 | Recipients of a schedule | `ScreenScheduled.userId`, `userGroupId` (legacy) and `ReportScheduleRecipient` | The first by the legacy send, the second by `store#Schedule` (`FE/ReportEntities.xml:84-85`) | Both stay: the legacy pair is the plain schedule's one recipient. |
 | Forms | `DbForm*` (legacy) and Mantle's form definitions | Mantle writes the legacy entities (`mr-mantle/service/mantle/party/FormDefinitions.js:32`) | Not parallel. |
@@ -455,9 +478,9 @@ row and follow the rule: set when made, not changed. `ResourceDrive`, `GitReposi
 
 | Field | Type | Read how | Proposal |
 |---|---|---|---|
-| `BusinessDataset.fieldSeqIds`, `conditionSeqIds` | `text-medium` | The fields and conditions of a data document that this dataset added, "the only ones its steward changes or removes" (`FE/ReportEntities.xml:46-49`): a security list cut at 255 characters. | A join entity each, or a `datasetId` on the document's field and condition rows; at least `text-long`. |
+| `BusinessDataset.fieldSeqIds`, `conditionSeqIds` | `text-long` since S4 | The fields and conditions of a data document that this dataset added, "the only ones its steward changes or removes" (`FE/ReportEntities.xml:46-49`): a security list, cut at 255 characters before S4. | A join entity each, or a `datasetId` on the document's field and condition rows. |
 | `CollabDocument.editorUserIds`, `meetingEditorNames` | `text-medium` | The users whose changes are not yet in a version (`FE/ResourceEntities.xml:909`). | `CollabDocumentEditor [documentKey, userId]`: it is who a saved version is credited to. |
-| `GitBranchRule.allowedMergeMethods` (enumeration ids), `requiredStatusContexts`; `GitWebhook.events`; `GitCiEnvironment.allowedRefs`, `dataTypes`; `GitRepository.pushMirrorRefs`; `GitRepositoryMirror.refPattern`; `EmailOutOfOffice.internalDomains`; `EtlMapping.matchFields` | `text-medium` | Each read whole as a list of names or patterns. | `text-long`; no join. |
+| `GitBranchRule.allowedMergeMethods` (enumeration ids), `requiredStatusContexts`; `GitWebhook.events`; `GitCiEnvironment.allowedRefs`, `dataTypes`; `GitRepositoryMirror.refPattern`; `EmailOutOfOffice.internalDomains`; `EtlMapping.matchFields` | `text-medium` | Each read whole as a list of names or patterns. | `text-long`; no join. |
 | `GitUpdate.priorTips` | `text-very-long` | Object ids of every ref before the change. | As is. |
 | `GitJobRun.needs` | `text-long` | job names | As is. |
 
@@ -466,7 +489,7 @@ row and follow the rule: set when made, not changed. `ResourceDrive`, `GitReposi
 | Field | Holds | Proposal |
 |---|---|---|
 | `EmailRule.conditionsJson`, `actionsJson` | An action's value is "a folder id, name or path" for `moveToFolder` and "a label id or name" for `addLabel` (`ECS:4301`), a forwarding address, or an application's action by enumeration code. | Rows: `EmailRuleCondition [emailRuleId, conditionSeq]` (field, operator, value) and `EmailRuleAction [emailRuleId, actionSeq]` (action, `emailFolderId`, `emailLabelId`, value). A deleted folder or label can then be found in the rules; today nothing can tell. If JSON stays: the id form only, and a version in it. |
-| `ResourceTrash.attachmentRowJson` | A whole content row with its key (`RFS:636`). | Goes with `RecordContent` (3.1). |
+| `ResourceTrash.attachmentRowJson` | Full original record | Replace only after §3.1 recovery checks cover all content types. |
 | `EmailRemoteChange.changeJson`, `EmailUserChange.changeJson` | Flags, keywords, an old folder name; `removedMessageIds`. | A payload of a short-lived row; stays, `text-very-long`. |
 | `SavedQuery.parametersJson`, `GridView.sourceJson`, `layoutJson`, `EtlMapping.sourceConditionsJson`, `Definition.bodyJson`, `DefinitionVersion.bodyJson` | Configuration that names entities, fields and other definitions. | Stay. `DefinitionReference [definitionId, referencedId]` already holds a definition's references as rows, the pattern D3 asks for. |
 | `DevAideRoot.hostedJson`, `DevAideServer.offerJson`, `setupJson`, `envPriorJson` | What a server answered or what Connect set. | Stay. |
@@ -477,9 +500,9 @@ row and follow the rule: set when made, not changed. `ResourceDrive`, `GitReposi
 | Field | Who writes it and when | Proposal |
 |---|---|---|
 | `EmailFolder.unreadCount`, `totalCount` | **Not derived from local rows.** They are the IMAP server's counts at the last sync (`crates/moqui-mail/src/sync.rs:2367`, `:2752-2755`; "the services count the local messages", `FE/BasicEntities.xml:1144-1145`); the client's unread count is computed from messages (`ECS:809`), and `totalCount` is shown as the server's (`ECS:740`, `:762`). | Stay, renamed `remoteUnreadCount`, `remoteTotalCount` beside the other `remote*` fields. Ten of the folder's nineteen fields are sync state (`remoteUidValidity`, `remoteHighestModSeq`, `remoteUidNext`, `lastFlagScanDate`, `remoteRemovedDate`, the three `storeFail*`, the two counts) and four are a user's (`folderName`, `folderKindEnumId` with `kindByUser`, `subscribed`, `sequenceNum`). The row is not cached, not audited and has no revision, so D4's harms are absent; a companion `EmailFolderSync [emailFolderId]` is the tidy form and costs one crate. Proposed: leave, the user may prefer the companion. |
-| `EmailRule.matchedCount` | Each run of the rules reads the rule and writes the count plus what matched (`ECS:4913-4917`): a write on a user's configuration row at each sync, and two runs at once lose counts. | `EmailRuleUse [emailRuleId]` with `matchedCount`, `lastMatchedDate`, or drop the count. |
-| `EmailAccount.lastSyncDate`, `lastSyncError`, `quotaFullDate`, and the lock | The sync, each interval. The row also has the account's settings and `statusId`. | `EmailAccountSync [emailAccountId]` for the three; the lock to `NamedLock`. |
-| `GitRepository`: ten state fields | 2.7 | `GitRepositoryState [repositoryId]`. |
+| `EmailRuleUse [emailRuleId]` | Done (T7): the count left `EmailRule`, and a run of the rules counts under a lock of the rule's row. | Keep. |
+| `EmailAccount.lastSyncDate`, `lastSyncError`, `quotaFullDate`, and the lock | The sync, each interval. The row also has the account's settings and `statusId`. | `EmailAccountSync [emailAccountId]` for the three; the lock to `NamedLock`, scope `MailSync`. |
+| `GitRepository`: eight state fields | 2.7 | `GitRepositoryState [repositoryId]`. |
 | `ResourceShare.openedCount`, `lastOpenedDate`, `uploadCount`, `uploadBytes` | Each open and each upload through a link (`FS:3445`). `uploadCount` and `uploadBytes` are checked against the link's caps in the writer's transaction: the plan's second kind. | The upload pair stays. `openedCount` and `lastOpenedDate` are the third kind: `ResourceShareUse [resourceShareId]`, or stay on a row that is `cache="never"`; low priority. |
 | `GitCiSecret.lastUsedDate`, `GitRunArtifact.lastUsedDate`, `GitRunner.lastContactDate`, `lastAddress`, `GitJobRun.lastContactDate`, `GitWebhook.lastDeliveryDate`, `lastDeliveryStatus`, `GitCiEnvironment.lastCommitId`, `lastDeploymentId`, `lastDeployDate`, `GitPipelineSchedule.lastCheckDate` | The CI engine. `GitCiSecret` and `GitWebhook` are configuration with an encrypted value; the others are run records. | Companions for the two configuration rows (`GitCiSecretUse`, and the webhook's last delivery is already its `SystemMessage` rows, so the two fields can go); the rest stay. |
 | `GitMergeRequest.headCommitId`, `baseCommitId`, `mergeableEnumId`, `conflictPaths`, `lastUpdatedDate` | `refresh#MergeRequests` on every ref update (`FE/ResourceEntities.xml:405-406`). Rebuildable, on a row with a title and a description a user edits and an audited `statusId`. | Stay: the row is the merge request's state. `lastUpdatedDate` is its last activity, not a hand-kept change stamp: `lastActivityDate`. |
@@ -493,8 +516,8 @@ Only where judgment is needed. "Code" means a closed set the code owns, named `*
 
 | Field | Values | Lifecycle? | Proposal |
 |---|---|---|---|
-| `GitPipelineRun.statusId`, `GitJobRun.statusId`, `GitDeployment.statusId` (`text-short`, audited; `FE/GitCiEntities.xml:47`, `:92`, `:345`) | waiting, queued, running, success, failure, error, cancelled; requested, waiting-pipeline and on | Yes: users see them, they are audited and indexed. The name says `StatusItem` and the value is a bare word. | `StatusItem`s with `statusCode` the present word and transitions, as `GitMergeRequest` has (`FE/ResourceEntities.xml:459-470`). The alternative, `statusCode` as a code, is half the work; the name `statusId` on a bare string cannot stay. 20 code files and 16 test files name these entities. |
-| `GitJobStep.statusId`, `GitRunner.statusId` | pending to skipped; active, revoked | A step's is a run's detail; a runner's is one bit | `statusCode`; `GitRunner.revokedDate` in place of a status. |
+| `GitPipelineRun.statusId`, `GitJobRun.statusId`, `GitDeployment.statusId` (`text-short`, audited; `FE/GitCiEntities.xml:47`, `:92`, `:345`) | waiting, queued, running, success, failure, error, cancelled; requested, waiting-pipeline and on | Yes: users see them, they are audited and indexed. The name says `StatusItem` and the value is a bare word. | Decided (R32): `StatusItem`s with `statusCode` the present word and transitions, as `GitMergeRequest` has (`FE/ResourceEntities.xml:459-470`). What an outside system or a pipeline file reads keeps the word, by `statusCode`. The engine's claims stay conditional updates on the new ids. The service status check does not see a write made in Rust, so the engine keeps its own order of states. 20 code files and 16 test files name these entities. |
+| `GitJobStep.statusId`, `GitRunner.statusId` | pending to skipped; active, revoked | A step's is a run's detail; a runner's is one bit | `statusCode` on both (R32). |
 | `GitPipelineRun.approvalState` | none, waiting, approved, refused | An outcome | With the decision fields of 3.5: `approvalCode`. |
 | `GitCommitStatus.state` | pending, success, failure, error: GitHub's status vocabulary, posted by outside CI | No | `stateCode`. |
 | `GitUpdate.ecaStatus`; `source`, `transport`; `GitUpdateRef.changeType`, `result` | queue state; codes; `result` is "ok, pending, or why it was refused", a code and a message in one field | Queue | `ecaStatusCode`, `sourceCode`, `transportCode`, `changeTypeCode`; split `result` into `resultCode` and `resultMessage`. |
@@ -518,8 +541,8 @@ Names that need a decision beyond [Mechanical](Mechanical.md):
   `ReportDefinitionReference`, since a rename is free now and `Definition` alone will be wanted elsewhere.
 - **A revision.** `versionNumber` is the optimistic revision on `Definition`, `BusinessDataset`, `ScreenScheduled`
   and `ReportOccurrence` and the business version in `DefinitionVersion [definitionId, versionNumber]`;
-  `DatabaseConnection.revision` is a pool generation. Under section 6's rule: `revision` for the concurrency number,
-  `versionNumber` only in `DefinitionVersion`.
+  `DatabaseConnection.revision` is a pool generation. Use `lastUpdatedStamp` for guarded edits and retain
+  version identity and generation where they carry business or operational meaning.
 - **Start and end.** `startTime` and `endTime` on `DatabaseJob`, `DatabaseJobStatement`, `EtlRun` and
   `DatabaseAudit`; `startedDate` and `finishedDate` on the CI runs; `fromDate` and `thruDate` on `TerminalSession`
   and `TerminalRecording` (a past event, not a validity period). One pair for a run: proposed `startedDate`,
@@ -536,12 +559,12 @@ Names that need a decision beyond [Mechanical](Mechanical.md):
 
 | Java entity and key | MR entity and key | How a row maps |
 |---|---|---|
-| `ScreenPathAlias [aliasPath, fromDate]` | `[aliasPath]` | Rows collapsed: the row in effect, else the latest; the earlier periods to audit rows. |
+| `ScreenPathAlias [aliasPath, fromDate]` | `screenPathAliasId` | Map every period. Preserve gaps and scheduled redirects through component path rewrites. |
 | `SubscreensItem [screenLocation, subscreenName, userGroupId]` | unchanged | `screenLocation` and `subscreenLocation` rewritten by the component renames (`component://SimpleScreens/` and `component://MarbleERP/` to `component://mr-marble/`, `mantle-usl` and `mantle-udm` to `mr-mantle`); a row whose location does not resolve is reported, not dropped. |
 | `SubscreensDefault`, `ScreenDocument` (`screenLocation`, `docLocation`), `FormConfigUser`, `FormConfigUserType` (`formLocation`), `FormListFindUserDefault` (`screenLocation`), `FormListFind.formLocation`, `FormResponse.formLocation`, `WikiSpace.decoratorScreenLocation`, `ScreenThemeResource` values, `EmailTemplate` screen locations | unchanged | The same rewrite, a value map on a prefix. Two rows that differ only in a prefix that now maps to one (a form of SimpleScreens and its MarbleERP extension) collide: the ETL keeps the later and reports the other. Not checked: how many Java locations changed beyond the component name. |
 | `DbResource`, `DbResourceFile`, `DbResourceFileHistory` | the same, in the `content` group | Copied to the content database when it is a separate one; large `fileData` to blobs by `migrate#DbResourceBlobs`. Paths under the tree that name a component follow the same rewrite. |
 | `EmailMessage [emailMessageId]` | the same, 27 fields added | One to one; the added fields empty (a Java message is in no account). If `EmailMessageRemote` is made, nothing of a Java row goes there. |
-| `ScreenScheduled`, `ScreenScheduledLock` | the same; the report fields in `ReportSchedule` and `NamedLock` | One to one; a Java row has none of the moved fields. |
+| `ScreenScheduled`, `ScreenScheduledLock` | the same; the report fields in `ReportSchedule`, the lock's lease fields renamed | One to one; a Java row has none of the moved fields. |
 | `WikiPageHistory` (+2), `WikiSpace` (+1), `DbResourceFile` (+3), `EmailServer` (+11), `NetworkPrinter` (+2), `PrintJob` (+2), `DbForm` (+2), `DbFormField` (+4), `DbFormFieldOption` (+3) | unchanged | One to one. |
 | The other legacy entities of the domain (wiki, forms, themes, templates, printers) | unchanged | One to one. |
 
@@ -559,18 +582,54 @@ a source column, a default, a value map, a format, a lookup of one record by one
 | An entity renamed, the rows the same | Yes: source entity or SQL, another `targetName`. | The (entity name, id) columns elsewhere (`recordEntityName`, `EntityAuditLog.changedEntityName`) need the rename as a value map applied by a mapping per such column; the list of columns is the M3 registry. |
 | Rows converted to another entity (`AgreementContent` to `RecordContent`) | Yes for one target: constants for `recordEntityName`, a column for `recordId`. | |
 | One source row to several target rows (a note to a `CommunicationEvent` and its party or record link) | Only through a service target, one call a row (`crates/moqui-tools/src/etl/run.rs:420-436`), or several mappings over the same source. | Nothing in the model; a convention. |
-| Rows collapsed (several periods of one natural key to one row, the others to audit rows) | Only as SQL the mapping's author writes (a window function), with a second mapping for the audit rows. A SQL source is read at once, capped at 200,000 rows (`crates/moqui-tools/src/etl/source.rs:43`, `:360`). | A paged SQL source (a key column to page by), or a collapse step: `groupFields` and an order on the mapping, with "keep first, send the rest to mapping X". |
-| A key generated and mapped (22 content id sequences into one, the sequenced ids of Q1's exceptions) | No. A create with no key gets a sequenced id; nothing records which old key became which id. A lookup can find a target row by one field (`lookupMatchField`), which works only where the target keeps the old key in a column, as `ProductBomItem.legacyAssocKey` does. | **`EtlKeyMap [keyMapName, sourceKey]` with `targetId`**, written by a mapping that generates ids and read by a lookup in later mappings. It is also what makes a rerun during a cutover give the same ids. |
+| Several source periods | A SQL source currently caps results at 200,000. | Page by full unique source key and preserve periods. Flag conflicts on proved single-state targets. |
+| New ids, merged and split records | A generated id alone cannot restore dependent links. | `EtlKeyMap` scoped to snapshot, mapping version, typed full source key and output role or owner. Preserve composite target keys and a stable id across retries. |
 | A lookup by a composite key (`[partyId, noteDate]`) | No: one match field. | `lookupMatchFields`, or a lookup through the key map with a composed source key. |
 | An order among mappings, run as one migration and resumed | No: a run is one mapping; `EtlRun` has no parent. | **`EtlMappingSet` with members in order**, and a set run that `EtlRun` rows belong to (`etlSetRunId`). |
-| A source that is the Java database | An entity source reads the instance's own entities, so a legacy entity commented out (Q5) or removed (Q3's notes) cannot be an entity source; it is a SQL source on its table in the instance's own database, which works on a production instance. An external connection (`ext:<connectionId>`) is refused on a production instance (`crates/moqui-tools/src/ext.rs:57`), so a migration that reads a second database runs only where the instance is not production. | A decision: migrate in place (MR started on a copy of the Java database, the table check adds what is missing) or from a second database; and whether a migration run is exempt from the production gate. |
+| Java source | External access is blocked on production (`crates/moqui-tools/src/ext.rs:54–59`). | Isolated offline reader with read-only snapshot access. Keep the production restriction. |
+| The source's database | Postgres and MySQL only (`DB_TYPES`, `crates/moqui-tools/src/ext.rs:51`). Java also runs on H2, Oracle, SQL Server and others. | Decided (R37): these two are the sources the import supports. A site on another database first copies its snapshot to a Postgres staging database with a tool for that, and the import reads the staging copy. The migration guide names the tool and the checks of the copy: row counts by table, time zones of date-times, empty text that Oracle stores as null, decimal scale and binary files. Values stay encrypted through the copy. |
+| An encrypted field | No. A SQL source reads Java's ciphertext, and the target then seals the ciphertext as if it were the value. An entity source decrypts, but leaves encrypted fields out unless the user may read them (`crates/moqui-tools/src/etl/access.rs:245`). | A decrypt step in a mapping field, with the Java deployment's pass and algorithms given to the import as a secret. The readers of Java's formats exist (`decrypt_with_alts`, `crates/moqui-entity/src/entity/crypto.rs:94`). The target seals the value under its new key, which is part of the sealed form, so this comes after the key is mapped. A value that does not decrypt fails its row. The encrypted copies in `EntityAuditLog` take the same step, with `seal_audit_copy`. |
+| Writes with no side effects | No. A run writes through entity services with rules and authorization on (`crates/moqui-tools/src/etl/run.rs:17-20`), so turning jobs off does not stop an entity rule, an audit row or a data feed. | The loader's switches (`WriteSwitches`, `crates/moqui-entity/src/entity/facade.rs:56`) for the set. Security checks and the authorization history still run under them (`is_kept_under_load`, `load_feed/eca.rs:97`), so the import runs as a user who may make every grant it carries. Keep the source `lastUpdatedStamp` and creation stamps. |
 | A shipped mapping | Yes: `EtlMapping` is `use="configuration"` with `mappingId`; `ownerUserId` decides who may change it. | A mapping the product ships needs an owner that is not a person, and `mappingId` values that are names. |
-| An outcome per row | Yes: `EtlRunError` for the first 1,000 errors and a CSV of all (`FE/DatabaseEntities.xml:266-267`). | |
+| An outcome per row | Yes: `EtlRunError` for the first 1,000 errors and a CSV of all (`FE/DatabaseEntities.xml:266-267`). | Persist keyed outcomes, dependencies and retry state beyond the display limit. Reconcile the complete set. |
 
 `EtlRun` as the base of Mantle's import batches was dropped by the People read; nothing here changes that. `EtlRun`'s
 own names: `runId` to `etlRunId`, `startTime` and `endTime` (6.5).
 
+### Snapshot import
+
+Complete F10's generic reader, maps, checkpoints, failure isolation and recovery with framework fixtures
+before beginning the following migration work. Exercise a mismatched snapshot, a dependency failure and
+a replay across a page boundary. Start F5 source mappings only after the framework checks pass.
+
+1. Freeze a consistent Java snapshot with content, record its identity and the component and mapping versions.
+   Inventory tables, extensions, seed ownership, external files and constraints. Every table needs a disposition
+   (copy, convert, split, rebuild, archive or exclude), counts and a responsible mapping. Flag unmapped input.
+2. Create a clean MR database from the target definitions. Verify physical keys, types, constraints and index
+   definitions. Load required reference data, reconcile overrides and reserve seed ids. Keep application writers,
+   jobs, senders and automatic posting off. Import existing postings and deliveries without replaying events.
+3. Generate simple copies for compatible tables. Run ordered sets for transformations. Read bounded pages ordered
+   by all key parts using a deterministic tie breaker where needed. Commit rows, maps and last complete key
+   together or make batch replay idempotent. Refuse mismatched snapshot or mapping versions on resume.
+   A row offset alone is insufficient (`etl/source.rs:43,360–424`, `etl/run.rs:20–26`).
+   Persist failures with source key, mapping, reason and dependent records. Hold the affected dependency
+   chain and continue independent batches. On retry, resolve parents before dependents, including exceptions
+   behind the checkpoint. A corrupt map, invalid snapshot or incompatible schema blocks all work that
+   relies on it. Keep intentional exclusions separate. Reconcile retries and exceptions before cutover.
+4. Prove restart early with B10 login history, a dependent key lookup, an encrypted field, grants under their new
+   period ids and a seed override. Cross 200,000 rows with repeated first key parts. Interrupt between write and
+   checkpoint. Replay seeds twice. Verify no duplicate ids, no lost references, preserved history and a next id beyond
+   imports and reserved ranges.
+5. A later change of a key makes the target again: a new database from the new definitions, the seed data, and the same
+   snapshot. Keep `EtlKeyMap` outside the target and give it to the next import, so a source row gets the same id.
+6. Before cutover reconcile all counts including rejects, balances by book, documents, evidence, access and
+   outstanding queues. Resolve unexplained differences before enabling writes. Measure time, space and restart.
+   Define write cutoff and source recovery. After new writes reconcile them before switching back.
+
 ## 8. Size of the work
+
+Re-estimate offline paging, restart, storage retention, trash restore and uncertain handoffs.
+The original file counts below measure references and include paths already fixed where noted.
 
 Files that name the entities, by a search of service and script, screen, Rust (tests apart), data and test files. A
 file that names two entities of a row is counted once in the row.
@@ -578,12 +637,12 @@ file that names two entities of a row is counted once in the row.
 | Change | Entities | Service | Screen | Rust | Data | Test |
 |---|---|---|---|---|---|---|
 | Sequenced id for `ResourceFavorite`, `ResourceTagMember`; pruning `ResourceRecent` | 3 | 5 | 0 | 0 | 0 | 8 |
-| Terminal: `userId` in place of `username` | 3 | 2 | 3 | 6 | 0 | 1 |
-| `EmailAccountUser` natural key | 1 | 5 | 1 | 1 | 3 | 15 |
+| S1 completed. Terminal: `userId` in place of `username` | 3 | 2 | 3 | 6 | 0 | 1 |
+| `EmailAccountUser` period id and lookup | 1 | 5 | 1 | 1 | 3 | 15 |
 | Share field set (`ResourceShare`, `ResourceDriveMember`) | 2 | 4 | 0 | 1 | 1 | 14 |
 | CI status fields to `StatusItem` or code; `gitJobRunId` | 5 | 9 | 0 | 11 | 0 | 16 |
-| Git object id type | about 12 fields | no code change if only the type widens | | | | |
-| Locks to `NamedLock` (`GitLease`, the two report locks, the two on-row leases) | 5 | 6 | 0 | 13 | 0 | 19 |
+| Git object id type (B8 completed) | about 12 fields | check stored widths | | | | |
+| Locks to `NamedLock` (`GitLease`, the two on-row leases); the two report locks' fields renamed | 5 | 6 | 0 | 13 | 0 | 19 |
 | `EmailMessageRemote` | 1 new | 1 | 0 | about 6 | 0 | not counted |
 | Mail companions and `EmailRule` rows (`EmailRemoteChange`, `EmailFolder`, `EmailRule` named) | 3 | 17 | 4 | 6 | 1 | 24 |
 | `ResourceTrash` and the record fields | 1 | 6 | 0 | 0 | 1 | 7 |
@@ -591,7 +650,7 @@ file that names two entities of a row is counted once in the row.
 | `DevAideSetting` to `InstancePreference` | 1 | 0 | 0 | 1 | 0 | 2 |
 | ETL: key map, mapping set, renames | 5 and 2 new | 2 | 7 | 6 | 1 | 7 |
 | Report renames (`Definition` and the alert and delivery fields) | 13 | not counted: the entity name `Definition` cannot be searched as a word; `crates/moqui-report` has about 35 source files and mr-boss's Insights is its main caller | | | | |
-| Push mirror: one mechanism | 2 | 2 | 1 | 2 | 0 | 1 or more |
+| Push mirror (B9 completed) | 2 | 2 | 1 | 2 | 0 | 1 or more |
 
 ## 9. Corrections to the first pass
 
@@ -602,7 +661,7 @@ file that names two entities of a row is counted once in the row.
   index on a 255-character column is the same limit under another name, and the path wants `text-long`. An ordinary
   index on `[driveId, path]` and a check in the service.
 - **K1.** `TerminalSessionShare` and `TerminalOsAccount` are listed for their date; the larger fault is the username.
-  `ScreenPathAlias` is listed as a dated association; it is a settings row keyed by a path.
+  S1 fixed the username identity. `ScreenPathAlias` takes a period id with a path lookup.
 - **D4.** `EmailFolder.unreadCount` and `totalCount` are not a summary a job recomputes: they are the mail server's
   numbers, sync state like the UID fields beside them.
 - **M7** lists `EmailRemoteChange` as drifted; it has the proposed names. The drift in this domain is in the report
@@ -616,35 +675,27 @@ file that names two entities of a row is counted once in the row.
 - **K3** missed `ownerId` (a field, not a key): one name for a user and for an opaque owner.
 - **Section 6** did not have the widths: an object id of 63 characters, a 64-character hash in a 63-character
   column, and `text-medium` unbounded on Postgres and 255 on MySQL.
-- **M10** has no framework row; the two push mirror mechanisms are one, both new.
+- **M10** had no framework row for the two push mirror mechanisms, both new. B9 made them one.
 
-**Decisions the user must make that the plan does not list**
+**Decisions and proposals from this read**
 
-1. The class of 2.1: an attribute for rebuilt and disposable entities, exempt from the key rules and replaceable
-   under a new name; and which entities carry it.
-2. Git object ids and `versionName`: one type wide enough for SHA-256 now, or stay at 63 and accept that a SHA-256
-   repository is a new entity later.
-3. The terminal's `username` keys to `userId` (a security fix; to do whatever else is decided).
-4. `EmailMessage`: no general extension, `EmailMessageRemote` for the three IMAP fields, the send state in place; or
-   the user's own split.
-5. `ReportSchedule [screenScheduledId]` for the seven fields added to the legacy `ScreenScheduled`.
-6. The CI `statusId` fields: `StatusItem`s, or bare codes renamed `statusCode`.
+1. Use R19 for rebuilt and runtime marks.
+2. Verify the widened Git object ids, including the four key parts (#12, B8).
+3. Keep S1's user-id keys (#13).
+4. Extract the three IMAP fields as `EmailMessageRemote` (#11). Preserve send state.
+5. Move the seven schedule fields to `ReportSchedule [screenScheduledId]` (#11).
+6. Decided (R32): runs, jobs and deployments have `StatusItem`s; steps and runners a `statusCode`.
 7. `moqui.report`: `Definition` renamed `ReportDefinition`, and the field renames of 6.5.
-8. One push mirror mechanism (`GitRepositoryMirror`).
-9. `RecordContent` rows ended, not deleted, when a record file is removed, so `ResourceTrash.attachmentRowJson` goes;
-   and the records drive's folder map written from the registry.
+8. Done: one push mirror mechanism (`GitRepositoryMirror`, B9).
+9. Keep typed restore references and derive the folder map from the registry. See file versions and recovery.
 10. `EmailRule` conditions and actions as rows.
-11. The ETL: `EtlKeyMap`, `EtlMappingSet`, a paged SQL source; migrate in place or from a second database; the
-    production gate for a migration run.
+11. R23 settled. Use the offline snapshot import above.
 12. The companions of 6.4 (`GitRepositoryState`, `EmailAccountSync`, `EmailRuleUse`), each small; and
-    `InstancePreference.preferenceValue` as `text-long` (the core read's entity) so `DevAideSetting` can merge.
+    `InstancePreference.preferenceValue` as `text-very-long` (the core read's entity) so `DevAideSetting` can merge.
 
-**Faults in behavior found on the way** (to be filed): `GitDeployment.fetchTokenHash` (2.4); the OS account found by
-a username that can be given to another user (2.3); drive favorites and tags orphaned by a move to another drive, a
-permanent delete or a change from outside `FileServices`, and `ResourceRecent` never pruned (2.3);
-`move#DriveMetadata` reads every favorite, tag and recent row of the drive for each item moved (`FS:1689`);
-`EmailRule.matchedCount` loses counts under two runs at once (6.4); `BusinessDataset.fieldSeqIds` cut at 255
-characters on MySQL while it is the list of what a steward may change (6.2).
+**Faults at the time of the read.** See the [fault register](../Data-Model-Review.md#11-faults-found-on-the-way)
+for fixes to terminal access (S1), field widths (S4, S6), rule counts (T7) and drive operations. Include
+path collisions, deletion and pruning in the file recovery checks.
 
 ## 10. Not checked
 

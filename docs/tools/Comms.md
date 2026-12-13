@@ -901,6 +901,24 @@ To show a link only for a time, the app sets the list again without it.
 IronStone BOSS is the worked example: `runtime/components/addon/mr-boss/screen/Comms.xml` (the mounts and providers) and
 `screen-extend/basic-comms/`.
 
+### Invite-only rooms
+
+An app may add a room type whose `ChatRoomType` value has `optionValue="invite-only"`. A person becomes a current member
+of such a room only by an invite of a member that they accept (`org.moqui.chat.ChatInviteServices`):
+
+| Service | Caller | What it does |
+| --- | --- | --- |
+| `invite#Person` | A current member | A pending invite (`ChatRoomInvite`) for 30 days; the person is told (`ChatRoomInvite`). A person the member may not reach answers as not found. |
+| `accept#RoomInvite` | The invited person | They join (the membership event `via: invite`); each sharer of the room's live location audience is told ([Maps, A chat room as the audience](Maps.md#a-chat-room-as-the-audience)). |
+| `decline#RoomInvite`, `find#MyRoomInvites` | The invited person | Decline it; their pending invites. |
+
+The rule `ChatRoomMemberInviteOnly` (`framework/entity/ChatInviteOnly.eecas.xml`) refuses every other write that makes
+someone a current member: a bridge's member, an administrator's generic write, an import (also one with entity ECA rules
+off), and the other chat services (`add#Member`, invite links, join requests). It takes the room maker's first row of a
+room with no member yet, and a seed or install load. An accepted invite lets its person in once. Such a room takes no
+invite link and has at most `location@max-audience` members. A member who leaves, is taken out or blocks the room ends
+their own location shares with it.
+
 ## Tests
 
 `./moq test basic-comms`: the user search, the System Voice screens and no call into Mantle or an app component

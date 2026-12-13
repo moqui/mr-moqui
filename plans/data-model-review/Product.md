@@ -10,11 +10,8 @@ What was not checked is listed at the end of [9](#9-corrections-to-the-first-pas
 
 ## 1. Summary
 
-- Changed: Q1's exception is the common case here. The catalog and Commerce services date rows on purpose (a start
-  ahead, a successor row for a change), so eight dated associations get a sequenced id (`ProductAssoc`,
-  `ProductCategoryMember`, `ProductFeatureAppl`, `ProductCategoryRollup`, `ProductStoreProduct`,
-  `ProductStoreCategory`, `ProductSubscriptionResource`, `AssetPartyAssignment`), two are settings rows, eight keep
-  a natural key.
+- Use period ids for the eight scheduled associations and seven further catalog and store links.
+  Check the single list-version exception below. Keep settings under their own ids.
 - Dropped: all four parallel models of M10; in each the new entities stand on the legacy one. A real pair was
   missed: `ProductDimension` and `ProductUomDimension`.
 - Confirmed: one identification entity; ids for the dated settings rows and `AssetMeter`; four content entities into
@@ -26,7 +23,7 @@ What was not checked is listed at the end of [9](#9-corrections-to-the-first-pas
 
 ### Dated associations (Q1)
 
-This domain is where Q1's exception is the common case. The catalog and Commerce services use effective dating as a
+The catalog and Commerce services use effective dating as a
 feature (impl-commerce §2): a row may start in the future, a change of a row's values from a date ends the row in
 effect and starts its successor, and overlap of two rows of one key is checked. One helper does it for the store
 entities, `saveDated` (`product/StoreAdmin.js:227-262`: the open row of the key ends at the new row's start `:255-257`,
@@ -34,48 +31,56 @@ a new row is created `:260`, a row that starts later is refused `:253`, a row no
 withdrawn `:234-237`). So for these entities two rows of one natural key at once (the current one with a `thruDate`
 ahead and the one that starts then) is the design, and the audit log cannot hold a row that has not started.
 
-| Entity | Key now | Natural key | Exception | Evidence |
+| Entity | Key now | Business match | Target key or treatment | Evidence |
 |---|---|---|---|---|
-| `ProductAssoc` | `[productId, toProductId, productAssocTypeEnumId, fromDate]` | the first three | **Yes**: `productAssocId` | A packaging quantity is changed by a dated successor row, a start in the future allowed, and read at a date (`product/Packaging.js:126-171`, `content(row, s, date)` `:27-60`; its revision is a hash of the dated rows `:20-26`). Kit components are dated with windows compared (`product/ProductPolicy.js:75-100`) and read at a demand's date (`product/SupplyPlanning.js:261-266`); where-used and the BOM import read at `asOfDate` (`product/Boms.js:688`, `:745-747`). |
-| `ProductCategoryMember` | `[productCategoryId, productId, fromDate]` | `[productCategoryId, productId]` | **Yes**: `productCategoryMemberId` | The textbook case is real. Read at a date other than now: price rules by category at `validDate` (`product/PriceResolver.js:365-366`, `:510-511`), which is an order's placed date (`order/OrderInfoServices.xml:1372`), a recurrence's occurrence date (`order/SalesRecurrence.js:179`) or a report's as-of date (`product/EffectivePriceList.js:36`); tax rates by category at the document's date (`other/SalesTax.js:49-53`, `:156`). Written with a start ahead and with successors (`store#CategoryMembership`, `product/StoreMerchandising.js:1104-1109`); overlap of two rows of one key checked (`product/CatalogRecords.js:506-513`). |
-| `ProductFeatureAppl` | `[productId, productFeatureId, fromDate]` | `[productId, productFeatureId]` | **Yes**: `productFeatureApplId` | It carries `amount` and `recurringAmount`, a price component, read at `validDate` (`product/PriceResolver.js:346-360`, `:517-518`); the same overlap check (`product/CatalogRecords.js:506-513`); the row is found by its `fromDate` (`:337`). |
-| `ProductCategoryRollup` | `[productCategoryId, parentProductCategoryId, fromDate]` | the first two | **Yes**: `productCategoryRollupId` | The `fromDate` is the edge's identity in the tree paths BOSS and Marble send (`product/CategoryTree.js:10`, `:101-127`, `:185`); a move at an effective date ends the edge and starts another (`:222-246`), so a category moved away and back has two rows of one key; an edge that starts later can be withdrawn (`:254-264`); overlap checked (`:78-85`). |
-| `ProductStoreProduct` | `[productStoreId, productId, fromDate]` | `[productStoreId, productId]` | **Yes**: `productStoreProductId` | Why the port added `fromDate` to the key: publication became effective dated, "a change of template, badge or rank is a new row" (`entity/product/StoreEntities.xml:295-301`). "Starts later" is a state of a product in a store (`product/StoreMerchandising.js:159-165`); publish and withdraw from a time (`:742-771`); a test schedules a publication for tomorrow (`test/product/StorePublication.spec.js:316`); the feed job asks which rows started or ended since its last build (`product/StoreFeeds.js:406-422`). |
-| `ProductStoreCategory` | `[productStoreId, productCategoryId, storeCategoryTypeEnumId, fromDate]` | the first three | **Yes**: `productStoreCategoryId` | `saveDated` (`product/StoreMerchandising.js:960-965`), a single-role category replaced from a date (`:966-975`), and the same feed read (`product/StoreFeeds.js:414`). |
-| `ProductSubscriptionResource` | `[productId, subscriptionResourceId, fromDate]` | `[productId, subscriptionResourceId]` | **Yes**: `productSubscriptionResourceId` | A change of terms ends the row in effect and starts its successor "so only later purchases take them" (`product/StoreSubscriptions.js:444-448`); `fulfill#ProductSubscriptionResource` takes the row's `psrFromDate` (`product/SubscriptionServices.xml:133`, `:144-148`). |
-| `AssetPartyAssignment` | `[assetId, partyId, roleTypeId, fromDate]` | the first three | **Yes**: `assetPartyAssignmentId` | Custody is a history: `replace#AssetPartyAssignment` ends the holder and starts the next (`product/AssetServices.xml:3237-3268`), so an asset handed A, B, A has two rows for A. The history is listed (`mr-boss/service/ironstone/maintenance/Resources.js:117-121`, `humanres/Checklists.js:873`) and read at a separation's effective date (`humanres/Checklists.js:465-468`, `:815`). The same shape as `SalesOpportunityParty` in the order read. |
+| `ProductAssoc` | `[productId, toProductId, productAssocTypeEnumId, fromDate]` | the first three | `productAssocId` | A packaging quantity is changed by a dated successor row, a start in the future allowed, and read at a date (`product/Packaging.js:126-171`, `content(row, s, date)` `:27-60`; its revision is a hash of the dated rows `:20-26`). Kit components are dated with windows compared (`product/ProductPolicy.js:75-100`) and read at a demand's date (`product/SupplyPlanning.js:261-266`); where-used and the BOM import read at `asOfDate` (`product/Boms.js:688`, `:745-747`). |
+| `ProductCategoryMember` | `[productCategoryId, productId, fromDate]` | `[productCategoryId, productId]` | `productCategoryMemberId` | The textbook case is real. Read at a date other than now: price rules by category at `validDate` (`product/PriceResolver.js:365-366`, `:510-511`), which is an order's placed date (`order/OrderInfoServices.xml:1372`), a recurrence's occurrence date (`order/SalesRecurrence.js:179`) or a report's as-of date (`product/EffectivePriceList.js:36`); tax rates by category at the document's date (`other/SalesTax.js:49-53`, `:156`). Written with a start ahead and with successors (`store#CategoryMembership`, `product/StoreMerchandising.js:1104-1109`); overlap of two rows of one key checked (`product/CatalogRecords.js:506-513`). |
+| `ProductFeatureAppl` | `[productId, productFeatureId, fromDate]` | `[productId, productFeatureId]` | `productFeatureApplId` | It carries `amount` and `recurringAmount`, a price component, read at `validDate` (`product/PriceResolver.js:346-360`, `:517-518`); the same overlap check (`product/CatalogRecords.js:506-513`); the row is found by its `fromDate` (`:337`). |
+| `ProductCategoryRollup` | `[productCategoryId, parentProductCategoryId, fromDate]` | the first two | `productCategoryRollupId` | The `fromDate` is the edge's identity in the tree paths BOSS and Marble send (`product/CategoryTree.js:10`, `:101-127`, `:185`); a move at an effective date ends the edge and starts another (`:222-246`), so a category moved away and back has two rows of one key; an edge that starts later can be withdrawn (`:254-264`); overlap checked (`:78-85`). |
+| `ProductStoreProduct` | `[productStoreId, productId, fromDate]` | `[productStoreId, productId]` | `productStoreProductId` | Why the port added `fromDate` to the key: publication became effective dated, "a change of template, badge or rank is a new row" (`entity/product/StoreEntities.xml:295-301`). "Starts later" is a state of a product in a store (`product/StoreMerchandising.js:159-165`); publish and withdraw from a time (`:742-771`); a test schedules a publication for tomorrow (`test/product/StorePublication.spec.js:316`); the feed job asks which rows started or ended since its last build (`product/StoreFeeds.js:406-422`). |
+| `ProductStoreCategory` | `[productStoreId, productCategoryId, storeCategoryTypeEnumId, fromDate]` | the first three | `productStoreCategoryId` | `saveDated` (`product/StoreMerchandising.js:960-965`), a single-role category replaced from a date (`:966-975`), and the same feed read (`product/StoreFeeds.js:414`). |
+| `ProductSubscriptionResource` | `[productId, subscriptionResourceId, fromDate]` | `[productId, subscriptionResourceId]` | `productSubscriptionResourceId` | A change of terms ends the row in effect and starts its successor "so only later purchases take them" (`product/StoreSubscriptions.js:444-448`); `fulfill#ProductSubscriptionResource` takes the row's `psrFromDate` (`product/SubscriptionServices.xml:133`, `:144-148`). |
+| `AssetPartyAssignment` | `[assetId, partyId, roleTypeId, fromDate]` | the first three | `assetPartyAssignmentId` | Custody is a history: `replace#AssetPartyAssignment` ends the holder and starts the next (`product/AssetServices.xml:3237-3268`), so an asset handed A, B, A has two rows for A. The history is listed (`mr-boss/service/ironstone/maintenance/Resources.js:117-121`, `humanres/Checklists.js:873`) and read at a separation's effective date (`humanres/Checklists.js:465-468`, `:815`). The same shape as `SalesOpportunityParty` in the order read. |
 | `ProductStoreSetting` | `[productStoreId, settingTypeEnumId, fromDate]` | | A dated settings row: `productStoreSettingId` | See the next table. |
 | `ProductStoreEmail` | `[productStoreId, emailTypeEnumId, fromDate]` | | A dated settings row: `productStoreEmailId` | See the next table. |
-| `ProductParty` | `[productId, partyId, roleTypeId, fromDate]` | `[productId, partyId, roleTypeId]` | No | Read as of now: the other party's item id on an order (`order/OrderServices.xml:816`, `:835`), the catalog index (`product/ProductServices.xml:1125`). |
-| `ProductCategoryFeatGrpAppl` | `[productCategoryId, productFeatureGroupId, fromDate]` | the first two | No | A configuration link (`product/CatalogRecords.js:646-652`). One reader passes `validDate` (`product/PriceResolver.js:367-376`, the feature extras of a virtual product's fallback price); a past-date price trace would then see the link's current period only. Judged not worth an id. |
-| `ProductFeatureGroupAppl` | `[productFeatureGroupId, productFeatureId, fromDate]` | the first two | No | The same (`product/CatalogRecords.js:653-659`). |
-| `ProductStoreFacility` | `[productStoreId, facilityId, fromDate]` | `[productStoreId, facilityId]` | No | Written by `saveDated` with a priority (`product/StoreAdmin.js:710-715`); readers take the rows in effect now (`product/StoreServices.xml:201`, `product/StoreAdoption.js:263`). |
-| `ProductStoreParty` | `[productStoreId, partyId, roleTypeId, fromDate]` | the first three | No | Staff of a store, no values (`product/StoreAdmin.js:728-733`). Readers other than the staff scope were not checked. |
-| `ProductStoreGroupMember`, `ProductStoreGroupParty` | date in key | without the date | No | `product/StoreAdmin.js:1148-1153`, `:1161`. |
-| `ProductPriceListParty` (new) | `[priceListId, partyId, roleTypeId, fromDate]` | `[priceListId, partyId, roleTypeId]` | No | One row per list and role, made with the list's own dates (`product/PriceLists.js:196-203`): the dates repeat `ProductPriceList.fromDate` and `thruDate` and can go from the entity. |
+| `ProductParty` | `[productId, partyId, roleTypeId, fromDate]` | `[productId, partyId, roleTypeId]` | `productPartyId` | Read as of now: the other party's item id on an order (`order/OrderServices.xml:816`, `:835`), the catalog index (`product/ProductServices.xml:1125`). |
+| `ProductCategoryFeatGrpAppl` | `[productCategoryId, productFeatureGroupId, fromDate]` | the first two | `productCategoryFeatGrpApplId` | A configuration link (`product/CatalogRecords.js:646-652`). One reader passes `validDate` (`product/PriceResolver.js:367-376`, the feature extras of a virtual product's fallback price); retain every period to reproduce a past price. |
+| `ProductFeatureGroupAppl` | `[productFeatureGroupId, productFeatureId, fromDate]` | the first two | `productFeatureGroupApplId` | The same (`product/CatalogRecords.js:653-659`). |
+| `ProductStoreFacility` | `[productStoreId, facilityId, fromDate]` | `[productStoreId, facilityId]` | `productStoreFacilityId` | Written by `saveDated` with a priority (`product/StoreAdmin.js:710-715`); readers take the rows in effect now (`product/StoreServices.xml:201`, `product/StoreAdoption.js:263`). |
+| `ProductStoreParty` | `[productStoreId, partyId, roleTypeId, fromDate]` | the first three | `productStorePartyId` | Staff of a store, no values (`product/StoreAdmin.js:728-733`). Readers other than the staff scope were not checked. |
+| `ProductStoreGroupMember`, `ProductStoreGroupParty` | date in key | without the date | `productStoreGroupMemberId`, `productStoreGroupPartyId` | `product/StoreAdmin.js:1148-1153`, `:1161`. |
+| `ProductPriceListParty` (new) | `[priceListId, partyId, roleTypeId, fromDate]` | `[priceListId, partyId, roleTypeId]` | The triple, with no dates | One row per list and role, made with the list's own dates (`product/PriceLists.js:196-203`): the dates repeat `ProductPriceList.fromDate` and `thruDate` and go from the entity. |
 | `ProductCategoryParty`, `ProductWorkEffort`, `AssetStandardCost` | date in key | | | Nothing writes them ([5](#5-unused-entities)). |
 
-`AssetPoolParty` and `AssetPoolStore` are Q1's form already: the port added `fromDate` and `thruDate` as fields and
-left the key `[assetPoolId, partyId]` and `[assetPoolId, productStoreId]` (`product/AssetPools.js`).
+Review `AssetPoolParty` and `AssetPoolStore` too. Their dates are already outside their composite keys.
+Require evidence that one state suffices before retaining that design. Otherwise allocate period ids.
 
-A decision this raises: seven of the eight "No" rows share their writers with the "Yes" rows
-(`saveDated`, and `storeRow` and `storeMaster` in `product/CatalogRecords.js:273-399`, `:733-744`). With a natural key
-those helpers get a second mode (update the one row, refuse a start ahead while a row is in effect). The other
-course is the sequenced id for every dated row Commerce and the catalog write, one rule for the domain. The table
-follows Q1; the user may prefer the one rule.
+Use one period-write path in `saveDated` and `CatalogRecords.js:273–399,733–744`. Preserve scheduled
+successors. Serialize by match and reject conflicting overlaps. Test a priority change next month, withdrawing
+it and restoring the previous end where it was shortened for that change. Check staff access before, at and
+after the boundary. For a virtual product fallback, verify both feature links at the requested pricing date.
+For `ProductPriceListParty` the list version already identifies the period (`PriceLists.js:177–203,219–251`). The entity
+is new, so there is no Java data to check. A successor or a retirement changes only the list's `thruDate` (`:229`), so
+the role's copy of it is wrong from then on: the dates go, and readers take the list's. Copying the roles to a successor
+(`:245`) then takes every role of the version it replaces. A role that has to change on a date is a new list version.
 
-Services that create a second row for one natural key and will update (the "No" rows):
+Writers that need id-based correction and ending:
 
 | Service | Where | Case |
 |---|---|---|
 | `store#CatalogRow`, kind `party` | `product/CatalogRecords.js:319-320`, `:398` | A product's party ended (`:389-396`), then added again. |
 | `store#CatalogMaster`, kinds `categoryFeatureGroup`, `groupFeature` | `product/CatalogRecords.js:740-743` | `fromDate` is now when not given, so a link ended and made again is a second row. |
 | `saveDated` for `ProductStoreFacility`, `ProductStoreParty`, `ProductStoreGroupMember`, `ProductStoreGroupParty` | `product/StoreAdmin.js:255-260`, from `:710`, `:728`, `:1148`, `:1161` | Any save from a new date; a change of `sequenceNum` from a date. |
-| Marble's association form | `mr-marble/screen/SimpleScreens/Catalog/Product/EditAssocs.xml:46-50` | Stays as it is under the exception; only the key changes. |
+| Marble's association form | `mr-marble/screen/SimpleScreens/Catalog/Product/EditAssocs.xml:46-50` | Its update and delete post the old key: they post `productAssocId` instead. |
 
 A fault found on the way: `forum/ForumIntegration.js:395-398` reads `ProductStoreProduct` with `one` by store and
 product alone, which is not its key and which the entity's description forbids (`entity/product/StoreEntities.xml:
 299-300`); `mr-boss/service/ironstone/commerce/Commerce.js:632` counts rows of any period the same way.
+
+**Public paths.** `service/mantle.rest.xml` names a `ProductCategoryMember` (`:377-385`) and a
+`ProductSubscriptionResource` (`:416-424`) by `fromDate`, and a `ProductIdentification` (`:396-405`) by its type. Each
+path takes the new id in the same change, with no fallback for an old path (R34). The list above it takes the old
+fields as parameters. `ProductDimension` (`:387-395`, and its types at `:477`) goes with the entity.
 
 ### Dated settings rows and events keyed by their time
 
@@ -92,6 +97,8 @@ product alone, which is not its key and which the entity's description forbids (
 
 `ProductIdentifierPolicy`, `FixedAssetClass`, `ProductStoreShippingRate`, `ProductStoreFeed` and
 `InspectionTemplateItem` are dated rows with a sequenced id already.
+For dated edits replace `expectedFromDate` checks with id and original `lastUpdatedStamp`. Recheck the
+schedule under the owner lock before changing a boundary. Preserve the pricing date on historical reads.
 
 ### A match dimension or a type in the key (K2)
 
@@ -113,7 +120,7 @@ are match tables with a sequenced id and the dimensions as fields: the right for
 |---|---|---|---|
 | `StoreItemFulfillment` | `fulfillmentId` (shared with `GiftCardFulfillment`) | `storeItemFulfillmentId` | `StoreDownloadGrant.fulfillmentId` |
 | `StoreRenewalOccurrence` | `occurrenceId` (shared with `ReportOccurrence`) | `storeRenewalOccurrenceId` | `PortalPaymentAttempt.occurrenceId` if it is this one (not checked) |
-| `AssetRevaluationPreview` | `previewId` (shared with three) | `assetRevaluationPreviewId`, or the one preview entity of M6 | `PostingOperation.previewId` |
+| `AssetRevaluationPreview` | `previewId` (shared with three) | `assetRevaluationPreviewId` | `PostingOperation.previewId` |
 | `StoreRecurringContract`, `StoreRecurringOffer` | `contractId`, `offerId` | `storeRecurringContractId`, `storeRecurringOfferId` | `StoreCheckout.contractId`, `.offerId`, `StoreRenewalOccurrence.contractId`; `EmploymentLetter.offerId` is another thing under the name |
 | `ProductCatalogImportKind` | `kindId` (the name `AppInstance`, `DatabaseHost` and `InstanceImage` use for an instance kind) | `catalogImportKindId` | |
 | `StoreChannelConnector` | `connectorId` | `storeChannelConnectorId` | `SystemMessageRemote.connectorId` |
@@ -126,8 +133,8 @@ are match tables with a sequenced id and the dimensions as fields: the right for
 |---|---|---|---|---|
 | `PhysicalInventory` | The 22 fields of a planned count: `countModeEnumId`, `blindIndicator`, `assigneePartyId`, `plannedDate`, `countSourceEnumId`, `sourceReference`, `countScheduleId`, the seven `scope*` fields and `scopeVersion`, `startedDate`, `startedByUserId`, `submittedDate`, `reviewedDate`, `reviewedByUserId`, `reviewVersion`, `completedDate` (`entity/product/Product...Extensions.xml:130-168`) | `InventoryCount [physicalInventoryId]` | `product/InventoryCounts.js`, `product/InventoryCountServices.xml`, `facility/CountSchedule.js`, `mr-boss/service/ironstone/warehouse/Counts.js`, BOSS `Warehouse/Counts/*` and `NewCount.xml` | Do it. The definition already says which rows have them: "PhysicalInventory rows without [a count mode] are Mantle's immediate postings ... which the count services never list" (`:127-129`). The index on `countModeEnumId, statusId` (`:166`) becomes the extension's. `scrapIndicator` stays (it marks the other kind). No ETL: the fields are new. |
 | `PhysicalInventoryCount` | 26 added fields (`:170-211`) | None | The same files | Stay: every one is a fact of the count line, and a legacy line (location, product, lot, quantity) is the same thing with fewer facts. `postReasonCode` and `postMessage` are the post's outcome on the line; fine. |
-| `Asset` | The fixed-asset book: `salvageValue`, `depreciation`, `depreciationTypeEnumId`, `yearBeginDepreciation`, `taxDepreciation`, `taxDepreciationTypeEnumId` and the rest of the book fields (legacy), with `FixedAssetClass` and `AssetBookEvent.bookBeforeJson` beside them | `AssetBook [assetId]` | `ledger/FixedAssets.js`, `ledger/AssetBooks.js` | Not proposed: all legacy fields, read by the accounting domain; an `AssetBook` extension would be the rule applied, at the cost of an ETL split. For the user to weigh with the accounting file. |
-| `Asset` | `bookable`, `warrantyThruDate`, `warrantyPartyId` (new, equipment only) | `Equipment [assetId]` | Maintenance and booking | Three fields; leave. |
+| `Asset` | The fixed-asset book: `salvageValue`, `depreciation`, `depreciationTypeEnumId`, `yearBeginDepreciation`, `taxDepreciation`, `taxDepreciationTypeEnumId` and the rest of the book fields (legacy), with `FixedAssetClass` and `AssetBookEvent.bookBeforeJson` beside them | Keep on `Asset` | `ledger/FixedAssets.js`, `ledger/AssetBooks.js` | Keep book updates and reversals coordinated with acquisition cost and useful life. Retain depreciation and book event history. |
+| `Asset` | `bookable`, `warrantyThruDate`, `warrantyPartyId` (new, equipment only) | Keep on `Asset` | Maintenance and booking | Three fields; leave. |
 | `ProductBom`, `ProductBomItem` | `legacyImportComplete`, `legacyImportIssuesJson`, `legacyAssocKey` | The ETL's own map, if the ETL does the conversion ([4](#4-parallel-legacy-and-new-models)) | `product/Boms.js:204`, `:334`, `:748-775` | Depends on the BOM decision. |
 | `ProductPrice` | The supplier fields (`quantityIncrement`, `quantityIncluded`, `preferredOrderEnumId`, `supplierRatingTypeEnumId`, `standardLeadTimeDays`, `canDropShip`) and `sourceOrderId`, `sourceOrderItemSeqId` (new) | `SupplierProductPrice [productPriceId]` | Sourcing, awards, planning | Not proposed (legacy, 383 mentions); noted because the two new fields follow the same split. |
 
@@ -200,11 +207,10 @@ Product services use two operation records.
 |---|---|---|---|---|
 | `ProductCatalogOperation` | `operationKey` | `id` | the key | Eight `operationType` values in text (`import`, `variants`, `price-change`, `labels`, `bom-import`, `price-notice`, `price-import-notice`, `import-notice`); `state` holds a different progress code by type (`staged`, `mapped`, `validated`, `prepared`; `rendered`, `printed`, `render-failed`, `print-failed`). |
 | `AssetBookEvent` | `operationKey` | `id` | none | Stands on the `PostingOperation` receipt. The service accepts a key of up to 255 characters (`ledger/AssetBooks.js:243`) and the column holds 40: the one type M6 asks for matters here. |
-| `AssetRevaluationPreview`, `ProductCostCalculation` | `inputFingerprint`, `requestJson`, `expiresDate`, `complete` | | | Two of the four "review, then confirm" entities; `ProductStandardCost.calculationId` and `PostingOperation.previewId` point at them. One preview entity as M6 proposes; nothing in the code needs them apart. |
+| `AssetRevaluationPreview`, `ProductCostCalculation` | `inputFingerprint`, `requestJson`, `expiresDate`, `complete` | | | Two of the four "review, then confirm" entities; `ProductStandardCost.calculationId` and `PostingOperation.previewId` point at them. Keep both entities. Use M6 confirmation checks and receipts. Recheck locked valuation inputs before posting and return the original draft cost on a successful replay. |
 
-Proposal: `ProductCatalogOperation` is a batch with items, which neither `PostingOperation` nor the framework's
-`OperationResult` has. If decision R8 keeps one Mantle operation record, the batch becomes an extension of it keyed
-by the same `operationKey` (`OperationBatch`, `OperationBatchItem`) and loses "ProductCatalog" from its name, since
+Keep the batch and items of `ProductCatalogOperation` in an extension of the scoped F7 receipt (#45).
+Use the stored operation key. The proposed names are `OperationBatch` and `OperationBatchItem` because
 labels, method transfer and price notices are not catalog operations; the publication batch
 (`product/StoreMerchandising.js:773-800`) is then the same thing done the other way and can use it. `operationType`
 becomes a `*Code`; `state` a `stateCode` the owning service defines; `result` on the item a `resultCode` (`ready`,
@@ -323,7 +329,6 @@ is made.
 Proposed state: `Subscription`, `SubscriptionResource` and `ProductSubscriptionResource` still the record;
 `SubscriptionDelivery` commented out.
 
-
 ## 5. Unused entities
 
 Searched for each: the entity's name as a word in every service, script, screen, template, data file, test and Rust
@@ -345,14 +350,14 @@ Others that nothing writes and nothing reads (for decision R2):
 | Entity | Evidence |
 |---|---|
 | `ProductParameter`, `ProductParameterValue` | Definitions only. With the two above and the next row, the whole parameter set is unused. |
-| `ProductParameterSet` | Named in the party merge's map of party fields (`party/ContactBookServices.xml:1200`) and as the target of `OrderItem.productParameterSetId`, which nothing sets (the field is the order domain's). Java: release notes only. |
+| `ProductParameterSet` | Named in the reference check of `delete#Contact` (`party/ContactBookServices.xml:1200`) and as the target of `OrderItem.productParameterSetId`, which nothing sets (the field is the order domain's). Java: release notes only. |
 | `ProductDbForm` | Definition only (`:453`). Java: release notes only. |
 | `ProductGeo` | Its definition and `Product`'s `geos` relationship and master detail (`:182`, `:270`); nothing reads or writes rows. Java: no code. |
 | `ProductCalculatedInfo` | Definition only; Java: no code. The first pass's D4 names it as the pattern for recomputed values: the pattern is sound, but this entity has never been written. |
 | `AssetStandardCost` | Definition only; Java: no code ([4](#4-parallel-legacy-and-new-models)). |
 | `SubscriptionDelivery` | Definition only; Java: no code. |
-| `ProductCategoryParty` | Read in two places that only ask "is there a row": the unused-category check (`product/CategoryTree.js:281`) and the party merge map (`party/ContactBookServices.xml:1201`). Nothing writes it. Java: no code. |
-| `AssetIssuanceParty` | The party merge map only (`party/ContactBookServices.xml:1198`). Java: no code. |
+| `ProductCategoryParty` | Read in two places that only ask "is there a row": the unused-category check (`product/CategoryTree.js:281`) and the reference check of `delete#Contact` (`party/ContactBookServices.xml:1201`). Nothing writes it. Java: no code. |
+| `AssetIssuanceParty` | The reference check of `delete#Contact` only (`party/ContactBookServices.xml:1198`). Retain under R2. |
 
 Checked and in use, though thin: `ProductPriceModifyParameter` (read through `ProductPriceModify`'s `parameters`
 relationship, `product/PriceServices.xml:227`; no rows in the seed data); `ProductStoreApproveParam`;
@@ -362,19 +367,19 @@ relationship, `product/PriceServices.xml:227`; no rows in the seed data); `Produ
 `AssetPool`, `AssetPoolParty`, `AssetPoolStore` (`product/AssetPools.js`); `ProductStorePromoCodeParty`;
 `ProductFeatureIactn`; `AssetMaintenanceOrderItem`; `AssetGlAppl` and `ProductGlAppl` (`other/BudgetServices.xml`).
 
-A pair the first pass did not list as parallel, and is:
+The original read found two dimension models. The table records the reads before B4.
 
 | Entity | Written by | Read by |
 |---|---|---|
 | `ProductDimension` with `ProductDimensionType` (legacy, "to be deprecated by ProductUomDimension", `entity/product/ProductEntities.xml:475-477`, `:488-490`) | Marble's product form, by entity-auto (`mr-marble/screen/SimpleScreens/Catalog/Product/EditProduct.xml:101-109`), demo data | Shipping weight: `shipment/ShipmentServices.xml:1944`, `:1949`, `shipment/CarrierServices.xml:1043`, and new code too, `product/StoreCheckout.js:420`; `product/ProductServices.xml:320`; the catalog check (`product/CatalogChecks.js:348`) |
 | `ProductUomDimension` (legacy, the replacement) | The catalog row service (`product/CatalogRecords.js:235-239`) | Putaway (`facility/Putaway.js:109`), cost allocation (`ledger/AssetCosts.js:216`), the catalog check (`product/CatalogChecks.js:304`) |
 
-A product's shipping weight entered through the catalog services is not the weight the carrier rating reads.
-Proposed: `ProductUomDimension` the record, the four readers and Marble's form moved to it, the ETL converting
-`ProductDimension` rows (the twelve `ProductDimensionType` values map to `UomDimensionType`), and the two legacy
-entities commented out. For the user with R2's list. `AssetMeter` carries the same kind of note ("deprecate this,
-use mantle.work.measurement.Measurement", `entity/product/MaintenanceAndSubscriptionEntities.xml:115`) but is the
-record of meter readings in every maintenance service; it stays.
+B4 moved shipping weight to `ProductWeights.js` with a fallback to `ProductDimension`. BOSS shows the legacy rows too
+(`mr-boss/service/ironstone/products/Catalog.js:148`), and the REST paths write them. Move Marble's form
+and demo data to `ProductUomDimension` (#43). Map the twelve legacy dimension types, resolve conflicting
+values or units and check weight and rating parity before dropping the fallback and legacy definitions.
+Keep `AssetMeter` despite its deprecation note (`entity/product/MaintenanceAndSubscriptionEntities.xml:115`).
+Maintenance services use it for meter readings.
 
 ## 6. Fields
 
@@ -392,10 +397,9 @@ record of meter readings in every maintenance service; it stays.
 | `ProductCatalogOperation` | `ownerPartyId` | It is the organization; rename with the M6 change. |
 | `ProductPrice` | `vendorPartyId`, `customerPartyId` | A price is a rule between two parties, not a document. Leave. |
 
-What R1 (two documents for a transaction between two internal organizations) means here: nothing in this domain is
-such a document. A stock transfer between organizations is already an `AssetIssuance` of one and an `AssetReceipt`
-of the other (linked by `AssetReceipt.sourceAssetIssuanceId` for a repack); with `organizationPartyId` on each, each
-has one owner. A price list has one organization and a direction, and an intercompany price is a sales list of one
+**R1.** Preserve distinct stock movements and ownership on each receipt, issuance and detail even when
+the invoice is shared. Reconcile quantities and costs per owner. A transfer within one organization still
+has one owner. Price lists have an organization and direction. Intercompany pricing can use a sales list of one
 and a purchase list of the other already (`product/PriceLists.js:186-188`). A fixed asset sold to a sister company
 is a disposal `AssetBookEvent` of the seller (`buyerPartyId`, `salesInvoiceId`); the buyer's side is its own asset
 and event.
@@ -460,20 +464,24 @@ sourceId` is `text-long` for an id. `StoreRecurringOffer.changedByUserId` is `id
 | `ProductCategoryMember`, `ProductFeatureAppl`, `ProductCategoryRollup`, `ProductStoreCategory`, `ProductSubscriptionResource`, `AssetPartyAssignment` (key with `fromDate`) | The same entity, a sequenced id named for it | Every row kept (all periods), an id generated, the old key's fields ordinary fields with a non-unique index. |
 | `ProductStoreProduct [productStoreId, productId]` | `ProductStoreProduct [productStoreProductId]` | One row each, an id generated; `fromDate` the Java row's stamp, no `publicationKindEnumId` ("a row with no kind is published", `entity/product/StoreEntities.xml:299`). |
 | `ProductStoreSetting [productStoreId, settingTypeEnumId, fromDate]`, `ProductStoreEmail [productStoreId, emailTypeEnumId, fromDate]` | `[productStoreSettingId]`, `[productStoreEmailId]` | Every row kept, an id generated. |
-| `ProductParty`, `ProductCategoryFeatGrpAppl`, `ProductFeatureGroupAppl`, `ProductStoreFacility`, `ProductStoreParty`, `ProductStoreGroupMember`, `ProductStoreGroupParty` (key with `fromDate`) | The key without `fromDate` | Rows of one key collapsed: the one in effect, else the latest; earlier periods written as audit rows of `fromDate` and `thruDate`. |
+| Seven catalog and store links in §2 (`ProductParty` through `ProductStoreGroupParty`) | Sequenced id per period | Map the complete old key and preserve scheduled, ended and current rows with their priorities and roles. |
 | `ProductIdentification [productId, productIdTypeEnumId]` and `ProductOtherIdentification [productOtherIdentId]` | `ProductIdentification [productIdentificationId]` | The first: an id generated, the fields copied. The second: its fields copied (`productStoreId`, `marketSegmentId`, `parentProductId`), a new id and the old one kept in the ETL's map (the two id ranges can collide). |
 | `AssetIdentification [assetId, identificationTypeEnumId]` | `[assetIdentificationId]` | An id generated. |
 | `AssetMeter [assetId, readingDate]` | `[assetMeterId]` | An id generated. |
 | `AssetMaintenanceContent [assetMaintenanceId, contentDate]` | `RecordContent` | `recordEntityName` the maintenance entity, `recordId` its id, the five fields copied. |
-| `ProductDimension [productId, dimensionTypeId]`, `ProductDimensionType` | `ProductUomDimension [productUomDimensionId]` | If decided ([5](#5-unused-entities)): a row each, `dimensionTypeId` mapped to a `UomDimensionType`, `value` and `valueUomId` copied. |
+| `ProductDimension [productId, dimensionTypeId]`, `ProductDimensionType` | `ProductUomDimension [productUomDimensionId]` | One row each after reconciliation, `dimensionTypeId` mapped to a `UomDimensionType`, `value` and `valueUomId` copied. |
 | `AssetReceipt`, `AssetIssuance`, `AssetDetail`, `PhysicalInventory`, `Subscription`, `ProductReview` | The same, with `organizationPartyId` | Derived: the asset's owner where it is an internal organization, else the facility's owner; the store's organization. |
-| `AssetStandardCost`, `SubscriptionDelivery`, `ProductWorkEffort`, `AssetPaymentMethod`, `ProductCategoryParty`, `AssetIssuanceParty`, `ProductGeo`, `ProductDbForm`, `ProductCalculatedInfo`, the five `ProductClass*`, the five `ProductParameter*` | Commented out, if approved | Rows left behind. |
+| `AssetStandardCost`, `SubscriptionDelivery`, `ProductWorkEffort`, `AssetPaymentMethod`, `ProductCategoryParty`, `ProductGeo`, `ProductDbForm`, `ProductCalculatedInfo`, the five `ProductClass*`, the five `ProductParameter*` | Retire under R2 | Report excluded rows. |
+| `AssetIssuanceParty` | Keep | Preserve source links to issuance and party. |
 
 Unchanged and copied as they are: `Product`, `ProductPrice`, `ProductPriceModify`, the promotion entities, `Asset`,
 `Lot`, `Container`, `AssetReservation`, `Subscription` and `SubscriptionResource` (apart from the added column),
 `ProductStore` (less `yotPoConfigId`), `ProductContent`, `ProductCategoryContent`, `PhysicalInventoryCount`.
 
 ## 8. Size of the work
+
+Re-estimate scheduled store links, historical pricing, dimension reconciliation and stock ownership.
+The original file counts below measure references and include paths already fixed where noted.
 
 Files that name the entities of each change (services and scripts, screens and templates, data, tests), across
 `mr-mantle`, `mr-boss`, `mr-marble` and `mr-pass`:
@@ -482,7 +490,7 @@ Files that name the entities of each change (services and scripts, screens and t
 |---|---|---|---|---|---|
 | Sequenced ids for the eight dated rows that are versions or schedules | 8 legacy | 79 | 13 | 9 | 73 |
 | Sequenced ids for the dated settings rows (`ProductStoreSetting`, `ProductStoreEmail`, the three organization settings) | 2 legacy, 3 new | 28 | 11 | 2 | 30 |
-| Natural keys for the eight plain joins, and the second mode of `saveDated` and `storeMaster` | 7 legacy, 1 new | 23 | 2 | 5 | 13 |
+| Seven period conversions and one list-version check, including shared helpers | 7 legacy, 1 new | 23 | 2 | 5 | 13 |
 | One identification entity; `AssetIdentification` | 3 legacy | 21 | 5 | 2 | 11 |
 | `AssetMeter` | 1 legacy | 8 | 1 | 2 | 6 |
 | Content into `RecordContent` | 1 legacy, 3 new | 11 | 5 | 0 | 4 |
@@ -501,10 +509,7 @@ filter, which does not change). The writers are few: `saveDated`, `store#Catalog
 
 ## 9. Corrections to the first pass
 
-- **K1, the dated associations.** The first pass put 21 entities of this domain in one class with a natural key as
-  the default. Eight of them are versions and schedules by design (effective dating is a stated feature of the
-  catalog and Commerce services), two are settings rows (`ProductStoreSetting`, `ProductStoreEmail`), three are
-  written by nothing, and `ProductPriceListParty`'s dates only repeat its list's. Seven are plain joins.
+- **K1 revised.** The seven additional associations use the same period writers. The old split would have lost scheduled changes and historical prices.
 - **`ProductStoreProduct`'s key.** Reported as one of two key changes of the port with no reason. The reason is the
   publication model: the row became a dated publication with a kind, template, badge and rank.
 - **M10, prices.** Not two models. `ProductPriceModify` is the registry through which the price lists run, and a
@@ -531,6 +536,6 @@ Not checked in this read: the view entities of the domain beyond the two that jo
 same pass); the quality entities beyond their definitions and content; `Lot`, `Container`, `AssetReservation` and
 `AssetDetail` beyond what is said above; `ProductStoreFeed` and `ProductStoreFeedBuild` (the build keeps its whole
 artifact in `artifactText`, a `text-very-long` column); `ProductStoreShippingRate`; the promotion entities beyond
-their writer; whether the demo and seed data hold two rows of one natural key for the eight plain joins; the
+their writer; whether the demo and seed data hold two rows of one natural key for the catalog and store associations; the
 readers of `ProductStoreParty` beyond the staff scope; self-approval in the count review and the inspection
 verification.

@@ -246,7 +246,7 @@ and gains a link, so one worktree shows in both apps.
 | guest message (pending, sent, dismissed; 4 files, 10 MB) | `AgentGuestMessage` | **New** |
 | HTML render | `AgentArtifact` artifactKind `html`, dialect html, **Res** page | **Ext** |
 | voice model install, dictionary | `AgentVoiceModel`, `UserPreference` `code.voice.*` | **New** / **Use** |
-| usage summary (92 days) | `LlmUsageDaily` plus new `AgentHarnessUsageDaily` from native histories | **Use** / **New** |
+| usage summary (92 days) | `LlmUsageDaily`, which also takes the usage of native histories (Data-Model-Review R31: one table, `AgentHarnessUsageDaily` is not made) | **Use** / **New** |
 | model price overrides | `LlmModel` prices plus `AgentModelPriceOverride` for harness models | **Use** / **New** |
 | notifications (finish, fail, approval, input) | `NotificationTopic` AgentCode, AgentCodeApproval, AgentCodeInput | **Use** (seed data) |
 | Live Activity / Live Update tokens | `WebPushSubscription` rows with new `pushProviderEnumId` PushApns and new `purposeEnumId` (WpsAlert, WpsLiveActivity, WpsPushToStart) | **Ext** |
@@ -333,7 +333,7 @@ and gains a link, so one worktree shows in both apps.
 | `AgentGuestShare` | shareId | conversationId, ownerUserId, tokenHash, redeemedDate, browserKeyHash, expireDate, endedDate, endReason |
 | `AgentGuestMessage` | guestMessageId | shareId, messageText, attachmentsJson, statusId (pending, sent, dismissed), receivedDate, decidedDate, runId |
 | `AgentVoiceModel` | modelKey | hostInstanceId, stateEnumId (downloadable, downloading, verifying, installed, failed), location, sizeBytes, tierEnumId (cpu, accelerated), selected |
-| `AgentHarnessUsageDaily` | usageDate, hostInstanceId, driverEnumId, model, accountKey | inputTokens, cachedInputTokens, cacheWriteTokens, outputTokens, reasoningTokens, cost, costSourceEnumId (providerReported, modelPriced, unpriced), premiumCost, otherCost, sourceStatus |
+| `AgentHarnessUsageDaily`: not made, its rows are `LlmUsageDaily`'s by `driverEnumId`, `hostInstanceId` and `accountKey` (Data-Model-Review R31) | usageDate, hostInstanceId, driverEnumId, model, accountKey | inputTokens, cachedInputTokens, cacheWriteTokens, outputTokens, reasoningTokens, cost, costSourceEnumId (providerReported, modelPriced, unpriced), premiumCost, otherCost, sourceStatus |
 | `AgentModelPriceOverride` | driverEnumId, model | inputPrice, outputPrice, cacheReadPrice, cacheWritePrice, mapToModel, lastSaveError |
 | `AgentCodeHostAccount` | hostAccountId | userId, hostKindEnumId (github, gitlab, forgejo, bitbucket, azure, gitcafe, tanstack, cursor-origin, linear, moqui), host, username, credentialRef, cliPath, authStatusEnumId, enabled, lastCheckDate |
 | `AgentEnvironmentLink` | linkId | remoteEnvironmentId, label, urlsJson, directionEnumId (outbound, inbound), accessEnumId (read-only, approval-required, auto-accept-edits, auto, full-access), credentialRef, linkedByUserId, linkedDate, expireDate, lastReachedDate, lastError, statusEnumId (reachable, unreachable, expired, revoked), balanceEnumId, prSharingEnumId, viaEdgeNodeId |
